@@ -84,9 +84,9 @@ Restart=on-failure
 WantedBy=default.target
 ```
 
-Ensure the systemd service PATH also contains Node. Keep the HTTPS reverse proxy as described above, and ensure the Actions runner can reach SSH without opening the Node port. In GitHub, create environment `oci-production` restricted to `ImKunYoung/coco-land-of-the-dead`. Add environment secrets `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY`, and `OCI_KNOWN_HOSTS` (the VM host key verified out of band, in OpenSSH known_hosts format). Set the **repository** Actions variable `OCI_DEPLOY_ENABLED=true` only after those prerequisites are ready.
+Ensure the systemd service PATH also contains Node. Keep the HTTPS reverse proxy as described above, and ensure the Actions runner can reach SSH without opening the Node port. In GitHub, create environment `oci-production` restricted to `main`. Add environment secrets `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (a dedicated deployment key, not a personal SSH key), and `OCI_KNOWN_HOSTS` (the VM host key verified out of band, in OpenSSH known_hosts format). Set the **repository** Actions variable `OCI_DEPLOY_ENABLED=true` only after those prerequisites are ready.
 
-A successful push on that branch, or a manual run on it, installs the same verified artifact into `~/coco/releases`, switches `current`, and restarts the service. If restart or the loopback HTTP check fails, it restores the previous release (or stops the first release). Keep at least one previous release and prune obsolete release directories as needed. Deployments clear active multiplayer sessions.
+Only a push to `main` that passes CI can deploy. The deployment downloads the artifact built for that run and commit, installs it into `~/coco/releases`, switches `current`, and restarts the service. PRs, feature branches, and manual workflow runs cannot deploy. If restart or the loopback HTTP check fails, it restores the previous release (or stops the first release). Keep at least one previous release and prune obsolete release directories as needed. Deployments clear active multiplayer sessions.
 
 ## Scene scale
 
