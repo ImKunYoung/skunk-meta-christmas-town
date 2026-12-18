@@ -34,8 +34,8 @@ jobs:
   deploy-oci:
     needs: verify
     if: >-
-      github.event_name != 'pull_request' &&
-      github.ref == 'refs/heads/ImKunYoung/coco-land-of-the-dead' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
       vars.OCI_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
