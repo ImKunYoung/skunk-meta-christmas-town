@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
+import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 
 async function start(t, port = 0, publicOrigin) {
   const { http, stop } = createCityServer(publicOrigin);
@@ -15,7 +16,11 @@ async function start(t, port = 0, publicOrigin) {
 async function connect(origin, name, headers) {
   const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...headers });
   const inbox = [];
-  wire.on('message', data => inbox.push(JSON.parse(data.toString())));
+  const voiceFrames = [];
+  wire.on('message', (data, binary) => {
+    if (binary) voiceFrames.push(data);
+    else inbox.push(JSON.parse(data.toString()));
+  });
   await once(wire, 'open');
   const send = packet => wire.send(JSON.stringify(packet));
   async function take(type) {
@@ -27,7 +32,7 @@ async function connect(origin, name, headers) {
     }
   }
   send({ type: 'join', name });
-  return { wire, inbox, send, take, welcome: await take('welcome') };
+  return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
 }
 
 test('visitors see live positions, do not receive old chat, and are removed on both exits', async t => {
@@ -72,6 +77,47 @@ test('visitors see live positions, do not receive old chat, and are removed on b
   assert.deepEqual(reset.welcome.players, []);
   reset.send({ type: 'chat', text: 'New process state.' });
   assert.equal((await reset.take('chat')).text, 'New process state.');
+});
+
+test('the room relays only valid microphone frames while enabled, never back to the speaker', async t => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Sol');
+  const b = await connect(origin, 'Luna');
+  const { x, north, id } = a.welcome.self;
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x91);
+  async function sync() {
+    // Both binary and position messages traverse the same ordered connection.
+    a.send({ type: 'move', x, north, angle: 0 });
+    await b.take('move');
+  }
+
+  a.wire.send(frame);
+  await sync();
+  assert.equal(b.voiceFrames.length, 0);
+
+  a.send({ type: 'mic', enabled: true });
+  a.wire.send(frame.subarray(1));
+  a.wire.send(frame);
+  await sync();
+  assert.equal(b.voiceFrames.length, 1);
+  const [heard] = b.voiceFrames;
+  assert.equal(heard.toString('ascii', 0, VOICE_ID_BYTES), id);
+  assert.equal(heard[VOICE_ID_BYTES], 255);
+  assert.deepEqual(heard.subarray(VOICE_HEADER_BYTES), frame);
+  assert.equal(a.voiceFrames.length, 0);
+
+  a.send({ type: 'mic', enabled: false });
+  a.wire.send(frame);
+  await sync();
+  assert.equal(b.voiceFrames.length, 1);
+});
+
+test('voice fades in three dimensions and is silent starting at 12 metres', () => {
+  const a = { x: 0, north: 0 };
+  assert.equal(voiceVolume(a, { x: 0, north: 3 }, 0), 255);
+  assert.equal(voiceVolume(a, { x: 0, north: 6 }, 0), 170);
+  assert.equal(voiceVolume(a, { x: 3, north: 4 }, 12), 0);
+  assert.equal(voiceVolume(a, { x: 0, north: 12 }, 0), 0);
 });
 
 test('a foreign-origin page cannot join the loopback room', async t => {

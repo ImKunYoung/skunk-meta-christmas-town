@@ -39,6 +39,7 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 - **Mouse:** click the scene to capture the pointer and look; **Escape** releases it. If mouse capture is unavailable, drag to look.
 - **Touch:** use the bottom-left joystick to move in any direction. Push it farther to run; drag the scene with another finger to look while moving. Chat starts collapsed.
 - **Enter:** focus chat and release the cursor. **Escape:** close chat input focus and return to movement.
+- **Mic off / Mic on:** toggle your microphone. It starts off; turning it off releases the microphone without muting nearby visitors. Voice fades after 3 m and is inaudible at 12 m or farther. Microphone capture requires HTTPS or loopback; the plain HTTP LAN URL supports text chat, but not microphone capture. Voice is relayed live and not recorded by the server.
 - **Leave:** leave the room and return to the crossing. Closing the tab removes the visitor when its connection closes; a heartbeat removes broken connections that never report a close.
 - Up to 24 visitors share positions and live chat. Chat is plain text, with no replay for new or returning visitors. No accounts, database, browser storage, or durable chat/session history.
 
@@ -127,4 +128,5 @@ The shipped scene was built in Blender 5.3.1 via the registered `uvx blender-mcp
 
 - `npm test`: navigation geometry and room protocol.
 - `npm run test:browser`: two isolated installed Chrome sessions; first-person mouse and touchscreen look, chat focus, a continuous walk from the bridge to Crown Overlook, and same-origin restart. Set `BROWSER_CHANNEL=msedge` to use Edge.
+- `npm run test:voice`: two browser sessions with a simulated microphone cover permission, capture release, nearby playback with the listener's mic off, and walking out of range and back.
 - Screenshots: [arrival vista](evidence/01-arrival-vista.jpg), [multiplayer crossing](evidence/02-marigold-bridge-multiplayer.jpg), [ofrenda](evidence/03-plaza-street-level.jpg), [Belfry Walk](evidence/04-belfry-walk.jpg), [Lantern Quarter](evidence/05-lantern-quarter.jpg), [Crown Overlook](evidence/06-crown-overlook.jpg), [alebrije](evidence/07-plaza-alebrije.jpg), [touch look](evidence/08-touch-look.jpg).
