@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { canMove, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { canMove, floorAt, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
 const MAX_CREDIT = 1.15;
+const VOICE_BURST = 5;
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 
 function text(value, max) {
@@ -49,7 +51,10 @@ export function attachRoom(http, publicOrigin) {
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
     const player = { id: randomUUID(), name, color, x, north, angle: 0 };
-    players.set(socket, { player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity });
+    players.set(socket, {
+      player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
+      floor: floorAt(x, north), mic: false, voiceAt: -Infinity, voiceCredit: 0,
+    });
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
     broadcast({ type: 'join', player }, socket);
   }
@@ -69,7 +74,28 @@ export function attachRoom(http, publicOrigin) {
     player.x = x;
     player.north = north;
     player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+    peer.floor = floorAt(x, north);
     broadcast({ type: 'move', id: player.id, x, north, angle: player.angle }, socket);
+  }
+
+  function relayVoice(socket, peer, data) {
+    if (!peer?.mic || data.length !== VOICE_SAMPLES) return;
+    const now = performance.now();
+    peer.voiceCredit = Math.min(VOICE_BURST, peer.voiceCredit + (now - peer.voiceAt) / VOICE_FRAME_MS);
+    peer.voiceAt = now;
+    if (peer.voiceCredit < 1) return;
+    peer.voiceCredit--;
+
+    for (const [target, listener] of players) {
+      if (target === socket || target.readyState !== WebSocket.OPEN || target.bufferedAmount >= VOICE_BACKLOG) continue;
+      const volume = voiceVolume(peer.player, listener.player, peer.floor - listener.floor);
+      if (!volume) continue;
+      const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+      frame.write(peer.player.id, 0, VOICE_ID_BYTES, 'ascii');
+      frame[VOICE_ID_BYTES] = volume;
+      data.copy(frame, VOICE_HEADER_BYTES);
+      target.send(frame);
+    }
   }
 
   room.on('connection', socket => {
@@ -77,16 +103,20 @@ export function attachRoom(http, publicOrigin) {
     socket.on('error', () => socket.terminate());
     socket.on('close', () => remove(socket));
     socket.on('message', (data, binary) => {
-      if (binary) return;
+      const peer = players.get(socket);
+      if (binary) {
+        relayVoice(socket, peer, data);
+        return;
+      }
       let message;
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== 'object') return;
-      const peer = players.get(socket);
       if (!peer) {
         if (message.type === 'join') join(socket, text(message.name, 24));
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
+      if (message.type === 'mic' && typeof message.enabled === 'boolean') peer.mic = message.enabled;
       if (message.type === 'leave') {
         remove(socket);
         socket.close(1000, 'Left the district');

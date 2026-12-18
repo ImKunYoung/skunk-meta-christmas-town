@@ -1,4 +1,5 @@
 import './style.css';
+import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import { canMove, regionAt, RUN_SPEED, walks, WALK_SPEED } from '../shared/navigation.js';
 
@@ -23,6 +24,9 @@ const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
+const micButton = get('mic-toggle');
+const micLabel = get('mic-label');
+const micStatus = get('mic-status');
 const keys = new Set();
 const others = new Map();
 const walkKeys = new Set(['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
@@ -42,6 +46,7 @@ const captions = {
 
 let world;
 let socket;
+let voice;
 let self;
 let dirty = false;
 let lastMove = 0;
@@ -133,8 +138,17 @@ function arrive(packet) {
   hud.hidden = false;
 }
 
+function showMic(state, message = '') {
+  micButton.dataset.state = state;
+  micButton.setAttribute('aria-pressed', String(state === 'on'));
+  micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
+  micStatus.textContent = message;
+}
+
 function returnToLanding(message) {
   releaseLook();
+  voice?.close();
+  voice = undefined;
   socket = undefined;
   self = undefined;
   place = undefined;
@@ -164,13 +178,19 @@ get('join-form').addEventListener('submit', event => {
   entryButton.disabled = true;
   entryStatus.textContent = 'Opening the arrival gate…';
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
+  connection.binaryType = 'arraybuffer';
   socket = connection;
+  voice = createVoice(connection, showMic);
   connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
   connection.addEventListener('close', () => {
     if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
   });
   connection.addEventListener('message', event => {
     if (connection !== socket) return;
+    if (event.data instanceof ArrayBuffer) {
+      voice.receive(event.data);
+      return;
+    }
     const packet = JSON.parse(event.data);
     switch (packet.type) {
       case 'welcome':
@@ -189,6 +209,7 @@ get('join-form').addEventListener('submit', event => {
         world.update(packet.id, packet.x, packet.north, packet.angle);
         break;
       case 'leave':
+        voice.forget(packet.id);
         others.delete(packet.id);
         world.remove(packet.id);
         updatePresence();
@@ -204,6 +225,8 @@ get('join-form').addEventListener('submit', event => {
     }
   });
 });
+
+micButton.addEventListener('click', () => void voice?.toggle());
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
