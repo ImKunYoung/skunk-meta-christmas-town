@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { WebSocket, WebSocketServer } from 'ws';
+import { canMove, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { listenerAuthorities } from './addresses.js';
+
+const CHAT_INTERVAL = 420;
+const MAX_CREDIT = 1.15;
+const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
+
+function text(value, max) {
+  if (typeof value !== 'string' || value.length > max) return '';
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+export function attachRoom(http, publicOrigin) {
+  const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+  const players = new Map();
+  const awaitingPong = new WeakSet();
+
+  function send(socket, data) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (socket.bufferedAmount > 64 * 1024) socket.terminate();
+    else socket.send(data);
+  }
+
+  function broadcast(message, except) {
+    const data = JSON.stringify(message);
+    for (const socket of players.keys()) if (socket !== except) send(socket, data);
+  }
+
+  function remove(socket) {
+    const peer = players.get(socket);
+    if (!peer) return;
+    players.delete(socket);
+    broadcast({ type: 'leave', id: peer.player.id });
+  }
+
+  function join(socket, name) {
+    const existing = [...players.values()].map(peer => peer.player);
+    if (!name) {
+      send(socket, JSON.stringify({ type: 'error', message: 'Enter a name from 1 to 24 characters.' }));
+      return;
+    }
+    if (existing.length >= spawns.length) {
+      send(socket, JSON.stringify({ type: 'error', message: 'The district is full. Try again shortly.' }));
+      return;
+    }
+    const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
+    const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
+    const player = { id: randomUUID(), name, color, x, north, angle: 0 };
+    players.set(socket, { player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity });
+    send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
+    broadcast({ type: 'join', player }, socket);
+  }
+
+  function move(socket, peer, { x, north, angle }) {
+    const now = performance.now();
+    peer.credit = Math.min(MAX_CREDIT, peer.credit + (now - peer.moveAt) * (RUN_SPEED + 0.3) / 1000);
+    peer.moveAt = now;
+    const { player } = peer;
+    if (![x, north, angle].every(Number.isFinite)) return;
+    const distance = Math.hypot(x - player.x, north - player.north);
+    if (distance > peer.credit || !canMove(player.x, player.north, x, north)) {
+      send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north }));
+      return;
+    }
+    peer.credit -= distance;
+    player.x = x;
+    player.north = north;
+    player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+    broadcast({ type: 'move', id: player.id, x, north, angle: player.angle }, socket);
+  }
+
+  room.on('connection', socket => {
+    socket.on('pong', () => awaitingPong.delete(socket));
+    socket.on('error', () => socket.terminate());
+    socket.on('close', () => remove(socket));
+    socket.on('message', (data, binary) => {
+      if (binary) return;
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (!message || typeof message !== 'object') return;
+      const peer = players.get(socket);
+      if (!peer) {
+        if (message.type === 'join') join(socket, text(message.name, 24));
+        return;
+      }
+      if (message.type === 'move') move(socket, peer, message);
+      if (message.type === 'leave') {
+        remove(socket);
+        socket.close(1000, 'Left the district');
+      }
+      if (message.type === 'chat') {
+        const line = text(message.text, 280);
+        const now = performance.now();
+        if (!line || now - peer.chatAt < CHAT_INTERVAL) return;
+        peer.chatAt = now;
+        broadcast({ type: 'chat', name: peer.player.name, color: peer.player.color, text: line });
+      }
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const socket of room.clients) {
+      if (awaitingPong.has(socket)) socket.terminate();
+      else if (socket.readyState === WebSocket.OPEN) {
+        awaitingPong.add(socket);
+        socket.ping();
+      }
+    }
+  }, 15_000).unref();
+
+  http.on('upgrade', (req, socket, head) => {
+    const { host, origin } = req.headers;
+    const proxied = publicOrigin && host === publicOrigin.host && origin === publicOrigin.origin;
+    const direct = origin === `http://${host}` && listenerAuthorities(socket).includes(host);
+    if (req.url !== '/room' || (!proxied && !direct)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    room.handleUpgrade(req, socket, head, connection => room.emit('connection', connection));
+  });
+
+  return () => {
+    clearInterval(heartbeat);
+    for (const socket of room.clients) socket.terminate();
+    room.close();
+  };
+}

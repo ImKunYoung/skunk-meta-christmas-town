@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#170f29" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Coco · Land of the Dead</title>
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="icon-skull" viewBox="0 0 48 48">
+        <path d="M14 32c-3 0-6-5-6-11a16 16 0 0 1 32 0c0 6-3 11-6 11v5l-4 4H18l-4-4Z" fill="none" stroke="currentColor" stroke-width="2.2"/>
+        <path d="M16 20c-6-2-7 9 0 9 7 0 8-9 2-9m14 0c-6-2-7 9 0 9 6 0 7-9 1-9m-9 7-3 5h6Zm-5 10v3m5-3v3m5-3v3" fill="currentColor" stroke="currentColor" stroke-width="1.7"/>
+        <path d="m24 10 1.6 3.4 3.7.6-2.7 2.6.7 3.7-3.3-1.8-3.3 1.8.7-3.7-2.7-2.6 3.7-.6Z" fill="currentColor"/>
+      </symbol>
+      <symbol id="icon-spark" viewBox="0 0 24 24">
+        <path d="M12 1C12 8 16 12 23 12c-7 0-11 4-11 11 0-7-4-11-11-11C8 12 12 8 12 1Z" fill="currentColor"/>
+      </symbol>
+      <symbol id="icon-arrow" viewBox="0 0 24 24">
+        <path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-chat" viewBox="0 0 24 24">
+        <path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-compass" viewBox="0 0 24 24">
+        <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+    </svg>
+
+    <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
+    <div id="names" aria-hidden="true"></div>
+
+    <main id="arrival" class="arrival">
+      <section class="entry" aria-labelledby="entry-title">
+        <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+        <p class="eyebrow entry-eyebrow"><span></span> DÍA DE MUERTOS <span></span></p>
+        <h1 id="entry-title">Land of<br />the <em>Dead</em></h1>
+        <p class="entry-tagline">Follow the marigolds.</p>
+        <p class="entry-copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <form id="join-form" autocomplete="off">
+          <label for="visitor-name" class="eyebrow">YOUR VISITOR NAME</label>
+          <div class="entry-field">
+            <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" maxlength="24" required />
+            <button id="join-button" type="submit" disabled>Cross the bridge <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          </div>
+        </form>
+        <div class="entry-status" role="status" id="entry-status">Lighting the city…</div>
+      </section>
+      <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span>COCO <b>·</b> A FAN-MADE WORLD</span></footer>
+    </main>
+
+    <section id="hud" aria-label="Visitor controls" hidden>
+      <header class="top-bar">
+        <div class="brand plaque">
+          <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+          <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+        </div>
+        <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+        <div class="presence">
+          <details class="plaque presence-card">
+            <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
+            <ul id="roster" aria-label="Visitors in the district"></ul>
+          </details>
+          <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        </div>
+      </header>
+
+      <div class="chat plaque">
+        <header>
+          <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> Plaza chat</h2>
+          <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
+        </header>
+        <div id="chat-body">
+          <p id="chat-empty">Say hello to the other side.</p>
+          <ol id="chat-log" aria-label="Chat messages" aria-live="polite"></ol>
+          <form id="chat-form" autocomplete="off">
+            <input id="chat-input" aria-label="Message" placeholder="Write a message…" maxlength="280" required />
+            <button type="submit" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          </form>
+        </div>
+      </div>
+
+      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> drag to look <b>·</b> scroll to zoom</div>
+      <div class="touch-controls" aria-label="Touch movement controls">
+        <button data-key="KeyW" aria-label="Walk forward">↑</button>
+        <button data-key="KeyA" aria-label="Walk left">←</button>
+        <button data-key="KeyS" aria-label="Walk backward">↓</button>
+        <button data-key="KeyD" aria-label="Walk right">→</button>
+      </div>
+
+      <aside class="route plaque" aria-label="District map">
+        <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
+        <svg class="route-map" viewBox="0 0 140 112" aria-hidden="true">
+          <path class="map-line" d="M70 105V33M70 43H28V21H112V43H70"/>
+          <path class="map-dash" d="M8 21h14m96 0h14M8 43h14m96 0h14m-42 45h22"/>
+          <circle cx="70" cy="72" r="4"/><circle cx="70" cy="43" r="7"/>
+          <path class="map-dash" d="M70 11v-7l-2 3m2-3 2 3"/>
+          <circle id="map-marker" cx="70" cy="99" r="3.7"/>
+        </svg>
+        <span id="route-name">Puente de Flores</span>
+      </aside>
+    </section>
+  </body>
+</html>
