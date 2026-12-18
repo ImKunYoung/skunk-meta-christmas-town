@@ -25,8 +25,9 @@ PALETTE = {
     'orchid': (0xf883ed, 1.1), 'aqua': (0x6df5ee, 1.0), 'violet': (0x9b95ff, 1.25),
     'petal0': (0xc43d09, 0.56), 'petal1': (0xf2610a, 0.64),
     'petal2': (0xff8011, 0.73), 'petal3': (0xff9e19, 0.81), 'petal4': (0xffbe37, 0.92),
-    'petal5': (0xdc480a, 0.62), 'water': (0x147181, 0.28), 'ripple': (0x5ac7b7, 0.45),
-    'abyss': (0x281f4c, 0.18), 'leaf': (0x245949,),
+    'petal5': (0xdc480a, 0.62), 'abyss': (0x211b4b, 0.18), 'leaf': (0x245949,),
+    'al-lime': (0xc5ec33, 0.27), 'al-jade': (0x58bd52, 0.18), 'al-cyan': (0x25dcdb, 0.38),
+    'al-pink': (0xf04db8, 0.32), 'al-indigo': (0x49419f, 0.11), 'al-gold': (0xffca4d, 0.25),
 }
 PETALS = ('petal0', 'petal1', 'petal1', 'petal2', 'petal2', 'petal3', 'petal4', 'petal5')
 FACADES = ('rose', 'coral', 'pink', 'wine', 'indigo', 'blue', 'cyan', 'teal', 'jade', 'mint', 'ochre', 'sand', 'lilac')
@@ -34,7 +35,7 @@ WINDOWS = ('amber', 'amber', 'cream', 'cream', 'peach', 'orchid', 'aqua', 'viole
 FLOORS = ('pave1', 'pave2', 'pave3', 'pave4', 'pave1')
 
 # name, west, east, south, north, floor height; stairs also have end height and slope axis.
-WALKS = [
+LOWER_WALKS = [
     ('Marigold Bridge', -4.2, 4.2, -8, 37.5, 0),
     ('Arrival Gate', -9.5, 9.5, 37, 50, 0),
     ('Arrival Gate', -6.5, 6.5, 50, 56, 0, 0.9, 'y'),
@@ -51,12 +52,34 @@ WALKS = [
     ('Belfry Walk', 27, 31, 84, 99, 2.7),
     ('Belfry Walk', -29, 29, 96, 100, 2.7),
 ]
+UPPER_WALKS = [
+    ('Terrace Stair', -31, -27, 99, 111, 2.7, 5.4, 'y'),
+    ('Terrace Stair', 27, 31, 99, 111, 2.7, 5.4, 'y'),
+    ('Lantern Quarter', -32, 32, 111, 125, 5.4),
+    ('Lantern Quarter', -17, 17, 125, 142, 5.4),
+    ('West Gallery', -41, -17, 121, 138, 5.4),
+    ('East Gallery', 17, 41, 121, 138, 5.4),
+    ('Sky Stair', -6, 6, 142, 151, 5.4, 8.1, 'y'),
+    ('Crown Overlook', -19, 19, 151, 163, 8.1),
+]
+WALKS = LOWER_WALKS + UPPER_WALKS
+BRIDGE_LAMPS = (-6, 1, 8, 15, 22, 29, 36)
+UPPER_LAMPS = ((4.9,114.7,5.4),(5.7,128.4,5.4),(10.9,137.9,5.4),
+               (38.8,124.5,5.4),(38.8,135.1,5.4),(14.8,159.8,8.1))
+ALEBRIJE = (9.2, 84.85, 1.43)
+UPPER_STALLS = ((8.1,123.6,'pink'), (10.4,133.8,'teal'), (39.45,130.1,'indigo'))
+MARKET_BLOCKS = ((9.65, 21.65, 116.55, 122.35), (28.05, 34.35, 129.2, 135.6),
+                 (6.05, 9.25, 150.85, 153.2),
+                 *((x-1.28,x+1.28,y-.83,y+.83) for x,y,_ in UPPER_STALLS))
 BOXES = [(-8.25, -3.75, 40.4, 44.6), (3.75, 8.25, 40.4, 44.6),
-         (-14.23, -8.05, 67.35, 73.85), (8.05, 14.23, 67.35, 73.85)]
-CIRCLES = [(0, 80.2, 3.35)] + [
+         (-14.23, -8.05, 67.35, 73.85), (8.05, 14.23, 67.35, 73.85)] + [
+    box for x0, x1, y0, y1 in MARKET_BLOCKS for box in ((x0,x1,y0,y1), (-x1,-x0,y0,y1))
+]
+CIRCLES = [(0, 80.2, 3.35), ALEBRIJE] + [
     (s*x, y, .28) for s in (-1, 1) for x,y in (
         (8.6,38.7),(8.6,48.65),(6,54.85),(5.98,59.25),(5.98,65.15),(7.16,70.6),
-        (11.9,74.9),(11.9,89.3),(34.4,76.5),(34.4,83.4),(29,88.45),(29,94.2)
+        (11.9,74.9),(11.9,89.3),(34.4,76.5),(34.4,83.4),(29,88.45),(29,94.2),
+        *((3.82, y) for y in BRIDGE_LAMPS), *((x, y) for x,y,_ in UPPER_LAMPS)
     )
 ]
 SPAWNS = [[x, y] for y in (3, 0.9, -1.25, -3.4, 5.1, 7.2, 9.3, 11.4) for x in (0, -2, 2)]
@@ -266,6 +289,36 @@ def paving(mesh, x0, x1, y0, y1, height, tile=1.15):
                      RNG.choice(FLOORS))
 
 
+def cobbles(mesh, x0, x1, y0, y1, height, tile=.56):
+    rows = round((y1-y0)/tile)
+    dy = (y1-y0)/rows
+    for j in range(rows):
+        count = round((x1-x0)/tile) + j%2
+        dx = (x1-x0)/count
+        for i in range(count):
+            x, y = x0+(i+.5)*dx, y0+(j+.5)*dy
+            w, d = dx*.475, dy*.475
+            r = RNG.uniform(.037,.066)
+            edge = [(-w+r,-d), (w-r,-d), (w,-d+r), (w,d-r),
+                    (w-r,d), (-w+r,d), (-w,d-r), (-w,-d+r)]
+            top = height+RNG.uniform(.016,.039)
+            mesh.prism([(x+a,y+b,height-.016) for a,b in edge],
+                       [(x+a*.93,y+b*.92,top) for a,b in edge], RNG.choice(FLOORS))
+
+
+def skull_baluster(mesh, x, y, floor, angle=0):
+    point = frame(x,y,angle)
+    mesh.drum(x,y,floor+.10,.23,.23,.18,'basalt',8,.94)
+    mesh.drum(x,y,floor+.335,.165,.165,.33,'slate',8,.72)
+    mesh.drum(x,y,floor+.49,.21,.21,.085,'stone',8)
+    mesh.gem(*point(0,0,floor+.655),.19,.18,.201,'stone',8,5)
+    mesh.gem(*point(0,-.02,floor+.543),.13,.136,.102,'slate',8,4)
+    for side in (-1,1):
+        mesh.gem(*point(side*.073,-.153,floor+.658),.047,.036,.06,'navy',7,4)
+        mesh.gem(*point(side*.049,-.132,floor+.534),.032,.024,.036,'pave3',6,3)
+    mesh.gem(*point(0,-.167,floor+.595),.027,.022,.034,'basalt',6,3)
+
+
 def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False):
     count = round((high-low)/.15)
     for step in range(count):
@@ -415,15 +468,18 @@ def crossing(mesh):
         # A low warm curb keeps the petal silhouette open to the neighboring aqueducts.
         mesh.box(x, 14.75, .105, .24, 45.5, .21, 'ochre')
         mesh.box(x, 14.75, .224, .20, 45.5, .052, 'petal3')
-        for y in (-6, 1, 8, 15, 22, 29, 36):
+        for y in BRIDGE_LAMPS:
             mesh.drum(x-side*.33, y, .25, .24, .24, .5, 'bronze', 8, .83)
             lantern(mesh, x-side*.33, y, .5, 'amber', .57)
-        for _ in range(100):
-            flowers(mesh, side*RNG.uniform(3.22, 4.14), RNG.uniform(-7.8, 37), .04, RNG.uniform(.19,.38), 16)
-    for _ in range(7500):
+        for i in range(13):
+            skull_baluster(mesh,side*4.21,-5.03+i*3.1,0,-side*pi/2)
+        for _ in range(148):
+            flowers(mesh, side*RNG.uniform(3.12, 4.13), RNG.uniform(-7.8, 37), .046, RNG.uniform(.21,.43), 21)
+    for _ in range(11500):
         x = RNG.uniform(-4.08, 4.08)
         y = RNG.uniform(-7.95, 37.4)
-        petal(mesh, x, y, RNG.uniform(.006,.059), RNG.uniform(.061,.151), RNG.random()*2*pi, RNG.choice(PETALS))
+        crest = .02 + .031 * sin(x*3.7+y*.34)**2
+        petal(mesh, x, y, crest+RNG.uniform(-.011,.038), RNG.uniform(.053,.156), RNG.random()*2*pi, RNG.choice(PETALS))
     mesh.box(0, -7.95, .62, 8.3, .12, .14, 'bronze')
     rail(mesh, -4.15, -7.91, 4.15, -7.91, 0, lamp_color='peach')
     for sign_x, yy, heading in [(-22, 9, .29), (23, 10, -.32), (49, 22, -.50)]:
@@ -476,10 +532,12 @@ def arrival(mesh, collection, materials):
     arch(mesh, point, 0, 3.05, 3.65, 3.37, .72, 1.61, 'teal')
     arch(mesh, frame(0,41.62,0), 0, 3.05, 3.67, 3.39, .14, .19, 'gold')
     arch(mesh, frame(0,41.65,0), 0, 3.05, 4.19, 3.90, .072, .18, 'aqua')
-    for i in range(33):
-        angle = pi*i/32
-        a, z = 3.91*cos(angle), 3.05+3.64*sin(angle)
-        mesh.gem(a, 41.36, z, .10, .067, .10, 'peach' if i%4 else 'amber', 6, 3)
+    colors = ('cream','peach','orchid','amber','aqua','violet','peach')
+    for i in range(41):
+        angle = pi*i/40
+        a, z = 3.94*cos(angle), 3.05+3.68*sin(angle)
+        mesh.gem(a, 41.43, z, .14, .075, .14, 'bronze', 8, 3)
+        mesh.gem(a, 41.345, z, .092, .079, .092, colors[i%len(colors)], 8, 4)
     mesh.box(0, 42.12, 7.18, 5.15, .85, .71, 'basalt')
     mesh.box(0, 41.66, 6.86, 5.27, .15, .09, 'gold')
     mesh.box(0, 41.66, 7.52, 5.27, .15, .09, 'gold')
@@ -490,46 +548,158 @@ def arrival(mesh, collection, materials):
         flowers(mesh, a, 41.7, 7.54 + .29*(1-abs(i-11)/11), .24, 14)
 
 
-def fountain(mesh):
+def candle(mesh, x, y, z, height, width):
+    mesh.drum(x,y,z+height*.5,width,width,height,'ivory',8,.87)
+    mesh.drum(x,y,z+height+.008,width*.55,width*.55,.024,'ochre',7)
+    mesh.gem(x,y,z+height+.075,width*.55,width*.55,.08,'amber',8,4)
+    mesh.gem(x,y-.025,z+height+.051,width*.26,width*.25,.037,'cream',6,3)
+
+
+def portrait(mesh, x, y, z, w, h, paint):
+    mesh.box(x,y,z+h*.5,w,.13,h,'bronze')
+    mesh.box(x,y-.09,z+h*.5,w*.92,.059,h*.91,'gold')
+    mesh.box(x,y-.13,z+h*.5,w*.77,.045,h*.77,paint)
+    mesh.gem(x,y-.16,z+h*.425,w*.26,.045,h*.23,'eye',8,4)
+    mesh.gem(x,y-.203,z+h*.59,w*.19,.044,h*.19,'bone',10,5)
+    for sign in (-1,1):
+        mesh.gem(x+sign*w*.068,y-.243,z+h*.588,w*.048,.019,h*.043,'eye',7,4)
+    mesh.box(x,y-.164,z+h*.174,w*.39,.033,h*.055,'gold')
+
+
+def ofrenda(mesh):
     x, y, floor = 0, 80.2, .9
-    mesh.drum(x, y, floor+.105, 3.35, 3.35, .21, 'basalt', 24)
-    mesh.drum(x, y, floor+.24, 3.14, 3.14, .14, 'mint', 24)
-    mesh.drum(x, y, floor+.37, 3.02, 3.02, .17, 'teal', 24)
-    mesh.hoop(x, y, floor+.51, 2.91, .31, .24, 'verdigris')
-    mesh.hoop(x, y, floor+.64, 2.96, .34, .10, 'sand')
-    mesh.hoop(x, y, floor+.694, 2.887, .06, .012, 'aqua')
-    mesh.drum(x, y, floor+.462, 2.66, 2.66, .05, 'water', 36)
-    for n, r in enumerate((1.28, 1.76, 2.1, 2.47)):
-        mesh.hoop(x, y, floor+.492+n*.003, r, .028, .007, 'ripple', 34)
-    mesh.drum(x, y, floor+.68, 1.36, 1.36, .34, 'basalt', 16, .93)
-    mesh.drum(x, y, floor+1.1, .89, .89, .53, 'teal', 12, .83)
-    mesh.drum(x, y, floor+1.39, .93, .93, .12, 'gold', 16)
-    skull(mesh, x, y-.1, floor+2.48, 1.33)
-    for i in range(24):
-        a = i*2*pi/24
-        flowers(mesh, x+1.21*cos(a), y+1.21*sin(a), floor+.88, .185, 13)
-    for i in range(18):
-        a = (i+RNG.random()*.18)*2*pi/18
-        r = RNG.uniform(1.52, 2.17)
-        xx, yy = x+r*cos(a), y+r*sin(a)
-        h = RNG.uniform(.13,.34)
-        mesh.drum(xx, yy, floor+.49+h/2, .09, .09, h, 'ivory', 7)
-        mesh.gem(xx, yy, floor+.51+h+.025, .044, .044, .089, 'amber', 7, 3)
-    for i in range(32):
-        a = i*2*pi/32
-        mesh.box(x+3.83*cos(a), y+3.83*sin(a), floor+.01, .19, .47, .03, 'gold', a+pi/4)
+    mesh.drum(x,y,floor+.115,3.35,3.35,.23,'basalt',24)
+    mesh.drum(x,y,floor+.247,3.17,3.17,.076,'stone',24)
+    mesh.hoop(x,y,floor+.286,3.10,.075,.012,'gold',24)
+    for level, (w,d,north) in enumerate(((4.75,3.8,0),(3.63,2.75,.34),(2.58,1.65,.68))):
+        z = floor+.29+level*.45
+        front = y+north-d/2
+        mesh.box(x,y+north,z+.205,w,d,.41,('wine','rose','wine')[level])
+        mesh.box(x,y+north,z+.412,w+.12,d+.11,.076,'sand')
+        mesh.box(x,front-.029,z+.185,w*.84,.057,.33,'pink' if level%2 else 'indigo')
+        for i in range(round(w/.29)):
+            xx = x+(i-(round(w/.29)-1)/2)*.234
+            mesh.box(xx,front-.062,z+.18,.10,.026,.095,'gold',pi/4)
+        shelf = z+.459
+        for i in range(11):
+            xx = x+(i-5)*w*.081
+            if i%3==1:
+                candle(mesh,xx,front+.22,shelf,RNG.uniform(.13,.35),RNG.uniform(.046,.068))
+            else:
+                flowers(mesh,xx,front+.20,shelf+.025,.13,17)
+        for side in (-1,1):
+            candle(mesh,x+w*.44*side,y+north+.13,shelf,RNG.uniform(.22,.40),.066)
+            flowers(mesh,x+w*.39*side,y+north+.41,shelf+.035,.20,22)
+            mesh.gem(x+w*.28*side,front+.61,shelf+.077,.158,.144,.078,'ochre',10,5)
+            mesh.box(x+w*.28*side,front+.61,shelf+.13,.164,.037,.027,'ivory',.60*side)
+    for xx, yy, z, w, h, shade in (
+        (-1.36,-.23, .75,.52,.64,'jade'), (1.39,-.22,.75,.52,.64,'wine'),
+        (-.81,.40,1.19,.47,.61,'indigo'), (.82,.39,1.19,.47,.61,'teal'),
+        (0,.98,1.64,.90,1.13,'wine'),
+    ):
+        portrait(mesh,x+xx,y+yy,floor+z,w,h,shade)
+    mesh.box(x,y+1.055,floor+2.77,1.12,.54,.14,'gold')
+    skull(mesh,x,y+1.07,floor+3.18,.59)
+    for i in range(25):
+        angle = i*2*pi/25
+        xx, yy = x+2.85*cos(angle), y+2.85*sin(angle)
+        flowers(mesh,xx,yy,floor+.30,.17,22)
+        if i%4==0:
+            candle(mesh,xx,yy,floor+.30,.21,.056)
+        mesh.box(x+3.73*cos(angle),y+3.73*sin(angle),floor+.023,.16,.36,.022,'gold',angle)
+
+
+def wing_feather(mesh, point, root, tip, width, shade, accent):
+    dx, dy, dz = (b-a for a,b in zip(root,tip))
+    span = sqrt(dx*dx+dz*dz)
+    nx, nz = -dz/span*width, dx/span*width
+    x,y,z = root
+    center = (x+dx*.49,y+dy*.49,z+dz*.49)
+    mesh.add([point(*root),
+              point(x+dx*.31+nx,y+dy*.31,z+dz*.31+nz), point(*tip),
+              point(x+dx*.59-nx*.76,y+dy*.59,z+dz*.59-nz*.76),
+              point(center[0],center[1]-.105,center[2]), point(center[0],center[1]+.048,center[2])],
+             [(0,4,1),(1,4,2),(2,4,3),(3,4,0),(0,1,5),(1,2,5),(2,3,5),(3,0,5)], shade)
+    mesh.add([point(center[0]+nx*.4,center[1]-.09,center[2]+nz*.4),
+              point(x+dx*.85,y+dy*.85-.041,z+dz*.85),
+              point(center[0],center[1]-.128,center[2]),
+              point(x+dx*.33,y+dy*.33-.072,z+dz*.33)],
+             [(0,1,2,3)], accent)
+
+
+def alebrije(mesh):
+    x,y,r = ALEBRIJE
+    floor = .9
+    mesh.drum(x,y,floor+.13,r,r,.26,'basalt',12)
+    mesh.drum(x,y,floor+.38,1.22,1.22,.36,'verdigris',12,.86)
+    mesh.drum(x,y,floor+.665,1.27,1.27,.21,'slate',12)
+    mesh.hoop(x,y,floor+.776,1.26,.084,.023,'al-cyan',24)
+    point = frame(x,y,-.25)
+
+    def gem(u,v,h,w,d,rz,paint,sides=10,rings=5):
+        mesh.gem(*point(u,v,floor+h),w,d,rz,paint,sides,rings)
+
+    gem(0,.16,1.63,.60,1.19,.57,'al-lime')
+    gem(0,-.66,1.84,.62,.59,.63,'al-jade')
+    gem(0,-1.07,2.15,.59,.53,.53,'al-lime',12,6)
+    gem(0,-1.48,2.02,.45,.29,.30,'al-cyan',12,5)
+    gem(0,-1.68,2.135,.21,.13,.128,'al-indigo')
+    gem(0,-1.62,1.906,.29,.19,.092,'al-indigo')
+    for side in (-1,1):
+        gem(side*.38,-.74,1.265,.183,.23,.53,'al-jade')
+        gem(side*.41,.72,1.245,.26,.35,.49,'al-lime')
+        for a,b in [(.39,-.92),(.46,.51)]:
+            gem(side*a,b,.868,.23,.30,.11,'al-indigo')
+            for i in range(3):
+                gem(side*a+(i-1)*.087,b-.216,.865,.034,.125,.056,'al-gold',8,4)
+        wing_feather(mesh,point,(side*.275,-1.09,floor+2.46),(side*.68,-.98,floor+2.99),
+                     .16,'al-jade','al-pink')
+        gem(side*.34,-1.491,2.298,.21,.103,.185,'al-pink')
+        gem(side*.338,-1.567,2.302,.148,.069,.125,'al-gold')
+        gem(side*.331,-1.618,2.303,.063,.049,.096,'al-indigo')
+        gem(side*.317,-1.654,2.335,.027,.022,.027,'cream',7,3)
+        for i in range(5):
+            gem(side*(.19+i*.067),-1.56+i*.062,1.995-i*.023,
+                .035,.045,.036,'al-pink' if i%2 else 'al-cyan',7,4)
+        for i in range(8):
+            f = i/7
+            wing_feather(mesh,point,(side*(.36+i*.059),.28+f*.19,floor+2.10-f*.26),
+                         (side*(1.73+1.22*sin(f*pi*.82)),.37+f*.85,floor+4.12-f*1.85),
+                         .235+f*.045,('al-jade','al-cyan','al-indigo','al-pink')[i%4],
+                         ('al-cyan','al-lime','al-pink','al-gold')[i%4])
+        for i in range(6):
+            f = i/5
+            wing_feather(mesh,point,(side*(.4+i*.075),.17+f*.15,floor+2.06),
+                         (side*(1.19+f*1.36),.23+f*.63,floor+2.90-f*.59),
+                         .157,('al-pink','al-indigo','al-cyan')[i%3],'al-gold')
+        for i in range(9):
+            gem(side*(.47-.068*abs(i%3-1)), -.57+i*.185,1.58+.22*sin(i*1.37),.105,.063,.071,
+                ('al-pink','al-indigo','al-cyan')[i%3],8,4)
+    gem(0,-1.42,2.418,.118,.072,.152,'al-indigo')
+    for i in range(4):
+        gem(0,-1.466+i*.052,2.45+i*.058,.055,.052,.063,'al-gold',8,4)
+    tail = [(0,1.08,1.8,.21),(.14,1.52,1.91,.19),(.42,1.87,2.11,.164),
+            (.79,2.06,2.41,.132),(1.13,2.09,2.71,.105),(1.39,1.93,2.96,.086),(1.40,1.62,3.15,.054)]
+    rings = [mesh.ring(*point(u,v,floor+h),w,w,8) for u,v,h,w in tail]
+    for i, (bottom, top) in enumerate(zip(rings,rings[1:])):
+        mesh.prism(bottom,top,('al-jade','al-lime','al-pink','al-cyan')[i%4])
+    gem(1.40,1.59,3.24,.12,.13,.21,'al-pink')
+    for i in range(14):
+        angle = i*2*pi/14
+        flowers(mesh,x+1.16*cos(angle),y+1.16*sin(angle),floor+.79,.142,16)
 
 
 def district(mesh, collection, materials):
-    for name, x0, x1, y0, y1, h, *slope in WALKS[3:]:
+    for name, x0, x1, y0, y1, h, *slope in LOWER_WALKS[3:]:
         if slope:
             other = slope[0]
             stairs(mesh, x0, x1, y0, y1, min(h,other), max(h,other), 'x', h>other)
         elif name != 'Belfry Walk':
             mesh.box((x0+x1)/2, (y0+y1)/2, h-.625, x1-x0, y1-y0, 1.25, 'basalt')
-    for x0, x1, y0, y1 in [(-6.5,6.5,56,68.1), (-15,15,68.1,92), (-7,7,92,95.5),
+    cobbles(mesh,-6.5,6.5,56,68.1,.9)
+    for x0, x1, y0, y1 in [(-15,15,68.1,92), (-7,7,92,95.5),
                             (-19,-15,73,87), (15,19,73,87)]:
-        paving(mesh, x0,x1,y0,y1,.9,1.36)
+        paving(mesh,x0,x1,y0,y1,.9,1.09)
     for s in [-1, 1]:
         paint = ('wine', 'cyan', 'ochre', 'pink', 'teal') if s<0 else ('ochre','jade','indigo','coral','cyan')
         for i, y in enumerate([59.25, 65.15, 70.6]):
@@ -557,7 +727,8 @@ def district(mesh, collection, materials):
         rail(mesh, s*27, 84.43, s*25.05, 84.43, 2.7)
         rail(mesh, s*30.95, 84.46, s*30.95, 98.89, 2.7)
         rail(mesh, s*27.05, 84.46, s*27.05, 96, 2.7)
-        rail(mesh, s*30.95, 98.89, s*29.03, 98.89, 2.7)
+        for a in (88.1,91.1):
+            skull_baluster(mesh,s*15.05,a,.9,-s*pi/2)
         for a,b in [(34.4,76.5),(34.4,83.4),(29,88.45),(29,94.2)]:
             lamp(mesh, a*s,b,2.7,'aqua')
         aqueduct(mesh, 29*s, 84.5, 29*s, 99, 2.70, -14.5, 4, 3, ('basalt','bronze','slate'))
@@ -570,20 +741,18 @@ def district(mesh, collection, materials):
             flowers(mesh, a,b,.95,.31,45)
     paving(mesh, -36,-25,75.5,84.5,2.7,1.28)
     paving(mesh, 25,36,75.5,84.5,2.7,1.28)
-    # The route's cross-deck overlaps the two side approaches; keep the junctions level.
-    aqueduct(mesh, -27,98,27,98,2.7,-16,4,8,('basalt','bronze','slate'))
-    for s in (-1, 1):
-        mesh.box(s*28,99.5,2.55,2,1,.3,'slate')
+    aqueduct(mesh,-27,98,27,98,2.7,-16,4,8,('basalt','bronze','slate'))
     rail(mesh,-6.95,95.44,6.95,95.44,.9)
     rail(mesh,-26.96,96.06,26.96,96.06,2.7)
-    rail(mesh,-29.02,99.95,29.02,99.95,2.7)
+    rail(mesh,-26.96,99.95,26.96,99.95,2.7)
     for x in (-20,-12,0,12,20):
         lamp(mesh,x,99.78,2.7,'aqua')
     for y in (58.0, 62.8, 66.2):
         bunting(mesh,-7.48,7.48,y,6.5,.88)
     for y in (71.2, 88.1):
         bunting(mesh,-17.65,17.65,y,8.35,1.28)
-    fountain(mesh)
+    ofrenda(mesh)
+    alebrije(mesh)
     mesh.box(0, 103.2, 4.42, 12.5, 6.15, 7.1, 'wine')
     mesh.box(0, 103.2, 8.03, 13.3, 6.83, .41, 'gold')
     mesh.box(0, 103.2, 8.44, 11.4, 5.58, .47, 'rose')
@@ -605,6 +774,121 @@ def district(mesh, collection, materials):
     skull(mesh, 0, 100.09, 8.81, 1.11)
 
 
+def market_stall(mesh, x, y, z, cloth):
+    mesh.box(x,y,z+.40,2.32,1.29,.80,'slate')
+    mesh.box(x,y,z+.82,2.56,1.56,.115,'sand')
+    mesh.box(x,y-.67,z+.39,2.10,.09,.55,cloth)
+    for s in (-1,1):
+        for a in (-1,1):
+            mesh.box(x+s*1.16,y+a*.68,z+1.14,.10,.10,2.28,'bronze')
+    for i in range(10):
+        a = x+(i-5)*.292
+        b = a+.294
+        for side in (-1,1):
+            low = y-.95 if side < 0 else y
+            high = y if side < 0 else y+.95
+            f = z+2.14 if side < 0 else z+2.46
+            r = z+2.46 if side < 0 else z+2.14
+            lower = [(a,low,f),(b,low,f),(b,high,r),(a,high,r)]
+            mesh.prism(lower,[(u,v,h+.065) for u,v,h in lower],cloth if i%2 else 'ivory')
+        mesh.box((a+b)/2,y-.94,z+2.095,.294,.059,.13,cloth if i%2 else 'ivory')
+    for i, xx in enumerate((x-.74,x,x+.74)):
+        mesh.drum(xx,y-.12,z+.92,.33,.245,.12,'bronze',10,.85)
+        for j in range(7):
+            theta = j*2*pi/7
+            mesh.gem(xx+.18*cos(theta),y-.12+.132*sin(theta),z+1.02,.079,.074,.084,
+                     ('petal2','jade','rose')[i],7,4)
+        mesh.gem(xx,y-.12,z+1.097,.089,.080,.072,('petal3','mint','coral')[i],7,4)
+    lantern(mesh,x+.86,y-.62,z+1.75,'peach',.52)
+
+
+def upper_district(mesh, collection, materials):
+    ramp_south, ramp_north = 99,111
+    low, plaza, crest = 2.7,5.4,8.1
+    for s in (-1,1):
+        left,right = sorted((27*s,31*s))
+        stairs(mesh,left,right,ramp_south,ramp_north,low,plaza,'y')
+        aqueduct(mesh,29*s,99,29*s,111,low-.13,-16,4.0,3,('basalt','indigo','slate'))
+        rail(mesh,s*27.035,99,s*27.035,111,low,plaza,'peach')
+        rail(mesh,s*30.965,99,s*30.965,111,low,plaza,'aqua')
+        rail(mesh,s*31.0,111.04,s*31.95,111.04,plaza)
+        rail(mesh,s*31.96,111.06,s*31.96,120.96,plaza)
+        rail(mesh,s*31.98,121.04,s*40.96,121.04,plaza)
+        rail(mesh,s*40.96,121.04,s*40.96,137.95,plaza)
+        rail(mesh,s*40.96,137.95,s*17.04,137.95,plaza)
+        rail(mesh,s*16.96,138.04,s*16.96,141.96,plaza)
+        rail(mesh,s*16.96,141.96,s*6.04,141.96,plaza)
+        rail(mesh,s*5.96,142,s*5.96,151,plaza,crest,'peach')
+        rail(mesh,s*6.02,151.05,s*18.96,151.05,crest)
+        rail(mesh,s*18.96,151.05,s*18.96,162.95,crest)
+        for a in (33.7,37.6):
+            skull_baluster(mesh,s*a,137.97,plaza,pi/2)
+        for a,b in [(34.5,121.22),(37,121.22),(39.4,121.22),(15.65,141.72)]:
+            flowers(mesh,s*a,b,plaza+.023,.29,36)
+        for i,x in enumerate((12.52,18.56)):
+            house(mesh,s*x,119.45,plaza,5.64,5.60,2+i%2,
+                  ('ochre','jade','rose','teal')[i+(2 if s>0 else 0)],0,True)
+        house(mesh,s*31.2,132.38,plaza,6.16,6.16,3,'pink' if s>0 else 'cyan',-s*pi/2,True)
+        house(mesh,s*31.8,132.9,plaza+8.25,4.92,5.55,2,'coral' if s>0 else 'lilac',-s*pi/2,True)
+        # Towers flank the stair without narrowing the open span below the arch.
+        a = s*7.62
+        mesh.box(a,152.02,crest+2.25,3.17,2.30,4.50,'indigo')
+        mesh.box(a,152.02,crest+.32,3.25,2.35,.64,'basalt')
+        mesh.box(a,152.02,crest+3.24,3.29,2.44,.16,'gold')
+        mesh.box(a,150.83,crest+2.66,1.01,.15,1.58,'eye')
+        mesh.gem(a,150.72,crest+2.70,.34,.09,.55,'amber',9,5)
+        mesh.drum(a,152.02,crest+4.60,1.92,1.51,.32,'gold',8,.92)
+        mesh.drum(a,152.02,crest+5.13,1.72,1.32,.83,'wine',8,.46)
+        mesh.gem(a,152.02,crest+5.77,.29,.29,.29,'orchid',8,4)
+    for x0,x1,n0,n1,h in [(-32,32,111,125,plaza), (-17,17,125,142,plaza),
+                           (-41,-32,121,125,plaza),(32,41,121,125,plaza),
+                           (-41,-17,125,138,plaza),(17,41,125,138,plaza),
+                           (-19,19,151,163,crest)]:
+        mesh.box((x0+x1)/2,(n0+n1)/2,h-.585,x1-x0,n1-n0,1.17,'basalt')
+        paving(mesh,x0,x1,n0,n1,h,1.09)
+    stairs(mesh,-6,6,142,151,plaza,crest,'y')
+    for a,b,c,d,h,w,n in [(-32,111,32,111,plaza,3.4,11),
+                            (-41,125,41,125,plaza,3.5,12),
+                            (-17,141,17,141,plaza,2.8,6),
+                            (-19,162,19,162,crest,3.0,7)]:
+        aqueduct(mesh,a,b,c,d,h-.17,-18,w,n,('basalt','indigo','bronze'))
+    rail(mesh,-26.98,111.04,26.98,111.04,plaza)
+    rail(mesh,-18.96,162.96,18.96,162.96,crest)
+    for a in (-17,-13,-9,-5,0,5,9,13,17):
+        skull_baluster(mesh,a,162.91,crest)
+    for a,b,h in UPPER_LAMPS:
+        for s in (-1,1):
+            lamp(mesh,s*a,b,h,'aqua' if a>12 else 'amber')
+    for a,b,cloth in UPPER_STALLS:
+        for s in (-1,1):
+            market_stall(mesh,s*a,b,plaza,cloth)
+    for y,w,h in [(114.3,13.7,plaza+6.16),(124.05,21.0,plaza+7.15),(134.3,14.2,plaza+5.45)]:
+        bunting(mesh,-w,w,y,h,.84)
+    for i in range(38):
+        a = i*2*pi/38
+        mesh.box(4.2*cos(a),131.45+4.2*sin(a),plaza+.028,.15,.53,.037,
+                 'bronze' if i%2 else 'gold',a+pi/4)
+    for a in (-13.1,-8.8,8.8,13.1):
+        for b in (126.2,139.9):
+            flowers(mesh,a,b,plaza+.015,.32,52)
+    for i in range(29):
+        x = (i-14)*.36
+        flowers(mesh,x,154.14,crest+.022,.19,16)
+    for s in (-1,1):
+        for i in range(6):
+            flowers(mesh,s*(8.1+i*1.45),162.38,crest+.022,.23,24)
+    p = frame(0,152.07,0)
+    arch(mesh,p,0,crest+2.43,5.68,3.46,.52,1.30,'indigo')
+    arch(mesh,frame(0,151.36,0),0,crest+2.45,5.75,3.53,.14,.20,'gold')
+    for i in range(23):
+        a = pi*i/22
+        mesh.gem(5.95*cos(a),151.192,crest+2.46+3.70*sin(a),.075,.078,.075,
+                 ('peach','aqua','amber','orchid')[i%4],7,3)
+    mesh.box(0,151.95,crest+6.32,7.62,.48,.75,'basalt')
+    sign(collection,materials,'MIRADOR DE LA CORONA',0,151.65,crest+6.16,.52)
+    skull(mesh,0,151.80,crest+7.53,.86)
+
+
 def hillside(mesh, x, y, w, d, tiers, base, seed_style):
     z = base
     for level in range(tiers):
@@ -624,11 +908,11 @@ def hillside(mesh, x, y, w, d, tiers, base, seed_style):
             xx, yy = u+radius_x*.76*sin(a), v-radius_y*.75*cos(a)
             house(mesh,xx,yy,z+.04,RNG.uniform(3.1,5.6),RNG.uniform(3.4,5.5),
                   RNG.choice([1, 1, 2, 2, 3]),RNG.choice(FACADES),a*.94,detailed)
-            if i%2==0:
-                shade = RNG.choice(['aqua','orchid','amber','peach'])
-                for k in range(2):
-                    mesh.gem(u+radius_x*1.055*sin(a+.14*k),v-radius_y*.97*cos(a+.14*k),z+.12,
-                             .11,.11,.13,shade,6,3)
+            for k in range(3 + int(i%2==0)):
+                t = a+(k-1.3)*.127
+                shade = ('aqua','orchid','amber','peach')[(i+k+level)%4]
+                mesh.gem(u+radius_x*1.057*sin(t),v-radius_y*.971*cos(t),z+.115,
+                         .096,.096,.112,shade,6,3)
         z += RNG.uniform(1.1,2.8)
     # Varied small caps and glowing bell towers, not monolithic full-height buildings.
     house(mesh,u,v,z,RNG.uniform(4.1,5.8),RNG.uniform(4.0,5.45),2,RNG.choice(FACADES),.14,True)
@@ -641,10 +925,10 @@ def skyline(mesh):
     blocks = [
         (-24,42,19,19,5,-13), (25,46,19,22,5,-13), (-32,65,24,22,7,-12), (38,65,25,24,6,-13),
         (-48,52,25,21,7,-14), (51,57,25,23,7,-14), (-52,89,29,24,8,-16), (50,97,25,25,8,-15),
-        (-28,109,23,22,7,-10), (31,111,24,22,8,-12), (-11,124,20,20,7,-14), (11,130,24,25,8,-11),
-        (-49,128,32,25,9,-10), (51,139,31,27,9,-10), (-74,102,28,26,8,-14), (78,94,30,27,8,-16),
-        (-75,148,32,26,9,-13), (77,151,32,28,9,-18), (-23,161,30,28,11,-11), (27,164,31,28,10,-9),
-        (1,185,34,28,11,-12), (-46,181,31,33,10,-18), (54,186,34,33,10,-15),
+        (-45,107,23,22,8,-10), (46,111,24,22,9,-12), (-55,129,20,20,9,-14), (55,132,24,25,9,-11),
+        (-61,143,32,25,9,-10), (59,151,31,27,10,-10), (-74,102,28,26,8,-14), (78,94,30,27,8,-16),
+        (-75,151,32,26,9,-13), (77,157,32,28,9,-18), (-28,178,30,26,11,-11), (29,181,31,28,11,-9),
+        (0,195,34,28,12,-12), (-50,185,31,33,10,-18), (56,190,34,33,10,-15),
         (-100,155,37,34,9,-14), (105,150,38,33,9,-16), (-74,202,37,34,10,-14), (83,204,37,33,9,-17),
         (-10,221,40,36,10,-12), (35,218,40,37,10,-15),
     ]
@@ -653,10 +937,10 @@ def skyline(mesh):
     for x, y, xx, yy, deck, base, w, spans in [
         (-48,54,-26,57,10,-15,4.1,4), (24,52,48,56,12,-15,4.4,4),
         (-52,84,-31,69,22,0,4.1,4), (35,69,51,94,21,-15,4.5,5),
-        (-49,100,-28,108,15,-15,4.4,4), (29,111,55,125,24,-14,4.2,5),
-        (-29,111,31,112,18,-14,4.7,7), (-49,131,50,142,34,-14,5.1,11),
-        (-74,139,-48,124,27,-14,4.0,5), (51,131,79,144,18,-14,4.2,5),
-        (-22,160,28,164,46,-2,4.5,7), (-43,183,50,186,32,-13,4.6,9),
+        (-49,98,-47,120,15,-15,4.4,4), (48,110,57,131,23,-14,4.2,5),
+        (-51,132,51,138,32,-14,5.1,1), (-50,171,51,173,25,-14,5.1,11),
+        (-74,139,-51,124,24,-14,4.0,5), (51,138,81,151,19,-14,4.2,5),
+        (-27,184,28,188,44,-2,4.5,7), (-51,189,51,193,32,-13,4.6,9),
     ]:
         aqueduct(mesh,x,y,xx,yy,deck,base,w,spans,('basalt','indigo',RNG.choice(['aqua','orchid','gold'])))
     mesh.box(0, 95, -20.25, 440, 380, .5, 'abyss')
@@ -696,7 +980,8 @@ def build():
     for name, generate in [('01 | The Marigold Crossing', crossing),
                            ('02 | Arrival terraces and checkpoint', lambda m: arrival(m, collection, materials)),
                            ('03 | Plaza, markets and Belfry Walk', lambda m: district(m, collection, materials)),
-                           ('04 | Terraced city and viaducts', skyline)]:
+                           ('04 | Terraced city and viaducts', skyline),
+                           ('05 | Lantern Quarter and Crown Overlook', lambda m: upper_district(m, collection, materials))]:
         mesh = Mesh(name)
         generate(mesh)
         mesh.finish(collection, materials)

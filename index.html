@@ -82,8 +82,10 @@
         </div>
       </div>
 
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> drag to look <b>·</b> scroll to zoom</div>
+      <span class="reticle" aria-hidden="true"></span>
+      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" aria-label="Touch movement controls">
+        <span class="touch-hint">Drag the scene to look</span>
         <button data-key="KeyW" aria-label="Walk forward">↑</button>
         <button data-key="KeyA" aria-label="Walk left">←</button>
         <button data-key="KeyS" aria-label="Walk backward">↓</button>
@@ -92,12 +94,12 @@
 
       <aside class="route plaque" aria-label="District map">
         <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
-        <svg class="route-map" viewBox="0 0 140 112" aria-hidden="true">
-          <path class="map-line" d="M70 105V33M70 43H28V21H112V43H70"/>
-          <path class="map-dash" d="M8 21h14m96 0h14M8 43h14m96 0h14m-42 45h22"/>
-          <circle cx="70" cy="72" r="4"/><circle cx="70" cy="43" r="7"/>
-          <path class="map-dash" d="M70 11v-7l-2 3m2-3 2 3"/>
-          <circle id="map-marker" cx="70" cy="99" r="3.7"/>
+        <svg id="district-plan" class="route-map" aria-hidden="true">
+          <g transform="scale(1 -1)">
+            <g id="map-regions"></g>
+            <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
+            <circle id="map-marker" r="3.2"/>
+          </g>
         </svg>
         <span id="route-name">Puente de Flores</span>
       </aside>

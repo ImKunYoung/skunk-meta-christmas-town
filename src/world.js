@@ -10,12 +10,17 @@ import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url
 import { createCharacter } from './character.js';
 import { floorAt } from '../shared/navigation.js';
 
+const EYE_HEIGHT = 1.64;
+const FIRST_PERSON_FOV = 64;
+const VISTA_FOV = 57;
+const START_PITCH = 0.035;
+
 function firmament() {
   const material = new THREE.ShaderMaterial({
     uniforms: {
-      zenith: { value: new THREE.Color('#23163a') },
-      horizon: { value: new THREE.Color('#7463a4') },
-      night: { value: new THREE.Color('#342451') },
+      zenith: { value: new THREE.Color('#191a3c') },
+      horizon: { value: new THREE.Color('#6862a3') },
+      night: { value: new THREE.Color('#2e2755') },
       cloud: { value: new THREE.Color('#b573ad') },
       lunar: { value: new THREE.Color('#ffe1a9') },
     },
@@ -116,7 +121,7 @@ export function createWorld(canvas, names) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.13;
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2('#665787', 0.0102);
+  scene.fog = new THREE.FogExp2('#5e548c', 0.0092);
   scene.add(new THREE.HemisphereLight('#dec6ef', '#8b5377', 1.72));
   const key = new THREE.DirectionalLight('#fff1d8', 1.73);
   key.position.set(-19, 31, 16);
@@ -128,21 +133,16 @@ export function createWorld(canvas, names) {
   const petals = driftingPetals();
   scene.add(sky, petals);
 
-  const camera = new THREE.PerspectiveCamera(57, 1, 0.09, 520);
+  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 520);
   const post = new EffectComposer(renderer);
   post.addPass(new RenderPass(scene, camera));
   post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.36, 0.42, 1.04));
   post.addPass(new OutputPass());
   const actors = new Map();
-  const aim = new THREE.Vector3();
-  const position = new THREE.Vector3();
-  const lookedAt = new THREE.Vector3();
   let width;
   let height;
-  let snap = true;
   let yaw = 0;
-  let pitch = 0.435;
-  let distance = 6.7;
+  let pitch = START_PITCH;
 
   function resize() {
     width = canvas.clientWidth;
@@ -168,8 +168,8 @@ export function createWorld(canvas, names) {
         draco.dispose();
       }
     },
-    add(player, remote) {
-      actors.set(player.id, createCharacter(scene, names, player, remote));
+    add(player) {
+      actors.set(player.id, createCharacter(scene, names, player));
     },
     update(id, x, north, angle) {
       actors.get(id)?.update(x, north, angle);
@@ -182,36 +182,29 @@ export function createWorld(canvas, names) {
       for (const actor of actors.values()) actor.dispose();
       actors.clear();
       yaw = 0;
-      pitch = 0.435;
-      distance = 6.7;
-      snap = true;
+      pitch = START_PITCH;
     },
     look(dx, dy) {
-      yaw -= dx * 0.006;
-      pitch = THREE.MathUtils.clamp(pitch + dy * 0.0038, 0.16, 0.87);
-    },
-    zoom(delta) {
-      distance = THREE.MathUtils.clamp(distance + delta * 0.008, 3.8, 14.2);
+      yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
+      pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
     },
     frame(time, dt, player) {
+      const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
+      if (camera.fov !== fov) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
       if (player) {
         const { x, north } = player;
-        const floor = floorAt(x, north) ?? 0;
-        const sx = Math.sin(yaw);
-        const nz = Math.cos(yaw);
-        const behind = distance * Math.cos(pitch);
-        position.set(x - sx * behind, floor + 1.18 + distance * Math.sin(pitch), -north + nz * behind);
-        aim.set(x + sx * 4.25, floor + 2.12, -north - nz * 4.25);
+        const eye = floorAt(x, north) + EYE_HEIGHT;
+        const horizontal = Math.cos(pitch);
+        camera.position.set(x, eye, -north);
+        camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
       } else {
         const p = time * 0.07;
-        position.set(-12.8 + Math.sin(p) * 1.25, 7.65 + Math.cos(p) * 0.6, 19 + Math.sin(p) * 0.7);
-        aim.set(3.7, 10.2, -54);
+        camera.position.set(-12.8 + Math.sin(p) * 1.25, 7.65 + Math.cos(p) * 0.6, 19 + Math.sin(p) * 0.7);
+        camera.lookAt(3.7, 10.2, -54);
       }
-      const mix = snap ? 1 : 1 - Math.exp(-dt * 11);
-      snap = false;
-      camera.position.lerp(position, mix);
-      lookedAt.lerp(aim, mix);
-      camera.lookAt(lookedAt);
       camera.updateMatrixWorld();
       sky.position.copy(camera.position);
       petals.material.uniforms.elapsed.value = time;

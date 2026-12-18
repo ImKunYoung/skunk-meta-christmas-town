@@ -20,7 +20,7 @@ function piece(parent, shape, material, x, y, z, sx, sy, sz) {
   return o;
 }
 
-export function createCharacter(scene, names, player, remote) {
+export function createCharacter(scene, names, player) {
   const root = new Group();
   const dy = floorAt(player.x, player.north);
   root.position.set(player.x, dy, -player.north);
@@ -64,15 +64,12 @@ export function createCharacter(scene, names, player, remote) {
   marker.position.y = 0.027;
   root.add(marker);
 
-  let label;
-  if (remote) {
-    label = document.createElement('span');
-    label.className = 'avatar-name';
-    label.textContent = player.name;
-    label.style.setProperty('--avatar-color', player.color);
-    label.hidden = true;
-    names.append(label);
-  }
+  const label = document.createElement('span');
+  label.className = 'avatar-name';
+  label.textContent = player.name;
+  label.style.setProperty('--avatar-color', player.color);
+  label.hidden = true;
+  names.append(label);
   root.rotation.y = -player.angle;
   const target = new Vector3(player.x, dy, -player.north);
   const projected = new Vector3();
@@ -88,7 +85,7 @@ export function createCharacter(scene, names, player, remote) {
     animate(camera, frameWidth, frameHeight, dt) {
       const dx = target.x - root.position.x;
       const dz = target.z - root.position.z;
-      const follow = remote ? 1 - Math.exp(-dt * 17) : 1;
+      const follow = 1 - Math.exp(-dt * 17);
       const da = -angle - root.rotation.y;
       root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * (1 - Math.exp(-dt * 16));
       root.position.lerp(target, follow);
@@ -102,20 +99,18 @@ export function createCharacter(scene, names, player, remote) {
         leg.rotation.x = swing * 0.58;
         arm.rotation.x = -swing * 0.43;
       }
-      if (label) {
-        projected.copy(root.position);
-        const near = projected.distanceToSquared(camera.position) < 30 ** 2;
-        projected.y += 1.91;
-        projected.project(camera);
-        label.hidden = !near || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1;
-        if (!label.hidden) {
-          label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameWidth}px,${(0.5 - projected.y * 0.5) * frameHeight}px,0) translate(-50%,-100%)`;
-        }
+      projected.copy(root.position);
+      const near = projected.distanceToSquared(camera.position) < 30 ** 2;
+      projected.y += 1.91;
+      projected.project(camera);
+      label.hidden = !near || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1;
+      if (!label.hidden) {
+        label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameWidth}px,${(0.5 - projected.y * 0.5) * frameHeight}px,0) translate(-50%,-100%)`;
       }
     },
     dispose() {
       scene.remove(root);
-      label?.remove();
+      label.remove();
       coat.dispose();
     },
   };
