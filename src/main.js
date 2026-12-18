@@ -1,6 +1,6 @@
 import './style.css';
 import { createWorld } from './world.js';
-import { canMove, regionAt, RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import { canMove, regionAt, RUN_SPEED, walks, WALK_SPEED } from '../shared/navigation.js';
 
 const get = id => document.getElementById(id);
 const canvas = get('world');
@@ -15,6 +15,8 @@ const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const mapMarker = get('map-marker');
+const mapAim = get('map-aim');
+const lookHint = get('look-hint');
 const routeName = get('route-name');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
@@ -30,6 +32,12 @@ const captions = {
   'Lantern Street': 'Calle de las Luces',
   'Plaza of Memories': 'Plaza de los Recuerdos',
   'Belfry Walk': 'Paseo del Campanario',
+  'Terrace Stair': 'Escalinata del Barrio',
+  'Lantern Quarter': 'Barrio de las Luces',
+  'West Gallery': 'Galería Poniente',
+  'East Gallery': 'Galería Oriente',
+  'Sky Stair': 'Escalera del Cielo',
+  'Crown Overlook': 'Mirador de la Corona',
 };
 
 let world;
@@ -39,6 +47,30 @@ let dirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
 let place;
+let drag;
+
+function drawMap() {
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  const regions = get('map-regions');
+  for (const [, x0, x1, n0, n1, floor, end] of walks) {
+    west = Math.min(west, x0);
+    east = Math.max(east, x1);
+    south = Math.min(south, n0);
+    north = Math.max(north, n1);
+    const walk = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    walk.setAttribute('x', x0);
+    walk.setAttribute('y', n0);
+    walk.setAttribute('width', x1 - x0);
+    walk.setAttribute('height', n1 - n0);
+    if (Math.max(floor, end ?? floor) > 2.7) walk.classList.add('high-route');
+    regions.append(walk);
+  }
+  get('district-plan').setAttribute('viewBox', `${west - 5} ${-north - 5} ${east - west + 10} ${north - south + 10}`);
+}
+drawMap();
 
 function visitorRow(player, own) {
   const item = document.createElement('li');
@@ -63,9 +95,11 @@ function updatePlace() {
     locationLabel.textContent = area;
     routeName.textContent = captions[area] ?? area;
   }
-  const y = north < 42 ? 105 - (north + 8) * 0.66 : north < 80 ? 72 - (north - 42) * 0.76 : 43 - (north - 80) * 1.19;
-  mapMarker.setAttribute('cx', (70 + x * 1.45).toFixed(2));
-  mapMarker.setAttribute('cy', y.toFixed(2));
+  const easting = x.toFixed(2);
+  const northing = north.toFixed(2);
+  mapMarker.setAttribute('cx', easting);
+  mapMarker.setAttribute('cy', northing);
+  mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
 }
 
 function setChatOpen(open) {
@@ -89,10 +123,9 @@ function say({ name, color, text }) {
 
 function arrive(packet) {
   self = packet.self;
-  world.add(self, false);
   for (const player of packet.players) {
     others.set(player.id, player);
-    world.add(player, true);
+    world.add(player);
   }
   updatePresence();
   updatePlace();
@@ -101,6 +134,7 @@ function arrive(packet) {
 }
 
 function returnToLanding(message) {
+  releaseLook();
   socket = undefined;
   self = undefined;
   place = undefined;
@@ -148,7 +182,7 @@ get('join-form').addEventListener('submit', event => {
         break;
       case 'join':
         others.set(packet.player.id, packet.player);
-        world.add(packet.player, true);
+        world.add(packet.player);
         updatePresence();
         break;
       case 'move':
@@ -162,7 +196,6 @@ get('join-form').addEventListener('submit', event => {
       case 'position':
         self.x = packet.x;
         self.north = packet.north;
-        world.update(self.id, self.x, self.north, self.angle);
         updatePlace();
         break;
       case 'chat':
@@ -191,12 +224,13 @@ chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
 
 window.addEventListener('keydown', event => {
   if (!self) return;
-  if (document.activeElement === chatInput && event.key === 'Escape') {
-    chatInput.blur();
+  if (event.key === 'Escape') {
+    if (document.activeElement === chatInput) chatInput.blur();
+    releaseLook();
     return;
   }
   if (event.target instanceof HTMLInputElement) return;
-  if (event.key === 'Enter' && event.target === document.body) {
+  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
@@ -207,7 +241,10 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
-chatInput.addEventListener('focus', () => keys.clear());
+chatInput.addEventListener('focus', () => {
+  keys.clear();
+  releaseLook();
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) keys.clear(); });
 for (const button of document.querySelectorAll('[data-key]')) {
   button.addEventListener('pointerdown', event => {
@@ -218,25 +255,46 @@ for (const button of document.querySelectorAll('[data-key]')) {
   button.addEventListener('lostpointercapture', () => keys.delete(button.dataset.key));
 }
 
-let drag;
+function releaseLook() {
+  drag = undefined;
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+}
+
+function aim(dx, dy) {
+  world.look(dx, dy);
+  if (self.angle !== world.yaw) {
+    self.angle = world.yaw;
+    dirty = true;
+  }
+}
+
 canvas.addEventListener('pointerdown', event => {
-  if (!self || !event.isPrimary || event.button !== 0) return;
+  if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
   if (document.activeElement === chatInput) chatInput.blur();
   canvas.setPointerCapture(event.pointerId);
-  drag = [event.clientX, event.clientY];
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  if (event.pointerType === 'mouse') {
+    // If the browser denies pointer lock, the captured drag remains usable.
+    canvas.requestPointerLock?.()?.catch(() => {});
+  }
+});
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  if (locked) drag = undefined;
+  lookHint.textContent = locked ? 'Mouse look · Esc releases cursor' : 'Click or drag to look';
+});
+document.addEventListener('mousemove', event => {
+  if (self && document.pointerLockElement === canvas) aim(event.movementX, event.movementY);
 });
 canvas.addEventListener('pointermove', event => {
-  if (!event.isPrimary || !drag || !self) return;
-  world.look(event.clientX - drag[0], event.clientY - drag[1]);
-  drag[0] = event.clientX;
-  drag[1] = event.clientY;
+  if (!self || drag?.id !== event.pointerId || document.pointerLockElement === canvas) return;
+  aim(event.clientX - drag.x, event.clientY - drag.y);
+  drag.x = event.clientX;
+  drag.y = event.clientY;
 });
-canvas.addEventListener('lostpointercapture', () => { drag = undefined; });
-canvas.addEventListener('wheel', event => {
-  if (!self) return;
-  event.preventDefault();
-  world.zoom(event.deltaY * (event.deltaMode === 1 ? 16 : 1));
-}, { passive: false });
+canvas.addEventListener('lostpointercapture', event => {
+  if (drag?.id === event.pointerId) drag = undefined;
+});
 
 function walk(dt, time) {
   const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
@@ -252,12 +310,7 @@ function walk(dt, time) {
       self.north = n1;
     } else if (x !== x1 && canMove(x, north, x1, north)) self.x = x1;
     else if (north !== n1 && canMove(x, north, x, n1)) self.north = n1;
-    const heading = Math.atan2(Math.sin(angle), Math.cos(angle));
-    if (self.x !== x || self.north !== north || self.angle !== heading) {
-      self.angle = heading;
-      world.update(self.id, self.x, self.north, self.angle);
-      dirty = true;
-    }
+    if (self.x !== x || self.north !== north) dirty = true;
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
     const { x, north, angle } = self;

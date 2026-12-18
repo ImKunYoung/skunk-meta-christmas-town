@@ -1,6 +1,6 @@
 # Coco · Land of the Dead
 
-A fan-made, walkable district inspired by Pixar’s *Coco*. Cross the marigold aqueduct and customs gate, follow the papel picado into the Plaza of Memories, then take either stair up to the lookouts and Belfry Walk.
+A fan-made first-person city inspired by Pixar’s *Coco*. Cross the marigold aqueduct, follow the cobbled lantern street to the ofrenda and its winged alebrije, then climb from Belfry Walk into the Lantern Quarter and up to Crown Overlook.
 
 ## Visit locally
 
@@ -35,8 +35,9 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 
 ### Controls
 
-- **WASD / arrows:** walk. **Shift:** run. **Drag:** look around. **Scroll:** zoom.
-- **Enter:** focus chat. **Escape:** return to movement. A touch D-pad is available on touch screens.
+- **WASD / arrows:** walk in the direction you are looking. **Shift:** run.
+- **Mouse:** click the scene to capture the pointer and look; **Escape** releases it. If mouse capture is unavailable, drag to look. On touch screens, drag the scene to look and use the D-pad to walk.
+- **Enter:** focus chat and release the cursor. **Escape:** close chat input focus and return to movement.
 - **Leave:** leave the room and return to the crossing. Closing the tab removes the visitor when its connection closes; a heartbeat removes broken connections that never report a close.
 - Up to 24 visitors share positions and live chat. Chat is plain text, with no replay for new or returning visitors. No accounts, database, browser storage, or durable chat/session history.
 
@@ -69,15 +70,18 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 
 | Feature | Dimensions |
 | --- | --- |
-| Walkable district envelope | 72 m east–west × 108 m north–south |
+| Walkable district envelope | 82 m east–west × 171 m north–south |
+| Connected floor footprints | 5,172 m² before walls, props and edge clearance; about 2.2× the previous district |
 | Marigold Bridge deck | 45.5 m × 8.4 m |
-| Visitor / market doorway | About 1.76 m tall / 1.09 m wide × 2.16 m tall |
+| First-person eye / visitor / market doorway | 1.64 m eye height / about 1.76 m tall / 1.09 m wide × 2.16 m tall |
 | Arrival stairs | Six 0.15 m rises, 1 m treads |
 | Plaza floor / Belfry Walk | 0.9 m / 2.7 m above the bridge |
 | Lookout stairs | Twelve 0.15 m rises, 0.5 m treads |
 | Plaza / rear elevated crossing | 30 m × 24 m / 58 m long |
+| Lantern Quarter / Crown Overlook | 5.4 m / 8.1 m above the bridge |
+| Crown Overlook deck | 38 m × 12 m |
 
-The decorative city, distant aqueducts and abyss extend beyond the playable routes. Bridge and balcony edges, customs towers, market buildings and the central fountain block movement.
+The decorative city, distant aqueducts and abyss extend beyond the playable routes. Bridge and balcony edges, customs towers, market buildings, the ofrenda, and the alebrije’s plinth block movement. The district map shows the connected floors and your heading.
 
 ## Blender source
 
@@ -97,4 +101,5 @@ The shipped scene was built in Blender 5.3.1 via the registered `uvx blender-mcp
 ## Verification
 
 - `npm test`: navigation geometry and room protocol.
-- `npm run test:browser`: two isolated installed Chrome sessions, the walk from bridge to plaza and up to Belfry Walk, and same-origin restart. Set `BROWSER_CHANNEL=msedge` to use Edge. Screenshots: [arrival](evidence/01-arrival-vista.jpg), [multiplayer crossing](evidence/02-marigold-bridge-multiplayer.jpg), [plaza](evidence/03-plaza-street-level.jpg), [Belfry Walk](evidence/04-belfry-walk.jpg).
+- `npm run test:browser`: two isolated installed Chrome sessions; first-person mouse and touchscreen look, chat focus, a continuous walk from the bridge to Crown Overlook, and same-origin restart. Set `BROWSER_CHANNEL=msedge` to use Edge.
+- Screenshots: [arrival vista](evidence/01-arrival-vista.jpg), [multiplayer crossing](evidence/02-marigold-bridge-multiplayer.jpg), [ofrenda](evidence/03-plaza-street-level.jpg), [Belfry Walk](evidence/04-belfry-walk.jpg), [Lantern Quarter](evidence/05-lantern-quarter.jpg), [Crown Overlook](evidence/06-crown-overlook.jpg), [alebrije](evidence/07-plaza-alebrije.jpg), [touch look](evidence/08-touch-look.jpg).

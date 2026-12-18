@@ -20,8 +20,8 @@ async function serve(port = 0) {
   origin = `http://127.0.0.1:${service.http.address().port}`;
 }
 
-async function visit(width = 1440, height = 900) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+async function visit(width = 1440, height = 900, touch = false) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -61,22 +61,63 @@ async function shot(page, name) {
   await writeFile(path(name), bytes);
 }
 
-async function runTo(page, key, attr, target, decreasing = false) {
-  await page.keyboard.down('Shift');
+async function runTo(page, key, attr, target, { decreasing = false, sprint = true } = {}) {
+  if (sprint) await page.keyboard.down('Shift');
   await page.keyboard.down(key);
   try {
     await page.waitForFunction(([attr, value, decreasing]) => {
       const current = Number(document.querySelector('#map-marker').getAttribute(attr));
       return decreasing ? current <= value : current >= value;
-    }, [attr, target, decreasing], { timeout, polling: 105 });
+    }, [attr, target, decreasing], { timeout, polling: 70 });
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
     const area = await page.locator('#location').textContent();
     throw new Error(`${key}: ${attr} stalled at ${at}, aiming for ${target} in ${area}`, { cause });
   } finally {
     await page.keyboard.up(key);
-    await page.keyboard.up('Shift');
+    if (sprint) await page.keyboard.up('Shift');
   }
+}
+
+async function coordinate(page, axis) {
+  return Number(await page.locator('#map-marker').getAttribute(axis));
+}
+
+async function mouseAim(page, dx, dy) {
+  const x = 710;
+  const y = 390;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const locked = await page.evaluate(() => document.pointerLockElement === document.querySelector('#world'));
+  if (dx || dy) await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  await page.mouse.up();
+  return locked;
+}
+
+async function touchWalk(player) {
+  const { page, context } = player;
+  const input = await context.newCDPSession(page);
+  const touch = (type, ...touchPoints) => input.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const initial = await coordinate(page, 'cx');
+  await touch('touchStart', { x: 75, y: 336 });
+  await touch('touchMove', { x: 167, y: 347 });
+  await touch('touchMove', { x: 258, y: 360 });
+  await touch('touchEnd');
+
+  await page.waitForFunction(() => {
+    const turn = document.querySelector('#map-aim').getAttribute('transform').match(/rotate\(([-.0-9]+)\)/);
+    return Math.abs(Number(turn?.[1])) > 40;
+  }, null, { timeout });
+  const forward = await page.getByRole('button', { name: 'Walk forward' }).boundingBox();
+  await touch('touchStart', { x: forward.x + forward.width / 2, y: forward.y + forward.height / 2 });
+  try {
+    await page.waitForFunction(x => Number(document.querySelector('#map-marker').getAttribute('cx')) >= x + 1,
+      initial, { timeout, polling: 75 });
+  } finally {
+    await touch('touchEnd');
+  }
+  assert.equal(await page.evaluate(() => document.pointerLockElement), null);
 }
 
 async function noStorage({ page, context }) {
@@ -97,17 +138,31 @@ try {
   await join(a.page, 'Sol');
   const b = await visit(1040, 720);
   await join(b.page, 'Luna');
-  await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2'),
-    visibleName(a.page, 'Luna').waitFor({ timeout }), visibleName(b.page, 'Sol').waitFor({ timeout })]);
+  await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
+  await runTo(b.page, 'ArrowUp', 'cy', 9.5);
+  await visibleName(a.page, 'Luna').waitFor({ timeout });
   const before = await visibleName(a.page, 'Luna').boundingBox();
-  await runTo(b.page, 'ArrowUp', 'cy', 93, true);
+  await runTo(b.page, 'ArrowUp', 'cy', 13);
   await a.page.waitForFunction(([x0, y0]) => {
     const label = [...document.querySelectorAll('.avatar-name:not([hidden])')].find(el => el.textContent === 'Luna');
     if (!label) return false;
     const { x, y } = label.getBoundingClientRect();
     return Math.hypot(x - x0, y - y0) > 10;
   }, [before.x, before.y], { timeout, polling: 130 });
-  console.log('Two isolated Chrome contexts: both live avatars visible; Sol saw Luna move.');
+  assert.equal(await a.page.locator('.avatar-name').filter({ hasText: 'Sol' }).count(), 0);
+  await a.page.bringToFront();
+  const chatCapture = await mouseAim(a.page, 0, 0);
+  await a.page.keyboard.press('Enter');
+  await a.page.waitForFunction(() =>
+    document.activeElement === document.querySelector('#chat-input') && !document.pointerLockElement, null, { timeout });
+  const northBeforeChat = await coordinate(a.page, 'cy');
+  await a.page.keyboard.type('wasd');
+  assert.equal(await a.page.getByRole('textbox', { name: 'Message' }).inputValue(), 'wasd');
+  assert.equal(await coordinate(a.page, 'cy'), northBeforeChat);
+  await a.page.getByRole('textbox', { name: 'Message' }).fill('');
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.evaluate(() => document.activeElement.id), '');
+  console.log(`First-person chat: Enter focused chat and released ${chatCapture ? 'pointer lock' : 'look controls'}; typing did not move the visitor; Escape blurred chat.`);
 
   const literal = '<b>Viva la luz</b>';
   await send(a.page, literal);
@@ -118,7 +173,10 @@ try {
   await noStorage(a);
   await noStorage(b);
   await shot(a.page, '02-marigold-bridge-multiplayer');
-  console.log('Two-way live chat, literal HTML as text; no cookies, local/session storage, IndexedDB, or Cache Storage.');
+  await a.page.keyboard.press('Escape');
+  await runTo(a.page, 'ArrowUp', 'cy', 19);
+  await visibleName(b.page, 'Sol').waitFor({ timeout });
+  console.log('Two Chrome contexts saw each other from first person and saw remote movement; two-way text chat and no browser storage.');
 
   await b.page.getByRole('button', { name: 'Leave' }).click();
   await query(a.page, '#presence-count', '1');
@@ -138,28 +196,54 @@ try {
   await c.context.close();
   console.log('Leave button and abrupt browser closure both cleared the avatar; both rejoins started with empty chat.');
 
-  await a.page.mouse.click(757, 419);
-  await runTo(a.page, 'ArrowUp', 'cy', 73, true);
+  await a.page.bringToFront();
+  await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
-  await runTo(a.page, 'ArrowUp', 'cy', 58, true);
+  await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
-  await runTo(a.page, 'ArrowUp', 'cy', 49, true);
+  await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
   await a.page.getByRole('button', { name: 'Hide chat' }).click();
   await shot(a.page, '03-plaza-street-level');
-  await runTo(a.page, 'ArrowUp', 'cy', 46.5, true);
-  await runTo(a.page, 'ArrowRight', 'cx', 83.5);
-  await runTo(a.page, 'ArrowUp', 'cy', 43, true);
-  await runTo(a.page, 'ArrowRight', 'cx', 112);
+  await runTo(a.page, 'ArrowUp', 'cy', 75.25, { sprint: false });
+  await runTo(a.page, 'ArrowRight', 'cx', 9.15, { sprint: false });
+  await runTo(a.page, 'ArrowUp', 'cy', 80.15, { sprint: false });
+  await shot(a.page, '07-plaza-alebrije');
+  await runTo(a.page, 'ArrowRight', 'cx', 27.69, { sprint: false });
   await query(a.page, '#location', 'East Lookout');
-  await runTo(a.page, 'ArrowUp', 'cy', 36, true);
+  await runTo(a.page, 'ArrowUp', 'cy', 86.12);
   await query(a.page, '#location', 'Belfry Walk');
-  await a.page.mouse.move(780, 410);
-  await a.page.mouse.down();
-  await a.page.mouse.move(882, 416, { steps: 8 });
-  await a.page.mouse.up();
   await shot(a.page, '04-belfry-walk');
-  console.log('Walked in the rendered city: bridge → gate → lantern street → plaza → east stairs/lookout → Belfry Walk.');
+  await runTo(a.page, 'ArrowUp', 'cy', 103);
+  await query(a.page, '#location', 'Terrace Stair');
+  await runTo(a.page, 'ArrowUp', 'cy', 112.6);
+  await query(a.page, '#location', 'Lantern Quarter');
+  await runTo(a.page, 'ArrowLeft', 'cx', 0.33, { decreasing: true });
+  await runTo(a.page, 'ArrowUp', 'cy', 117.7);
+  await shot(a.page, '05-lantern-quarter');
+  await runTo(a.page, 'ArrowUp', 'cy', 145.2);
+  await query(a.page, '#location', 'Sky Stair');
+  await runTo(a.page, 'ArrowUp', 'cy', 156.2);
+  await query(a.page, '#location', 'Crown Overlook');
+  console.log('Continuous first-person walk: marigold bridge → gate → plaza → Belfry Walk → Lantern Quarter → Crown Overlook.');
+
+  const xBeforeLook = await coordinate(a.page, 'cx');
+  const mouseLocked = await mouseAim(a.page, 146, -30);
+  await a.page.waitForFunction(() => {
+    const turn = document.querySelector('#map-aim').getAttribute('transform').match(/rotate\(([-.0-9]+)\)/);
+    return Number(turn?.[1]) < -24;
+  }, null, { timeout });
+  await runTo(a.page, 'ArrowUp', 'cx', xBeforeLook + 1, { sprint: false });
+  await a.page.keyboard.press('Escape');
+  await shot(a.page, '06-crown-overlook');
+  console.log(`Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`);
+
+  const mobile = await visit(436, 748, true);
+  await join(mobile.page, 'Mar');
+  await touchWalk(mobile);
+  await shot(mobile.page, '08-touch-look');
+  await mobile.context.close();
+  console.log('Mobile touchscreen drag changed heading; the forward D-pad walked along that direction.');
 
   await service.stop();
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });

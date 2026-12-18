@@ -31,6 +31,20 @@ test('bridge and balcony edges, gate towers, market walls, and the ofrenda block
   assert.ok(!canStand(-36, 80), 'lookout drops are impassable');
   assert.ok(!canMove(9, 38, 1, 45), 'a move cannot cut through a gate tower');
   assert.ok(!canStand(10, 70), 'market building occupies the corner of the plaza');
-  assert.ok(!canMove(0, 74, 0, 89), 'a move cannot tunnel through the fountain');
+  assert.ok(!canMove(0, 74, 0, 89), 'a move cannot tunnel through the ofrenda');
+  assert.ok(!canStand(9.2, 84.85), 'the alebrije pedestal has a solid base');
   traverse([[0, 74], [4.2, 74], [4.2, 86], [0, 89]]);
+});
+
+test('both terrace stairs lead from the belfry to the galleries and the Crown Overlook', () => {
+  for (const side of [-1, 1]) {
+    traverse([[side * 28, 97], [side * 28, 113], [side * 28, 124], [side * 37, 124], [side * 37, 136],
+      [side * 25, 136], [side * 25, 126], [side * 2, 126], [side * 2, 132], [0, 141],
+      [0, 146], [0, 156], [side * 12, 160]]);
+    assert.ok(Math.abs(floorAt(side * 28, 105) - 4.05) < 1e-8);
+  }
+  assert.equal(regionAt(0, 132)[0], 'Lantern Quarter');
+  assert.equal(floorAt(0, 156), 8.1);
+  assert.ok(!canStand(14, 119), 'a lantern market building has solid walls');
+  assert.ok(!canStand(0, 162.9), 'the overlook has a guarded drop');
 });
