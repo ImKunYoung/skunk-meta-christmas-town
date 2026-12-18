@@ -43,7 +43,7 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 
 ## Production release for OCI
 
-GitHub Actions runs tests and builds on pushes and pull requests. Successful pushes and manual runs publish a `coco-release-<commit SHA>` artifact under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for the production steps below. The workflow does not connect to or deploy to OCI.
+GitHub Actions runs tests and builds on pushes and pull requests. Successful pushes and manual runs publish a `coco-release-<commit SHA>` artifact under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for a manual release, or enable automatic installation on OCI below.
 
 Target: `free-tier-amd-2` in `ap-osaka-1`, `VM.Standard.E2.1.Micro` (AMD x86-64, 1 OCPU, 1 GiB RAM). Build off-host so the VM runs just the production Node process.
 
@@ -65,6 +65,28 @@ NODE_ENV=production HOST=127.0.0.1 PORT=4173 PUBLIC_ORIGIN=https://coco.example.
 Replace the example URL with the final HTTPS origin, with no path. `PUBLIC_ORIGIN` requires a loopback bind. Do not use `npm start` on the VM: it rebuilds the client. Node and the production packages are sufficient; do not copy `node_modules` from the build machine.
 
 Use an HTTPS reverse proxy for that hostname. Forward the page, assets, and `/room` to `http://127.0.0.1:4173`, preserve the public `Host` and browser `Origin` headers, and forward WebSocket upgrades. Players open the same public HTTPS URL; the browser uses `wss://` on that origin. Keep the Node port private. A Node restart clears the district.
+
+### Enable automatic deployment
+
+On the VM, provision an unprivileged deployment account with SSH key access, Node.js 24 and npm on its noninteractive PATH, and a persistent user systemd manager (an administrator can run `loginctl enable-linger <account>`). Under that account save the following as `~/.config/systemd/user/coco.service`, replacing the example HTTPS origin. Run `systemctl --user daemon-reload` and `systemctl --user enable coco.service`; the first deployment starts it.
+
+```ini
+[Unit]
+Description=Coco district
+
+[Service]
+WorkingDirectory=%h/coco/current
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=4173 PUBLIC_ORIGIN=https://coco.example.com
+ExecStart=/usr/bin/env node server/index.js
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Ensure the systemd service PATH also contains Node. Keep the HTTPS reverse proxy as described above, and ensure the Actions runner can reach SSH without opening the Node port. In GitHub, create environment `oci-production` restricted to `ImKunYoung/coco-land-of-the-dead`. Add environment secrets `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY`, and `OCI_KNOWN_HOSTS` (the VM host key verified out of band, in OpenSSH known_hosts format). Set the **repository** Actions variable `OCI_DEPLOY_ENABLED=true` only after those prerequisites are ready.
+
+A successful push on that branch, or a manual run on it, installs the same verified artifact into `~/coco/releases`, switches `current`, and restarts the service. If restart or the loopback HTTP check fails, it restores the previous release (or stops the first release). Keep at least one previous release and prune obsolete release directories as needed. Deployments clear active multiplayer sessions.
 
 ## Scene scale
 
