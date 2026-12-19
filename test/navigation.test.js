@@ -186,3 +186,37 @@ test('every generated building and stall doorstep is reachable on foot from the 
     assert.fail(`${unreachable.length} of ${entrances.length} doorsteps are unreachable [x, north, floor]: ${JSON.stringify(unreachable)}`);
   }
 });
+
+test('all curved promenades, cafe, shops, gym, tunnel, crystal cave, and candlelit shrine are reachable on foot', () => {
+  const { spots } = district;
+  assert.ok(Array.isArray(spots) && spots.length >= 9, 'expected curved interactive spots');
+  const step = 0.75;
+  const [sx, sy] = spawns[0];
+  const queue = [[0, 0, 0]];
+  const seen = new Set(['0,0,0']);
+  const reached = new Set();
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (let head = 0; head < queue.length; head++) {
+    const [gx, gn, fl] = queue[head];
+    const x = sx + gx * step;
+    const north = sy + gn * step;
+    for (const s of spots) {
+      if (!reached.has(s.id) && Math.hypot(x - s.x, north - s.north) < 3.0 && Math.abs(fl - s.floor) < 1.0) {
+        reached.add(s.id);
+      }
+    }
+    if (reached.size === spots.length) break;
+    for (const [dx, dn] of dirs) {
+      const nx = gx + dx;
+      const nn = gn + dn;
+      const nf = moveFloor(x, north, sx + nx * step, sy + nn * step, fl);
+      if (nf === undefined) continue;
+      const key = `${nx},${nn},${Math.round(nf * 20)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push([nx, nn, nf]);
+    }
+  }
+  const missing = spots.filter(s => !reached.has(s.id)).map(s => s.id);
+  assert.deepEqual(missing, [], `unreachable curved spots: ${missing.join(', ')}`);
+});

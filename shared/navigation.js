@@ -1,6 +1,8 @@
 import district from './district.json' with { type: 'json' };
 
 export const { spawns, walks } = district;
+export const quads = district.quads ?? [];
+export const spots = district.spots ?? [];
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
 export const PLAYER_RADIUS = 0.33;
@@ -19,6 +21,10 @@ const LEVEL_SIZE = 2;
 const cells = new Map();
 const levelAt = height => Math.floor(height / LEVEL_SIZE);
 const cellAt = (x, north) => cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(north / CELL_SIZE));
+
+// Unified surfaces array: axis-aligned walks first, followed by curved ribbon quads.
+// Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.
+const surfaces = [...walks, ...quads];
 
 function index(kind, item, x0, x1, n0, n1, bottom, top) {
   const east = Math.floor(x1 / CELL_SIZE);
@@ -47,6 +53,14 @@ for (let i = 0; i < walks.length; i++) {
   const [, x0, x1, n0, n1, h0, h1 = h0] = walks[i];
   index('surfaces', i, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
 }
+for (let q = 0; q < quads.length; q++) {
+  const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] = quads[q];
+  const x0 = Math.min(ax, bx, cx, dx);
+  const x1 = Math.max(ax, bx, cx, dx);
+  const n0 = Math.min(ay, by, cy, dy);
+  const n1 = Math.max(ay, by, cy, dy);
+  index('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
+}
 // Expand obstacle bounds by the player footprint and by the range of blocked foot heights.
 for (const box of district.boxes) {
   const [x0, x1, n0, n1, bottom, top] = box;
@@ -60,19 +74,48 @@ for (const circle of district.circles) {
     bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
 }
 
+function pointInQuad(region, x, north) {
+  const [, ax, ay, bx, by, cx, cy, dx, dy] = region;
+  const c1 = (bx - ax) * (north - ay) - (by - ay) * (x - ax);
+  const c2 = (cx - bx) * (north - by) - (cy - by) * (x - bx);
+  const c3 = (dx - cx) * (north - cy) - (dy - cy) * (x - cx);
+  const c4 = (ax - dx) * (north - dy) - (ay - dy) * (x - dx);
+  const eps = 1e-6;
+  return (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps)
+    || (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps);
+}
+
 function heightAt(region, x, north) {
+  if (region.length >= 10) {
+    const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] = region;
+    if (h0 === h1) return h0;
+    const sx = (ax + bx) * 0.5;
+    const sy = (ay + by) * 0.5;
+    const ex = (cx + dx) * 0.5;
+    const ey = (cy + dy) * 0.5;
+    const vx = ex - sx;
+    const vy = ey - sy;
+    const lenSq = vx * vx + vy * vy;
+    const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
+    return h0 + t * (h1 - h0);
+  }
   const [, x0, x1, n0, n1, h0, h1, axis] = region;
   if (!axis) return h0;
   const t = axis === 'x' ? (x - x0) / (x1 - x0) : (north - n0) / (n1 - n0);
   return h0 + t * (h1 - h0);
 }
 
+function containsPoint(region, x, north) {
+  if (region.length >= 10) return pointInQuad(region, x, north);
+  return x >= region[1] && x <= region[2] && north >= region[3] && north <= region[4];
+}
+
 function closestIn(candidates, x, north, nearFloor, limit, best = -1) {
   if (!candidates) return best;
   for (let i = candidates.length - 1; i >= 0; i--) {
     const id = candidates[i];
-    const region = walks[id];
-    if (x < region[1] || x > region[2] || north < region[3] || north > region[4]) continue;
+    const region = surfaces[id];
+    if (!containsPoint(region, x, north)) continue;
     const delta = Math.abs(heightAt(region, x, north) - nearFloor);
     // As before, later routes name shared boundaries at the same height.
     if (delta < limit || (delta === limit && id > best)) {
@@ -95,10 +138,10 @@ function nearestSurface(x, north, nearFloor, maxDelta = Infinity) {
     const found = closestIn(cell.levels.get(h)?.surfaces, x, north, nearFloor, limit, best);
     if (found === best) continue;
     best = found;
-    limit = Math.abs(heightAt(walks[best], x, north) - nearFloor);
+    limit = Math.abs(heightAt(surfaces[best], x, north) - nearFloor);
   }
   if (best === -1 && maxDelta === Infinity) best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
-  return walks[best];
+  return surfaces[best];
 }
 
 export function regionAt(x, north, nearFloor = 0) {
