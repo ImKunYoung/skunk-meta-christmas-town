@@ -324,7 +324,7 @@ class Layout:
             rec['sound'] = sound
         self.npcs.append(rec)
 
-    def add_speaker(self, speaker_id, name, theme, x, y, z, radius=62.0, ref_dist=11.0, volume=1.0):
+    def add_speaker(self, speaker_id, name, theme, x, y, z, radius=7.0, ref_dist=1.5, volume=1.0):
         """Invisible spatial park audio emitter (zero visible geometry in Blender or Three.js)."""
         self.speakers.append({
             'id': speaker_id,

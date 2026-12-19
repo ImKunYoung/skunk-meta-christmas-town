@@ -270,6 +270,77 @@ function classifySurface(placeName = '') {
   return 'stone';
 }
 
+export const DEFAULT_SPEAKER_RADIUS = 7.0;
+export const DEFAULT_SPEAKER_REF_DIST = 1.5;
+export const SPEAKER_VERTICAL_WEIGHT = 2.0;
+export const NPC_AUDIO_MAX_DIST = 4.5;
+export const NPC_AUDIO_REF_DIST = 0.8;
+export const NPC_VERTICAL_WEIGHT = 2.0;
+
+export function speakerAttenuation(distance, radius = DEFAULT_SPEAKER_RADIUS, refDist = DEFAULT_SPEAKER_REF_DIST) {
+  if (distance >= radius) return 0;
+  if (distance <= refDist) return 1;
+  const span = Math.max(0.001, radius - refDist);
+  const u = 1 - (distance - refDist) / span;
+  return Math.pow(u, 2.2);
+}
+
+export function npcAttenuation(distance, maxDist = NPC_AUDIO_MAX_DIST, refDist = NPC_AUDIO_REF_DIST) {
+  if (distance >= maxDist) return 0;
+  if (distance <= refDist) return 1;
+  const span = Math.max(0.001, maxDist - refDist);
+  const u = 1 - (distance - refDist) / span;
+  return Math.pow(u, 2.2);
+}
+
+export function evaluateSpeakers(listener, speakers = speakerDefs) {
+  const forwardX = Math.sin(listener.yaw ?? 0);
+  const forwardN = Math.cos(listener.yaw ?? 0);
+  const rightX = forwardN;
+  const rightN = -forwardX;
+
+  const themeWeight = {};
+  const themePanSum = {};
+  let nearestDist = Infinity;
+  let nearestSpk = null;
+
+  for (const spk of speakers) {
+    const dx = spk.x - listener.x;
+    const dn = spk.north - listener.north;
+    const df = (spk.floor - listener.floor) * SPEAKER_VERTICAL_WEIGHT;
+    const d = Math.hypot(dx, dn, df);
+    const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
+    const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
+    const atten = speakerAttenuation(d, radius, refDist);
+    if (atten <= 0) continue;
+
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestSpk = spk;
+    }
+
+    const w = atten * (spk.volume ?? 1.0);
+    const horiz = Math.max(0.01, Math.hypot(dx, dn));
+    const pan = ((dx * rightX + dn * rightN) / horiz) * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
+    themeWeight[spk.theme] = (themeWeight[spk.theme] ?? 0) + w;
+    themePanSum[spk.theme] = (themePanSum[spk.theme] ?? 0) + pan * w;
+  }
+
+  const ranked = Object.entries(themeWeight).sort((a, b) => b[1] - a[1]);
+  const top2 = ranked.slice(0, 2);
+  const totalW = top2.reduce((acc, [, w]) => acc + w, 0);
+  const presence = Math.min(1.0, totalW);
+
+  return {
+    top2,
+    totalW,
+    presence,
+    themePanSum,
+    activeSpeaker: nearestSpk?.name ?? '',
+    activeTheme: nearestSpk?.theme ?? '',
+  };
+}
+
 export function createCocoAudio() {
   let ctx = null;
   let master = null;
@@ -281,11 +352,11 @@ export function createCocoAudio() {
   let muted = false;
   let unlocked = false;
 
-  // Per-theme smooth crossfade state (all 8 themes!)
+  // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
   const themeState = {};
   for (const key of Object.keys(THEMES)) {
     themeState[key] = {
-      gain: key === 'bridge_overture' ? 0.35 : 0.0,
+      gain: 0.0,
       targetGain: 0.0,
       pan: 0.0,
       targetPan: 0.0,
@@ -299,7 +370,7 @@ export function createCocoAudio() {
   let footstepDist = 0;
   let footLeft = true;
   let activeSpeakerName = '';
-  let activeThemeName = 'bridge_overture';
+  let activeThemeName = '';
 
   function ensureContext() {
     if (ctx) {
@@ -841,17 +912,17 @@ export function createCocoAudio() {
     const rightX = forwardN;
     const rightN = -forwardX;
 
-    // Rank nearby NPCs within 14m (prefer top 3 closest so Plaza trio harmonizes richly!)
+    // Rank nearby NPCs within a very tight 4.5m proximity bubble
     const near = [];
     for (const a of agents) {
       const dx = a.x - listener.x;
       const dn = a.north - listener.north;
-      const df = (a.floor - listener.floor) * 1.5;
+      const df = (a.floor - listener.floor) * NPC_VERTICAL_WEIGHT;
       const d = Math.hypot(dx, dn, df);
-      if (d < 14.0) {
+      const atten = npcAttenuation(d);
+      if (atten >= 0.03) {
         const horiz = Math.max(0.01, Math.hypot(dx, dn));
         const pan = ((dx * rightX + dn * rightN) / horiz) * 0.78;
-        const atten = Math.pow(Math.max(0, 1 - Math.max(0, d - 1.4) / 12.6), 1.65);
         near.push({ a, d, pan, atten });
       }
     }
@@ -959,61 +1030,18 @@ export function createCocoAudio() {
     if (!ctx || ctx.state !== 'running' || muted || !listener) return;
     const now = ctx.currentTime;
 
-    // 1. Evaluate all 36 INVISIBLE spatial speakers to compute per-theme blend & stereo pan!
-    const forwardX = Math.sin(listener.yaw);
-    const forwardN = Math.cos(listener.yaw);
-    const rightX = forwardN;
-    const rightN = -forwardX;
+    // 1. Evaluate all 36 INVISIBLE spatial speakers with tight local range (silent outside!)
+    const {
+      top2,
+      totalW,
+      presence,
+      themePanSum,
+      activeSpeaker,
+      activeTheme,
+    } = evaluateSpeakers(listener, speakerDefs);
 
-    const themeWeight = {};
-    const themePanSum = {};
-    let nearestDist = Infinity;
-    let nearestSpk = null;
-
-    for (const spk of speakerDefs) {
-      const dx = spk.x - listener.x;
-      const dn = spk.north - listener.north;
-      const df = (spk.floor - listener.floor) * 1.45;
-      const d = Math.hypot(dx, dn, df);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearestSpk = spk;
-      }
-      const radius = spk.radius ?? 60;
-      const refDist = spk.refDist ?? 12;
-      if (d >= radius) continue;
-
-      let w;
-      if (d <= refDist) {
-        w = 1.0;
-      } else {
-        const u = 1 - (d - refDist) / (radius - refDist);
-        w = u * u * (3 - 2 * u); // silky smooth Hermite rolloff
-      }
-      w *= spk.volume ?? 1.0;
-
-      const horiz = Math.max(0.01, Math.hypot(dx, dn));
-      const pan = ((dx * rightX + dn * rightN) / horiz) * Math.min(0.45, d / (refDist * 1.6) * 0.45);
-      themeWeight[spk.theme] = (themeWeight[spk.theme] ?? 0) + w;
-      themePanSum[spk.theme] = (themePanSum[spk.theme] ?? 0) + pan * w;
-    }
-
-    // Keep gentle distant wonderland theme echo even at extreme hilltops far from speakers
-    if (Object.keys(themeWeight).length === 0 && nearestSpk) {
-      themeWeight[nearestSpk.theme] = 0.22;
-      themePanSum[nearestSpk.theme] = 0;
-    }
-    if (nearestSpk) {
-      activeSpeakerName = nearestSpk.name;
-      activeThemeName = nearestSpk.theme;
-    }
-
-    // Pick top 2 active musical themes & normalize gently so crossing zones crossfades seamlessly!
-    const ranked = Object.entries(themeWeight).sort((a, b) => b[1] - a[1]);
-    const top2 = ranked.slice(0, 2);
-    const totalW = top2.reduce((acc, [, w]) => acc + w, 0);
-    // Preserve clear proximity swell: closer to invisible speakers = louder music (up to 1.0)
-    const presence = Math.min(1.0, Math.max(0.20, totalW));
+    activeSpeakerName = activeSpeaker;
+    activeThemeName = activeTheme;
 
     for (const [key, st] of Object.entries(themeState)) {
       const match = top2.find(([k]) => k === key);
@@ -1025,8 +1053,9 @@ export function createCocoAudio() {
         st.targetGain = 0;
         st.targetPan = 0;
       }
-      const smooth = 1 - Math.exp(-dt * 1.45);
+      const smooth = 1 - Math.exp(-dt * 3.6);
       st.gain += (st.targetGain - st.gain) * smooth;
+      if (st.targetGain === 0 && st.gain < 0.005) st.gain = 0;
       st.pan += (st.targetPan - st.pan) * smooth;
 
       // Lookahead note scheduler (~140ms ahead) for zero-jitter theme-park music!
