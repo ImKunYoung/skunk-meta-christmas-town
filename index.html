@@ -67,42 +67,41 @@
         </div>
       </header>
 
-      <div class="chat plaque">
-        <header>
-          <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> Plaza chat</h2>
-          <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
-        </header>
-        <div id="chat-body">
-          <p id="chat-empty">Say hello to the other side.</p>
-          <ol id="chat-log" aria-label="Chat messages" aria-live="polite"></ol>
-          <form id="chat-form" autocomplete="off">
-            <input id="chat-input" aria-label="Message" placeholder="Write a message…" maxlength="280" required />
-            <button type="submit" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-          </form>
+      <div class="side-panels">
+        <div class="chat plaque">
+          <header>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> Plaza chat</h2>
+            <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
+          </header>
+          <div id="chat-body">
+            <p id="chat-empty">Say hello to the other side.</p>
+            <ol id="chat-log" aria-label="Chat messages" aria-live="polite"></ol>
+            <form id="chat-form" autocomplete="off">
+              <input id="chat-input" aria-label="Message" placeholder="Write a message…" maxlength="280" required />
+              <button type="submit" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+            </form>
+          </div>
         </div>
+
+        <aside class="route plaque" aria-label="District map">
+          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
+          <svg id="district-plan" class="route-map" aria-hidden="true">
+            <g transform="scale(1 -1)">
+              <g id="map-regions"></g>
+              <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
+              <circle id="map-marker" r="3.2"/>
+            </g>
+          </svg>
+          <span id="route-name">Puente de Flores</span>
+        </aside>
       </div>
 
       <span class="reticle" aria-hidden="true"></span>
       <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
-      <div class="touch-controls" aria-label="Touch movement controls">
-        <span class="touch-hint">Drag the scene to look</span>
-        <button data-key="KeyW" aria-label="Walk forward">↑</button>
-        <button data-key="KeyA" aria-label="Walk left">←</button>
-        <button data-key="KeyS" aria-label="Walk backward">↓</button>
-        <button data-key="KeyD" aria-label="Walk right">→</button>
+      <div class="touch-controls" role="group" aria-label="Movement joystick">
+        <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
+        <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
       </div>
-
-      <aside class="route plaque" aria-label="District map">
-        <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
-        <svg id="district-plan" class="route-map" aria-hidden="true">
-          <g transform="scale(1 -1)">
-            <g id="map-regions"></g>
-            <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
-            <circle id="map-marker" r="3.2"/>
-          </g>
-        </svg>
-        <span id="route-name">Puente de Flores</span>
-      </aside>
     </section>
   </body>
 </html>

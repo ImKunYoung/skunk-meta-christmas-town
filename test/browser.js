@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { createCityServer } from '../server/index.js';
+import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
 
 const evidence = new URL('../evidence/', import.meta.url);
 await mkdir(evidence, { recursive: true });
@@ -95,29 +96,124 @@ async function mouseAim(page, dx, dy) {
   return locked;
 }
 
-async function touchWalk(player) {
-  const { page, context } = player;
+// The map publishes position periodically. Measure between two publications using
+// capped frame time so a slow software renderer doesn't look like a slower stick.
+function touchSpeed(page) {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const marker = document.querySelector('#map-marker');
+    const north = () => Number(marker.getAttribute('cy'));
+    const initial = north();
+    let start;
+    let previous;
+    let elapsed = 0;
+    const deadline = performance.now() + 5_000;
+    function frame(time) {
+      const position = north();
+      if (start === undefined && position > initial) start = position;
+      else if (start !== undefined) {
+        elapsed += Math.min((time - previous) / 1000, 0.05);
+        if (position - start >= 0.85) return resolve((position - start) / elapsed);
+      }
+      if (time >= deadline) return reject(new Error('Joystick did not sustain forward movement'));
+      previous = time;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }));
+}
+
+async function touchLayout(page) {
+  const stick = await page.locator('.touch-controls').boundingBox();
+  const chat = await page.locator('.chat').boundingBox();
+  const map = await page.locator('.route').boundingBox();
+  assert.ok(stick.x + stick.width < Math.min(chat.x, map.x), 'Joystick must be left of both panels');
+  assert.ok(chat.y + chat.height < map.y, 'Chat must not cover the map');
+}
+
+async function touchWalk({ page, context }) {
   const input = await context.newCDPSession(page);
   const touch = (type, ...touchPoints) => input.send('Input.dispatchTouchEvent', { type, touchPoints });
-  const initial = await coordinate(page, 'cx');
-  await touch('touchStart', { x: 75, y: 336 });
-  await touch('touchMove', { x: 167, y: 347 });
-  await touch('touchMove', { x: 258, y: 360 });
-  await touch('touchEnd');
+  const { x, y, width, height } = await page.locator('#joystick').boundingBox();
+  const point = (dx, dy) => ({ id: 1, x: x + width / 2 + dx, y: y + height / 2 + dy });
+  const position = () => page.locator('#map-aim').getAttribute('transform');
+  const resting = async () => {
+    // Let the final pre-release position publish before checking for drift.
+    await page.waitForTimeout(120);
+    const stopped = await position();
+    await page.waitForTimeout(260);
+    assert.equal(await position(), stopped);
+  };
 
+  const initial = await position();
+  await touch('touchStart', point(0, 0));
+  await resting();
+  assert.equal(await position(), initial, 'Centered stick must not move');
+  await touch('touchMove', point(0, -10));
+  const slow = await touchSpeed(page);
+  assert.ok(Math.abs(slow - WALK_SPEED) < 0.5, `Near-center drag: ${slow} units/s`);
+  await touch('touchMove', point(0, -80));
+  const fast = await touchSpeed(page);
+  assert.ok(Math.abs(fast - RUN_SPEED) < 0.5, `Full drag: ${fast} units/s`);
+
+  const east = await coordinate(page, 'cx');
+  const north = await coordinate(page, 'cy');
+  await touch('touchMove', point(30, -30));
+  await page.waitForFunction(([east, north]) => {
+    const marker = document.querySelector('#map-marker');
+    return Number(marker.getAttribute('cx')) > east + 0.3 && Number(marker.getAttribute('cy')) > north + 0.3;
+  }, [east, north], { timeout: 5_000 });
+
+  const look = { id: 2, x: 325, y: 336 };
+  await touch('touchStart', point(0, -50), look);
+  await touch('touchMove', point(0, -50), { ...look, x: look.x + 65 });
   await page.waitForFunction(() => {
     const turn = document.querySelector('#map-aim').getAttribute('transform').match(/rotate\(([-.0-9]+)\)/);
-    return Math.abs(Number(turn?.[1])) > 40;
-  }, null, { timeout });
-  const forward = await page.getByRole('button', { name: 'Walk forward' }).boundingBox();
-  await touch('touchStart', { x: forward.x + forward.width / 2, y: forward.y + forward.height / 2 });
-  try {
-    await page.waitForFunction(x => Number(document.querySelector('#map-marker').getAttribute('cx')) >= x + 1,
-      initial, { timeout, polling: 75 });
-  } finally {
-    await touch('touchEnd');
-  }
+    return Number(turn?.[1]) < -12;
+  }, null, { timeout: 5_000 });
+  const afterLook = await coordinate(page, 'cy');
+  await page.waitForFunction(north => Number(document.querySelector('#map-marker').getAttribute('cy')) > north + 0.5,
+    afterLook, { timeout: 5_000 });
+  await touch('touchEnd');
+  await resting();
   assert.equal(await page.evaluate(() => document.pointerLockElement), null);
+
+  await touch('touchStart', point(0, 28));
+  await touchSpeedBackward(page);
+  await touch('touchCancel');
+  await resting();
+}
+
+async function touchSpeedBackward(page) {
+  const north = await coordinate(page, 'cy');
+  await page.waitForFunction(north => Number(document.querySelector('#map-marker').getAttribute('cy')) < north - 0.3,
+    north, { timeout: 5_000 });
+}
+
+async function mobileControls(saveEvidence = false) {
+  const mobile = await visit(436, 748, true);
+  const { page, context } = mobile;
+  try {
+    await join(page, 'Mar');
+    assert.equal(await page.locator('#chat-toggle').getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#chat-body').isVisible(), false);
+    await touchLayout(page);
+    await page.getByRole('button', { name: 'Show chat' }).tap();
+    assert.ok(await page.locator('#chat-body').isVisible());
+    await touchLayout(page);
+    await page.getByRole('button', { name: 'Hide chat' }).tap();
+    await touchWalk(mobile);
+    if (saveEvidence) await shot(page, '08-touch-look');
+    for (const [width, height] of [[320, 568], [740, 320]]) {
+      await page.setViewportSize({ width, height });
+      await touchLayout(page);
+      await page.getByRole('button', { name: 'Show chat' }).tap();
+      await touchLayout(page);
+      await page.getByRole('button', { name: 'Hide chat' }).tap();
+    }
+  } finally {
+    await context.close();
+  }
+  console.log('Mobile joystick: neutral, variable speed, diagonal and reverse movement, simultaneous touch look, release/cancel, and panel layout.');
 }
 
 async function noStorage({ page, context }) {
@@ -126,13 +222,8 @@ async function noStorage({ page, context }) {
     (await indexedDB.databases()).length, (await caches.keys()).length]), [0, 0, 0, 0]);
 }
 
-try {
-  await serve();
+async function districtTour() {
   const port = service.http.address().port;
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--disable-backgrounding-occluded-windows',
-  ] });
   const a = await visit();
   await shot(a.page, '01-arrival-vista');
   await join(a.page, 'Sol');
@@ -238,12 +329,7 @@ try {
   await shot(a.page, '06-crown-overlook');
   console.log(`Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`);
 
-  const mobile = await visit(436, 748, true);
-  await join(mobile.page, 'Mar');
-  await touchWalk(mobile);
-  await shot(mobile.page, '08-touch-look');
-  await mobile.context.close();
-  console.log('Mobile touchscreen drag changed heading; the forward D-pad walked along that direction.');
+  await mobileControls(true);
 
   await service.stop();
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
@@ -255,6 +341,18 @@ try {
   await noStorage(a);
   assert.deepEqual(errors, []);
   console.log('Server restart on the same origin: one new visitor, empty chat and storage; no browser errors.');
+}
+
+try {
+  await serve();
+  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
+    '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+  ] });
+  if (process.argv.includes('--touch')) {
+    await mobileControls();
+    assert.deepEqual(errors, []);
+  } else await districtTour();
 } finally {
   if (browser) await browser.close();
   if (service?.http.listening) await service.stop();

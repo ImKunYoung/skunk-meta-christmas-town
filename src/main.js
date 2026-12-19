@@ -23,6 +23,9 @@ const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
+const joystick = get('joystick');
+const joystickThumb = get('joystick-thumb');
+const coarsePointer = matchMedia('(pointer: coarse)');
 const keys = new Set();
 const others = new Map();
 const walkKeys = new Set(['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
@@ -48,6 +51,7 @@ let lastMove = 0;
 let lastMessage = -Infinity;
 let place;
 let drag;
+let stick;
 
 function drawMap() {
   let west = Infinity;
@@ -129,26 +133,25 @@ function arrive(packet) {
   }
   updatePresence();
   updatePlace();
+  setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
 }
 
 function returnToLanding(message) {
-  releaseLook();
+  clearInput();
   socket = undefined;
   self = undefined;
   place = undefined;
   dirty = false;
   lastMessage = -Infinity;
   lastMove = 0;
-  keys.clear();
   others.clear();
   roster.replaceChildren();
   roster.parentElement.open = false;
   chatInput.value = '';
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
-  setChatOpen(true);
   world.clear();
   hud.hidden = true;
   arrival.hidden = false;
@@ -240,23 +243,62 @@ window.addEventListener('keydown', event => {
   keys.add(event.code);
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
-window.addEventListener('blur', () => keys.clear());
-chatInput.addEventListener('focus', () => {
+window.addEventListener('blur', clearInput);
+chatInput.addEventListener('focus', clearInput);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
+
+function clearInput() {
   keys.clear();
+  releaseStick();
   releaseLook();
+}
+
+function moveStick(event) {
+  if (stick?.id !== event.pointerId) return;
+  const dx = event.clientX - stick.x;
+  const dy = event.clientY - stick.y;
+  const distance = Math.hypot(dx, dy);
+  const travel = Math.min(distance / stick.radius, 1);
+  const scale = distance > stick.radius ? stick.radius / distance : 1;
+  joystickThumb.style.translate = `${dx * scale}px ${dy * scale}px`;
+  const deadZone = 0.15;
+  stick.speed = travel <= deadZone ? 0 : WALK_SPEED + (RUN_SPEED - WALK_SPEED) * (travel - deadZone) / (1 - deadZone);
+  stick.angle = Math.atan2(dx, -dy);
+}
+
+function releaseStick() {
+  if (!stick) return;
+  const { id } = stick;
+  stick = undefined;
+  joystickThumb.style.translate = '';
+  if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+}
+
+joystick.addEventListener('pointerdown', event => {
+  if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
+  event.preventDefault();
+  if (document.activeElement === chatInput) chatInput.blur();
+  const rect = joystick.getBoundingClientRect();
+  joystick.setPointerCapture(event.pointerId);
+  stick = {
+    id: event.pointerId,
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+    radius: (joystick.clientWidth - joystickThumb.offsetWidth) / 2,
+  };
+  moveStick(event);
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) keys.clear(); });
-for (const button of document.querySelectorAll('[data-key]')) {
-  button.addEventListener('pointerdown', event => {
-    event.preventDefault();
-    button.setPointerCapture(event.pointerId);
-    keys.add(button.dataset.key);
-  });
-  button.addEventListener('lostpointercapture', () => keys.delete(button.dataset.key));
+joystick.addEventListener('pointermove', moveStick);
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  joystick.addEventListener(type, event => { if (stick?.id === event.pointerId) releaseStick(); });
 }
 
 function releaseLook() {
-  drag = undefined;
+  if (drag) {
+    const { id } = drag;
+    drag = undefined;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  }
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
@@ -292,16 +334,18 @@ canvas.addEventListener('pointermove', event => {
   drag.x = event.clientX;
   drag.y = event.clientY;
 });
-canvas.addEventListener('lostpointercapture', event => {
-  if (drag?.id === event.pointerId) drag = undefined;
-});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(type, event => { if (drag?.id === event.pointerId) drag = undefined; });
+}
 
 function walk(dt, time) {
   const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
   const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
-  if (forward || right) {
-    const angle = world.yaw + Math.atan2(right, forward);
-    const distance = dt * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED);
+  if (forward || right || stick?.speed) {
+    const usingStick = stick?.speed > 0;
+    const angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
+    const speed = usingStick ? stick.speed : keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
+    const distance = dt * speed;
     const { x, north } = self;
     const x1 = x + Math.sin(angle) * distance;
     const n1 = north + Math.cos(angle) * distance;
