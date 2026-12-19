@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { canMove, floorAt, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
 import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
@@ -50,10 +50,10 @@ export function attachRoom(http, publicOrigin) {
     }
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
-    const player = { id: randomUUID(), name, color, x, north, angle: 0 };
+    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
     players.set(socket, {
       player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
-      floor: floorAt(x, north), mic: false, voiceAt: -Infinity, voiceCredit: 0,
+      mic: false, voiceAt: -Infinity, voiceCredit: 0,
     });
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
     broadcast({ type: 'join', player }, socket);
@@ -64,18 +64,19 @@ export function attachRoom(http, publicOrigin) {
     peer.credit = Math.min(MAX_CREDIT, peer.credit + (now - peer.moveAt) * (RUN_SPEED + 0.3) / 1000);
     peer.moveAt = now;
     const { player } = peer;
-    if (![x, north, angle].every(Number.isFinite)) return;
+    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
     const distance = Math.hypot(x - player.x, north - player.north);
-    if (distance > peer.credit || !canMove(player.x, player.north, x, north)) {
-      send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north }));
+    const floor = distance <= peer.credit ? moveFloor(player.x, player.north, x, north, player.floor) : undefined;
+    if (floor === undefined) {
+      send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
       return;
     }
     peer.credit -= distance;
     player.x = x;
     player.north = north;
+    player.floor = floor;
     player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
-    peer.floor = floorAt(x, north);
-    broadcast({ type: 'move', id: player.id, x, north, angle: player.angle }, socket);
+    broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket);
   }
 
   function relayVoice(socket, peer, data) {
@@ -88,7 +89,7 @@ export function attachRoom(http, publicOrigin) {
 
     for (const [target, listener] of players) {
       if (target === socket || target.readyState !== WebSocket.OPEN || target.bufferedAmount >= VOICE_BACKLOG) continue;
-      const volume = voiceVolume(peer.player, listener.player, peer.floor - listener.floor);
+      const volume = voiceVolume(peer.player, listener.player, peer.player.floor - listener.player.floor);
       if (!volume) continue;
       const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
       frame.write(peer.player.id, 0, VOICE_ID_BYTES, 'ascii');

@@ -39,21 +39,23 @@ test('visitors see live positions, do not receive old chat, and are removed on b
   const { origin, stop, port } = await start(t);
   const a = await connect(origin, 'Alma');
   const aSelf = a.welcome.self;
+  assert.equal(aSelf.floor, 0);
   assert.deepEqual(a.welcome.players, []);
   a.send({ type: 'chat', text: 'Only current visitors hear this.' });
   assert.equal((await a.take('chat')).text, 'Only current visitors hear this.');
 
   const b = await connect(origin, 'Beto');
-  assert.equal(b.welcome.players[0].id, aSelf.id);
-  assert.equal((await a.take('join')).player.id, b.welcome.self.id);
-  a.send({ type: 'move', x: 0.25, north: aSelf.north + 0.2, angle: 0.9 });
+  assert.deepEqual(b.welcome.players, [aSelf]);
+  assert.deepEqual((await a.take('join')).player, b.welcome.self);
+  a.send({ type: 'move', x: 0.25, north: aSelf.north + 0.2, floor: 12, angle: 0.9 });
   const moved = await b.take('move');
   assert.equal(moved.id, aSelf.id);
   assert.equal(moved.x, 0.25);
   assert.equal(moved.north, aSelf.north + 0.2);
+  assert.equal(moved.floor, aSelf.floor, 'the room ignores a submitted elevation');
   a.send({ type: 'move', x: 0, north: 81, angle: 0 });
   const corrected = await a.take('position');
-  assert.deepEqual(corrected, { type: 'position', x: moved.x, north: moved.north });
+  assert.deepEqual(corrected, { type: 'position', x: moved.x, north: moved.north, floor: aSelf.floor });
 
   b.send({ type: 'chat', text: '<b>Viva</b>' });
   assert.equal((await a.take('chat')).text, '<b>Viva</b>');

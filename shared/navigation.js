@@ -4,46 +4,156 @@ export const { spawns, walks } = district;
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
 export const PLAYER_RADIUS = 0.33;
+const PLAYER_HEIGHT = 1.76;
+const STEP_HEIGHT = 0.18;
+const SWEEP_SPACING = 0.16;
+const SWEEP_RISE = 0.1;
+const SUPPORT_RANGE = 0.22;
+const FLOOR_EPSILON = 1e-6;
 const diagonal = PLAYER_RADIUS * Math.SQRT1_2;
-const offsets = [[0, 0], [-PLAYER_RADIUS, 0], [PLAYER_RADIUS, 0], [0, -PLAYER_RADIUS], [0, PLAYER_RADIUS],
+const offsets = [[-PLAYER_RADIUS, 0], [PLAYER_RADIUS, 0], [0, -PLAYER_RADIUS], [0, PLAYER_RADIUS],
   [-diagonal, -diagonal], [-diagonal, diagonal], [diagonal, -diagonal], [diagonal, diagonal]];
 
-// Both runtimes use metres, with north matching Blender +Y (negative Three.js Z).
-export function regionAt(x, north) {
-  for (let i = walks.length - 1; i >= 0; i--) {
-    const w = walks[i];
-    if (x >= w[1] && x <= w[2] && north >= w[3] && north <= w[4]) return w;
+const CELL_SIZE = 4;
+const LEVEL_SIZE = 2;
+const cells = new Map();
+const levelAt = height => Math.floor(height / LEVEL_SIZE);
+const cellAt = (x, north) => cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(north / CELL_SIZE));
+
+function index(kind, item, x0, x1, n0, n1, bottom, top) {
+  const east = Math.floor(x1 / CELL_SIZE);
+  const north = Math.floor(n1 / CELL_SIZE);
+  const low = levelAt(bottom);
+  const high = levelAt(top);
+  for (let x = Math.floor(x0 / CELL_SIZE); x <= east; x++) {
+    let column = cells.get(x);
+    if (!column) cells.set(x, column = new Map());
+    for (let n = Math.floor(n0 / CELL_SIZE); n <= north; n++) {
+      let cell = column.get(n);
+      if (!cell) column.set(n, cell = { levels: new Map() });
+      // Keep an unbounded-height lookup for callers without a nearby surface.
+      if (kind === 'surfaces') (cell.surfaces ??= []).push(item);
+      for (let h = low; h <= high; h++) {
+        let level = cell.levels.get(h);
+        if (!level) cell.levels.set(h, level = {});
+        (level[kind] ??= []).push(item);
+      }
+    }
   }
 }
 
-export function floorAt(x, north, region = regionAt(x, north)) {
-  if (!region) return;
+// Both runtimes use metres, with north matching Blender +Y (negative Three.js Z).
+for (let i = 0; i < walks.length; i++) {
+  const [, x0, x1, n0, n1, h0, h1 = h0] = walks[i];
+  index('surfaces', i, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
+}
+// Expand obstacle bounds by the player footprint and by the range of blocked foot heights.
+for (const box of district.boxes) {
+  const [x0, x1, n0, n1, bottom, top] = box;
+  index('boxes', box, x0 - PLAYER_RADIUS, x1 + PLAYER_RADIUS, n0 - PLAYER_RADIUS, n1 + PLAYER_RADIUS,
+    bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+}
+for (const circle of district.circles) {
+  const [x, north, radius, bottom, top] = circle;
+  const reach = radius + PLAYER_RADIUS;
+  index('circles', circle, x - reach, x + reach, north - reach, north + reach,
+    bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+}
+
+function heightAt(region, x, north) {
   const [, x0, x1, n0, n1, h0, h1, axis] = region;
   if (!axis) return h0;
   const t = axis === 'x' ? (x - x0) / (x1 - x0) : (north - n0) / (n1 - n0);
   return h0 + t * (h1 - h0);
 }
 
-export function canStand(x, north) {
+function closestIn(candidates, x, north, nearFloor, limit, best = -1) {
+  if (!candidates) return best;
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const id = candidates[i];
+    const region = walks[id];
+    if (x < region[1] || x > region[2] || north < region[3] || north > region[4]) continue;
+    const delta = Math.abs(heightAt(region, x, north) - nearFloor);
+    // As before, later routes name shared boundaries at the same height.
+    if (delta < limit || (delta === limit && id > best)) {
+      best = id;
+      limit = delta;
+      if (delta === 0) break;
+    }
+  }
+  return best;
+}
+
+function nearestSurface(x, north, nearFloor, maxDelta = Infinity) {
+  const cell = cellAt(x, north);
+  if (!cell?.surfaces) return;
+  const range = Math.min(maxDelta, SUPPORT_RANGE);
+  const high = levelAt(nearFloor + range);
+  let limit = range;
+  let best = -1;
+  for (let h = levelAt(nearFloor - range); h <= high; h++) {
+    const found = closestIn(cell.levels.get(h)?.surfaces, x, north, nearFloor, limit, best);
+    if (found === best) continue;
+    best = found;
+    limit = Math.abs(heightAt(walks[best], x, north) - nearFloor);
+  }
+  if (best === -1 && maxDelta === Infinity) best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
+  return walks[best];
+}
+
+export function regionAt(x, north, nearFloor = 0) {
+  return nearestSurface(x, north, nearFloor);
+}
+
+export function floorAt(x, north, nearFloor = 0) {
+  const region = regionAt(x, north, nearFloor);
+  if (region) return heightAt(region, x, north);
+}
+
+function hasFooting(x, north, floor) {
+  const level = cellAt(x, north)?.levels.get(levelAt(floor));
+  const feet = floor + STEP_HEIGHT;
+  const head = floor + PLAYER_HEIGHT;
+  if (level?.boxes) {
+    for (const [x0, x1, n0, n1, bottom, top] of level.boxes) {
+      if (top <= feet || bottom >= head) continue;
+      const dx = Math.max(x0 - x, 0, x - x1);
+      const dn = Math.max(n0 - north, 0, north - n1);
+      if (dx * dx + dn * dn < PLAYER_RADIUS ** 2) return false;
+    }
+  }
+  if (level?.circles) {
+    for (const [cx, cn, radius, bottom, top] of level.circles) {
+      if (top <= feet || bottom >= head) continue;
+      if ((x - cx) ** 2 + (north - cn) ** 2 < (radius + PLAYER_RADIUS) ** 2) return false;
+    }
+  }
   for (const [dx, dn] of offsets) {
-    if (!regionAt(x + dx, north + dn)) return false;
-  }
-  for (const [x0, x1, n0, n1] of district.boxes) {
-    const dx = Math.max(x0 - x, 0, x - x1);
-    const dn = Math.max(n0 - north, 0, north - n1);
-    if (dx * dx + dn * dn < PLAYER_RADIUS ** 2) return false;
-  }
-  for (const [cx, cn, radius] of district.circles) {
-    if ((x - cx) ** 2 + (north - cn) ** 2 < (radius + PLAYER_RADIUS) ** 2) return false;
+    if (!nearestSurface(x + dx, north + dn, floor, SUPPORT_RANGE)) return false;
   }
   return true;
 }
 
-export function canMove(x0, n0, x1, n1) {
-  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, n1 - n0) / 0.16));
+export function canStand(x, north, floor) {
+  if (floor === undefined) floor = floorAt(x, north);
+  else if (!nearestSurface(x, north, floor, FLOOR_EPSILON)) return false;
+  return floor !== undefined && hasFooting(x, north, floor);
+}
+
+export function moveFloor(x0, n0, x1, n1, floor) {
+  if (floor === undefined) return;
+  if (x0 === x1 && n0 === n1) return canStand(x0, n0, floor) ? floor : undefined;
+  const dx = x1 - x0;
+  const dn = n1 - n0;
+  const steps = Math.ceil(Math.hypot(dx, dn) / SWEEP_SPACING);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    if (!canStand(x0 + (x1 - x0) * t, n0 + (n1 - n0) * t)) return false;
+    const x = i === steps ? x1 : x0 + dx * t;
+    const north = i === steps ? n1 : n0 + dn * t;
+    const region = nearestSurface(x, north, floor, SWEEP_RISE);
+    if (!region) return;
+    floor = heightAt(region, x, north);
+    if (!hasFooting(x, north, floor)) return;
   }
-  return true;
+  return floor;
 }

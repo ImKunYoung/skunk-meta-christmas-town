@@ -1,5 +1,4 @@
 import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, RingGeometry, SphereGeometry, Vector3 } from 'three';
-import { floorAt } from '../shared/navigation.js';
 
 const head = new SphereGeometry(1, 12, 9);
 const box = new BoxGeometry(1, 1, 1);
@@ -22,8 +21,7 @@ function piece(parent, shape, material, x, y, z, sx, sy, sz) {
 
 export function createCharacter(scene, names, player) {
   const root = new Group();
-  const dy = floorAt(player.x, player.north);
-  root.position.set(player.x, dy, -player.north);
+  root.position.set(player.x, player.floor, -player.north);
   scene.add(root);
   const coat = new MeshStandardMaterial({ color: player.color, roughness: 0.81 });
   const body = new Group();
@@ -71,15 +69,15 @@ export function createCharacter(scene, names, player) {
   label.hidden = true;
   names.append(label);
   root.rotation.y = -player.angle;
-  const target = new Vector3(player.x, dy, -player.north);
+  const target = root.position.clone();
   const projected = new Vector3();
   let angle = player.angle;
   let stride = 0;
   let pace = 0;
 
   return {
-    update(x, north, heading) {
-      target.set(x, floorAt(x, north) ?? root.position.y, -north);
+    update({ x, north, floor, angle: heading }) {
+      target.set(x, floor, -north);
       angle = heading;
     },
     animate(camera, frameWidth, frameHeight, dt) {
