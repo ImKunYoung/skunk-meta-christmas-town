@@ -18,6 +18,9 @@ from coco_geom import (
     UPPER_STALLS,
     aqueduct,
     arch,
+    build_fountain,
+    build_pergola,
+    build_planter,
     bunting,
     candle,
     cobbles,
@@ -32,7 +35,9 @@ from coco_geom import (
     paving,
     petal,
     place_bench,
+    place_bistro_seat,
     place_enterable_house,
+    place_gazebo_bench,
     rail,
     sign,
     skull,
@@ -144,9 +149,10 @@ def arrival(mesh, collection, inst_col, materials, archetypes):
         mesh.box(side * 4.12, cy, 1.53, 0.72, 1.82, 3.06, 'teal')
         mesh.box(side * 4.11, 41.56, 2.84, 0.91, 0.13, 0.35, 'gold')
 
-        for a, b in [(8.6, 38.7), (8.6, 48.65), (6.0, 54.85)]:
-            hz = 0.75 if b > 50 else 0.0
-            lamp(mesh, side * a, b, hz, 'peach')
+        # Perimeter-mounted lamps tucked cleanly against balustrade corners (never mid-walkway!)
+        for a, b in [(9.22, 37.95), (9.22, 49.55), (6.30, 55.25)]:
+            hz = 0.80 if b > 50 else 0.0
+            lamp(mesh, side * a, b, hz, 'peach', collide=False)
         x0, x1, y0, y1 = GATE_BRANCH
         rail(mesh, side * 9.44, 37.45, side * 9.44, y0, 0, lamp_color='peach')
         rail(mesh, side * 9.44, y1, side * 9.44, 49.98, 0, lamp_color='peach')
@@ -177,9 +183,11 @@ def arrival(mesh, collection, inst_col, materials, archetypes):
     for i in range(21):
         a = (i - 10) * 0.25
         flowers(mesh, a, 41.7, 7.54 + 0.29 * (1 - abs(i - 10) / 10), 0.24, 12)
-    # Arrival Plaza benches overlooking the Marigold Bridge (clear of y=47 gate stairs!)
-    place_bench(inst_col, mesh.layout, archetypes, 'arrival-west', 'Arrival Gate Bench West', -8.0, 39.2, 0.0, 0.0)
-    place_bench(inst_col, mesh.layout, archetypes, 'arrival-east', 'Arrival Gate Bench East', 8.0, 39.2, 0.0, 0.0)
+    # Arrival Plaza benches & glowing flower planters overlooking the Marigold Bridge (clear of y=47 gate stairs!)
+    place_bench(inst_col, mesh.layout, archetypes, 'arrival-west', 'Arrival Gate Bench West', -7.8, 39.2, 0.0, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'arrival-east', 'Arrival Gate Bench East', 7.8, 39.2, 0.0, 0.0)
+    build_planter(mesh, -5.2, 38.2, 0.0, 0.0, 1.4)
+    build_planter(mesh, 5.2, 38.2, 0.0, 0.0, 1.4)
 
 
 def portrait(mesh, x, y, z, w, h, paint):
@@ -324,7 +332,8 @@ def lantern_balcony(mesh, inst_col, archetypes, s):
     stairway(mesh, name, *mirrored(s, 21, 23.8), 83.5, 96, high, low, 'y')
     for x in (21, 23.8):
         rail(mesh, s * x, 83.5, s * x, 96, high, low, 'peach')
-    for x0, y0, x1, y1 in ((9.94, 54.84, 9.94, 91.96), (9.94, 54.84, 12.97, 54.84),
+    # Leave open portal at y ∈ [54.8, 58.2] on inner rail (x = ±9.94) for the Lantern Sky-Bridge!
+    for x0, y0, x1, y1 in ((9.94, 58.2, 9.94, 91.96), (9.94, 54.84, 12.97, 54.84),
                            (9.94, 91.96, 12.97, 91.96), (13.03, 79.44, 23.76, 79.44),
                            (23.76, 79.44, 23.76, 83.5), (13.03, 83.46, 21, 83.46)):
         rail(mesh, s * x0, y0, s * x1, y1, high, lamp_color='peach')
@@ -332,6 +341,9 @@ def lantern_balcony(mesh, inst_col, archetypes, s):
         place_enterable_house(inst_col, mesh.layout, archetypes, s * 15.15, y, high,
                               angle=-s * pi / 2, variant=(i + (3 if s > 0 else 0)),
                               name_prefix='Balcony', room_label='Lantern Balcony Casa')
+    # Cozy overlook bench at the north alcove of each Lantern Balcony
+    place_bench(inst_col, mesh.layout, archetypes, f'balcony-n-{"e" if s > 0 else "w"}',
+                'Lantern Balcony Overlook Bench', s * 11.45, 91.0, high, 0.0, 'Sit & Overlook Plaza')
 
 
 def district(mesh, collection, inst_col, materials, archetypes):
@@ -359,7 +371,9 @@ def district(mesh, collection, inst_col, materials, archetypes):
             place_enterable_house(inst_col, mesh.layout, archetypes, s * 11.15, y, 0.9,
                                   angle=-s * pi / 2, variant=two_story[(i + (0 if s < 0 else 3)) % len(two_story)],
                                   name_prefix='LanternSt', room_label='Lantern Street Shop')
-            lamp(mesh, s * (5.98 if y < 68 else 7.16), y, 0.9, 'amber' if i % 2 == 0 else 'aqua')
+        # Curb-aligned streetlamps tucked cleanly between shop fronts (zero mid-road poles!)
+        for ly, lcol in ((56.4, 'amber'), (61.9, 'aqua'), (67.9, 'amber')):
+            lamp(mesh, s * 8.65, ly, 0.9, lcol, collide=False)
         for i, (south, north, y) in enumerate(((68.15, 73, 70.75), (87, 92, 89.45))):
             deck(mesh, 'Plaza of Memories', *mirrored(s, 15, 20.2), south, north, 0.9)
             rail(mesh, s * 20.17, south + 0.04, s * 20.17, north - 0.04, 0.9)
@@ -370,8 +384,9 @@ def district(mesh, collection, inst_col, materials, archetypes):
         rail(mesh, s * 18.93, 73.04, s * 20.17, 73.04, 0.9)
         rail(mesh, s * 18.93, 86.96, s * 20.17, 87.04, 0.9)
         lantern_balcony(mesh, inst_col, archetypes, s)
-        for y in (74.9, 89.3):
-            lamp(mesh, s * 11.9, y, 0.9, 'amber')
+        # Perimeter plaza lamps tucked along outer plaza curbs (never blocking walking space!)
+        for y in (72.6, 87.4, 91.6):
+            lamp(mesh, s * 14.72, y, 0.9, 'amber', collide=False)
         for a in (77.06, 82.94):
             rail(mesh, s * 15.03, a + (a - 80) * 1.33, s * 18.94, a + (a - 80) * 1.33, 0.9)
             rail(mesh, s * 19.03, a, s * 24.94, a, 0.9, 2.7)
@@ -381,18 +396,19 @@ def district(mesh, collection, inst_col, materials, archetypes):
         rail(mesh, s * 6.95, 92, s * 6.95, 95.44, 0.9)
         rail(mesh, s * 25.05, 75.59, s * 25.05, 77, 2.7)
         rail(mesh, s * 25.05, 83, s * 25.05, 84.43, 2.7)
-        # Note: leave opening on outer edge of West Lookout (x=-36) and East Lookout (x=36) for curved promenades!
+        # Clean opening on outer edge of West/East Lookout (y ∈ [77.8, 82.2]) matching curved alleys!
         rail(mesh, s * 25.05, 75.59, s * 35.96, 75.59, 2.7)
-        rail(mesh, s * 35.96, 75.59, s * 35.96, 78.2, 2.7)
-        rail(mesh, s * 35.96, 81.8, s * 35.96, 84.43, 2.7)
+        rail(mesh, s * 35.96, 75.59, s * 35.96, 77.8, 2.7)
+        rail(mesh, s * 35.96, 82.2, s * 35.96, 84.43, 2.7)
         rail(mesh, s * 35.96, 84.43, s * 31, 84.43, 2.7)
         rail(mesh, s * 27, 84.43, s * 25.05, 84.43, 2.7)
         rail(mesh, s * 30.95, 84.46, s * 30.95, 98.89, 2.7)
         rail(mesh, s * 27.05, 84.46, s * 27.05, 96, 2.7)
         for a in (88.1, 91.1):
             skull_baluster(mesh, s * 20.17, a, 0.9, -s * pi / 2)
-        for a, b in [(34.4, 76.5), (34.4, 83.4), (29, 88.45), (29, 94.2)]:
-            lamp(mesh, a * s, b, 2.7, 'aqua')
+        # Mounted cleanly ON the outer balustrade curbs (fixes mid-road poles on Belfry Walk!)
+        for a, b in [(35.65, 75.95), (35.65, 84.05), (30.72, 88.45), (30.72, 94.2)]:
+            lamp(mesh, a * s, b, 2.7, 'aqua', collide=False)
         aqueduct(mesh, 29 * s, 84.5, 29 * s, 99, 2.70, -14.5, 4, 3, ('basalt', 'bronze', 'slate'), glow_trim='fuchsia')
         rail(mesh, s * 26.97, 100, s * 26.97, 106.89, 2.7)
         for i in range(4):
@@ -404,6 +420,17 @@ def district(mesh, collection, inst_col, materials, archetypes):
         for i in range(6):
             flowers(mesh, s * (6.45 + 1.02 * i), 92.81, 0.95, 0.31, 22)
 
+    # Connect West & East Lantern Balconies with a magical glowing Sky-Bridge right over Lantern Street!
+    deck(mesh, 'Lantern Balcony', -10.0, 10.0, 54.8, 58.2, 9.0, pave=True)
+    rail(mesh, -9.96, 54.84, 9.96, 54.84, 9.0, lamp_color='neon-gold')
+    rail(mesh, -9.96, 58.16, 9.96, 58.16, 9.0, lamp_color='fuchsia')
+    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.6, 2.9, 0.24, 0.34, 'bronze', segs=12)
+    arch(mesh, frame(0.0, 56.5, 0.0), 0.0, 9.0 + 1.2, 3.48, 2.78, 0.08, 0.14, 'neon-gold', segs=12)
+    place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-w', 'Lantern Sky-Bridge Bench West',
+                -5.6, 57.5, 9.0, 0.0, 'Sit & View Marigold Bridge')
+    place_bench(inst_col, mesh.layout, archetypes, 'balcony-bridge-e', 'Lantern Sky-Bridge Bench East',
+                5.6, 57.5, 9.0, 0.0, 'Sit & View Marigold Bridge')
+
     paving(mesh, -36, -25, 75.5, 84.5, 2.7, 1.8)
     paving(mesh, 25, 36, 75.5, 84.5, 2.7, 1.8)
     aqueduct(mesh, -27, 98, 27, 98, 2.7, -16, 4, 8, ('basalt', 'bronze', 'slate'), glow_trim='neon-gold')
@@ -411,8 +438,9 @@ def district(mesh, collection, inst_col, materials, archetypes):
     for a, b in ((-26.96, -23.8), (-21, 21), (23.8, 26.96)):
         rail(mesh, a, 96.06, b, 96.06, 2.7)
     rail(mesh, -26.96, 106.89, 26.96, 106.89, 2.7)
-    for x in (-20, -12, 0, 12, 20):
-        lamp(mesh, x, 99.78, 2.7, 'aqua')
+    # Belfry balustrade lamps mounted cleanly on the south parapet edge (zero mid-walkway poles!)
+    for x in (-19.0, -10.5, -4.5, 4.5, 10.5, 19.0):
+        lamp(mesh, x, 96.24, 2.7, 'aqua', collide=False)
     for y in (58.0, 62.8, 66.2):
         bunting(mesh, -7.48, y, 7.48, y, 6.5, 0.88)
     for y in (71.2, 88.1):
@@ -420,12 +448,34 @@ def district(mesh, collection, inst_col, materials, archetypes):
     ofrenda(mesh)
     alebrije(mesh)
 
-    # Cozy Plaza & Belfry sit-able benches! (Clear of browser test paths)
-    place_bench(inst_col, mesh.layout, archetypes, 'plaza-sw', 'Plaza West Bench', -11.5, 75.0, 0.9, -pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'plaza-nw', 'Plaza North-West Bench', -11.5, 85.2, 0.9, -pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'plaza-n', 'Ofrenda North Bench', 0.0, 93.8, 0.9, 0.0)
-    place_bench(inst_col, mesh.layout, archetypes, 'belfry-w', 'Belfry West Bench', -16.0, 97.1, 2.7, 0.0)
-    place_bench(inst_col, mesh.layout, archetypes, 'belfry-e', 'Belfry East Bench', 16.0, 97.1, 2.7, 0.0)
+    # CAFÉ PLAZA DE LOS RECUERDOS — Enchanted open-air café pergola & bistro terrace in North-West Plaza!
+    # Placed cleanly in x ∈ [-14.5, -9.8], y ∈ [83.2, 89.2] (completely clear of west lookout walk (-16,80)->(-10,77)!)
+    build_pergola(mesh, -12.1, 86.2, 0.9, w=4.4, d=5.8, angle=0.0, accent='neon-gold', fairy='fuchsia')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'plaza-bistro-1', 'Café Plaza Bistro 1',
+                      -13.0, 84.5, 0.9, pi / 2, 'Sit & Sip Café de Olla')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'plaza-bistro-2', 'Café Plaza Bistro 2',
+                      -13.0, 86.2, 0.9, pi / 2, 'Sit & Sip Café de Olla')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'plaza-bistro-3', 'Café Plaza Bistro 3',
+                      -13.0, 87.9, 0.9, pi / 2, 'Sit & Sip Café de Olla')
+    build_planter(mesh, -14.2, 82.6, 0.9, 0.0, 1.3)
+    build_planter(mesh, -14.2, 89.8, 0.9, 0.0, 1.3)
+    mesh.layout.add_spot(
+        'cafe-plaza-terrace', 'Café Plaza de los Recuerdos',
+        '추억 광장 노천 카페 테라스 · Open-Air Bistro & Churros',
+        -12.1, 86.2, 0.9, 4.8, 'cafe', 'Sit & Enjoy Plaza Café de Olla', True, 'firework_warm',
+    )
+
+    # Cozy Plaza, Lookout & Belfry sit-able benches & flower gazebos! (Clear of browser & navigation test paths)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'plaza-n-gazebo', 'Ofrenda Flower Gazebo Bench',
+                       0.0, 94.3, 0.9, 0.0, 'Sit in Marigold Gazebo')
+    place_bench(inst_col, mesh.layout, archetypes, 'plaza-nw-bench', 'Plaza North-West Bench', -7.2, 91.0, 0.9, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'plaza-ne-bench', 'Plaza North-East Bench', 9.2, 91.0, 0.9, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'belfry-w', 'Belfry West Bench', -15.5, 97.0, 2.7, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'belfry-c-w', 'Belfry Center-West Bench', -7.2, 97.0, 2.7, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'belfry-c-e', 'Belfry Center-East Bench', 7.2, 97.0, 2.7, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'belfry-e', 'Belfry East Bench', 15.5, 97.0, 2.7, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'lookout-w-b', 'West Lookout Scenic Bench', -30.5, 76.4, 2.7, pi)
+    place_bench(inst_col, mesh.layout, archetypes, 'lookout-e-b', 'East Lookout Scenic Bench', 30.5, 76.4, 2.7, pi)
 
     # GRAND ENTERABLE PALACIO DE LOS RECUERDOS (Belfry Court Main Hall, x=0, y=104.95, z=2.7)
     px, py, pz = 0.0, 104.95, 2.7
@@ -509,11 +559,11 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
         rail(mesh, s * 30.965, 99, s * 30.965, 111, low, plaza, 'aqua')
         rail(mesh, s * 31.0, 111.04, s * 31.95, 111.04, plaza)
         rail(mesh, s * 31.96, 111.06, s * 31.96, 120.96, plaza)
-        # Leave curved promenade openings at x=±41, y=128..134!
+        # Leave curved promenade openings at x=±41, y=128.7..133.3 matching alley width 4.6m!
         rail(mesh, s * 31.98, 121.04, s * 40.96, 121.04, plaza)
         rail(mesh, s * 40.96, 121.04, s * 40.96, 123.6, plaza)
-        rail(mesh, s * 40.96, 125.8, s * 40.96, 128.0, plaza)
-        rail(mesh, s * 40.96, 134.0, s * 40.96, 137.95, plaza)
+        rail(mesh, s * 40.96, 125.8, s * 40.96, 128.7, plaza)
+        rail(mesh, s * 40.96, 133.3, s * 40.96, 137.95, plaza)
         rail(mesh, s * 40.96, 137.95, s * 17.04, 137.95, plaza)
         rail(mesh, s * 16.96, 138.04, s * 16.96, 141.96, plaza)
         rail(mesh, s * 16.96, 141.96, s * 6.04, 141.96, plaza)
@@ -580,9 +630,9 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
         aqueduct(mesh, a, b, c, d, h - 0.17, -18, w, n, ('basalt', 'indigo', 'bronze'), glow_trim='fuchsia')
     rail(mesh, -26.98, 111.04, 26.98, 111.04, plaza)
     x0, x1, y0, y1 = CROWN_BRANCH
-    # Also leave a central north opening at x ∈ [-3.5, 3.5] on Crown Overlook for the Candlelit Panteón Bridge!
-    rail(mesh, -18.96, 162.96, -3.5, 162.96, crest)
-    rail(mesh, 3.5, 162.96, x0, 162.96, crest)
+    # Exact central north opening x ∈ [-2.7, 2.7] matching Camino del Panteón width (5.4m) with ZERO gap!
+    rail(mesh, -18.96, 162.96, -2.7, 162.96, crest)
+    rail(mesh, 2.7, 162.96, x0, 162.96, crest)
     rail(mesh, x1, 162.96, 18.96, 162.96, crest)
     stairway(mesh, 'Crown Stair', x0, x1, y0, y1, crest, LOWER_CITY, 'y')
     for x in (x0, x1):
@@ -591,7 +641,7 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
         skull_baluster(mesh, a, 162.91, crest)
     for a, b, h in UPPER_LAMPS:
         for s in (-1, 1):
-            lamp(mesh, s * a, b, h, 'aqua' if a > 12 else 'amber')
+            lamp(mesh, s * a, b, h, 'aqua' if a > 18 else 'amber', collide=False)
     for a, b, cloth in UPPER_STALLS:
         for s in (-1, 1):
             market_stall(mesh, s * a, b, plaza, cloth)
@@ -604,11 +654,48 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
     for a in (-13.1, -8.8, 8.8, 13.1):
         for b in (126.2, 139.9):
             flowers(mesh, a, b, plaza + 0.015, 0.32, 20)
-    # Scenic benches in Lantern Quarter & Crown Overlook!
-    place_bench(inst_col, mesh.layout, archetypes, 'lq-west', 'Lantern Quarter Bench West', -14.2, 131.5, plaza, -pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'lq-east', 'Lantern Quarter Bench East', 14.2, 131.5, plaza, pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'crown-w', 'Crown Overlook Bench West', -11.5, 161.2, crest, pi)
-    place_bench(inst_col, mesh.layout, archetypes, 'crown-e', 'Crown Overlook Bench East', 7.2, 161.2, crest, pi)
+
+    # ENCHANTED WONDERLAND FOUNTAINS & CAFÉ TERRACES in West & East Galleries (clear of x=±25 & x=0!)
+    build_fountain(mesh, -20.8, 132.5, plaza, radius=1.85, accent='aqua')
+    build_fountain(mesh, 20.8, 132.5, plaza, radius=1.85, accent='fuchsia')
+    # West Gallery Chocolatería & Café Patio (y ∈ [121.7, 124.9], completely clear of x=-25 and y=126!)
+    build_pergola(mesh, -20.8, 123.3, plaza, w=5.2, d=3.2, angle=0.0, accent='peach', fairy='amber')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'wg-bistro-1', 'Chocolatería Galería Bistro 1',
+                      -22.4, 122.8, plaza, pi, 'Sit & Drink Hot Chocolate')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'wg-bistro-2', 'Chocolatería Galería Bistro 2',
+                      -20.8, 122.8, plaza, pi, 'Sit & Drink Hot Chocolate')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'wg-bistro-3', 'Chocolatería Galería Bistro 3',
+                      -19.2, 122.8, plaza, pi, 'Sit & Drink Hot Chocolate')
+    mesh.layout.add_spot(
+        'cafe-gallery-west', 'Chocolatería de la Galería',
+        '서쪽 회랑 핫초코 & 츄러스 노천 카페',
+        -20.8, 123.3, plaza, 5.2, 'cafe', 'Sip Mexican Hot Chocolate & Churros', True, 'firework_warm',
+    )
+    # East Gallery Café de las Luces Patio (y ∈ [121.7, 124.9], completely clear of x=+25 and y=126!)
+    build_pergola(mesh, 20.8, 123.3, plaza, w=5.2, d=3.2, angle=0.0, accent='aqua', fairy='fuchsia')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'eg-bistro-1', 'Café de las Luces Bistro 1',
+                      19.2, 122.8, plaza, pi, 'Sit & Enjoy Lantern Glow')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'eg-bistro-2', 'Café de las Luces Bistro 2',
+                      20.8, 122.8, plaza, pi, 'Sit & Enjoy Lantern Glow')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'eg-bistro-3', 'Café de las Luces Bistro 3',
+                      22.4, 122.8, plaza, pi, 'Sit & Enjoy Lantern Glow')
+    mesh.layout.add_spot(
+        'cafe-gallery-east', 'Café de las Luces',
+        '동쪽 회랑 별빛 테라스 카페',
+        20.8, 123.3, plaza, 5.2, 'cafe', 'Sit & Drink Cinnamon Espresso', True, 'lanterns',
+    )
+
+    # Scenic benches & flower gazebos in Lantern Quarter, Galleries & Crown Overlook!
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'lq-west', 'Lantern Quarter Gazebo West', -15.4, 131.5, plaza, -pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'lq-east', 'Lantern Quarter Gazebo East', 15.4, 131.5, plaza, pi / 2)
+    place_bench(inst_col, mesh.layout, archetypes, 'lq-s-w', 'Lantern Quarter South Bench West', -12.0, 112.0, plaza, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'lq-s-e', 'Lantern Quarter South Bench East', 12.0, 112.0, plaza, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'wg-north-b', 'West Gallery Fountain Bench', -20.8, 136.8, plaza, 0.0)
+    place_bench(inst_col, mesh.layout, archetypes, 'eg-north-b', 'East Gallery Fountain Bench', 20.8, 136.8, plaza, 0.0)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'crown-w', 'Crown Overlook Gazebo West', -13.2, 161.4, crest, pi)
+    place_bench(inst_col, mesh.layout, archetypes, 'crown-w2', 'Crown Overlook West Lounge', -16.8, 152.4, crest, pi)
+    place_bench(inst_col, mesh.layout, archetypes, 'crown-e', 'Crown Overlook Bench East', 6.8, 161.4, crest, pi)
+    place_bench(inst_col, mesh.layout, archetypes, 'crown-e2', 'Crown Overlook East Lounge', 16.5, 155.5, crest, pi / 2)
 
     p = frame(0, 152.07, 0)
     arch(mesh, p, 0, crest + 2.43, 5.68, 3.46, 0.52, 1.30, 'indigo')
@@ -715,27 +802,31 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
     mesh.box(cx, cy - 2.22, bz + 1.05, 0.10, 0.08, 0.78, 'eye')
     mesh.box(cx + 0.32, cy - 2.22, bz + 0.8, 0.65, 0.08, 0.10, 'eye')
 
-    # Multi-globe vintage golden station streetlamps along both platforms (Image 7!)
-    for side in (-1, 1):
-        for ly in (cy - 14.0, cy - 5.0, cy + 5.0, cy + 14.0):
-            lx = cx + side * 6.2
-            mesh.drum(lx, ly, z + 2.0, 0.16, 0.16, 4.0, 'iron', 8, 0.7)
-            mesh.box(lx, ly, z + 3.9, 1.35, 0.14, 0.14, 'bronze')
-            for gx in (-0.55, 0.0, 0.55):
-                mesh.gem(lx + gx, ly, z + 4.25, 0.28, 0.28, 0.28, 'cream', 8, 4)
-            mesh.layout.circles.append((lx, ly, 0.28, z, z + 4.2))
+    # Multi-globe vintage golden station lamps aligned cleanly along kiosk & outer column lines (clear platform!)
+    station_lamp_coords = [
+        (cx - 13.5, cy - 16.2), (cx - 13.5, cy - 4.2), (cx - 13.5, cy + 4.2), (cx - 13.5, cy + 16.2),
+        (cx + 15.6, cy - 16.2), (cx + 15.6, cy - 5.2), (cx + 15.6, cy + 5.2), (cx + 15.6, cy + 16.2),
+    ]
+    for lx, ly in station_lamp_coords:
+        mesh.drum(lx, ly, z + 2.0, 0.16, 0.16, 4.0, 'iron', 8, 0.7)
+        mesh.box(lx, ly, z + 3.9, 1.35, 0.14, 0.14, 'bronze')
+        for gx in (-0.55, 0.0, 0.55):
+            mesh.gem(lx + gx, ly, z + 4.25, 0.28, 0.28, 0.28, 'cream', 8, 4)
+        mesh.layout.circles.append((lx, ly, 0.24, z, z + 4.2))
 
-    # Vintage Ticket Kiosks (Image 7 left!) & Station Benches
+    # Vintage Ticket Kiosks (Image 7 left!), Station Benches & Concourse Espresso Bistro Corner!
     for sy in (cy - 10.0, cy + 10.0):
         kx = cx - 13.5
         mesh.box(kx, sy, z + 1.35, 3.2, 3.8, 2.7, 'teal')
         mesh.box(kx, sy, z + 2.85, 3.6, 4.2, 0.32, 'bronze')
         mesh.box(kx + 1.62, sy, z + 1.55, 0.08, 2.4, 1.15, 'amber')
         mesh.layout.block(kx, sy, z, 3.2, 3.8, 2.9)
-    place_bench(inst_col, mesh.layout, archetypes, 'station-w1', 'Station Platform Bench W1', cx - 8.5, cy - 9.5, z, -pi / 2, 'Sit & Wait for Trolley')
-    place_bench(inst_col, mesh.layout, archetypes, 'station-w2', 'Station Platform Bench W2', cx - 8.5, cy + 9.5, z, -pi / 2, 'Sit & Wait for Trolley')
-    place_bench(inst_col, mesh.layout, archetypes, 'station-e1', 'Station Platform Bench E1', cx + 9.5, cy - 9.5, z, pi / 2, 'Sit & Wait for Trolley')
-    place_bench(inst_col, mesh.layout, archetypes, 'station-e2', 'Station Platform Bench E2', cx + 9.5, cy + 9.5, z, pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'station-w1', 'Station Platform Bench W1', cx - 8.5, cy - 11.5, z, -pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'station-w2', 'Station Platform Bench W2', cx - 8.5, cy + 11.5, z, -pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'station-e1', 'Station Platform Bench E1', cx + 10.0, cy - 11.5, z, pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'station-e2', 'Station Platform Bench E2', cx + 10.0, cy + 11.5, z, pi / 2, 'Sit & Wait for Trolley')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-1', 'Concourse Café Bistro 1', cx + 12.2, cy - 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
+    place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-2', 'Concourse Café Bistro 2', cx + 12.2, cy + 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
 
     # Station Sign & Interior reachability point
     sign(collection, materials, 'ESTACION CENTRAL', cx - hw - 0.3, cy, z + 5.6, 0.85, 'neon-gold', rot_z=-pi / 2)
@@ -963,13 +1054,25 @@ def bespoke_cafe(mesh, collection, inst_col, materials, archetypes, spot_id, lab
     # Hanging warm café pendant lights
     for lu in (-2.2, 0.0, 2.2):
         mesh.drum(*pt(lu, 0.2, z + h - 0.9), 0.24, 0.24, 0.28, 'amber', 6, 1.15)
-    # Sit-able indoor & patio benches!
+    # Glowing fairy-light outdoor terrace pergola & flower planters flanking every café!
+    px_p, py_p, _ = pt(0.0, -d / 2 - 2.45, z)
+    build_pergola(mesh, px_p, py_p, z, w=8.2, d=3.6, angle=angle, accent='neon-gold', fairy='amber')
+    for side in (-1, 1):
+        flx, fly, _ = pt(side * 3.9, -d / 2 - 0.55, z)
+        build_planter(mesh, flx, fly, z, angle, 1.15)
+    # Sit-able indoor café seats & cozy outdoor patio bistro sets!
     b1x, b1y, _ = pt(-2.8, -0.4, z)
     place_bench(inst_col, mesh.layout, archetypes, f'{spot_id}-in', f'{label} Indoor Seat',
                 b1x, b1y, z, angle - pi / 2, 'Sit & Drink Café de Olla')
-    b2x, b2y, _ = pt(2.9, -d / 2 - 1.35, z)
-    place_bench(inst_col, mesh.layout, archetypes, f'{spot_id}-patio', f'{label} Patio Seat',
-                b2x, b2y, z, angle, 'Sit at Café Terrace')
+    b1bx, b1by, _ = pt(2.8, -0.4, z)
+    place_bistro_seat(inst_col, mesh.layout, archetypes, f'{spot_id}-in2', f'{label} Window Bistro',
+                      b1bx, b1by, z, angle + pi / 2, 'Sit & Sip Café de Olla')
+    b2x, b2y, _ = pt(-2.6, -d / 2 - 2.05, z)
+    place_bistro_seat(inst_col, mesh.layout, archetypes, f'{spot_id}-patio1', f'{label} Patio Bistro West',
+                      b2x, b2y, z, angle, 'Sit at Café Terrace')
+    b3x, b3y, _ = pt(2.6, -d / 2 - 2.05, z)
+    place_bistro_seat(inst_col, mesh.layout, archetypes, f'{spot_id}-patio2', f'{label} Patio Bistro East',
+                      b3x, b3y, z, angle, 'Sit at Café Terrace')
 
     ix, iy, _ = pt(0, -0.8, z)
     mesh.layout.interiors.append((ix, iy, z))
@@ -1047,8 +1150,16 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     mesh.drum(mx, my, mz + 5.5, 0.85, 0.85, 0.35, 'candle', 10)
     sign(collection, materials, 'SANTUARIO DE LAS VELAS', mx, my - md / 2 - 0.42, mz + 7.1, 0.48, 'candle')
 
-    place_bench(inst_col, mesh.layout, archetypes, 'panteon-w', 'Candlelit Sanctuary Bench West', cx - 5.2, cy - 4.0, z, -pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'panteon-e', 'Candlelit Sanctuary Bench East', cx + 5.2, cy - 4.0, z, pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'panteon-w', 'Candlelit Sanctuary Gazebo West', cx - 5.2, cy - 4.0, z, -pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'panteon-e', 'Candlelit Sanctuary Gazebo East', cx + 5.2, cy - 4.0, z, pi / 2)
+    # Enterable Candlelit Sanctuary Tea & Coffee House (Café de las Velas) on West Wing!
+    bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
+                 'cafe-velas', 'Café de las Velas · 촛불 성소 카페', cx - 17.2, cy + 9.2, z, angle=0.0, accent='wine')
+    # Tranquil Candlelit Rest Garden & Benches on East Wing!
+    build_fountain(mesh, cx + 17.5, cy + 7.5, z, radius=2.1, accent='amber')
+    place_bench(inst_col, mesh.layout, archetypes, 'panteon-garden-1', 'Sanctuary Reflection Bench 1', cx + 13.5, cy + 7.5, z, -pi / 2)
+    place_bench(inst_col, mesh.layout, archetypes, 'panteon-garden-2', 'Sanctuary Reflection Bench 2', cx + 21.5, cy + 7.5, z, pi / 2)
+    place_bench(inst_col, mesh.layout, archetypes, 'panteon-garden-3', 'Sanctuary Reflection Bench 3', cx + 17.5, cy + 12.2, z, 0.0)
 
     mesh.layout.add_spot(
         'candlelit-shrine', 'Santuario de las Velas',
@@ -1117,6 +1228,19 @@ def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=1
     for bx in (-11.0, -3.5, 3.5, 11.0):
         place_bench(inst_col, mesh.layout, archetypes, f'fiesta-b-{int(bx+20)}', 'Fiesta Concert Bench',
                     cx + bx, cy - 4.0, z, pi, 'Sit & Watch Concert')
+    # Fiesta Glowing Fountain & Cantina Café Pergola Terrace!
+    build_fountain(mesh, cx, cy - 12.8, z, radius=2.3, accent='fuchsia')
+    build_pergola(mesh, cx - 13.2, cy - 12.2, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fairy='fuchsia')
+    for bi, bu in enumerate((-15.5, -13.2, -10.9)):
+        place_bistro_seat(inst_col, mesh.layout, archetypes, f'fiesta-bistro-{bi}', f'Cantina de la Música Bistro {bi+1}',
+                          cx + bu, cy - 12.6, z, pi, 'Sit & Enjoy Fiesta Music')
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'fiesta-gazebo-e', 'Fiesta Music Gazebo East',
+                       cx + 14.5, cy - 12.5, z, pi / 2, 'Sit & Listen to Mariachi')
+    mesh.layout.add_spot(
+        'cafe-cantina-musica', 'Cantina & Café de la Música',
+        '피에스타 음악당 노천 카페 · Live Music Café Patio',
+        cx - 13.2, cy - 12.2, z, 5.5, 'cafe', 'Sit & Toast to the Mariachi Band', True, 'concert_finale',
+    )
     mesh.layout.add_spot(
         'fiesta-concert', 'Plaza de la Música',
         '피에스타 야외 음악당 · Live Mariachi Stage',

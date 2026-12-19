@@ -9,6 +9,8 @@ export const benches = district.benches ?? [];
 export const spots = district.spots ?? [];
 export const events = district.events ?? [];
 export const npcs = district.npcs ?? [];
+export const speakers = district.speakers ?? [];
+export const fountains = district.fountains ?? [];
 export const transit = district.transit ?? { trolley: null, cablecars: [] };
 
 export const WALK_SPEED = 3.25;

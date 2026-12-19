@@ -138,7 +138,8 @@ def build():
         f'{scene.name}: {len(scene.objects)} objects ({len(unique_meshes)} unique meshes); '
         f'{unique_faces:,} unique faces ({total_inst_faces:,} instanced); '
         f'{len(layout.interiors)} enterable buildings; {len(layout.benches)} benches; '
-        f'{len(layout.spots)} spots; {len(layout.events)} events; {len(layout.npcs)} NPCs'
+        f'{len(layout.spots)} spots; {len(layout.events)} events; {len(layout.npcs)} NPCs; '
+        f'{len(layout.speakers)} invisible speakers; {len(layout.fountains)} fountains'
     )
     return layout
 
@@ -200,6 +201,8 @@ def export(layout, root=ROOT):
         'spots': _round_deep(layout.spots),
         'events': _round_deep(layout.events),
         'npcs': _round_deep(layout.npcs),
+        'speakers': _round_deep(layout.speakers),
+        'fountains': _round_deep(layout.fountains),
         'transit': _round_deep(layout.transit),
     }
 

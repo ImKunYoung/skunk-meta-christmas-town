@@ -105,9 +105,11 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .button-quiet { color: var(--dim); padding: 8px 10px; display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .button-quiet:hover, .collapse:hover { color: var(--cream); }
 .button-quiet svg { width: 15px; height: 15px; }
-#mic-toggle { white-space: nowrap; }
+#mic-toggle, #audio-toggle { white-space: nowrap; }
+#mic-toggle[aria-pressed="true"], #audio-toggle[aria-pressed="true"] { color: #ffda98; border-color: #f6ba7080; }
 #mic-toggle[aria-pressed="true"] { color: #9de0bd; border-color: #9de0bd80; }
 #mic-toggle:not([data-state="off"]) .mic-slash { display: none; }
+#audio-toggle[data-state="on"] .audio-slash { display: none; }
 #mic-status { grid-column: 1 / -1; justify-self: end; margin: 0; }
 #mic-status:empty { padding: 0; border: 0; }
 #mic-status:not(:empty) { padding: 7px 10px; color: var(--cream); font-size: 12px; }
@@ -182,6 +184,9 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .route-caption svg { display: none; }
   #route-name { font-size: 8px; }
   .controls { top: 92px; font-size: 9px; padding: 5px; }
+  #audio-label, #mic-label { display: none; }
+  .presence { gap: 5px; }
+  .presence .button-quiet { padding: 8px 9px; }
 }
 @media (max-width: 400px) {
   .top-bar { grid-template-columns: minmax(0, 1fr) auto; }
@@ -192,7 +197,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .presence { gap: 4px; }
   .presence-card summary { padding-inline: 7px; gap: 4px; }
   .presence .button-quiet { padding-inline: 7px; }
-  #mic-label, #leave svg, .presence .chevron { display: none; }
+  #mic-label, #audio-label, #leave svg, .presence .chevron { display: none; }
 }
 @media (pointer: coarse) {
   #hud {

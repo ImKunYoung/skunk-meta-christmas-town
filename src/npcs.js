@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
 
-// Shared low-poly geometries & materials so 45+ animated skeleton NPCs stay ultra-fast!
+// Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const headGeo = new THREE.SphereGeometry(1, 10, 8);
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylGeo = new THREE.CylinderGeometry(0.23, 0.17, 0.54, 8);
+const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
 const crownGeo = new THREE.TorusGeometry(0.20, 0.055, 6, 12);
 
@@ -12,11 +13,16 @@ const boneMat = new THREE.MeshStandardMaterial({ color: 0xfff0cc, roughness: 0.7
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0x22142d, roughness: 0.9 });
 const pantsMat = new THREE.MeshStandardMaterial({ color: 0x271e3f, roughness: 0.82 });
 const shoeMat = new THREE.MeshStandardMaterial({ color: 0x191426, roughness: 0.75 });
-const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.35, roughness: 0.45 });
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.45, roughness: 0.38 });
+const brassMat = new THREE.MeshStandardMaterial({ color: 0xffd268, emissive: 0xffa724, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.4 });
 const petalMat = new THREE.MeshStandardMaterial({ color: 0xff9d24, emissive: 0xff7b14, emissiveIntensity: 0.95, roughness: 0.4 });
+const fuchsiaMat = new THREE.MeshStandardMaterial({ color: 0xff40c8, emissive: 0xff2eb8, emissiveIntensity: 0.9, roughness: 0.35 });
+const aquaMat = new THREE.MeshStandardMaterial({ color: 0x45fff4, emissive: 0x22e8e0, emissiveIntensity: 0.9, roughness: 0.35 });
 const lanternGlow = new THREE.MeshStandardMaterial({ color: 0xffe094, emissive: 0xffba42, emissiveIntensity: 2.2, roughness: 0.25 });
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x8c4b2b, roughness: 0.65 });
 const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5eadc, roughness: 0.7 });
+
+const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
 
 const coatCache = new Map();
 function coatMaterial(hex) {
@@ -93,7 +99,8 @@ function buildSkeletonNpc(def) {
     limbs.push([leg, arm, s]);
   }
 
-  // Distinctive Coco Prop!
+  // Distinctive Coco Musical Instruments & Props!
+  let accordionMesh = null;
   if (def.prop === 'guitar') {
     const g = new THREE.Group();
     g.position.set(0.05, 0.96, -0.24);
@@ -101,6 +108,35 @@ function buildSkeletonNpc(def) {
     addPiece(g, headGeo, woodMat, 0, 0, 0, 0.20, 0.25, 0.07);
     addPiece(g, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04);
     body.add(g);
+  } else if (def.prop === 'violin') {
+    const v = new THREE.Group();
+    v.position.set(-0.14, 1.28, -0.24);
+    v.rotation.set(0.32, 0.38, 0.42);
+    addPiece(v, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045);
+    addPiece(v, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025);
+    body.add(v);
+    // Violin bow in right hand!
+    addPiece(limbs[1][1], boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
+  } else if (def.prop === 'trumpet') {
+    const tr = new THREE.Group();
+    tr.position.set(0.0, 1.40, -0.34);
+    tr.rotation.x = Math.PI / 2 - 0.18;
+    addPiece(tr, cylGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14);
+    const bell = new THREE.Mesh(coneGeo, brassMat);
+    bell.position.set(0, -0.26, 0);
+    tr.add(bell);
+    body.add(tr);
+  } else if (def.prop === 'accordion') {
+    const acc = new THREE.Group();
+    acc.position.set(0, 1.04, -0.26);
+    addPiece(acc, boxGeo, paperMat, 0, 0, 0, 0.34, 0.30, 0.16);
+    addPiece(acc, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
+    addPiece(acc, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
+    body.add(acc);
+    accordionMesh = acc;
+  } else if (def.prop === 'maracas') {
+    addPiece(limbs[0][1], headGeo, fuchsiaMat, -0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
+    addPiece(limbs[1][1], headGeo, aquaMat, 0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
   } else if (def.prop === 'lantern') {
     addPiece(limbs[1][1], boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16);
   } else if (def.prop === 'marigold') {
@@ -113,33 +149,37 @@ function buildSkeletonNpc(def) {
     addPiece(limbs[1][1], boxGeo, paperMat, 0.04, -0.52, -0.10, 0.22, 0.28, 0.03);
   }
 
-  return { root, body, limbs };
+  return { root, body, limbs, accordionMesh };
 }
 
 export function createNpcSystem(scene, namesContainer) {
   const agents = [];
+  const musicalAgents = [];
   const projected = new THREE.Vector3();
 
   for (let i = 0; i < npcDefs.length; i++) {
     const def = npcDefs[i];
-    const { root, body, limbs } = buildSkeletonNpc(def);
+    const { root, body, limbs, accordionMesh } = buildSkeletonNpc(def);
     const start = def.path[0] ?? [0, 0, def.floor];
     root.position.set(start[0], start[2], -start[1]);
     scene.add(root);
 
     const label = document.createElement('span');
     label.className = 'npc-tag';
-    label.textContent = `${def.name} · ${def.role}`;
+    const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
+    label.textContent = `${isMusical ? '♪ ' : ''}${def.name} · ${def.role}`;
     label.style.setProperty('--avatar-color', def.color);
     label.hidden = true;
     namesContainer.append(label);
 
-    agents.push({
+    const agent = {
       def,
       root,
       body,
       limbs,
+      accordionMesh,
       label,
+      isMusical,
       seg: 0,
       segT: 0,
       stride: i * 1.37,
@@ -149,8 +189,43 @@ export function createNpcSystem(scene, namesContainer) {
       north: start[1],
       floor: start[2],
       yaw: 0,
-    });
+    };
+    agents.push(agent);
+    if (isMusical) musicalAgents.push(agent);
   }
+
+  // Floating glowing musical-sparkle particles rising softly above active musician NPCs!
+  const sparksPerMusician = 4;
+  const sparkCount = Math.max(1, musicalAgents.length * sparksPerMusician);
+  const sparkPos = new Float32Array(sparkCount * 3);
+  const sparkCol = new Float32Array(sparkCount * 3);
+  const sparkPalette = [
+    new THREE.Color('#ffd452'),
+    new THREE.Color('#ff5ae8'),
+    new THREE.Color('#45fff4'),
+    new THREE.Color('#ff9d42'),
+  ];
+  for (let i = 0; i < sparkCount; i++) {
+    const c = sparkPalette[i % sparkPalette.length];
+    sparkCol[i * 3] = c.r * 1.7;
+    sparkCol[i * 3 + 1] = c.g * 1.7;
+    sparkCol[i * 3 + 2] = c.b * 1.7;
+    sparkPos[i * 3 + 1] = -9999;
+  }
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+  const sparkMat = new THREE.PointsMaterial({
+    size: 0.24,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const musicSparks = new THREE.Points(sparkGeo, sparkMat);
+  musicSparks.frustumCulled = false;
+  scene.add(musicSparks);
 
   function update(time, dt, camera, frameW, frameH) {
     for (const a of agents) {
@@ -176,23 +251,49 @@ export function createNpcSystem(scene, namesContainer) {
         a.root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
         moving = 1;
       } else {
-        // Stationary lively musician / barista / host sways warmly to music!
-        a.root.rotation.y = Math.sin(time * 0.7 + a.stride) * 0.25;
+        // Stationary lively musician / barista / host sways warmly to the music!
+        a.root.rotation.y = Math.sin(time * 0.9 + a.stride) * 0.24;
       }
 
       if (a.waveTimer > 0) a.waveTimer = Math.max(0, a.waveTimer - dt);
-      a.stride += dt * (moving ? 7.5 : 3.2);
-      a.body.position.y = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : 0.012);
+      a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
+      a.body.position.y = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.020 : 0.012);
+
+      if (a.accordionMesh) {
+        a.accordionMesh.scale.x = 1.0 + Math.sin(time * 5.6 + a.stride) * 0.24;
+      }
+
       for (const [leg, arm, side] of a.limbs) {
         if (moving) {
           const sw = Math.sin(a.stride) * side;
           leg.rotation.x = sw * 0.55;
-          arm.rotation.x = -sw * 0.42;
+          if (a.def.prop === 'maracas') {
+            arm.rotation.x = -1.15 + Math.sin(time * 12 + side) * 0.35;
+          } else if (a.def.prop === 'trumpet') {
+            arm.rotation.x = -1.45;
+          } else if (a.def.prop === 'violin' && side > 0) {
+            arm.rotation.x = -1.2 + Math.sin(time * 8 + a.stride) * 0.32;
+          } else {
+            arm.rotation.x = -sw * 0.42;
+          }
         } else {
           leg.rotation.x = 0;
-          arm.rotation.x = a.def.prop === 'guitar' && side > 0
-            ? -0.75 + Math.sin(time * 9 + a.stride) * 0.22
-            : Math.sin(time * 2.2 + a.stride) * 0.08;
+          if (a.def.prop === 'guitar' && side > 0) {
+            arm.rotation.x = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
+          } else if (a.def.prop === 'violin') {
+            arm.rotation.x = side > 0
+              ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36
+              : -1.15;
+          } else if (a.def.prop === 'trumpet') {
+            arm.rotation.x = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
+          } else if (a.def.prop === 'accordion') {
+            arm.rotation.x = -0.82;
+            arm.rotation.z = side * (0.20 + Math.sin(time * 5.6 + a.stride) * 0.12);
+          } else if (a.def.prop === 'maracas') {
+            arm.rotation.x = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
+          } else {
+            arm.rotation.x = Math.sin(time * 2.2 + a.stride) * 0.08;
+          }
         }
         if (a.waveTimer > 0 && side > 0) {
           arm.rotation.x = -2.35 + Math.sin(time * 14) * 0.35;
@@ -214,6 +315,21 @@ export function createNpcSystem(scene, namesContainer) {
         a.label.hidden = true;
       }
     }
+
+    // Animate rising glowing musical sparkle motes above every musical NPC!
+    for (let m = 0; m < musicalAgents.length; m++) {
+      const a = musicalAgents[m];
+      for (let k = 0; k < sparksPerMusician; k++) {
+        const idx = m * sparksPerMusician + k;
+        const phase = (time * 0.65 + m * 0.43 + k / sparksPerMusician) % 1;
+        const angle = phase * Math.PI * 3.5 + k * 1.7;
+        const rad = 0.25 + phase * 0.42;
+        sparkPos[idx * 3] = a.x + Math.cos(angle) * rad;
+        sparkPos[idx * 3 + 1] = a.floor + 1.45 + phase * 1.35;
+        sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
+      }
+    }
+    sparkGeo.attributes.position.needsUpdate = true;
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
@@ -235,8 +351,12 @@ export function createNpcSystem(scene, namesContainer) {
     const lines = agent.def.lines;
     const text = lines[agent.lineCursor % lines.length];
     agent.lineCursor += 1;
-    return { name: agent.def.name, role: agent.def.role, text, prop: agent.def.prop };
+    return { name: agent.def.name, role: agent.def.role, text, prop: agent.def.prop, sound: agent.def.sound };
   }
 
-  return { update, nearestNpc, talk, count: agents.length };
+  function getAgents() {
+    return agents;
+  }
+
+  return { update, nearestNpc, talk, getAgents, count: agents.length };
 }

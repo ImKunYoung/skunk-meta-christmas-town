@@ -175,12 +175,14 @@ test('the east switchback preserves stacked floors and only connects its flights
 });
 
 test('4x expanded city: every building interior, doorstep, cafe, supermarket, meeting room, bench, event, and transit station is reachable on foot', () => {
-  const { entrances, interiors, spots, events, benches } = district;
+  const { entrances, interiors, spots, events, benches, speakers = [], fountains = [] } = district;
   const platforms = allTransitPlatforms();
   assert.ok(interiors.length >= 500, `expected 500+ enterable building interiors, got ${interiors.length}`);
-  assert.ok(benches.length >= 90, `expected 90+ benches & seats, got ${benches.length}`);
-  assert.ok(spots.length >= 18, `expected 18+ interactive spots, got ${spots.length}`);
-  assert.ok(events.length >= 25, `expected 25+ path events, got ${events.length}`);
+  assert.ok(benches.length >= 160, `expected 160+ benches & café seats, got ${benches.length}`);
+  assert.ok(spots.length >= 25, `expected 25+ interactive spots, got ${spots.length}`);
+  assert.ok(events.length >= 65, `expected 65+ path events, got ${events.length}`);
+  assert.ok(speakers.length >= 30, `expected 30+ invisible spatial speakers, got ${speakers.length}`);
+  assert.ok(fountains.length >= 8, `expected 8+ glowing plaza fountains, got ${fountains.length}`);
   assert.ok(platforms.length >= 8, `expected 8+ trolley & cable car platforms, got ${platforms.length}`);
 
   const { grid, bounds } = exploreCity([...spawns[0], 0]);

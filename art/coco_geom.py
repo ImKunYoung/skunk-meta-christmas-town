@@ -126,9 +126,10 @@ UPPER_WALKS = [
 ]
 
 BRIDGE_LAMPS = (-6, 1, 8, 15, 22, 29, 36)
+# Perimeter-mounted lamps along Lantern Quarter, Galleries & Crown Overlook (never mid-walkway!)
 UPPER_LAMPS = (
-    (4.9, 114.7, 5.4), (5.7, 128.4, 5.4), (10.9, 137.9, 5.4),
-    (39, 121.9, 5.4), (37.8, 137.2, 5.4), (14.8, 159.8, 8.1),
+    (16.4, 111.55, 5.4), (16.4, 125.6, 5.4), (16.4, 137.4, 5.4),
+    (40.45, 121.55, 5.4), (40.45, 137.45, 5.4), (18.4, 162.4, 8.1),
 )
 ALEBRIJE = (9.2, 84.85, 1.43)
 UPPER_STALLS = ((8.1, 123.6, 'pink'), (10.4, 133.8, 'teal'), (33.7, 125.65, 'indigo'))
@@ -185,6 +186,8 @@ class Layout:
         self.spots = []
         self.events = []
         self.npcs = []
+        self.speakers = []
+        self.fountains = []
         self.transit = {'trolley': None, 'cablecars': []}
 
     def block(self, x, y, z, width, depth, height):
@@ -304,8 +307,8 @@ class Layout:
             rec['notes'] = notes
         self.events.append(rec)
 
-    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines, speed=1.35):
-        self.npcs.append({
+    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines, speed=1.35, sound=None):
+        rec = {
             'id': npc_id,
             'name': name,
             'role': role,
@@ -316,6 +319,32 @@ class Layout:
             'floor': round(floor, 3),
             'speed': round(speed, 2),
             'lines': lines,
+        }
+        if sound:
+            rec['sound'] = sound
+        self.npcs.append(rec)
+
+    def add_speaker(self, speaker_id, name, theme, x, y, z, radius=62.0, ref_dist=11.0, volume=1.0):
+        """Invisible spatial park audio emitter (zero visible geometry in Blender or Three.js)."""
+        self.speakers.append({
+            'id': speaker_id,
+            'name': name,
+            'theme': theme,
+            'x': round(x, 2),
+            'north': round(y, 2),
+            'floor': round(z, 2),
+            'radius': round(radius, 1),
+            'refDist': round(ref_dist, 1),
+            'volume': round(volume, 2),
+        })
+
+    def add_fountain(self, x, y, z, radius=2.4, color='aqua'):
+        self.fountains.append({
+            'x': round(x, 2),
+            'north': round(y, 2),
+            'floor': round(z, 2),
+            'radius': round(radius, 2),
+            'color': color,
         })
 
 
@@ -526,6 +555,163 @@ def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=Fals
             mesh.box(a, b, h + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
 
 
+def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
+    """
+    Continuous miter-joined railing along any 3D polyline so curved/sloped walkways have
+    crisp, unbroken handrails with ZERO crooked gaps or overlapping double corner posts!
+    """
+    if len(pts) < 2:
+        return
+    # Remove near-duplicate consecutive vertices
+    clean = [pts[0]]
+    for p in pts[1:]:
+        prev = clean[-1]
+        if sqrt((p[0] - prev[0]) ** 2 + (p[1] - prev[1]) ** 2) >= 0.08:
+            clean.append(p)
+    n = len(clean)
+    if n < 2:
+        return
+
+    # Compute smooth mitered horizontal normals at every vertex
+    seg_n = []
+    for i in range(n - 1):
+        dx = clean[i + 1][0] - clean[i][0]
+        dy = clean[i + 1][1] - clean[i][1]
+        sl = max(1e-5, sqrt(dx * dx + dy * dy))
+        seg_n.append((-dy / sl, dx / sl))
+
+    miters = []
+    for i in range(n):
+        if i == 0:
+            miters.append(seg_n[0])
+        elif i == n - 1:
+            miters.append(seg_n[-1])
+        else:
+            n0, n1 = seg_n[i - 1], seg_n[i]
+            mx, my = n0[0] + n1[0], n0[1] + n1[1]
+            ml = sqrt(mx * mx + my * my)
+            if ml < 1e-4:
+                miters.append(n0)
+            else:
+                mx, my = mx / ml, my / ml
+                dot = max(0.55, mx * n0[0] + my * n0[1])
+                scale = min(1.5, 1.0 / dot)
+                miters.append((mx * scale, my * scale))
+
+    bars = [(0.93, 0.11, 'bronze'), (0.56, 0.07, 'verdigris')]
+    if not sparse:
+        bars.append((0.22, 0.05, 'iron'))
+
+    for height, w, shade in bars:
+        hw = w * 0.5
+        verts = []
+        for (x, y, z), (mx, my) in zip(clean, miters):
+            verts.extend([
+                (x - mx * hw, y - my * hw, z + height - hw),
+                (x - mx * hw, y - my * hw, z + height + hw),
+                (x + mx * hw, y + my * hw, z + height + hw),
+                (x + mx * hw, y + my * hw, z + height - hw),
+            ])
+        faces = [(0, 1, 2, 3)]
+        for i in range(0, len(verts) - 4, 4):
+            for j in range(4):
+                k = (j + 1) % 4
+                faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
+        last = len(verts) - 4
+        faces.append((last + 3, last + 2, last + 1, last))
+        mesh.add(verts, faces, shade)
+
+    # Evenly spaced vertical posts along arc length (no double posts at joints!)
+    step = 2.6 if sparse else 1.95
+    cum = [0.0]
+    for a, b in zip(clean, clean[1:]):
+        cum.append(cum[-1] + sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2))
+    total = cum[-1]
+    count = max(1, round(total / step))
+    seg_i = 0
+    for k in range(count + 1):
+        target = (k / count) * total
+        while seg_i < n - 2 and cum[seg_i + 1] < target:
+            seg_i += 1
+        span = max(1e-5, cum[seg_i + 1] - cum[seg_i])
+        t = (target - cum[seg_i]) / span
+        a, b = clean[seg_i], clean[seg_i + 1]
+        px = a[0] + (b[0] - a[0]) * t
+        py = a[1] + (b[1] - a[1]) * t
+        pz = a[2] + (b[2] - a[2]) * t
+        ang = atan2(b[1] - a[1], b[0] - a[0])
+        mesh.box(px, py, pz + 0.48, 0.13, 0.13, 0.96, 'iron', ang)
+        if k % 2 == 0:
+            mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
+
+
+def build_fountain(mesh, x, y, z, radius=2.45, accent='aqua'):
+    """Magical glowing Coco plaza fountain with turquoise-gold water tiers & floating marigolds."""
+    if mesh.layout is not None:
+        mesh.layout.circles.append((x, y, radius + 0.12, z, z + 3.4))
+        mesh.layout.add_fountain(x, y, z, radius, accent)
+    mesh.drum(x, y, z + 0.24, radius, radius, 0.48, 'basalt', 14)
+    mesh.hoop(x, y, z + 0.50, radius + 0.05, 0.24, 0.14, 'stone', 14)
+    mesh.hoop(x, y, z + 0.58, radius + 0.03, 0.07, 0.05, 'neon-gold', 14)
+    # Shimmering glowing water pool
+    mesh.drum(x, y, z + 0.44, radius - 0.18, radius - 0.18, 0.08, accent, 14)
+    # Tiered stone-and-gold fountain column & bowls
+    mesh.drum(x, y, z + 1.05, 0.52, 0.52, 1.25, 'verdigris', 10, 0.72)
+    mesh.drum(x, y, z + 1.62, radius * 0.48, radius * 0.48, 0.18, 'gold', 12, 1.18)
+    mesh.drum(x, y, z + 1.73, radius * 0.44, radius * 0.44, 0.06, accent, 12)
+    mesh.drum(x, y, z + 2.25, 0.26, 0.26, 0.96, 'bronze', 8, 0.75)
+    mesh.gem(x, y, z + 2.86, 0.34, 0.34, 0.42, 'amber', 8, 4)
+    # Marigold petals & candles nestled along the rim
+    for i in range(8):
+        ang = i * 2 * pi / 8
+        rx, ry = x + (radius - 0.10) * cos(ang), y + (radius - 0.10) * sin(ang)
+        if i % 2 == 0:
+            flowers(mesh, rx, ry, z + 0.58, 0.22, 8)
+        else:
+            candle(mesh, rx, ry, z + 0.57, 0.20, 0.05)
+
+
+def build_planter(mesh, x, y, z, angle=0.0, w=1.5):
+    """Colorful Talavera flower planter bursting with glowing marigold blooms & warm candle."""
+    pt = frame(x, y, angle)
+    mesh.box(x, y, z + 0.24, w, 0.62, 0.48, 'terracotta', angle)
+    mesh.box(x, y, z + 0.50, w + 0.08, 0.68, 0.08, 'gold', angle)
+    for u in (-w * 0.30, 0.0, w * 0.30):
+        px, py, _ = pt(u, 0.0, z)
+        flowers(mesh, px, py, z + 0.54, 0.26, 10)
+    candle(mesh, x, y, z + 0.54, 0.22, 0.05)
+
+
+def build_pergola(mesh, x, y, z, w=7.2, d=5.2, angle=0.0, accent='neon-gold', fairy='fuchsia'):
+    """Open-air fairy-light café patio pergola (slim perimeter posts + glowing overhead canopy)."""
+    pt = frame(x, y, angle)
+    h = 3.25
+    hw, hd = w * 0.5, d * 0.5
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            px, py, _ = pt(sx * hw, sy * hd, z)
+            mesh.box(px, py, z + h * 0.5, 0.16, 0.16, h, 'iron', angle)
+            mesh.box(px, py, z + 0.22, 0.28, 0.28, 0.44, 'bronze', angle)
+            lantern(mesh, px, py, z + h - 0.55, 'amber', 0.52)
+            if mesh.layout is not None:
+                mesh.layout.circles.append((px, py, 0.22, z, z + h))
+    # Perimeter beams + decorative trellis rafters + hanging fairy lights
+    for sy in (-1, 1):
+        mesh.box(*pt(0, sy * hd, z + h), w + 0.3, 0.14, 0.16, 'wood-dark', angle)
+        mesh.box(*pt(0, sy * hd, z + h + 0.11), w + 0.32, 0.08, 0.08, accent, angle)
+    for sx in (-1, 1):
+        mesh.box(*pt(sx * hw, 0, z + h), 0.14, d + 0.3, 0.16, 'wood-dark', angle)
+    rafters = max(3, round(w / 1.45))
+    for i in range(rafters + 1):
+        u = -hw + (i / rafters) * w
+        mesh.box(*pt(u, 0, z + h + 0.10), 0.09, d + 0.15, 0.09, 'bronze', angle)
+        if i % 2 == 0:
+            p0 = pt(u, -hd, z + h - 0.08)
+            p1 = pt(u, hd, z + h - 0.08)
+            fairy_strip(mesh, p0[0], p0[1], p0[2], p1[0], p1[1], p1[2],
+                        fairy if (i // 2) % 2 == 0 else 'amber', spacing=1.05, bulb_r=0.07)
+
+
 def petal(mesh, x, y, z, size, angle, shade):
     point = frame(x, y, angle)
     corners = [(-0.77, -0.28), (-0.26, -0.58), (0.77, -0.41), (0.97, 0.13), (0.29, 0.51), (-0.72, 0.26)]
@@ -551,14 +737,15 @@ def lantern(mesh, x, y, z, color='amber', scale=1.0):
     drum(0.53, 0.21, 0.15, 'bronze', 0.56)
 
 
-def lamp(mesh, x, y, floor, color='amber'):
-    if mesh.layout is not None:
-        mesh.layout.circles.append((x, y, 0.28, floor, floor + 2.91))
-    mesh.drum(x, y, floor + 0.14, 0.27, 0.27, 0.28, 'basalt', 8, 0.8)
-    mesh.drum(x, y, floor + 0.43, 0.12, 0.12, 0.55, 'iron', 8, 0.62)
-    mesh.drum(x, y, floor + 1.74, 0.061, 0.061, 2.44, 'verdigris', 8, 0.72)
-    mesh.drum(x, y, floor + 2.87, 0.125, 0.125, 0.12, 'gold', 8)
-    lantern(mesh, x, y, floor + 2.91, color)
+def lamp(mesh, x, y, floor, color='amber', collide=True):
+    if collide and mesh.layout is not None:
+        mesh.layout.circles.append((x, y, 0.26, floor, floor + 2.91))
+    mesh.drum(x, y, floor + 0.16, 0.28, 0.28, 0.32, 'basalt', 8, 0.82)
+    mesh.hoop(x, y, floor + 0.33, 0.25, 0.05, 0.05, 'gold', 8)
+    mesh.drum(x, y, floor + 0.48, 0.12, 0.12, 0.56, 'iron', 8, 0.64)
+    mesh.drum(x, y, floor + 1.78, 0.058, 0.058, 2.40, 'verdigris', 8, 0.75)
+    mesh.drum(x, y, floor + 2.89, 0.14, 0.14, 0.12, 'gold', 8)
+    lantern(mesh, x, y, floor + 2.94, color)
 
 
 def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
@@ -733,12 +920,16 @@ def sign(collection, materials, words, x, y, z, size, shade='bone', rot_z=0.0):
 # ==============================================================================
 
 def build_bench_datablock(materials):
-    """Ornate Coco wrought-iron and carved wood bench with warm side lantern (local: faces -Y)."""
+    """Ornate Coco wrought-iron and carved wood bench with plush cushion & warm side lantern (faces -Y)."""
     m = Mesh('Archetype | Bench')
-    # Wooden seat & backrest
+    # Wooden seat, warm festive cushion & carved backrest
     m.box(0, 0, 0.46, 1.95, 0.56, 0.08, 'wood-dark')
+    m.box(0, -0.02, 0.52, 1.74, 0.46, 0.05, 'wine')
     m.box(0, 0.24, 0.84, 1.95, 0.08, 0.48, 'wood-dark')
     m.box(0, 0.24, 1.09, 2.02, 0.10, 0.06, 'gold')
+    # Decorative marigold accent blossoms along top backrest crest
+    for sx in (-0.68, 0.0, 0.68):
+        m.gem(sx, 0.22, 1.15, 0.11, 0.09, 0.08, 'petal3', 6, 3)
     # Iron legs & curved armrests
     for sx in (-0.86, 0.0, 0.86):
         m.box(sx, -0.20, 0.23, 0.08, 0.09, 0.46, 'iron')
@@ -753,12 +944,65 @@ def build_bench_datablock(materials):
     return m.to_datablock(materials)
 
 
+def build_bistro_set_datablock(materials):
+    """Charming Coco Café Bistro Table + Glowing Candle + Café de Olla Mugs + Wrought-Iron Chair (faces -Y)."""
+    m = Mesh('Archetype | CafeBistro')
+    # Round café bistro table positioned slightly in front of seat (-Y)
+    m.drum(0.0, -0.66, 0.04, 0.28, 0.28, 0.08, 'iron', 8)
+    m.drum(0.0, -0.66, 0.39, 0.06, 0.06, 0.68, 'iron', 8)
+    m.drum(0.0, -0.66, 0.74, 0.48, 0.48, 0.06, 'marble-w', 12)
+    m.hoop(0.0, -0.66, 0.74, 0.49, 0.04, 0.07, 'gold', 12)
+    # Glowing table candle & two cozy terracotta coffee mugs + pastry plate
+    m.drum(0.0, -0.66, 0.84, 0.06, 0.06, 0.14, 'ivory', 6)
+    m.gem(0.0, -0.66, 0.96, 0.06, 0.06, 0.08, 'candle', 6, 3)
+    m.drum(-0.22, -0.56, 0.83, 0.06, 0.06, 0.12, 'terracotta', 6)
+    m.drum(0.22, -0.74, 0.83, 0.06, 0.06, 0.12, 'teal', 6)
+    m.drum(0.18, -0.52, 0.79, 0.13, 0.13, 0.04, 'ochre', 8)
+    # Cozy café bistro chair centered at (0, 0) facing -Y toward the table & view
+    m.box(0, 0.0, 0.45, 0.56, 0.50, 0.07, 'rose')
+    m.box(0, 0.24, 0.82, 0.56, 0.07, 0.66, 'wood-dark')
+    m.box(0, 0.24, 1.16, 0.60, 0.09, 0.05, 'gold')
+    for sx in (-0.23, 0.23):
+        m.box(sx, -0.20, 0.22, 0.05, 0.05, 0.44, 'iron')
+        m.box(sx, 0.22, 0.44, 0.05, 0.05, 0.88, 'iron')
+    return m.to_datablock(materials)
+
+
+def build_gazebo_bench_datablock(materials):
+    """Enchanted Coco Wonderland Marigold Arch Gazebo Bench with hanging fairy lanterns (faces -Y)."""
+    m = Mesh('Archetype | GazeboBench')
+    # Ornate wooden & cushion bench base
+    m.box(0, 0, 0.46, 2.1, 0.58, 0.08, 'wood-dark')
+    m.box(0, -0.02, 0.52, 1.9, 0.48, 0.05, 'rose')
+    m.box(0, 0.25, 0.86, 2.1, 0.08, 0.52, 'wood-dark')
+    m.box(0, 0.25, 1.13, 2.18, 0.10, 0.06, 'gold')
+    for sx in (-0.92, 0.0, 0.92):
+        m.box(sx, -0.22, 0.23, 0.08, 0.09, 0.46, 'iron')
+        m.box(sx, 0.24, 0.46, 0.08, 0.09, 0.92, 'iron')
+    # Twin side marigold flower planter boxes + graceful wrought-iron fairy arch overhead!
+    for sx in (-1.28, 1.28):
+        m.box(sx, 0.05, 0.26, 0.44, 0.56, 0.52, 'terracotta')
+        m.box(sx, 0.05, 0.54, 0.50, 0.62, 0.07, 'gold')
+        m.gem(sx, 0.05, 0.68, 0.24, 0.24, 0.18, 'petal3', 6, 3)
+        m.box(sx, 0.12, 1.48, 0.09, 0.09, 2.2, 'iron')
+        lantern(m, sx * 0.82, 0.12, 2.12, 'amber', 0.54)
+    # Overhead glowing marigold trellis arch
+    arch(m, frame(0.0, 0.12, 0.0), 0.0, 2.28, 1.24, 0.85, 0.11, 0.24, 'bronze', segs=10)
+    arch(m, frame(0.0, 0.12, 0.0), 0.0, 2.28, 1.16, 0.78, 0.06, 0.09, 'neon-gold', segs=10)
+    for k in range(5):
+        ang = pi * (k + 1) / 6
+        m.gem(1.30 * cos(ang), 0.12, 2.34 + 0.90 * sin(ang), 0.14, 0.12, 0.12,
+              'petal3' if k % 2 == 0 else 'fuchsia', 6, 3)
+    return m.to_datablock(materials)
+
+
 def build_street_lamp_datablock(materials, glow='amber'):
     m = Mesh(f'Archetype | Lamp_{glow}')
-    m.drum(0, 0, 0.14, 0.26, 0.26, 0.28, 'basalt', 8, 0.8)
-    m.drum(0, 0, 0.45, 0.12, 0.12, 0.58, 'iron', 8, 0.65)
-    m.drum(0, 0, 1.80, 0.062, 0.062, 2.48, 'verdigris', 8, 0.72)
-    m.drum(0, 0, 2.95, 0.13, 0.13, 0.12, 'gold', 8)
+    m.drum(0, 0, 0.16, 0.26, 0.26, 0.32, 'basalt', 8, 0.8)
+    m.hoop(0, 0, 0.33, 0.23, 0.05, 0.05, 'gold', 8)
+    m.drum(0, 0, 0.48, 0.12, 0.12, 0.56, 'iron', 8, 0.65)
+    m.drum(0, 0, 1.80, 0.058, 0.058, 2.44, 'verdigris', 8, 0.74)
+    m.drum(0, 0, 2.95, 0.14, 0.14, 0.12, 'gold', 8)
     lantern(m, 0, 0, 3.0, glow, 1.05)
     return m.to_datablock(materials)
 
@@ -1075,6 +1319,8 @@ class Archetypes:
     def __init__(self, materials):
         self.materials = materials
         self.bench = build_bench_datablock(materials)
+        self.bistro = build_bistro_set_datablock(materials)
+        self.gazebo_bench = build_gazebo_bench_datablock(materials)
         self.lamps = {c: build_street_lamp_datablock(materials, c) for c in ('amber', 'aqua', 'peach', 'fuchsia')}
         self.houses = []
         self.wide_houses = []
@@ -1107,12 +1353,28 @@ def place_enterable_house(collection, layout, archetypes, x, y, z, angle=0.0, wi
 def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest'):
     """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi."""
     spawn_instance(collection, archetypes.bench, f'Bench_{bench_id}', (x, y, z), angle)
-    # In Three.js: yaw=0 looks North (+Y), yaw=pi/2 looks East (+X).
-    # Bench local front is -Y (south). When rotated by angle CCW in Blender XY:
-    # front direction is (sin(angle), -cos(angle)) -> Three.js yaw = atan2(dx, dy) = atan2(sin(angle), -cos(angle))
     dx, dy = sin(angle), -cos(angle)
     three_yaw = atan2(dx, dy)
     layout.add_bench(bench_id, name, x, y, z, three_yaw, seat_label)
-    # Light obstacle behind backrest only (small circle at center? No, allow approaching closely to sit!)
-    # Small footprint so player doesn't walk right through solid bench center
-    layout.block_obb(x, y, 0.92, 0.24, angle, z, z + 0.95)
+    layout.block_obb(x, y, 0.86, 0.22, angle, z, z + 0.95)
+
+
+def place_bistro_seat(collection, layout, archetypes, seat_id, name, x, y, z, angle=0.0, seat_label='Sit at Café Bistro'):
+    """Places a cozy Café Bistro Table & Chair set; player can sit with warm coffee & candle."""
+    spawn_instance(collection, archetypes.bistro, f'Bistro_{seat_id}', (x, y, z), angle)
+    dx, dy = sin(angle), -cos(angle)
+    three_yaw = atan2(dx, dy)
+    layout.add_bench(seat_id, name, x, y, z, three_yaw, seat_label)
+    # Compact collision just on the round bistro table pedestal so player never walks through the table
+    pt = frame(x, y, angle)
+    tx, ty, _ = pt(0.0, -0.66, z)
+    layout.circles.append((tx, ty, 0.42, z, z + 0.85))
+
+
+def place_gazebo_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit in Flower Gazebo'):
+    """Places an enchanted marigold flower-arch gazebo bench for dreamy wonderland resting!"""
+    spawn_instance(collection, archetypes.gazebo_bench, f'Gazebo_{bench_id}', (x, y, z), angle)
+    dx, dy = sin(angle), -cos(angle)
+    three_yaw = atan2(dx, dy)
+    layout.add_bench(bench_id, name, x, y, z, three_yaw, seat_label)
+    layout.block_obb(x, y, 1.05, 0.24, angle, z, z + 0.95)
