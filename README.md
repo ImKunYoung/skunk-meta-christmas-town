@@ -36,7 +36,8 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 ### Controls
 
 - **WASD / arrows:** walk in the direction you are looking. **Shift:** run.
-- **Mouse:** click the scene to capture the pointer and look; **Escape** releases it. If mouse capture is unavailable, drag to look. On touch screens, drag the scene to look and use the D-pad to walk.
+- **Mouse:** click the scene to capture the pointer and look; **Escape** releases it. If mouse capture is unavailable, drag to look.
+- **Touch:** use the bottom-left joystick to move in any direction. Push it farther to run; drag the scene with another finger to look while moving. Chat starts collapsed.
 - **Enter:** focus chat and release the cursor. **Escape:** close chat input focus and return to movement.
 - **Leave:** leave the room and return to the crossing. Closing the tab removes the visitor when its connection closes; a heartbeat removes broken connections that never report a close.
 - Up to 24 visitors share positions and live chat. Chat is plain text, with no replay for new or returning visitors. No accounts, database, browser storage, or durable chat/session history.
