@@ -4,6 +4,7 @@ Run with Blender 5.x or execute this file and call build()/export() through Blen
 """
 import json
 import random
+from collections import defaultdict
 from math import atan2, cos, pi, sin, sqrt
 from pathlib import Path
 
@@ -50,7 +51,7 @@ LOWER_WALKS = [
     ('East Lookout', 25, 36, 75.5, 84.5, 2.7),
     ('Belfry Walk', -31, -27, 84, 99, 2.7),
     ('Belfry Walk', 27, 31, 84, 99, 2.7),
-    ('Belfry Walk', -29, 29, 96, 100, 2.7),
+    ('Belfry Walk', -27, 27, 96, 100, 2.7),
 ]
 UPPER_WALKS = [
     ('Terrace Stair', -31, -27, 99, 111, 2.7, 5.4, 'y'),
@@ -62,27 +63,30 @@ UPPER_WALKS = [
     ('Sky Stair', -6, 6, 142, 151, 5.4, 8.1, 'y'),
     ('Crown Overlook', -19, 19, 151, 163, 8.1),
 ]
-WALKS = LOWER_WALKS + UPPER_WALKS
 BRIDGE_LAMPS = (-6, 1, 8, 15, 22, 29, 36)
 UPPER_LAMPS = ((4.9,114.7,5.4),(5.7,128.4,5.4),(10.9,137.9,5.4),
-               (38.8,124.5,5.4),(38.8,135.1,5.4),(14.8,159.8,8.1))
+               (39,121.9,5.4),(37.8,137.2,5.4),(14.8,159.8,8.1))
 ALEBRIJE = (9.2, 84.85, 1.43)
-UPPER_STALLS = ((8.1,123.6,'pink'), (10.4,133.8,'teal'), (39.45,130.1,'indigo'))
-MARKET_BLOCKS = ((9.65, 21.65, 116.55, 122.35), (28.05, 34.35, 129.2, 135.6),
-                 (6.05, 9.25, 150.85, 153.2),
-                 *((x-1.28,x+1.28,y-.83,y+.83) for x,y,_ in UPPER_STALLS))
-BOXES = [(-8.25, -3.75, 40.4, 44.6), (3.75, 8.25, 40.4, 44.6),
-         (-14.23, -8.05, 67.35, 73.85), (8.05, 14.23, 67.35, 73.85)] + [
-    box for x0, x1, y0, y1 in MARKET_BLOCKS for box in ((x0,x1,y0,y1), (-x1,-x0,y0,y1))
-]
-CIRCLES = [(0, 80.2, 3.35), ALEBRIJE] + [
-    (s*x, y, .28) for s in (-1, 1) for x,y in (
-        (8.6,38.7),(8.6,48.65),(6,54.85),(5.98,59.25),(5.98,65.15),(7.16,70.6),
-        (11.9,74.9),(11.9,89.3),(34.4,76.5),(34.4,83.4),(29,88.45),(29,94.2),
-        *((3.82, y) for y in BRIDGE_LAMPS), *((x, y) for x,y,_ in UPPER_LAMPS)
-    )
-]
+UPPER_STALLS = ((8.1,123.6,'pink'), (10.4,133.8,'teal'), (33.7,125.65,'indigo'))
 SPAWNS = [[x, y] for y in (3, 0.9, -1.25, -3.4, 5.1, 7.2, 9.3, 11.4) for x in (0, -2, 2)]
+LOWER_CITY = -3.6
+GATE_BRANCH = (9.5, 18.5, 45.55, 48.55)
+CROWN_BRANCH = (10.4, 14, 163, 188.4)
+FLIGHT_WIDTH, FLIGHT_GAP, LANDING = 2.3, .24, 2.2
+SWITCH_WIDTH = 2*FLIGHT_WIDTH + FLIGHT_GAP
+HILL_STAIR = 11
+HILL_RISE, HILL_RUN = 5.4, 6.4
+
+
+class Layout:
+    def __init__(self):
+        self.walks = LOWER_WALKS + UPPER_WALKS
+        self.boxes = []
+        self.circles = [(0, 80.2, 3.35, .9, 5.9), (*ALEBRIJE, .9, 6.9)]
+        self.entrances = []
+
+    def block(self, x, y, z, width, depth, height):
+        self.boxes.append((x-width/2, x+width/2, y-depth/2, y+depth/2, z, z+height))
 
 
 def rgb(hex_color):
@@ -93,8 +97,9 @@ def rgb(hex_color):
 
 
 class Mesh:
-    def __init__(self, name):
+    def __init__(self, name, layout):
         self.name = name
+        self.layout = layout
         self.verts = []
         self.faces = []
         self.shades = []
@@ -271,6 +276,7 @@ def lantern(mesh, x, y, z, color='amber', scale=1):
 
 
 def lamp(mesh, x, y, floor, color='amber'):
+    mesh.layout.circles.append((x, y, .28, floor, floor+2.91))
     mesh.drum(x, y, floor+.14, .27, .27, .28, 'basalt', 8, .8)
     mesh.drum(x, y, floor+.43, .12, .12, .55, 'iron', 8, .62)
     mesh.drum(x, y, floor+1.74, .061, .061, 2.44, 'verdigris', 8, .72)
@@ -279,10 +285,10 @@ def lamp(mesh, x, y, floor, color='amber'):
 
 
 def paving(mesh, x0, x1, y0, y1, height, tile=1.15):
-    rows = round((y1-y0)/tile)
+    rows = max(1,round((y1-y0)/tile))
     dy = (y1-y0)/rows
     for j in range(rows):
-        parts = round((x1-x0)/tile) + j%2
+        parts = max(1,round((x1-x0)/tile) + j%2)
         dx = (x1-x0)/parts
         for i in range(parts):
             mesh.box(x0+dx*(i+.5), y0+dy*(j+.5), height-.018, dx-.022, dy-.025, .04,
@@ -319,7 +325,7 @@ def skull_baluster(mesh, x, y, floor, angle=0):
     mesh.gem(*point(0,-.167,floor+.595),.027,.022,.034,'basalt',6,3)
 
 
-def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False):
+def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
     count = round((high-low)/.15)
     for step in range(count):
         h = low+(step+1)*(high-low)/count
@@ -330,12 +336,67 @@ def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False):
         else:
             w = (x1-x0)/count
             x, y, d = x0+(i+.5)*w, (y0+y1)/2, y1-y0
-        mesh.box(x, y, (h+low-1)/2, w, d, h-low+1, 'slate')
-        mesh.box(x, y, h-.04, w+.012, d+.012, .08, 'stone')
+        if not suspended:
+            mesh.box(x, y, (h+low-1)/2, w, d, h-low+1, 'slate')
+        thickness = .22 if suspended else .08
+        mesh.box(x, y, h-thickness/2, w+.012, d+.012, thickness, 'stone')
         if axis == 'y':
             mesh.box(x, y-d/2+.038, h-.018, w-.12, .075, .04, 'gold')
         else:
             mesh.box(x+(-1 if not flip else 1)*(w/2-.04), y, h-.018, .08, d-.12, .04, 'gold')
+
+
+def mirrored(side, x0, x1):
+    return (x0, x1) if side > 0 else (-x1, -x0)
+
+
+def slab(mesh, x0, x1, y0, y1, h, pave=False):
+    mesh.box((x0+x1)/2, (y0+y1)/2, h-.26, x1-x0, y1-y0, .52, 'basalt')
+    if pave and min(x1-x0,y1-y0) > .05:
+        paving(mesh, x0, x1, y0, y1, h, 1.03)
+
+
+def deck(mesh, name, x0, x1, y0, y1, h):
+    mesh.layout.walks.append((name, x0, x1, y0, y1, h))
+    slab(mesh, x0, x1, y0, y1, h, True)
+
+
+def stairway(mesh, name, x0, x1, y0, y1, h0, h1, axis):
+    mesh.layout.walks.append((name, x0, x1, y0, y1, h0, h1, axis))
+    stairs(mesh, x0, x1, y0, y1, min(h0,h1), max(h0,h1), axis, h0>h1, suspended=True)
+
+
+def switchbacks(mesh, name, side, x0, y0, run, base, rise, levels):
+    """Two separated flights per storey. Each full landing opens on the inner side."""
+    north = y0+run
+    x1 = x0+SWITCH_WIDTH
+    a, b = x0+FLIGHT_WIDTH, x1-FLIGHT_WIDTH
+    for level in range(levels+1):
+        h = base + level*rise
+        if level:
+            deck(mesh, name, *mirrored(side,x0,x1), y0-LANDING, y0, h)
+            rail(mesh, side*x0, y0-LANDING, side*x1, y0-LANDING, h, lamp_color='peach')
+            rail(mesh, side*x1, y0-LANDING, side*x1, y0, h)
+        if level == levels:
+            rail(mesh, side*x0, y0, side*b, y0, h)
+            break
+        mid = h+rise/2
+        stairway(mesh, name, *mirrored(side,x0,a), y0, north, h, mid, 'y')
+        stairway(mesh, name, *mirrored(side,b,x1), y0, north, h+rise, mid, 'y')
+        deck(mesh, name, *mirrored(side,x0,x1), north, north+LANDING, mid)
+        for x, south_height in ((x0,h),(a,h),(b,h+rise),(x1,h+rise)):
+            rail(mesh, side*x, y0, side*x, north, south_height, mid, 'peach')
+        for x in (x0,x1):
+            rail(mesh, side*x, north, side*x, north+LANDING, mid)
+        rail(mesh, side*x0, north+LANDING, side*x1, north+LANDING, mid)
+
+
+def door(box, x, y, z, trim, shade):
+    box(x, y-.045, z+1.19, 1.39, .15, 2.38, trim)
+    box(x, y-.13, z+1.09, 1.09, .06, 2.16, 'iron')
+    box(x, y-.17, z+1.67, .81, .05, .75, shade)
+    box(x, y-.195, z+1.65, .048, .04, .81, 'iron')
+    box(x, y-.185, z+.97, .065, .06, .065, 'gold')
 
 
 def paned_window(box, x, y, z, w, h, shade):
@@ -357,7 +418,10 @@ def house(mesh, x, y, z, w, d, floors, paint, angle=0, detailed=False):
     roof = RNG.choice(['wine', 'basalt', 'indigo', 'bronze'])
     trim = RNG.choice(['plaster', 'sand', 'lilac', 'gold'])
     box(0, 0, z+h/2, w, d, h, paint)
+    box(0, 0, z-.19, w+.24, d+.24, .38, 'basalt')
     box(0, 0, z+.18, w+.22, d+.23, .36, 'basalt')
+    c, s = abs(cos(angle)), abs(sin(angle))
+    mesh.layout.block(x, y, z, c*(w+.24)+s*(d+.24), s*(w+.24)+c*(d+.24), h)
     box(0, 0, z+h-.10, w+.2, d+.2, .16, trim)
     box(0, 0, z+h+.12, w+.55, d+.52, .28, roof)
     box(0, 0, z+h+.3, w+.37, d+.34, .09, trim)
@@ -372,12 +436,9 @@ def house(mesh, x, y, z, w, d, floors, paint, angle=0, detailed=False):
         for i in range(n):
             u = ((i+.5)/n-.5)*w
             shade = RNG.choice(WINDOWS)
-            if detailed and story_no == 0 and i == n//2:
-                box(u, -d/2-.045, tier+1.19, 1.39, .15, 2.38, trim)
-                box(u, -d/2-.13, tier+1.09, 1.09, .06, 2.16, 'iron')
-                box(u, -d/2-.17, tier+1.67, .81, .05, .75, shade)
-                box(u, -d/2-.195, tier+1.65, .048, .04, .81, 'iron')
-                box(u, -d/2-.185, tier+.97, .065, .06, .065, 'gold')
+            if story_no == 0 and i == n//2:
+                door(box, u, -d/2, tier, trim, shade)
+                mesh.layout.entrances.append(point(u, -d/2-.78, tier))
             elif detailed:
                 paned_window(box, u, -d/2, tier+1.53, .71, 1.15, shade)
             else:
@@ -386,6 +447,7 @@ def house(mesh, x, y, z, w, d, floors, paint, angle=0, detailed=False):
             for i in range(max(1, round(d/2.65))):
                 v = ((i+.5)/max(1, round(d/2.65))-.5)*d
                 box(side*(w/2+.035), v, tier+1.57, .082, .62, 1.04, RNG.choice(WINDOWS))
+            box(side*w*.24,d/2+.035,tier+1.57,.66,.09,1.04,RNG.choice(WINDOWS))
         if detailed and story_no > 0 and RNG.random() < .58:
             box(0, -d/2-.47, tier+.09, w*.62, 1.02, .21, trim)
             a, b, _ = point(-w*.31, -d/2-.91, 0)
@@ -469,6 +531,7 @@ def crossing(mesh):
         mesh.box(x, 14.75, .105, .24, 45.5, .21, 'ochre')
         mesh.box(x, 14.75, .224, .20, 45.5, .052, 'petal3')
         for y in BRIDGE_LAMPS:
+            mesh.layout.circles.append((x-side*.33, y, .24, 0, .8))
             mesh.drum(x-side*.33, y, .25, .24, .24, .5, 'bronze', 8, .83)
             lantern(mesh, x-side*.33, y, .5, 'amber', .57)
         for i in range(13):
@@ -495,6 +558,9 @@ def arrival(mesh, collection, materials):
     stairs(mesh, -6.5, 6.5, 50, 56, 0, .9, 'y')
     for side in [-1, 1]:
         x = 6*side
+        mesh.layout.block(x, 42.5, 0, 4.64, 4.22, 9)
+        mesh.layout.entrances.append((x, 39.62, 0))
+        door(mesh.box, x, 40.4, 0, 'sand', 'aqua')
         mesh.box(x, 42.5, 1.41, 4.5, 4.2, 2.82, 'teal')
         mesh.box(x, 42.5, .21, 4.64, 4.22, .42, 'basalt')
         mesh.box(x, 42.5, 3.21, 3.93, 3.50, 5.22, 'verdigris')
@@ -523,7 +589,13 @@ def arrival(mesh, collection, materials):
         for a, b in [(8.6, 38.7), (8.6, 48.65), (6.0, 54.85)]:
             h = .75 if b>50 else .0
             lamp(mesh, side*a, b, h, 'peach')
-        rail(mesh, side*9.44, 37.45, side*9.44, 49.98, 0, lamp_color='peach')
+        x0,x1,y0,y1 = GATE_BRANCH
+        rail(mesh, side*9.44, 37.45, side*9.44, y0, 0, lamp_color='peach')
+        rail(mesh, side*9.44, y1, side*9.44, 49.98, 0, lamp_color='peach')
+        heights = (0,LOWER_CITY) if side > 0 else (LOWER_CITY,0)
+        stairway(mesh, 'Gate Stair', *mirrored(side,x0,x1), y0,y1, *heights, 'x')
+        for y in (y0,y1):
+            rail(mesh, side*x0,y,side*x1,y,0,LOWER_CITY,'peach')
         rail(mesh, side*6.45, 50, side*6.45, 56, 0, .9, 'peach')
         rail(mesh, side*6.44, 37.46, side*4.17, 37.46, 0, lamp_color='peach')
         rail(mesh, side*9.44, 37.46, side*6.44, 37.46, 0, lamp_color='peach')
@@ -700,15 +772,24 @@ def district(mesh, collection, materials):
     for x0, x1, y0, y1 in [(-15,15,68.1,92), (-7,7,92,95.5),
                             (-19,-15,73,87), (15,19,73,87)]:
         paving(mesh,x0,x1,y0,y1,.9,1.09)
+    deck(mesh, 'Belfry Court', -27,27,100,102.15,2.7)
+    slab(mesh, -27,27,102.15,106.93,2.7)
     for s in [-1, 1]:
         paint = ('wine', 'cyan', 'ochre', 'pink', 'teal') if s<0 else ('ochre','jade','indigo','coral','cyan')
-        for i, y in enumerate([59.25, 65.15, 70.6]):
-            house(mesh, s*(10.2+i*.47), y, .7, 5.4+i*.5, 6.1, i%2+2, paint[i], -s*pi/2, True)
-            house(mesh, s*(13.4+i*.65), y+1.0, 6.1+i*.8, 5.1, 4.9, 2, RNG.choice(FACADES), -s*pi/2, True)
-            lamp(mesh, s*(5.98 if y<68 else 7.16), y, .9, 'amber' if i%2==0 else 'aqua')
-        for i, y in enumerate([71.15, 90.2]):
-            house(mesh, s*18.7, y, .5, 5.75, 5.95, 3, paint[i+3], -s*pi/2, True)
-            house(mesh, s*20.0, y+.65, 8.3, 4.75, 4.62, 2, RNG.choice(FACADES), -s*pi/2, True)
+        deck(mesh, 'Lantern Street', *mirrored(s,6.5,9.12), 56,68,.9)
+        slab(mesh, *mirrored(s,9.12,13.54), 56,68,.9)
+        rail(mesh, s*6.5,56,s*13.54,56,.9)
+        for i, y in enumerate((58.8,65,71.2)):
+            house(mesh, s*11.15,y,.9,5.05,4.5,2,paint[i],-s*pi/2,True)
+            lamp(mesh, s*(5.98 if y<68 else 7.16),y,.9,'amber' if i%2==0 else 'aqua')
+        for i, (south,north,y) in enumerate(((68.15,73,70.75),(87,92,89.45))):
+            deck(mesh, 'Plaza of Memories', *mirrored(s,15,20.2), south,north,.9)
+            rail(mesh, s*20.17,south+.04,s*20.17,north-.04,.9)
+            house(mesh, s*18.2,y,.9,4.3,3.6,2,paint[i+3],-s*pi/2,True)
+        rail(mesh, s*15,68.19,s*20.17,68.19,.9)
+        rail(mesh, s*18.93,73.04,s*20.17,73.04,.9)
+        rail(mesh, s*18.93,86.96,s*20.17,87.04,.9)
+        lantern_balcony(mesh, s)
         for y in [74.9, 89.3]:
             lamp(mesh, s*11.9, y, .9, 'amber')
         for a in [77.06, 82.94]:
@@ -716,8 +797,7 @@ def district(mesh, collection, materials):
             rail(mesh, s*19.03, a, s*24.94, a, .9, 2.7)
         rail(mesh, s*18.93, 73.1, s*18.93, 77.03, .9)
         rail(mesh, s*18.93, 82.98, s*18.93, 86.93, .9)
-        rail(mesh, s*14.93, 87.03, s*14.93, 91.94, .9)
-        rail(mesh, s*14.93, 91.94, s*7.03, 91.94, .9)
+        rail(mesh, s*20.17, 91.94, s*7.03, 91.94, .9)
         rail(mesh, s*6.95, 92, s*6.95, 95.44, .9)
         rail(mesh, s*25.05, 75.59, s*25.05, 77, 2.7)
         rail(mesh, s*25.05, 83, s*25.05, 84.43, 2.7)
@@ -728,14 +808,15 @@ def district(mesh, collection, materials):
         rail(mesh, s*30.95, 84.46, s*30.95, 98.89, 2.7)
         rail(mesh, s*27.05, 84.46, s*27.05, 96, 2.7)
         for a in (88.1,91.1):
-            skull_baluster(mesh,s*15.05,a,.9,-s*pi/2)
+            skull_baluster(mesh,s*20.17,a,.9,-s*pi/2)
         for a,b in [(34.4,76.5),(34.4,83.4),(29,88.45),(29,94.2)]:
             lamp(mesh, a*s,b,2.7,'aqua')
         aqueduct(mesh, 29*s, 84.5, 29*s, 99, 2.70, -14.5, 4, 3, ('basalt','bronze','slate'))
+        rail(mesh, s*26.97,100,s*26.97,106.89,2.7)
         for i in range(4):
-            a, b = s*(10.5+i*3.1), 103.35+RNG.uniform(-.95,.95)
-            house(mesh, a,b,.88,5.75,5.35,2+i%2,RNG.choice(FACADES),0,True)
-            cypress(mesh, s*(12.8+i*3.18), 100.85, .84, 4.4 + i%2*1.5)
+            a = s*(9.8+i*5.05)
+            house(mesh,a,104.15,2.7,4.47,4.02,2+i%2,RNG.choice(FACADES),0,True)
+            cypress(mesh,s*(7.32+i*5.05),105.55,2.7,4.4+i%2*1.5)
         for i in range(6):
             a, b = s*(6.45+1.02*i), 92.81
             flowers(mesh, a,b,.95,.31,45)
@@ -743,8 +824,9 @@ def district(mesh, collection, materials):
     paving(mesh, 25,36,75.5,84.5,2.7,1.28)
     aqueduct(mesh,-27,98,27,98,2.7,-16,4,8,('basalt','bronze','slate'))
     rail(mesh,-6.95,95.44,6.95,95.44,.9)
-    rail(mesh,-26.96,96.06,26.96,96.06,2.7)
-    rail(mesh,-26.96,99.95,26.96,99.95,2.7)
+    for a,b in ((-26.96,-23.8),(-21,21),(23.8,26.96)):
+        rail(mesh,a,96.06,b,96.06,2.7)
+    rail(mesh,-26.96,106.89,26.96,106.89,2.7)
     for x in (-20,-12,0,12,20):
         lamp(mesh,x,99.78,2.7,'aqua')
     for y in (58.0, 62.8, 66.2):
@@ -753,28 +835,44 @@ def district(mesh, collection, materials):
         bunting(mesh,-17.65,17.65,y,8.35,1.28)
     ofrenda(mesh)
     alebrije(mesh)
-    mesh.box(0, 103.2, 4.42, 12.5, 6.15, 7.1, 'wine')
-    mesh.box(0, 103.2, 8.03, 13.3, 6.83, .41, 'gold')
-    mesh.box(0, 103.2, 8.44, 11.4, 5.58, .47, 'rose')
-    mesh.box(0, 100.06, 5.94, 6.9, .23, .92, 'eye')
-    sign(collection, materials, 'PLAZA DE LOS RECUERDOS', 0, 99.93, 5.74, .50)
-    for x in [-4.75, -2.35, 0, 2.35, 4.75]:
-        mesh.box(x, 99.99, 3.19, 1.13, .34, 3.0, 'sand')
-        mesh.box(x, 99.77, 3.29, .81, .12, 2.69, 'eye')
-        mesh.box(x, 99.69, 3.76, .67, .06, 1.43, 'amber')
-        mesh.box(x, 99.63, 3.74, .055, .11, 1.45, 'bronze')
-    for s in [-1,1]:
+    mesh.layout.block(0,104.95,2.7,12.5,6.15,5.3)
+    mesh.layout.entrances.append((0,101.05,2.7))
+    mesh.box(0,104.95,4.42,12.5,6.15,7.1,'wine')
+    mesh.box(0,104.95,8.03,13.3,6.83,.41,'gold')
+    mesh.box(0,104.95,8.44,11.4,5.58,.47,'rose')
+    mesh.box(0,101.81,5.94,6.9,.23,.92,'eye')
+    sign(collection,materials,'PLAZA DE LOS RECUERDOS',0,101.68,5.74,.50)
+    for x in (-4.75,-2.35,0,2.35,4.75):
+        door(mesh.box,x,101.87,2.7,'sand','amber')
+    for s in (-1,1):
         x = s*4.6
-        mesh.box(x,103.15,10.61,3.35,3.27,4.8,'coral')
-        mesh.box(x,101.49,11.43,1.55,.19,2.21,'eye')
-        mesh.gem(x,101.42,11.19,.63,.12,.77,'gold',10,4)
-        mesh.drum(x,103.15,13.08,2.31,2.31,.29,'gold',8,.79)
-        mesh.gem(x,103.15,13.98,1.83,1.81,1.12,'teal',12,6)
-        mesh.gem(x,103.15,15.3,.28,.28,.43,'amber',8,4)
-    skull(mesh, 0, 100.09, 8.81, 1.11)
+        mesh.box(x,104.90,10.61,3.35,3.27,4.8,'coral')
+        mesh.box(x,103.24,11.43,1.55,.19,2.21,'eye')
+        mesh.gem(x,103.17,11.19,.63,.12,.77,'gold',10,4)
+        mesh.drum(x,104.90,13.08,2.31,2.31,.29,'gold',8,.79)
+        mesh.gem(x,104.90,13.98,1.83,1.81,1.12,'teal',12,6)
+        mesh.gem(x,104.90,15.3,.28,.28,.43,'amber',8,4)
+    skull(mesh,0,101.84,8.81,1.11)
+
+
+def lantern_balcony(mesh, s):
+    name, low, high = 'Lantern Balcony', 2.7, 9
+    for x0,x1,y0,y1 in ((9.9,13.03,54.8,79.4),(9.9,23.8,79.4,83.5),(9.9,13.03,83.5,92)):
+        deck(mesh,name,*mirrored(s,x0,x1),y0,y1,high)
+    stairway(mesh,name,*mirrored(s,21,23.8),83.5,96,high,low,'y')
+    for x in (21,23.8):
+        rail(mesh,s*x,83.5,s*x,96,high,low,'peach')
+    for x0,y0,x1,y1 in ((9.94,54.84,9.94,91.96),(9.94,54.84,12.97,54.84),
+                        (9.94,91.96,12.97,91.96),(13.03,79.44,23.76,79.44),
+                        (23.76,79.44,23.76,83.5),(13.03,83.46,21,83.46)):
+        rail(mesh,s*x0,y0,s*x1,y1,high,lamp_color='peach')
+    for y in (57.8,63.9,70,76.2,88.5):
+        house(mesh,s*15.15,y,high,4.76,4.6,2,RNG.choice(FACADES),-s*pi/2,True)
 
 
 def market_stall(mesh, x, y, z, cloth):
+    mesh.layout.block(x,y,z,2.56,1.56,2.14)
+    mesh.layout.entrances.append((x,y-1.52,z))
     mesh.box(x,y,z+.40,2.32,1.29,.80,'slate')
     mesh.box(x,y,z+.82,2.56,1.56,.115,'sand')
     mesh.box(x,y-.67,z+.39,2.10,.09,.55,cloth)
@@ -814,7 +912,8 @@ def upper_district(mesh, collection, materials):
         rail(mesh,s*31.0,111.04,s*31.95,111.04,plaza)
         rail(mesh,s*31.96,111.06,s*31.96,120.96,plaza)
         rail(mesh,s*31.98,121.04,s*40.96,121.04,plaza)
-        rail(mesh,s*40.96,121.04,s*40.96,137.95,plaza)
+        rail(mesh,s*40.96,121.04,s*40.96,123.6,plaza)
+        rail(mesh,s*40.96,125.8,s*40.96,137.95,plaza)
         rail(mesh,s*40.96,137.95,s*17.04,137.95,plaza)
         rail(mesh,s*16.96,138.04,s*16.96,141.96,plaza)
         rail(mesh,s*16.96,141.96,s*6.04,141.96,plaza)
@@ -828,10 +927,15 @@ def upper_district(mesh, collection, materials):
         for i,x in enumerate((12.52,18.56)):
             house(mesh,s*x,119.45,plaza,5.64,5.60,2+i%2,
                   ('ochre','jade','rose','teal')[i+(2 if s>0 else 0)],0,True)
-        house(mesh,s*31.2,132.38,plaza,6.16,6.16,3,'pink' if s>0 else 'cyan',-s*pi/2,True)
-        house(mesh,s*31.8,132.9,plaza+8.25,4.92,5.55,2,'coral' if s>0 else 'lilac',-s*pi/2,True)
+        house(mesh,s*31.2,132.38,plaza,6.16,6.16,2,'pink' if s>0 else 'cyan',-s*pi/2,True)
+        gallery_balcony(mesh,s,plaza)
         # Towers flank the stair without narrowing the open span below the arch.
         a = s*7.62
+        mesh.layout.block(a,152.02,crest,3.29,2.44,4.5)
+        mesh.layout.entrances.append((a,153.96,crest))
+        mesh.box(a,153.20,crest+1.17,1.39,.18,2.34,'sand')
+        mesh.box(a,153.31,crest+1.07,1.08,.09,2.14,'iron')
+        mesh.box(a,153.37,crest+1.67,.80,.05,.75,'aqua')
         mesh.box(a,152.02,crest+2.25,3.17,2.30,4.50,'indigo')
         mesh.box(a,152.02,crest+.32,3.25,2.35,.64,'basalt')
         mesh.box(a,152.02,crest+3.24,3.29,2.44,.16,'gold')
@@ -853,8 +957,13 @@ def upper_district(mesh, collection, materials):
                             (-19,162,19,162,crest,3.0,7)]:
         aqueduct(mesh,a,b,c,d,h-.17,-18,w,n,('basalt','indigo','bronze'))
     rail(mesh,-26.98,111.04,26.98,111.04,plaza)
-    rail(mesh,-18.96,162.96,18.96,162.96,crest)
-    for a in (-17,-13,-9,-5,0,5,9,13,17):
+    x0,x1,y0,y1 = CROWN_BRANCH
+    rail(mesh,-18.96,162.96,x0,162.96,crest)
+    rail(mesh,x1,162.96,18.96,162.96,crest)
+    stairway(mesh,'Crown Stair',x0,x1,y0,y1,crest,LOWER_CITY,'y')
+    for x in (x0,x1):
+        rail(mesh,x,y0,x,y1,crest,LOWER_CITY,'peach')
+    for a in (-17,-13,-9,-5,0,5,9,17):
         skull_baluster(mesh,a,162.91,crest)
     for a,b,h in UPPER_LAMPS:
         for s in (-1,1):
@@ -889,61 +998,164 @@ def upper_district(mesh, collection, materials):
     skull(mesh,0,151.80,crest+7.53,.86)
 
 
-def hillside(mesh, x, y, w, d, tiers, base, seed_style):
-    z = base
-    for level in range(tiers):
-        f = 1 - .62*level/tiers
-        radius_x, radius_y = w*f/2, d*f/2
-        u = x + sin(level*1.7+seed_style)*w*.085 + level*w*.008
-        v = y + cos(level*.8+seed_style)*d*.10
-        h = RNG.uniform(3.2,5.0) if level else RNG.uniform(4.6,7.2)
-        mesh.drum(u,v,z+h/2,radius_x*.92,radius_y*.89,h, RNG.choice(['slate','basalt','wine','indigo']),8,1.16)
-        mesh.drum(u,v,z+h-.13,radius_x*1.13,radius_y*1.04,.24,'bronze' if level%2 else 'slate',8)
-        mesh.drum(u,v,z+h+.015,radius_x*1.12,radius_y*1.03,.10,'slate',8)
-        z += h
-        count = max(3, round((w+d)*f/10))
-        detailed = y < 68 and level < tiers-2
-        for i in range(count):
-            a = i*2*pi/count + RNG.uniform(-.13,.13)
-            xx, yy = u+radius_x*.76*sin(a), v-radius_y*.75*cos(a)
-            house(mesh,xx,yy,z+.04,RNG.uniform(3.1,5.6),RNG.uniform(3.4,5.5),
-                  RNG.choice([1, 1, 2, 2, 3]),RNG.choice(FACADES),a*.94,detailed)
-            for k in range(3 + int(i%2==0)):
-                t = a+(k-1.3)*.127
-                shade = ('aqua','orchid','amber','peach')[(i+k+level)%4]
-                mesh.gem(u+radius_x*1.057*sin(t),v-radius_y*.971*cos(t),z+.115,
-                         .096,.096,.112,shade,6,3)
-        z += RNG.uniform(1.1,2.8)
-    # Varied small caps and glowing bell towers, not monolithic full-height buildings.
-    house(mesh,u,v,z,RNG.uniform(4.1,5.8),RNG.uniform(4.0,5.45),2,RNG.choice(FACADES),.14,True)
-    mesh.drum(u,v,z+6.8,1.74,1.55,.45,'gold',8,.86)
-    mesh.gem(u,v,z+7.84,1.41,1.43,1.15,RNG.choice(['rose','blue','teal']),10,5)
-    mesh.gem(u,v,z+9.03,.15,.15,.34,'amber',8,3)
+def gallery_balcony(mesh, s, base):
+    name, high = 'Lantern Balcony', base+8.1
+    x, south, north = 41, 123.6, 125.8
+    outer = x+SWITCH_WIDTH
+    deck(mesh,name,*mirrored(s,x,outer),south,north,base)
+    rail(mesh,s*x,south,s*outer,south,base)
+    rail(mesh,s*outer,south,s*outer,north,base)
+    rail(mesh,s*(x+FLIGHT_WIDTH),north,s*outer,north,base)
+    switchbacks(mesh,name,s,x,north,9,base,8.1,1)
+    deck(mesh,name,*mirrored(s,25.5,x),south,north,high)
+    deck(mesh,name,*mirrored(s,25.5,29.2),north,136.2,high)
+    for x0,y0,x1,y1 in ((25.5,south,x,south),(25.5,south,25.5,136.2),
+                        (25.5,136.2,29.2,136.2),(29.2,north,x,north)):
+        rail(mesh,s*x0,y0,s*x1,y1,high,lamp_color='peach')
+    house(mesh,s*31.8,132.9,high,4.92,5.55,2,'coral' if s>0 else 'lilac',-s*pi/2,True)
 
 
-def skyline(mesh):
-    blocks = [
-        (-24,42,19,19,5,-13), (25,46,19,22,5,-13), (-32,65,24,22,7,-12), (38,65,25,24,6,-13),
-        (-48,52,25,21,7,-14), (51,57,25,23,7,-14), (-52,89,29,24,8,-16), (50,97,25,25,8,-15),
-        (-45,107,23,22,8,-10), (46,111,24,22,9,-12), (-55,129,20,20,9,-14), (55,132,24,25,9,-11),
-        (-61,143,32,25,9,-10), (59,151,31,27,10,-10), (-74,102,28,26,8,-14), (78,94,30,27,8,-16),
-        (-75,151,32,26,9,-13), (77,157,32,28,9,-18), (-28,178,30,26,11,-11), (29,181,31,28,11,-9),
-        (0,195,34,28,12,-12), (-50,185,31,33,10,-18), (56,190,34,33,10,-15),
-        (-100,155,37,34,9,-14), (105,150,38,33,9,-16), (-74,202,37,34,10,-14), (83,204,37,33,9,-17),
-        (-10,221,40,36,10,-12), (35,218,40,37,10,-15),
-    ]
-    for i, (x,y,w,d,n,h) in enumerate(blocks):
-        hillside(mesh,x,y,w,d,n,h,i*.84)
-    for x, y, xx, yy, deck, base, w, spans in [
-        (-48,54,-26,57,10,-15,4.1,4), (24,52,48,56,12,-15,4.4,4),
-        (-52,84,-31,69,22,0,4.1,4), (35,69,51,94,21,-15,4.5,5),
-        (-49,98,-47,120,15,-15,4.4,4), (48,110,57,131,23,-14,4.2,5),
-        (-51,132,51,138,32,-14,5.1,1), (-50,171,51,173,25,-14,5.1,11),
-        (-74,139,-51,124,24,-14,4.0,5), (51,138,81,151,19,-14,4.2,5),
-        (-27,184,28,188,44,-2,4.5,7), (-51,189,51,193,32,-13,4.6,9),
-    ]:
-        aqueduct(mesh,x,y,xx,yy,deck,base,w,spans,('basalt','indigo',RNG.choice(['aqua','orchid','gold'])))
-    mesh.box(0, 95, -20.25, 440, 380, .5, 'abyss')
+def hillside(mesh, x, y, span, tiers):
+    x1, ys = x+HILL_STAIR, y-1.9
+    switchbacks(mesh,'Hillside Stair',1,x1,ys,HILL_RUN,LOWER_CITY,HILL_RISE,tiers)
+    side = 'West' if x < 0 else 'East' if x > 0 else 'North'
+    for level in range(tiers+1):
+        z = LOWER_CITY+level*HILL_RISE
+        top = level == tiers
+        # Keep the same number of homes as the terraces narrow toward the crown.
+        count = 1 if top else max(3,round(span*(1-.62*level/tiers)/10))
+        plots = (count+1)//2
+        pitch = 5.15
+        x0 = x1 - plots*pitch - .8
+        deck(mesh,f'{side} Hills · Terrace {level+1}',x0,x1,y-4,y+.15,z)
+        rail(mesh,x0,y-4,x0,y+.15,z)
+        if not level:
+            aqueduct(mesh,x0,y-1.9,x1,y-1.9,z-.52,-20,3.65,max(2,plots),
+                     ('basalt','indigo','slate'))
+        for j,n in ((1,plots),(-1,count-plots)):
+            v0,v1 = (y+.15,y+4.75) if j > 0 else (y-8.6,y-4)
+            end = x1-n*pitch-.32 if n else x1
+            if n:
+                slab(mesh,end,x1,v0,v1,z)
+                if not top:
+                    mesh.box(x1-.30,v1-.24 if j > 0 else v0+.24,z+(HILL_RISE-.52)/2,
+                             .48,.48,HILL_RISE-.52,'stone')
+            front = v0 if j > 0 else v1
+            rail(mesh,x0,front,end,front,z)
+            for i in range(n):
+                u = x1-.32-(i+.5)*pitch
+                v = front+j*2.15
+                house(mesh,u,v,z,RNG.uniform(4.64,4.90),4.30,2 if top else 1,
+                      RNG.choice(FACADES),0 if j > 0 else pi,detailed=top or y<90)
+                if top:
+                    mesh.drum(u,v,z+6.8,1.74,1.55,.45,'gold',8,.86)
+                    mesh.gem(u,v,z+7.84,1.41,1.43,1.15,RNG.choice(['rose','blue','teal']),10,5)
+                    mesh.gem(u,v,z+9.03,.15,.15,.34,'amber',8,3)
+        lantern(mesh,x0+.12,y-1.9,z+1.16,'aqua' if level%2 else 'amber',.62)
+
+
+def street_decks(mesh, rectangles, openings):
+    # Partition the union into paved bands and rail only its exposed edges.
+    xs = sorted({x for a,b,_,_ in rectangles for x in (a,b)})
+    ys = sorted({y for _,_,a,b in rectangles for y in (a,b)})
+    xi, yi = ({v:i for i,v in enumerate(axis)} for axis in (xs,ys))
+    rows = [set() for _ in ys[:-1]]
+    for x0,x1,y0,y1 in rectangles:
+        mesh.layout.walks.append(('Lower City',x0,x1,y0,y1,LOWER_CITY))
+        for j in range(yi[y0],yi[y1]):
+            rows[j].update(range(xi[x0],xi[x1]))
+
+    def merged(spans):
+        start,end = None,None
+        for a,b in sorted(spans):
+            if end is not None and a <= end:
+                end = max(end,b)
+            else:
+                if end is not None:
+                    yield start,end
+                start,end = a,b
+        if end is not None:
+            yield start,end
+
+    edges = defaultdict(list)
+    for j,cells in enumerate(rows):
+        y0,y1 = ys[j:j+2]
+        for i0,i1 in merged((i,i+1) for i in cells):
+            slab(mesh,xs[i0],xs[i1],y0,y1,LOWER_CITY,True)
+            edges['x',xs[i0]].append((y0,y1))
+            edges['x',xs[i1]].append((y0,y1))
+        for i in cells:
+            if not j or i not in rows[j-1]:
+                edges['y',y0].append((xs[i],xs[i+1]))
+            if j+1 == len(rows) or i not in rows[j+1]:
+                edges['y',y1].append((xs[i],xs[i+1]))
+
+    def guard(axis, at, a, b):
+        if b-a > .06:
+            coords = (at,a,at,b) if axis == 'x' else (a,at,b,at)
+            rail(mesh,*coords,LOWER_CITY,lamp_color='amber')
+
+    for (axis,at),spans in edges.items():
+        gaps = sorted(openings.get((axis,at), ()))
+        for a,b in merged(spans):
+            for g0,g1 in gaps:
+                if g1 <= a:
+                    continue
+                if g0 >= b:
+                    break
+                guard(axis,at,a,g0)
+                a = g1
+            guard(axis,at,a,b)
+
+
+def skyline(mesh, collection, materials):
+    # Named by northing; each parcel keeps the span and storey count of an original hill.
+    blocks = {
+        45: [(-77,46,7),(-39,38,5),(39,41,5),(77,48,7)],
+        84: [(-115,53,8),(-77,46,7),(77,49,6),(115,50,8)],
+        123: [(-115,40,9),(-77,45,8),(77,46,9),(115,49,9)],
+        162: [(-115,54,8),(-77,57,9),(-39,56,11),(39,59,11),(77,58,10),(115,57,8)],
+        201: [(-115,58,9),(-77,71,9),(-39,64,10),(0,62,12),(39,67,10),(77,71,9),(115,60,9)],
+        240: [(-77,71,10),(-39,76,10),(39,77,10),(77,70,9)],
+    }
+    half_width, spine = 1.6, 59
+    _,gx1,gy0,gy1 = GATE_BRANCH
+    cx0,cx1,_,cy1 = CROWN_BRANCH
+    roads, rectangles = [], []
+    gaps = defaultdict(list, {('y',cy1): [(cx0,cx1)]})
+    for s in (-1,1):
+        gaps['x',s*gx1].append((gy0,gy1))
+        rectangles.append((*mirrored(s,gx1,gx1+3.5),34-half_width,gy1))
+        rectangles.append((*mirrored(s,spine-half_width,spine+half_width),
+                           34-half_width,229+half_width))
+        aqueduct(mesh,s*spine,34,s*spine,229,LOWER_CITY-.22,-20,3.0,28,
+                 ('basalt','indigo','bronze'))
+    for y,plots in blocks.items():
+        n = y-11
+        wings = (plots,) if n >= 190 else tuple([p for p in plots if s*p[0]>0] for s in (-1,1))
+        for wing in wings:
+            lanes = [x+HILL_STAIR for x,_,_ in wing]
+            seams = [-spine,spine] if n >= 190 else [spine if wing[0][0]>0 else -spine]
+            if y == 45:
+                seams.append(gx1 if wing[0][0]>0 else -gx1)
+            a = min(lanes[0]-.8,*seams)
+            b = max(lanes[-1]+SWITCH_WIDTH+.8,*seams)
+            roads.append((a,b,n))
+            rectangles.append((a,b,n-half_width,n+half_width))
+        for x,_,_ in plots:
+            a,b = x+HILL_STAIR,x+HILL_STAIR+SWITCH_WIDTH
+            rectangles.append((a,b,n,y-1.9))
+            gaps['y',y-1.9].append((a,a+FLIGHT_WIDTH))
+    street_decks(mesh,rectangles,gaps)
+    for a,b,n in roads:
+        aqueduct(mesh,a,n,b,n,LOWER_CITY-.20,-20,2.97,max(2,round((b-a)/6.3)),
+                 ('basalt','wine','bronze'))
+    for y,plots in blocks.items():
+        terraces = Mesh(f'06 | Hillside terraces · {y} m north',mesh.layout)
+        for x,span,tiers in plots:
+            hillside(terraces,x,y,span,tiers)
+        terraces.finish(collection,materials)
+    mesh.box(0,95,-20.25,440,380,.5,'abyss')
 
 
 def build():
@@ -964,12 +1176,13 @@ def build():
     scene.unit_settings.scale_length = 1.0
     scene.world = bpy.data.worlds.get('Coco | Violet night') or bpy.data.worlds.new('Coco | Violet night')
     scene.world.color = (.042,.027,.108)
+    layout = Layout()
     materials = {}
     for name, (hex_color, *strength) in PALETTE.items():
         mat = bpy.data.materials.get('Coco | '+name) or bpy.data.materials.new('Coco | '+name)
         mat.diffuse_color = rgb(hex_color)
         mat.use_nodes = True
-        shader = mat.node_tree.nodes.get('Principled BSDF')
+        shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value = mat.diffuse_color
         shader.inputs['Roughness'].default_value = .58 if name in ('water', 'ripple','gold') else .82
         if strength:
@@ -980,9 +1193,9 @@ def build():
     for name, generate in [('01 | The Marigold Crossing', crossing),
                            ('02 | Arrival terraces and checkpoint', lambda m: arrival(m, collection, materials)),
                            ('03 | Plaza, markets and Belfry Walk', lambda m: district(m, collection, materials)),
-                           ('04 | Terraced city and viaducts', skyline),
+                           ('04 | Lower City causeways', lambda m: skyline(m, collection, materials)),
                            ('05 | Lantern Quarter and Crown Overlook', lambda m: upper_district(m, collection, materials))]:
-        mesh = Mesh(name)
+        mesh = Mesh(name, layout)
         generate(mesh)
         mesh.finish(collection, materials)
     bpy.context.view_layer.update()
@@ -990,15 +1203,15 @@ def build():
         if area.type == 'VIEW_3D':
             from mathutils import Vector
             region = area.spaces.active.region_3d
-            region.view_location = (0,45,9)
-            region.view_distance = 90
+            region.view_location = (0,82,14)
+            region.view_distance = 148
             region.view_rotation = Vector((-.19,1,-.13)).to_track_quat('-Z','Y')
             area.spaces.active.clip_end = 650
     print(f'{scene.name}: {len(scene.objects)} objects; metric scale {scene.unit_settings.scale_length}')
-    return scene
+    return layout
 
 
-def export(root=ROOT):
+def export(layout, root=ROOT):
     root = Path(root)
     (root/'public/assets').mkdir(parents=True, exist_ok=True)
     (root/'shared').mkdir(parents=True, exist_ok=True)
@@ -1013,12 +1226,16 @@ def export(root=ROOT):
                                       export_draco_position_quantization=16)
     if result != {'FINISHED'}:
         raise RuntimeError(f'glTF export failed: {result}')
-    nav = dict(walks=WALKS, boxes=BOXES, circles=CIRCLES, spawns=SPAWNS)
-    (root/'shared/district.json').write_text(json.dumps(nav, indent=2)+'\n', encoding='utf-8')
+    nav = dict(walks=layout.walks, boxes=layout.boxes, circles=layout.circles,
+               spawns=SPAWNS, entrances=layout.entrances)
+    def row(record):
+        return '    ' + json.dumps([round(v,4) if isinstance(v,float) else v for v in record])
+    sections = [f'  "{key}": [\n'+',\n'.join(map(row,records))+'\n  ]' for key,records in nav.items()]
+    (root/'shared/district.json').write_text('{\n'+',\n'.join(sections)+'\n}\n',encoding='utf-8')
     scene = bpy.context.scene
-    print(f'{target.name}: {target.stat().st_size:,} bytes; {sum(len(o.data.polygons) for o in scene.objects if o.type == "MESH"):,} Blender mesh faces')
+    print(f'{target.name}: {target.stat().st_size:,} bytes; {len(layout.entrances)} entrances; '
+          f'{sum(len(o.data.polygons) for o in scene.objects if o.type == "MESH"):,} Blender mesh faces')
 
 
 if __name__ == '__main__':
-    build()
-    export()
+    export(build())

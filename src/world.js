@@ -8,7 +8,6 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import dracoWasm from 'three/addons/libs/draco/gltf/draco_decoder.wasm?url';
 import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { createCharacter } from './character.js';
-import { floorAt } from '../shared/navigation.js';
 
 const EYE_HEIGHT = 1.64;
 const FIRST_PERSON_FOV = 64;
@@ -171,8 +170,8 @@ export function createWorld(canvas, names) {
     add(player) {
       actors.set(player.id, createCharacter(scene, names, player));
     },
-    update(id, x, north, angle) {
-      actors.get(id)?.update(x, north, angle);
+    update(player) {
+      actors.get(player.id)?.update(player);
     },
     remove(id) {
       actors.get(id)?.dispose();
@@ -195,8 +194,8 @@ export function createWorld(canvas, names) {
         camera.updateProjectionMatrix();
       }
       if (player) {
-        const { x, north } = player;
-        const eye = floorAt(x, north) + EYE_HEIGHT;
+        const { x, north, floor } = player;
+        const eye = floor + EYE_HEIGHT;
         const horizontal = Math.cos(pitch);
         camera.position.set(x, eye, -north);
         camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);

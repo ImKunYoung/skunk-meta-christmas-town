@@ -1,6 +1,6 @@
 # Coco · Land of the Dead
 
-A fan-made first-person city inspired by Pixar’s *Coco*. Cross the marigold aqueduct, follow the cobbled lantern street to the ofrenda and its winged alebrije, then climb from Belfry Walk into the Lantern Quarter and up to Crown Overlook.
+A fan-made first-person city inspired by Pixar’s *Coco*. Cross the marigold aqueduct, follow the cobbled lantern street to the ofrenda and its winged alebrije, then climb from Belfry Walk into the Lantern Quarter and up to Crown Overlook. The outer stairways at the Arrival Gate and Crown Overlook lead into the Lower City. Follow its stone streets to the hillside staircases and climb to each row of houses.
 
 ## Visit locally
 
@@ -96,8 +96,6 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 
 | Feature | Dimensions |
 | --- | --- |
-| Walkable district envelope | 82 m east–west × 171 m north–south |
-| Connected floor footprints | 5,172 m² before walls, props and edge clearance; about 2.2× the previous district |
 | Marigold Bridge deck | 45.5 m × 8.4 m |
 | First-person eye / visitor / market doorway | 1.64 m eye height / about 1.76 m tall / 1.09 m wide × 2.16 m tall |
 | Arrival stairs | Six 0.15 m rises, 1 m treads |
@@ -107,7 +105,7 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 | Lantern Quarter / Crown Overlook | 5.4 m / 8.1 m above the bridge |
 | Crown Overlook deck | 38 m × 12 m |
 
-The decorative city, distant aqueducts and abyss extend beyond the playable routes. Bridge and balcony edges, customs towers, market buildings, the ofrenda, and the alebrije’s plinth block movement. The district map shows the connected floors and your heading.
+You can walk to every building’s door, including on the upper terraces. Building interiors are closed. Edges, walls, the ofrenda and the alebrije’s plinth block movement. The district map shows the routes from above; staircases connect walkways that share the same footprint.
 
 ## Blender source
 
@@ -118,15 +116,14 @@ To regenerate with Blender 5.x, use the Blender Python Console or the Blender MC
 ```python
 import runpy
 city = runpy.run_path(r"/absolute/path/to/art/build_city.py")
-city["build"]()
-city["export"]()
+city["export"](city["build"]())
 ```
 
 The shipped scene was built in Blender 5.3.1 via the registered `uvx blender-mcp` stdio server: `get_scene_info` inspected the active scene, and `execute_blender_code` built the district and ran the glTF/Draco export. Reference only: [Disney’s marigold crossing](https://thewaltdisneycompany.com/app/uploads/Coco59c2b7f613a36-1024x429.jpg), [terraced city](https://thewaltdisneycompany.com/app/uploads/Coco59a0917a0a349-1024x525.jpg), and [arrival checkpoint](https://www.youtube.com/watch?v=FRLkTKDXuqY). No film assets were copied into the scene.
 
 ## Verification
 
-- `npm test`: navigation geometry and room protocol.
+- `npm test`: routes from the bridge to every doorstep, navigation at overlapping elevations, and the room protocol.
 - `npm run test:browser`: two isolated installed Chrome sessions; first-person mouse and touchscreen look, chat focus, a continuous walk from the bridge to Crown Overlook, and same-origin restart. Set `BROWSER_CHANNEL=msedge` to use Edge.
 - `npm run test:voice`: two browser sessions with a simulated microphone cover permission, capture release, nearby playback with the listener's mic off, and walking out of range and back.
 - Screenshots: [arrival vista](evidence/01-arrival-vista.jpg), [multiplayer crossing](evidence/02-marigold-bridge-multiplayer.jpg), [ofrenda](evidence/03-plaza-street-level.jpg), [Belfry Walk](evidence/04-belfry-walk.jpg), [Lantern Quarter](evidence/05-lantern-quarter.jpg), [Crown Overlook](evidence/06-crown-overlook.jpg), [alebrije](evidence/07-plaza-alebrije.jpg), [touch look](evidence/08-touch-look.jpg).

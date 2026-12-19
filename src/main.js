@@ -1,7 +1,7 @@
 import './style.css';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
-import { canMove, regionAt, RUN_SPEED, walks, WALK_SPEED } from '../shared/navigation.js';
+import { moveFloor, regionAt, RUN_SPEED, walks, WALK_SPEED } from '../shared/navigation.js';
 
 const get = id => document.getElementById(id);
 const canvas = get('world');
@@ -45,6 +45,11 @@ const captions = {
   'East Gallery': 'Galería Oriente',
   'Sky Stair': 'Escalera del Cielo',
   'Crown Overlook': 'Mirador de la Corona',
+  'Lower City': 'Ciudad Baja',
+  'Hillside Stair': 'Escalinata de la Ladera',
+  'Belfry Court': 'Patio del Campanario',
+  'Lantern Balcony': 'Balcón de las Luces',
+  'Crown Stair': 'Escalinata de la Corona',
 };
 
 let world;
@@ -63,19 +68,25 @@ function drawMap() {
   let east = -Infinity;
   let south = Infinity;
   let north = -Infinity;
-  const regions = get('map-regions');
-  for (const [, x0, x1, n0, n1, floor, end] of walks) {
+  const footprints = new Map();
+  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
     west = Math.min(west, x0);
     east = Math.max(east, x1);
     south = Math.min(south, n0);
     north = Math.max(north, n1);
-    const walk = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    walk.setAttribute('x', x0);
-    walk.setAttribute('y', n0);
-    walk.setAttribute('width', x1 - x0);
-    walk.setAttribute('height', n1 - n0);
-    if (Math.max(floor, end ?? floor) > 2.7) walk.classList.add('high-route');
-    regions.append(walk);
+    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
+    const raised = Math.max(floor, end) > 2.7;
+    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
+  }
+  const street = [];
+  const raised = [];
+  for (const [outline, high] of footprints) (high ? raised : street).push(outline);
+  const regions = get('map-regions');
+  for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', outlines.join(''));
+    path.setAttribute('class', classes);
+    regions.append(path);
   }
   get('district-plan').setAttribute('viewBox', `${west - 5} ${-north - 5} ${east - west + 10} ${north - south + 10}`);
 }
@@ -97,8 +108,8 @@ function updatePresence() {
 }
 
 function updatePlace() {
-  const { x, north } = self;
-  const area = regionAt(x, north)?.[0];
+  const { x, north, floor } = self;
+  const area = regionAt(x, north, floor)?.[0];
   if (area && place !== area) {
     place = area;
     locationLabel.textContent = area;
@@ -210,7 +221,7 @@ get('join-form').addEventListener('submit', event => {
         updatePresence();
         break;
       case 'move':
-        world.update(packet.id, packet.x, packet.north, packet.angle);
+        world.update(packet);
         break;
       case 'leave':
         voice.forget(packet.id);
@@ -221,6 +232,7 @@ get('join-form').addEventListener('submit', event => {
       case 'position':
         self.x = packet.x;
         self.north = packet.north;
+        self.floor = packet.floor;
         updatePlace();
         break;
       case 'chat':
@@ -366,20 +378,30 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 function walk(dt, time) {
   const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
   const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
-  if (forward || right || stick?.speed) {
+  if (dt && (forward || right || stick?.speed)) {
     const usingStick = stick?.speed > 0;
     const angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
     const speed = usingStick ? stick.speed : keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
     const distance = dt * speed;
-    const { x, north } = self;
-    const x1 = x + Math.sin(angle) * distance;
-    const n1 = north + Math.cos(angle) * distance;
-    if (canMove(x, north, x1, n1)) {
+    const { x, north, floor } = self;
+    let x1 = x + Math.sin(angle) * distance;
+    let n1 = north + Math.cos(angle) * distance;
+    let nextFloor = moveFloor(x, north, x1, n1, floor);
+    // Slide along an obstacle when the diagonal is blocked.
+    if (nextFloor === undefined && x !== x1 && north !== n1) {
+      nextFloor = moveFloor(x, north, x1, north, floor);
+      if (nextFloor !== undefined) n1 = north;
+      else {
+        x1 = x;
+        nextFloor = moveFloor(x, north, x, n1, floor);
+      }
+    }
+    if (nextFloor !== undefined) {
       self.x = x1;
       self.north = n1;
-    } else if (x !== x1 && canMove(x, north, x1, north)) self.x = x1;
-    else if (north !== n1 && canMove(x, north, x, n1)) self.north = n1;
-    if (self.x !== x || self.north !== north) dirty = true;
+      self.floor = nextFloor;
+      dirty = true;
+    }
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
     const { x, north, angle } = self;
