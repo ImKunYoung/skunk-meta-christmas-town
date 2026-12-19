@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { allTransitPlatforms, canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
 import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
@@ -9,10 +9,24 @@ const CHAT_INTERVAL = 420;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
+const TRANSIT_PLATFORMS = allTransitPlatforms();
 
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+function nearPlatform(x, north, floor, maxDist = 14) {
+  let best = null;
+  let bestD = Infinity;
+  for (const p of TRANSIT_PLATFORMS) {
+    const d = Math.hypot(x - p.x, north - p.north);
+    if (d <= maxDist && Math.abs(floor - p.floor) <= 4.5 && d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
 }
 
 export function attachRoom(http, publicOrigin) {
@@ -53,13 +67,14 @@ export function attachRoom(http, publicOrigin) {
     const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
     players.set(socket, {
       player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
-      mic: false, voiceAt: -Infinity, voiceCredit: 0,
+      mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
     broadcast({ type: 'join', player }, socket);
   }
 
   function move(socket, peer, { x, north, angle }) {
+    if (peer.riding) return;
     const now = performance.now();
     peer.credit = Math.min(MAX_CREDIT, peer.credit + (now - peer.moveAt) * (RUN_SPEED + 0.3) / 1000);
     peer.moveAt = now;
@@ -77,6 +92,63 @@ export function attachRoom(http, publicOrigin) {
     player.floor = floor;
     player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
     broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket);
+  }
+
+  function handleTransit(socket, peer, msg) {
+    const { player } = peer;
+    const mode = msg.mode;
+    if (mode === 'board') {
+      const plat = nearPlatform(player.x, player.north, player.floor, 16);
+      if (!plat || typeof msg.vehicle !== 'string' || msg.vehicle.length > 48) return;
+      peer.riding = msg.vehicle;
+      return;
+    }
+    if (mode === 'ride') {
+      if (!peer.riding) return;
+      const { x, north, floor, angle } = msg;
+      if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor) || !Number.isFinite(angle)) return;
+      if (Math.abs(x) > 360 || north < -60 || north > 560 || floor < -20 || floor > 90) return;
+      player.x = x;
+      player.north = north;
+      player.floor = floor;
+      player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+      broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket);
+      return;
+    }
+    if (mode === 'disembark') {
+      if (!peer.riding) return;
+      peer.riding = null;
+      peer.moveAt = performance.now();
+      peer.credit = MAX_CREDIT;
+      const { x, north, floor, angle = player.angle } = msg;
+      let dest = null;
+      if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
+        const plat = nearPlatform(x, north, floor, 12);
+        if (plat && canStand(x, north, floor)) dest = { x, north, floor };
+        else if (plat && canStand(plat.x, plat.north, plat.floor)) dest = plat;
+      }
+      if (!dest) {
+        // Fallback to nearest valid transit platform
+        let best = TRANSIT_PLATFORMS[0];
+        let bestD = Infinity;
+        for (const p of TRANSIT_PLATFORMS) {
+          const d = Math.hypot(player.x - p.x, player.north - p.north);
+          if (d < bestD && canStand(p.x, p.north, p.floor)) {
+            bestD = d;
+            best = p;
+          }
+        }
+        dest = best;
+      }
+      if (dest) {
+        player.x = dest.x;
+        player.north = dest.north;
+        player.floor = dest.floor;
+        player.angle = Number.isFinite(angle) ? Math.atan2(Math.sin(angle), Math.cos(angle)) : 0;
+        send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
+        broadcast({ type: 'move', id: player.id, x: player.x, north: player.north, floor: player.floor, angle: player.angle }, socket);
+      }
+    }
   }
 
   function relayVoice(socket, peer, data) {
@@ -117,6 +189,7 @@ export function attachRoom(http, publicOrigin) {
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
+      if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') peer.mic = message.enabled;
       if (message.type === 'leave') {
         remove(socket);

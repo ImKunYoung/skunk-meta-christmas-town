@@ -1,7 +1,18 @@
 import './style.css';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
-import { moveFloor, quads, regionAt, RUN_SPEED, spots, walks, WALK_SPEED } from '../shared/navigation.js';
+import {
+  benches,
+  events,
+  moveFloor,
+  quads,
+  regionAt,
+  RUN_SPEED,
+  spots,
+  transit,
+  walks,
+  WALK_SPEED,
+} from '../shared/navigation.js';
 
 const get = id => document.getElementById(id);
 const canvas = get('world');
@@ -32,37 +43,55 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
+
 const keys = new Set();
 const others = new Map();
-const discovered = new Set();
-const walkKeys = new Set(['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
+const discoveredSpots = new Set();
+const triggeredEvents = new Set();
+const walkKeys = new Set([
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
+]);
+
 const captions = {
-  'Marigold Bridge': 'Puente de Flores',
-  'Arrival Gate': 'Puerta de Llegada',
-  'Lantern Street': 'Calle de las Luces',
-  'Plaza of Memories': 'Plaza de los Recuerdos',
-  'Belfry Walk': 'Paseo del Campanario',
-  'Terrace Stair': 'Escalinata del Barrio',
-  'Lantern Quarter': 'Barrio de las Luces',
-  'West Gallery': 'Galería Poniente',
-  'East Gallery': 'Galería Oriente',
-  'Sky Stair': 'Escalera del Cielo',
-  'Crown Overlook': 'Mirador de la Corona',
-  'Lower City': 'Ciudad Baja',
-  'Hillside Stair': 'Escalinata de la Ladera',
-  'Belfry Court': 'Patio del Campanario',
-  'Lantern Balcony': 'Balcón de las Luces',
-  'Crown Stair': 'Escalinata de la Corona',
-  'Café Marigold': 'Café Marigold · 카페',
-  'Candlelit Rest Garden': 'Jardín del Descanso · 휴식 정원',
-  'Mercado de Guitarras': 'Mercado · 상업 거리',
-  'Paseo de las Velas': 'Paseo de las Velas · 곡선 길',
-  'Plaza Fit Gym': 'Plaza Fit · 피트니스 파크',
-  'Marigold Vault Tunnel': 'Túnel de Cempasúchil · 터널',
-  'East Rest Lounge': 'Mirador del Descanso · 휴식 라운지',
-  'Cenote Crystal Cave': 'Gruta del Cenote · 수정 동굴',
-  'Sendero de los Arcos': 'Sendero de los Arcos · 아치 곡선 길',
-  'Santuario de las Velas': 'Santuario · 촛불 성소',
+  'Marigold Bridge': 'Puente de Flores · 마리골드 다리',
+  'Arrival Gate': 'Puerta de Llegada · 입국 관문',
+  'Arrival Checkpoint': 'Aduana · 입국 검문소 (실내)',
+  'Lantern Street': 'Calle de las Luces · 등불 거리',
+  'Plaza of Memories': 'Plaza de los Recuerdos · 추억 광장',
+  'Palacio de los Recuerdos': 'Palacio · 추억의 궁전 (실내)',
+  'Belfry Walk': 'Paseo del Campanario · 종탑 길',
+  'Belfry Court': 'Patio del Campanario · 종탑 안뜰',
+  'Terrace Stair': 'Escalinata · 테라스 계단',
+  'Lantern Quarter': 'Barrio de las Luces · 랜턴 지구',
+  'West Gallery': 'Galería Poniente · 서쪽 회랑',
+  'East Gallery': 'Galería Oriente · 동쪽 회랑',
+  'Sky Stair': 'Escalera del Cielo · 하늘 계단',
+  'Crown Overlook': 'Mirador de la Corona · 왕관 전망대',
+  'Lower City': 'Ciudad Baja · 아래 도시',
+  'Hillside Stair': 'Escalinata de la Ladera · 언덕 계단',
+  'Lantern Balcony': 'Balcón de las Luces · 발코니',
+  'Crown Stair': 'Escalinata de la Corona · 왕관 계단',
+  'Estación Central': 'Estación Central · 중앙 기차역',
+  'Estación Mercado Oeste': 'Estación Oeste · 서쪽 트램역',
+  'Estación Panteón Norte': 'Estación Norte · 북쪽 성소역',
+  'Teleférico Corona': 'Teleférico · 스카이 케이블카 승강장',
+  'Supermercado Cempasúchil · 코코 슈퍼마켓': 'Supermercado · 코코 슈퍼마켓 (실내)',
+  'Mercado Express · 서쪽 슈퍼마켓': 'Mercado Express · 서쪽 마트 (실내)',
+  'Casa del Consejo · 대회의실 센터': 'Casa del Consejo · 대회의실 (실내)',
+  'Sala Mirador · 스카이 전망 회의실': 'Sala Mirador · 전망 회의실 (실내)',
+  'Café Marigold': 'Café Marigold · 카페 마리골드',
+  'Café de la Estación · 중앙역 카페': 'Café Estación · 중앙역 카페',
+  'Panadería & Café Abuelita': 'Panadería Abuelita · 할머니 빵집 카페',
+  'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · 절벽 전망 카페',
+  'Café Estrella Norte · 별빛 카페': 'Café Estrella · 별빛 카페',
+  'Gran Panteón de las Velas': 'Gran Panteón · 촛불 묘지 성소',
+  'Mausoleo de las Velas': 'Mausoleo · 촛불 마우솔레움 (실내)',
+  'Plaza de la Música': 'Plaza de la Música · 피에스타 음악당',
+  'Mirador de las Estrellas': 'Mirador Estrellas · 별빛 정상',
+  'Cenote Crystal Cave': 'Gruta del Cenote · 발광 수정 동굴',
+  'Marigold Vault Tunnel': 'Túnel de Cempasúchil · 메리골드 터널',
+  'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
 };
 
 let world;
@@ -75,14 +104,16 @@ let lastMessage = -Infinity;
 let place;
 let drag;
 let stick;
-let activeSpot;
+let activeAction = null;
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, station }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
+let marketSamples = 0;
 let toastTimer;
 let audioCtx;
 
-function playGuitarChord(notes = [293.66, 369.99, 440.0, 587.33]) {
+function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'triangle', step = 0.065, dur = 0.85) {
   try {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtor) return;
@@ -92,18 +123,22 @@ function playGuitarChord(notes = [293.66, 369.99, 440.0, 587.33]) {
     notes.forEach((freq, i) => {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + i * 0.065);
-      gain.gain.setValueAtTime(0.0001, now + i * 0.065);
-      gain.gain.exponentialRampToValueAtTime(0.065, now + i * 0.065 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.065 + 0.9);
+      osc.type = wave;
+      osc.frequency.setValueAtTime(freq, now + i * step);
+      gain.gain.setValueAtTime(0.0001, now + i * step);
+      gain.gain.exponentialRampToValueAtTime(0.055, now + i * step + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * step + dur);
       osc.connect(gain).connect(audioCtx.destination);
-      osc.start(now + i * 0.065);
-      osc.stop(now + i * 0.065 + 0.95);
+      osc.start(now + i * step);
+      osc.stop(now + i * step + dur + 0.05);
     });
   } catch {
-    // Ignore autoplay or headless audio restrictions.
+    // Ignore headless or autoplay audio restrictions.
   }
+}
+
+function playBell() {
+  playNotes([783.99, 1046.5], 'sine', 0.14, 0.95);
 }
 
 function showToast(title, detail) {
@@ -113,107 +148,262 @@ function showToast(title, detail) {
   eventToast.append(strong, detail ? ` — ${detail}` : '');
   eventToast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4400);
+  toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
 }
 
-function updateSpotPrompt() {
-  if (!activeSpot) {
+function setPrompt(action) {
+  activeAction = action;
+  if (!action) {
     spotAction.hidden = true;
     return;
   }
   spotAction.replaceChildren();
   const kbd = document.createElement('kbd');
   kbd.textContent = 'E';
-  let label = activeSpot.action;
-  if (activeSpot.sit && sitting) label = 'Stand up';
-  else if (activeSpot.kind === 'fitness' && gymReps > 0) label = `${activeSpot.action} (${gymReps} reps)`;
-  else if (activeSpot.kind === 'shrine' && candlesLit > 0) label = `${activeSpot.action} (${candlesLit} lit)`;
-  spotAction.append(kbd, document.createTextNode(label));
+  spotAction.append(kbd, document.createTextNode(action.label));
   spotAction.hidden = false;
 }
 
-function triggerSpotInteraction() {
-  if (!self || !activeSpot) return;
-  const spot = activeSpot;
-  if (spot.sit) {
-    sitting = !sitting;
-    world.setSitting(sitting);
-    if (sitting) {
-      world.celebrate(spot.event, self.x, self.north, self.floor);
-      showToast(spot.name, spot.kind === 'cafe' ? '따뜻한 Café de Olla를 마시며 쉬고 있습니다.' : '촛불과 야경을 보며 잠시 휴식 중입니다.');
-    } else {
-      showToast(spot.name, '자리에서 일어났습니다.');
-    }
-    updateSpotPrompt();
-    return;
-  }
-  if (spot.kind === 'fitness') {
-    gymReps += 1;
-    const milestone = gymReps % 3 === 0;
-    if (milestone) world.celebrate('festive', self.x, self.north, self.floor);
-    showToast(`Plaza Fit · ${gymReps}회 완료!`, milestone ? '대단해요! 하늘에 축하 불꽃놀이가 터집니다!' : '활력 충전 중 — 3회마다 축하 불꽃놀이!');
-    updateSpotPrompt();
-    return;
-  }
-  if (spot.kind === 'shop') {
-    playGuitarChord([293.66, 369.99, 440.0, 587.33, 739.99]);
-    world.celebrate('festive', self.x, self.north, self.floor);
-    showToast('Mercado de Guitarras', '황금 기타 선율이 울려 퍼지며 상점 거리에 불꽃이 피어납니다!');
-    return;
-  }
-  if (spot.kind === 'shrine') {
-    candlesLit += 1;
-    playGuitarChord([261.63, 329.63, 392.0, 523.25]);
-    world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
-    showToast('Santuario de las Velas', `추억의 촛불 #${candlesLit}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.`);
-    updateSpotPrompt();
-    return;
-  }
-  if (spot.kind === 'cave') {
-    playGuitarChord([392.0, 493.88, 587.33, 783.99]);
-    world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
-    showToast('Cenote Crystal Cave', '발광 수정들이 청록빛과 보랏빛으로 공명합니다!');
-    return;
-  }
-  world.celebrate(spot.event, self.x, self.north, self.floor);
-  showToast(spot.name, spot.subtitle);
-}
-
-function checkSpots() {
+function checkInteractions() {
   if (!self) return;
   const { x, north, floor } = self;
-  let nearest = null;
-  let bestDist = Infinity;
+
+  // 1. If currently riding a Trolley or Cable Car!
+  if (riding) {
+    const pose = world.transit.getRiderPose(riding);
+    const label = pose.nearStation
+      ? `Disembark at ${pose.nearStation.name}`
+      : `Exit ${riding.kind === 'trolley' ? 'Trolley' : 'Cable Car'} (Nearest Station)`;
+    setPrompt({ type: 'disembark', label });
+    world.setMood('outdoor');
+    return;
+  }
+
+  // 2. Check automatic Path Events along EVERY street & winding bumpy alley!
+  for (const ev of events) {
+    if (triggeredEvents.has(ev.id)) continue;
+    if (Math.hypot(x - ev.x, north - ev.north) <= ev.radius && Math.abs(floor - ev.floor) <= 2.6) {
+      triggeredEvents.add(ev.id);
+      world.celebrate(ev.effect, x, north, floor);
+      if (ev.notes) playNotes(ev.notes);
+      else if (ev.effect === 'station_bell') playBell();
+      showToast(`${ev.title} (${triggeredEvents.size}/${events.length})`, ev.detail);
+      break;
+    }
+  }
+
+  // 3. Check first-time Landmark Spot discovery
+  let nearestSpot = null;
+  let spotDist = Infinity;
   for (const s of spots) {
     const d = Math.hypot(x - s.x, north - s.north);
-    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.2 && d < bestDist) {
-      bestDist = d;
-      nearest = s;
+    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4 && d < spotDist) {
+      spotDist = d;
+      nearestSpot = s;
     }
   }
-  if (nearest !== activeSpot) {
-    activeSpot = nearest;
-    if (!activeSpot && sitting) {
-      sitting = false;
-      world.setSitting(false);
-    }
-    if (activeSpot) {
-      const first = !discovered.has(activeSpot.id);
-      if (first) {
-        discovered.add(activeSpot.id);
-        world.celebrate(activeSpot.event, x, north, floor);
-        if (activeSpot.kind === 'shop' || activeSpot.kind === 'shrine') playGuitarChord();
-        showToast(`${activeSpot.name} (${discovered.size}/${spots.length})`, activeSpot.subtitle);
-      }
-    }
-    updateSpotPrompt();
+  if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
+    discoveredSpots.add(nearestSpot.id);
+    world.celebrate(nearestSpot.event, x, north, floor);
+    if (nearestSpot.kind === 'shop' || nearestSpot.kind === 'shrine' || nearestSpot.kind === 'concert') playNotes();
+    showToast(`${nearestSpot.name} (${discoveredSpots.size}/${spots.length})`, nearestSpot.subtitle);
   }
-  const mood = activeSpot?.kind === 'cave' || place === 'Cenote Crystal Cave'
+
+  // Atmospheric mood for Cave & Tunnel
+  const mood = nearestSpot?.kind === 'cave' || place === 'Cenote Crystal Cave'
     ? 'cave'
-    : activeSpot?.kind === 'tunnel' || place === 'Marigold Vault Tunnel'
+    : nearestSpot?.kind === 'tunnel' || place === 'Marigold Vault Tunnel'
       ? 'tunnel'
       : 'outdoor';
   world.setMood(mood);
+
+  // 4. Priority for [E] Prompt: Sit Stand-Up -> Transit Boarding -> Bench Seat -> Talk to NPC -> Spot Action!
+  if (sitting) {
+    setPrompt({ type: 'stand', label: 'Stand up' });
+    return;
+  }
+
+  const boardable = world.transit.nearestBoardable(x, north, floor);
+  if (boardable) {
+    setPrompt({ type: 'board', boardable, label: boardable.label });
+    return;
+  }
+
+  // Nearest Sit-able Bench or Conference Table Chair (108 seats city-wide!)
+  let nearBench = null;
+  let benchDist = 2.45;
+  for (const b of benches) {
+    const d = Math.hypot(x - b.x, north - b.north);
+    if (d <= benchDist && Math.abs(floor - b.floor) <= 1.4) {
+      benchDist = d;
+      nearBench = b;
+    }
+  }
+  if (nearBench) {
+    setPrompt({ type: 'bench', bench: nearBench, label: `${nearBench.label} · ${nearBench.name}` });
+    return;
+  }
+
+  // Nearest Coco Skeleton NPC
+  const npc = world.npcs.nearestNpc(x, north, floor, 3.6);
+  if (npc) {
+    setPrompt({ type: 'npc', npc, label: `Talk to ${npc.def.name} (${npc.def.role})` });
+    return;
+  }
+
+  // Nearest Interactive Spot Action
+  if (nearestSpot) {
+    let label = nearestSpot.action;
+    if (nearestSpot.kind === 'fitness' && gymReps > 0) label = `${nearestSpot.action} (${gymReps} reps)`;
+    else if (nearestSpot.kind === 'shrine' && candlesLit > 0) label = `${nearestSpot.action} (${candlesLit} lit)`;
+    else if (nearestSpot.kind === 'supermarket' && marketSamples > 0) label = `${nearestSpot.action} (${marketSamples})`;
+    setPrompt({ type: 'spot', spot: nearestSpot, label });
+    return;
+  }
+
+  setPrompt(null);
+}
+
+function triggerInteraction() {
+  if (!self || !activeAction) return;
+  const act = activeAction;
+
+  if (act.type === 'stand') {
+    sitting = false;
+    world.setSitting(false);
+    showToast('자리에서 일어났습니다', '환상의 도시 탐험을 계속해 보세요!');
+    checkInteractions();
+    return;
+  }
+
+  if (act.type === 'board') {
+    const b = act.boardable;
+    sitting = false;
+    world.setSitting(false);
+    riding = { kind: b.kind, vehicle: b.vehicle, station: b.station };
+    playBell();
+    world.celebrate('lanterns', self.x, self.north, self.floor);
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id }));
+    }
+    showToast(
+      b.kind === 'trolley' ? `탑승 완료 · ${b.vehicle.name}` : `케이블카 탑승 · ${b.vehicle.name}`,
+      '마우스로 360° 야경을 둘러보세요! 내리려면 E 키를 누르세요.',
+    );
+    checkInteractions();
+    return;
+  }
+
+  if (act.type === 'disembark' && riding) {
+    const dest = world.transit.getDisembarkPlatform(riding);
+    riding = null;
+    self.x = dest.x;
+    self.north = dest.north;
+    self.floor = dest.floor;
+    playBell();
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({
+        type: 'transit',
+        mode: 'disembark',
+        x: dest.x,
+        north: dest.north,
+        floor: dest.floor,
+        angle: self.angle,
+      }));
+    }
+    showToast(`하차 완료 · ${dest.name}`, '안전하게 승강장에 내렸습니다.');
+    updatePlace();
+    return;
+  }
+
+  if (act.type === 'bench') {
+    sitting = true;
+    world.setSitting(true, act.bench.yaw);
+    self.angle = act.bench.yaw;
+    dirty = true;
+    world.celebrate('lanterns', self.x, self.north, self.floor);
+    playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
+    showToast(act.bench.name, '잠시 앉아 반짝이는 코코 야경과 밤하늘을 감상하며 쉬고 있습니다.');
+    checkInteractions();
+    return;
+  }
+
+  if (act.type === 'npc') {
+    const speech = world.npcs.talk(act.npc, self.x, self.north);
+    if (speech.prop === 'guitar') playNotes([293.66, 369.99, 440.0, 587.33]);
+    else playNotes([440.0, 554.37, 659.25], 'sine', 0.06, 0.45);
+    world.celebrate('petal_whirl', act.npc.x, act.npc.north, act.npc.floor);
+    showToast(`${speech.name} (${speech.role})`, speech.text);
+    return;
+  }
+
+  if (act.type === 'spot') {
+    const spot = act.spot;
+    if (spot.sit) {
+      sitting = !sitting;
+      world.setSitting(sitting);
+      if (sitting) {
+        world.celebrate(spot.event, self.x, self.north, self.floor);
+        playNotes([293.66, 369.99, 440.0, 587.33]);
+        showToast(spot.name, spot.kind === 'cafe' ? '따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.' : '촛불 야경을 보며 여유롭게 휴식 중입니다.');
+      } else {
+        showToast(spot.name, '자리에서 일어났습니다.');
+      }
+      checkInteractions();
+      return;
+    }
+    if (spot.kind === 'meeting') {
+      const title = world.nextMeetingSlide();
+      playBell();
+      world.celebrate('meeting_slide', self.x, self.north, self.floor);
+      showToast('회의실 프레젠테이션 전환', `현재 슬라이드: ${title} (테이블 의자에서 E 키로 착석 가능!)`);
+      return;
+    }
+    if (spot.kind === 'supermarket') {
+      marketSamples += 1;
+      playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.05, 0.5);
+      world.celebrate('supermarket_chime', self.x, self.north, self.floor);
+      showToast(spot.name, `띠링! 갓 구운 판 데 무에르토와 마리골드 장바구니 #${marketSamples} 결제 완료!`);
+      checkInteractions();
+      return;
+    }
+    if (spot.kind === 'fitness') {
+      gymReps += 1;
+      const milestone = gymReps % 3 === 0;
+      if (milestone) world.celebrate('concert_finale', self.x, self.north, self.floor);
+      showToast(`Plaza Fit · ${gymReps}회 완료!`, milestone ? '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!' : '활력 충전 중 — 3회마다 축하 불꽃놀이!');
+      checkInteractions();
+      return;
+    }
+    if (spot.kind === 'shop' || spot.kind === 'concert') {
+      playNotes([293.66, 369.99, 440.0, 587.33, 739.99]);
+      world.celebrate('concert_finale', self.x, self.north, self.floor);
+      showToast(spot.name, '화려한 마리아치 기타 선율과 함께 밤하늘에 불꽃이 피어납니다!');
+      return;
+    }
+    if (spot.kind === 'shrine') {
+      candlesLit += 1;
+      playNotes([261.63, 329.63, 392.0, 523.25]);
+      world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
+      showToast(spot.name, `추억의 촛불 #${candlesLit}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.`);
+      checkInteractions();
+      return;
+    }
+    if (spot.kind === 'cave') {
+      playNotes([392.0, 493.88, 587.33, 783.99], 'sine', 0.08, 1.1);
+      world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
+      showToast(spot.name, '발광 수정들이 청록빛과 보랏빛으로 신비롭게 공명합니다!');
+      return;
+    }
+    if (spot.kind === 'station') {
+      playBell();
+      world.celebrate('station_bell', self.x, self.north, self.floor);
+      showToast(spot.name, '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.');
+      return;
+    }
+    world.celebrate(spot.event, self.x, self.north, self.floor);
+    showToast(spot.name, spot.subtitle);
+  }
 }
 
 function drawMap() {
@@ -250,7 +440,24 @@ function drawMap() {
     path.setAttribute('class', classes);
     regions.append(path);
   }
-  get('district-plan').setAttribute('viewBox', `${west - 5} ${-north - 5} ${east - west + 10} ${north - south + 10}`);
+  // Draw golden Trolley Loop & glowing Cable Car routes right on the minimap!
+  if (transit.trolley?.points?.length) {
+    const pts = transit.trolley.points;
+    const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('') + 'Z';
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('class', 'transit-route');
+    regions.append(path);
+  }
+  for (const line of transit.cablecars ?? []) {
+    if (!line.points?.length) continue;
+    const d = line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('class', 'cable-route');
+    regions.append(path);
+  }
+  get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
 }
 drawMap();
 
@@ -271,18 +478,27 @@ function updatePresence() {
 
 function updatePlace() {
   const { x, north, floor } = self;
-  const area = regionAt(x, north, floor)?.[0];
-  if (area && place !== area) {
-    place = area;
-    locationLabel.textContent = area;
-    routeName.textContent = captions[area] ?? area;
+  if (riding) {
+    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    if (place !== label) {
+      place = label;
+      locationLabel.textContent = label;
+      routeName.textContent = riding.kind === 'trolley' ? 'Tranvía · 코코 트램 탑승 중' : 'Teleférico · 케이블카 탑승 중';
+    }
+  } else {
+    const area = regionAt(x, north, floor)?.[0];
+    if (area && place !== area) {
+      place = area;
+      locationLabel.textContent = area;
+      routeName.textContent = captions[area] ?? area;
+    }
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
   mapMarker.setAttribute('cx', easting);
   mapMarker.setAttribute('cy', northing);
   mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
-  checkSpots();
+  checkInteractions();
 }
 
 function setChatOpen(open) {
@@ -332,9 +548,11 @@ function returnToLanding(message) {
   socket = undefined;
   self = undefined;
   place = undefined;
-  activeSpot = undefined;
+  activeAction = null;
+  riding = null;
   sitting = false;
-  discovered.clear();
+  discoveredSpots.clear();
+  triggeredEvents.clear();
   clearTimeout(toastTimer);
   eventToast.hidden = true;
   spotAction.hidden = true;
@@ -429,7 +647,7 @@ get('chat-form').addEventListener('submit', event => {
   chatInput.value = '';
 });
 chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
-spotAction.addEventListener('click', triggerSpotInteraction);
+spotAction.addEventListener('click', triggerInteraction);
 
 window.addEventListener('keydown', event => {
   if (!self) return;
@@ -439,9 +657,9 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (event.target instanceof HTMLInputElement) return;
-  if (event.code === 'KeyE' && activeSpot) {
+  if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
-    triggerSpotInteraction();
+    triggerInteraction();
     return;
   }
   if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
@@ -528,7 +746,6 @@ canvas.addEventListener('pointerdown', event => {
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {
-    // If the browser denies pointer lock, the captured drag remains usable.
     canvas.requestPointerLock?.()?.catch(() => {});
   }
 });
@@ -551,13 +768,35 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 }
 
 function walk(dt, time) {
+  // Smooth scenic ride synchronization when aboard a Trolley or Cable Car!
+  if (riding) {
+    const pose = world.transit.getRiderPose(riding);
+    self.x = pose.x;
+    self.north = pose.north;
+    self.floor = pose.floor;
+    if (time - lastMove >= 75) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          type: 'transit',
+          mode: 'ride',
+          x: self.x,
+          north: self.north,
+          floor: self.floor,
+          angle: self.angle,
+        }));
+      }
+      lastMove = time;
+      updatePlace();
+    }
+    return;
+  }
+
   const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
   const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
   if (dt && (forward || right || stick?.speed)) {
     if (sitting) {
       sitting = false;
       world.setSitting(false);
-      updateSpotPrompt();
     }
     const usingStick = stick?.speed > 0;
     const angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
@@ -567,7 +806,6 @@ function walk(dt, time) {
     let x1 = x + Math.sin(angle) * distance;
     let n1 = north + Math.cos(angle) * distance;
     let nextFloor = moveFloor(x, north, x1, n1, floor);
-    // Slide along an obstacle when the diagonal is blocked.
     if (nextFloor === undefined && x !== x1 && north !== n1) {
       nextFloor = moveFloor(x, north, x1, north, floor);
       if (nextFloor !== undefined) n1 = north;
@@ -606,10 +844,18 @@ function tick(time) {
 async function openDistrict() {
   try {
     world = createWorld(canvas, names);
+    world.onStationChime((tr, st) => {
+      if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
+        playBell();
+        if (riding?.vehicle === tr) {
+          showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
+        }
+      }
+    });
     await world.load();
     requestAnimationFrame(tick);
     entryButton.disabled = false;
-    entryStatus.textContent = 'Local district · Up to 24 visitors';
+    entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
