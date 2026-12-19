@@ -154,14 +154,20 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .controls { top: 92px; font-size: 9px; padding: 5px; }
 }
 @media (pointer: coarse) {
-  #hud { --touch-inset: 14px; --joystick-size: 128px; }
+  #hud {
+    --touch-inset: 14px; --joystick-size: 128px;
+    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    gap: 8px; padding: var(--touch-inset);
+  }
+  .top-bar { position: relative; inset: auto; z-index: 1; }
   .controls { display: none; }
   .side-panels {
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
-    position: absolute; right: var(--touch-inset); bottom: var(--touch-inset);
-    max-width: calc(100% - var(--joystick-size) - 3 * var(--touch-inset));
+    grid-area: 2 / 1; place-self: end; max-height: 100%;
+    max-width: calc(100% - var(--joystick-size) - var(--touch-inset));
+    overflow-y: auto; scrollbar-width: thin; pointer-events: auto;
   }
-  .side-panels .chat, .side-panels .route { position: static; max-width: 100%; }
+  .side-panels .chat, .side-panels .route { position: static; max-width: 100%; flex: none; }
   .touch-controls {
     position: absolute; left: var(--touch-inset); bottom: var(--touch-inset); display: grid; gap: 5px;
     -webkit-user-select: none; user-select: none; touch-action: none;

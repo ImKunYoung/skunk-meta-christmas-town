@@ -126,8 +126,11 @@ async function touchLayout(page) {
   const stick = await page.locator('.touch-controls').boundingBox();
   const chat = await page.locator('.chat').boundingBox();
   const map = await page.locator('.route').boundingBox();
+  const bar = await page.locator('.top-bar').boundingBox();
+  const panels = await page.locator('.side-panels').boundingBox();
   assert.ok(stick.x + stick.width < Math.min(chat.x, map.x), 'Joystick must be left of both panels');
   assert.ok(chat.y + chat.height < map.y, 'Chat must not cover the map');
+  assert.ok(bar.y + bar.height < panels.y, 'Panels must stay below the top bar');
 }
 
 async function touchWalk({ page, context }) {
@@ -178,12 +181,19 @@ async function touchWalk({ page, context }) {
   assert.equal(await page.evaluate(() => document.pointerLockElement), null);
 
   await touch('touchStart', point(0, 28));
-  await touchSpeedBackward(page);
+  await touchBackward(page);
   await touch('touchCancel');
   await resting();
+
+  await touch('touchStart', point(0, 28));
+  await touchBackward(page);
+  await page.setViewportSize({ width: 740, height: 320 });
+  await touch('touchMove', { id: 1, x: 60, y: 240 });
+  await resting();
+  await touch('touchEnd');
 }
 
-async function touchSpeedBackward(page) {
+async function touchBackward(page) {
   const north = await coordinate(page, 'cy');
   await page.waitForFunction(north => Number(document.querySelector('#map-marker').getAttribute('cy')) < north - 0.3,
     north, { timeout: 5_000 });
@@ -202,7 +212,10 @@ async function mobileControls(saveEvidence = false) {
     await touchLayout(page);
     await page.getByRole('button', { name: 'Hide chat' }).tap();
     await touchWalk(mobile);
-    if (saveEvidence) await shot(page, '08-touch-look');
+    if (saveEvidence) {
+      await page.setViewportSize({ width: 436, height: 748 });
+      await shot(page, '08-touch-look');
+    }
     for (const [width, height] of [[320, 568], [740, 320]]) {
       await page.setViewportSize({ width, height });
       await touchLayout(page);
@@ -210,10 +223,18 @@ async function mobileControls(saveEvidence = false) {
       await touchLayout(page);
       await page.getByRole('button', { name: 'Hide chat' }).tap();
     }
+    // Emulate the shorter layout viewport left by an on-screen keyboard.
+    await page.getByRole('button', { name: 'Show chat' }).tap();
+    const message = page.getByRole('textbox', { name: 'Message' });
+    await message.tap();
+    await page.setViewportSize({ width: 740, height: 200 });
+    await touchLayout(page);
+    await send(page, 'Short viewport chat');
+    await page.locator('#chat-log li').filter({ hasText: 'Short viewport chat' }).waitFor({ timeout });
   } finally {
     await context.close();
   }
-  console.log('Mobile joystick: neutral, variable speed, diagonal and reverse movement, simultaneous touch look, release/cancel, and panel layout.');
+  console.log('Mobile joystick: neutral, variable speed, diagonal and reverse movement, simultaneous touch look, release/cancel/resize, and chat layout on short viewports.');
 }
 
 async function noStorage({ page, context }) {

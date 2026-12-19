@@ -244,6 +244,7 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
+window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
 
