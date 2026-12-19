@@ -1,4 +1,5 @@
 import './style.css';
+import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
@@ -41,6 +42,8 @@ const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
 const micStatus = get('mic-status');
+const audioButton = get('audio-toggle');
+const audioLabel = get('audio-label');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 
@@ -48,6 +51,7 @@ const keys = new Set();
 const others = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
+const eventCooldowns = new Map();
 const walkKeys = new Set([
   'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
@@ -85,6 +89,10 @@ const captions = {
   'Panadería & Café Abuelita': 'Panadería Abuelita · 할머니 빵집 카페',
   'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · 절벽 전망 카페',
   'Café Estrella Norte · 별빛 카페': 'Café Estrella · 별빛 카페',
+  'Café de las Velas · 촛불 성소 카페': 'Café de las Velas · 촛불 성소 카페',
+  'Chocolatería del Acantilado': 'Chocolatería · 절벽 초콜릿 카페',
+  'Chocolatería del Acantilado · 절벽 초콜릿 카페': 'Chocolatería · 절벽 초콜릿 카페 (실내)',
+  'Café Mirador de las Estrellas · 별빛 정상 카페': 'Café Estrellas · 별빛 정상 카페',
   'Gran Panteón de las Velas': 'Gran Panteón · 촛불 묘지 성소',
   'Mausoleo de las Velas': 'Mausoleo · 촛불 마우솔레움 (실내)',
   'Plaza de la Música': 'Plaza de la Música · 피에스타 음악당',
@@ -94,6 +102,7 @@ const captions = {
   'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
 };
 
+const cocoAudio = createCocoAudio();
 let world;
 let socket;
 let voice;
@@ -111,34 +120,20 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
-let audioCtx;
 
-function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'triangle', step = 0.065, dur = 0.85) {
-  try {
-    const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) return;
-    audioCtx ??= new AudioCtor();
-    if (audioCtx.state === 'suspended') void audioCtx.resume();
-    const now = audioCtx.currentTime;
-    notes.forEach((freq, i) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = wave;
-      osc.frequency.setValueAtTime(freq, now + i * step);
-      gain.gain.setValueAtTime(0.0001, now + i * step);
-      gain.gain.exponentialRampToValueAtTime(0.055, now + i * step + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * step + dur);
-      osc.connect(gain).connect(audioCtx.destination);
-      osc.start(now + i * step);
-      osc.stop(now + i * step + dur + 0.05);
-    });
-  } catch {
-    // Ignore headless or autoplay audio restrictions.
-  }
+function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
+  cocoAudio.playNotes(notes, wave, step, dur);
 }
 
 function playBell() {
-  playNotes([783.99, 1046.5], 'sine', 0.14, 0.95);
+  cocoAudio.playBell();
+}
+
+function updateAudioButton() {
+  const on = !cocoAudio.muted;
+  audioButton.dataset.state = on ? 'on' : 'off';
+  audioButton.setAttribute('aria-pressed', String(on));
+  audioLabel.textContent = on ? 'Music on' : 'Music off';
 }
 
 function showToast(title, detail) {
@@ -179,16 +174,26 @@ function checkInteractions() {
     return;
   }
 
-  // 2. Check automatic Path Events along EVERY street & winding bumpy alley!
+  // 2. Check automatic Path Events along EVERY street, terrace, bridge & winding bumpy alley!
+  const nowMs = performance.now();
   for (const ev of events) {
-    if (triggeredEvents.has(ev.id)) continue;
     if (Math.hypot(x - ev.x, north - ev.north) <= ev.radius && Math.abs(floor - ev.floor) <= 2.6) {
-      triggeredEvents.add(ev.id);
-      world.celebrate(ev.effect, x, north, floor);
-      if (ev.notes) playNotes(ev.notes);
-      else if (ev.effect === 'station_bell') playBell();
-      showToast(`${ev.title} (${triggeredEvents.size}/${events.length})`, ev.detail);
-      break;
+      const firstTime = !triggeredEvents.has(ev.id);
+      const lastAt = eventCooldowns.get(ev.id) ?? -Infinity;
+      if (firstTime) {
+        triggeredEvents.add(ev.id);
+        eventCooldowns.set(ev.id, nowMs);
+        world.celebrate(ev.effect, x, north, floor);
+        if (ev.notes) playNotes(ev.notes);
+        else if (ev.effect === 'station_bell') playBell();
+        showToast(`${ev.title} (${triggeredEvents.size}/${events.length})`, ev.detail);
+        break;
+      } else if (nowMs - lastAt > 42_000) {
+        // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
+        eventCooldowns.set(ev.id, nowMs);
+        world.celebrate(ev.effect, x, north, floor);
+        break;
+      }
     }
   }
 
@@ -330,8 +335,9 @@ function triggerInteraction() {
 
   if (act.type === 'npc') {
     const speech = world.npcs.talk(act.npc, self.x, self.north);
-    if (speech.prop === 'guitar') playNotes([293.66, 369.99, 440.0, 587.33]);
-    else playNotes([440.0, 554.37, 659.25], 'sine', 0.06, 0.45);
+    if (speech.prop === 'guitar' || speech.sound === 'guitar') playNotes([293.66, 369.99, 440.0, 587.33], 'guitar', 0.055, 0.9);
+    else if (speech.prop === 'violin' || speech.prop === 'trumpet' || speech.prop === 'accordion') playNotes([392.0, 493.88, 587.33, 783.99], 'celesta', 0.06, 0.75);
+    else playNotes([440.0, 554.37, 659.25], 'celesta', 0.06, 0.45);
     world.celebrate('petal_whirl', act.npc.x, act.npc.north, act.npc.floor);
     showToast(`${speech.name} (${speech.role})`, speech.text);
     return;
@@ -553,6 +559,7 @@ function returnToLanding(message) {
   sitting = false;
   discoveredSpots.clear();
   triggeredEvents.clear();
+  eventCooldowns.clear();
   clearTimeout(toastTimer);
   eventToast.hidden = true;
   spotAction.hidden = true;
@@ -575,6 +582,7 @@ function returnToLanding(message) {
 
 get('join-form').addEventListener('submit', event => {
   event.preventDefault();
+  cocoAudio.unlock();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
   entryButton.disabled = true;
@@ -630,6 +638,12 @@ get('join-form').addEventListener('submit', event => {
 });
 
 micButton.addEventListener('click', () => void voice?.toggle());
+audioButton.addEventListener('click', () => {
+  cocoAudio.toggleMute();
+  updateAudioButton();
+});
+window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
+window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
@@ -815,10 +829,13 @@ function walk(dt, time) {
       }
     }
     if (nextFloor !== undefined) {
+      const moved = Math.hypot(x1 - x, n1 - north);
+      const isRunning = speed > WALK_SPEED + 0.6;
       self.x = x1;
       self.north = n1;
       self.floor = nextFloor;
       dirty = true;
+      cocoAudio.stepMovement(moved, place, isRunning);
     }
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
@@ -838,6 +855,11 @@ function tick(time) {
   previous = time;
   if (self) walk(dt, time);
   world.frame((time - started) / 1_000, dt, self);
+  cocoAudio.update(
+    dt,
+    self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },
+    world.npcs.getAgents(),
+  );
   requestAnimationFrame(tick);
 }
 
