@@ -10,9 +10,11 @@ import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url
 import { createCharacter } from './character.js';
 
 const EYE_HEIGHT = 1.64;
+const SIT_EYE_HEIGHT = 1.14;
 const FIRST_PERSON_FOV = 64;
 const VISTA_FOV = 57;
 const START_PITCH = 0.035;
+const GLB_URL = '/assets/ciudad.glb?v=20261220-coco2';
 
 function firmament() {
   const material = new THREE.ShaderMaterial({
@@ -114,6 +116,166 @@ function driftingPetals() {
   return group;
 }
 
+function createSkyLanterns() {
+  const count = 110;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const speeds = new Float32Array(count);
+  const phases = new Float32Array(count);
+  const palette = [new THREE.Color('#ffbe55'), new THREE.Color('#ffd98a'), new THREE.Color('#ff8e66'), new THREE.Color('#f992ed')];
+  let seed = 41731;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (rnd() - 0.5) * 180;
+    positions[i * 3 + 1] = 2 + rnd() * 64;
+    positions[i * 3 + 2] = -20 - rnd() * 210;
+    const c = palette[i % palette.length];
+    colors[i * 3] = c.r * 1.45;
+    colors[i * 3 + 1] = c.g * 1.45;
+    colors[i * 3 + 2] = c.b * 1.45;
+    speeds[i] = 0.65 + rnd() * 0.95;
+    phases[i] = rnd() * Math.PI * 2;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.72,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  let burstCursor = 0;
+  return {
+    points,
+    release(x, north, floor, amount = 18) {
+      for (let k = 0; k < amount; k++) {
+        const i = (burstCursor++) % count;
+        positions[i * 3] = x + (Math.random() - 0.5) * 8;
+        positions[i * 3 + 1] = floor + 1.5 + Math.random() * 2.5;
+        positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 8;
+        speeds[i] = 1.45 + Math.random() * 0.9;
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+    update(time, dt) {
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.35 * dt;
+        positions[i * 3 + 1] += speeds[i] * dt;
+        if (positions[i * 3 + 1] > 78) {
+          positions[i * 3 + 1] = 2 + (i % 7);
+          speeds[i] = 0.65 + (i % 5) * 0.18;
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+  };
+}
+
+function createFireworks() {
+  const perBurst = 44;
+  const maxBursts = 6;
+  const total = perBurst * maxBursts;
+  const positions = new Float32Array(total * 3);
+  const velocities = new Float32Array(total * 3);
+  const colors = new Float32Array(total * 3);
+  const ages = new Float32Array(maxBursts).fill(99);
+  const durations = new Float32Array(maxBursts).fill(2.4);
+  positions.fill(-9999);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 1.05,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  let slot = 0;
+  let ambientTimer = 2.5;
+
+  const palettes = {
+    festive: ['#ffcb57', '#ff71c6', '#69f5ee', '#b294ff', '#ff7b54'],
+    warm: ['#ffbe47', '#ffe29c', '#ff824d', '#f5a962'],
+    crystal: ['#5ef7f2', '#9e8bff', '#f588ed', '#b4ffff'],
+  };
+
+  function spawn(x, y, z, theme = 'festive') {
+    const b = (slot++) % maxBursts;
+    ages[b] = 0;
+    durations[b] = 2.3 + Math.random() * 0.6;
+    const cols = palettes[theme] ?? palettes.festive;
+    const baseCol = new THREE.Color(cols[Math.floor(Math.random() * cols.length)]);
+    const accentCol = new THREE.Color(cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length]);
+    for (let k = 0; k < perBurst; k++) {
+      const idx = b * perBurst + k;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = 5.5 + Math.random() * 8.5;
+      positions[idx * 3] = x;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = z;
+      velocities[idx * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+      velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.2;
+      velocities[idx * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+      const c = k % 3 === 0 ? accentCol : baseCol;
+      colors[idx * 3] = c.r * 1.7;
+      colors[idx * 3 + 1] = c.g * 1.7;
+      colors[idx * 3 + 2] = c.b * 1.7;
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.color.needsUpdate = true;
+  }
+
+  return {
+    points,
+    spawn,
+    update(dt) {
+      ambientTimer -= dt;
+      if (ambientTimer <= 0) {
+        ambientTimer = 4.5 + Math.random() * 3.5;
+        spawn((Math.random() - 0.5) * 110, 32 + Math.random() * 28, -95 - Math.random() * 115, 'festive');
+      }
+      let active = false;
+      for (let b = 0; b < maxBursts; b++) {
+        if (ages[b] >= durations[b]) continue;
+        active = true;
+        ages[b] += dt;
+        const life = ages[b] / durations[b];
+        const fade = Math.max(0, 1 - life * life);
+        for (let k = 0; k < perBurst; k++) {
+          const idx = b * perBurst + k;
+          if (ages[b] >= durations[b]) {
+            positions[idx * 3 + 1] = -9999;
+          } else {
+            velocities[idx * 3] *= 1 - 0.9 * dt;
+            velocities[idx * 3 + 1] = velocities[idx * 3 + 1] * (1 - 0.7 * dt) - 3.6 * dt;
+            velocities[idx * 3 + 2] *= 1 - 0.9 * dt;
+            positions[idx * 3] += velocities[idx * 3] * dt;
+            positions[idx * 3 + 1] += velocities[idx * 3 + 1] * dt;
+            positions[idx * 3 + 2] += velocities[idx * 3 + 2] * dt;
+            colors[idx * 3] *= 0.985 + 0.015 * fade;
+            colors[idx * 3 + 1] *= 0.985 + 0.015 * fade;
+            colors[idx * 3 + 2] *= 0.985 + 0.015 * fade;
+          }
+        }
+      }
+      if (active) {
+        geo.attributes.position.needsUpdate = true;
+        geo.attributes.color.needsUpdate = true;
+      }
+    },
+  };
+}
+
 export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
@@ -130,7 +292,16 @@ export function createWorld(canvas, names) {
   scene.add(rim);
   const sky = firmament();
   const petals = driftingPetals();
-  scene.add(sky, petals);
+  const lanterns = createSkyLanterns();
+  const fireworks = createFireworks();
+  scene.add(sky, petals, lanterns.points, fireworks.points);
+
+  const outdoorFog = new THREE.Color('#5e548c');
+  const caveFog = new THREE.Color('#275473');
+  const tunnelFog = new THREE.Color('#472f59');
+  let targetMood = 'outdoor';
+  let sitting = false;
+  let eyeHeight = EYE_HEIGHT;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 520);
   const post = new EffectComposer(renderer);
@@ -160,11 +331,31 @@ export function createWorld(canvas, names) {
     async load() {
       const draco = new DRACOLoader().setDecoderPath({ js: dracoWrapper, wasm: dracoWasm }).setWorkerLimit(2);
       try {
-        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync('/assets/ciudad.glb');
+        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
         scene.add(city);
         renderer.compile(scene, camera);
       } finally {
         draco.dispose();
+      }
+    },
+    setMood(mood) {
+      targetMood = mood;
+    },
+    setSitting(active) {
+      sitting = Boolean(active);
+    },
+    celebrate(kind, x, north, floor) {
+      if (kind === 'lanterns' || kind === 'shrine_lanterns') {
+        lanterns.release(x, north, floor, kind === 'shrine_lanterns' ? 28 : 16);
+      }
+      if (kind === 'crystal_shimmer') {
+        fireworks.spawn(x, floor + 2.8, -north, 'crystal');
+      } else if (kind === 'tunnel_glow') {
+        fireworks.spawn(x, floor + 3.0, -north, 'warm');
+      } else if (kind === 'firework_warm' || kind === 'shrine_lanterns') {
+        fireworks.spawn(x, floor + 18, -north - 14, 'warm');
+      } else {
+        fireworks.spawn(x, floor + 22, -north - 16, 'festive');
       }
     },
     add(player) {
@@ -182,6 +373,9 @@ export function createWorld(canvas, names) {
       actors.clear();
       yaw = 0;
       pitch = START_PITCH;
+      sitting = false;
+      eyeHeight = EYE_HEIGHT;
+      targetMood = 'outdoor';
     },
     look(dx, dy) {
       yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
@@ -195,7 +389,9 @@ export function createWorld(canvas, names) {
       }
       if (player) {
         const { x, north, floor } = player;
-        const eye = floor + EYE_HEIGHT;
+        const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
+        eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
+        const eye = floor + eyeHeight;
         const horizontal = Math.cos(pitch);
         camera.position.set(x, eye, -north);
         camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
@@ -204,9 +400,15 @@ export function createWorld(canvas, names) {
         camera.position.set(-12.8 + Math.sin(p) * 1.25, 7.65 + Math.cos(p) * 0.6, 19 + Math.sin(p) * 0.7);
         camera.lookAt(3.7, 10.2, -54);
       }
+      const moodColor = targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
+      const moodDensity = targetMood === 'cave' ? 0.0155 : targetMood === 'tunnel' ? 0.012 : 0.0092;
+      scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
+      scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
       camera.updateMatrixWorld();
       sky.position.copy(camera.position);
       petals.material.uniforms.elapsed.value = time;
+      lanterns.update(time, dt);
+      fireworks.update(dt);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },

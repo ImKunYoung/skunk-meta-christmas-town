@@ -128,6 +128,22 @@ input::placeholder { color: #a993aa; opacity: 1; }
 }
 .controls kbd { border: 1px solid #cfa4795e; border-radius: 3px; padding: 1px 4px; color: #f2c593; background: #9f716c2d; }
 .controls b { color: #c38a72; margin: 0 3px; }
+.event-toast {
+  position: absolute; left: 50%; top: 76px; translate: -50% 0; max-width: min(460px, 86vw);
+  padding: 9px 16px; text-align: center; font-size: 12px; line-height: 1.4; color: var(--cream);
+  border-color: #f6ba7088; box-shadow: 0 8px 26px #0b061fb8; pointer-events: none;
+}
+.event-toast strong { color: #ffcf82; font-weight: 700; }
+.spot-action {
+  position: absolute; left: 50%; bottom: 60px; translate: -50% 0; display: flex; align-items: center; gap: 8px;
+  padding: 9px 15px; font-size: 12px; font-weight: 700; color: #2b1530; background: #f2b472f2;
+  border: 1px solid #ffe0a8; border-radius: 999px; box-shadow: 0 6px 20px #0b071fb0; white-space: nowrap;
+}
+.spot-action:hover { background: #ffce8c; }
+.spot-action kbd {
+  border: 1px solid #2b153044; border-radius: 4px; padding: 1px 5px; font-size: 11px;
+  background: #2b15301f; color: #2b1530;
+}
 .route { position: absolute; bottom: 22px; right: 22px; width: 155px; padding: 10px 8px 9px; color: var(--dim); }
 .route-caption { display: flex; align-items: center; gap: 5px; justify-content: center; font-size: 9px; letter-spacing: .14em; }
 .route-caption svg { width: 13px; height: 13px; }
