@@ -8,52 +8,119 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import dracoWasm from 'three/addons/libs/draco/gltf/draco_decoder.wasm?url';
 import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { createCharacter } from './character.js';
+import { createNpcSystem } from './npcs.js';
+import { createTransitSystem } from './transit.js';
 
 const EYE_HEIGHT = 1.64;
-const SIT_EYE_HEIGHT = 1.14;
-const FIRST_PERSON_FOV = 64;
-const VISTA_FOV = 57;
-const START_PITCH = 0.035;
-const GLB_URL = '/assets/ciudad.glb?v=20261220-coco2';
+const SIT_EYE_HEIGHT = 1.12;
+const FIRST_PERSON_FOV = 65;
+const VISTA_FOV = 58;
+const START_PITCH = 0.045;
+const GLB_URL = '/assets/ciudad.glb?v=20261220-coco4x';
 
+/**
+ * Dreamlike Pixar *Coco* Fantasy Sky Dome:
+ * Velvety midnight indigo zenith -> royal twilight violet -> glowing orchid-magenta & warm
+ * marigold-plum horizon mist, animated cosmic nebula clouds, delicate cyan-violet aurora ribbons,
+ * multi-colored twinkling starfield, Milky Way stardust band, and luminous pearlescent moon!
+ */
 function firmament() {
   const material = new THREE.ShaderMaterial({
     uniforms: {
-      zenith: { value: new THREE.Color('#191a3c') },
-      horizon: { value: new THREE.Color('#6862a3') },
-      night: { value: new THREE.Color('#2e2755') },
-      cloud: { value: new THREE.Color('#b573ad') },
-      lunar: { value: new THREE.Color('#ffe1a9') },
+      elapsed: { value: 0 },
+      zenith: { value: new THREE.Color('#06041c') },
+      midSky: { value: new THREE.Color('#1d1358') },
+      horizon: { value: new THREE.Color('#5a2d8c') },
+      horizonGlow: { value: new THREE.Color('#d4378e') },
+      nadir: { value: new THREE.Color('#110a2e') },
+      auroraA: { value: new THREE.Color('#4af2f5') },
+      auroraB: { value: new THREE.Color('#ff48d0') },
+      lunar: { value: new THREE.Color('#ffefc2') },
     },
     vertexShader: `varying vec3 sky; void main() {
       sky = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
     }`,
     fragmentShader: `
-      uniform vec3 zenith, horizon, night, cloud, lunar;
+      uniform float elapsed;
+      uniform vec3 zenith, midSky, horizon, horizonGlow, nadir, auroraA, auroraB, lunar;
       varying vec3 sky;
-      float noise(vec2 v) { return fract(sin(dot(v, vec2(127.13, 311.7))) * 43758.5453); }
-      float softNoise(vec2 v) {
-        vec2 i = floor(v), f = fract(v); f = f*f*(3.-2.*f);
-        return mix(mix(noise(i), noise(i+vec2(1.,0.)), f.x),
-          mix(noise(i+vec2(0.,1.)),noise(i+vec2(1.,1.)), f.x), f.y);
+
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.13, 311.7))) * 43758.5453123); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1., 0.)), f.x),
+          mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x),
+          f.y
+        );
       }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.03 + vec2(13.7, 7.1);
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
         vec3 d = normalize(sky);
-        float height = d.y;
-        vec3 col = mix(horizon, zenith, smoothstep(-.12, .52, height));
-        col = mix(col, night, smoothstep(0., .43, -height));
-        vec2 uv = vec2(atan(d.x, -d.z), height);
-        float nebula = softNoise(uv*vec2(8., 15.))*.65 + softNoise(uv*vec2(19.,38.))*.35;
-        col = mix(col, cloud, smoothstep(.34,.83,nebula)*exp(-abs(height-.12)*4.7)*.28);
-        vec2 cell = uv*vec2(220.,250.);
-        float rnd = noise(floor(cell));
-        vec2 offset = vec2(noise(floor(cell)+3.1), noise(floor(cell)+7.4))-.5;
-        float star = (1.-smoothstep(.024, .145, length(fract(cell)-.5-offset*.63))) * step(.976, rnd);
-        col += vec3(.55,.44,.33)*star*smoothstep(.025,.36,height);
-        float moon = length(d - normalize(vec3(.37,.34,-1.)));
-        float edge = 1.-smoothstep(.016,.018,moon);
-        col += lunar * (edge * .81 + .16 * exp(-moon*24.));
-        gl_FragColor = vec4(col,1.);
+        float h = d.y;
+        float az = atan(d.x, -d.z);
+        vec2 uv = vec2(az, h);
+
+        // Layered Pixar Coco twilight gradient
+        vec3 col = mix(horizon, midSky, smoothstep(-0.04, 0.28, h));
+        col = mix(col, zenith, smoothstep(0.24, 0.78, h));
+        col = mix(col, nadir, smoothstep(0.02, 0.42, -h));
+
+        // Dreamy warm magenta-orchid city bounce glow hugging the horizon mist
+        float hBand = exp(-abs(h - 0.04) * 7.5);
+        float glowVar = 0.65 + 0.35 * sin(az * 2.0 + 0.6);
+        col += horizonGlow * hBand * 0.34 * glowVar;
+
+        // Animated luminous Coco nebula clouds catching magenta & lavender city light
+        float cloudA = fbm(vec2(az * 3.2 + elapsed * 0.008, h * 7.5));
+        float cloudB = fbm(vec2(az * 6.5 - elapsed * 0.012, h * 14.0 + 4.2));
+        float cloudMask = smoothstep(0.38, 0.82, cloudA * 0.65 + cloudB * 0.35);
+        vec3 cloudCol = mix(vec3(0.78, 0.44, 0.92), vec3(1.0, 0.62, 0.76), smoothstep(0.0, 0.3, 0.3 - h));
+        col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
+
+        // Subtle shimmering fantasy aurora ribbons high across the violet dome
+        float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
+        float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
+        vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
+        col += aurCol * aur * 0.24;
+
+        // Diagonal Milky Way stardust veil
+        float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
+        float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
+        col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+
+        // Multi-scale twinkling colorful stars
+        for (int layer = 0; layer < 2; layer++) {
+          float scale = layer == 0 ? 190.0 : 340.0;
+          vec2 cell = uv * vec2(scale, scale * 1.15);
+          vec2 id = floor(cell);
+          float rnd = hash(id + float(layer) * 19.3);
+          vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
+          float dist = length(fract(cell) - 0.5 - off * 0.62);
+          float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
+          float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
+          vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
+          col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+        }
+
+        // Luminous pearlescent Full Moon with warm golden-violet corona halo
+        vec3 moonDir = normalize(vec3(0.32, 0.36, -1.0));
+        float mDist = length(d - moonDir);
+        float disc = 1.0 - smoothstep(0.024, 0.027, mDist);
+        float halo = 0.30 * exp(-mDist * 14.0) + 0.14 * exp(-mDist * 4.5);
+        col += lunar * (disc * 1.15 + halo);
+
+        gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -62,20 +129,217 @@ function firmament() {
     depthWrite: false,
     toneMapped: false,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(430, 20, 12), material);
+  return new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
+}
+
+/**
+ * Automatically batches repeated static GLTF meshes sharing (geometry, material)
+ * into THREE.InstancedMesh so the 4x city + 500+ enterable buildings + 450+ Coco spires
+ * render in ~100-150 draw calls at 60 FPS!
+ */
+function optimizeInstancing(root) {
+  root.updateMatrixWorld(true);
+  const buckets = new Map();
+  root.traverse(obj => {
+    if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry || !obj.material) return;
+    const key = `${obj.geometry.uuid}|${obj.material.uuid}`;
+    let list = buckets.get(key);
+    if (!list) buckets.set(key, list = []);
+    list.push(obj);
+  });
+  const instancedGroup = new THREE.Group();
+  instancedGroup.name = 'Coco_Instanced_Batches';
+  for (const list of buckets.values()) {
+    if (list.length < 4) continue;
+    const { geometry, material } = list[0];
+    const im = new THREE.InstancedMesh(geometry, material, list.length);
+    im.frustumCulled = false;
+    for (let i = 0; i < list.length; i++) {
+      im.setMatrixAt(i, list[i].matrixWorld);
+      list[i].visible = false;
+    }
+    im.instanceMatrix.needsUpdate = true;
+    instancedGroup.add(im);
+  }
+  root.add(instancedGroup);
+}
+
+/**
+ * 8 Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
+ */
+function createSoaringAlebrijes(scene) {
+  const flock = [];
+  const specs = [
+    { cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc },
+    { cx: 118, cy: 36, cz: -122, rx: 38, rz: 32, speed: 0.21, colA: 0xc8ff35, colB: 0x45f2ff },
+    { cx: -110, cy: 30, cz: -115, rx: 42, rz: 34, speed: 0.19, colA: 0xff6ee8, colB: 0xffcb3d },
+    { cx: 0, cy: 40, cz: -315, rx: 48, rz: 38, speed: 0.18, colA: 0x5ef7f2, colB: 0xa678ff },
+    { cx: -140, cy: 38, cz: -345, rx: 45, rz: 35, speed: 0.22, colA: 0xff9238, colB: 0xff3dc6 },
+    { cx: 145, cy: 42, cz: -375, rx: 46, rz: 36, speed: 0.20, colA: 0x62ff9e, colB: 0xff48c4 },
+    { cx: 0, cy: 46, cz: -465, rx: 52, rz: 34, speed: 0.23, colA: 0xffd04d, colB: 0x4df2ff },
+    { cx: 48, cy: 24, cz: -28, rx: 44, rz: 22, speed: 0.26, colA: 0xff48c4, colB: 0x6bff4d },
+  ];
+  const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
+  bodyGeo.rotateX(Math.PI / 2);
+  const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
+  wingGeo.translate(1.3, 0, 0);
+
+  for (let i = 0; i < specs.length; i++) {
+    const s = specs[i];
+    const g = new THREE.Group();
+    const matA = new THREE.MeshStandardMaterial({ color: s.colA, emissive: s.colA, emissiveIntensity: 1.65, roughness: 0.3 });
+    const matB = new THREE.MeshStandardMaterial({ color: s.colB, emissive: s.colB, emissiveIntensity: 1.85, roughness: 0.3 });
+    const body = new THREE.Mesh(bodyGeo, matA);
+    const wingL = new THREE.Mesh(wingGeo, matB);
+    const wingR = new THREE.Mesh(wingGeo, matB);
+    wingR.scale.x = -1;
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.18, 2.2, 5), matB);
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.z = -1.9;
+    g.add(body, wingL, wingR, tail);
+    g.scale.setScalar(1.35 + (i % 3) * 0.25);
+    scene.add(g);
+    flock.push({ g, wingL, wingR, s, phase: i * 1.13 });
+  }
+
+  return {
+    update(time) {
+      for (const f of flock) {
+        const a = time * f.s.speed + f.phase;
+        const x = f.s.cx + Math.cos(a) * f.s.rx;
+        const z = f.s.cz + Math.sin(a) * f.s.rz;
+        const y = f.s.cy + Math.sin(a * 2.0 + f.phase) * 3.8;
+        const dx = -Math.sin(a) * f.s.rx;
+        const dz = Math.cos(a) * f.s.rz;
+        f.g.position.set(x, y, z);
+        f.g.rotation.y = Math.atan2(dx, dz);
+        const flap = Math.sin(time * 5.2 + f.phase) * 0.58;
+        f.wingL.rotation.z = flap;
+        f.wingR.rotation.z = -flap;
+      }
+    },
+  };
+}
+
+/**
+ * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
+ * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
+ */
+function createPresentationScreens(scene) {
+  const slides = [
+    {
+      title: 'CIUDAD DE LOS MUERTOS · 4x EXPANSION',
+      subtitle: 'Casa del Consejo · 도시 확장 마스터플랜',
+      bullets: [
+        '• 4배 규모 도시 확장 (500m × 500m · 519+ 모든 건물 입장 가능)',
+        '• 울퉁불퉁 불규칙 골목길 & 108개 휴식 벤치 · 5개 테마 카페',
+        '• 중앙 기차역(Estación Central) · 탑승 트램 3대 · 케이블카 2노선',
+        '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
+      ],
+      accent: '#ff66d9',
+    },
+    {
+      title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
+      subtitle: '실시간 순환 트램 & 스카이 케이블카 노선도',
+      bullets: [
+        '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
+        '• 마리골드 다리 위 거대한 이중 철교 횡단 파노라마 뷰',
+        '• 케이블카 1호선: 크라운 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
+        '• 케이블카 2호선: 크라운 전망대 ↔ 스카이 회의실 (Sala Mirador)',
+      ],
+      accent: '#45fff4',
+    },
+    {
+      title: 'DÍA DE MUERTOS FESTIVAL EVENTS',
+      subtitle: '모든 길 위의 인터랙티브 이벤트 & NPC',
+      bullets: [
+        '• 43명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)',
+        '• 30개 골목 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데',
+        '• 슈퍼마켓 판 데 무에르토 시식 & 카페 드 오야 휴식 모드',
+        '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
+      ],
+      accent: '#ffc845',
+    },
+    {
+      title: 'TEAM BRAINSTORMING · 회의 보드',
+      subtitle: 'Mic On 버튼으로 동료들과 함께 대화해 보세요',
+      bullets: [
+        '• Agenda 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
+        '• Agenda 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
+        '• Agenda 3: 별빛 정상(Mirador)에서 단체 불꽃놀이 보기',
+        '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
+      ],
+      accent: '#a682ff',
+    },
+  ];
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  let slideIdx = 0;
+
+  function renderSlide() {
+    const s = slides[slideIdx % slides.length];
+    const grad = ctx.createLinearGradient(0, 0, 768, 384);
+    grad.addColorStop(0, '#160d32');
+    grad.addColorStop(1, '#2b1854');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 768, 384);
+    ctx.strokeStyle = s.accent;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(14, 14, 740, 356);
+    ctx.fillStyle = s.accent;
+    ctx.font = 'bold 26px "Segoe UI", sans-serif';
+    ctx.fillText(s.title, 42, 68);
+    ctx.fillStyle = '#ffe5b0';
+    ctx.font = '20px "Segoe UI", sans-serif';
+    ctx.fillText(s.subtitle, 42, 106);
+    ctx.fillStyle = '#f5e8ff';
+    ctx.font = '19px "Segoe UI", sans-serif';
+    s.bullets.forEach((line, i) => {
+      ctx.fillText(line, 44, 162 + i * 44);
+    });
+    ctx.fillStyle = '#c8b2e8';
+    ctx.font = 'bold 16px "Segoe UI", sans-serif';
+    ctx.fillText(`SLIDE ${slideIdx + 1} / ${slides.length}`, 615, 348);
+    tex.needsUpdate = true;
+  }
+  renderSlide();
+
+  const mat = new THREE.MeshBasicMaterial({ map: tex });
+  const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
+  // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
+  // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
+  // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
+  for (const [x, y, north] of [[154, -1.05, 70.14], [186, 10.65, 186.64]]) {
+    const m = new THREE.Mesh(planeGeo, mat);
+    m.position.set(x, y, -north);
+    scene.add(m);
+  }
+
+  return {
+    nextSlide() {
+      slideIdx = (slideIdx + 1) % slides.length;
+      renderSlide();
+      return slides[slideIdx].title;
+    },
+  };
 }
 
 function driftingPetals() {
-  const size = 920;
+  const size = 1800;
   const points = new Float32Array(size * 3);
   const seeds = new Float32Array(size);
   let state = 92173;
   const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
   for (let i = 0; i < size; i++) {
-    const tide = i < 700;
-    points[i * 3] = tide ? (i % 2 ? -1 : 1) * (4.04 + random() * 0.83) : (random() - 0.5) * 60;
-    points[i * 3 + 1] = tide ? -2 : 0.9 + random() * 10.5;
-    points[i * 3 + 2] = tide ? 7 - random() * 45 : -49 - random() * 62;
+    const tide = i < 720;
+    points[i * 3] = tide ? (i % 2 ? -1 : 1) * (4.04 + random() * 0.85) : (random() - 0.5) * 440;
+    points[i * 3 + 1] = tide ? -2 : 0.8 + random() * 26.0;
+    points[i * 3 + 2] = tide ? 7 - random() * 45 : -20 - random() * 460;
     seeds[i] = random();
   }
   const geo = new THREE.BufferGeometry();
@@ -86,24 +350,24 @@ function driftingPetals() {
     vertexShader: `uniform float elapsed; attribute float seed; varying float tint, opacity;
       void main() {
         vec3 p = position;
-        p.x += sin(elapsed*.73+seed*32.4)*.32;
-        p.z += cos(elapsed*.65+seed*16.5)*.4;
+        p.x += sin(elapsed*.73+seed*32.4)*.45;
+        p.z += cos(elapsed*.65+seed*16.5)*.45;
         if (p.y < 0.) {
           float drop = mod(seed*12.5+elapsed*(.62+seed*1.1),12.5);
           p.y = .32-drop;
-          opacity = (1.-smoothstep(7.,12.5,drop))*.58;
+          opacity = (1.-smoothstep(7.,12.5,drop))*.64;
         } else {
-          p.y += sin(elapsed*.72+seed*28.4)*.85;
-          opacity = .28+sin(elapsed*.91+seed*27.)*.15;
+          p.y += sin(elapsed*.72+seed*28.4)*1.15;
+          opacity = .36+sin(elapsed*.91+seed*27.)*.18;
         }
         tint = seed;
         vec4 view = modelViewMatrix * vec4(p,1.);
         gl_Position = projectionMatrix * view;
-        gl_PointSize = clamp(105. * (.52 + seed*.69) / -view.z, 1., 9.);
+        gl_PointSize = clamp(120. * (.52 + seed*.72) / -view.z, 1.2, 10.);
       }`,
     fragmentShader: `varying float tint, opacity; void main() {
       float l = length(gl_PointCoord-.5);
-      vec3 col = mix(vec3(1.,.23,.015),vec3(1.,.74,.30), tint);
+      vec3 col = mix(vec3(1.,.26,.02), vec3(1.,.82,.32), tint);
       gl_FragColor = vec4(col, (1.-smoothstep(.08,.5,l))*opacity);
       #include <colorspace_fragment>
     }`,
@@ -117,33 +381,36 @@ function driftingPetals() {
 }
 
 function createSkyLanterns() {
-  const count = 110;
+  const count = 240;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const speeds = new Float32Array(count);
   const phases = new Float32Array(count);
-  const palette = [new THREE.Color('#ffbe55'), new THREE.Color('#ffd98a'), new THREE.Color('#ff8e66'), new THREE.Color('#f992ed')];
+  const palette = [
+    new THREE.Color('#ffbe55'), new THREE.Color('#ffe08c'),
+    new THREE.Color('#ff7b54'), new THREE.Color('#ff5ae8'), new THREE.Color('#4cf5ff'),
+  ];
   let seed = 41731;
   const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
   for (let i = 0; i < count; i++) {
-    positions[i * 3] = (rnd() - 0.5) * 180;
-    positions[i * 3 + 1] = 2 + rnd() * 64;
-    positions[i * 3 + 2] = -20 - rnd() * 210;
+    positions[i * 3] = (rnd() - 0.5) * 480;
+    positions[i * 3 + 1] = 3 + rnd() * 92;
+    positions[i * 3 + 2] = 10 - rnd() * 500;
     const c = palette[i % palette.length];
-    colors[i * 3] = c.r * 1.45;
-    colors[i * 3 + 1] = c.g * 1.45;
-    colors[i * 3 + 2] = c.b * 1.45;
-    speeds[i] = 0.65 + rnd() * 0.95;
+    colors[i * 3] = c.r * 1.55;
+    colors[i * 3 + 1] = c.g * 1.55;
+    colors[i * 3 + 2] = c.b * 1.55;
+    speeds[i] = 0.72 + rnd() * 1.05;
     phases[i] = rnd() * Math.PI * 2;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const mat = new THREE.PointsMaterial({
-    size: 0.72,
+    size: 0.92,
     vertexColors: true,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.94,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -152,23 +419,23 @@ function createSkyLanterns() {
   let burstCursor = 0;
   return {
     points,
-    release(x, north, floor, amount = 18) {
+    release(x, north, floor, amount = 22) {
       for (let k = 0; k < amount; k++) {
         const i = (burstCursor++) % count;
-        positions[i * 3] = x + (Math.random() - 0.5) * 8;
-        positions[i * 3 + 1] = floor + 1.5 + Math.random() * 2.5;
-        positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 8;
-        speeds[i] = 1.45 + Math.random() * 0.9;
+        positions[i * 3] = x + (Math.random() - 0.5) * 10;
+        positions[i * 3 + 1] = floor + 1.4 + Math.random() * 2.8;
+        positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
+        speeds[i] = 1.65 + Math.random() * 1.1;
       }
       geo.attributes.position.needsUpdate = true;
     },
     update(time, dt) {
       for (let i = 0; i < count; i++) {
-        positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.35 * dt;
+        positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.45 * dt;
         positions[i * 3 + 1] += speeds[i] * dt;
-        if (positions[i * 3 + 1] > 78) {
-          positions[i * 3 + 1] = 2 + (i % 7);
-          speeds[i] = 0.65 + (i % 5) * 0.18;
+        if (positions[i * 3 + 1] > 115) {
+          positions[i * 3 + 1] = 2 + (i % 9);
+          speeds[i] = 0.72 + (i % 5) * 0.2;
         }
       }
       geo.attributes.position.needsUpdate = true;
@@ -177,41 +444,42 @@ function createSkyLanterns() {
 }
 
 function createFireworks() {
-  const perBurst = 44;
-  const maxBursts = 6;
+  const perBurst = 56;
+  const maxBursts = 8;
   const total = perBurst * maxBursts;
   const positions = new Float32Array(total * 3);
   const velocities = new Float32Array(total * 3);
   const colors = new Float32Array(total * 3);
   const ages = new Float32Array(maxBursts).fill(99);
-  const durations = new Float32Array(maxBursts).fill(2.4);
+  const durations = new Float32Array(maxBursts).fill(2.5);
   positions.fill(-9999);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const mat = new THREE.PointsMaterial({
-    size: 1.05,
+    size: 1.25,
     vertexColors: true,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.96,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   let slot = 0;
-  let ambientTimer = 2.5;
+  let ambientTimer = 1.8;
 
   const palettes = {
-    festive: ['#ffcb57', '#ff71c6', '#69f5ee', '#b294ff', '#ff7b54'],
-    warm: ['#ffbe47', '#ffe29c', '#ff824d', '#f5a962'],
-    crystal: ['#5ef7f2', '#9e8bff', '#f588ed', '#b4ffff'],
+    festive: ['#ffcb47', '#ff3cc8', '#4cf5ff', '#b28cff', '#ff6e48'],
+    warm: ['#ffbe42', '#ffe69e', '#ff7b3e', '#ff9d52'],
+    crystal: ['#45fff4', '#9e8bff', '#ff62ec', '#c4ffff'],
+    confetti: ['#ff47b8', '#ffd93d', '#45fff4', '#7bff6b', '#ff6b4a'],
   };
 
-  function spawn(x, y, z, theme = 'festive') {
+  function spawn(x, y, z, theme = 'festive', spread = 1.0) {
     const b = (slot++) % maxBursts;
     ages[b] = 0;
-    durations[b] = 2.3 + Math.random() * 0.6;
+    durations[b] = 2.4 + Math.random() * 0.7;
     const cols = palettes[theme] ?? palettes.festive;
     const baseCol = new THREE.Color(cols[Math.floor(Math.random() * cols.length)]);
     const accentCol = new THREE.Color(cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length]);
@@ -219,17 +487,17 @@ function createFireworks() {
       const idx = b * perBurst + k;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const speed = 5.5 + Math.random() * 8.5;
+      const speed = (6.0 + Math.random() * 9.5) * spread;
       positions[idx * 3] = x;
       positions[idx * 3 + 1] = y;
       positions[idx * 3 + 2] = z;
       velocities[idx * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.2;
+      velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.4;
       velocities[idx * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-      const c = k % 3 === 0 ? accentCol : baseCol;
-      colors[idx * 3] = c.r * 1.7;
-      colors[idx * 3 + 1] = c.g * 1.7;
-      colors[idx * 3 + 2] = c.b * 1.7;
+      const c = theme === 'confetti' ? new THREE.Color(cols[k % cols.length]) : (k % 3 === 0 ? accentCol : baseCol);
+      colors[idx * 3] = c.r * 1.85;
+      colors[idx * 3 + 1] = c.g * 1.85;
+      colors[idx * 3 + 2] = c.b * 1.85;
     }
     geo.attributes.position.needsUpdate = true;
     geo.attributes.color.needsUpdate = true;
@@ -241,8 +509,8 @@ function createFireworks() {
     update(dt) {
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
-        ambientTimer = 4.5 + Math.random() * 3.5;
-        spawn((Math.random() - 0.5) * 110, 32 + Math.random() * 28, -95 - Math.random() * 115, 'festive');
+        ambientTimer = 3.2 + Math.random() * 3.0;
+        spawn((Math.random() - 0.5) * 320, 40 + Math.random() * 44, -80 - Math.random() * 360, 'festive');
       }
       let active = false;
       for (let b = 0; b < maxBursts; b++) {
@@ -256,9 +524,9 @@ function createFireworks() {
           if (ages[b] >= durations[b]) {
             positions[idx * 3 + 1] = -9999;
           } else {
-            velocities[idx * 3] *= 1 - 0.9 * dt;
-            velocities[idx * 3 + 1] = velocities[idx * 3 + 1] * (1 - 0.7 * dt) - 3.6 * dt;
-            velocities[idx * 3 + 2] *= 1 - 0.9 * dt;
+            velocities[idx * 3] *= 1 - 0.85 * dt;
+            velocities[idx * 3 + 1] = velocities[idx * 3 + 1] * (1 - 0.65 * dt) - 3.6 * dt;
+            velocities[idx * 3 + 2] *= 1 - 0.85 * dt;
             positions[idx * 3] += velocities[idx * 3] * dt;
             positions[idx * 3 + 1] += velocities[idx * 3 + 1] * dt;
             positions[idx * 3 + 2] += velocities[idx * 3 + 2] * dt;
@@ -280,39 +548,61 @@ export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.13;
+  renderer.toneMappingExposure = 1.05;
+
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2('#5e548c', 0.0092);
-  scene.add(new THREE.HemisphereLight('#dec6ef', '#8b5377', 1.72));
-  const key = new THREE.DirectionalLight('#fff1d8', 1.73);
-  key.position.set(-19, 31, 16);
+  // Rich deep Pixar Coco violet twilight mist tuned for 4x city depth (500m+ visibility!)
+  scene.fog = new THREE.FogExp2('#251858', 0.0024);
+
+  // Pixar Coco rich night-vs-jewel-lights contrast: deep indigo ambient + warm marigold key + vivid orchid/cyan rim!
+  scene.add(new THREE.HemisphereLight('#c4a0f5', '#6b2c5e', 1.06));
+  const key = new THREE.DirectionalLight('#ffdba8', 1.24);
+  key.position.set(-45, 78, 38);
   scene.add(key);
-  const rim = new THREE.DirectionalLight('#9c8aff', 1.06);
-  rim.position.set(22, 16, -31);
-  scene.add(rim);
+  const rimViolet = new THREE.DirectionalLight('#9e5eff', 0.96);
+  rimViolet.position.set(58, 36, -85);
+  scene.add(rimViolet);
+  const rimAqua = new THREE.DirectionalLight('#35daf0', 0.44);
+  rimAqua.position.set(-65, 24, -140);
+  scene.add(rimAqua);
+
+  // Dynamic personal warm candlelight bounce (illuminates enterable rooms & bumpy alleys without washing out walls!)
+  const personalLight = new THREE.PointLight('#ffb652', 3.2, 18, 1.6);
+  scene.add(personalLight);
+  const accentLight = new THREE.PointLight('#ff42d0', 2.8, 28, 1.6);
+  accentLight.position.set(0, 6, -80);
+  scene.add(accentLight);
+
   const sky = firmament();
   const petals = driftingPetals();
   const lanterns = createSkyLanterns();
   const fireworks = createFireworks();
   scene.add(sky, petals, lanterns.points, fireworks.points);
 
-  const outdoorFog = new THREE.Color('#5e548c');
-  const caveFog = new THREE.Color('#275473');
-  const tunnelFog = new THREE.Color('#472f59');
+  const alebrijes = createSoaringAlebrijes(scene);
+  const screens = createPresentationScreens(scene);
+  const transitSystem = createTransitSystem(scene);
+  const npcSystem = createNpcSystem(scene, names);
+
+  const outdoorFog = new THREE.Color('#251858');
+  const caveFog = new THREE.Color('#123d5c');
+  const tunnelFog = new THREE.Color('#3b194d');
   let targetMood = 'outdoor';
   let sitting = false;
   let eyeHeight = EYE_HEIGHT;
 
-  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 520);
+  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
   const post = new EffectComposer(renderer);
   post.addPass(new RenderPass(scene, camera));
-  post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.36, 0.42, 1.04));
+  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
+  post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.20));
   post.addPass(new OutputPass());
   const actors = new Map();
   let width;
   let height;
   let yaw = 0;
   let pitch = START_PITCH;
+  let stationChimeCb = null;
 
   function resize() {
     width = canvas.clientWidth;
@@ -328,10 +618,15 @@ export function createWorld(canvas, names) {
 
   return {
     get yaw() { return yaw; },
+    transit: transitSystem,
+    npcs: npcSystem,
+    onStationChime(cb) { stationChimeCb = cb; },
+    nextMeetingSlide() { return screens.nextSlide(); },
     async load() {
       const draco = new DRACOLoader().setDecoderPath({ js: dracoWrapper, wasm: dracoWasm }).setWorkerLimit(2);
       try {
         const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+        optimizeInstancing(city);
         scene.add(city);
         renderer.compile(scene, camera);
       } finally {
@@ -341,21 +636,28 @@ export function createWorld(canvas, names) {
     setMood(mood) {
       targetMood = mood;
     },
-    setSitting(active) {
+    setSitting(active, lookYaw = null) {
       sitting = Boolean(active);
+      if (sitting && typeof lookYaw === 'number') yaw = lookYaw;
     },
     celebrate(kind, x, north, floor) {
-      if (kind === 'lanterns' || kind === 'shrine_lanterns') {
-        lanterns.release(x, north, floor, kind === 'shrine_lanterns' ? 28 : 16);
+      if (kind === 'lanterns' || kind === 'shrine_lanterns' || kind === 'station_bell') {
+        lanterns.release(x, north, floor, kind === 'shrine_lanterns' ? 34 : 20);
       }
       if (kind === 'crystal_shimmer') {
-        fireworks.spawn(x, floor + 2.8, -north, 'crystal');
-      } else if (kind === 'tunnel_glow') {
-        fireworks.spawn(x, floor + 3.0, -north, 'warm');
+        fireworks.spawn(x, floor + 3.2, -north, 'crystal', 0.65);
+      } else if (kind === 'tunnel_glow' || kind === 'petal_whirl') {
+        fireworks.spawn(x, floor + 2.6, -north, 'warm', 0.55);
+      } else if (kind === 'confetti_swirl' || kind === 'supermarket_chime' || kind === 'meeting_slide') {
+        fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
+      } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
+        fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
+        fireworks.spawn(x + 12, floor + 24, -north - 18, 'confetti', 1.15);
+        lanterns.release(x, north, floor, 24);
       } else if (kind === 'firework_warm' || kind === 'shrine_lanterns') {
-        fireworks.spawn(x, floor + 18, -north - 14, 'warm');
+        fireworks.spawn(x, floor + 20, -north - 16, 'warm', 1.0);
       } else {
-        fireworks.spawn(x, floor + 22, -north - 16, 'festive');
+        fireworks.spawn(x, floor + 24, -north - 18, 'festive', 1.05);
       }
     },
     add(player) {
@@ -387,6 +689,9 @@ export function createWorld(canvas, names) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
+      transitSystem.update(time, dt, stationChimeCb);
+      alebrijes.update(time);
+
       if (player) {
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
@@ -395,20 +700,30 @@ export function createWorld(canvas, names) {
         const horizontal = Math.cos(pitch);
         camera.position.set(x, eye, -north);
         camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
+        personalLight.position.set(x, eye + 0.6, -north);
+        // Move colorful bounce accent light smoothly near player's forward sightline
+        accentLight.position.lerp(new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7), Math.min(1, dt * 3));
       } else {
-        const p = time * 0.07;
-        camera.position.set(-12.8 + Math.sin(p) * 1.25, 7.65 + Math.cos(p) * 0.6, 19 + Math.sin(p) * 0.7);
-        camera.lookAt(3.7, 10.2, -54);
+        // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
+        const p = time * 0.065;
+        camera.position.set(-13.4 + Math.sin(p) * 1.4, 8.2 + Math.cos(p) * 0.7, 21.5 + Math.sin(p) * 0.9);
+        camera.lookAt(2.5, 11.4, -56);
+        personalLight.position.set(0, 6, -15);
+        accentLight.position.set(0, 18, -50);
       }
+
       const moodColor = targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
-      const moodDensity = targetMood === 'cave' ? 0.0155 : targetMood === 'tunnel' ? 0.012 : 0.0092;
+      const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
       scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
       scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);
       camera.updateMatrixWorld();
+
       sky.position.copy(camera.position);
+      sky.material.uniforms.elapsed.value = time;
       petals.material.uniforms.elapsed.value = time;
       lanterns.update(time, dt);
       fireworks.update(dt);
+      npcSystem.update(time, dt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },

@@ -2,15 +2,23 @@ import district from './district.json' with { type: 'json' };
 
 export const { spawns, walks } = district;
 export const quads = district.quads ?? [];
+export const obbs = district.obbs ?? [];
+export const entrances = district.entrances ?? [];
+export const interiors = district.interiors ?? [];
+export const benches = district.benches ?? [];
 export const spots = district.spots ?? [];
+export const events = district.events ?? [];
+export const npcs = district.npcs ?? [];
+export const transit = district.transit ?? { trolley: null, cablecars: [] };
+
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
 export const PLAYER_RADIUS = 0.33;
 const PLAYER_HEIGHT = 1.76;
 const STEP_HEIGHT = 0.18;
 const SWEEP_SPACING = 0.16;
-const SWEEP_RISE = 0.1;
-const SUPPORT_RANGE = 0.22;
+const SWEEP_RISE = 0.14;
+const SUPPORT_RANGE = 0.28;
 const FLOOR_EPSILON = 1e-6;
 const diagonal = PLAYER_RADIUS * Math.SQRT1_2;
 const offsets = [[-PLAYER_RADIUS, 0], [PLAYER_RADIUS, 0], [0, -PLAYER_RADIUS], [0, PLAYER_RADIUS],
@@ -22,7 +30,7 @@ const cells = new Map();
 const levelAt = height => Math.floor(height / LEVEL_SIZE);
 const cellAt = (x, north) => cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(north / CELL_SIZE));
 
-// Unified surfaces array: axis-aligned walks first, followed by curved ribbon quads.
+// Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
 // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.
 const surfaces = [...walks, ...quads];
 
@@ -37,7 +45,6 @@ function index(kind, item, x0, x1, n0, n1, bottom, top) {
     for (let n = Math.floor(n0 / CELL_SIZE); n <= north; n++) {
       let cell = column.get(n);
       if (!cell) column.set(n, cell = { levels: new Map() });
-      // Keep an unbounded-height lookup for callers without a nearby surface.
       if (kind === 'surfaces') (cell.surfaces ??= []).push(item);
       for (let h = low; h <= high; h++) {
         let level = cell.levels.get(h);
@@ -61,11 +68,16 @@ for (let q = 0; q < quads.length; q++) {
   const n1 = Math.max(ay, by, cy, dy);
   index('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
 }
-// Expand obstacle bounds by the player footprint and by the range of blocked foot heights.
 for (const box of district.boxes) {
   const [x0, x1, n0, n1, bottom, top] = box;
   index('boxes', box, x0 - PLAYER_RADIUS, x1 + PLAYER_RADIUS, n0 - PLAYER_RADIUS, n1 + PLAYER_RADIUS,
     bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+}
+for (const obb of obbs) {
+  const [cx, cn, hw, hd, c, s, bottom, top] = obb;
+  const ex = Math.abs(c) * hw + Math.abs(s) * hd + PLAYER_RADIUS;
+  const en = Math.abs(s) * hw + Math.abs(c) * hd + PLAYER_RADIUS;
+  index('obbs', obb, cx - ex, cx + ex, cn - en, cn + en, bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
 }
 for (const circle of district.circles) {
   const [x, north, radius, bottom, top] = circle;
@@ -80,7 +92,7 @@ function pointInQuad(region, x, north) {
   const c2 = (cx - bx) * (north - by) - (cy - by) * (x - bx);
   const c3 = (dx - cx) * (north - cy) - (dy - cy) * (x - cx);
   const c4 = (ax - dx) * (north - dy) - (ay - dy) * (x - dx);
-  const eps = 1e-6;
+  const eps = 1e-5;
   return (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps)
     || (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps);
 }
@@ -117,7 +129,6 @@ function closestIn(candidates, x, north, nearFloor, limit, best = -1) {
     const region = surfaces[id];
     if (!containsPoint(region, x, north)) continue;
     const delta = Math.abs(heightAt(region, x, north) - nearFloor);
-    // As before, later routes name shared boundaries at the same height.
     if (delta < limit || (delta === limit && id > best)) {
       best = id;
       limit = delta;
@@ -165,6 +176,18 @@ function hasFooting(x, north, floor) {
       if (dx * dx + dn * dn < PLAYER_RADIUS ** 2) return false;
     }
   }
+  if (level?.obbs) {
+    for (const [cx, cn, hw, hd, c, s, bottom, top] of level.obbs) {
+      if (top <= feet || bottom >= head) continue;
+      const rx = x - cx;
+      const rn = north - cn;
+      const lx = rx * c + rn * s;
+      const ln = -rx * s + rn * c;
+      const dx = Math.max(Math.abs(lx) - hw, 0);
+      const dn = Math.max(Math.abs(ln) - hd, 0);
+      if (dx * dx + dn * dn < PLAYER_RADIUS ** 2) return false;
+    }
+  }
   if (level?.circles) {
     for (const [cx, cn, radius, bottom, top] of level.circles) {
       if (top <= feet || bottom >= head) continue;
@@ -199,4 +222,18 @@ export function moveFloor(x0, n0, x1, n1, floor) {
     if (!hasFooting(x, north, floor)) return;
   }
   return floor;
+}
+
+export function allTransitPlatforms() {
+  const list = [];
+  if (transit.trolley?.stations) {
+    for (const st of transit.trolley.stations) {
+      list.push({ id: `trolley:${st.id}`, name: st.name, x: st.platform[0], north: st.platform[1], floor: st.platform[2] });
+    }
+  }
+  for (const line of transit.cablecars ?? []) {
+    list.push({ id: `${line.id}:start`, name: line.start.name, x: line.start.platform[0], north: line.start.platform[1], floor: line.start.platform[2] });
+    list.push({ id: `${line.id}:end`, name: line.end.name, x: line.end.platform[0], north: line.end.platform[1], floor: line.end.platform[2] });
+  }
+  return list;
 }

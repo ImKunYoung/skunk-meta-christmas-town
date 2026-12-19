@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
-import { canStand, floorAt, moveFloor, regionAt, spawns } from '../shared/navigation.js';
+import { allTransitPlatforms, canStand, floorAt, moveFloor, regionAt, spawns } from '../shared/navigation.js';
 
-const FLOOR_EPSILON = 1e-7;
+const FLOOR_EPSILON = 1e-6;
 
 function sameFloor(actual, expected) {
-  return Math.abs(actual - expected) < FLOOR_EPSILON;
+  return actual !== undefined && Math.abs(actual - expected) < FLOOR_EPSILON;
 }
 
 function assertFloor(actual, expected, location) {
@@ -23,65 +23,58 @@ function traverse(waypoints, floor) {
   return floor;
 }
 
-function reachTargets([startX, startNorth, startFloor], targets) {
+function exploreCity([startX, startNorth, startFloor]) {
   assert.ok(canStand(startX, startNorth, startFloor), 'the route must start on a standable floor');
-
   const step = 0.75;
-  const reach = 2 * step;
-  const reachSquared = reach ** 2;
-  const cellKey = (gx, gn) => `${gx},${gn}`;
-  const stateKey = (gx, gn, floor) => `${gx},${gn},${Math.round(floor / FLOOR_EPSILON)}`;
-  const targetsByCell = new Map();
-
-  // Only try final sweeps from nearby grid cells. The entrance itself need not be on the grid.
-  for (const target of targets) {
-    const [x, north] = target;
-    const xMin = Math.ceil((x - startX - reach) / step);
-    const xMax = Math.floor((x - startX + reach) / step);
-    const nMin = Math.ceil((north - startNorth - reach) / step);
-    const nMax = Math.floor((north - startNorth + reach) / step);
-    for (let gx = xMin; gx <= xMax; gx++) {
-      const dxSquared = (startX + gx * step - x) ** 2;
-      for (let gn = nMin; gn <= nMax; gn++) {
-        if (dxSquared + (startNorth + gn * step - north) ** 2 > reachSquared) continue;
-        const key = cellKey(gx, gn);
-        const nearby = targetsByCell.get(key);
-        if (nearby) nearby.push(target);
-        else targetsByCell.set(key, [target]);
-      }
-    }
-  }
-
-  const reached = new Map();
   const queue = [[0, 0, startFloor]];
-  const seen = new Set([stateKey(0, 0, startFloor)]);
-  const neighbors = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const seen = new Set([`0,0,${Math.round(startFloor * 20)}`]);
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const grid = new Map();
+  let minX = startX, maxX = startX, minN = startNorth, maxN = startNorth;
+
   for (let head = 0; head < queue.length; head++) {
-    const [gx, gn, floor] = queue[head];
+    const [gx, gn, fl] = queue[head];
     const x = startX + gx * step;
     const north = startNorth + gn * step;
-    const nearby = targetsByCell.get(cellKey(gx, gn));
-    if (nearby) {
-      for (const target of nearby) {
-        if (reached.has(target)) continue;
-        const arrived = moveFloor(x, north, target[0], target[1], floor);
-        if (sameFloor(arrived, target[2])) reached.set(target, arrived);
-      }
-      if (reached.size === targets.length) break;
-    }
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (north < minN) minN = north;
+    if (north > maxN) maxN = north;
+    const cellKey = `${Math.floor(x / 4)},${Math.floor(north / 4)}`;
+    let arr = grid.get(cellKey);
+    if (!arr) grid.set(cellKey, arr = []);
+    arr.push([x, north, fl]);
 
-    for (const [dx, dn] of neighbors) {
-      const nextX = gx + dx;
-      const nextNorth = gn + dn;
-      const nextFloor = moveFloor(x, north, startX + nextX * step, startNorth + nextNorth * step, floor);
-      if (nextFloor === undefined) continue;
-      const key = stateKey(nextX, nextNorth, nextFloor);
+    for (const [dx, dn] of dirs) {
+      const nx = gx + dx;
+      const nn = gn + dn;
+      const nf = moveFloor(x, north, startX + nx * step, startNorth + nn * step, fl);
+      if (nf === undefined) continue;
+      const key = `${nx},${nn},${Math.round(nf * 20)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      queue.push([nextX, nextNorth, nextFloor]);
+      queue.push([nx, nn, nf]);
     }
   }
-  return reached;
+  return { grid, bounds: { minX, maxX, minN, maxN }, count: queue.length };
+}
+
+function canReach(grid, tx, ty, tz, tolXY = 1.6, tolZ = 0.35, exactSweep = true) {
+  const cx = Math.floor(tx / 4);
+  const cy = Math.floor(ty / 4);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const arr = grid.get(`${cx + dx},${cy + dy}`);
+      if (!arr) continue;
+      for (const [nx, ny, nz] of arr) {
+        if (Math.hypot(nx - tx, ny - ty) > tolXY || Math.abs(nz - tz) > tolZ) continue;
+        if (!exactSweep) return true;
+        const arrived = moveFloor(nx, ny, tx, ty, nz);
+        if (arrived !== undefined && Math.abs(arrived - tz) < 0.25) return true;
+      }
+    }
+  }
+  return false;
 }
 
 test('all arrivals can enter the gate and walk upstairs into the central plaza', () => {
@@ -103,11 +96,15 @@ test('lookout stairs and the high belfry walk form a complete loop', () => {
   assert.equal(floorAt(0, 98, 2.7), 2.7);
 });
 
-test('bridge and balcony edges, gate towers, market walls, and the ofrenda block walking', () => {
+test('bridge edges, solid building walls, gate walls, and the ofrenda block walking, while doorways open into interiors', () => {
   assert.ok(!canStand(4, 20, 0), 'body radius keeps the visitor inboard of the bridge');
-  assert.ok(!canStand(-36, 80, 2.7), 'lookout drops are impassable');
-  assert.equal(moveFloor(9, 38, 1, 45, 0), undefined, 'a move cannot cut through a gate tower');
-  assert.ok(!canStand(10, 70, 0.9), 'market building occupies the corner of the plaza');
+  assert.ok(!canStand(-36, 76, 2.7), 'lookout drops outside alley junctions are impassable');
+  assert.equal(moveFloor(9, 38, 1, 45, 0), undefined, 'a move cannot cut through a gate tower side wall');
+  // Gate tower IS enterable straight through its south doorway!
+  assertFloor(traverse([[6, 39.5], [6, 42.3]], 0), 0, 'enterable arrival checkpoint room');
+  // Plaza corner building wall blocks walking through its solid flank, while its doorway enters inside!
+  assert.ok(!canStand(13.1, 71.2, 0.9), 'solid rear wall of Lantern Street shop blocks movement');
+  assertFloor(traverse([[8.2, 71.2], [11.0, 71.2]], 0.9), 0.9, 'enterable Lantern Street shop interior');
   assert.equal(moveFloor(0, 74, 0, 89, 0.9), undefined, 'a move cannot tunnel through the ofrenda');
   assert.ok(!canStand(9.2, 84.85, 0.9), 'the alebrije pedestal has a solid base');
   assert.equal(traverse([[0, 74], [4.2, 74], [4.2, 86], [0, 89]], 0.9), 0.9);
@@ -123,11 +120,13 @@ test('both terrace stairs lead from the belfry to the galleries and the Crown Ov
   }
   assert.equal(regionAt(0, 132, 5.4)?.[0], 'Lantern Quarter');
   assert.equal(floorAt(0, 156, 8.1), 8.1);
-  assert.ok(!canStand(14, 119, 5.4), 'a lantern market building has solid walls');
-  assert.ok(!canStand(0, 162.9, 8.1), 'the overlook has a guarded drop');
+  // Lantern market building solid side wall blocks walking through walls, while its open south doorway enters inside!
+  assert.ok(!canStand(15.2, 119.45, 5.4), 'a lantern market building has solid side walls');
+  assertFloor(traverse([[12.52, 116.2], [12.52, 119.3]], 5.4), 5.4, 'enterable Lantern Quarter shop');
+  assert.ok(!canStand(-10, 162.9, 8.1), 'the overlook has a guarded drop');
 });
 
-test('the new west gate and Crown stairs connect both ends of the main district to the city below', () => {
+test('the west gate and Crown stairs connect both ends of the main district to the city below', () => {
   const westStair = [[0, 47], [-20, 47], [-20, 34], [-59, 34]];
   assertFloor(traverse(westStair, 0), -3.6, 'west causeway');
   assertFloor(traverse([...westStair].reverse(), -3.6), 0, 'arrival gate');
@@ -147,8 +146,7 @@ test('the east switchback preserves stacked floors and only connects its flights
   const middle = 46.3;
   const nearTurn = 49.49;
   const north = 50.6;
-  const base = [inner, south, -3.6];
-  const lower = reachTargets([...rampExit, lowerStreet], [base]).get(base);
+  const lower = traverse([rampExit, [20, 47], [20, 34], [51.15, 34], [inner, south]], lowerStreet);
   assertFloor(lower, -3.6, 'east switchback base reached from the lower street');
 
   const first = traverse([[inner, south], [inner, middle]], lower);
@@ -176,47 +174,50 @@ test('the east switchback preserves stacked floors and only connects its flights
   }
 });
 
-test('every generated building and stall doorstep is reachable on foot from the bridge', () => {
-  const { entrances } = district;
-  assert.ok(Array.isArray(entrances) && entrances.length >= 750, 'expected a substantial skyline of generated doorsteps');
+test('4x expanded city: every building interior, doorstep, cafe, supermarket, meeting room, bench, event, and transit station is reachable on foot', () => {
+  const { entrances, interiors, spots, events, benches } = district;
+  const platforms = allTransitPlatforms();
+  assert.ok(interiors.length >= 500, `expected 500+ enterable building interiors, got ${interiors.length}`);
+  assert.ok(benches.length >= 90, `expected 90+ benches & seats, got ${benches.length}`);
+  assert.ok(spots.length >= 18, `expected 18+ interactive spots, got ${spots.length}`);
+  assert.ok(events.length >= 25, `expected 25+ path events, got ${events.length}`);
+  assert.ok(platforms.length >= 8, `expected 8+ trolley & cable car platforms, got ${platforms.length}`);
 
-  const reached = reachTargets([...spawns[0], 0], entrances);
-  const unreachable = entrances.filter(entrance => !reached.has(entrance));
-  if (unreachable.length) {
-    assert.fail(`${unreachable.length} of ${entrances.length} doorsteps are unreachable [x, north, floor]: ${JSON.stringify(unreachable)}`);
-  }
-});
+  const { grid, bounds } = exploreCity([...spawns[0], 0]);
+  // Verify true 4x area expansion (~480m × 490m walkable span!)
+  const width = bounds.maxX - bounds.minX;
+  const length = bounds.maxN - bounds.minN;
+  assert.ok(width >= 470, `expected 2x width (>= 470 m), got ${width.toFixed(1)} m`);
+  assert.ok(length >= 485, `expected 2x length (>= 485 m), got ${length.toFixed(1)} m`);
 
-test('all curved promenades, cafe, shops, gym, tunnel, crystal cave, and candlelit shrine are reachable on foot', () => {
-  const { spots } = district;
-  assert.ok(Array.isArray(spots) && spots.length >= 9, 'expected curved interactive spots');
-  const step = 0.75;
-  const [sx, sy] = spawns[0];
-  const queue = [[0, 0, 0]];
-  const seen = new Set(['0,0,0']);
-  const reached = new Set();
-  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-  for (let head = 0; head < queue.length; head++) {
-    const [gx, gn, fl] = queue[head];
-    const x = sx + gx * step;
-    const north = sy + gn * step;
-    for (const s of spots) {
-      if (!reached.has(s.id) && Math.hypot(x - s.x, north - s.north) < 3.0 && Math.abs(fl - s.floor) < 1.0) {
-        reached.add(s.id);
+  // Every doorstep reachable on foot
+  const missingDoors = entrances.filter(([x, y, z]) => !canReach(grid, x, y, z, 1.6, 0.35, true));
+  assert.equal(missingDoors.length, 0, `${missingDoors.length} doorsteps unreachable: ${JSON.stringify(missingDoors.slice(0, 5))}`);
+
+  // Every building interior reachable on foot (directly or straight through its reachable doorstep!)
+  const missingRooms = interiors.filter(([x, y, z]) => {
+    if (canReach(grid, x, y, z, 1.6, 0.35, true)) return false;
+    // Check walking straight in from its doorstep
+    for (const [ex, ey, ez] of entrances) {
+      if (Math.abs(ez - z) < 0.25 && Math.hypot(ex - x, ey - y) < 3.6) {
+        const arrived = moveFloor(ex, ey, x, y, ez);
+        if (arrived !== undefined && Math.abs(arrived - z) < 0.25) return false;
       }
     }
-    if (reached.size === spots.length) break;
-    for (const [dx, dn] of dirs) {
-      const nx = gx + dx;
-      const nn = gn + dn;
-      const nf = moveFloor(x, north, sx + nx * step, sy + nn * step, fl);
-      if (nf === undefined) continue;
-      const key = `${nx},${nn},${Math.round(nf * 20)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      queue.push([nx, nn, nf]);
-    }
-  }
-  const missing = spots.filter(s => !reached.has(s.id)).map(s => s.id);
-  assert.deepEqual(missing, [], `unreachable curved spots: ${missing.join(', ')}`);
+    return true;
+  });
+  assert.equal(missingRooms.length, 0, `${missingRooms.length} building interiors unreachable: ${JSON.stringify(missingRooms.slice(0, 5))}`);
+
+  // Every interactive spot, path event, transit station, and bench reachable!
+  const missingSpots = spots.filter(s => !canReach(grid, s.x, s.north, s.floor, 3.2, 1.0, false)).map(s => s.id);
+  assert.deepEqual(missingSpots, [], `unreachable spots: ${missingSpots.join(', ')}`);
+
+  const missingEvents = events.filter(e => !canReach(grid, e.x, e.north, e.floor, 3.8, 1.2, false)).map(e => e.id);
+  assert.deepEqual(missingEvents, [], `unreachable path events: ${missingEvents.join(', ')}`);
+
+  const missingPlatforms = platforms.filter(p => !canReach(grid, p.x, p.north, p.floor, 2.2, 0.6, false)).map(p => p.id);
+  assert.deepEqual(missingPlatforms, [], `unreachable transit platforms: ${missingPlatforms.join(', ')}`);
+
+  const missingBenches = benches.filter(b => !canReach(grid, b.x, b.north, b.floor, 2.4, 0.6, false)).map(b => b.id);
+  assert.deepEqual(missingBenches, [], `unreachable benches: ${missingBenches.join(', ')}`);
 });

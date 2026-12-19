@@ -1,0 +1,1118 @@
+"""Core geometry primitives, Coco material palette, layout registry, and instanced archetypes."""
+import math
+import random
+from math import atan2, cos, pi, sin, sqrt
+
+import bpy
+
+SCENE = 'Coco · Ciudad de los Muertos'
+RNG = random.Random()
+
+# Rich Pixar Coco inspired palette: (hex_srgb, optional emission_strength, optional roughness)
+PALETTE = {
+    'basalt': (0x281f42,),
+    'slate': (0x453864,),
+    'stone': (0x64517c,),
+    'pave1': (0x5d496e,),
+    'pave2': (0x4d4167,),
+    'pave3': (0x745877,),
+    'pave4': (0x513e61,),
+    'cobble-warm': (0x7e5a72,),
+    'cobble-gold': (0x926862,),
+    'marble-w': (0xf2e4d6, 0.0, 0.36),
+    'marble-b': (0x231b3b, 0.0, 0.36),
+    'wood-floor': (0x6c4032, 0.0, 0.62),
+    'wood-dark': (0x442524, 0.0, 0.58),
+    'carpet': (0x992c5c, 0.0, 0.88),
+    'interior-wall': (0xf4c89e,),
+    'interior-warm': (0xe89c78,),
+    'interior-teal': (0x5ea6a8,),
+    'interior-rose': (0xd87598,),
+    'plaster': (0xffbe74,),
+    'sand': (0xed9468,),
+    'terracotta': (0xd65b3c,),
+    'rose': (0xd13c78,),
+    'coral': (0xeb4e58,),
+    'pink': (0xda3ca6,),
+    'magenta': (0xc72898,),
+    'wine': (0x8c2966,),
+    'indigo': (0x4b40a8,),
+    'blue': (0x2d6fd1,),
+    'cyan': (0x2c9ec4,),
+    'teal': (0x1f8a8e,),
+    'jade': (0x289c72,),
+    'mint': (0x62d4b0,),
+    'ochre': (0xe37f38,),
+    'lilac': (0xa36ed8,),
+    'navy': (0x1c1638,),
+    'iron': (0x1f3346, 0.0, 0.48),
+    'verdigris': (0x2d6c78, 0.0, 0.55),
+    'gold': (0xf0a958, 0.24, 0.42),
+    'bronze': (0xa2594a, 0.0, 0.52),
+    'ivory': (0xffe0b4,),
+    'bone': (0xfff0cc,),
+    'eye': (0x241836,),
+    'leaf': (0x1f6850,),
+    # Signature Coco glowing lights (drives UnrealBloomPass wonderland glow)
+    'amber': (0xffc14d, 2.7, 0.3),
+    'cream': (0xffe8ad, 2.5, 0.3),
+    'peach': (0xff7854, 2.1, 0.3),
+    'orchid': (0xff5ae8, 2.35, 0.3),
+    'fuchsia': (0xff2cb8, 2.65, 0.3),
+    'aqua': (0x45fff4, 2.05, 0.3),
+    'violet': (0xa082ff, 1.95, 0.3),
+    'candle': (0xffd86b, 3.2, 0.25),
+    'neon-gold': (0xffba2e, 2.8, 0.25),
+    'neon-red': (0xff3c5f, 2.4, 0.25),
+    'glass-violet': (0x8462ff, 0.85, 0.22),
+    'glass-aqua': (0x45dbe8, 0.72, 0.22),
+    'stain-1': (0xff6ed9, 1.55, 0.25),
+    'stain-2': (0x4cf4ff, 1.55, 0.25),
+    'stain-3': (0xffcb47, 1.65, 0.25),
+    'screen-glow': (0xd2f5ff, 1.8, 0.2),
+    'whiteboard': (0xf5f0ff, 0.35, 0.3),
+    'petal0': (0xd4420a, 0.68),
+    'petal1': (0xf7660a, 0.78),
+    'petal2': (0xff8614, 0.88),
+    'petal3': (0xffa61d, 0.98),
+    'petal4': (0xffc83d, 1.12),
+    'petal5': (0xe34c0c, 0.74),
+    'abyss': (0x140e36, 0.14),
+    'al-lime': (0xc8f435, 0.45),
+    'al-jade': (0x52cc5c, 0.32),
+    'al-cyan': (0x24f0f0, 0.62),
+    'al-pink': (0xff48c4, 0.56),
+    'al-indigo': (0x5248c2, 0.26),
+    'al-gold': (0xffcf4d, 0.46),
+}
+
+PETALS = ('petal0', 'petal1', 'petal1', 'petal2', 'petal2', 'petal3', 'petal4', 'petal5')
+FACADES = (
+    'rose', 'coral', 'pink', 'magenta', 'wine', 'indigo', 'blue',
+    'cyan', 'teal', 'jade', 'mint', 'ochre', 'terracotta', 'sand', 'lilac',
+)
+WINDOWS = ('amber', 'amber', 'cream', 'cream', 'peach', 'orchid', 'aqua', 'violet', 'navy')
+FAIRY_LIGHTS = ('fuchsia', 'neon-gold', 'aqua', 'peach', 'orchid', 'neon-red', 'violet')
+FLOORS = ('pave1', 'pave2', 'pave3', 'pave4', 'cobble-warm')
+
+SPAWNS = [[x, y] for y in (3, 0.9, -1.25, -3.4, 5.1, 7.2, 9.3, 11.4) for x in (0, -2, 2)]
+
+LOWER_WALKS = [
+    ('Marigold Bridge', -4.2, 4.2, -8, 37.5, 0),
+    ('Arrival Gate', -9.5, 9.5, 37, 50, 0),
+    ('Arrival Gate', -6.5, 6.5, 50, 56, 0, 0.9, 'y'),
+    ('Lantern Street', -6.5, 6.5, 56, 69, 0.9),
+    ('Plaza of Memories', -15, 15, 68, 92, 0.9),
+    ('Plaza of Memories', -7, 7, 91.5, 95.5, 0.9),
+    ('West Passage', -19, -14.5, 73, 87, 0.9),
+    ('East Passage', 14.5, 19, 73, 87, 0.9),
+    ('West Stair', -25, -19, 77, 83, 2.7, 0.9, 'x'),
+    ('East Stair', 19, 25, 77, 83, 0.9, 2.7, 'x'),
+    ('West Lookout', -36, -25, 75.5, 84.5, 2.7),
+    ('East Lookout', 25, 36, 75.5, 84.5, 2.7),
+    ('Belfry Walk', -31, -27, 84, 99, 2.7),
+    ('Belfry Walk', 27, 31, 84, 99, 2.7),
+    ('Belfry Walk', -27, 27, 96, 100, 2.7),
+]
+UPPER_WALKS = [
+    ('Terrace Stair', -31, -27, 99, 111, 2.7, 5.4, 'y'),
+    ('Terrace Stair', 27, 31, 99, 111, 2.7, 5.4, 'y'),
+    ('Lantern Quarter', -32, 32, 111, 125, 5.4),
+    ('Lantern Quarter', -17, 17, 125, 142, 5.4),
+    ('West Gallery', -41, -17, 121, 138, 5.4),
+    ('East Gallery', 17, 41, 121, 138, 5.4),
+    ('Sky Stair', -6, 6, 142, 151, 5.4, 8.1, 'y'),
+    ('Crown Overlook', -19, 19, 151, 163, 8.1),
+]
+
+BRIDGE_LAMPS = (-6, 1, 8, 15, 22, 29, 36)
+UPPER_LAMPS = (
+    (4.9, 114.7, 5.4), (5.7, 128.4, 5.4), (10.9, 137.9, 5.4),
+    (39, 121.9, 5.4), (37.8, 137.2, 5.4), (14.8, 159.8, 8.1),
+)
+ALEBRIJE = (9.2, 84.85, 1.43)
+UPPER_STALLS = ((8.1, 123.6, 'pink'), (10.4, 133.8, 'teal'), (33.7, 125.65, 'indigo'))
+LOWER_CITY = -3.6
+GATE_BRANCH = (9.5, 18.5, 45.55, 48.55)
+CROWN_BRANCH = (10.4, 14, 163, 188.4)
+FLIGHT_WIDTH, FLIGHT_GAP, LANDING = 2.3, 0.24, 2.2
+SWITCH_WIDTH = 2 * FLIGHT_WIDTH + FLIGHT_GAP
+HILL_STAIR = 11
+HILL_RISE, HILL_RUN = 5.4, 6.4
+
+
+def rgb(hex_color):
+    def linear(c):
+        c /= 255.0
+        return c / 12.92 if c < 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return tuple(linear((hex_color >> n) & 255) for n in (16, 8, 0)) + (1.0,)
+
+
+def make_materials():
+    materials = {}
+    for name, spec in PALETTE.items():
+        hex_color = spec[0]
+        emission = spec[1] if len(spec) > 1 else 0.0
+        roughness = spec[2] if len(spec) > 2 else 0.80
+        mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
+        col = rgb(hex_color)
+        mat.diffuse_color = col
+        mat.use_nodes = True
+        shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
+        shader.inputs['Base Color'].default_value = col
+        shader.inputs['Roughness'].default_value = roughness
+        if emission > 0:
+            shader.inputs['Emission Color'].default_value = col
+            shader.inputs['Emission Strength'].default_value = emission
+        else:
+            shader.inputs['Emission Strength'].default_value = 0.0
+        materials[name] = mat
+    return materials
+
+
+class Layout:
+    """Stores all walkable surfaces, obstacles, enterable rooms, benches, events, transit, and NPCs."""
+
+    def __init__(self):
+        self.walks = list(LOWER_WALKS) + list(UPPER_WALKS)
+        self.quads = []
+        self.boxes = []
+        self.obbs = []
+        self.circles = [(0, 80.2, 3.35, 0.9, 5.9), (*ALEBRIJE, 0.9, 6.9)]
+        self.entrances = []
+        self.interiors = []
+        self.benches = []
+        self.spots = []
+        self.events = []
+        self.npcs = []
+        self.transit = {'trolley': None, 'cablecars': []}
+
+    def block(self, x, y, z, width, depth, height):
+        self.boxes.append((x - width / 2, x + width / 2, y - depth / 2, y + depth / 2, z, z + height))
+
+    def block_obb(self, cx, cy, half_w, half_d, angle, bottom, top):
+        c, s = cos(angle), sin(angle)
+        # If nearly axis-aligned, use cheaper AABB
+        if abs(s) < 1e-4:
+            self.boxes.append((cx - half_w, cx + half_w, cy - half_d, cy + half_d, bottom, top))
+        elif abs(c) < 1e-4:
+            self.boxes.append((cx - half_d, cx + half_d, cy - half_w, cy + half_w, bottom, top))
+        else:
+            self.obbs.append((cx, cy, half_w, half_d, c, s, bottom, top))
+
+    def add_quad(self, name, a, b, c, d, h0, h1=None):
+        if h1 is None:
+            h1 = h0
+        self.quads.append((name, a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1], h0, h1))
+
+    def add_enterable_room(self, name, cx, cy, z, w, d, h, angle, wall_t=0.28, door_w=1.64,
+                           door_front=True, door_back=False, extra_thresh=0.95, add_default_interior=True):
+        """Registers walkable interior + threshold AND 4-wall hollow collision with open doorway."""
+        pt = frame(cx, cy, angle)
+        c, s = cos(angle), sin(angle)
+        inner_hw = w / 2 - wall_t * 0.5
+        inner_hd = d / 2 - wall_t * 0.5
+        # Walkable floor covers interior + threshold projecting outside the front (and optional back) door
+        front_ext = -d / 2 - extra_thresh if door_front else -inner_hd
+        back_ext = d / 2 + extra_thresh if door_back else inner_hd
+        # Use axis-aligned walk if orthogonal, else quad
+        if abs(s) < 1e-4 or abs(c) < 1e-4:
+            corners = [pt(-inner_hw, front_ext, z), pt(inner_hw, front_ext, z),
+                       pt(inner_hw, back_ext, z), pt(-inner_hw, back_ext, z)]
+            xs = [p[0] for p in corners]
+            ys = [p[1] for p in corners]
+            self.walks.append((name, min(xs), max(xs), min(ys), max(ys), z))
+        else:
+            p0 = pt(-inner_hw, front_ext, z)
+            p1 = pt(inner_hw, front_ext, z)
+            p2 = pt(inner_hw, back_ext, z)
+            p3 = pt(-inner_hw, back_ext, z)
+            self.add_quad(name, p0, p1, p2, p3, z, z)
+
+        # Left and right solid side walls
+        for side in (-1, 1):
+            wx, wy, _ = pt(side * (w / 2 - wall_t / 2), 0, z)
+            self.block_obb(wx, wy, wall_t / 2, d / 2, angle, z, z + h)
+
+        # Front wall (split around doorway if door_front)
+        if door_front:
+            seg = max(0.22, (w - door_w) / 2)
+            for side in (-1, 1):
+                u = side * (door_w / 2 + seg / 2)
+                wx, wy, _ = pt(u, -d / 2 + wall_t / 2, z)
+                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
+            ex, ey, _ = pt(0, -d / 2 - 0.78, z)
+            self.entrances.append((ex, ey, z))
+        else:
+            wx, wy, _ = pt(0, -d / 2 + wall_t / 2, z)
+            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+
+        # Back wall (split if door_back else solid)
+        if door_back:
+            seg = max(0.22, (w - door_w) / 2)
+            for side in (-1, 1):
+                u = side * (door_w / 2 + seg / 2)
+                wx, wy, _ = pt(u, d / 2 - wall_t / 2, z)
+                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
+        else:
+            wx, wy, _ = pt(0, d / 2 - wall_t / 2, z)
+            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+
+        # Interior reachable verification point slightly inside center
+        if add_default_interior:
+            ix, iy, _ = pt(0, -0.15, z)
+            self.interiors.append((ix, iy, z))
+
+    def add_bench(self, bench_id, name, x, y, z, yaw, seat_label='Sit & Rest'):
+        self.benches.append({
+            'id': bench_id,
+            'name': name,
+            'x': round(x, 3),
+            'north': round(y, 3),
+            'floor': round(z, 3),
+            'yaw': round(yaw, 4),
+            'label': seat_label,
+        })
+
+    def add_spot(self, spot_id, name, subtitle, x, y, z, radius, kind, action, sit=False, event='festive'):
+        self.spots.append({
+            'id': spot_id,
+            'name': name,
+            'subtitle': subtitle,
+            'x': round(x, 3),
+            'north': round(y, 3),
+            'floor': round(z, 3),
+            'radius': round(radius, 2),
+            'kind': kind,
+            'action': action,
+            'sit': sit,
+            'event': event,
+        })
+
+    def add_event(self, event_id, title, detail, x, y, z, radius, effect, notes=None):
+        rec = {
+            'id': event_id,
+            'title': title,
+            'detail': detail,
+            'x': round(x, 3),
+            'north': round(y, 3),
+            'floor': round(z, 3),
+            'radius': round(radius, 2),
+            'effect': effect,
+        }
+        if notes:
+            rec['notes'] = notes
+        self.events.append(rec)
+
+    def add_npc(self, npc_id, name, role, color, hat, prop, path, floor, lines, speed=1.35):
+        self.npcs.append({
+            'id': npc_id,
+            'name': name,
+            'role': role,
+            'color': color,
+            'hat': hat,
+            'prop': prop,
+            'path': [[round(p[0], 2), round(p[1], 2), round(p[2], 2)] for p in path],
+            'floor': round(floor, 3),
+            'speed': round(speed, 2),
+            'lines': lines,
+        })
+
+
+class Mesh:
+    """Fast pure-Python Blender mesh builder supporting multi-material faces."""
+
+    def __init__(self, name, layout=None):
+        self.name = name
+        self.layout = layout
+        self.verts = []
+        self.faces = []
+        self.shades = []
+
+    def add(self, points, faces, shade):
+        i = len(self.verts)
+        self.verts.extend(points)
+        self.faces.extend(tuple(i + j for j in f) for f in faces)
+        self.shades.extend([shade] * len(faces))
+
+    def prism(self, lower, upper, shade):
+        n = len(lower)
+        self.add(
+            lower + upper,
+            [tuple(range(n - 1, -1, -1)), tuple(range(n, n * 2))] + [
+                (i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)
+            ],
+            shade,
+        )
+
+    def box(self, x, y, z, w, d, h, shade, angle=0):
+        c, s = cos(angle), sin(angle)
+        points = [
+            (x + a * c - b * s, y + a * s + b * c, z - h / 2)
+            for a, b in [(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2)]
+        ]
+        self.prism(points, [(a, b, z + h / 2) for a, b, _ in points], shade)
+
+    def ring(self, x, y, z, rx, ry, sides, angle=0):
+        return [
+            (x + rx * cos(angle + i * 2 * pi / sides), y + ry * sin(angle + i * 2 * pi / sides), z)
+            for i in range(sides)
+        ]
+
+    def drum(self, x, y, z, rx, ry, h, shade, sides=10, taper=1):
+        self.prism(
+            self.ring(x, y, z - h / 2, rx, ry, sides, pi / sides),
+            self.ring(x, y, z + h / 2, rx * taper, ry * taper, sides, pi / sides),
+            shade,
+        )
+
+    def hoop(self, x, y, z, radius, width, height, shade, sides=20):
+        points = []
+        for dz, r in [
+            (-height / 2, radius - width), (-height / 2, radius),
+            (height / 2, radius - width), (height / 2, radius),
+        ]:
+            points.extend(self.ring(x, y, z + dz, r, r, sides, pi / sides))
+        faces = []
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.extend([
+                (i, j, j + sides, i + sides),
+                (i + 2 * sides, i + 3 * sides, j + 3 * sides, j + 2 * sides),
+                (i + sides, j + sides, j + 3 * sides, i + 3 * sides),
+                (j, i, i + 2 * sides, j + 2 * sides),
+            ])
+        self.add(points, faces, shade)
+
+    def gem(self, x, y, z, rx, ry, rz, shade, sides=8, rings=4):
+        points = [(x, y, z - rz)]
+        for i in range(1, rings):
+            p = -pi / 2 + i * pi / rings
+            points.extend(self.ring(x, y, z + rz * sin(p), rx * cos(p), ry * cos(p), sides))
+        points.append((x, y, z + rz))
+        faces = []
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.extend([
+                (0, 1 + j, 1 + i),
+                (len(points) - 1, len(points) - 1 - sides + i, len(points) - 1 - sides + j),
+            ])
+            for r in range(rings - 2):
+                a = 1 + r * sides
+                faces.append((a + i, a + j, a + j + sides, a + i + sides))
+        self.add(points, faces, shade)
+
+    def strip(self, point, bottom, top, depth, shade):
+        points = [
+            point(x, side * depth / 2, z)
+            for (x, z), (_, high) in zip(bottom, top)
+            for side, z in [(-1, z), (-1, high), (1, high), (1, z)]
+        ]
+        faces = [(0, 1, 2, 3)]
+        for i in range(0, len(points) - 4, 4):
+            for j in range(4):
+                k = (j + 1) % 4
+                faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
+        last = len(points) - 4
+        faces.append((last + 3, last + 2, last + 1, last))
+        self.add(points, faces, shade)
+
+    def to_datablock(self, materials):
+        data = bpy.data.meshes.new(self.name)
+        data.from_pydata(self.verts, [], self.faces)
+        if data.validate():
+            raise RuntimeError(f'Invalid generated mesh: {self.name}')
+        slots = {}
+        for shade in dict.fromkeys(self.shades):
+            slots[shade] = len(data.materials)
+            data.materials.append(materials[shade])
+        data.polygons.foreach_set('material_index', [slots[s] for s in self.shades])
+        data.update()
+        return data
+
+    def finish(self, collection, materials):
+        if not self.verts:
+            return None
+        data = self.to_datablock(materials)
+        obj = bpy.data.objects.new(self.name, data)
+        collection.objects.link(obj)
+        return obj
+
+
+def spawn_instance(collection, datablock, name, loc, rot_z=0.0, scale=(1.0, 1.0, 1.0)):
+    obj = bpy.data.objects.new(name, datablock)
+    obj.location = loc
+    obj.rotation_euler = (0.0, 0.0, rot_z)
+    obj.scale = scale
+    collection.objects.link(obj)
+    return obj
+
+
+def frame(x, y, angle):
+    c, s = cos(angle), sin(angle)
+    return lambda u, v, z: (x + u * c - v * s, y + u * s + v * c, z)
+
+
+def arch(mesh, point, x, spring, rx, rz, width, depth, shade, segs=16):
+    angles = [pi - i * pi / segs for i in range(segs + 1)]
+    inner = [(x + rx * cos(t), spring + rz * sin(t)) for t in angles]
+    outer = [(x + (rx + width) * cos(t), spring + (rz + width) * sin(t)) for t in angles]
+    mesh.strip(point, inner, outer, depth, shade)
+
+
+def fairy_strip(mesh, x0, y0, z0, x1, y1, z1, color='fuchsia', spacing=0.95, bulb_r=0.075):
+    """Coco signature glowing bulb string along eaves, bridges, and roofs."""
+    dist = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2)
+    count = max(2, round(dist / spacing))
+    for i in range(count + 1):
+        t = i / count
+        x = x0 + (x1 - x0) * t
+        y = y0 + (y1 - y0) * t
+        z = z0 + (z1 - z0) * t
+        mesh.box(x, y, z, bulb_r * 2, bulb_r * 2, bulb_r * 2, color)
+
+
+def aqueduct(mesh, x, y, end_x, end_y, deck, base, width, spans, theme, glow_trim=None):
+    length = sqrt((end_x - x) ** 2 + (end_y - y) ** 2)
+    if length < 0.2:
+        return
+    angle = atan2(end_y - y, end_x - x)
+    point = frame(x, y, angle)
+    span = length / spans
+    body, trim, crest = theme
+    spring = max(base + 0.7, deck - min(8.2, (deck - base) * 0.52))
+    rx, rz = span * 0.43, (deck - spring) * 0.82
+    for i in range(spans + 1):
+        u = i * span
+        mesh.box(*point(u, 0, (spring + base) / 2), span * 0.17, width * 0.77, spring - base, body, angle)
+        mesh.box(*point(u, 0, spring - 0.24), span * 0.22, width * 0.86, 0.28, trim, angle)
+    for i in range(spans):
+        u = (i + 0.5) * span
+        section = [(u - rx, spring)]
+        section.extend((u - rx * cos(j * pi / 10), spring + rz * sin(j * pi / 10)) for j in range(1, 10))
+        section.append((u + rx, spring))
+        sides = [(i * span, spring), *section, ((i + 1) * span, spring)]
+        mesh.strip(point, sides, [(a, deck - 0.25) for a, _ in sides], width * 0.77, body)
+        arch(mesh, point, u, spring - 0.025, rx - 0.023, rz - 0.02, span * 0.041, width * 0.8, trim, segs=10)
+    mesh.box(*point(length / 2, 0, deck - 0.165), length, width, 0.19, trim, angle)
+    mesh.box(*point(length / 2, 0, deck - 0.035), length, width - 0.08, 0.07, crest, angle)
+    for side in (-1, 1):
+        mesh.box(*point(length / 2, side * (width / 2 - 0.055), deck - 0.115), length, 0.11, 0.12, crest, angle)
+        if glow_trim:
+            mesh.box(*point(length / 2, side * (width / 2 + 0.03), deck - 0.22), length, 0.08, 0.09, glow_trim, angle)
+
+
+def rail(mesh, x, y, end_x, end_y, z, end_z=None, lamp_color='aqua', sparse=False):
+    dist = sqrt((end_x - x) ** 2 + (end_y - y) ** 2)
+    if dist < 0.08:
+        return
+    angle = atan2(end_y - y, end_x - x)
+    point = frame(x, y, angle)
+    end_z = z if end_z is None else end_z
+    rails = [(0.93, 0.11, 'bronze'), (0.56, 0.07, 'verdigris')]
+    if not sparse:
+        rails.append((0.22, 0.05, 'iron'))
+    for height, w, shade in rails:
+        floor = [(0, z + height - w / 2), (dist, end_z + height - w / 2)]
+        top = [(0, z + height + w / 2), (dist, end_z + height + w / 2)]
+        mesh.strip(point, floor, top, w, shade)
+    step = 2.4 if sparse else 1.75
+    count = max(1, round(dist / step))
+    for i in range(count + 1):
+        t = i / count
+        a, b, h = point(t * dist, 0, z * (1 - t) + end_z * t)
+        mesh.box(a, b, h + 0.48, 0.13, 0.13, 0.96, 'iron', angle)
+        if i % 2 == 0:
+            mesh.box(a, b, h + 1.03, 0.14, 0.14, 0.14, lamp_color, angle)
+
+
+def petal(mesh, x, y, z, size, angle, shade):
+    point = frame(x, y, angle)
+    corners = [(-0.77, -0.28), (-0.26, -0.58), (0.77, -0.41), (0.97, 0.13), (0.29, 0.51), (-0.72, 0.26)]
+    vertices = [point(a * size, b * size, z + abs(a) * size * 0.23) for a, b in corners]
+    mesh.add(vertices + [point(0, 0, z + 0.02)], [(i, (i + 1) % 6, 6) for i in range(6)], shade)
+
+
+def flowers(mesh, x, y, z, size, count):
+    for _ in range(count):
+        r = size * sqrt(RNG.random())
+        angle = RNG.random() * 2 * pi
+        a, b = x + r * cos(angle), y + r * sin(angle)
+        h = z + (1 - r / size) * size * 0.48 + RNG.uniform(0.01, 0.13)
+        petal(mesh, a, b, h, RNG.uniform(0.075, 0.18), RNG.random() * 2 * pi, RNG.choice(PETALS))
+
+
+def lantern(mesh, x, y, z, color='amber', scale=1.0):
+    def drum(h, r, depth, shade, taper=1):
+        mesh.drum(x, y, z + h * scale, r * scale, r * scale, depth * scale, shade, 6, taper)
+    drum(0, 0.18, 0.10, 'bronze')
+    drum(0.22, 0.14, 0.38, color, 1.25)
+    drum(0.43, 0.23, 0.10, 'iron')
+    drum(0.53, 0.21, 0.15, 'bronze', 0.56)
+
+
+def lamp(mesh, x, y, floor, color='amber'):
+    if mesh.layout is not None:
+        mesh.layout.circles.append((x, y, 0.28, floor, floor + 2.91))
+    mesh.drum(x, y, floor + 0.14, 0.27, 0.27, 0.28, 'basalt', 8, 0.8)
+    mesh.drum(x, y, floor + 0.43, 0.12, 0.12, 0.55, 'iron', 8, 0.62)
+    mesh.drum(x, y, floor + 1.74, 0.061, 0.061, 2.44, 'verdigris', 8, 0.72)
+    mesh.drum(x, y, floor + 2.87, 0.125, 0.125, 0.12, 'gold', 8)
+    lantern(mesh, x, y, floor + 2.91, color)
+
+
+def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
+    """Lightweight textured paving tiles for decks (much lower poly than tiny 1m tiles)."""
+    w, d = x1 - x0, y1 - y0
+    if w < 0.1 or d < 0.1:
+        return
+    rows = max(1, min(16, round(d / tile)))
+    dy = d / rows
+    for j in range(rows):
+        parts = max(1, min(16, round(w / tile) + j % 2))
+        dx = w / parts
+        for i in range(parts):
+            mesh.box(x0 + dx * (i + 0.5), y0 + dy * (j + 0.5), height - 0.015, dx - 0.03, dy - 0.03, 0.03,
+                     RNG.choice(FLOORS))
+
+
+def cobbles(mesh, x0, x1, y0, y1, height, tile=0.72):
+    rows = max(1, round((y1 - y0) / tile))
+    dy = (y1 - y0) / rows
+    for j in range(rows):
+        count = max(1, round((x1 - x0) / tile) + j % 2)
+        dx = (x1 - x0) / count
+        for i in range(count):
+            x, y = x0 + (i + 0.5) * dx, y0 + (j + 0.5) * dy
+            w, d = dx * 0.46, dy * 0.46
+            top = height + RNG.uniform(0.014, 0.042)
+            mesh.box(x, y, (height - 0.01 + top) / 2, w * 1.9, d * 1.9, top - (height - 0.01),
+                     RNG.choice(FLOORS), RNG.uniform(-0.08, 0.08))
+
+
+def skull_baluster(mesh, x, y, floor, angle=0):
+    point = frame(x, y, angle)
+    mesh.drum(x, y, floor + 0.10, 0.23, 0.23, 0.18, 'basalt', 8, 0.94)
+    mesh.drum(x, y, floor + 0.335, 0.165, 0.165, 0.33, 'slate', 8, 0.72)
+    mesh.drum(x, y, floor + 0.49, 0.21, 0.21, 0.085, 'stone', 8)
+    mesh.gem(*point(0, 0, floor + 0.655), 0.19, 0.18, 0.201, 'stone', 8, 4)
+    for side in (-1, 1):
+        mesh.gem(*point(side * 0.073, -0.153, floor + 0.658), 0.047, 0.036, 0.06, 'navy', 6, 3)
+
+
+def stairs(mesh, x0, x1, y0, y1, low, high, axis, flip=False, suspended=False):
+    count = max(2, round((high - low) / 0.15))
+    for step in range(count):
+        h = low + (step + 1) * (high - low) / count
+        i = count - 1 - step if flip else step
+        if axis == 'y':
+            d = (y1 - y0) / count
+            x, y, w = (x0 + x1) / 2, y0 + (i + 0.5) * d, x1 - x0
+        else:
+            w = (x1 - x0) / count
+            x, y, d = x0 + (i + 0.5) * w, (y0 + y1) / 2, y1 - y0
+        if not suspended:
+            mesh.box(x, y, (h + low - 1) / 2, w, d, h - low + 1, 'slate')
+        thickness = 0.22 if suspended else 0.08
+        mesh.box(x, y, h - thickness / 2, w + 0.012, d + 0.012, thickness, 'stone')
+        if axis == 'y':
+            mesh.box(x, y - d / 2 + 0.038, h - 0.018, w - 0.12, 0.075, 0.04, 'gold')
+        else:
+            mesh.box(x + (-1 if not flip else 1) * (w / 2 - 0.04), y, h - 0.018, 0.08, d - 0.12, 0.04, 'gold')
+
+
+def mirrored(side, x0, x1):
+    return (x0, x1) if side > 0 else (-x1, -x0)
+
+
+def slab(mesh, x0, x1, y0, y1, h, pave=False):
+    mesh.box((x0 + x1) / 2, (y0 + y1) / 2, h - 0.26, x1 - x0, y1 - y0, 0.52, 'basalt')
+    if pave and min(x1 - x0, y1 - y0) > 0.2:
+        paving(mesh, x0, x1, y0, y1, h, 2.2)
+
+
+def deck(mesh, name, x0, x1, y0, y1, h, pave=True):
+    mesh.layout.walks.append((name, x0, x1, y0, y1, h))
+    slab(mesh, x0, x1, y0, y1, h, pave)
+
+
+def stairway(mesh, name, x0, x1, y0, y1, h0, h1, axis):
+    mesh.layout.walks.append((name, x0, x1, y0, y1, h0, h1, axis))
+    stairs(mesh, x0, x1, y0, y1, min(h0, h1), max(h0, h1), axis, h0 > h1, suspended=True)
+
+
+def switchbacks(mesh, name, side, x0, y0, run, base, rise, levels):
+    """Two separated flights per storey. Each full landing opens on the inner side."""
+    north = y0 + run
+    x1 = x0 + SWITCH_WIDTH
+    a, b = x0 + FLIGHT_WIDTH, x1 - FLIGHT_WIDTH
+    for level in range(levels + 1):
+        h = base + level * rise
+        if level:
+            deck(mesh, name, *mirrored(side, x0, x1), y0 - LANDING, y0, h, pave=False)
+            rail(mesh, side * x0, y0 - LANDING, side * x1, y0 - LANDING, h, lamp_color='peach', sparse=True)
+            rail(mesh, side * x1, y0 - LANDING, side * x1, y0, h, sparse=True)
+        if level == levels:
+            rail(mesh, side * x0, y0, side * b, y0, h, sparse=True)
+            break
+        mid = h + rise / 2
+        stairway(mesh, name, *mirrored(side, x0, a), y0, north, h, mid, 'y')
+        stairway(mesh, name, *mirrored(side, b, x1), y0, north, h + rise, mid, 'y')
+        deck(mesh, name, *mirrored(side, x0, x1), north, north + LANDING, mid, pave=False)
+        for x, south_height in ((x0, h), (a, h), (b, h + rise), (x1, h + rise)):
+            rail(mesh, side * x, y0, side * x, north, south_height, mid, 'peach', sparse=True)
+        for x in (x0, x1):
+            rail(mesh, side * x, north, side * x, north + LANDING, mid, sparse=True)
+        rail(mesh, side * x0, north + LANDING, side * x1, north + LANDING, mid, sparse=True)
+
+
+def candle(mesh, x, y, z, height, width):
+    mesh.drum(x, y, z + height * 0.5, width, width, height, 'ivory', 6, 0.88)
+    mesh.gem(x, y, z + height + 0.07, width * 0.65, width * 0.65, 0.085, 'candle', 6, 3)
+
+
+def skull(mesh, x, y, z, scale):
+    def gem(a, b, c, w, d, h, shade):
+        mesh.gem(x + a * scale, y + b * scale, z + c * scale, w * scale, d * scale, h * scale, shade, 10, 5)
+    gem(0, 0, 0, 0.77, 0.48, 0.72, 'bone')
+    gem(0, -0.03, -0.46, 0.49, 0.40, 0.42, 'ivory')
+    for side in (-1, 1):
+        gem(side * 0.32, -0.394, -0.019, 0.223, 0.112, 0.226, 'rose')
+        gem(side * 0.32, -0.475, -0.019, 0.162, 0.064, 0.164, 'eye')
+        gem(side * 0.52, -0.371, -0.26, 0.108, 0.056, 0.09, 'mint')
+        gem(side * 0.065, -0.455, -0.26, 0.075, 0.059, 0.103, 'wine')
+    gem(0, -0.407, 0.39, 0.15, 0.08, 0.15, 'teal')
+    gem(0, -0.471, 0.39, 0.064, 0.038, 0.064, 'petal3')
+    for i in range(7):
+        a = (i - 3) * 0.11
+        gem(a, -0.43 + abs(a) * 0.2, -0.57, 0.048, 0.075, 0.078, 'bone')
+
+
+def bunting(mesh, x0, y0, x1, y1, z, sway=0.9):
+    """Colorful festive Papel Picado banner line between any two 3D points."""
+    dist = sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)
+    angle = atan2(y1 - y0, x1 - x0)
+    pt = frame(x0, y0, angle)
+    count = max(3, round(dist / 0.95))
+    shades = ('fuchsia', 'neon-gold', 'aqua', 'rose', 'peach', 'violet', 'petal3')
+    for i in range(count):
+        t = (i + 0.5) / count
+        u = t * dist
+        top = z - sway * sin(pi * t)
+        mesh.box(*pt(u, 0, top + 0.03), dist / count + 0.02, 0.035, 0.04, 'bronze', angle)
+        shade = shades[i % len(shades)]
+        mesh.box(*pt(u, 0, top - 0.26), 0.62, 0.035, 0.46, shade, angle)
+        if i % 2 == 0:
+            mesh.box(*pt(u + 0.38, 0, top - 0.03), 0.11, 0.11, 0.12, 'cream', angle)
+
+
+def cypress(mesh, x, y, z, h):
+    mesh.drum(x, y, z + 0.55, 0.12, 0.12, 1.1, 'bronze', 6, 0.65)
+    mesh.gem(x, y, z + h * 0.59, h * 0.21, h * 0.22, h * 0.46, 'leaf', 8, 4)
+    mesh.gem(x - 0.19, y - 0.11, z + h * 0.56, h * 0.13, h * 0.15, h * 0.35, 'jade', 8, 4)
+
+
+def sign(collection, materials, words, x, y, z, size, shade='bone', rot_z=0.0):
+    data = bpy.data.curves.new(words, 'FONT')
+    data.body = words
+    data.align_x = 'CENTER'
+    data.size = size
+    data.space_character = 1.08
+    data.resolution_u = 3
+    data.extrude = 0.016
+    data.materials.append(materials[shade])
+    obj = bpy.data.objects.new(words, data)
+    obj.location = (x, y, z)
+    obj.rotation_euler = (pi / 2, 0.0, rot_z)
+    collection.objects.link(obj)
+    return obj
+
+
+# ==============================================================================
+# INSTANCED ARCHETYPES (Enterable Houses, Benches, Lamps, Dense Coco Towers)
+# ==============================================================================
+
+def build_bench_datablock(materials):
+    """Ornate Coco wrought-iron and carved wood bench with warm side lantern (local: faces -Y)."""
+    m = Mesh('Archetype | Bench')
+    # Wooden seat & backrest
+    m.box(0, 0, 0.46, 1.95, 0.56, 0.08, 'wood-dark')
+    m.box(0, 0.24, 0.84, 1.95, 0.08, 0.48, 'wood-dark')
+    m.box(0, 0.24, 1.09, 2.02, 0.10, 0.06, 'gold')
+    # Iron legs & curved armrests
+    for sx in (-0.86, 0.0, 0.86):
+        m.box(sx, -0.20, 0.23, 0.08, 0.09, 0.46, 'iron')
+        m.box(sx, 0.22, 0.46, 0.08, 0.09, 0.92, 'iron')
+    for sx in (-0.95, 0.95):
+        m.box(sx, 0.02, 0.65, 0.08, 0.56, 0.07, 'bronze')
+        m.box(sx, -0.22, 0.55, 0.07, 0.07, 0.20, 'bronze')
+    # Cozy warm lantern beside left armrest
+    m.box(-1.12, 0.10, 0.42, 0.12, 0.12, 0.84, 'iron')
+    m.box(-1.12, 0.10, 0.92, 0.18, 0.18, 0.26, 'amber')
+    m.box(-1.12, 0.10, 1.09, 0.24, 0.24, 0.08, 'bronze')
+    return m.to_datablock(materials)
+
+
+def build_street_lamp_datablock(materials, glow='amber'):
+    m = Mesh(f'Archetype | Lamp_{glow}')
+    m.drum(0, 0, 0.14, 0.26, 0.26, 0.28, 'basalt', 8, 0.8)
+    m.drum(0, 0, 0.45, 0.12, 0.12, 0.58, 'iron', 8, 0.65)
+    m.drum(0, 0, 1.80, 0.062, 0.062, 2.48, 'verdigris', 8, 0.72)
+    m.drum(0, 0, 2.95, 0.13, 0.13, 0.12, 'gold', 8)
+    lantern(m, 0, 0, 3.0, glow, 1.05)
+    return m.to_datablock(materials)
+
+
+def build_enterable_house_archetype(materials, spec):
+    """
+    Creates ONE shared Blender Mesh datablock for a fully hollow, enterable, furnished Coco house!
+    Local coords: centered at (0, 0), ground floor at z=0, open doorway centered on -Y face!
+    """
+    name = spec['name']
+    w = spec['w']
+    d = spec['d']
+    floors = spec['floors']
+    paint = spec['paint']
+    trim = spec['trim']
+    roof = spec['roof']
+    fairy = spec['fairy']
+    interior_kind = spec['interior']
+    interior_wall = spec['inwall']
+    door_w = spec.get('door_w', 1.66)
+    door_h = 2.38
+    wall_t = 0.26
+    story = 3.05
+    h = floors * story
+
+    m = Mesh(f'Archetype | House_{name}')
+
+    # Ground interior floor & ceiling (hollow room!)
+    m.box(0, 0, -0.02, w - 0.10, d - 0.10, 0.06, 'wood-floor')
+    m.box(0, 0, story - 0.10, w - 0.10, d - 0.10, 0.18, 'wood-dark')
+    # Plinth base outside (split around doorway)
+    seg = (w - door_w) / 2
+    for side in (-1, 1):
+        u = side * (door_w / 2 + seg / 2)
+        m.box(u, -d / 2 + wall_t / 2, story / 2, seg, wall_t, story, paint)
+        m.box(u, -d / 2 + wall_t + 0.02, story / 2, seg - 0.18, 0.04, story - 0.2, interior_wall)
+        # Exterior plinth
+        m.box(u, -d / 2 - 0.04, 0.18, seg + 0.06, 0.14, 0.36, 'basalt')
+    # Header above open doorway
+    head_h = story - door_h
+    m.box(0, -d / 2 + wall_t / 2, door_h + head_h / 2, door_w + 0.04, wall_t, head_h, paint)
+    # Ornate arched doorway jambs & glowing porch lantern
+    for side in (-1, 1):
+        m.box(side * (door_w / 2 + 0.09), -d / 2 - 0.05, door_h / 2, 0.18, 0.18, door_h + 0.16, trim)
+    m.box(0, -d / 2 - 0.05, door_h + 0.10, door_w + 0.36, 0.20, 0.22, trim)
+    m.box(0, -d / 2 - 0.14, door_h + 0.24, door_w + 0.18, 0.08, 0.09, fairy)
+    # Side walls (ground floor: exterior + interior lining)
+    for side in (-1, 1):
+        m.box(side * (w / 2 - wall_t / 2), 0, story / 2, wall_t, d, story, paint)
+        m.box(side * (w / 2 - wall_t - 0.02), 0, story / 2, 0.04, d - 0.45, story - 0.2, interior_wall)
+    # Back wall (ground floor: exterior + interior lining)
+    m.box(0, d / 2 - wall_t / 2, story / 2, w, wall_t, story, paint)
+    m.box(0, d / 2 - wall_t - 0.02, story / 2, w - 0.45, 0.04, story - 0.2, interior_wall)
+
+    # Interior warm glowing pendant chandelier hanging from ceiling
+    m.box(0, 0.0, story - 0.35, 0.06, 0.06, 0.42, 'iron')
+    m.drum(0, 0.0, story - 0.62, 0.22, 0.22, 0.26, 'amber', 6, 1.15)
+    m.drum(0, 0.0, story - 0.47, 0.28, 0.28, 0.07, 'gold', 6)
+
+    # Interior rug in center (walkable!)
+    m.box(0, -0.05, 0.025, min(2.1, w - 1.8), min(1.8, d - 1.8), 0.02, 'carpet')
+
+    # Furnishings tucked near back wall (y > d/2 - 1.1) and side corners so center stays 100% navigable!
+    by = d / 2 - 0.68
+    if interior_kind == 'ofrenda':
+        # Cozy Mexican family ofrenda altar on back wall!
+        m.box(0, by, 0.42, 1.9, 0.68, 0.78, 'wine')
+        m.box(0, by + 0.10, 0.96, 1.4, 0.42, 0.32, 'rose')
+        m.box(0, by + 0.24, 1.48, 0.62, 0.08, 0.74, 'gold')
+        m.box(0, by + 0.20, 1.48, 0.48, 0.06, 0.58, 'indigo')
+        for cx in (-0.72, -0.36, 0.36, 0.72):
+            candle(m, cx, by - 0.14, 0.82, 0.22, 0.045)
+        for cx in (-0.52, 0.0, 0.52):
+            m.gem(cx, by - 0.06, 0.88, 0.18, 0.16, 0.12, 'petal3', 6, 3)
+        # Side wooden bench/table
+        m.box(-w / 2 + 0.65, 0.0, 0.42, 0.52, 1.35, 0.08, 'wood-dark')
+        m.box(-w / 2 + 0.65, -0.52, 0.21, 0.08, 0.08, 0.42, 'wood-dark')
+        m.box(-w / 2 + 0.65, 0.52, 0.21, 0.08, 0.08, 0.42, 'wood-dark')
+    elif interior_kind == 'cafe':
+        # Espresso bar counter at back wall + hanging cup rack + glowing menu
+        m.box(0, by - 0.08, 0.52, w - 1.2, 0.65, 0.96, 'wood-dark')
+        m.box(0, by - 0.08, 1.03, w - 1.12, 0.74, 0.08, 'marble-w')
+        m.box(-0.65, by - 0.05, 1.26, 0.55, 0.38, 0.38, 'bronze')
+        m.box(0.55, by - 0.05, 1.20, 0.72, 0.42, 0.26, 'glass-aqua')
+        m.box(0, d / 2 - 0.32, 2.05, 1.8, 0.08, 0.72, 'basalt')
+        m.box(0, d / 2 - 0.36, 2.05, 1.64, 0.04, 0.58, 'amber')
+    elif interior_kind == 'bakery':
+        # Panadería shelves & glowing oven at back
+        m.box(0, by, 0.48, w - 1.2, 0.66, 0.92, 'sand')
+        m.box(0, by, 0.96, w - 1.1, 0.72, 0.08, 'ivory')
+        for bx in (-0.85, -0.28, 0.28, 0.85):
+            m.gem(bx, by - 0.05, 1.08, 0.22, 0.18, 0.11, 'ochre', 6, 3)
+        m.box(0, d / 2 - 0.42, 1.78, 1.4, 0.35, 0.75, 'terracotta')
+        m.box(0, d / 2 - 0.56, 1.72, 0.92, 0.08, 0.45, 'peach')
+    elif interior_kind == 'guitar':
+        # Guitar artisan shop: workbench & glowing colorful guitars mounted on back wall!
+        m.box(0, by, 0.46, w - 1.3, 0.62, 0.86, 'wood-dark')
+        for gx, gcol in ((-0.9, 'ivory'), (-0.3, 'gold'), (0.3, 'coral'), (0.9, 'aqua')):
+            m.gem(gx, d / 2 - 0.36, 1.55, 0.19, 0.07, 0.26, gcol, 8, 3)
+            m.box(gx, d / 2 - 0.36, 1.98, 0.06, 0.05, 0.48, 'wood-dark')
+    elif interior_kind == 'florist':
+        # Glowing flower & candle boutique
+        m.box(0, by, 0.42, w - 1.3, 0.68, 0.80, 'teal')
+        for fx in (-0.95, -0.32, 0.32, 0.95):
+            m.drum(fx, by - 0.04, 0.96, 0.24, 0.24, 0.28, 'bronze', 6)
+            m.gem(fx, by - 0.04, 1.18, 0.26, 0.24, 0.18, RNG.choice(PETALS), 6, 3)
+        for cx in (-1.2, 1.2):
+            candle(m, cx, by - 0.10, 0.85, 0.26, 0.05)
+    elif interior_kind == 'bookshop':
+        # Tall colorful bookshelves along back wall & glowing painting
+        m.box(0, d / 2 - 0.48, 1.25, w - 1.1, 0.42, 2.35, 'wood-dark')
+        for tier in (0.45, 0.95, 1.45, 1.95):
+            for bi, bcol in enumerate(('rose', 'aqua', 'gold', 'violet', 'coral', 'mint')):
+                m.box(-1.05 + bi * 0.42, d / 2 - 0.62, tier, 0.34, 0.16, 0.32, bcol)
+    else:
+        # Cantina / Lounge bar counter with glowing neon back-bar
+        m.box(0, by, 0.50, w - 1.2, 0.66, 0.96, 'wine')
+        m.box(0, by, 1.00, w - 1.1, 0.72, 0.08, 'gold')
+        m.box(0, d / 2 - 0.34, 1.75, w - 1.5, 0.12, 0.95, 'indigo')
+        for bx, bcol in ((-0.75, 'aqua'), (-0.25, 'fuchsia'), (0.25, 'amber'), (0.75, 'orchid')):
+            m.drum(bx, d / 2 - 0.44, 1.55, 0.08, 0.08, 0.36, bcol, 6)
+
+    # Interior glowing window frames on ground floor side/front walls
+    for side in (-1, 1):
+        m.box(side * (w / 2 + 0.04), 0.1, 1.58, 0.09, 0.88, 1.15, 'amber')
+        m.box(side * (w / 2 - wall_t - 0.04), 0.1, 1.58, 0.06, 0.82, 1.08, 'cream')
+    # Front flanking ground-floor windows if wide enough
+    if seg > 1.05:
+        for side in (-1, 1):
+            u = side * (door_w / 2 + seg / 2)
+            m.box(u, -d / 2 - 0.04, 1.58, 0.62, 0.10, 0.96, 'amber')
+            m.box(u, -d / 2 + wall_t + 0.04, 1.58, 0.58, 0.06, 0.90, 'cream')
+
+    # Upper floors (solid stylish upper stories with balconies, windows, domes & Coco fairy lights!)
+    if floors > 1:
+        uh = (floors - 1) * story
+        m.box(0, 0, story + uh / 2, w, d, uh, paint)
+        for st in range(1, floors):
+            tz = st * story
+            m.box(0, 0, tz - 0.06, w + 0.18, d + 0.18, 0.12, trim)
+            # Front windows + Juliet balcony on 2nd floor
+            for u in (-w * 0.27, 0.0, w * 0.27):
+                wcol = RNG.choice(WINDOWS[:7])
+                m.box(u, -d / 2 - 0.05, tz + 1.52, 0.72, 0.12, 1.16, wcol)
+                m.box(u, -d / 2 - 0.08, tz + 0.90, 0.88, 0.22, 0.09, trim)
+            if st == 1:
+                m.box(0, -d / 2 - 0.42, tz + 0.08, w * 0.64, 0.86, 0.16, trim)
+                m.box(0, -d / 2 - 0.82, tz + 0.56, w * 0.64, 0.07, 0.82, 'iron')
+                m.box(0, -d / 2 - 0.84, tz + 0.98, w * 0.66, 0.09, 0.08, fairy)
+            # Side & back windows
+            for side in (-1, 1):
+                m.box(side * (w / 2 + 0.04), 0, tz + 1.52, 0.09, 0.82, 1.12, RNG.choice(WINDOWS[:7]))
+                m.box(side * w * 0.24, d / 2 + 0.04, tz + 1.52, 0.72, 0.09, 1.12, RNG.choice(WINDOWS[:7]))
+
+    # Roof cornice, parapet, optional cupola/dome & SIGNATURE COCO FAIRY-LIGHT EAVE OUTLINES!
+    m.box(0, 0, h - 0.08, w + 0.24, d + 0.24, 0.16, trim)
+    m.box(0, 0, h + 0.14, w + 0.52, d + 0.50, 0.28, roof)
+    # Glowing fairy-light neon strips & corner bulbs tracing ALL 4 roof eaves (signature Images 2, 3, 9, 10!)
+    hw, hd = w / 2 + 0.28, d / 2 + 0.27
+    m.box(0, -hd, h + 0.14, w + 0.58, 0.09, 0.11, fairy)
+    m.box(0, hd, h + 0.14, w + 0.58, 0.09, 0.11, fairy)
+    m.box(-hw, 0, h + 0.14, 0.09, d + 0.54, 0.11, fairy)
+    m.box(hw, 0, h + 0.14, 0.09, d + 0.54, 0.11, fairy)
+    # Rooftop turret or cupola dome on half the archetypes
+    if spec.get('dome'):
+        m.drum(0, 0.1, h + 0.72, w * 0.26, d * 0.26, 0.92, trim, 8, 0.88)
+        m.gem(0, 0.1, h + 1.48, w * 0.25, d * 0.25, 0.65, spec['dome'], 8, 4)
+        m.box(0, 0.1, h + 2.22, 0.18, 0.18, 0.22, 'neon-gold')
+    elif spec.get('penthouse'):
+        m.box(w * 0.12, d * 0.12, h + 0.78, w * 0.54, d * 0.52, 1.05, spec['penthouse'])
+        m.box(w * 0.12, d * 0.12, h + 1.34, w * 0.60, d * 0.58, 0.14, roof)
+        m.box(w * 0.12, d * 0.12 - d * 0.29, h + 1.34, w * 0.62, 0.08, 0.09, 'neon-gold')
+    # Warm exterior porch lantern beside entrance
+    lantern(m, door_w / 2 + 0.36, -d / 2 - 0.22, 2.15, 'amber', 0.65)
+    return m.to_datablock(materials)
+
+
+HOUSE_SPECS = [
+    {'name': 'Ofrenda_Rose', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'rose', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'ofrenda', 'inwall': 'interior-wall', 'dome': 'teal'},
+    {'name': 'Cafe_Ochre', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'ochre', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm', 'penthouse': 'coral'},
+    {'name': 'Bakery_Coral', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'coral', 'trim': 'sand', 'roof': 'indigo', 'fairy': 'peach', 'interior': 'bakery', 'inwall': 'interior-wall', 'penthouse': 'pink'},
+    {'name': 'Guitar_Teal', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'teal', 'trim': 'gold', 'roof': 'wine', 'fairy': 'aqua', 'interior': 'guitar', 'inwall': 'interior-teal', 'dome': 'rose'},
+    {'name': 'Florist_Magenta', 'w': 4.6, 'd': 4.2, 'floors': 3, 'paint': 'magenta', 'trim': 'plaster', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'florist', 'inwall': 'interior-rose', 'dome': 'indigo'},
+    {'name': 'Books_Indigo', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'indigo', 'trim': 'lilac', 'roof': 'bronze', 'fairy': 'orchid', 'interior': 'bookshop', 'inwall': 'interior-wall', 'penthouse': 'teal'},
+    {'name': 'Cantina_Jade', 'w': 4.6, 'd': 4.2, 'floors': 3, 'paint': 'jade', 'trim': 'sand', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'cantina', 'inwall': 'interior-warm', 'dome': 'coral'},
+    {'name': 'Villa_Blue', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'blue', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'aqua', 'interior': 'ofrenda', 'inwall': 'interior-teal', 'penthouse': 'ochre'},
+    {'name': 'Casa_Terracotta', 'w': 4.6, 'd': 4.2, 'floors': 3, 'paint': 'terracotta', 'trim': 'gold', 'roof': 'indigo', 'fairy': 'neon-red', 'interior': 'cafe', 'inwall': 'interior-warm', 'dome': 'magenta'},
+    {'name': 'Atelier_Lilac', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'lilac', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'violet', 'interior': 'bookshop', 'inwall': 'interior-rose', 'penthouse': 'cyan'},
+    # Wide archetypes (for Lantern Quarter & wider plazas)
+    {'name': 'Wide_Rose', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'rose', 'trim': 'gold', 'roof': 'indigo', 'fairy': 'fuchsia', 'interior': 'guitar', 'inwall': 'interior-wall', 'dome': 'aqua'},
+    {'name': 'Wide_Jade', 'w': 5.6, 'd': 4.8, 'floors': 3, 'paint': 'jade', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm', 'dome': 'coral'},
+]
+
+
+def build_skyline_tower_archetypes(materials, count=10):
+    """
+    Creates ultra-dense vertical Coco city spire archetypes (inspired by Images 1, 2, 3, 9, 10!).
+    Each spire rises 55–120m from a stepped pyramid/arch base with dozens of stacked crooked
+    colorful glowing houses, fairy-light rooflines, domes, and upper iron scaffolding/cranes!
+    Instancing 10 shared datablocks ~220 times creates a jaw-dropping infinite vertical wonderland
+    with tiny GLB size and minimal draw calls!
+    """
+    towers = []
+    local_rng = random.Random(77319)
+    for idx in range(count):
+        m = Mesh(f'Archetype | CocoSpire_{idx:02d}')
+        tiers = 6 + (idx % 4)
+        base_r = 9.0 + (idx % 3) * 2.5
+        # Dramatic stepped Aztec/colonial arch base
+        m.box(0, 0, 5.0, base_r * 1.9, base_r * 1.9, 10.0, 'basalt')
+        m.box(0, 0, 10.3, base_r * 2.05, base_r * 2.05, 0.7, 'bronze')
+        # Glowing basal arches
+        for a in range(4):
+            ang = a * pi / 2
+            pt = frame(0, 0, ang)
+            m.box(*pt(0, -base_r * 0.97, 5.2), base_r * 0.75, 0.4, 5.8, 'amber', ang)
+        z = 10.6
+        for t in range(tiers):
+            frac = t / max(1, tiers - 1)
+            # Coco towers flare out slightly mid-way like organic stacked neighborhoods, then taper!
+            spread = base_r * (1.05 + 0.35 * sin(frac * pi) - 0.35 * frac)
+            tier_h = 8.5 + local_rng.uniform(-1.0, 2.5)
+            # Supporting iron/stone platform slab + cantilevered struts
+            m.box(0, 0, z - 0.4, spread * 1.9, spread * 1.9, 0.8, 'slate')
+            m.box(0, 0, z - 0.4, spread * 1.96, spread * 1.96, 0.18,
+                  FAIRY_LIGHTS[(idx + t) % len(FAIRY_LIGHTS)])
+            # Central structural core column
+            m.box(0, 0, z + tier_h * 0.5, spread * 0.95, spread * 0.95, tier_h, 'basalt')
+            # Cluster of 6-9 crooked colorful glowing houses wrapped tightly around this tier!
+            n_houses = 6 + (t % 3)
+            for k in range(n_houses):
+                ang = (k / n_houses) * 2 * pi + t * 0.42 + local_rng.uniform(-0.18, 0.18)
+                rad = spread * local_rng.uniform(0.55, 0.92)
+                hx, hy = rad * cos(ang), rad * sin(ang)
+                hw = local_rng.uniform(4.2, 6.8)
+                hd = local_rng.uniform(3.8, 5.6)
+                hh = local_rng.uniform(5.2, 9.2)
+                paint = local_rng.choice(FACADES)
+                fairy = local_rng.choice(FAIRY_LIGHTS)
+                hz = z + local_rng.uniform(0.0, 1.6)
+                m.box(hx, hy, hz + hh / 2, hw, hd, hh, paint, ang)
+                # Signature Coco glowing neon fairy-light roofline!
+                m.box(hx, hy, hz + hh + 0.12, hw + 0.36, hd + 0.36, 0.24, fairy, ang)
+                # Glowing windows on outer faces
+                pt = frame(hx, hy, ang)
+                for wy in (-hd * 0.51, hd * 0.51):
+                    for wu in (-hw * 0.25, hw * 0.25):
+                        m.box(*pt(wu, wy, hz + hh * 0.55), 0.95, 0.14, 1.35, local_rng.choice(WINDOWS[:7]), ang)
+                for wx in (-hw * 0.51, hw * 0.51):
+                    m.box(*pt(wx, 0, hz + hh * 0.55), 0.14, 0.95, 1.35, local_rng.choice(WINDOWS[:7]), ang)
+                # Occasional glowing dome on corner house
+                if k % 3 == 0:
+                    m.gem(hx, hy, hz + hh + 1.25, hw * 0.28, hd * 0.28, 1.25,
+                          local_rng.choice(('rose', 'teal', 'indigo', 'ochre')), 6, 3)
+                    m.box(hx, hy, hz + hh + 2.55, 0.35, 0.35, 0.35, 'neon-gold')
+            z += tier_h
+        # Crown cathedral dome or iconic Coco top construction crane (Image 1!)
+        if idx % 3 == 0:
+            # Glowing iron spire + tiny construction crane silhouette at very top (Image 1!)
+            m.box(0, 0, z + 6.0, 1.1, 1.1, 12.0, 'iron')
+            m.box(3.5, 0, z + 11.8, 11.0, 0.7, 0.7, 'iron', 0.15)
+            m.box(8.5, 0.6, z + 12.0, 0.55, 0.55, 0.55, 'aqua')
+            m.box(-1.8, -0.2, z + 12.0, 0.55, 0.55, 0.55, 'fuchsia')
+        else:
+            m.drum(0, 0, z + 2.2, 4.4, 4.4, 4.4, 'indigo', 8, 0.85)
+            m.gem(0, 0, z + 6.4, 3.8, 3.8, 3.4, local_rng.choice(('teal', 'rose', 'magenta')), 8, 4)
+            m.box(0, 0, z + 10.2, 0.55, 0.55, 0.95, 'neon-gold')
+        towers.append(m.to_datablock(materials))
+    return towers
+
+
+def build_barrio_cluster_archetypes(materials, count=6):
+    """
+    Compact stacked Coco hillside house clusters (12m footprint, 16-36m tall) used to pack
+    every inner gap between alleys and plazas so the city feels astonishingly dense (Images 2, 3, 9)!
+    """
+    clusters = []
+    local_rng = random.Random(55109)
+    for idx in range(count):
+        m = Mesh(f'Archetype | CocoCluster_{idx:02d}')
+        # Stone arch foundation rising from abyss up to street heights
+        m.box(0, 0, 8.0, 9.5, 9.5, 22.0, 'basalt')
+        m.box(0, 0, 19.2, 10.4, 10.4, 0.6, 'bronze')
+        z = 19.5
+        for tier in range(3 + (idx % 2)):
+            spread = 4.6 - tier * 0.55
+            for k in range(4):
+                ang = k * pi / 2 + tier * 0.55 + local_rng.uniform(-0.22, 0.22)
+                hx = spread * cos(ang) * local_rng.uniform(0.55, 0.95)
+                hy = spread * sin(ang) * local_rng.uniform(0.55, 0.95)
+                hw = local_rng.uniform(3.8, 5.4)
+                hd = local_rng.uniform(3.4, 4.8)
+                hh = local_rng.uniform(4.2, 6.8)
+                paint = local_rng.choice(FACADES)
+                fairy = local_rng.choice(FAIRY_LIGHTS)
+                m.box(hx, hy, z + hh / 2, hw, hd, hh, paint, ang)
+                m.box(hx, hy, z + hh + 0.10, hw + 0.30, hd + 0.30, 0.20, fairy, ang)
+                pt = frame(hx, hy, ang)
+                for wy in (-hd * 0.51, hd * 0.51):
+                    m.box(*pt(0, wy, z + hh * 0.55), 0.9, 0.12, 1.2, local_rng.choice(WINDOWS[:7]), ang)
+                for wx in (-hw * 0.51, hw * 0.51):
+                    m.box(*pt(wx, 0, z + hh * 0.55), 0.12, 0.9, 1.2, local_rng.choice(WINDOWS[:7]), ang)
+            z += 5.4
+        m.drum(0, 0, z + 1.4, 2.2, 2.2, 2.4, 'gold', 8, 0.85)
+        m.gem(0, 0, z + 3.8, 2.0, 2.0, 1.9, local_rng.choice(('rose', 'teal', 'indigo', 'magenta')), 8, 4)
+        m.box(0, 0, z + 5.9, 0.35, 0.35, 0.45, 'neon-gold')
+        clusters.append(m.to_datablock(materials))
+    return clusters
+
+
+class Archetypes:
+    """Registry of shared Blender mesh datablocks for instant instancing."""
+
+    def __init__(self, materials):
+        self.materials = materials
+        self.bench = build_bench_datablock(materials)
+        self.lamps = {c: build_street_lamp_datablock(materials, c) for c in ('amber', 'aqua', 'peach', 'fuchsia')}
+        self.houses = []
+        self.wide_houses = []
+        for spec in HOUSE_SPECS:
+            db = build_enterable_house_archetype(materials, spec)
+            entry = (spec, db)
+            if spec['w'] > 5.0:
+                self.wide_houses.append(entry)
+            else:
+                self.houses.append(entry)
+        self.spires = build_skyline_tower_archetypes(materials, count=10)
+        self.clusters = build_barrio_cluster_archetypes(materials, count=6)
+
+
+def place_enterable_house(collection, layout, archetypes, x, y, z, angle=0.0, wide=False,
+                          variant=None, name_prefix='House', room_label=None):
+    """Places an instanced enterable house AND registers its hollow walls, doorway, and interior."""
+    pool = archetypes.wide_houses if wide else archetypes.houses
+    idx = (variant if variant is not None else RNG.randrange(len(pool))) % len(pool)
+    spec, db = pool[idx]
+    spawn_instance(collection, db, f'{name_prefix}_{spec["name"]}_{len(layout.interiors):04d}', (x, y, z), angle)
+    label = room_label or f'Casa · {spec["name"].split("_")[0]}'
+    layout.add_enterable_room(
+        label, x, y, z, spec['w'], spec['d'], spec['floors'] * 3.05, angle,
+        wall_t=0.26, door_w=spec.get('door_w', 1.66), door_front=True, door_back=False, extra_thresh=1.35,
+    )
+    return spec
+
+
+def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest'):
+    """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi."""
+    spawn_instance(collection, archetypes.bench, f'Bench_{bench_id}', (x, y, z), angle)
+    # In Three.js: yaw=0 looks North (+Y), yaw=pi/2 looks East (+X).
+    # Bench local front is -Y (south). When rotated by angle CCW in Blender XY:
+    # front direction is (sin(angle), -cos(angle)) -> Three.js yaw = atan2(dx, dy) = atan2(sin(angle), -cos(angle))
+    dx, dy = sin(angle), -cos(angle)
+    three_yaw = atan2(dx, dy)
+    layout.add_bench(bench_id, name, x, y, z, three_yaw, seat_label)
+    # Light obstacle behind backrest only (small circle at center? No, allow approaching closely to sit!)
+    # Small footprint so player doesn't walk right through solid bench center
+    layout.block_obb(x, y, 0.92, 0.24, angle, z, z + 0.95)
