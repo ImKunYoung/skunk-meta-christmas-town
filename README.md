@@ -96,8 +96,8 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 
 | Feature | Dimensions |
 | --- | --- |
-| Walkable district envelope | 82 m east–west × 171 m north–south |
-| Connected floor footprints | 5,172 m² before walls, props and edge clearance; about 2.2× the previous district |
+| Walkable envelope | about 253 m east–west × 250 m north–south including the skyline streets (82 m × 171 m district core) |
+| Connected floors | District core (5,172 m² before walls, props and edge clearance) plus every hillside tier deck, joined by skyline streets and stairs |
 | Marigold Bridge deck | 45.5 m × 8.4 m |
 | First-person eye / visitor / market doorway | 1.64 m eye height / about 1.76 m tall / 1.09 m wide × 2.16 m tall |
 | Arrival stairs | Six 0.15 m rises, 1 m treads |
@@ -107,7 +107,7 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 | Lantern Quarter / Crown Overlook | 5.4 m / 8.1 m above the bridge |
 | Crown Overlook deck | 38 m × 12 m |
 
-The decorative city, distant aqueducts and abyss extend beyond the playable routes. Bridge and balcony edges, customs towers, market buildings, the ofrenda, and the alebrije’s plinth block movement. The district map shows the connected floors and your heading.
+The background hillside clusters are no longer just scenery: streets at bridge level leave the bridge, arrival court, galleries and Crown Overlook for every cluster, and stairs join each tier deck, so every hillside house can be walked up to. The tallest decorative viaducts and the abyss stay out of reach, as do the penthouse additions set on district rooftops. Sidewalks now reach the street-facing house fronts along Lantern Street, the plaza passages and Belfry Walk. Bridge and balcony edges (except at the skyline portals), customs towers, market buildings, houses, the ofrenda, and the alebrije’s plinth block movement. The district map shows the connected floors and your heading.
 
 ## Blender source
 

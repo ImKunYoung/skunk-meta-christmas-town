@@ -1,7 +1,7 @@
 import './style.css';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
-import { canMove, regionAt, RUN_SPEED, walks, WALK_SPEED } from '../shared/navigation.js';
+import { canMove, regionAt, RUN_SPEED, terraces, walks, WALK_SPEED } from '../shared/navigation.js';
 
 const get = id => document.getElementById(id);
 const canvas = get('world');
@@ -76,6 +76,19 @@ function drawMap() {
     walk.setAttribute('height', n1 - n0);
     if (Math.max(floor, end ?? floor) > 2.7) walk.classList.add('high-route');
     regions.append(walk);
+  }
+  for (const [, cx, cy, rx, ry, floor] of terraces) {
+    west = Math.min(west, cx - rx);
+    east = Math.max(east, cx + rx);
+    south = Math.min(south, cy - ry);
+    north = Math.max(north, cy + ry);
+    const deck = document.createElementNS('http://www.w3.org/2000/svg', 'ellipse');
+    deck.setAttribute('cx', cx);
+    deck.setAttribute('cy', cy);
+    deck.setAttribute('rx', rx);
+    deck.setAttribute('ry', ry);
+    if (floor > 2.7) deck.classList.add('high-route');
+    regions.append(deck);
   }
   get('district-plan').setAttribute('viewBox', `${west - 5} ${-north - 5} ${east - west + 10} ${north - south + 10}`);
 }

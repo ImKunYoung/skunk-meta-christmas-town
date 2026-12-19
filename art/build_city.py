@@ -2,6 +2,7 @@
 
 Run with Blender 5.x or execute this file and call build()/export() through Blender MCP.
 """
+import heapq
 import json
 import random
 from math import atan2, cos, pi, sin, sqrt
@@ -40,7 +41,15 @@ LOWER_WALKS = [
     ('Arrival Gate', -9.5, 9.5, 37, 50, 0),
     ('Arrival Gate', -6.5, 6.5, 50, 56, 0, 0.9, 'y'),
     ('Lantern Street', -6.5, 6.5, 56, 69, 0.9),
+    # Sidewalks taking the visitor to the street-facing house fronts.
+    ('Lantern Street', 6.5, 7.12, 56, 69, 0.9),
+    ('Lantern Street', -7.12, -6.5, 56, 69, 0.9),
     ('Plaza of Memories', -15, 15, 68, 92, 0.9),
+    ('Plaza of Memories', 15, 15.68, 68, 92, 0.9),
+    ('Plaza of Memories', -15.68, -15, 68, 92, 0.9),
+    # Belfry Walk strip in front of the houses north of the walk.
+    ('Belfry Walk', 7, 22.7, 100, 101.3, 2.7),
+    ('Belfry Walk', -22.7, -7, 100, 101.3, 2.7),
     ('Plaza of Memories', -7, 7, 91.5, 95.5, 0.9),
     ('West Passage', -19, -14.5, 73, 87, 0.9),
     ('East Passage', 14.5, 19, 73, 87, 0.9),
@@ -83,6 +92,41 @@ CIRCLES = [(0, 80.2, 3.35), ALEBRIJE] + [
     )
 ]
 SPAWNS = [[x, y] for y in (3, 0.9, -1.25, -3.4, 5.1, 7.2, 9.3, 11.4) for x in (0, -2, 2)]
+
+# Walkability data recorded while the skyline hillsides are generated. The
+# export writes these alongside the static lists above; collider entries
+# carry an optional [z0, z1] floor range so stacked tiers can share the
+# plan lists (see shared/navigation.js).
+DYN_BOXES = []          # [x0, x1, y0, y1, z0, z1] building footprints
+DYN_CIRCLES = []        # [cx, cy, radius, z0, z1] drum footprints over a deck
+TERRACES = []           # [name, cx, cy, rx, ry, height] hillside tier decks
+DYN_WALKS_STREETS = []  # skyline streets and gate approaches (height 0)
+DYN_WALKS_TIERS = []    # hillside stairs joining tier decks
+DYN_WALKS_PORTALS = []  # slopes from playable decks down to the streets
+BLOCK_TIER0 = []        # (label, u, v, deck_rx, deck_ry, top) per skyline block
+STAIR_JOBS = []         # (prev tier, curr tier) pairs; built once every
+                        # building is recorded, so stairs dodge them all
+
+# Decorative hillside clusters: (x, y, w, d, tiers, base height of tier 0 drum).
+SKYLINE_BLOCKS = [
+    (-24,42,19,19,5,-13), (25,46,19,22,5,-13), (-32,65,24,22,7,-12), (38,65,25,24,6,-13),
+    (-48,52,25,21,7,-14), (51,57,25,23,7,-14), (-52,89,29,24,8,-16), (50,97,25,25,8,-15),
+    (-45,107,23,22,8,-10), (46,111,24,22,9,-12), (-55,129,20,20,9,-14), (55,132,24,25,9,-11),
+    (-61,143,32,25,9,-10), (59,151,31,27,10,-10), (-74,102,28,26,8,-14), (78,94,30,27,8,-16),
+    (-75,151,32,26,9,-13), (77,157,32,28,9,-18), (-28,178,30,26,11,-11), (29,181,31,28,11,-9),
+    (0,195,34,28,12,-12), (-50,185,31,33,10,-18), (56,190,34,33,10,-15),
+    (-100,155,37,34,9,-14), (105,150,38,33,9,-16), (-74,202,37,34,10,-14), (83,204,37,33,9,-17),
+    (-10,221,40,36,10,-12), (35,218,40,37,10,-15),
+]
+# Decorative viaducts between clusters: (x, y, end_x, end_y, deck, base, width, spans).
+SKYLINE_AQUEDUCTS = [
+    (-48,54,-26,57,10,-15,4.1,4), (24,52,48,56,12,-15,4.4,4),
+    (-52,84,-31,69,22,0,4.1,4), (35,69,51,94,21,-15,4.5,5),
+    (-49,98,-47,120,15,-15,4.4,4), (48,110,57,131,23,-14,4.2,5),
+    (-51,132,51,138,32,-14,5.1,1), (-50,171,51,173,25,-14,5.1,11),
+    (-74,139,-51,124,24,-14,4.0,5), (51,138,81,151,19,-14,4.2,5),
+    (-27,184,28,188,44,-2,4.5,7), (-51,189,51,193,32,-13,4.6,9),
+]
 
 
 def rgb(hex_color):
@@ -350,6 +394,12 @@ def house(mesh, x, y, z, w, d, floors, paint, angle=0, detailed=False):
     story = RNG.uniform(2.66, 3.22)
     h = floors*story
     point = frame(x, y, angle)
+    # Solid footprint for navigation: axis-aligned bounds of the rotated
+    # plan, blocking only floors near the house's own level so stacked
+    # hillside tiers above it stay walkable.
+    _hx = abs(cos(angle))*w/2 + abs(sin(angle))*d/2 + .1
+    _hy = abs(sin(angle))*w/2 + abs(cos(angle))*d/2 + .1
+    DYN_BOXES.append([x-_hx, x+_hx, y-_hy, y+_hy, z-.5, z+4])
 
     def box(u, v, a, width, depth, tall, shade):
         mesh.box(*point(u, v, a), width, depth, tall, shade, angle)
@@ -696,8 +746,8 @@ def district(mesh, collection, materials):
             stairs(mesh, x0, x1, y0, y1, min(h,other), max(h,other), 'x', h>other)
         elif name != 'Belfry Walk':
             mesh.box((x0+x1)/2, (y0+y1)/2, h-.625, x1-x0, y1-y0, 1.25, 'basalt')
-    cobbles(mesh,-6.5,6.5,56,68.1,.9)
-    for x0, x1, y0, y1 in [(-15,15,68.1,92), (-7,7,92,95.5),
+    cobbles(mesh,-7.12,7.12,56,68.1,.9)
+    for x0, x1, y0, y1 in [(-15.68,15.68,68.1,92), (-7,7,92,95.5),
                             (-19,-15,73,87), (15,19,73,87)]:
         paving(mesh,x0,x1,y0,y1,.9,1.09)
     for s in [-1, 1]:
@@ -744,7 +794,10 @@ def district(mesh, collection, materials):
     aqueduct(mesh,-27,98,27,98,2.7,-16,4,8,('basalt','bronze','slate'))
     rail(mesh,-6.95,95.44,6.95,95.44,.9)
     rail(mesh,-26.96,96.06,26.96,96.06,2.7)
-    rail(mesh,-26.96,99.95,26.96,99.95,2.7)
+    # Gaps in the north rail where the strip reaches the house fronts.
+    rail(mesh,-26.96,99.95,-22.7,99.95,2.7)
+    rail(mesh,-7,99.95,7,99.95,2.7)
+    rail(mesh,22.7,99.95,26.96,99.95,2.7)
     for x in (-20,-12,0,12,20):
         lamp(mesh,x,99.78,2.7,'aqua')
     for y in (58.0, 62.8, 66.2):
@@ -772,6 +825,10 @@ def district(mesh, collection, materials):
         mesh.gem(x,103.15,13.98,1.83,1.81,1.12,'teal',12,6)
         mesh.gem(x,103.15,15.3,.28,.28,.43,'amber',8,4)
     skull(mesh, 0, 100.09, 8.81, 1.11)
+    # Floor for the Belfry Walk house-front strip (added to LOWER_WALKS).
+    for s in (-1, 1):
+        mesh.box(s*14.85, 100.65, 2.075, 15.7, 1.3, 1.25, 'basalt')
+        paving(mesh, min(s*7, s*22.7), max(s*7, s*22.7), 100, 101.3, 2.7, 1.09)
 
 
 def market_stall(mesh, x, y, z, cloth):
@@ -889,61 +946,402 @@ def upper_district(mesh, collection, materials):
     skull(mesh,0,151.80,crest+7.53,.86)
 
 
-def hillside(mesh, x, y, w, d, tiers, base, seed_style):
+def _house_bounds(hh):
+    hx = abs(cos(hh[2]))*hh[3]/2 + abs(sin(hh[2]))*hh[4]/2 + .1
+    hy = abs(sin(hh[2]))*hh[3]/2 + abs(cos(hh[2]))*hh[4]/2 + .1
+    return (hh[0]-hx, hh[0]+hx, hh[1]-hy, hh[1]+hy)
+
+
+def hillside(mesh, x, y, w, d, tiers, base, seed_style, label):
     z = base
+    prev = None
     for level in range(tiers):
         f = 1 - .62*level/tiers
         radius_x, radius_y = w*f/2, d*f/2
         u = x + sin(level*1.7+seed_style)*w*.085 + level*w*.008
         v = y + cos(level*.8+seed_style)*d*.10
         h = RNG.uniform(3.2,5.0) if level else RNG.uniform(4.6,7.2)
+        if not level:
+            # The ground tier tops out at street level (0) so a skyline
+            # street can run straight onto its deck.
+            h = -base
         mesh.drum(u,v,z+h/2,radius_x*.92,radius_y*.89,h, RNG.choice(['slate','basalt','wine','indigo']),8,1.16)
         mesh.drum(u,v,z+h-.13,radius_x*1.13,radius_y*1.04,.24,'bronze' if level%2 else 'slate',8)
         mesh.drum(u,v,z+h+.015,radius_x*1.12,radius_y*1.03,.10,'slate',8)
         z += h
         count = max(3, round((w+d)*f/10))
         detailed = y < 68 and level < tiers-2
+        tier_houses = []
         for i in range(count):
             a = i*2*pi/count + RNG.uniform(-.13,.13)
             xx, yy = u+radius_x*.76*sin(a), v-radius_y*.75*cos(a)
-            house(mesh,xx,yy,z+.04,RNG.uniform(3.1,5.6),RNG.uniform(3.4,5.5),
+            hw, hd = RNG.uniform(3.1,5.6), RNG.uniform(3.4,5.5)
+            house(mesh,xx,yy,z+.04,hw,hd,
                   RNG.choice([1, 1, 2, 2, 3]),RNG.choice(FACADES),a*.94,detailed)
+            tier_houses.append((xx, yy, a*.94, hw, hd))
             for k in range(3 + int(i%2==0)):
                 t = a+(k-1.3)*.127
                 shade = ('aqua','orchid','amber','peach')[(i+k+level)%4]
                 mesh.gem(u+radius_x*1.057*sin(t),v-radius_y*.971*cos(t),z+.115,
                          .096,.096,.112,shade,6,3)
+        # Walkable deck ring around this tier: wide enough to stand in
+        # front of every house on it.
+        stands = [(hx+sin(ang)*(hd/2+1.1), hy-cos(ang)*(hd/2+1.1)) for hx, hy, ang, _hw, hd in tier_houses]
+        deck_rx = max([abs(sx-u) for sx, _ in stands] + [radius_x*.92+.8]) + 1.3
+        deck_ry = max([abs(sy-v) for _, sy in stands] + [radius_y*.89+.8]) + 1.3
+        # Neighbouring ground decks can overlap in plan; a few millimetres
+        # of per-block offset keep their top faces from z-fighting.
+        _eps = (round(seed_style*10) + level*7) % 5 * .008
+        mesh.drum(u, v, z-.3+_eps, deck_rx, deck_ry, .6, 'slate', 16)
+        TERRACES.append([f'Hillside {label} tier {level+1}', u, v, deck_rx*.97, deck_ry*.97, z])
+        if not level:
+            BLOCK_TIER0.append((label, u, v, deck_rx, deck_ry, z))
+        if prev is not None:
+            pu, pv, prx, pry, ptop, phouses = prev
+            # The drum above blocks the deck below it (only at that floor).
+            DYN_CIRCLES.append([u, v, min(radius_x*.92, radius_y*.89)-1.6, ptop-.5, z-.5])
+            STAIR_JOBS.append((prev, (u, v, deck_rx, deck_ry, z, tier_houses)))
+        prev = (u, v, deck_rx, deck_ry, z, tier_houses)
         z += RNG.uniform(1.1,2.8)
     # Varied small caps and glowing bell towers, not monolithic full-height buildings.
-    house(mesh,u,v,z,RNG.uniform(4.1,5.8),RNG.uniform(4.0,5.45),2,RNG.choice(FACADES),.14,True)
+    cap_w, cap_d = RNG.uniform(4.1,5.8), RNG.uniform(4.0,5.45)
+    house(mesh,u,v,z,cap_w,cap_d,2,RNG.choice(FACADES),.14,True)
+    _b = _house_bounds((u, v, .14, cap_w, cap_d))
+    DYN_BOXES.append([_b[0], _b[1], _b[2], _b[3], prev[4]-.5, z+4])
     mesh.drum(u,v,z+6.8,1.74,1.55,.45,'gold',8,.86)
     mesh.gem(u,v,z+7.84,1.41,1.43,1.15,RNG.choice(['rose','blue','teal']),10,5)
     mesh.gem(u,v,z+9.03,.15,.15,.34,'amber',8,3)
 
 
+def _build_hillside_stair(mesh, prev, curr):
+    """Landing + slope + landing joining two tier decks, placed on the
+    side with the longer run and shifted clear of every recorded building."""
+    pu, pv, prx, pry, ptop, _phouses = prev
+    u, v, deck_rx, deck_ry, z, _houses = curr
+
+    def _edge(cu, cv, crx, cry, cx_s, north):
+        t = max(.05, 1-((cx_s-cu)/crx)**2)
+        return cv + (cry if north else -cry)*sqrt(t)
+
+    def _plan(cx_s, north):
+        ey_low = _edge(pu, pv, prx, pry, cx_s, north)
+        ey_up = _edge(u, v, deck_rx, deck_ry, cx_s, north)
+        if north:
+            return (ey_low+2, ey_low, ey_up, ey_up-1.5)  # land, slope ends, land
+        return (ey_low-2, ey_low, ey_up, ey_up+1.5)
+
+    def _hit_score(rect):
+        """Buildings the stair footprint (grown by the visitor's body
+        radius) would soil, as (count, overlap area)."""
+        x0, x1, y0, y1 = rect
+        x0, x1, y0, y1 = x0-.33, x1+.33, y0-.33, y1+.33
+        count = area = 0
+        for b in DYN_BOXES:
+            if b[4] <= z and b[5] >= ptop and b[0] < x1 and b[1] > x0 and b[2] < y1 and b[3] > y0:
+                count += 1
+                area += (min(b[1], x1)-max(b[0], x0)) * (min(b[3], y1)-max(b[2], y0))
+        return count, area
+
+    south_run = _plan(pu, False)[2] - _plan(pu, False)[1]
+    north_run = _plan(pu, True)[1] - _plan(pu, True)[2]
+    sides = (False, True) if south_run >= north_run else (True, False)
+    centres = [pu+off*prx for off in (0, .25, -.25, .4, -.4, .55, -.55, .7, -.7, .85, -.85)]
+    centres += [u+off*deck_rx for off in (0, .4, -.4, .7, -.7)]
+    chosen = None
+    fallback = None
+    for north in sides:
+        for cx_s in centres:
+            ys, y0s, y1s, yn = _plan(cx_s, north)
+            run = (y0s-y1s) if north else (y1s-y0s)
+            if run < .8:
+                continue
+            ya, yb = min(ys, yn), max(ys, yn)
+            score = _hit_score((cx_s-1.3, cx_s+1.3, ya, yb))
+            if score[0] == 0:
+                chosen = (north, cx_s, ys, y0s, y1s, yn)
+                break
+            if fallback is None or score < fallback[0]:
+                fallback = (score, (north, cx_s, ys, y0s, y1s, yn))
+        if chosen:
+            break
+    if chosen is None:
+        chosen = fallback[1] if fallback else (sides[0], pu, *_plan(pu, sides[0]))
+    north, cx_s, ys, y0s, y1s, yn = chosen
+    xa, xb = cx_s-1.3, cx_s+1.3
+    DYN_WALKS_TIERS.append(['Hillside Stair', xa, xb, min(ys, y0s), max(ys, y0s), ptop])
+    DYN_WALKS_TIERS.append(['Hillside Stair', xa, xb, min(y0s, y1s), max(y0s, y1s), ptop, z, 'y'] if not north
+                           else ['Hillside Stair', xa, xb, min(y0s, y1s), max(y0s, y1s), z, ptop, 'y'])
+    DYN_WALKS_TIERS.append(['Hillside Stair', xa, xb, min(y1s, yn), max(y1s, yn), z])
+    if north:
+        stairs(mesh, xa, xb, y1s, y0s, ptop, z, 'y', True)
+        rail(mesh, xa, y1s, xa, y0s, z, ptop)
+        rail(mesh, xb, y1s, xb, y0s, z, ptop)
+        mesh.box(cx_s, (ys+y0s)/2, ptop-.3, 2.6, abs(y0s-ys), .6, 'slate')
+        mesh.box(cx_s, y0s+1, ptop-8, 2.4, 1.4, 16, 'basalt')
+    else:
+        stairs(mesh, xa, xb, y0s, y1s, ptop, z, 'y')
+        rail(mesh, xa, y0s, xa, y1s, ptop, z)
+        rail(mesh, xb, y0s, xb, y1s, ptop, z)
+        mesh.box(cx_s, (ys+y0s)/2, ptop-.3, 2.6, abs(y0s-ys), .6, 'slate')
+        mesh.box(cx_s, y0s-1, ptop-8, 2.4, 1.4, 16, 'basalt')
+
+
+def _seg_dist(px, py, ax, ay, bx, by):
+    dx, dy = bx-ax, by-ay
+    length2 = dx*dx + dy*dy
+    if not length2:
+        return sqrt((px-ax)**2 + (py-ay)**2)
+    t = max(0, min(1, ((px-ax)*dx + (py-ay)*dy)/length2))
+    return sqrt((px-(ax+t*dx))**2 + (py-(ay+t*dy))**2)
+
+
+def _find_street_path(start, goal, blocked, cols, rows, ox, oy, cell):
+    """A* over the obstacle grid; returns cell-centre points or None."""
+    def _cell(px, py):
+        ix = min(cols-1, max(0, int((px-ox)/cell)))
+        iy = min(rows-1, max(0, int((py-oy)/cell)))
+        return ix, iy
+    six, siy = _cell(*start)
+    gix, giy = _cell(*goal)
+    start_i, goal_i = siy*cols+six, giy*cols+gix
+    if start_i == goal_i:
+        return [(ox+(six+.5)*cell, oy+(siy+.5)*cell)]
+    gscore = [float('inf')]*(cols*rows)
+    came = [-1]*(cols*rows)
+    visited = bytearray(cols*rows)
+    gscore[start_i] = 0
+    heap = [((abs(six-gix)+abs(siy-giy))*cell, start_i)]
+    while heap:
+        _f, cur = heapq.heappop(heap)
+        if cur == goal_i:
+            break
+        if visited[cur]:
+            continue
+        visited[cur] = 1
+        cx, cy = cur % cols, cur//cols
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = cx+dx, cy+dy
+            if not (0 <= nx < cols and 0 <= ny < rows):
+                continue
+            ni = ny*cols+nx
+            if blocked[ni] and ni != goal_i:
+                continue
+            ng = gscore[cur] + cell
+            if ng < gscore[ni]:
+                gscore[ni] = ng
+                came[ni] = cur
+                heapq.heappush(heap, (ng + (abs(nx-gix)+abs(ny-giy))*cell, ni))
+    if gscore[goal_i] == float('inf'):
+        return None
+    path = []
+    cur = goal_i
+    while cur != -1:
+        path.append((ox+(cur % cols+.5)*cell, oy+(cur//cols+.5)*cell))
+        cur = came[cur]
+    path.reverse()
+    return path
+
+
+def _merge_street_rects(rects):
+    merged = []
+    for orient in ('h', 'v'):
+        groups = {}
+        for o, fixed, lo, hi in rects:
+            if o == orient:
+                groups.setdefault(fixed, []).append((lo, hi))
+        for fixed, ivs in groups.items():
+            ivs.sort()
+            clo, chi = ivs[0]
+            for lo, hi in ivs[1:]:
+                if lo <= chi+.01:
+                    chi = max(chi, hi)
+                else:
+                    merged.append((orient, fixed, clo, chi))
+                    clo, chi = lo, hi
+            merged.append((orient, fixed, clo, chi))
+    return merged
+
+
+def _street_geometry(mesh, rects):
+    for orient, fixed, lo, hi in rects:
+        length = hi-lo
+        mid = (lo+hi)/2
+        if orient == 'h':
+            mesh.box(mid, fixed, -.315, length, 5, .63, 'slate')
+            for s in (-1, 1):
+                mesh.box(mid, fixed+s*2.41, .235, length, .18, .5, 'bronze')
+            px = lo+5.5
+            while px < hi-2:
+                for s in (-1, 1):
+                    mesh.box(px, fixed+s*1.7, -9.75, 1.4, 1.4, 18.5, 'basalt')
+                    mesh.gem(px, fixed+s*2.41, .62, .09, .09, .09, 'amber', 6, 3)
+                px += 11
+        else:
+            mesh.box(fixed, mid, -.33, 5, length, .63, 'slate')
+            for s in (-1, 1):
+                mesh.box(fixed+s*2.41, mid, .22, .18, length, .5, 'bronze')
+            py = lo+5.5
+            while py < hi-2:
+                for s in (-1, 1):
+                    mesh.box(fixed+s*1.7, py, -9.75, 1.4, 1.4, 18.5, 'basalt')
+                    mesh.gem(fixed+s*2.41, py, .62, .09, .09, .09, 'amber', 6, 3)
+                py += 11
+
+
 def skyline(mesh):
-    blocks = [
-        (-24,42,19,19,5,-13), (25,46,19,22,5,-13), (-32,65,24,22,7,-12), (38,65,25,24,6,-13),
-        (-48,52,25,21,7,-14), (51,57,25,23,7,-14), (-52,89,29,24,8,-16), (50,97,25,25,8,-15),
-        (-45,107,23,22,8,-10), (46,111,24,22,9,-12), (-55,129,20,20,9,-14), (55,132,24,25,9,-11),
-        (-61,143,32,25,9,-10), (59,151,31,27,10,-10), (-74,102,28,26,8,-14), (78,94,30,27,8,-16),
-        (-75,151,32,26,9,-13), (77,157,32,28,9,-18), (-28,178,30,26,11,-11), (29,181,31,28,11,-9),
-        (0,195,34,28,12,-12), (-50,185,31,33,10,-18), (56,190,34,33,10,-15),
-        (-100,155,37,34,9,-14), (105,150,38,33,9,-16), (-74,202,37,34,10,-14), (83,204,37,33,9,-17),
-        (-10,221,40,36,10,-12), (35,218,40,37,10,-15),
-    ]
-    for i, (x,y,w,d,n,h) in enumerate(blocks):
-        hillside(mesh,x,y,w,d,n,h,i*.84)
-    for x, y, xx, yy, deck, base, w, spans in [
-        (-48,54,-26,57,10,-15,4.1,4), (24,52,48,56,12,-15,4.4,4),
-        (-52,84,-31,69,22,0,4.1,4), (35,69,51,94,21,-15,4.5,5),
-        (-49,98,-47,120,15,-15,4.4,4), (48,110,57,131,23,-14,4.2,5),
-        (-51,132,51,138,32,-14,5.1,1), (-50,171,51,173,25,-14,5.1,11),
-        (-74,139,-51,124,24,-14,4.0,5), (51,138,81,151,19,-14,4.2,5),
-        (-27,184,28,188,44,-2,4.5,7), (-51,189,51,193,32,-13,4.6,9),
-    ]:
-        aqueduct(mesh,x,y,xx,yy,deck,base,w,spans,('basalt','indigo',RNG.choice(['aqua','orchid','gold'])))
+    for i, (x, y, w, d, n, h) in enumerate(SKYLINE_BLOCKS):
+        hillside(mesh, x, y, w, d, n, h, i*.84, str(i+1))
+    for _prev, _curr in STAIR_JOBS:
+        _build_hillside_stair(mesh, _prev, _curr)
+    for x, y, xx, yy, deck, base, w, spans in SKYLINE_AQUEDUCTS:
+        aqueduct(mesh, x, y, xx, yy, deck, base, w, spans, ('basalt', 'indigo', RNG.choice(['aqua', 'orchid', 'gold'])))
     mesh.box(0, 95, -20.25, 440, 380, .5, 'abyss')
+
+    # Slopes from the high playable decks down to street level (0), where
+    # the skyline streets run. Bridge and arrival portals are already at 0.
+    portal_slopes = [
+        (['Skyline Stair', -31.5, -26.5, 138, 146, 5.4, 0, 'y'], (-31.5, -26.5, 138, 146, 0, 5.4, 'y', True), (-29, 144.5)),
+        (['Skyline Stair', 26.5, 31.5, 138, 146, 5.4, 0, 'y'], (26.5, 31.5, 138, 146, 0, 5.4, 'y', True), (29, 144.5)),
+        (['Skyline Stair', -2.5, 2.5, 163, 175, 8.1, 0, 'y'], (-2.5, 2.5, 163, 175, 0, 8.1, 'y', True), (0, 173)),
+        (['Skyline Stair', -27, -19, 154.5, 159.5, 0, 8.1, 'x'], (-27, -19, 154.5, 159.5, 0, 8.1, 'x', False), (-25, 157)),
+        (['Skyline Stair', 19, 27, 154.5, 159.5, 8.1, 0, 'x'], (19, 27, 154.5, 159.5, 0, 8.1, 'x', True), (25, 157)),
+    ]
+    for walk, sargs, (px_, py_) in portal_slopes:
+        DYN_WALKS_PORTALS.append(walk)
+        stairs(mesh, *sargs)
+        mesh.box(px_, py_, -8, 2.4, 2.4, 16, 'basalt')
+
+    # Obstacle grid for routing the skyline streets. Streets run at height
+    # 0, the same level as the bridge, arrival court and every hillside
+    # ground-tier deck, so those floors are passable and only their
+    # buildings block the way; elevated decks and stairs are obstacles.
+    cell, ox, oy, cols, rows = 2.5, -132.5, -12.5, 108, 105
+    blocked = bytearray(cols*rows)
+    def _mark(x0, x1, y0, y1, pad):
+        ix0 = max(0, int((x0-pad-ox)//cell))
+        ix1 = min(cols-1, int((x1+pad-ox)//cell))
+        iy0 = max(0, int((y0-pad-oy)//cell))
+        iy1 = min(rows-1, int((y1+pad-oy)//cell))
+        for iy in range(iy0, iy1+1):
+            cyy = oy+(iy+.5)*cell
+            if not (y0-pad <= cyy <= y1+pad):
+                continue
+            for ix in range(ix0, ix1+1):
+                if x0-pad <= ox+(ix+.5)*cell <= x1+pad:
+                    blocked[iy*cols+ix] = 1
+    for walk in WALKS:
+        if len(walk) > 6 or walk[5] != 0:
+            _mark(walk[1], walk[2], walk[3], walk[4], 2.6)
+    for box in BOXES:
+        _mark(box[0], box[1], box[2], box[3], 2.5)
+    for x0, x1, y0, y1 in [
+        (6.8, 13.8, 55, 72.5), (-13.8, -6.8, 55, 72.5),
+        (15.4, 22, 67, 75), (15.4, 22, 86, 94), (-22, -15.4, 67, 75), (-22, -15.4, 86, 94),
+        (6.8, 23, 99.3, 106.8), (-23, -6.8, 99.3, 106.8), (-6.6, 6.6, 99.8, 106.6),
+    ]:
+        _mark(x0, x1, y0, y1, 2.5)
+    for bx0, bx1, by0, by1, bz0, bz1 in DYN_BOXES:
+        if bz0 <= 0 <= bz1:
+            _mark(bx0, bx1, by0, by1, 2.5)
+    for ccx, ccy, cr, cz0, cz1 in DYN_CIRCLES:
+        if not (cz0 <= 0 <= cz1):
+            continue
+        rr = cr+2.5
+        ix0 = max(0, int((ccx-rr-ox)//cell))
+        ix1 = min(cols-1, int((ccx+rr-ox)//cell))
+        iy0 = max(0, int((ccy-rr-oy)//cell))
+        iy1 = min(rows-1, int((ccy+rr-oy)//cell))
+        for iy in range(iy0, iy1+1):
+            cyy = oy+(iy+.5)*cell
+            for ix in range(ix0, ix1+1):
+                cxx = ox+(ix+.5)*cell
+                if (cxx-ccx)**2 + (cyy-ccy)**2 < rr*rr:
+                    blocked[iy*cols+ix] = 1
+    for iy in range(rows):
+        cy_ = oy+(iy+.5)*cell
+        for ix in range(cols):
+            if blocked[iy*cols+ix]:
+                continue
+            cx_ = ox+(ix+.5)*cell
+            if any(_seg_dist(cx_, cy_, ax, ay, bx_, by_) < 3.4 for ax, ay, bx_, by_, *_ in SKYLINE_AQUEDUCTS):
+                blocked[iy*cols+ix] = 1
+
+    portal_exits = [(-4, 18), (4, 18), (-9, 44), (9, 44), (-29, 146), (29, 146), (0, 175), (-27, 157), (27, 157)]
+
+    def _approach(side, u0, v0, deck_rx, deck_ry):
+        if side == 'south':
+            walk = ['Skyline Street', u0-2.5, u0+2.5, v0-deck_ry-6.5, v0-deck_ry+2, 0]
+            slab = (u0-2.5, u0+2.5, v0-deck_ry-6.5, v0-deck_ry)
+        elif side == 'north':
+            walk = ['Skyline Street', u0-2.5, u0+2.5, v0+deck_ry-2, v0+deck_ry+6.5, 0]
+            slab = (u0-2.5, u0+2.5, v0+deck_ry, v0+deck_ry+6.5)
+        elif side == 'west':
+            walk = ['Skyline Street', u0-deck_rx-6.5, u0-deck_rx+2, v0-2.5, v0+2.5, 0]
+            slab = (u0-deck_rx-6.5, u0-deck_rx, v0-2.5, v0+2.5)
+        else:
+            walk = ['Skyline Street', u0+deck_rx-2, u0+deck_rx+6.5, v0-2.5, v0+2.5, 0]
+            slab = (u0+deck_rx, u0+deck_rx+6.5, v0-2.5, v0+2.5)
+        DYN_WALKS_STREETS.append(walk)
+        sx0, sx1, sy0, sy1 = slab
+        mesh.box((sx0+sx1)/2, (sy0+sy1)/2, -.32, sx1-sx0, sy1-sy0, .64, 'slate')
+        if sx1-sx0 > sy1-sy0:
+            for s in (-1, 1):
+                mesh.box((sx0+sx1)/2, (sy0+sy1)/2+s*2.41, .23, sx1-sx0, .18, .5, 'bronze')
+            for px in (sx0+1.5, sx1-1.5):
+                for s in (-1, 1):
+                    mesh.box(px, (sy0+sy1)/2+s*1.7, -6.5, 1.4, 1.4, 12, 'basalt')
+        else:
+            for s in (-1, 1):
+                mesh.box((sx0+sx1)/2+s*2.41, (sy0+sy1)/2, .23, .18, sy1-sy0, .5, 'bronze')
+            for py in (sy0+1.5, sy1-1.5):
+                for s in (-1, 1):
+                    mesh.box((sx0+sx1)/2+s*1.7, py, -6.5, 1.4, 1.4, 12, 'basalt')
+
+    street_rects = []
+    for bi, (bx, by, bw, bd, _bn, _bh) in enumerate(SKYLINE_BLOCKS):
+        label, u0, v0, deck_rx, deck_ry, _top0 = BLOCK_TIER0[bi]
+        gates = {'south': (u0, v0-deck_ry-4), 'north': (u0, v0+deck_ry+4),
+                 'west': (u0-deck_rx-4, v0), 'east': (u0+deck_rx+4, v0)}
+        # Try every portal/gate pairing, closest gate approach first.
+        candidates = sorted(
+            ((p, s) for p in portal_exits for s in ('south', 'north', 'west', 'east')),
+            key=lambda ps: (ps[0][0]-gates[ps[1]][0])**2 + (ps[0][1]-gates[ps[1]][1])**2)
+        for p, side in candidates:
+            path = _find_street_path(p, gates[side], blocked, cols, rows, ox, oy, cell)
+            if path is None:
+                continue
+            if len(path) >= 2:
+                runs = []
+                run_start, prev_p, pdir = path[0], path[0], None
+                for pt in path[1:]:
+                    d = (0 if pt[0] == prev_p[0] else (1 if pt[0] > prev_p[0] else -1),
+                         0 if pt[1] == prev_p[1] else (1 if pt[1] > prev_p[1] else -1))
+                    if pdir is not None and d != pdir:
+                        runs.append((run_start, prev_p))
+                        run_start = prev_p
+                    pdir, prev_p = d, pt
+                runs.append((run_start, prev_p))
+                for ri, (a, b) in enumerate(runs):
+                    ext_a = 5 if ri == 0 else 2.5
+                    ext_b = 5 if ri == len(runs)-1 else 2.5
+                    if a[1] == b[1]:
+                        lo, hi = (a[0]-ext_a, b[0]+ext_b) if b[0] >= a[0] else (b[0]-ext_b, a[0]+ext_a)
+                        street_rects.append(('h', a[1], lo, hi))
+                    else:
+                        lo, hi = (a[1]-ext_a, b[1]+ext_b) if b[1] >= a[1] else (b[1]-ext_b, a[1]+ext_a)
+                        street_rects.append(('v', a[0], lo, hi))
+            _approach(side, u0, v0, deck_rx, deck_ry)
+            break
+        else:
+            raise RuntimeError(f'No skyline street reaches hillside block {label}')
+
+    merged = _merge_street_rects(street_rects)
+    for orient, fixed, lo, hi in merged:
+        if orient == 'h':
+            DYN_WALKS_STREETS.append(['Skyline Street', lo, hi, fixed-2.5, fixed+2.5, 0])
+        else:
+            DYN_WALKS_STREETS.append(['Skyline Street', fixed-2.5, fixed+2.5, lo, hi, 0])
+    _street_geometry(mesh, merged)
 
 
 def build():
@@ -1013,7 +1411,9 @@ def export(root=ROOT):
                                       export_draco_position_quantization=16)
     if result != {'FINISHED'}:
         raise RuntimeError(f'glTF export failed: {result}')
-    nav = dict(walks=WALKS, boxes=BOXES, circles=CIRCLES, spawns=SPAWNS)
+    nav = dict(walks=WALKS+DYN_WALKS_STREETS+DYN_WALKS_TIERS+DYN_WALKS_PORTALS,
+               terraces=TERRACES, boxes=BOXES+DYN_BOXES, circles=CIRCLES+DYN_CIRCLES,
+               spawns=SPAWNS)
     (root/'shared/district.json').write_text(json.dumps(nav, indent=2)+'\n', encoding='utf-8')
     scene = bpy.context.scene
     print(f'{target.name}: {target.stat().st_size:,} bytes; {sum(len(o.data.polygons) for o in scene.objects if o.type == "MESH"):,} Blender mesh faces')
