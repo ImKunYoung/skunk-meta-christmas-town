@@ -223,3 +223,115 @@ test('4x expanded city: every building interior, doorstep, cafe, supermarket, me
   const missingBenches = benches.filter(b => !canReach(grid, b.x, b.north, b.floor, 2.4, 0.6, false)).map(b => b.id);
   assert.deepEqual(missingBenches, [], `unreachable benches: ${missingBenches.join(', ')}`);
 });
+
+test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions, zero folded quads, and clear trolley clearance', () => {
+  const { walks, quads = [], transit = {} } = district;
+  const alleys = new Map();
+  for (const q of quads) {
+    if (q[0].includes('Casa')) continue;
+    let list = alleys.get(q[0]);
+    if (!list) alleys.set(q[0], list = []);
+    list.push(q);
+  }
+
+  const bbox = pts => [
+    Math.min(...pts.map(p => p[0])), Math.max(...pts.map(p => p[0])),
+    Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[1])),
+  ];
+  const ccw = (a, b, c) => (c[1] - a[1]) * (b[0] - a[0]) > (b[1] - a[1]) * (c[0] - a[0]);
+  const segCross = (a, b, c, d) => ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+  const inPoly = (x, y, poly) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i];
+      const [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  const polysOverlap = (p1, p2) => {
+    const b1 = bbox(p1);
+    const b2 = bbox(p2);
+    if (b1[1] < b2[0] || b2[1] < b1[0] || b1[3] < b2[2] || b2[3] < b1[2]) return false;
+    for (const p of p1) if (inPoly(p[0], p[1], p2)) return true;
+    for (const p of p2) if (inPoly(p[0], p[1], p1)) return true;
+    for (let i = 0; i < p1.length; i++) {
+      for (let j = 0; j < p2.length; j++) {
+        if (segCross(p1[i], p1[(i + 1) % p1.length], p2[j], p2[(j + 1) % p2.length])) return true;
+      }
+    }
+    return false;
+  };
+  const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+  const alleyWalkOverlaps = [];
+  const foldedQuads = [];
+  for (const [name, qs] of alleys) {
+    const body = qs.slice(2);
+    for (let i = 0; i < body.length; i++) {
+      const q = body[i];
+      const pts = [[q[1], q[2]], [q[3], q[4]], [q[5], q[6]], [q[7], q[8]]];
+      const cs = [0, 1, 2, 3].map(k => cross2(pts[k], pts[(k + 1) % 4], pts[(k + 2) % 4]));
+      const el = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+      const er = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]);
+      if (!(cs.every(c => c > 0.1) || cs.every(c => c < -0.1)) || Math.min(el, er) < 0.75) {
+        foldedQuads.push(`${name}#${i}`);
+      }
+      if (i === 0 || i === body.length - 1) continue;
+      const qz0 = Math.min(q[9], q[10]);
+      const qz1 = Math.max(q[9], q[10]);
+      for (const w of walks) {
+        const wz0 = Math.min(w[5], w[6] ?? w[5]);
+        const wz1 = Math.max(w[5], w[6] ?? w[5]);
+        if (qz1 + 3.2 < wz0 || wz1 + 3.2 < qz0) continue;
+        const wpoly = [[w[1], w[3]], [w[2], w[3]], [w[2], w[4]], [w[1], w[4]]];
+        if (polysOverlap(pts, wpoly)) alleyWalkOverlaps.push(`${name}#${i} vs ${w[0]}`);
+      }
+    }
+  }
+  assert.deepEqual(foldedQuads, [], `folded or pinched alley quads: ${foldedQuads.join(', ')}`);
+  assert.deepEqual(alleyWalkOverlaps, [], `mid-alley overlaps with walks: ${alleyWalkOverlaps.slice(0, 5).join(', ')}`);
+
+  const alleyAlleyOverlaps = [];
+  const names = [...alleys.keys()];
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const a1 = alleys.get(names[i]).slice(2);
+      const a2 = alleys.get(names[j]).slice(2);
+      outer: for (const q1 of a1) {
+        const p1 = [[q1[1], q1[2]], [q1[3], q1[4]], [q1[5], q1[6]], [q1[7], q1[8]]];
+        const z10 = Math.min(q1[9], q1[10]);
+        const z11 = Math.max(q1[9], q1[10]);
+        for (const q2 of a2) {
+          const z20 = Math.min(q2[9], q2[10]);
+          const z21 = Math.max(q2[9], q2[10]);
+          if (z11 + 3.2 < z20 || z21 + 3.2 < z10) continue;
+          const p2 = [[q2[1], q2[2]], [q2[3], q2[4]], [q2[5], q2[6]], [q2[7], q2[8]]];
+          if (polysOverlap(p1, p2)) {
+            alleyAlleyOverlaps.push(`${names[i]} x ${names[j]}`);
+            break outer;
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(alleyAlleyOverlaps, [], `alley-vs-alley overlaps: ${alleyAlleyOverlaps.join(', ')}`);
+
+  // Verify Trolley track stays vertically clear of every walkable surface outside station track bays
+  const trolleyHits = [];
+  for (const [tx, ty, tz] of transit.trolley?.points ?? []) {
+    const inStation = (tx >= 116 && tx <= 128 && ty >= 96 && ty <= 148 && Math.abs(tz - 2.7) < 0.6)
+      || (tx >= -158 && tx <= -142 && ty >= 110 && ty <= 136 && Math.abs(tz - 2.7) < 0.6)
+      || (tx >= 74 && tx <= 110 && ty >= 338 && ty <= 352 && Math.abs(tz - 11.7) < 0.6);
+    if (inStation) continue;
+    for (const w of walks) {
+      const wz0 = Math.min(w[5], w[6] ?? w[5]);
+      const wz1 = Math.max(w[5], w[6] ?? w[5]);
+      if (tx >= w[1] - 1.8 && tx <= w[2] + 1.8 && ty >= w[3] - 1.8 && ty <= w[4] + 1.8
+          && tz - 1.0 <= wz1 + 2.4 && tz + 3.6 >= wz0) {
+        trolleyHits.push(`(${tx},${ty},${tz}) vs ${w[0]}`);
+      }
+    }
+  }
+  assert.deepEqual(trolleyHits, [], `trolley collisions: ${trolleyHits.slice(0, 5).join(', ')}`);
+});

@@ -26,6 +26,7 @@ from coco_geom import (
     cobbles,
     cypress,
     deck,
+    deck_rails,
     fairy_strip,
     flowers,
     frame,
@@ -73,10 +74,10 @@ def crossing(mesh, inst_col, archetypes):
               RNG.random() * 2 * pi, RNG.choice(PETALS))
     mesh.box(0, -7.95, 0.62, 8.3, 0.12, 0.14, 'bronze')
     rail(mesh, -4.15, -7.91, 4.15, -7.91, 0, lamp_color='peach')
-    # Dramatic flanking distant marigold aqueducts across the abyss
-    for sx, yy, heading in [(-24, 9, 0.29), (25, 10, -0.32), (56, 22, -0.50), (-58, 26, 0.46)]:
-        aqueduct(mesh, sx, yy - 38, sx + sin(heading) * 78, yy + 74, -4.8, -20,
-                 5.0, 14, ('wine', 'coral', 'petal0'), glow_trim='peach')
+    # Dramatic flanking distant marigold aqueducts framing the Marigold Bridge south of the city
+    for sx, yy, heading in [(-24, -4, 0.24), (25, -3, -0.26), (56, 2, -0.34), (-58, 4, 0.32)]:
+        aqueduct(mesh, sx, yy - 42, sx + sin(heading) * 32, yy + 22, -4.8, -20,
+                 5.0, 9, ('wine', 'coral', 'petal0'), glow_trim='peach')
 
 
 def arrival(mesh, collection, inst_col, materials, archetypes):
@@ -341,6 +342,11 @@ def lantern_balcony(mesh, inst_col, archetypes, s):
         place_enterable_house(inst_col, mesh.layout, archetypes, s * 15.15, y, high,
                               angle=-s * pi / 2, variant=(i + (3 if s > 0 else 0)),
                               name_prefix='Balcony', room_label='Lantern Balcony Casa')
+    # Solid architectural stone foundation slabs + rear pilasters supporting all Balcony houses (zero floating!)
+    slab(mesh, *mirrored(s, 13.03, 17.55), 54.8, 79.4, high, pave=False)
+    slab(mesh, *mirrored(s, 13.03, 17.55), 85.8, 91.5, high, pave=False)
+    for py in (55.4, 67.0, 78.8, 86.2, 91.0):
+        mesh.box(s * 17.2, py, (0.9 + high - 0.52) * 0.5, 0.52, 0.52, high - 0.52 - 0.9, 'basalt')
     # Cozy overlook bench at the north alcove of each Lantern Balcony
     place_bench(inst_col, mesh.layout, archetypes, f'balcony-n-{"e" if s > 0 else "w"}',
                 'Lantern Balcony Overlook Bench', s * 11.45, 91.0, high, 0.0, 'Sit & Overlook Plaza')
@@ -366,11 +372,10 @@ def district(mesh, collection, inst_col, materials, archetypes):
         slab(mesh, *mirrored(s, 9.12, 13.54), 56, 68, 0.9)
         rail(mesh, s * 6.5, 56, s * 13.54, 56, 0.9)
         for i, y in enumerate((58.8, 65.0, 71.2)):
-            # Enterable Lantern Street & Plaza Corner Shops (2-story variants so roofs clear Lantern Balcony at z=9!)
-            two_story = (0, 1, 2, 3, 5, 7)
+            # Enterable Lantern Street & Plaza Corner Shops (2-story flat-cornice variants clearing Lantern Balcony at z=9!)
             place_enterable_house(inst_col, mesh.layout, archetypes, s * 11.15, y, 0.9,
-                                  angle=-s * pi / 2, variant=two_story[(i + (0 if s < 0 else 3)) % len(two_story)],
-                                  name_prefix='LanternSt', room_label='Lantern Street Shop')
+                                  angle=-s * pi / 2, variant=i + (0 if s < 0 else 3),
+                                  name_prefix='LanternSt', room_label='Lantern Street Shop', tier='under_balcony')
         # Curb-aligned streetlamps tucked cleanly between shop fronts (zero mid-road poles!)
         for ly, lcol in ((56.4, 'amber'), (61.9, 'aqua'), (67.9, 'amber')):
             lamp(mesh, s * 8.65, ly, 0.9, lcol, collide=False)
@@ -378,8 +383,8 @@ def district(mesh, collection, inst_col, materials, archetypes):
             deck(mesh, 'Plaza of Memories', *mirrored(s, 15, 20.2), south, north, 0.9)
             rail(mesh, s * 20.17, south + 0.04, s * 20.17, north - 0.04, 0.9)
             place_enterable_house(inst_col, mesh.layout, archetypes, s * 17.95, y, 0.9,
-                                  angle=-s * pi / 2, variant=i + 2 + (0 if s < 0 else 5),
-                                  name_prefix='PlazaHouse', room_label='Plaza Casa')
+                                  angle=-s * pi / 2, variant=i + 2 + (0 if s < 0 else 3),
+                                  name_prefix='PlazaHouse', room_label='Plaza Casa', tier='under_balcony')
         rail(mesh, s * 15, 68.19, s * 20.17, 68.19, 0.9)
         rail(mesh, s * 18.93, 73.04, s * 20.17, 73.04, 0.9)
         rail(mesh, s * 18.93, 86.96, s * 20.17, 87.04, 0.9)
@@ -545,6 +550,10 @@ def gallery_balcony(mesh, inst_col, archetypes, s, base):
     place_enterable_house(inst_col, mesh.layout, archetypes, s * 31.8, 132.9, high,
                           angle=-s * pi / 2, wide=True, variant=0 if s > 0 else 1,
                           name_prefix='GalleryHigh', room_label='Gallery Balcony Casa')
+    # Supporting stone foundation slab + rear columns grounding GalleryHigh cleanly to the Gallery deck!
+    slab(mesh, *mirrored(s, 29.2, 34.6), 129.6, 136.2, high, pave=False)
+    for py in (130.0, 135.8):
+        mesh.box(s * 34.25, py, (base + high - 0.52) * 0.5, 0.52, 0.52, high - 0.52 - base, 'basalt')
 
 
 def upper_district(mesh, collection, inst_col, materials, archetypes):
@@ -559,12 +568,18 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
         rail(mesh, s * 30.965, 99, s * 30.965, 111, low, plaza, 'aqua')
         rail(mesh, s * 31.0, 111.04, s * 31.95, 111.04, plaza)
         rail(mesh, s * 31.96, 111.06, s * 31.96, 120.96, plaza)
-        # Leave curved promenade openings at x=±41, y=128.7..133.3 matching alley width 4.6m!
-        rail(mesh, s * 31.98, 121.04, s * 40.96, 121.04, plaza)
+        # Clean openings on West Gallery south edge (x∈[-38.8,-34.2] for Mercado de Guitarras)
+        # and on BOTH Gallery north edges (x∈[±38.8,±34.2] for Sendero del Cenote & Acceso Túnel),
+        # keeping x=±40.96 completely clear of the gallery_balcony switchback stairs!
+        if s < 0:
+            rail(mesh, -31.98, 121.04, -34.2, 121.04, plaza)
+            rail(mesh, -38.8, 121.04, -40.96, 121.04, plaza)
+        else:
+            rail(mesh, 31.98, 121.04, 40.96, 121.04, plaza)
         rail(mesh, s * 40.96, 121.04, s * 40.96, 123.6, plaza)
-        rail(mesh, s * 40.96, 125.8, s * 40.96, 128.7, plaza)
-        rail(mesh, s * 40.96, 133.3, s * 40.96, 137.95, plaza)
-        rail(mesh, s * 40.96, 137.95, s * 17.04, 137.95, plaza)
+        rail(mesh, s * 40.96, 125.8, s * 40.96, 137.95, plaza)
+        rail(mesh, s * 40.96, 137.95, s * 38.8, 137.95, plaza)
+        rail(mesh, s * 34.2, 137.95, s * 17.04, 137.95, plaza)
         rail(mesh, s * 16.96, 138.04, s * 16.96, 141.96, plaza)
         rail(mesh, s * 16.96, 141.96, s * 6.04, 141.96, plaza)
         rail(mesh, s * 5.96, 142, s * 5.96, 151, plaza, crest, 'peach')
@@ -575,9 +590,9 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
             rail(mesh, s * 18.96, 160.2, s * 18.96, 162.95, crest)
         else:
             rail(mesh, s * 18.96, 151.05, s * 18.96, 162.95, crest)
-        for a in (33.7, 37.6):
+        for a in (33.5, 39.8):
             skull_baluster(mesh, s * a, 137.97, plaza, pi / 2)
-        for a, b in [(34.5, 121.22), (37, 121.22), (39.4, 121.22), (15.65, 141.72)]:
+        for a, b in [(32.8, 121.22), (39.8, 121.22), (15.65, 141.72)]:
             flowers(mesh, s * a, b, plaza + 0.023, 0.29, 18)
         # Enterable Lantern Quarter Houses!
         for i, x in enumerate((12.52, 18.56)):
@@ -586,7 +601,7 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
                                   name_prefix='LanternQtr', room_label='Lantern Quarter Casa')
         place_enterable_house(inst_col, mesh.layout, archetypes, s * 31.2, 132.38, plaza,
                               angle=-s * pi / 2, wide=True, variant=1 if s > 0 else 0,
-                              name_prefix='GalleryCasa', room_label='Gallery Casa')
+                              name_prefix='GalleryCasa', room_label='Gallery Casa', tier='wide_under')
         gallery_balcony(mesh, inst_col, archetypes, s, plaza)
 
         # Enterable Crown Overlook Twin Towers (open door facing north onto Crown Overlook at y=153.24!)
@@ -749,7 +764,13 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
             mesh.box(tx, ty, z + 0.015, tile - 0.02, tile - 0.02, 0.03,
                      'marble-w' if (ix + iy) % 2 == 0 else 'marble-b')
     # Warm stone platform paving on East side
-    paving(mesh, cx + 4.0, cx + hw, cy - hd, cy + hd, z + 0.01, 2.4)
+    paving(mesh, cx + 4.0, cx + hw, cy - hd, cy + hd, z, 2.4)
+    # Perimeter guard rails on exposed North/South platform ends (leaving track bay & Pasarela Norte open!)
+    rail(mesh, cx - hw + 0.05, cy - hd + 0.05, cx - 4.2, cy - hd + 0.05, z, lamp_color='amber', sparse=True)
+    rail(mesh, cx + 4.2, cy - hd + 0.05, cx + hw - 0.05, cy - hd + 0.05, z, lamp_color='amber', sparse=True)
+    rail(mesh, cx - hw + 0.05, cy + hd - 0.05, cx - 16.2, cy + hd - 0.05, z, lamp_color='aqua', sparse=True)
+    rail(mesh, cx - 11.8, cy + hd - 0.05, cx - 4.2, cy + hd - 0.05, z, lamp_color='aqua', sparse=True)
+    rail(mesh, cx + 4.2, cy + hd - 0.05, cx + hw - 0.05, cy + hd - 0.05, z, lamp_color='aqua', sparse=True)
     # Glowing platform safety trims along track edges
     for side in (-1, 1):
         mesh.box(cx + side * 4.12, cy, z + 0.025, 0.24, hd * 2 - 12.0, 0.04, 'neon-gold')
@@ -775,12 +796,14 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
         if i < 8:
             arch(mesh, frame(cx, ry + 2.75, 0), 0, z + vault_h + 0.35, hw - 0.2, 10.7, 0.12, 5.1, 'glass-violet', segs=12)
     # Dramatic glowing magenta/violet stained-glass rose arches on West & East outer walls (Image 6!)
+    # West side opens twin dedicated bays at j==1 (y=114, Avenida de la Estación) & j==3 (y=130, Rampa Ciudad Baja);
+    # East side opens central bay at j==2 (y=122, Café de la Estación)!
     for side in (-1, 1):
         wx = cx + side * (hw - 0.22)
         for j in range(5):
             wy = cy - 16.0 + j * 8.0
-            # Leave wide open 5m entrances in the middle (j == 2) on BOTH West & East sides!
-            if j == 2:
+            is_portal = (side < 0 and j in (1, 3)) or (side > 0 and j == 2)
+            if is_portal:
                 mesh.box(wx, wy, z + 4.4, 0.45, 6.2, 0.35, 'neon-gold')
                 continue
             mesh.box(wx, wy, z + 2.1, 0.42, 6.8, 4.2, 'basalt')
@@ -828,11 +851,14 @@ def grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-1', 'Concourse Café Bistro 1', cx + 12.2, cy - 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'station-bistro-2', 'Concourse Café Bistro 2', cx + 12.2, cy + 3.6, z, pi / 2, 'Sip Espresso Before Boarding')
 
-    # Station Sign & Interior reachability point
-    sign(collection, materials, 'ESTACION CENTRAL', cx - hw - 0.3, cy, z + 5.6, 0.85, 'neon-gold', rot_z=-pi / 2)
+    # Station Sign mounted cleanly on a dark cornice frieze above the stained-glass windows (zero overlap!)
+    mesh.box(cx - hw - 0.12, cy, z + 9.95, 0.34, 11.4, 1.35, 'basalt')
+    mesh.box(cx - hw - 0.28, cy, z + 10.62, 0.10, 11.5, 0.12, 'neon-gold')
+    mesh.box(cx - hw - 0.28, cy, z + 9.28, 0.10, 11.5, 0.12, 'neon-gold')
+    sign(collection, materials, 'ESTACION CENTRAL', cx - hw - 0.32, cy, z + 9.62, 0.85, 'neon-gold', rot_z=-pi / 2)
     mesh.layout.interiors.append((cx - 9.0, cy, z))
     mesh.layout.interiors.append((cx + 9.0, cy, z))
-    mesh.layout.entrances.append((cx - hw - 1.2, cy, z))
+    mesh.layout.entrances.append((cx - hw - 1.2, cy - 8.25, z))
     mesh.layout.add_spot(
         'grand-central-station', 'Estación Central de los Muertos',
         '중앙 기차·트램역 · Grand Central Trolley Hall',
@@ -1088,12 +1114,17 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     Hundreds of glowing golden candles & marigold flower shrines lining the grand stone terrace
     leading into a soaring ENTERABLE Baroque Mausoleum bathed in golden candlelight!
     """
-    # Wide candlelit cemetery plaza terrace
+    # Wide candlelit cemetery plaza terrace with complete perimeter guard rails
     deck(mesh, 'Gran Panteón de las Velas', cx - 26.0, cx + 26.0, cy - 30.0, cy + 16.0, z, pave=True)
-    for side in (-1, 1):
-        rail(mesh, cx + side * 26.0, cy - 30.0, cx + side * 26.0, cy - 6.0, z, lamp_color='amber', sparse=True)
-        rail(mesh, cx + side * 26.0, cy + 2.0, cx + side * 26.0, cy + 16.0, z, lamp_color='amber', sparse=True)
-    rail(mesh, cx - 26.0, cy + 16.0, cx + 26.0, cy + 16.0, z, lamp_color='amber', sparse=True)
+    deck_rails(
+        mesh, cx - 26.0, cx + 26.0, cy - 30.0, cy + 16.0, z,
+        openings={
+            'south': [(cx - 2.7, cx + 2.7)],
+            'west': [(cy - 4.3, cy + 0.3)],
+            'east': [(cy - 4.4, cy + 0.4)],
+        },
+        lamp_color='amber', sparse=True,
+    )
     aqueduct(mesh, cx - 24, cy - 10, cx + 24, cy - 10, z - 0.5, -20, 6.0, 6, ('basalt', 'bronze', 'stone'), glow_trim='amber')
 
     # Sea of golden candles, miniature glowing family shrines & marigolds flanking the central avenue (Image 0!)
@@ -1169,21 +1200,36 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
 
 
 def cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4):
-    """Enterable glowing turquoise-violet Cenote Crystal Cave arching over the winding West-North path!"""
-    deck(mesh, 'Cenote Crystal Cave', cx - 10.0, cx + 10.0, cy - 11.0, cy + 11.0, z, pave=False)
-    paving(mesh, cx - 10.0, cx + 10.0, cy - 11.0, cy + 11.0, z, 1.8)
-    # Organic cavernous rock dome arching over the path (open south & north!)
-    for i in range(6):
-        ry = cy - 9.0 + i * 3.6
-        arch(mesh, frame(cx, ry, 0), 0, z, 9.2, 7.8 + sin(i) * 0.9, 1.4, 3.8, 'basalt', segs=10)
-    # Glowing turquoise & violet stalagmite crystals along cave walls
+    """Enterable glowing turquoise-violet Cenote Crystal Cave with 4-way open crystal portals!"""
+    deck(mesh, 'Cenote Crystal Cave', cx - 10.0, cx + 10.0, cy - 11.0, cy + 11.0, z, pave=True)
+    deck_rails(
+        mesh, cx - 10.0, cx + 10.0, cy - 11.0, cy + 11.0, z,
+        openings={
+            'south': [(cx - 2.2, cx + 2.2)],
+            'north': [(cx - 2.4, cx + 2.4)],
+            'west': [(cy - 2.2, cy + 2.2)],
+            'east': [(cy - 2.2, cy + 2.2)],
+        },
+        lamp_color='aqua', sparse=True,
+    )
+    # Organic cavernous rock arches flanking North & South + elevated central vault leaving open West/East portals!
+    for ry in (cy - 9.2, cy - 6.0, cy + 6.0, cy + 9.2):
+        arch(mesh, frame(cx, ry, 0), 0, z, 9.2, 7.8, 1.35, 3.2, 'basalt', segs=10)
+    # Raised central lantern vault overhead spanning cleanly across West/East openings (spring at z+4.2!)
+    for ry in (cy - 1.8, cy + 1.8):
+        arch(mesh, frame(cx, ry, 0), 0, z + 4.2, 9.2, 4.6, 1.15, 3.4, 'basalt', segs=10)
+        arch(mesh, frame(cx, ry, 0), 0, z + 4.1, 8.9, 4.4, 0.14, 0.22, 'aqua', segs=10)
+    # Glowing crystal portal archways framing West & East side entrances
     for side in (-1, 1):
-        for i in range(5):
-            cy2 = cy - 8.0 + i * 4.0
-            cx2 = cx + side * (7.2 + (i % 2) * 0.8)
-            col = 'aqua' if i % 2 == 0 else 'violet'
-            mesh.drum(cx2, cy2, z + 1.6, 0.72, 0.72, 3.2, col, 6, 0.15)
-            mesh.drum(cx2 - side * 0.5, cy2 + 0.5, z + 0.9, 0.42, 0.42, 1.8, 'fuchsia' if i % 3 == 0 else 'aqua', 6, 0.15)
+        arch(mesh, frame(cx + side * 9.5, cy, pi / 2), 0, z, 3.6, 4.2, 0.48, 0.9, 'slate', segs=10)
+        arch(mesh, frame(cx + side * 9.5, cy, pi / 2), 0, z, 3.45, 4.05, 0.12, 0.22, 'aqua', segs=10)
+    # Glowing turquoise & violet stalagmite crystals in the 4 cave corners (clear of all 4 portals!)
+    for side in (-1, 1):
+        for dy, col in ((-8.2, 'aqua'), (-4.6, 'violet'), (4.6, 'violet'), (8.2, 'aqua')):
+            cy2 = cy + dy
+            cx2 = cx + side * 7.6
+            mesh.drum(cx2, cy2, z + 1.6, 0.70, 0.70, 3.2, col, 6, 0.15)
+            mesh.drum(cx2 - side * 0.45, cy2 + (0.45 if dy < 0 else -0.45), z + 0.9, 0.40, 0.40, 1.8, 'fuchsia', 6, 0.15)
             mesh.layout.circles.append((cx2, cy2, 0.85, z, z + 3.2))
     mesh.layout.add_spot(
         'cenote-cave', 'Cenote Crystal Cave',
@@ -1193,8 +1239,19 @@ def cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4):
 
 
 def marigold_tunnel(mesh, cx=56.0, cy=120.0, z=5.4):
-    """Glowing arched Marigold Lantern Vault Tunnel connecting East Gallery to the East Promenades!"""
+    """Glowing arched Marigold Lantern Vault Tunnel + open North Portal Plaza connecting East Gallery & Promenades!"""
     deck(mesh, 'Marigold Vault Tunnel', cx - 4.2, cx + 4.2, cy - 12.0, cy + 12.0, z, pave=True)
+    # Open North Portal Plaza (y = 132..146) so Acceso Túnel & Sendero de los Arcos connect cleanly outside tunnel walls!
+    deck(mesh, 'Marigold Vault Tunnel', cx - 4.2, cx + 4.2, cy + 12.0, cy + 26.0, z, pave=True)
+    deck_rails(
+        mesh, cx - 4.2, cx + 4.2, cy + 12.0, cy + 26.0, z,
+        openings={
+            'south': [(cx - 4.2, cx + 4.2)],
+            'west': [(cy + 19.7, cy + 24.3)],
+            'north': [(cx - 2.2, cx + 2.2)],
+        },
+        lamp_color='amber',
+    )
     for i in range(7):
         ry = cy - 10.5 + i * 3.5
         arch(mesh, frame(cx, ry, 0), 0, z, 4.0, 4.4, 0.55, 3.3, 'wine', segs=10)
@@ -1211,10 +1268,14 @@ def marigold_tunnel(mesh, cx=56.0, cy=120.0, z=5.4):
 def fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=118.0, cy=388.0, z=11.7):
     """Grand North-East Fiesta Musical Stage & Dancing Plaza!"""
     deck(mesh, 'Plaza de la Música', cx - 22.0, cx + 22.0, cy - 20.0, cy + 20.0, z, pave=True)
-    rail(mesh, cx - 22.0, cy + 20.0, cx + 22.0, cy + 20.0, z, lamp_color='fuchsia', sparse=True)
-    rail(mesh, cx + 22.0, cy - 20.0, cx + 22.0, cy - 16.0, z, lamp_color='fuchsia', sparse=True)
-    rail(mesh, cx + 22.0, cy - 8.0, cx + 22.0, cy + 4.0, z, lamp_color='fuchsia', sparse=True)
-    rail(mesh, cx + 22.0, cy + 12.0, cx + 22.0, cy + 20.0, z, lamp_color='fuchsia', sparse=True)
+    deck_rails(
+        mesh, cx - 22.0, cx + 22.0, cy - 20.0, cy + 20.0, z,
+        openings={
+            'south': [(cx - 22.0, cx - 10.0)],
+            'east': [(cy - 14.4, cy - 9.6), (cy + 5.6, cy + 10.4)],
+        },
+        lamp_color='fuchsia', sparse=True,
+    )
     # Raised illuminated concert stage
     mesh.box(cx, cy + 12.5, z + 0.55, 16.0, 8.0, 1.1, 'wine')
     mesh.box(cx, cy + 8.5, z + 1.12, 16.2, 0.25, 0.14, 'neon-gold')
