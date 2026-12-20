@@ -645,6 +645,37 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
             mesh.box(px, py, pz + 1.03, 0.14, 0.14, 0.14, lamp_color, ang)
 
 
+def deck_rails(mesh, x0, x1, y0, y1, z, openings=None, lamp_color='amber', sparse=False):
+    """Perimeter guard rails around all 4 edges of a rectangular deck with exact openings."""
+    openings = openings or {}
+    inset = 0.04
+
+    def emit(side, fixed, lo, hi):
+        gaps = sorted(openings.get(side, ()))
+        cur = lo
+        for g0, g1 in gaps:
+            if g1 <= cur:
+                continue
+            if g0 >= hi:
+                break
+            if g0 - cur > 0.18:
+                if side in ('south', 'north'):
+                    rail(mesh, cur, fixed, g0, fixed, z, lamp_color=lamp_color, sparse=sparse)
+                else:
+                    rail(mesh, fixed, cur, fixed, g0, z, lamp_color=lamp_color, sparse=sparse)
+            cur = max(cur, g1)
+        if hi - cur > 0.18:
+            if side in ('south', 'north'):
+                rail(mesh, cur, fixed, hi, fixed, z, lamp_color=lamp_color, sparse=sparse)
+            else:
+                rail(mesh, fixed, cur, fixed, hi, z, lamp_color=lamp_color, sparse=sparse)
+
+    emit('south', y0 + inset, x0 + inset, x1 - inset)
+    emit('north', y1 - inset, x0 + inset, x1 - inset)
+    emit('west', x0 + inset, y0 + inset, y1 - inset)
+    emit('east', x1 - inset, y0 + inset, y1 - inset)
+
+
 def build_fountain(mesh, x, y, z, radius=2.45, accent='aqua'):
     """Magical glowing Coco plaza fountain with turquoise-gold water tiers & floating marigolds."""
     if mesh.layout is not None:
@@ -749,7 +780,7 @@ def lamp(mesh, x, y, floor, color='amber', collide=True):
 
 
 def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
-    """Lightweight textured paving tiles for decks (much lower poly than tiny 1m tiles)."""
+    """Lightweight textured paving tiles raised +2.4cm above basalt slab to eliminate coplanar Z-fighting."""
     w, d = x1 - x0, y1 - y0
     if w < 0.1 or d < 0.1:
         return
@@ -759,7 +790,7 @@ def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
         parts = max(1, min(16, round(w / tile) + j % 2))
         dx = w / parts
         for i in range(parts):
-            mesh.box(x0 + dx * (i + 0.5), y0 + dy * (j + 0.5), height - 0.015, dx - 0.03, dy - 0.03, 0.03,
+            mesh.box(x0 + dx * (i + 0.5), y0 + dy * (j + 0.5), height + 0.010, dx - 0.03, dy - 0.03, 0.028,
                      RNG.choice(FLOORS))
 
 
@@ -1025,13 +1056,13 @@ def build_enterable_house_archetype(materials, spec):
     door_w = spec.get('door_w', 1.66)
     door_h = 2.38
     wall_t = 0.26
-    story = 3.05
+    story = spec.get('story', 3.05)
     h = floors * story
 
     m = Mesh(f'Archetype | House_{name}')
 
-    # Ground interior floor & ceiling (hollow room!)
-    m.box(0, 0, -0.02, w - 0.10, d - 0.10, 0.06, 'wood-floor')
+    # Ground interior floor & ceiling (hollow room, cleanly raised above +0.024m deck paving!)
+    m.box(0, 0, 0.024, w - 0.10, d - 0.10, 0.04, 'wood-floor')
     m.box(0, 0, story - 0.10, w - 0.10, d - 0.10, 0.18, 'wood-dark')
     # Plinth base outside (split around doorway)
     seg = (w - door_w) / 2
@@ -1062,8 +1093,8 @@ def build_enterable_house_archetype(materials, spec):
     m.drum(0, 0.0, story - 0.62, 0.22, 0.22, 0.26, 'amber', 6, 1.15)
     m.drum(0, 0.0, story - 0.47, 0.28, 0.28, 0.07, 'gold', 6)
 
-    # Interior rug in center (walkable!)
-    m.box(0, -0.05, 0.025, min(2.1, w - 1.8), min(1.8, d - 1.8), 0.02, 'carpet')
+    # Interior rug in center (walkable, cleanly above +0.044m wood floor!)
+    m.box(0, -0.05, 0.056, min(2.1, w - 1.8), min(1.8, d - 1.8), 0.02, 'carpet')
 
     # Furnishings tucked near back wall (y > d/2 - 1.1) and side corners so center stays 100% navigable!
     by = d / 2 - 0.68
@@ -1194,6 +1225,33 @@ HOUSE_SPECS = [
     # Wide archetypes (for Lantern Quarter & wider plazas)
     {'name': 'Wide_Rose', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'rose', 'trim': 'gold', 'roof': 'indigo', 'fairy': 'fuchsia', 'interior': 'guitar', 'inwall': 'interior-wall', 'dome': 'aqua'},
     {'name': 'Wide_Jade', 'w': 5.6, 'd': 4.8, 'floors': 3, 'paint': 'jade', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm', 'dome': 'coral'},
+]
+
+# Single-story tall terrace houses (total roof height 4.53m < 4.88m underside of upper hillside slab — ZERO vertical clipping!)
+TERRACE_HOUSE_SPECS = [
+    {'name': 'Terrace_Rose', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'rose', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'ofrenda', 'inwall': 'interior-wall'},
+    {'name': 'Terrace_Ochre', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'ochre', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
+    {'name': 'Terrace_Coral', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'coral', 'trim': 'sand', 'roof': 'indigo', 'fairy': 'peach', 'interior': 'bakery', 'inwall': 'interior-wall'},
+    {'name': 'Terrace_Teal', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'teal', 'trim': 'gold', 'roof': 'wine', 'fairy': 'aqua', 'interior': 'guitar', 'inwall': 'interior-teal'},
+    {'name': 'Terrace_Magenta', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'magenta', 'trim': 'plaster', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'florist', 'inwall': 'interior-rose'},
+    {'name': 'Terrace_Indigo', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'indigo', 'trim': 'lilac', 'roof': 'bronze', 'fairy': 'orchid', 'interior': 'bookshop', 'inwall': 'interior-wall'},
+    {'name': 'Terrace_Jade', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'jade', 'trim': 'sand', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'cantina', 'inwall': 'interior-warm'},
+    {'name': 'Terrace_Blue', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'blue', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'aqua', 'interior': 'ofrenda', 'inwall': 'interior-teal'},
+]
+
+# 2-story flat-cornice houses (total height 6.38m < 7.58m underside of z+8.1m Lantern/Gallery Balconies!)
+UNDER_BALCONY_SPECS = [
+    {'name': 'Under_Rose', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'rose', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'ofrenda', 'inwall': 'interior-wall'},
+    {'name': 'Under_Ochre', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'ochre', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
+    {'name': 'Under_Coral', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'coral', 'trim': 'sand', 'roof': 'indigo', 'fairy': 'peach', 'interior': 'bakery', 'inwall': 'interior-wall'},
+    {'name': 'Under_Teal', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'teal', 'trim': 'gold', 'roof': 'wine', 'fairy': 'aqua', 'interior': 'guitar', 'inwall': 'interior-teal'},
+    {'name': 'Under_Indigo', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'indigo', 'trim': 'lilac', 'roof': 'bronze', 'fairy': 'orchid', 'interior': 'bookshop', 'inwall': 'interior-wall'},
+    {'name': 'Under_Blue', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'blue', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'aqua', 'interior': 'cantina', 'inwall': 'interior-teal'},
+]
+
+WIDE_UNDER_SPECS = [
+    {'name': 'WideUnder_Rose', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'rose', 'trim': 'gold', 'roof': 'indigo', 'fairy': 'fuchsia', 'interior': 'guitar', 'inwall': 'interior-wall'},
+    {'name': 'WideUnder_Jade', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'jade', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
 ]
 
 
@@ -1331,20 +1389,33 @@ class Archetypes:
                 self.wide_houses.append(entry)
             else:
                 self.houses.append(entry)
+        self.terrace_houses = [(s, build_enterable_house_archetype(materials, s)) for s in TERRACE_HOUSE_SPECS]
+        self.under_balcony_houses = [(s, build_enterable_house_archetype(materials, s)) for s in UNDER_BALCONY_SPECS]
+        self.wide_under_houses = [(s, build_enterable_house_archetype(materials, s)) for s in WIDE_UNDER_SPECS]
         self.spires = build_skyline_tower_archetypes(materials, count=10)
         self.clusters = build_barrio_cluster_archetypes(materials, count=6)
+        self.spire_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.spires]
+        self.cluster_radii = [max(sqrt(v.co.x ** 2 + v.co.y ** 2) for v in db.vertices) for db in self.clusters]
 
 
 def place_enterable_house(collection, layout, archetypes, x, y, z, angle=0.0, wide=False,
-                          variant=None, name_prefix='House', room_label=None):
+                          variant=None, name_prefix='House', room_label=None, tier=None):
     """Places an instanced enterable house AND registers its hollow walls, doorway, and interior."""
-    pool = archetypes.wide_houses if wide else archetypes.houses
+    if tier == 'terrace':
+        pool = archetypes.terrace_houses
+    elif tier == 'under_balcony':
+        pool = archetypes.under_balcony_houses
+    elif tier == 'wide_under':
+        pool = archetypes.wide_under_houses
+    else:
+        pool = archetypes.wide_houses if wide else archetypes.houses
     idx = (variant if variant is not None else RNG.randrange(len(pool))) % len(pool)
     spec, db = pool[idx]
     spawn_instance(collection, db, f'{name_prefix}_{spec["name"]}_{len(layout.interiors):04d}', (x, y, z), angle)
     label = room_label or f'Casa · {spec["name"].split("_")[0]}'
+    story = spec.get('story', 3.05)
     layout.add_enterable_room(
-        label, x, y, z, spec['w'], spec['d'], spec['floors'] * 3.05, angle,
+        label, x, y, z, spec['w'], spec['d'], spec['floors'] * story, angle,
         wall_t=0.26, door_w=spec.get('door_w', 1.66), door_front=True, door_back=False, extra_thresh=1.35,
     )
     return spec

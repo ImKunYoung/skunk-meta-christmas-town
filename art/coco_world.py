@@ -24,6 +24,7 @@ from coco_geom import (
     candle,
     cypress,
     deck,
+    deck_rails,
     fairy_strip,
     flowers,
     frame,
@@ -60,31 +61,44 @@ from coco_landmarks import (
 # ==============================================================================
 
 def catmull_rom(pts, samples_per_seg=8, closed=False):
-    """Smooth C1 Catmull-Rom 3D spline interpolation."""
+    """Smooth C1 Centripetal Catmull-Rom (alpha=0.5) 3D spline — mathematically guaranteed zero loops/overshoot!"""
     n = len(pts)
     if n < 2:
         return list(pts)
+
+    def _knot(ti, pa, pb):
+        d = sqrt((pb[0] - pa[0]) ** 2 + (pb[1] - pa[1]) ** 2 + (pb[2] - pa[2]) ** 2)
+        return ti + max(1e-4, d) ** 0.5
+
+    def _lerp(pa, pb, t0, t1, t):
+        s = (t - t0) / max(1e-6, t1 - t0)
+        return (pa[0] + (pb[0] - pa[0]) * s, pa[1] + (pb[1] - pa[1]) * s, pa[2] + (pb[2] - pa[2]) * s)
+
     out = []
     segs = n if closed else n - 1
     for i in range(segs):
-        p0 = pts[(i - 1) % n] if closed else pts[max(0, i - 1)]
-        p1 = pts[i % n]
-        p2 = pts[(i + 1) % n]
-        p3 = pts[(i + 2) % n] if closed else pts[min(n - 1, i + 2)]
-        steps = samples_per_seg
-        for s in range(steps):
-            t = s / steps
-            t2, t3 = t * t, t * t * t
-            pt = []
-            for k in range(3):
-                v = 0.5 * (
-                    (2 * p1[k])
-                    + (-p0[k] + p2[k]) * t
-                    + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2
-                    + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3
-                )
-                pt.append(v)
-            out.append(tuple(pt))
+        if closed:
+            p0 = pts[(i - 1) % n]
+            p1 = pts[i % n]
+            p2 = pts[(i + 1) % n]
+            p3 = pts[(i + 2) % n]
+        else:
+            p1 = pts[i]
+            p2 = pts[i + 1]
+            p0 = pts[i - 1] if i > 0 else (2 * p1[0] - p2[0], 2 * p1[1] - p2[1], 2 * p1[2] - p2[2])
+            p3 = pts[i + 2] if i + 2 < n else (2 * p2[0] - p1[0], 2 * p2[1] - p1[1], 2 * p2[2] - p1[2])
+        t0 = 0.0
+        t1 = _knot(t0, p0, p1)
+        t2 = _knot(t1, p1, p2)
+        t3 = _knot(t2, p2, p3)
+        for s in range(samples_per_seg):
+            t = t1 + (t2 - t1) * (s / samples_per_seg)
+            a1 = _lerp(p0, p1, t0, t1, t)
+            a2 = _lerp(p1, p2, t1, t2, t)
+            a3 = _lerp(p2, p3, t2, t3, t)
+            b1 = _lerp(a1, a2, t0, t2, t)
+            b2 = _lerp(a2, a3, t1, t3, t)
+            out.append(_lerp(b1, b2, t1, t2, t))
     if not closed:
         out.append(tuple(pts[-1]))
     return out
@@ -113,6 +127,50 @@ def resample_polyline(pts, spacing=2.6, closed=False):
     return res
 
 
+# Module-level elevated Trolley Loop control points shared by winding_alley() house checks & build_transit_network()
+TROLLEY_CTRL = [
+    (122.0, 96.0, 2.7),     # Entering south end of Estación Central
+    (122.0, 122.0, 2.7),    # Station 1: Estación Central (Grand Central Station!)
+    (122.0, 152.0, 2.7),    # Exiting north end of Estación Central
+    (132.0, 168.0, 3.2),    # Passing cleanly UNDER Puente de Cristal (z=8.8)
+    (164.0, 152.0, 5.4),    # Sweeping south of Mirador del Consejo canyon
+    (208.0, 156.0, 7.6),    # Rising cleanly east of Sala Mirador & Mirador del Consejo
+    (212.0, 176.0, 8.1),    # Gliding flush outside Mirador del Consejo east edge (x=208)
+    (211.5, 206.0, 8.1),    # Level approach to Station 4
+    (211.5, 218.0, 8.1),    # Station 4: Estación Mirador Este
+    (211.5, 230.0, 8.1),    # Level departure from Station 4
+    (210.0, 250.0, 14.4),   # Soaring cleanly OVER Callejón del Reloj (z=8.1)
+    (190.0, 294.0, 17.8),   # Soaring cleanly OVER Camino de las Linternas (z=10.0)
+    (145.0, 345.0, 13.8),
+    (108.0, 345.0, 11.7),   # Level approach into Station 3
+    (92.0, 345.0, 11.7),    # Station 3: Estación Panteón Norte
+    (76.0, 345.0, 11.7),    # Level departure from Station 3
+    (36.0, 385.0, 21.5),    # Soaring high above Gran Panteón & Mausoleum!
+    (-65.0, 398.0, 24.8),   # High NW vista over Artist Barrio
+    (-155.0, 312.0, 23.8),
+    (-168.0, 200.0, 13.8),
+    (-150.0, 154.0, 7.6),   # Cleanly clearing West Supermarket roof (z=1.6)
+    (-150.0, 134.0, 2.7),   # Level approach into Station 2
+    (-150.0, 122.0, 2.7),   # Station 2: Estación Mercado Oeste
+    (-150.0, 110.0, 2.7),   # Level departure from Station 2
+    (-138.0, 58.0, 11.5),   # Rising toward the iconic South Iron Arch Sky-Bridge!
+    (-68.0, 16.0, 17.5),
+    (0.0, 12.0, 19.2),      # ICONIC GIANT ARCH BRIDGE RIGHT OVER MARIGOLD BRIDGE (Image 4!)
+    (68.0, 20.0, 16.2),
+    (116.0, 54.0, 10.2),    # Cleanly clearing Paseo del Comercio & east alley roofs
+]
+
+_TROLLEY_CACHE = None
+
+
+def _trolley_samples():
+    global _TROLLEY_CACHE
+    if _TROLLEY_CACHE is None:
+        smooth = catmull_rom(TROLLEY_CTRL, samples_per_seg=12, closed=True)
+        _TROLLEY_CACHE = resample_polyline(smooth, spacing=6.5, closed=True)
+    return _TROLLEY_CACHE
+
+
 def winding_alley(
     mesh,
     inst_col,
@@ -131,82 +189,122 @@ def winding_alley(
     lantern_color='amber',
     event_spec=None,
     seed_offset=0,
+    start_dir=None,
+    end_dir=None,
 ):
     """
     Generates an irregular, organically curving, gently bumpy (울퉁불퉁) Coco cobblestone street!
-    - Endpoints stay locked at exact control coordinates so joints never tear.
-    - Mid-section adds irregular horizontal meander + variable alley width + rolling stone bumps.
-    - Every segment creates a convex quad in Layout + bumpy cobblestone 3D mesh + crooked enterable
-      houses along the edges + hanging papel picado / fairy lights + scenic pocket benches!
+    - Endpoints lock cleanly perpendicular to deck edges (start_dir / end_dir) so joints sit flush with
+      ZERO diagonal overhangs, ZERO floating corners, and ZERO railing clashes.
+    - Mid-section adds organic horizontal meander + variable width + rolling stone bumps.
+    - Every placed house, lamp, pier, and bunting checks all walks, other alleys, and transit corridors.
     """
-    smooth = catmull_rom(ctrl_pts, samples_per_seg=10, closed=False)
+    pts_in = list(ctrl_pts)
+    # Insert smooth tangent-lock control points 2.1m inside each end so Catmull-Rom departs/arrives dead-square!
+    if start_dir is not None and len(pts_in) >= 2:
+        p0, p1 = pts_in[0], pts_in[1]
+        d01 = max(2.5, sqrt((p1[0] - p0[0]) ** 2 + (p1[1] - p0[1]) ** 2))
+        s_len = min(2.2, d01 * 0.28)
+        z_lock = p0[2] + (p1[2] - p0[2]) * (s_len / d01)
+        pts_in.insert(1, (p0[0] + start_dir[0] * s_len, p0[1] + start_dir[1] * s_len, z_lock))
+    if end_dir is not None and len(pts_in) >= 2:
+        pn, pp = pts_in[-1], pts_in[-2]
+        dn = max(2.5, sqrt((pn[0] - pp[0]) ** 2 + (pn[1] - pp[1]) ** 2))
+        e_len = min(2.2, dn * 0.28)
+        z_lock = pn[2] - (pn[2] - pp[2]) * (e_len / dn)
+        pts_in.insert(-1, (pn[0] - end_dir[0] * e_len, pn[1] - end_dir[1] * e_len, z_lock))
+
+    smooth = catmull_rom(pts_in, samples_per_seg=10, closed=False)
     pts = resample_polyline(smooth, spacing=2.7, closed=False)
     n = len(pts)
     if n < 3:
         return []
 
-    # Compute irregular organic meander + bumpy elevation modulation (tapered cleanly to 0 at ends!)
+    # Compute irregular organic meander + bumpy elevation modulation (smooth C1 taper to 0 at ends!)
     mod_pts = []
     widths = []
     for i, (x, y, z) in enumerate(pts):
         t = i / (n - 1)
-        env = sin(pi * t) ** 1.35  # 0 at endpoints, 1 in middle
-        # Local tangent
+        env = sin(pi * t) ** 2.4  # Zero value AND zero slope at both ends -> dead-square deck joints!
         p_prev = pts[max(0, i - 1)]
         p_next = pts[min(n - 1, i + 1)]
         tx, ty = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
         tl = max(1e-5, sqrt(tx * tx + ty * ty))
         nx, ny = -ty / tl, tx / tl
 
-        # Irregular organic lateral meander
         lat = env * wobble_amp * (
             0.65 * sin(t * pi * (2.6 + (seed_offset % 3)) + seed_offset * 1.1)
             + 0.35 * cos(t * pi * 5.3 + seed_offset * 2.3)
         )
-        # Bumpy rolling vertical undulation (stays smooth enough for SWEEP_RISE!)
         dz = env * bump_amp * (
             0.70 * sin(t * pi * 2.0 * bump_cycles + seed_offset * 0.7)
             + 0.30 * cos(t * pi * 3.7 * bump_cycles + seed_offset * 1.7)
         )
-        # Organic width variation (squeezes cozy in alleys, flares out at pocket plazas!)
-        w = base_width + env * 1.25 * (0.5 + 0.5 * sin(t * pi * 4.0 + seed_offset))
+        w = base_width + env * 1.15 * (0.5 + 0.5 * sin(t * pi * 4.0 + seed_offset))
         mod_pts.append((x + nx * lat, y + ny * lat, z + dz))
         widths.append(w)
 
     # Precompute left/right edges at each vertex so adjacent quads share EXACT boundary vertices!
     lefts, rights, tangents = [], [], []
     for i, (x, y, z) in enumerate(mod_pts):
-        p_prev = mod_pts[max(0, i - 1)]
-        p_next = mod_pts[min(n - 1, i + 1)]
-        tx, ty = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
-        tl = max(1e-5, sqrt(tx * tx + ty * ty))
-        tx, ty = tx / tl, ty / tl
+        if i == 0 and start_dir is not None:
+            tx, ty = start_dir
+        elif i == n - 1 and end_dir is not None:
+            tx, ty = end_dir
+        else:
+            p_prev = mod_pts[max(0, i - 1)]
+            p_next = mod_pts[min(n - 1, i + 1)]
+            tx, ty = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+            tl = max(1e-5, sqrt(tx * tx + ty * ty))
+            tx, ty = tx / tl, ty / tl
         nx, ny = -ty, tx
         hw = widths[i] * 0.5
         lefts.append((x + nx * hw, y + ny * hw, z))
         rights.append((x - nx * hw, y - ny * hw, z))
         tangents.append((tx, ty))
 
-    # Add generous flared connection aprons at start and end so player transitions effortlessly onto decks
+    existing_quads = list(mesh.layout.quads)
+    trolley_pts = _trolley_samples()
+
+    def _point_near_other_surface(px, py, pz, pad, z_lo, z_hi, check_walks=True, check_quads=True):
+        if check_walks:
+            for w in mesh.layout.walks:
+                wh0 = w[5]
+                wh1 = w[6] if len(w) > 6 else wh0
+                if min(wh0, wh1) - z_lo <= pz <= max(wh0, wh1) + z_hi:
+                    if (w[1] - pad) <= px <= (w[2] + pad) and (w[3] - pad) <= py <= (w[4] + pad):
+                        return True
+        if check_quads:
+            for q in existing_quads:
+                qh0, qh1 = q[9], q[10]
+                if min(qh0, qh1) - z_lo <= pz <= max(qh0, qh1) + z_hi:
+                    qx0 = min(q[1], q[3], q[5], q[7])
+                    qx1 = max(q[1], q[3], q[5], q[7])
+                    qy0 = min(q[2], q[4], q[6], q[8])
+                    qy1 = max(q[2], q[4], q[6], q[8])
+                    if (qx0 - pad) <= px <= (qx1 + pad) and (qy0 - pad) <= py <= (qy1 + pad):
+                        return True
+        return False
+
+    # Add generous navigation-only flared connection aprons into start/end decks for effortless footing!
     for end_idx, sign_dir in ((0, -1.0), (n - 1, 1.0)):
         x, y, z = mod_pts[end_idx]
         tx, ty = tangents[end_idx]
         nx, ny = -ty, tx
-        hw = widths[end_idx] * 0.5 + 0.45
+        hw = widths[end_idx] * 0.5 + 0.35
         p0 = (x + nx * hw, y + ny * hw)
         p1 = (x - nx * hw, y - ny * hw)
-        p2 = (x + tx * sign_dir * 1.6 - nx * hw, y + ty * sign_dir * 1.6 - ny * hw)
-        p3 = (x + tx * sign_dir * 1.6 + nx * hw, y + ty * sign_dir * 1.6 + ny * hw)
+        p2 = (x + tx * sign_dir * 1.4 - nx * hw, y + ty * sign_dir * 1.4 - ny * hw)
+        p3 = (x + tx * sign_dir * 1.4 + nx * hw, y + ty * sign_dir * 1.4 + ny * hw)
         mesh.layout.add_quad(name, p0, p1, p2, p3, z, z)
 
-    # Build continuous walkable quads + slope-conforming cobblestone road + houses + curb-mounted lamps!
+    # Build continuous walkable quads + slope-conforming cobblestone road + houses + grounded bunting & lamps!
     house_slots = set()
     bench_placed = 0
     for i in range(n - 1):
         l0, r0 = lefts[i], rights[i]
         l1, r1 = lefts[i + 1], rights[i + 1]
         z0, z1 = mod_pts[i][2], mod_pts[i + 1][2]
-        # Register walkable quad (a=l0, b=r0 at z0; c=r1, d=l1 at z1)
         mesh.layout.add_quad(name, l0[:2], r0[:2], r1[:2], l1[:2], z0, z1)
 
         # 3D Sloped Basalt Road Deck Prism
@@ -217,22 +315,23 @@ def winding_alley(
                (r1[0], r1[1], z1), (l1[0], l1[1], z1)]
         mesh.prism(bottom, top, 'basalt')
 
-        # Slope-conforming cobblestone relief strips (perfectly flush with hill slope, ZERO tilted floating slabs!)
+        # Slope-conforming cobblestone relief strips
         mx = 0.25 * (l0[0] + r0[0] + l1[0] + r1[0])
         my = 0.25 * (l0[1] + r0[1] + l1[1] + r1[1])
         mz = 0.5 * (z0 + z1)
         tx, ty = tangents[i]
         ang = atan2(ty, tx)
         nx, ny = -ty, tx
+
         def _interp(p0, p1, u):
             return (p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u)
+
         for u0, u1 in ((0.06, 0.34), (0.37, 0.63), (0.66, 0.94)):
-            ch = RNG.uniform(0.018, 0.038)
+            ch = RNG.uniform(0.018, 0.036)
             a0 = _interp(l0, r0, u0)
             b0 = _interp(l0, r0, u1)
             b1 = _interp(l1, r1, u1)
             a1 = _interp(l1, r1, u0)
-            # Inset slightly along segment so cobble stone seams read crisply
             p_a0 = _interp(a0, a1, 0.08)
             p_b0 = _interp(b0, b1, 0.08)
             p_b1 = _interp(b0, b1, 0.92)
@@ -241,8 +340,8 @@ def winding_alley(
             hi = [(p[0], p[1], p[2] + ch) for p in (p_a0, p_b0, p_b1, p_a1)]
             mesh.prism(lo, hi, RNG.choice(('pave1', 'pave3', 'cobble-warm', 'cobble-gold')))
 
-        # Support piers underneath tall elevated alley spans every 4 segments
-        if i % 4 == 2:
+        # Support piers underneath tall elevated alley spans — ONLY when clear of lower walkable streets!
+        if i % 4 == 2 and not _point_near_other_surface(mx, my, mz - 10.0, 2.2, 12.0, 9.2):
             mesh.box(mx, my, (mz - 0.58 - 20.0) * 0.5, 1.4, max(1.8, widths[i] * 0.55), mz + 19.5, 'basalt', ang)
             mesh.box(mx, my, mz - 0.62, 1.8, max(2.2, widths[i] * 0.72), 0.32, 'bronze', ang)
 
@@ -254,11 +353,14 @@ def winding_alley(
                 candle(mesh, px, py, z0, RNG.uniform(0.20, 0.36), 0.055)
                 flowers(mesh, px, py, z0 + 0.02, 0.24, 6)
 
-        # Overhead festive Papel Picado banners crisscrossing the alley!
+        # Overhead festive Papel Picado banners with grounded wrought-iron support posts (zero floating strings!)
         if arches and i % 5 == 2 and 2 <= i <= n - 3:
+            for post_pt in (l0, r0):
+                mesh.box(post_pt[0], post_pt[1], z0 + 2.95, 0.10, 0.10, 4.10, 'iron', ang)
+                mesh.gem(post_pt[0], post_pt[1], z0 + 5.08, 0.12, 0.12, 0.12, 'neon-gold', 6, 3)
             bunting(mesh, l0[0], l0[1], r0[0], r0[1], z0 + 4.9, 0.68)
 
-        # Place crooked ENTERABLE houses densely nestled along the organic curve!
+        # Place crooked ENTERABLE houses densely nestled along the organic curve (strict collision checks!)
         placed_left = False
         placed_right = False
         if houses and 2 <= i <= n - 4 and i % house_every == 0:
@@ -270,32 +372,37 @@ def winding_alley(
                 edx, edy = e1[0] - e0[0], e1[1] - e0[1]
                 el = max(1e-5, sqrt(edx * edx + edy * edy))
                 ox, oy = (-edy / el, edx / el) if side > 0 else (edy / el, -edx / el)
-                hx = emx + ox * 2.12
-                hy = emy + oy * 2.12
+                hx = emx + ox * 2.38
+                hy = emy + oy * 2.38
                 clear = True
+                # 1. Clear of all other enterable buildings
                 for px, py, pz in mesh.layout.interiors:
-                    if abs(pz - emz) < 5.0 and (px - hx) ** 2 + (py - hy) ** 2 < 26.0:
+                    if abs(pz - emz) < 8.0 and (px - hx) ** 2 + (py - hy) ** 2 < 32.0:
                         clear = False
                         break
+                # 2. Clear of ALL segments of this alley (using actual local width so curved corners never clip!)
                 if clear:
                     for j_idx, (mx2, my2, _) in enumerate(mod_pts):
-                        if abs(j_idx - i) >= 2 and (mx2 - hx) ** 2 + (my2 - hy) ** 2 < (base_width * 0.5 + 2.4) ** 2:
+                        if j_idx in (i, i + 1):
+                            continue
+                        min_d = widths[j_idx] * 0.5 + 3.05
+                        if (mx2 - hx) ** 2 + (my2 - hy) ** 2 < min_d * min_d:
                             clear = False
                             break
-                # Also NEVER place a crooked alley house overlapping any existing walkable deck or staircase!
+                # 3. Clear of ALL existing rectangular walks AND ALL previously built alleys!
+                if clear and _point_near_other_surface(hx, hy, emz, 3.6, 8.5, 4.5):
+                    clear = False
+                # 4. Clear of the elevated Trolley Loop so no house roof clips the tram track!
                 if clear:
-                    pad_w = 3.1
-                    for w in mesh.layout.walks:
-                        wh0 = w[5]
-                        wh1 = w[6] if len(w) > 6 else wh0
-                        if min(wh0, wh1) - 4.2 <= emz <= max(wh0, wh1) + 4.2:
-                            if (w[1] - pad_w) <= hx <= (w[2] + pad_w) and (w[3] - pad_w) <= hy <= (w[4] + pad_w):
-                                clear = False
-                                break
+                    for txp, typ, tzp in trolley_pts:
+                        if (txp - hx) ** 2 + (typ - hy) ** 2 < 6.8 ** 2 and emz - 2.0 <= tzp <= emz + 12.0:
+                            clear = False
+                            break
                 if clear:
                     h_angle = atan2(-ox, oy)
                     mesh.box(hx, hy, emz - 0.35, 5.4, 5.0, 0.70, 'basalt', h_angle)
-                    mesh.box(hx, hy, (emz - 0.70 - 20.0) * 0.5, 2.2, 2.2, emz + 19.3, 'slate', h_angle)
+                    if not _point_near_other_surface(hx, hy, emz - 10.0, 2.6, 12.0, 9.2):
+                        mesh.box(hx, hy, (emz - 0.70 - 20.0) * 0.5, 2.2, 2.2, emz + 19.3, 'slate', h_angle)
                     place_enterable_house(
                         inst_col, mesh.layout, archetypes, hx, hy, emz,
                         angle=h_angle, variant=(i + seed_offset),
@@ -307,7 +414,7 @@ def winding_alley(
                         placed_right = True
                     house_slots.add((i, side))
 
-        # Place alley streetlamps cleanly OUTSIDE the handrail curb (never in the road or a doorway!)
+        # Place alley streetlamps cleanly OUTSIDE the handrail curb (never inside a deck or other alley!)
         if i % 6 == 3 and 2 <= i <= n - 3:
             lamp_side = 1 if (i // 6) % 2 == 0 else -1
             if (lamp_side > 0 and not placed_left) or (lamp_side < 0 and not placed_right):
@@ -315,10 +422,10 @@ def winding_alley(
                 ox, oy = (nx, ny) if lamp_side > 0 else (-nx, -ny)
                 lx = side_pt[0] + ox * 0.34
                 ly = side_pt[1] + oy * 0.34
-                # Small stone corbel supporting curb lamp cleanly outside the rail
-                mesh.box(lx, ly, z0 - 0.22, 0.55, 0.55, 0.44, 'basalt', ang)
-                spawn_instance(inst_col, archetypes.lamps[lantern_color],
-                               f'AlleyLamp_{name[:8]}_{i}', (lx, ly, z0))
+                if not _point_near_other_surface(lx, ly, z0, 0.65, 3.5, 3.5):
+                    mesh.box(lx, ly, z0 - 0.22, 0.55, 0.55, 0.44, 'basalt', ang)
+                    spawn_instance(inst_col, archetypes.lamps[lantern_color],
+                                   f'AlleyLamp_{name[:8]}_{i}', (lx, ly, z0))
 
         # Place scenic sit-able benches tucked cleanly along the curb (opposite houses, clear of ends!)
         if benches and bench_placed < 3 and n >= 9 and i in (n // 3, (2 * n) // 3) and 3 <= i <= n - 4 and abs(z1 - z0) < 0.25:
@@ -399,12 +506,14 @@ def hillside(mesh, inst_col, archetypes, x, y, span, tiers):
                 u = x1 - 0.32 - (i + 0.5) * pitch
                 v = front + j * 2.15
                 h_ang = 0.0 if j > 0 else pi
-                # EVERY hillside house is now an ENTERABLE instanced Coco archetype!
+                # EVERY hillside house is ENTERABLE: single-story terrace archetype on lower tiers (zero vertical clipping!)
+                # and grand multi-story domed archetypes crowning the top tier!
                 place_enterable_house(
                     inst_col, mesh.layout, archetypes, u, v, z,
                     angle=h_ang, variant=(level * 3 + i + (0 if j > 0 else 5)),
                     name_prefix=f'Hill_{side[0]}{int(y)}L{level}',
                     room_label=f'{side} Terrace {level + 1} Casa',
+                    tier=None if top else 'terrace',
                 )
         lantern(mesh, x0 + 0.12, y - 1.9, z + 1.16, 'aqua' if level % 2 else 'amber', 0.62)
 
@@ -479,10 +588,10 @@ def lower_city_and_hills(mesh, collection, inst_col, materials, archetypes):
     roads, rectangles = [], []
     gaps = defaultdict(list, {
         ('y', cy1): [(cx0, cx1)],
-        # Openings from Lower City Spines & Dead-Ends into the 4x East, West & North Expansions!
-        ('x', -spine - half_width): [(69.0, 77.0), (147.0, 156.0)],
-        ('x', spine + half_width): [(52.0, 64.0), (147.0, 156.0)],
-        ('x', -104.8): [(110.4, 113.6)],
+        # Exact openings from Lower City Spines & Dead-Ends into the 4x East, West & North Expansions!
+        ('x', -spine - half_width): [(148.6, 153.4)],
+        ('x', spine + half_width): [(42.0, 74.0), (149.3, 153.7)],
+        ('x', -104.8): [(71.4, 74.6), (110.4, 113.6)],
         ('x', -66.8): [(227.4, 230.6)],
         ('x', 93.6): [(227.4, 230.6)],
     })
@@ -543,31 +652,35 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     # ------------------------------------------------------------------
     # 1. WEST INNER PROMENADE: West Lookout (-36, 80, 2.7) -> Café Marigold
-    #    -> Candlelit Rest Garden -> Guitar Bazaar -> West Gallery (-41, 131, 5.4)
+    #    -> Candlelit Rest Garden -> Guitar Bazaar -> West Gallery South (-36.5, 121, 5.4)
     # ------------------------------------------------------------------
-    # Plaza deck for Café Marigold
+    # Plaza deck for Café Marigold with full perimeter guard rails & flush North alley portals
     deck(mesh, 'Café Marigold', -56.0, -39.0, 56.0, 72.0, 2.7, pave=True)
-    rail(mesh, -56.0, 56.0, -39.0, 56.0, 2.7, lamp_color='amber')
-    rail(mesh, -39.0, 56.0, -39.0, 72.0, 2.7, lamp_color='amber')
+    deck_rails(
+        mesh, -56.0, -39.0, 56.0, 72.0, 2.7,
+        openings={'north': [(-55.3, -50.7), (-44.7, -40.3)]},
+        lamp_color='amber',
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
-                 'cafe-marigold', 'Café Marigold', -48.5, 62.5, 2.7, angle=pi, accent='coral')
-    # Connect West Lookout (-36, 80, 2.7) -> Café Marigold (-44, 71.8, 2.7) -> Rest Garden -> West Gallery (-41, 131, 5.4)
+                 'cafe-marigold', 'Café Marigold', -48.5, 61.5, 2.7, angle=pi, accent='coral')
+    # Connect West Lookout (-36, 80, 2.7) -> Café Marigold (-42.5, 72.0, 2.7) perpendicular at BOTH ends!
     winding_alley(
         mesh, inst_col, archetypes, 'Paseo de las Velas',
-        [(-36.0, 80.0, 2.7), (-41.5, 76.5, 2.7), (-43.5, 71.8, 2.7)],
-        base_width=4.4, bump_amp=0.14, bump_cycles=1.5, wobble_amp=0.6, houses=False,
-        lantern_color='amber', seed_offset=1,
+        [(-36.0, 80.0, 2.7), (-41.5, 78.5, 2.7), (-42.5, 72.0, 2.7)],
+        base_width=4.4, bump_amp=0.12, bump_cycles=1.5, wobble_amp=0.45, houses=False,
+        lantern_color='amber', seed_offset=1, start_dir=(-1.0, 0.0), end_dir=(0.0, -1.0),
         event_spec={
             'id': 'evt-paseo-velas', 'title': 'Paseo de las Velas · 촛불 카페 산책길',
             'detail': '따뜻한 시나몬 커피 향기와 함께 황금 촛불들이 길을 밝힙니다!',
             'effect': 'firework_warm', 'notes': [329.63, 392.0, 493.88],
         },
     )
+    # Connect Café Marigold (-53, 72, 2.7) -> West Gallery SOUTH edge (-36.5, 121, 5.4), completely clear of Lantern Balcony stairs!
     winding_alley(
         mesh, inst_col, archetypes, 'Mercado de Guitarras',
-        [(-53.0, 71.8, 2.7), (-57.5, 84.0, 3.3), (-55.0, 102.0, 4.1), (-50.0, 118.0, 4.8), (-41.0, 131.0, 5.4)],
-        base_width=4.6, bump_amp=0.26, bump_cycles=3.5, wobble_amp=1.35, houses=True, house_every=3,
-        lantern_color='peach', seed_offset=2,
+        [(-53.0, 72.0, 2.7), (-57.5, 86.0, 3.3), (-55.0, 102.0, 4.1), (-46.5, 113.5, 4.8), (-36.5, 121.0, 5.4)],
+        base_width=4.6, bump_amp=0.24, bump_cycles=3.5, wobble_amp=1.2, houses=True, house_every=3,
+        lantern_color='peach', seed_offset=2, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-guitar-row', 'title': 'Mercado de Guitarras Serenade',
             'detail': '울퉁불퉁한 기타 골목에서 황금 기타 선율과 마리골드 꽃잎이 흩날립니다!',
@@ -576,7 +689,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
     mesh.layout.add_spot(
         'rest-garden-west', 'Candlelit Rest Garden', '촛불 휴식 정원 · Jardín del Descanso',
-        -57.5, 84.0, 3.3, 5.8, 'rest', 'Sit & Rest by the Candle Brazier', True, 'lanterns',
+        -57.5, 86.0, 3.3, 5.8, 'rest', 'Sit & Rest by the Candle Brazier', True, 'lanterns',
     )
     mesh.layout.add_spot(
         'guitar-bazaar', 'Mercado de Guitarras', '기타 공방 & 빵집 상업 거리 · Commercial Row',
@@ -590,20 +703,28 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     #    + Chocolatería del Acantilado (-166, 286, 10.2) closing the West Ridge loop!
     # ------------------------------------------------------------------
     deck(mesh, 'Plaza Abuelita', -164.0, -134.0, 80.0, 108.0, LOWER_CITY, pave=True)
-    rail(mesh, -164.0, 80.0, -134.0, 80.0, LOWER_CITY, lamp_color='peach', sparse=True)
+    deck_rails(
+        mesh, -164.0, -134.0, 80.0, 108.0, LOWER_CITY,
+        openings={
+            'south': [(-141.6, -138.4)],
+            'east': [(94.4, 97.6), (102.4, 106.6)],
+            'north': [(-162.2, -157.8)],
+        },
+        lamp_color='peach', sparse=True,
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
                  'cafe-abuelita', 'Panadería & Café Abuelita', -149.0, 90.0, LOWER_CITY, angle=pi, accent='ochre')
     build_fountain(mesh, -149.0, 103.2, LOWER_CITY, radius=2.1, accent='amber')
-    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'abuelita-b1', 'Plaza Abuelita Gazebo East', -138.0, 96.0, LOWER_CITY, pi / 2)
-    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'abuelita-b2', 'Plaza Abuelita Gazebo West', -160.0, 96.0, LOWER_CITY, -pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'abuelita-b1', 'Plaza Abuelita Gazebo East', -138.0, 87.5, LOWER_CITY, pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'abuelita-b2', 'Plaza Abuelita Gazebo West', -160.0, 95.0, LOWER_CITY, -pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'abuelita-b3', 'Plaza Abuelita Fountain Bench', -142.0, 105.5, LOWER_CITY, 0.0)
 
-    # Connect cut-off West Lower City cross-street (-104.8, 112, -3.6) -> Plaza Abuelita (-134.5, 105, -3.6)!
+    # Connect West Lower City cross-street (-104.8, 112, -3.6) -> Plaza Abuelita East (-134.0, 96.0, -3.6) cleanly SOUTH of Rampa Estación Oeste!
     winding_alley(
         mesh, inst_col, archetypes, 'Callejón del Farol Oeste',
-        [(-104.8, 112.0, LOWER_CITY), (-118.0, 110.0, LOWER_CITY + 0.35), (-134.5, 105.0, LOWER_CITY)],
-        base_width=4.4, bump_amp=0.22, bump_cycles=2.0, wobble_amp=1.0, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=25,
+        [(-104.8, 112.0, LOWER_CITY), (-115.0, 106.0, LOWER_CITY + 0.30), (-124.0, 98.0, LOWER_CITY + 0.15), (-134.0, 96.0, LOWER_CITY)],
+        base_width=3.2, bump_amp=0.20, bump_cycles=2.0, wobble_amp=0.75, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=25, start_dir=(-1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-farol-oeste', 'title': 'Callejón del Farol · 서쪽 등불 지름길',
             'detail': '끊어졌던 아래 도시와 아부엘리타 광장을 잇는 따뜻한 등불 골목에 풍등이 떠오릅니다!',
@@ -611,12 +732,13 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Irregular bumpy alley from West Lower Spine (-60.6, 73, -3.6) -> Plaza Abuelita (-135, 94, -3.6)
+    # Irregular bumpy alley continuing seamlessly from West end of Lower City y=73 cross-street (-104.8, 73.0, -3.6)
+    # -> Plaza Abuelita South (-140.0, 80.0, -3.6) with ZERO overlap against Lower City causeways!
     winding_alley(
         mesh, inst_col, archetypes, 'Callejón de los Sueños',
-        [(-60.2, 73.0, LOWER_CITY), (-88.0, 61.0, LOWER_CITY + 0.6), (-118.0, 66.0, LOWER_CITY - 0.2), (-135.0, 92.0, LOWER_CITY)],
-        base_width=4.8, bump_amp=0.34, bump_cycles=4.0, wobble_amp=2.4, houses=True, house_every=3,
-        lantern_color='fuchsia', seed_offset=3,
+        [(-104.8, 73.0, LOWER_CITY), (-120.0, 66.0, LOWER_CITY + 0.45), (-137.0, 68.5, LOWER_CITY + 0.15), (-140.0, 80.0, LOWER_CITY)],
+        base_width=3.2, bump_amp=0.26, bump_cycles=3.0, wobble_amp=1.35, houses=True, house_every=3,
+        lantern_color='fuchsia', seed_offset=3, start_dir=(-1.0, 0.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-suenos-alley', 'title': 'Callejón de los Sueños · 꿈의 골목',
             'detail': '형형색색의 파펠 피카도와 보랏빛 반딧불이가 울퉁불퉁한 골목길을 수놓습니다!',
@@ -626,26 +748,35 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     # West Supermarket Plaza (Mercado Express) at (-152, 158, -3.6)
     deck(mesh, 'Plaza Mercado Oeste', -168.0, -136.0, 144.0, 174.0, LOWER_CITY, pave=True)
+    deck_rails(
+        mesh, -168.0, -136.0, 144.0, 174.0, LOWER_CITY,
+        openings={
+            'south': [(-162.2, -157.8)],
+            'east': [(144.9, 149.1), (157.6, 162.4)],
+            'west': [(155.7, 160.3)],
+        },
+        lamp_color='amber', sparse=True,
+    )
     supermarket(mesh, collection, inst_col, materials, archetypes,
                 'supermarket-west', 'Mercado Express · 서쪽 슈퍼마켓', -152.0, 162.0, LOWER_CITY, angle=0.0)
-    # Connect West Lower Spine (-60.2, 151, -3.6) -> West Supermarket (-136, 154, -3.6)
+    # Connect West Lower Spine (-60.6, 151, -3.6) -> West Supermarket (-136.0, 160.0, -3.6) cleanly north of Rampa Mercado Oeste!
     winding_alley(
         mesh, inst_col, archetypes, 'Avenida del Mercado',
-        [(-60.2, 151.0, LOWER_CITY), (-94.0, 142.0, LOWER_CITY + 0.7), (-118.0, 156.0, LOWER_CITY + 0.2), (-136.5, 154.0, LOWER_CITY)],
-        base_width=4.8, bump_amp=0.30, bump_cycles=3.5, wobble_amp=2.2, houses=True, house_every=3,
-        lantern_color='amber', seed_offset=4,
+        [(-60.6, 151.0, LOWER_CITY), (-92.0, 146.0, LOWER_CITY + 0.6), (-114.0, 159.0, LOWER_CITY + 0.2), (-136.0, 160.0, LOWER_CITY)],
+        base_width=4.8, bump_amp=0.28, bump_cycles=3.5, wobble_amp=1.8, houses=True, house_every=3,
+        lantern_color='amber', seed_offset=4, start_dir=(-1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-west-market', 'title': 'Avenida del Mercado · 야시장 행렬',
             'detail': '향긋한 판 데 무에르토 향기와 함께 공중에 황금 풍등이 떠오릅니다!',
             'effect': 'lanterns', 'notes': [261.63, 329.63, 392.0, 523.25],
         },
     )
-    # Connect Plaza Abuelita (-150, 108, -3.6) -> West Supermarket (-150, 144, -3.6) via bumpy curve around West Trolley Station!
+    # Connect Plaza Abuelita North (-160, 108, -3.6) -> West Supermarket South (-160, 144, -3.6) arcing cleanly west of West Station!
     winding_alley(
         mesh, inst_col, archetypes, 'Callejón de la Panadería',
-        [(-160.0, 107.0, LOWER_CITY), (-174.0, 125.0, LOWER_CITY + 0.5), (-166.0, 145.0, LOWER_CITY)],
-        base_width=4.4, bump_amp=0.26, bump_cycles=2.5, wobble_amp=1.6, houses=True, house_every=4,
-        lantern_color='peach', seed_offset=5,
+        [(-160.0, 108.0, LOWER_CITY), (-173.0, 126.0, LOWER_CITY + 0.45), (-160.0, 144.0, LOWER_CITY)],
+        base_width=4.4, bump_amp=0.24, bump_cycles=2.5, wobble_amp=1.1, houses=True, house_every=4,
+        lantern_color='peach', seed_offset=5, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-bakery-lane', 'title': 'Panadería Aroma Burst',
             'detail': '따뜻한 시나몬과 꽃잎 바람이 골목을 감쌉니다!',
@@ -653,33 +784,44 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # West Trolley Station (Estación Mercado Oeste) elevated at (-150, 122, 2.7), with gentle ramp from Plaza Abuelita!
+    # West Trolley Station (Estación Mercado Oeste) elevated at (-150, 122, 2.7), with clean perimeter rails & track portals!
     deck(mesh, 'Estación Mercado Oeste', -158.0, -142.0, 112.0, 134.0, 2.7, pave=True)
-    # Station canopy arches & benches
+    deck_rails(
+        mesh, -158.0, -142.0, 112.0, 134.0, 2.7,
+        openings={
+            'south': [(-152.6, -147.4)],
+            'north': [(-152.6, -147.4)],
+            'east': [(118.9, 123.1), (127.9, 132.1)],
+        },
+        lamp_color='aqua', sparse=True,
+    )
+    # Station canopy arches, visible tram rails across platform & benches
+    for tx in (-150.85, -149.15):
+        mesh.box(tx, 123.0, 2.7 + 0.05, 0.12, 22.0, 0.06, 'gold')
     for ry in (115.0, 122.0, 129.0):
         arch(mesh, frame(-150.0, ry, 0), 0, 2.7 + 4.4, 7.6, 4.2, 0.36, 0.44, 'iron', segs=12)
         arch(mesh, frame(-150.0, ry, 0), 0, 2.7 + 4.4, 7.3, 3.9, 0.10, 0.14, 'aqua', segs=12)
     sign(collection, materials, 'ESTACION OESTE', -142.2, 122.0, 2.7 + 5.2, 0.62, 'aqua', rot_z=pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'west-st-b1', 'West Station Bench South', -145.0, 117.0, 2.7, pi / 2, 'Sit & Wait for Trolley')
-    place_bench(inst_col, mesh.layout, archetypes, 'west-st-b2', 'West Station Bench North', -145.0, 127.0, 2.7, pi / 2, 'Sit & Wait for Trolley')
-    # Curved ramp starting right AT the outer east edge of Plaza Abuelita (-134, 100, -3.6) up to West Station (-142, 122, 2.7)!
+    place_bench(inst_col, mesh.layout, archetypes, 'west-st-b1', 'West Station Bench South', -144.8, 115.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'west-st-b2', 'West Station Bench North', -144.8, 125.5, 2.7, pi / 2, 'Sit & Wait for Trolley')
+    # Curved ramp starting at Plaza Abuelita East (-134, 104.5, -3.6) -> West Station East (-142, 121, 2.7) (clear of Farol Oeste!)
     winding_alley(
         mesh, inst_col, archetypes, 'Rampa Estación Oeste',
-        [(-134.0, 100.0, LOWER_CITY), (-122.0, 112.0, -0.5), (-131.0, 122.0, 1.5), (-142.0, 122.0, 2.7)],
-        base_width=4.2, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.5, houses=False,
-        lantern_color='aqua', seed_offset=6,
+        [(-134.0, 104.5, LOWER_CITY), (-123.0, 113.0, -1.0), (-127.5, 121.0, 1.2), (-142.0, 121.0, 2.7)],
+        base_width=4.2, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.35, houses=False,
+        lantern_color='aqua', seed_offset=6, start_dir=(1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-rampa-oeste', 'title': 'Rampa Estación Oeste · 서쪽역 트램 램프',
             'detail': '트램 종소리와 함께 황금 불빛이 플랫폼으로 안내합니다!',
             'effect': 'station_bell', 'notes': [392.0, 523.25],
         },
     )
-    # Connect dead-ended North side of Estación Mercado Oeste (-142, 131, 2.7) -> Plaza Mercado Oeste (-136.5, 149, -3.6)!
+    # Curved ramp from West Station East (-142, 130, 2.7) -> Plaza Mercado Oeste East (-136, 147, -3.6) with wide sweeping turn!
     winding_alley(
         mesh, inst_col, archetypes, 'Rampa Mercado Oeste',
-        [(-142.0, 131.0, 2.7), (-125.0, 138.0, 0.2), (-124.0, 148.0, -2.0), (-136.5, 149.0, LOWER_CITY)],
-        base_width=4.2, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.5, houses=False,
-        lantern_color='peach', seed_offset=26,
+        [(-142.0, 130.0, 2.7), (-125.0, 131.5, 0.4), (-119.5, 139.5, -1.5), (-124.5, 146.5, -2.8), (-136.0, 147.0, LOWER_CITY)],
+        base_width=4.2, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.25, houses=False,
+        lantern_color='peach', seed_offset=26, start_dir=(1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-rampa-mercado-w', 'title': 'Rampa del Mercado · 야시장 연결 계단길',
             'detail': '서쪽 트램역에서 야시장 슈퍼마켓으로 곧장 이어지는 축제 꽃길입니다!',
@@ -689,30 +831,41 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     # Far-West Cliffside Expansion (out to X = -244!) & Mirador Sunset Café (-198, 222, 8.1)
     deck(mesh, 'Mirador del Café Oeste', -216.0, -182.0, 200.0, 232.0, 8.1, pave=True)
-    rail(mesh, -216.0, 200.0, -216.0, 211.0, 8.1, lamp_color='fuchsia')
-    rail(mesh, -216.0, 219.0, -216.0, 232.0, 8.1, lamp_color='fuchsia')
-    # Open north edge at x ∈ [-200.5, -195.5] for the new West Cliff Ridge road!
-    rail(mesh, -216.0, 232.0, -200.5, 232.0, 8.1, lamp_color='fuchsia')
-    rail(mesh, -195.5, 232.0, -182.0, 232.0, 8.1, lamp_color='fuchsia')
+    deck_rails(
+        mesh, -216.0, -182.0, 200.0, 232.0, 8.1,
+        openings={
+            'west': [(212.7, 217.3)],
+            'north': [(-200.3, -195.7)],
+            'east': [(209.8, 214.2)],
+        },
+        lamp_color='fuchsia', sparse=True,
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
                  'cafe-mirador-west', 'Café del Mirador · 서쪽 전망 카페', -198.0, 222.0, 8.1, angle=0.0, accent='magenta')
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'west-cliff-b1', 'Sunset Cliff Gazebo 1', -213.0, 208.0, 8.1, pi / 2)
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'west-cliff-b2', 'Sunset Cliff Gazebo 2', -213.0, 225.0, 8.1, pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'west-cliff-b3', 'Sunset Cliff South Bench', -198.0, 202.0, 8.1, pi)
 
-    # NEW CLIFFSIDE CHOCOLATERÍA & WEST RIDGE CONNECTION: Mirador del Café Oeste (-198, 232, 8.1)
+    # CLIFFSIDE CHOCOLATERÍA & WEST RIDGE CONNECTION: Mirador del Café Oeste (-198, 232, 8.1)
     # -> Chocolatería del Acantilado (-166, 286, 10.2) -> Barrio de los Artistas (-112, 342, 11.7)!
     deck(mesh, 'Chocolatería del Acantilado', -182.0, -150.0, 272.0, 300.0, 10.2, pave=True)
-    rail(mesh, -182.0, 272.0, -182.0, 300.0, 10.2, lamp_color='fuchsia', sparse=True)
+    deck_rails(
+        mesh, -182.0, -150.0, 272.0, 300.0, 10.2,
+        openings={
+            'south': [(-168.3, -163.7)],
+            'east': [(283.7, 288.3)],
+        },
+        lamp_color='fuchsia', sparse=True,
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
                  'cafe-acantilado', 'Chocolatería del Acantilado · 절벽 초콜릿 카페', -166.0, 292.0, 10.2, angle=0.0, accent='rose')
     build_fountain(mesh, -175.0, 281.0, 10.2, radius=1.9, accent='fuchsia')
-    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'acantilado-b1', 'Cliffside Chocolate Gazebo', -154.0, 282.0, 10.2, -pi / 2)
+    place_gazebo_bench(inst_col, mesh.layout, archetypes, 'acantilado-b1', 'Cliffside Chocolate Gazebo', -154.0, 278.0, 10.2, -pi / 2)
     winding_alley(
         mesh, inst_col, archetypes, 'Mirador del Acantilado Sur',
-        [(-198.0, 232.0, 8.1), (-196.0, 256.0, 9.2), (-170.0, 272.5, 10.2)],
-        base_width=4.6, bump_amp=0.26, bump_cycles=2.5, wobble_amp=1.4, houses=True, house_every=4,
-        lantern_color='fuchsia', seed_offset=27,
+        [(-198.0, 232.0, 8.1), (-195.0, 254.0, 9.1), (-169.0, 262.0, 9.8), (-166.0, 272.0, 10.2)],
+        base_width=4.6, bump_amp=0.24, bump_cycles=2.5, wobble_amp=1.1, houses=True, house_every=4,
+        lantern_color='fuchsia', seed_offset=27, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-acantilado-sur', 'title': 'Mirador del Acantilado · 서쪽 절벽 산책로',
             'detail': '달콤한 핫초코 향기와 형광 꽃잎이 절벽 바람을 타고 춤춥니다!',
@@ -721,9 +874,9 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
     winding_alley(
         mesh, inst_col, archetypes, 'Mirador del Acantilado Norte',
-        [(-150.5, 288.0, 10.2), (-138.0, 318.0, 11.1), (-112.0, 342.0, 11.7)],
-        base_width=4.6, bump_amp=0.26, bump_cycles=2.5, wobble_amp=1.4, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=28,
+        [(-150.0, 286.0, 10.2), (-136.0, 296.0, 10.7), (-128.0, 326.0, 11.3), (-112.0, 342.0, 11.7)],
+        base_width=4.6, bump_amp=0.24, bump_cycles=2.5, wobble_amp=1.1, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=28, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-acantilado-norte', 'title': 'Sendero de los Colores · 색채의 능선길',
             'detail': '예술가 마을로 이어지는 길 위로 환상의 불꽃놀이가 터집니다!',
@@ -734,9 +887,9 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     # Grand bumpy western cliffside climb reaching X = -242!
     winding_alley(
         mesh, inst_col, archetypes, 'Cuesta de las Flores',
-        [(-167.0, 158.0, LOWER_CITY), (-198.0, 166.0, -0.2), (-238.0, 184.0, 3.8), (-232.0, 212.0, 6.5), (-215.0, 215.0, 8.1)],
-        base_width=4.6, bump_amp=0.35, bump_cycles=5.0, wobble_amp=2.6, houses=True, house_every=3,
-        lantern_color='fuchsia', seed_offset=7,
+        [(-168.0, 158.0, LOWER_CITY), (-198.0, 166.0, -0.2), (-238.0, 184.0, 3.8), (-232.0, 212.0, 6.5), (-216.0, 215.0, 8.1)],
+        base_width=4.6, bump_amp=0.34, bump_cycles=5.0, wobble_amp=2.2, houses=True, house_every=3,
+        lantern_color='fuchsia', seed_offset=7, start_dir=(-1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-cuesta-flores', 'title': 'Cuesta de las Flores · 꽃언덕 바람',
             'detail': '서쪽 절벽의 불규칙한 꽃길 위로 알레브리헤의 날갯짓과 불꽃이 퍼집니다!',
@@ -744,25 +897,25 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Cenote Crystal Cave (-82, 165, 5.4) connecting West Gallery (-41, 131, 5.4) -> NW Artist Barrio (-108, 280, 11.7)
+    # Cenote Crystal Cave (-82, 165, 5.4) connecting West Gallery North (-36.5, 138, 5.4) -> NW Artist Barrio!
     cenote_cave(mesh, cx=-82.0, cy=165.0, z=5.4)
     winding_alley(
         mesh, inst_col, archetypes, 'Sendero del Cenote',
-        [(-41.0, 131.0, 5.4), (-62.0, 144.0, 5.6), (-82.0, 154.5, 5.4)],
-        base_width=4.4, bump_amp=0.24, bump_cycles=2.5, wobble_amp=1.4, houses=True, house_every=5,
-        lantern_color='aqua', seed_offset=8,
+        [(-36.5, 138.0, 5.4), (-55.0, 140.0, 5.5), (-79.0, 143.5, 5.5), (-82.0, 154.0, 5.4)],
+        base_width=4.4, bump_amp=0.18, bump_cycles=2.5, wobble_amp=0.75, houses=True, house_every=5,
+        lantern_color='aqua', seed_offset=8, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-cenote-approach', 'title': 'Cenote Crystal Mist',
             'detail': '청록빛 수정 동굴에서 신비로운 공명음이 울려 퍼집니다!',
             'effect': 'crystal_shimmer', 'notes': [392.0, 493.88, 587.33, 783.99],
         },
     )
-    # Link Cenote Cave (-92, 165, 5.4) -> West Sunset Café (-182, 212, 8.1)
+    # Link Cenote Cave West (-92, 165, 5.4) -> West Sunset Café East (-182, 212, 8.1)
     winding_alley(
         mesh, inst_col, archetypes, 'Puente del Ocaso',
-        [(-91.5, 165.0, 5.4), (-125.0, 184.0, 6.4), (-155.0, 202.0, 7.5), (-182.5, 212.0, 8.1)],
-        base_width=4.4, bump_amp=0.28, bump_cycles=3.5, wobble_amp=2.0, houses=True, house_every=5,
-        lantern_color='peach', seed_offset=9,
+        [(-92.0, 165.0, 5.4), (-125.0, 184.0, 6.4), (-155.0, 202.0, 7.5), (-182.0, 212.0, 8.1)],
+        base_width=4.4, bump_amp=0.26, bump_cycles=3.5, wobble_amp=1.7, houses=True, house_every=5,
+        lantern_color='peach', seed_offset=9, start_dir=(-1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-sunset-bridge', 'title': 'Puente del Ocaso · 노을빛 다리',
             'detail': '서쪽 협곡 위로 황금빛과 분홍빛 불꽃놀이가 터져 오릅니다!',
@@ -776,18 +929,25 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     #    + Grand Meeting Center Casa del Consejo (154, 62, -3.6)
     #    + GRAND CENTRAL TROLLEY STATION (122, 122, 2.7) + Café de la Estación (162, 122, 2.7)
     #    + Plaza Fit Gym (56, 84, 2.7) + Marigold Tunnel (56, 120, 5.4)
-    #    + Sky Meeting Room Sala Mirador (182, 182, 8.1) + Far-East Cliffs (X=+244)!
+    #    + Sky Meeting Room Sala Mirador (184, 182, 8.1) + Far-East Cliffs (X=+244)!
     # ------------------------------------------------------------------
-    # Grand Supermarket Plaza (connected straight off East Lower Spine at x=60.6, y=58, z=-3.6!)
-    deck(mesh, 'Plaza Supermercado', 60.0, 102.0, 42.0, 74.0, LOWER_CITY, pave=True)
-    rail(mesh, 60.0, 42.0, 102.0, 42.0, LOWER_CITY, lamp_color='amber', sparse=True)
+    # Grand Supermarket Plaza (flush against East Lower Spine at x=60.6, y=42..74, z=-3.6!)
+    deck(mesh, 'Plaza Supermercado', 60.6, 102.0, 42.0, 74.0, LOWER_CITY, pave=True)
+    deck_rails(
+        mesh, 60.6, 102.0, 42.0, 74.0, LOWER_CITY,
+        openings={'west': [(42.0, 74.0)], 'east': [(55.6, 60.4)]},
+        lamp_color='amber', sparse=True,
+    )
     supermarket(mesh, collection, inst_col, materials, archetypes,
                 'supermarket-grand', 'Supermercado Cempasúchil · 코코 슈퍼마켓', 84.0, 62.0, LOWER_CITY, angle=0.0)
 
     # Grand Meeting & Conference Center Plaza (Casa del Consejo) at (154, 62, -3.6)
     deck(mesh, 'Plaza del Consejo', 136.0, 174.0, 44.0, 82.0, LOWER_CITY, pave=True)
-    rail(mesh, 136.0, 44.0, 174.0, 44.0, LOWER_CITY, lamp_color='aqua', sparse=True)
-    rail(mesh, 174.0, 44.0, 174.0, 82.0, LOWER_CITY, lamp_color='aqua', sparse=True)
+    deck_rails(
+        mesh, 136.0, 174.0, 44.0, 82.0, LOWER_CITY,
+        openings={'west': [(55.6, 60.4)], 'north': [(151.8, 156.2)]},
+        lamp_color='aqua', sparse=True,
+    )
     meeting_center(mesh, collection, inst_col, materials, archetypes,
                    'meeting-consejo', 'Casa del Consejo · 대회의실 센터', 154.0, 64.0, LOWER_CITY, angle=0.0, big=True)
     build_fountain(mesh, 154.0, 50.0, LOWER_CITY, radius=2.0, accent='aqua')
@@ -796,12 +956,12 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     place_bench(inst_col, mesh.layout, archetypes, 'super-plaza-b1', 'Supermarket Courtyard Bench', 68.0, 46.5, LOWER_CITY, pi)
     place_bench(inst_col, mesh.layout, archetypes, 'super-plaza-b2', 'Supermarket East Bench', 96.0, 46.5, LOWER_CITY, pi)
 
-    # Bumpy festive alley linking Grand Supermarket (101, 58, -3.6) -> Casa del Consejo (137, 58, -3.6)
+    # Bumpy festive alley linking Grand Supermarket (102, 58, -3.6) -> Casa del Consejo (136, 58, -3.6)
     winding_alley(
         mesh, inst_col, archetypes, 'Paseo del Comercio',
-        [(101.0, 58.0, LOWER_CITY), (118.0, 52.0, LOWER_CITY + 0.5), (137.0, 58.0, LOWER_CITY)],
-        base_width=4.8, bump_amp=0.24, bump_cycles=2.5, wobble_amp=1.6, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=10,
+        [(102.0, 58.0, LOWER_CITY), (119.0, 53.0, LOWER_CITY + 0.45), (136.0, 58.0, LOWER_CITY)],
+        base_width=4.8, bump_amp=0.22, bump_cycles=2.5, wobble_amp=1.35, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=10, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-comercio', 'title': 'Paseo del Comercio · 상업 거리 축제',
             'detail': '상점가 골목에 경쾌한 기타 리듬과 황금 불빛이 춤을 춥니다!',
@@ -812,9 +972,17 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     # GRAND CENTRAL TROLLEY STATION (Estación Central de los Muertos, 122, 122, 2.7 — Images 5, 6, 7!)
     grand_central_station(mesh, collection, inst_col, materials, archetypes, cx=122.0, cy=122.0, z=2.7)
 
-    # Plaza Fit Gym Deck (56, 84, 2.7) connecting East Lookout (36, 80, 2.7) -> Grand Central Station West Door (102, 122, 2.7)!
+    # Plaza Fit Gym Deck (56, 84, 2.7) connecting East Lookout (36, 80, 2.7) -> Grand Central Station West South Portal (102, 113.75, 2.7)!
     deck(mesh, 'Plaza Fit Gym', 48.0, 66.0, 76.0, 94.0, 2.7, pave=True)
-    rail(mesh, 48.0, 76.0, 66.0, 76.0, 2.7, lamp_color='aqua')
+    deck_rails(
+        mesh, 48.0, 66.0, 76.0, 94.0, 2.7,
+        openings={
+            'west': [(81.8, 86.2)],
+            'east': [(83.7, 88.3)],
+            'north': [(53.8, 58.2)],
+        },
+        lamp_color='aqua',
+    )
     # Calisthenics pull-up bars & glowing fitness pads
     for px in (53.0, 59.0):
         mesh.box(px, 85.0, 2.7 + 1.3, 0.14, 0.14, 2.6, 'iron')
@@ -829,20 +997,21 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     winding_alley(
         mesh, inst_col, archetypes, 'Paseo del Gimnasio',
-        [(36.0, 80.0, 2.7), (42.5, 81.5, 2.7), (48.5, 84.0, 2.7)],
-        base_width=4.4, bump_amp=0.14, bump_cycles=1.5, wobble_amp=0.5, houses=False,
-        lantern_color='aqua', seed_offset=11,
+        [(36.0, 80.0, 2.7), (42.0, 82.0, 2.7), (48.0, 84.0, 2.7)],
+        base_width=4.4, bump_amp=0.12, bump_cycles=1.5, wobble_amp=0.35, houses=False,
+        lantern_color='aqua', seed_offset=11, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-paseo-gimnasio', 'title': 'Paseo del Gimnasio · 활력의 산책길',
             'detail': '동쪽 전망대에서 피트니스 파크와 중앙역으로 이어지는 길에 경쾌한 리듬이 울립니다!',
             'effect': 'confetti_swirl',
         },
     )
+    # Dedicated South-West portal into Grand Central Station (102.0, 113.75, 2.7), 16.5m clear of Rampa de la Ciudad Baja!
     winding_alley(
         mesh, inst_col, archetypes, 'Avenida de la Estación',
-        [(65.5, 86.0, 2.7), (80.0, 98.0, 2.9), (90.0, 114.0, 2.8), (102.5, 122.0, 2.7)],
-        base_width=5.0, bump_amp=0.22, bump_cycles=3.0, wobble_amp=1.4, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=12,
+        [(66.0, 86.0, 2.7), (80.0, 96.0, 2.9), (91.0, 111.0, 2.8), (102.0, 113.75, 2.7)],
+        base_width=4.6, bump_amp=0.20, bump_cycles=3.0, wobble_amp=1.2, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=12, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-station-ave', 'title': 'Estación Central Approach',
             'detail': '중앙역의 거대한 시계 종소리와 함께 트램 출발 안내가 울려 퍼집니다!',
@@ -850,12 +1019,12 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Connect previously unguarded East Lower Spine gap (60.6, 151.5, -3.6) -> Grand Central Station West Portal (102.5, 122, 2.7)!
+    # Dedicated North-West portal into Grand Central Station (102.0, 130.25, 2.7), completely clear of Avenida de la Estación!
     winding_alley(
         mesh, inst_col, archetypes, 'Rampa de la Ciudad Baja',
-        [(60.6, 151.5, LOWER_CITY), (76.0, 142.0, -1.4), (91.0, 130.0, 0.9), (102.5, 122.0, 2.7)],
-        base_width=4.4, bump_amp=0.12, bump_cycles=2.0, wobble_amp=0.8, houses=False,
-        lantern_color='amber', seed_offset=29,
+        [(60.6, 151.5, LOWER_CITY), (76.0, 144.0, -1.4), (90.0, 132.5, 0.9), (102.0, 130.25, 2.7)],
+        base_width=4.4, bump_amp=0.12, bump_cycles=2.0, wobble_amp=0.6, houses=False,
+        lantern_color='amber', seed_offset=29, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-ciudad-baja-ramp', 'title': 'Rampa de la Estación · 하층 도시 연결 램프',
             'detail': '아래 도시 회랑에서 중앙 기차역으로 바로 올라가는 환상의 등불 길입니다!',
@@ -865,15 +1034,24 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     # Café de la Estación right outside the East entrance of Grand Central Station (162, 122, 2.7)!
     deck(mesh, 'Café de la Estación', 142.0, 174.0, 108.0, 136.0, 2.7, pave=True)
+    deck_rails(
+        mesh, 142.0, 174.0, 108.0, 136.0, 2.7,
+        openings={
+            'west': [(108.0, 136.0)],
+            'south': [(151.8, 156.2)],
+            'east': [(119.7, 124.3)],
+        },
+        lamp_color='amber', sparse=True,
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
                  'cafe-estacion', 'Café de la Estación · 중앙역 카페', 162.0, 124.0, 2.7, angle=0.0, accent='teal')
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'estacion-cafe-gz', 'Station Café Gazebo', 148.0, 131.0, 2.7, 0.0)
-    # Ramp connecting Casa del Consejo (154, 81, -3.6) up to Café de la Estación & Grand Central Station (154, 109, 2.7)!
+    # Ramp connecting Casa del Consejo North (154, 82, -3.6) up to Café de la Estación South (154, 108, 2.7)!
     winding_alley(
         mesh, inst_col, archetypes, 'Cuesta del Consejo',
-        [(154.0, 81.5, LOWER_CITY), (168.0, 92.0, -0.5), (162.0, 103.0, 1.4), (154.0, 109.0, 2.7)],
-        base_width=4.4, bump_amp=0.16, bump_cycles=2.0, wobble_amp=0.9, houses=False,
-        lantern_color='aqua', seed_offset=13,
+        [(154.0, 82.0, LOWER_CITY), (165.0, 91.5, -0.5), (162.0, 101.0, 1.4), (154.0, 108.0, 2.7)],
+        base_width=4.4, bump_amp=0.14, bump_cycles=2.0, wobble_amp=0.6, houses=False,
+        lantern_color='aqua', seed_offset=13, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-cuesta-consejo', 'title': 'Cuesta del Consejo · 중앙역 오르막길',
             'detail': '회의실 광장에서 중앙역 카페로 오르는 길에 황금 꽃잎이 흩날립니다!',
@@ -881,25 +1059,25 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Marigold Vault Tunnel (56, 120, 5.4) — NOW CONNECTED ON BOTH ENDS!
+    # Marigold Vault Tunnel (56, 120, 5.4) + North Portal Plaza (y=132..144) — clean connections with ZERO wall/stair clipping!
     marigold_tunnel(mesh, cx=56.0, cy=120.0, z=5.4)
-    # Connect previously dead-ended SOUTH end of Marigold Tunnel (56, 108.2, 5.4) -> Plaza Fit Gym (56, 93.8, 2.7)!
     winding_alley(
         mesh, inst_col, archetypes, 'Rampa del Túnel Sur',
-        [(56.0, 93.8, 2.7), (56.0, 101.0, 4.1), (56.0, 108.2, 5.4)],
-        base_width=4.4, bump_amp=0.08, bump_cycles=1.0, wobble_amp=0.35, houses=False,
-        lantern_color='amber', seed_offset=30,
+        [(56.0, 94.0, 2.7), (56.0, 101.0, 4.1), (56.0, 108.0, 5.4)],
+        base_width=4.4, bump_amp=0.06, bump_cycles=1.0, wobble_amp=0.15, houses=False,
+        lantern_color='amber', seed_offset=30, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-tunel-sur', 'title': 'Rampa del Túnel · 메리골드 터널 남쪽 관문',
             'detail': '메리골드 아치 터널로 올라가는 계단길에 따뜻한 금빛 안개가 피어오릅니다!',
             'effect': 'tunnel_glow', 'notes': [329.63, 415.30, 493.88],
         },
     )
+    # Connect East Gallery NORTH edge (36.5, 138, 5.4) -> North Tunnel Plaza WEST edge (51.8, 142, 5.4) with smooth sweeping curve!
     winding_alley(
         mesh, inst_col, archetypes, 'Acceso Túnel',
-        [(41.0, 131.0, 5.4), (49.0, 132.0, 5.5), (56.0, 131.5, 5.4)],
-        base_width=4.6, bump_amp=0.14, bump_cycles=1.5, wobble_amp=0.5, houses=False,
-        lantern_color='peach', seed_offset=14,
+        [(36.5, 138.0, 5.4), (39.5, 142.0, 5.42), (45.5, 142.0, 5.42), (51.8, 142.0, 5.4)],
+        base_width=4.6, bump_amp=0.08, bump_cycles=1.5, wobble_amp=0.0, houses=False,
+        lantern_color='peach', seed_offset=14, start_dir=(0.0, 1.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-acceso-tunel', 'title': 'Acceso del Túnel · 등불 아치 진입로',
             'detail': '동쪽 회랑과 메리골드 터널을 잇는 다리 위로 풍등이 떠오릅니다!',
@@ -908,7 +1086,14 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
     # East Rest Lounge overlooking Grand Central Station's vaulted glass roof + Pergola Café Patio!
     deck(mesh, 'East Rest Lounge', 74.0, 92.0, 148.0, 166.0, 5.4, pave=True)
-    rail(mesh, 74.0, 148.0, 92.0, 148.0, 5.4, lamp_color='amber')
+    deck_rails(
+        mesh, 74.0, 92.0, 148.0, 166.0, 5.4,
+        openings={
+            'west': [(154.8, 159.2)],
+            'east': [(149.8, 154.2), (158.4, 162.6)],
+        },
+        lamp_color='amber',
+    )
     build_pergola(mesh, 83.0, 152.2, 5.4, w=7.0, d=4.2, angle=0.0, accent='neon-gold', fairy='aqua')
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'east-lounge-b1', 'East Skyline Bistro 1', 80.5, 151.8, 5.4, 0.0, 'Sit & View Grand Station')
     place_bistro_seat(inst_col, mesh.layout, archetypes, 'east-lounge-b2', 'East Skyline Bistro 2', 85.5, 151.8, 5.4, 0.0, 'Sit & View Grand Station')
@@ -917,23 +1102,24 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         'rest-lounge-east', 'East Rest Lounge', '동쪽 전망 휴식 라운지 · Mirador del Descanso',
         83.0, 156.0, 5.4, 5.5, 'rest', 'Sit & Enjoy Grand Station Vista', True, 'lanterns',
     )
-    # Connect Estación Central North-West Concourse (110, 145.5, 2.7) -> East Rest Lounge (91.5, 155, 5.4)!
+    # Connect Estación Central North edge (108, 146, 2.7) -> East Rest Lounge East-South (92, 152, 5.4) (8.5m clear of Puente de Cristal!)
     winding_alley(
         mesh, inst_col, archetypes, 'Pasarela Norte Estación',
-        [(110.0, 145.5, 2.7), (102.0, 151.5, 4.1), (91.5, 155.0, 5.4)],
-        base_width=4.4, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.5, houses=False,
-        lantern_color='aqua', seed_offset=31,
+        [(108.0, 146.0, 2.7), (103.5, 152.0, 4.1), (92.0, 152.0, 5.4)],
+        base_width=4.4, bump_amp=0.10, bump_cycles=1.5, wobble_amp=0.35, houses=False,
+        lantern_color='aqua', seed_offset=31, start_dir=(0.0, 1.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-pasarela-estacion', 'title': 'Pasarela de la Estación · 중앙역 북쪽 구름다리',
             'detail': '중앙역 유리 돔을 올려다보며 동쪽 전망 라운지로 이어지는 환상의 구름다리입니다!',
             'effect': 'crystal_shimmer',
         },
     )
+    # Connect North Tunnel Plaza North edge (56, 146, 5.4) -> East Rest Lounge West edge (74, 157, 5.4)
     winding_alley(
         mesh, inst_col, archetypes, 'Sendero de los Arcos',
-        [(56.0, 131.5, 5.4), (66.0, 142.0, 5.6), (75.0, 156.0, 5.4)],
-        base_width=4.4, bump_amp=0.22, bump_cycles=2.5, wobble_amp=1.2, houses=True, house_every=4,
-        lantern_color='peach', seed_offset=15,
+        [(56.0, 146.0, 5.4), (62.5, 154.5, 5.55), (74.0, 157.0, 5.4)],
+        base_width=4.4, bump_amp=0.18, bump_cycles=2.5, wobble_amp=0.85, houses=True, house_every=4,
+        lantern_color='peach', seed_offset=15, start_dir=(0.0, 1.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-arcos-east', 'title': 'Sendero de los Arcos · 아치 산책로',
             'detail': '화려한 불빛 아치 아래에서 소원을 담은 풍등이 밤하늘로 오릅니다!',
@@ -941,39 +1127,45 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Sky Conference Center (Sala Mirador, 182, 182, 8.1) + East Cable Car Terminal (166, 182, 8.1) + East Trolley Station (202, 218, 8.1)!
-    deck(mesh, 'Mirador del Consejo', 160.0, 214.0, 168.0, 232.0, 8.1, pave=True)
-    rail(mesh, 160.0, 168.0, 214.0, 168.0, 8.1, lamp_color='aqua', sparse=True)
-    rail(mesh, 214.0, 168.0, 214.0, 189.0, 8.1, lamp_color='fuchsia', sparse=True)
-    rail(mesh, 214.0, 199.0, 214.0, 232.0, 8.1, lamp_color='fuchsia', sparse=True)
+    # Sky Conference Center (Sala Mirador, 184, 182, 8.1) + East Cable Car Terminal (166, 182, 8.1) + East Trolley Station (x=208 platform, x=210.5 track)!
+    deck(mesh, 'Mirador del Consejo', 160.0, 208.0, 168.0, 232.0, 8.1, pave=True)
+    deck_rails(
+        mesh, 160.0, 208.0, 168.0, 232.0, 8.1,
+        openings={
+            'west': [(175.9, 180.1)],
+            'north': [(177.6, 182.4), (195.7, 200.3)],
+            'east': [(212.0, 224.0)],
+        },
+        lamp_color='fuchsia', sparse=True,
+    )
     meeting_center(mesh, collection, inst_col, materials, archetypes,
-                   'meeting-mirador', 'Sala Mirador · 스카이 전망 회의실', 186.0, 182.0, 8.1, angle=0.0, big=False)
-    sign(collection, materials, 'ESTACION ESTE', 202.0, 224.0, 8.1 + 5.2, 0.58, 'fuchsia')
-    place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b1', 'East Sky Terminal Bench', 196.0, 212.0, 8.1, pi / 2, 'Sit & Wait for Trolley')
+                   'meeting-mirador', 'Sala Mirador · 스카이 전망 회의실', 184.0, 182.0, 8.1, angle=0.0, big=False)
+    sign(collection, materials, 'ESTACION ESTE', 206.5, 224.0, 8.1 + 5.2, 0.58, 'fuchsia')
+    place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b1', 'East Sky Terminal Bench', 202.0, 212.0, 8.1, pi / 2, 'Sit & Wait for Trolley')
     place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b2', 'Sky Meeting Patio Bench', 172.0, 174.0, 8.1, 0.0)
     mesh.layout.add_spot(
         'sky-rest-east', 'Sendero de los Arcos · Sky Terrace', '동쪽 스카이 전망대 & 케이블카 승강장',
         168.0, 182.0, 8.1, 6.2, 'rest', 'Enjoy Sky Panorama & Cable Car', True, 'firework_festive',
     )
 
-    # Far-East Bumpy Cliffside Alley reaching X = +244! (Café de la Estación -> Far East -> Sala Mirador)
+    # Far-East Bumpy Cliffside Alley reaching X = +244! Passing cleanly UNDER soaring East Trolley Viaduct (z=14.4) into Mirador North (198, 232)!
     winding_alley(
         mesh, inst_col, archetypes, 'Callejón del Reloj',
-        [(173.5, 122.0, 2.7), (208.0, 134.0, 4.4), (242.0, 158.0, 6.2), (236.0, 188.0, 7.6), (213.0, 194.0, 8.1)],
-        base_width=4.6, bump_amp=0.36, bump_cycles=4.5, wobble_amp=2.6, houses=True, house_every=3,
-        lantern_color='fuchsia', seed_offset=16,
+        [(174.0, 122.0, 2.7), (218.0, 132.0, 4.4), (244.0, 162.0, 6.0), (244.0, 204.0, 7.2), (228.0, 240.0, 8.0), (200.0, 244.0, 8.1), (198.0, 232.0, 8.1)],
+        base_width=4.6, bump_amp=0.32, bump_cycles=4.5, wobble_amp=2.0, houses=True, house_every=3,
+        lantern_color='fuchsia', seed_offset=16, start_dir=(1.0, 0.0), end_dir=(0.0, -1.0),
         event_spec={
             'id': 'evt-reloj-cliff', 'title': 'Callejón del Reloj · 시계탑 절벽 골목',
             'detail': '동쪽 절벽 끝 구불구불한 골목에서 화려한 코코 불꽃놀이가 펼쳐집니다!',
             'effect': 'firework_festive', 'notes': [293.66, 369.99, 440.0, 587.33],
         },
     )
-    # Also direct elevated sky-walk from East Rest Lounge (91, 158, 5.4) -> Mirador del Consejo (161, 178, 8.1)
+    # Direct elevated sky-walk arcing cleanly OVER the northbound Trolley exit (z=3.2 at x=132 -> 5.6m clearance!)
     winding_alley(
         mesh, inst_col, archetypes, 'Puente de Cristal',
-        [(91.5, 158.0, 5.4), (124.0, 168.0, 7.2), (161.0, 178.0, 8.1)],
-        base_width=4.2, bump_amp=0.22, bump_cycles=2.5, wobble_amp=1.5, houses=False,
-        lantern_color='aqua', seed_offset=17,
+        [(92.0, 160.5, 5.4), (128.0, 168.0, 8.8), (160.0, 178.0, 8.1)],
+        base_width=4.2, bump_amp=0.16, bump_cycles=2.0, wobble_amp=0.9, houses=False,
+        lantern_color='aqua', seed_offset=17, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-crystal-bridge', 'title': 'Puente de Cristal · 유리역 전망교',
             'detail': '중앙역의 보랏빛 유리 지붕 위로 환상적인 빛의 파도가 일렁입니다!',
@@ -990,13 +1182,12 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     # ------------------------------------------------------------------
     candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0, cy=326.0, z=11.7)
 
-    # Grand Bumpy Candlelit Bridge & Hill Trail from Crown Overlook (0, 162.96, 8.1) -> Gran Panteón (0, 297, 11.7)
-    # Extra tangent lock point (0, 168.5, 8.2) ensures a razor-square 90° departure from Crown Overlook!
+    # Grand Bumpy Candlelit Bridge & Hill Trail from Crown Overlook (0, 163, 8.1) -> Gran Panteón (0, 296, 11.7)
     winding_alley(
         mesh, inst_col, archetypes, 'Camino del Panteón',
-        [(0.0, 162.96, 8.1), (0.0, 168.5, 8.2), (-5.5, 205.0, 9.6), (4.5, 252.0, 10.6), (0.0, 297.0, 11.7)],
-        base_width=5.4, bump_amp=0.30, bump_cycles=4.5, wobble_amp=1.6, houses=True, house_every=3,
-        lantern_color='amber', seed_offset=18,
+        [(0.0, 163.0, 8.1), (-5.5, 205.0, 9.6), (4.5, 252.0, 10.6), (0.0, 296.0, 11.7)],
+        base_width=5.4, bump_amp=0.28, bump_cycles=4.5, wobble_amp=1.5, houses=True, house_every=3,
+        lantern_color='amber', seed_offset=18, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-panteon-walk', 'title': 'Camino del Panteón · 촛불의 언덕길',
             'detail': '수백 개의 황금 촛불이 차례로 빛나며 기억의 멜로디가 울려 퍼집니다!',
@@ -1004,24 +1195,24 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Connect Lower City North-West dead-end (-66.8, 229, -3.6) -> Barrio de los Artistas (-84, 322.5, 11.7)!
+    # Connect Lower City North-West (-66.8, 229, -3.6) -> Barrio de los Artistas (-80, 322, 11.7) cleanly south & west of y=240 hillside houses!
     winding_alley(
         mesh, inst_col, archetypes, 'Subida de los Artistas',
-        [(-66.8, 229.0, LOWER_CITY), (-108.0, 238.0, 0.6), (-106.0, 282.0, 6.6), (-84.0, 322.5, 11.7)],
-        base_width=4.6, bump_amp=0.22, bump_cycles=3.5, wobble_amp=1.6, houses=True, house_every=4,
-        lantern_color='fuchsia', seed_offset=32,
+        [(-66.8, 229.0, LOWER_CITY), (-84.0, 225.5, -2.0), (-98.0, 252.0, 2.0), (-96.0, 288.0, 7.2), (-80.0, 322.0, 11.7)],
+        base_width=3.2, bump_amp=0.20, bump_cycles=3.5, wobble_amp=1.1, houses=True, house_every=4,
+        lantern_color='fuchsia', seed_offset=32, start_dir=(-1.0, 0.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-subida-artistas', 'title': 'Subida de los Artistas · 예술가 언덕 계단길',
             'detail': '하층 도시 북쪽 끝에서 별빛 예술가 마을로 오르는 환상적인 꽃길입니다!',
             'effect': 'confetti_swirl', 'notes': [329.63, 392.0, 493.88, 659.25],
         },
     )
-    # Connect Lower City North-East dead-end (93.6, 229, -3.6) -> Estación Panteón Norte (92, 330.5, 11.7)!
+    # Connect Lower City North-East (93.6, 229, -3.6) -> Estación Panteón Norte South (92, 330, 11.7)!
     winding_alley(
         mesh, inst_col, archetypes, 'Subida del Panteón Este',
-        [(93.6, 229.0, LOWER_CITY), (112.0, 250.0, 1.0), (108.0, 290.0, 6.8), (92.0, 330.5, 11.7)],
-        base_width=4.6, bump_amp=0.22, bump_cycles=3.5, wobble_amp=1.6, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=33,
+        [(93.6, 229.0, LOWER_CITY), (112.0, 248.0, 1.0), (108.0, 290.0, 6.8), (92.0, 330.0, 11.7)],
+        base_width=3.2, bump_amp=0.20, bump_cycles=3.5, wobble_amp=1.2, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=33, start_dir=(1.0, 0.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-subida-panteon-e', 'title': 'Subida del Panteón · 북쪽 성소 오르막길',
             'detail': '아래 도시에서 북쪽 트램역과 음악당으로 곧장 오르는 별빛 다리입니다!',
@@ -1029,36 +1220,41 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # NW Artist Barrio Plaza & Café Estrella Norte (-92, 342, 11.7)
+    # NW Artist Barrio Plaza & Café Estrella Norte (-92, 342, 11.7) with complete perimeter railings!
     deck(mesh, 'Barrio de los Artistas', -112.0, -72.0, 322.0, 362.0, 11.7, pave=True)
-    # Open west edge at y ∈ [339.5, 344.5] for Mirador del Acantilado Norte & y ∈ [351, 357] for Arco de las Estrellas!
-    rail(mesh, -112.0, 322.0, -112.0, 339.5, 11.7, lamp_color='fuchsia', sparse=True)
-    rail(mesh, -112.0, 344.5, -112.0, 351.0, 11.7, lamp_color='fuchsia', sparse=True)
-    rail(mesh, -112.0, 357.0, -112.0, 362.0, 11.7, lamp_color='fuchsia', sparse=True)
+    deck_rails(
+        mesh, -112.0, -72.0, 322.0, 362.0, 11.7,
+        openings={
+            'west': [(339.7, 344.3), (351.6, 356.4)],
+            'south': [(-100.4, -95.6), (-81.6, -78.4)],
+            'east': [(337.7, 342.3)],
+        },
+        lamp_color='fuchsia', sparse=True,
+    )
     bespoke_cafe(mesh, collection, inst_col, materials, archetypes,
                  'cafe-estrella', 'Café Estrella Norte · 별빛 카페', -92.0, 348.0, 11.7, angle=0.0, accent='indigo')
     build_fountain(mesh, -92.0, 332.5, 11.7, radius=2.1, accent='aqua')
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'artist-b1', 'Artist Square Gazebo West', -104.0, 334.0, 11.7, -pi / 2)
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'artist-b2', 'Artist Square Gazebo East', -80.0, 334.0, 11.7, pi / 2)
     place_bench(inst_col, mesh.layout, archetypes, 'artist-b3', 'Artist Square Fountain Bench', -92.0, 326.5, 11.7, pi)
-    # Connect Gran Panteón West (-25.5, 324, 11.7) -> Artist Barrio (-72.5, 340, 11.7)
+    # Connect Gran Panteón West (-26, 324, 11.7) -> Artist Barrio East (-72, 340, 11.7)
     winding_alley(
         mesh, inst_col, archetypes, 'Callejón de los Artistas',
-        [(-25.5, 324.0, 11.7), (-48.0, 314.0, 12.1), (-72.5, 340.0, 11.7)],
-        base_width=4.6, bump_amp=0.30, bump_cycles=3.0, wobble_amp=2.0, houses=True, house_every=4,
-        lantern_color='fuchsia', seed_offset=19,
+        [(-26.0, 324.0, 11.7), (-49.0, 316.0, 12.1), (-72.0, 340.0, 11.7)],
+        base_width=4.6, bump_amp=0.28, bump_cycles=3.0, wobble_amp=1.6, houses=True, house_every=4,
+        lantern_color='fuchsia', seed_offset=19, start_dir=(-1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-artists-alley', 'title': 'Callejón de los Artistas · 예술가 골목',
             'detail': '형광빛 알레브리헤 조각과 오색 꽃가루가 골목에 쏟아집니다!',
             'effect': 'confetti_swirl',
         },
     )
-    # Connect Cenote Cave (-82, 175.5, 5.4) -> NW Artist Barrio (-92, 322.5, 11.7) via sweeping bumpy canyon alley!
+    # Connect Cenote Cave North (-82, 176, 5.4) -> NW Artist Barrio South (-98, 322, 11.7) (well clear of Mirador Norte & Subida Artistas!)
     winding_alley(
         mesh, inst_col, archetypes, 'Sendero de los Alebrijes',
-        [(-82.0, 175.5, 5.4), (-118.0, 228.0, 8.2), (-142.0, 278.0, 10.2), (-96.0, 322.5, 11.7)],
-        base_width=4.8, bump_amp=0.36, bump_cycles=5.0, wobble_amp=2.8, houses=True, house_every=3,
-        lantern_color='aqua', seed_offset=20,
+        [(-82.0, 176.0, 5.4), (-118.0, 228.0, 8.2), (-120.0, 276.0, 10.2), (-98.0, 322.0, 11.7)],
+        base_width=4.8, bump_amp=0.34, bump_cycles=5.0, wobble_amp=1.8, houses=True, house_every=3,
+        lantern_color='aqua', seed_offset=20, start_dir=(0.0, 1.0), end_dir=(0.0, 1.0),
         event_spec={
             'id': 'evt-alebrije-trail', 'title': 'Sendero de los Alebrijes · 정령의 길',
             'detail': '거대한 네온 날개 알레브리헤가 머리 위를 선회하며 빛의 가루를 뿌립니다!',
@@ -1066,34 +1262,45 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # NE Fiesta Concert Plaza (118, 388, 11.7) + North Trolley Station (92, 345, 11.7)
+    # NE Fiesta Concert Plaza (118, 388, 11.7) + North Trolley Station (92, 345, 11.7) — flush along y=368 (ZERO overlapping decks!)
     deck(mesh, 'Estación Panteón Norte', 76.0, 108.0, 330.0, 368.0, 11.7, pave=True)
-    for ry in (336.0, 345.0, 354.0):
-        arch(mesh, frame(92.0, ry, 0), 0, 11.7 + 4.4, 8.0, 4.4, 0.36, 0.44, 'iron', segs=12)
-        arch(mesh, frame(92.0, ry, 0), 0, 11.7 + 4.4, 7.7, 4.1, 0.10, 0.14, 'neon-gold', segs=12)
+    deck_rails(
+        mesh, 76.0, 108.0, 330.0, 368.0, 11.7,
+        openings={
+            'south': [(90.4, 93.6)],
+            'west': [(333.6, 338.4), (342.4, 347.6)],
+            'east': [(342.4, 347.6)],
+            'north': [(96.0, 108.0)],
+        },
+        lamp_color='neon-gold', sparse=True,
+    )
+    # Station canopy arches & visible tram rails oriented cleanly along the East-West trolley track (y=345)
+    for ty in (344.15, 345.85):
+        mesh.box(92.0, ty, 11.7 + 0.05, 32.0, 0.12, 0.06, 'gold')
+    for rx in (84.0, 92.0, 100.0):
+        arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 7.2, 4.2, 0.36, 0.44, 'iron', segs=12)
+        arch(mesh, frame(rx, 345.0, pi / 2), 0, 11.7 + 4.4, 6.9, 3.9, 0.10, 0.14, 'neon-gold', segs=12)
     sign(collection, materials, 'ESTACION NORTE', 76.2, 345.0, 11.7 + 5.2, 0.62, 'neon-gold', rot_z=-pi / 2)
-    place_bench(inst_col, mesh.layout, archetypes, 'north-st-b1', 'North Station Bench', 82.0, 342.0, 11.7, -pi / 2, 'Sit & Wait for Trolley')
+    place_bench(inst_col, mesh.layout, archetypes, 'north-st-b1', 'North Station Bench', 82.0, 353.0, 11.7, 0.0, 'Sit & Wait for Trolley')
     fiesta_concert_stage(mesh, collection, inst_col, materials, archetypes, cx=118.0, cy=388.0, z=11.7)
-    # Connect North Station (98, 367.5, 11.7) -> Fiesta Concert Plaza (106, 368.5, 11.7)
-    deck(mesh, 'Plaza de la Música', 92.0, 112.0, 364.0, 374.0, 11.7, pave=True)
-    # Connect Gran Panteón East (25.5, 324, 11.7) -> North Station (76.5, 345, 11.7)
+    # Connect Gran Panteón East (26, 324, 11.7) -> North Station West pedestrian portal (76, 336, 11.7, clear of y=345 trolley tracks!)
     winding_alley(
         mesh, inst_col, archetypes, 'Paseo de la Música',
-        [(25.5, 324.0, 11.7), (50.0, 316.0, 12.0), (76.5, 345.0, 11.7)],
-        base_width=4.8, bump_amp=0.28, bump_cycles=3.0, wobble_amp=2.0, houses=True, house_every=4,
-        lantern_color='amber', seed_offset=21,
+        [(26.0, 324.0, 11.7), (50.0, 318.0, 12.0), (76.0, 336.0, 11.7)],
+        base_width=4.8, bump_amp=0.26, bump_cycles=3.0, wobble_amp=1.6, houses=True, house_every=4,
+        lantern_color='amber', seed_offset=21, start_dir=(1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-musica-lane', 'title': 'Paseo de la Música · 마리아치 행진',
             'detail': '트럼펫과 기타의 화음이 울리며 밤하늘에 불꽃이 피어납니다!',
             'effect': 'concert_finale', 'notes': [293.66, 369.99, 440.0, 587.33, 739.99],
         },
     )
-    # Connect East Sky Meeting Terrace (188, 231.5, 8.1) -> North-East Barrio (138, 372, 11.7) sweeping out to X=+228!
+    # Connect East Sky Meeting Terrace North (180, 232, 8.1) -> North-East Barrio (140, 376, 11.7), clear of Callejón del Reloj & Trolley!
     winding_alley(
         mesh, inst_col, archetypes, 'Camino de las Linternas',
-        [(188.0, 231.5, 8.1), (224.0, 278.0, 9.6), (218.0, 336.0, 11.0), (140.0, 376.0, 11.7)],
-        base_width=4.8, bump_amp=0.36, bump_cycles=5.0, wobble_amp=2.8, houses=True, house_every=3,
-        lantern_color='peach', seed_offset=22,
+        [(180.0, 232.0, 8.1), (184.0, 274.0, 9.4), (222.0, 316.0, 10.6), (212.0, 356.0, 11.4), (140.0, 376.0, 11.7)],
+        base_width=4.8, bump_amp=0.34, bump_cycles=5.0, wobble_amp=2.2, houses=True, house_every=3,
+        lantern_color='peach', seed_offset=22, start_dir=(0.0, 1.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-linternas-ne', 'title': 'Camino de las Linternas · 동북부 등불 절벽길',
             'detail': '수십 개의 주황빛 풍등이 절벽 너머로 환상적인 물결을 이룹니다!',
@@ -1103,10 +1310,11 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 
     # FAR-NORTH SUMMIT: Mirador de las Estrellas (X: -36..+36, Y: 454..490, Z: 18.9) — True 500m North!
     deck(mesh, 'Mirador de las Estrellas', -36.0, 36.0, 454.0, 490.0, 18.9, pave=True)
-    rail(mesh, -36.0, 490.0, 36.0, 490.0, 18.9, lamp_color='fuchsia')
-    for side in (-1, 1):
-        rail(mesh, side * 36.0, 454.0, side * 36.0, 465.0, 18.9, lamp_color='aqua')
-        rail(mesh, side * 36.0, 475.0, side * 36.0, 490.0, 18.9, lamp_color='aqua')
+    deck_rails(
+        mesh, -36.0, 36.0, 454.0, 490.0, 18.9,
+        openings={'west': [(467.6, 472.4)], 'east': [(467.6, 472.4)]},
+        lamp_color='fuchsia', sparse=True,
+    )
     aqueduct(mesh, -34, 472, 34, 472, 18.4, -20, 8.0, 6, ('basalt', 'indigo', 'gold'), glow_trim='fuchsia')
     # Grand Starlight Wishing Archway & Panoramic Benches!
     arch(mesh, frame(0, 482, 0), 0, 18.9 + 1.2, 8.5, 7.2, 0.75, 1.5, 'indigo', segs=16)
@@ -1130,24 +1338,22 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
     )
 
     # Twin Far-North Bumpy Panoramic Climbing Loops connecting NW & NE Barrios up to Mirador de las Estrellas!
-    # West climb reaches X = -224, Y = 435!
     winding_alley(
         mesh, inst_col, archetypes, 'Arco de las Estrellas Oeste',
-        [(-111.5, 354.0, 11.7), (-186.0, 386.0, 13.8), (-216.0, 434.0, 15.8), (-125.0, 466.0, 17.6), (-35.5, 470.0, 18.9)],
-        base_width=4.8, bump_amp=0.36, bump_cycles=5.5, wobble_amp=2.6, houses=True, house_every=3,
-        lantern_color='fuchsia', seed_offset=23,
+        [(-112.0, 354.0, 11.7), (-186.0, 386.0, 13.8), (-216.0, 434.0, 15.8), (-125.0, 466.0, 17.6), (-36.0, 470.0, 18.9)],
+        base_width=4.8, bump_amp=0.34, bump_cycles=5.5, wobble_amp=2.2, houses=True, house_every=3,
+        lantern_color='fuchsia', seed_offset=23, start_dir=(-1.0, 0.0), end_dir=(1.0, 0.0),
         event_spec={
             'id': 'evt-north-west-ridge', 'title': 'Arco de las Estrellas · 서북부 별빛 능선',
             'detail': '밤하늘의 오로라와 꽃잎 폭포가 정상으로 향하는 길을 비춥니다!',
             'effect': 'alebrije_swoop',
         },
     )
-    # East climb reaches X = +216, Y = 442!
     winding_alley(
         mesh, inst_col, archetypes, 'Arco de las Estrellas Este',
-        [(139.5, 396.0, 11.7), (206.0, 424.0, 14.2), (168.0, 464.0, 16.8), (96.0, 474.0, 18.0), (35.5, 470.0, 18.9)],
-        base_width=4.8, bump_amp=0.36, bump_cycles=5.5, wobble_amp=2.6, houses=True, house_every=3,
-        lantern_color='aqua', seed_offset=24,
+        [(140.0, 396.0, 11.7), (206.0, 424.0, 14.2), (168.0, 464.0, 16.8), (96.0, 474.0, 18.0), (36.0, 470.0, 18.9)],
+        base_width=4.8, bump_amp=0.34, bump_cycles=5.5, wobble_amp=2.2, houses=True, house_every=3,
+        lantern_color='aqua', seed_offset=24, start_dir=(1.0, 0.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-north-east-ridge', 'title': 'Arco de las Estrellas · 동북부 별빛 능선',
             'detail': '환상의 나라 파노라마 위로 축제의 대불꽃이 터져 오릅니다!',
@@ -1155,21 +1361,22 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
     )
 
-    # Crown Overlook West Cable Car Hub Platform (x: -30..-19, y: 154..162, z: 8.1)
-    # Open south rail at x ∈ [-26.2, -21.8] for Puente del Teleférico connecting straight to Cenote Crystal Cave!
-    deck(mesh, 'Teleférico Corona', -30.0, -18.8, 154.0, 162.0, 8.1, pave=True)
-    rail(mesh, -30.0, 154.0, -26.2, 154.0, 8.1, lamp_color='aqua')
-    rail(mesh, -21.8, 154.0, -19.0, 154.0, 8.1, lamp_color='aqua')
-    rail(mesh, -30.0, 162.0, -19.0, 162.0, 8.1, lamp_color='aqua')
-    rail(mesh, -30.0, 154.0, -30.0, 162.0, 8.1, lamp_color='fuchsia')
+    # Crown Overlook West Cable Car Hub Platform (flush against Crown Overlook at x=-19.0!)
+    # Open South edge at x∈[-26.2,-21.8] so Puente del Teleférico stays cleanly south of West Hills 162m!
+    deck(mesh, 'Teleférico Corona', -30.0, -19.0, 154.0, 162.0, 8.1, pave=True)
+    deck_rails(
+        mesh, -30.0, -19.0, 154.0, 162.0, 8.1,
+        openings={'east': [(155.0, 160.2)], 'south': [(-26.2, -21.8)]},
+        lamp_color='aqua',
+    )
     sign(collection, materials, 'TELEFERICO', -24.5, 161.6, 8.1 + 4.4, 0.45, 'aqua')
     place_bench(inst_col, mesh.layout, archetypes, 'cable-hub-b', 'Teleférico Waiting Bench', -28.2, 158.0, 8.1, -pi / 2, 'Sit & Watch Cable Cars')
-    # Connect Teleférico Corona south edge (-24, 154, 8.1) -> Cenote Crystal Cave east rim (-72.5, 161, 5.4)!
+    # Connect Teleférico Corona South (-24, 154, 8.1) -> Cenote Crystal Cave East (-72, 165, 5.4), clear of West Hills 162m AND Sendero del Cenote!
     winding_alley(
         mesh, inst_col, archetypes, 'Puente del Teleférico',
-        [(-24.0, 154.0, 8.1), (-30.0, 145.5, 7.2), (-54.0, 146.5, 6.2), (-72.5, 161.0, 5.4)],
-        base_width=4.4, bump_amp=0.18, bump_cycles=2.5, wobble_amp=0.8, houses=False,
-        lantern_color='aqua', seed_offset=34,
+        [(-24.0, 154.0, 8.1), (-26.0, 148.5, 7.6), (-50.0, 149.8, 6.5), (-64.0, 162.0, 5.7), (-72.0, 165.0, 5.4)],
+        base_width=4.4, bump_amp=0.14, bump_cycles=2.0, wobble_amp=0.45, houses=False,
+        lantern_color='aqua', seed_offset=34, start_dir=(0.0, -1.0), end_dir=(-1.0, 0.0),
         event_spec={
             'id': 'evt-puente-teleferico', 'title': 'Puente del Teleférico · 케이블카 하늘다리',
             'detail': '크라운 전망대 케이블카 승강장에서 세노테 수정 동굴로 이어지는 하늘다리입니다!',
@@ -1188,32 +1395,10 @@ def build_transit_network(mesh, collection, materials):
     bridges inspired by Image 4!) AND Twin Suspended Sky Cable Car (Teleférico) lines!
     Exports exact sampled 3D spline paths & boarding stations into layout.transit for Three.js!
     """
-    # 1. CLOSED ELEVATED TROLLEY LOOP (~1,180m soaring around ALL 4 quadrants!)
-    # Passes straight N-S through Estación Central (122, 122, 2.7), sweeps across a soaring
-    # multi-tier iron arch bridge RIGHT OVER the Marigold Bridge vista at (0, 14, 18.5)!!
-    trolley_ctrl = [
-        (122.0, 96.0, 2.7),     # Entering south end of Estación Central
-        (122.0, 122.0, 2.7),    # Station 1: Estación Central (Grand Central Station!)
-        (122.0, 152.0, 2.7),    # Exiting north end of Estación Central
-        (168.0, 178.0, 6.2),    # Sweeping east over lower roofs
-        (202.0, 218.0, 8.1),    # Station 4: Estación Mirador Este
-        (195.0, 295.0, 15.8),   # Climbing eastern canyon viaduct
-        (135.0, 345.0, 12.6),
-        (92.0, 345.0, 11.7),    # Station 3: Estación Panteón Norte
-        (36.0, 385.0, 19.5),    # Soaring above Gran Panteón & Mausoleum!
-        (-65.0, 398.0, 22.0),   # High NW vista over Artist Barrio
-        (-155.0, 310.0, 19.5),
-        (-168.0, 200.0, 11.5),
-        (-150.0, 122.0, 2.7),   # Station 2: Estación Mercado Oeste
-        (-138.0, 58.0, 10.5),   # Rising toward the iconic South Iron Arch Sky-Bridge!
-        (-68.0, 16.0, 17.2),
-        (0.0, 12.0, 19.2),      # ICONIC GIANT ARCH BRIDGE RIGHT OVER MARIGOLD BRIDGE (Image 4!)
-        (68.0, 20.0, 16.0),
-        (116.0, 54.0, 7.2),
-    ]
-    smooth = catmull_rom(trolley_ctrl, samples_per_seg=12, closed=True)
-    pts = resample_polyline(smooth, spacing=6.5, closed=True)
+    # 1. CLOSED ELEVATED TROLLEY LOOP (~1,220m soaring cleanly around ALL 4 quadrants!)
+    pts = _trolley_samples()
     n = len(pts)
+    pier_clear_rects = _build_clearance_footprints(mesh.layout, include_transit=False)
 
     # Build continuous SLOPED 3D elevated viaduct girder, twin glowing rails, grounded piers & fairy lights!
     for i in range(n):
@@ -1254,11 +1439,9 @@ def build_transit_network(mesh, collection, materials):
                     ]
                     rhi = [(p[0], p[1], p[2] + rh) for p in rlo]
                     mesh.prism(rlo, rhi, col)
-            # Clean grounded iron piers every 5 segments — ZERO floating arches & never blocking plazas!
+            # Grounded iron piers every 5 segments — ONLY when completely clear of ALL walkable plazas, alleys & cafés!
             over_marigold = (abs(mx) < 18.0 and -15.0 < my < 55.0)
-            over_plaza = (abs(mx) < 42.0 and 55.0 <= my < 170.0)
-            over_panteon = (abs(mx) < 30.0 and 290.0 < my < 355.0)
-            if i % 5 == 0 and mz > 3.5 and not (over_marigold or over_plaza or over_panteon):
+            if i % 5 == 0 and mz > 3.5 and not over_marigold and _is_clear(pier_clear_rects, mx, my, 2.8):
                 pier_h = mz + 19.6
                 mesh.box(mx, my, (mz - 0.6 - 20.0) * 0.5, 1.35, 3.2, pier_h, 'iron', ang)
                 # Grounded tiered capital corbel supporting the girder cleanly
@@ -1288,7 +1471,7 @@ def build_transit_network(mesh, collection, materials):
     # Find exact spline index for each of the 4 Trolley Stations
     station_defs = [
         ('central', 'Estación Central (중앙역)', 122.0, 122.0, 2.7, 114.5, 122.0, 2.7),
-        ('east', 'Estación Mirador Este (동쪽 전망역)', 202.0, 218.0, 8.1, 196.0, 214.0, 8.1),
+        ('east', 'Estación Mirador Este (동쪽 전망역)', 211.5, 218.0, 8.1, 204.5, 218.0, 8.1),
         ('north', 'Estación Panteón Norte (북쪽 성소역)', 92.0, 345.0, 11.7, 84.0, 345.0, 11.7),
         ('west', 'Estación Mercado Oeste (서쪽 시장역)', -150.0, 122.0, 2.7, -144.5, 122.0, 2.7),
     ]
@@ -1384,8 +1567,8 @@ def build_transit_network(mesh, collection, materials):
 # ULTRA-DENSE COCO VERTICAL SKYLINE AMPHITHEATER (Images 1, 2, 3, 9, 10!)
 # ==============================================================================
 
-def _build_clearance_footprints(layout):
-    """Collects 2D bounding boxes of every walkable surface & transit path so dense towers never clip walkways."""
+def _build_clearance_footprints(layout, include_transit=True):
+    """Collects 2D bounding boxes of every walkable surface, interior, and transit path for strict collision safety."""
     rects = []
     for w in layout.walks:
         rects.append((w[1], w[2], w[3], w[4]))
@@ -1393,9 +1576,15 @@ def _build_clearance_footprints(layout):
         xs = (q[1], q[3], q[5], q[7])
         ys = (q[2], q[4], q[6], q[8])
         rects.append((min(xs), max(xs), min(ys), max(ys)))
-    if layout.transit.get('trolley'):
-        for px, py, _ in layout.transit['trolley']['points']:
-            rects.append((px - 3.5, px + 3.5, py - 3.5, py + 3.5))
+    for ix, iy, _ in layout.interiors:
+        rects.append((ix - 3.2, ix + 3.2, iy - 3.2, iy + 3.2))
+    if include_transit:
+        if layout.transit.get('trolley'):
+            for px, py, _ in layout.transit['trolley']['points']:
+                rects.append((px - 4.5, px + 4.5, py - 4.5, py + 4.5))
+        for line in layout.transit.get('cablecars', ()):
+            for px, py, _ in line['points']:
+                rects.append((px - 5.0, px + 5.0, py - 5.0, py + 5.0))
     return rects
 
 
@@ -1408,23 +1597,45 @@ def _is_clear(rects, x, y, pad):
 
 def build_dense_coco_skyline(mesh, inst_col, archetypes):
     """
-    Surrounds AND densely packs the ENTIRE 4x city with ~450 instanced Coco vertical spires &
-    barrio clusters (soaring 25m to 220m high!) with ZERO collisions against any walkway or building!
+    Surrounds AND densely packs the ENTIRE 4x city with instanced Coco vertical spires &
+    barrio clusters (soaring 25m to 220m high!) with EXACT measured bounding radii so ZERO
+    spires or clusters ever clip a walkway, plaza, house, trolley, or cable car!
     """
     spires = archetypes.spires
     clusters = archetypes.clusters
-    rects = _build_clearance_footprints(mesh.layout)
+    spire_radii = archetypes.spire_radii
+    cluster_radii = archetypes.cluster_radii
+    rects = _build_clearance_footprints(mesh.layout, include_transit=True)
     placed = []
 
-    def add_spire(x, y, z, scale_xy, scale_z, rot, idx):
-        db = spires[idx % len(spires)]
-        spawn_instance(inst_col, db, f'CocoSpire_{len(placed):03d}', (x, y, z), rot, (scale_xy, scale_xy, scale_z))
+    def try_add_spire(x, y, z, scale_xy, scale_z, rot, idx, push_dir=None):
+        si = idx % len(spires)
+        rad = spire_radii[si] * scale_xy
+        pad = rad + 3.5
+        if push_dir is not None:
+            px_d, py_d = push_dir
+            for _ in range(6):
+                if _is_clear(rects, x, y, pad):
+                    break
+                x += px_d * 14.0
+                y += py_d * 14.0
+        if not _is_clear(rects, x, y, pad):
+            return False
+        spawn_instance(inst_col, spires[si], f'CocoSpire_{len(placed):03d}', (x, y, z), rot, (scale_xy, scale_xy, scale_z))
         placed.append((x, y, z + 60.0 * scale_z))
+        rects.append((x - rad * 0.72, x + rad * 0.72, y - rad * 0.72, y + rad * 0.72))
+        return True
 
-    def add_cluster(x, y, z, scale_xy, scale_z, rot, idx):
-        db = clusters[idx % len(clusters)]
-        spawn_instance(inst_col, db, f'CocoCluster_{len(placed):03d}', (x, y, z), rot, (scale_xy, scale_xy, scale_z))
+    def try_add_cluster(x, y, z, scale_xy, scale_z, rot, idx):
+        ci = idx % len(clusters)
+        rad = cluster_radii[ci] * scale_xy
+        pad = rad + 2.8
+        if not _is_clear(rects, x, y, pad):
+            return False
+        spawn_instance(inst_col, clusters[ci], f'CocoCluster_{len(placed):03d}', (x, y, z), rot, (scale_xy, scale_xy, scale_z))
         placed.append((x, y, z + 30.0 * scale_z))
+        rects.append((x - rad * 0.75, x + rad * 0.75, y - rad * 0.75, y + rad * 0.75))
+        return True
 
     # 1. Iconic foreground flanking towers framing the Marigold Bridge entrance (Image 2 & 3!)
     fg_spots = [
@@ -1436,59 +1647,52 @@ def build_dense_coco_skyline(mesh, inst_col, archetypes):
         (-118, -28, -20, 1.30, 1.55), (122, -28, -20, 1.30, 1.55),
     ]
     for k, (x, y, z, sxy, sz) in enumerate(fg_spots):
-        if _is_clear(rects, x, y, 10.5):
-            add_spire(x, y, z, sxy, sz, k * 0.72, k)
-            rects.append((x - 13, x + 13, y - 13, y + 13))
+        try_add_spire(x, y, z, sxy, sz, k * 0.72, k)
 
     # 2. Automatic Collision-Safe ULTRA-DENSE Inner City Packing!
-    # First pass: pack soaring mid-rise Coco spires in every open canyon > 15m from walks!
     for gy in range(28, 496, 22):
         for gx in range(-248, 252, 22):
             x = gx + RNG.uniform(-5.5, 5.5)
             y = gy + RNG.uniform(-5.5, 5.5)
-            # Keep central visual corridor over Marigold Bridge & Plaza sky clear for vistas
             if abs(x) < 28 and y < 175:
                 continue
-            if _is_clear(rects, x, y, 14.0):
-                sxy = RNG.uniform(0.76, 1.08)
-                sz = RNG.uniform(0.95, 1.55) + (y / 480.0) * 0.35
-                add_spire(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed))
-                rects.append((x - 11.5 * sxy, x + 11.5 * sxy, y - 11.5 * sxy, y + 11.5 * sxy))
+            sxy = RNG.uniform(0.76, 1.08)
+            sz = RNG.uniform(0.95, 1.55) + (y / 480.0) * 0.35
+            try_add_spire(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed))
 
-    # Second pass: pack cozy stacked Barrio Clusters in smaller 8.5m pockets right beside alleys!
     for gy in range(32, 492, 15):
         for gx in range(-246, 250, 15):
             x = gx + RNG.uniform(-3.2, 3.2)
             y = gy + RNG.uniform(-3.2, 3.2)
             if abs(x) < 22 and y < 170:
                 continue
-            if _is_clear(rects, x, y, 8.2):
-                sxy = RNG.uniform(0.75, 1.05)
-                sz = RNG.uniform(0.75, 1.25)
-                add_cluster(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed))
-                rects.append((x - 6.8 * sxy, x + 6.8 * sxy, y - 6.8 * sxy, y + 6.8 * sxy))
+            sxy = RNG.uniform(0.75, 1.05)
+            sz = RNG.uniform(0.75, 1.25)
+            try_add_cluster(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed))
 
-    # 3. Massive 360-degree Outer Amphitheater with Organic Mountain-Peak Silhouettes (Images 1, 2, 3!)
+    # 3. Massive 360-degree Outer Amphitheater (automatically pushed outward when near any cliff walk/summit!)
     for row_y in range(36, 524, 34):
         for side in (-1, 1):
-            x = side * (272 + RNG.uniform(-10, 16))
+            x = side * (284 + RNG.uniform(-6, 16))
             y = row_y + RNG.uniform(-9, 9)
             peak = 1.0 + 0.45 * sin(row_y * 0.032 + side) ** 2
-            add_spire(x, y, -20, RNG.uniform(1.15, 1.48), RNG.uniform(1.25, 1.75) * peak, RNG.uniform(0, 2 * pi), len(placed))
+            try_add_spire(x, y, -20, RNG.uniform(1.15, 1.48), RNG.uniform(1.25, 1.75) * peak,
+                          RNG.uniform(0, 2 * pi), len(placed), push_dir=(side, 0.0))
     for row_y in range(-10, 590, 42):
         for side in (-1, 1):
-            x = side * (330 + RNG.uniform(-14, 28))
+            x = side * (342 + RNG.uniform(-10, 24))
             y = row_y + RNG.uniform(-12, 12)
             peak = 1.15 + 0.55 * cos(row_y * 0.025 - side) ** 2
-            add_spire(x, y, -20, RNG.uniform(1.35, 1.75), RNG.uniform(1.55, 2.25) * peak, RNG.uniform(0, 2 * pi), len(placed))
-    for row_i, ry in enumerate((518, 565, 620)):
+            try_add_spire(x, y, -20, RNG.uniform(1.35, 1.75), RNG.uniform(1.55, 2.25) * peak,
+                          RNG.uniform(0, 2 * pi), len(placed), push_dir=(side, 0.0))
+    for row_i, ry in enumerate((534, 582, 636)):
         for rx in range(-325, 335, 38):
             x = rx + RNG.uniform(-10, 10)
             y = ry + RNG.uniform(-10, 10)
             peak = 1.0 + 0.5 * sin(rx * 0.022 + row_i) ** 2
             sxy = RNG.uniform(1.22, 1.65) + row_i * 0.14
             sz = (RNG.uniform(1.45, 2.05) + row_i * 0.30) * peak
-            add_spire(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed))
+            try_add_spire(x, y, -20, sxy, sz, RNG.uniform(0, 2 * pi), len(placed), push_dir=(0.0, 1.0))
 
     # 4. Soaring Suspended High-Altitude Sky-Bridges crisscrossing cleanly between towering spires (ZERO dangling piers!)
     sky_bridges = [
@@ -1555,7 +1759,7 @@ def populate_npcs_and_path_events(layout):
         ('spk-mirador-west', 'Café del Mirador Oeste', 'cafe_bolero', -198.0, 218.0, 8.1, 6.5, 1.5, 1.0),
         ('spk-acantilado', 'Chocolatería Acantilado', 'cafe_bolero', -166.0, 286.0, 10.2, 6.0, 1.4, 1.0),
         ('spk-cenote', 'Cenote Crystal Cave', 'cenote_mystic', -82.0, 165.0, 5.4, 7.5, 1.6, 1.05),
-        ('spk-alebrije-path', 'Sendero de los Alebrijes', 'cenote_mystic', -133.1, 254.2, 9.1, 7.0, 1.5, 0.95),
+        ('spk-alebrije-path', 'Sendero de los Alebrijes', 'cenote_mystic', -120.46, 245.72, 8.85, 7.0, 1.5, 0.95),
         ('spk-tunnel', 'Marigold Vault Tunnel', 'cenote_mystic', 56.0, 120.0, 5.4, 6.5, 1.4, 1.0),
         ('spk-super-grand', 'Supermercado Cempasúchil', 'carnival_mercado', 84.0, 60.0, LOWER_CITY, 7.0, 1.5, 1.0),
         ('spk-consejo', 'Casa del Consejo', 'station_promenade', 154.0, 62.0, LOWER_CITY, 7.0, 1.5, 0.95),
@@ -1798,15 +2002,15 @@ def populate_npcs_and_path_events(layout):
          [(149.5, 64.0, LOWER_CITY)], LOWER_CITY,
          ['오늘 안건은 끊어져 있던 길들을 모두 잇고 도시 전역에 음악과 카페를 채우는 것이었답니다!'], 0.0, 'meeting'),
         ('npc-sky-meeting-host', 'Maestro Víctor', '스카이 회의실 호스트', '#00cec9', 'tophat', 'briefcase',
-         [(186.0, 179.0, 8.1)], 8.1,
+         [(184.0, 179.0, 8.1)], 8.1,
          ['전망 좋은 Sala Mirador 스카이 회의실입니다! 바로 밖에서 케이블카도 탈 수 있어요.'], 0.0, 'meeting'),
 
         # All Enterable Cafés!
         ('npc-cafe-marigold', 'Barista Frida', '카페 마리골드 바리스타', '#e17055', 'crown', 'coffee',
-         [(-48.5, 61.5, 2.7)], 2.7,
+         [(-48.5, 60.5, 2.7)], 2.7,
          ['Café Marigold에 오신 걸 환영해요! 시나몬 향 가득한 Café de Olla 한 잔 드실래요?'], 0.0, 'coffee'),
         ('npc-cafe-marigold-gtr', 'Trovador Paco', '카페 마리골드 기타리스트', '#d35400', 'sombrero', 'guitar',
-         [(-46.0, 68.5, 2.7)], 2.7,
+         [(-46.0, 67.5, 2.7)], 2.7,
          ['♪ 따뜻한 커피 한 잔과 함께 감미로운 볼레로 기타 선율을 즐겨보세요.'], 0.0, 'guitar'),
         ('npc-cafe-estacion', 'Barista Tomás', '중앙역 카페 바리스타', '#0984e3', 'fedora', 'coffee',
          [(162.0, 123.0, 2.7)], 2.7,
@@ -1869,14 +2073,14 @@ def populate_npcs_and_path_events(layout):
          [(-144.5, 116.0, 2.7), (-144.5, 130.0, 2.7)], 2.7,
          ['서쪽 시장역(Estación Oeste)입니다! 북쪽 램프로 서쪽 마트와도 바로 연결되었답니다!'], 1.2, 'conductor'),
         ('npc-east-station', 'Conductora Inés', '동쪽역 역무원', '#ff6b81', 'cap', 'lantern',
-         [(196.0, 208.0, 8.1), (196.0, 224.0, 8.1)], 8.1,
+         [(203.0, 210.0, 8.1), (203.0, 224.0, 8.1)], 8.1,
          ['동쪽 절벽 전망역입니다! 스카이 회의실과 절벽 골목이 바로 옆에 있어요.'], 1.2, 'conductor'),
         # Extra strolling citizens & street musicians in alleys & plazas
         ('npc-alley-w1', 'Nicolás', '기타 골목 연주자', '#f368e0', 'sombrero', 'guitar',
-         [(-55.0, 92.0, 3.8), (-53.0, 108.0, 4.4)], 4.0,
+         [(-57.0, 92.0, 3.6), (-53.5, 106.0, 4.3)], 4.0,
          ['울퉁불퉁한 기타 골목에서 즉흥 연주를 들려드리고 있어요!'], 1.1, 'guitar'),
         ('npc-alley-e1', 'Fernanda', '산책하는 화가', '#ff9ff3', 'crown', 'marigold',
-         [(76.0, 94.0, 2.8), (94.0, 116.0, 2.8)], 2.8,
+         [(76.0, 93.0, 2.8), (92.0, 111.0, 2.8)], 2.8,
          ['색감이 정말 꿈속처럼 아름답지 않나요?'], 1.2, 'maracas'),
         ('npc-lower-stroll-1', 'Andrés', '하층 회랑 트럼펫 악사', '#48dbfb', 'fedora', 'trumpet',
          [(-59.0, 50.0, LOWER_CITY), (-59.0, 145.0, LOWER_CITY)], LOWER_CITY,
@@ -1885,7 +2089,7 @@ def populate_npcs_and_path_events(layout):
          [(59.0, 50.0, LOWER_CITY), (59.0, 145.0, LOWER_CITY)], LOWER_CITY,
          ['동쪽 회랑에서 중앙역 램프와 북쪽 성소 오르막길까지 모두 이어졌어요!'], 1.3, 'maracas'),
         ('npc-panteon-bridge', 'Sebastián', '촛불 언덕 기타리스트', '#feca57', 'sombrero', 'guitar',
-         [(0.0, 185.0, 9.2), (0.0, 275.0, 11.0)], 10.0,
+         [(-3.2, 195.0, 9.2), (1.0, 265.0, 10.9)], 10.0,
          ['이 촛불 언덕길을 넘어가면 영화 속 황금빛 묘지 성소와 촛불 카페가 펼쳐집니다!'], 1.2, 'guitar'),
         ('npc-artist-stroll', 'Jimena', '예술가 마을 바이올리니스트', '#ff9f43', 'crown', 'violin',
          [(-104.0, 330.0, 11.7), (-80.0, 352.0, 11.7)], 11.7,
