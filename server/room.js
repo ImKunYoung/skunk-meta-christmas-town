@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { sanitizeInvitePayload } from '../shared/invite.js';
+import { canStand, floorAt, moveFloor, RUN_SPEED, spawns, spots } from '../shared/navigation.js';
 import {
   findVehiclePlatform,
   getTransitVehicle,
@@ -40,6 +41,11 @@ const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
+const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
+const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
+const INVITE_RING_SAMPLES = 16;
+const INVITE_PLAYER_SPACING = 0.85;
+const INVITE_MAX_FLOOR_DELTA = 1.5;
 
 function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -203,6 +209,133 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return { x, north, floor: floorAt(x, north), angle: 0 };
   }
 
+  function findClearStandablePose(
+    targetX,
+    targetNorth,
+    nearFloor,
+    existing,
+    preferredAngle = 0,
+    { faceTarget = false, allowCenter = true } = {},
+  ) {
+    const baseAngle = Number.isFinite(preferredAngle) ? normalizeAngle(preferredAngle) : 0;
+    const isClear = (cx, cn) =>
+      existing.every((p) => Math.hypot(cx - p.x, cn - p.north) > INVITE_PLAYER_SPACING);
+    const buildPose = (cx, cn, cFloor) => {
+      const dx = targetX - cx;
+      const dn = targetNorth - cn;
+      const angle =
+        faceTarget && Math.hypot(dx, dn) > 1e-4 ? normalizeAngle(Math.atan2(dx, dn)) : baseAngle;
+      return { x: cx, north: cn, floor: cFloor, angle };
+    };
+
+    let fallback = null;
+    if (allowCenter) {
+      const centerFloor = floorAt(targetX, targetNorth, nearFloor);
+      if (
+        centerFloor !== undefined &&
+        Math.abs(centerFloor - nearFloor) <= INVITE_MAX_FLOOR_DELTA &&
+        canStand(targetX, targetNorth, centerFloor)
+      ) {
+        const pose = buildPose(targetX, targetNorth, centerFloor);
+        if (isClear(targetX, targetNorth)) return pose;
+        fallback = pose;
+      }
+    }
+
+    for (const radius of INVITE_RING_RADII) {
+      for (let i = 0; i < INVITE_RING_SAMPLES; i++) {
+        const theta = baseAngle + (i * Math.PI * 2) / INVITE_RING_SAMPLES;
+        const cx = targetX + Math.sin(theta) * radius;
+        const cn = targetNorth + Math.cos(theta) * radius;
+        const cFloor = floorAt(cx, cn, nearFloor);
+        if (cFloor === undefined || Math.abs(cFloor - nearFloor) > INVITE_MAX_FLOOR_DELTA) {
+          continue;
+        }
+        if (!canStand(cx, cn, cFloor)) continue;
+        const pose = buildPose(cx, cn, cFloor);
+        if (isClear(cx, cn)) return pose;
+        if (!fallback) fallback = pose;
+      }
+    }
+    return fallback;
+  }
+
+  function resolveInvitePose(invite, existingPeers, existingPlayers) {
+    if (invite.hostId) {
+      const hostPeer = existingPeers.find((peer) => peer.player.id === invite.hostId);
+      if (hostPeer) {
+        if (hostPeer.riding?.vehicle) {
+          const plat = findNearestStandablePlatform(
+            hostPeer.riding.vehicle,
+            hostPeer.player.x,
+            hostPeer.player.north,
+          );
+          if (plat) {
+            const pose = findClearStandablePose(
+              plat.x,
+              plat.north,
+              plat.floor,
+              existingPlayers,
+              hostPeer.player.angle,
+              { faceTarget: false, allowCenter: true },
+            );
+            if (pose) return pose;
+          }
+        } else {
+          const pose = findClearStandablePose(
+            hostPeer.player.x,
+            hostPeer.player.north,
+            hostPeer.player.floor,
+            existingPlayers,
+            hostPeer.player.angle,
+            { faceTarget: true, allowCenter: false },
+          );
+          if (pose) return pose;
+        }
+      }
+    }
+
+    if (invite.spotId) {
+      const spot = SPOTS_BY_ID.get(invite.spotId);
+      if (spot) {
+        const pose = findClearStandablePose(
+          spot.x,
+          spot.north,
+          spot.floor,
+          existingPlayers,
+          invite.angle ?? 0,
+          { faceTarget: false, allowCenter: true },
+        );
+        if (pose) return pose;
+      }
+    }
+
+    if (
+      Number.isFinite(invite.x) &&
+      Number.isFinite(invite.north) &&
+      Number.isFinite(invite.floor)
+    ) {
+      const pose = findClearStandablePose(
+        invite.x,
+        invite.north,
+        invite.floor,
+        existingPlayers,
+        invite.angle ?? 0,
+        { faceTarget: false, allowCenter: true },
+      );
+      if (pose) return pose;
+    }
+
+    return pickSpawnPose(existingPlayers);
+  }
+
+  function pickVisitorColor(existing) {
+    return (
+      COLORS.find((value) => existing.every((p) => p.color !== value)) ??
+      COLORS[existing.length % COLORS.length]
+    );
+  }
+
   function resolveResumePose(record, existing) {
     const angle = Number.isFinite(record.angle) ? normalizeAngle(record.angle) : 0;
     if (record.ridingVehicleId) {
@@ -263,8 +396,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     broadcast({ type: 'leave', id: peer.player.id });
   }
 
-  function join(socket, name, ip, resumeToken) {
-    const existing = [...players.values()].map((peer) => peer.player);
+  function join(socket, name, ip, resumeToken, invite = null) {
+    const existingPeers = [...players.values()];
+    const existing = existingPeers.map((peer) => peer.player);
     if (!name) {
       rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
       return;
@@ -289,16 +423,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resumed = true;
       pose = resolveResumePose(record, existing);
       id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
-      color =
-        record.color ||
-        (COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-          COLORS[existing.length % COLORS.length]);
+      color = record.color || pickVisitorColor(existing);
     } else {
-      pose = pickSpawnPose(existing);
+      pose = invite ? resolveInvitePose(invite, existingPeers, existing) : pickSpawnPose(existing);
       id = randomUUID();
-      color =
-        COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-        COLORS[existing.length % COLORS.length];
+      color = pickVisitorColor(existing);
     }
     const player = {
       id,
@@ -401,9 +530,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function handleTransit(socket, peer, msg) {
     const { player } = peer;
     const mode = msg.mode;
-    const correctPosition = () => {
-      sendPosition(socket, player);
-    };
 
     if (mode === 'board') {
       if (peer.riding) return;
@@ -455,7 +581,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!hasCorrectionToken(peer, now)) return;
       if (!checkVehicleRoute(vehicle, x, north, floor)) {
         peer.correctionTokens -= 1;
-        correctPosition();
+        sendPosition(socket, player);
         return;
       }
       peer.moveTokens -= 1;
@@ -480,15 +606,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       peer.riding = null;
       peer.moveAt = now;
       peer.credit = MAX_CREDIT;
-      let nearestPlat = null;
-      let bestD = Infinity;
-      for (const p of vehicle.platforms) {
-        const d = Math.hypot(player.x - p.x, player.north - p.north);
-        if (d < bestD && canStand(p.x, p.north, p.floor)) {
-          bestD = d;
-          nearestPlat = p;
-        }
-      }
+      const nearestPlat = findNearestStandablePlatform(vehicle, player.x, player.north);
       const { x, north, floor, angle = player.angle } = msg;
       let dest = null;
       if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
@@ -507,7 +625,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = dest.north;
         player.floor = dest.floor;
         player.angle = nextAngle;
-        correctPosition();
+        sendPosition(socket, player);
         if (changed) {
           broadcast(
             {
@@ -608,7 +726,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peer) {
         if (message.type === 'join') {
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
-          join(socket, text(message.name, 24), ip, token);
+          const invite = sanitizeInvitePayload(message.invite);
+          join(socket, text(message.name, 24), ip, token, invite);
         }
         return;
       }
