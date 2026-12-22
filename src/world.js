@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createCharacter } from './character.js';
 import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
-import { createAdditivePoints } from './particles.js';
+import { createAdditivePoints, createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
 import { createTransitSystem } from './transit.js';
 import {
   benches as benchDefs,
@@ -18,6 +18,8 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+
+export { createSkyLanterns, createFountainSparkles, createWonderlandFireflies };
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -489,56 +491,6 @@ function driftingPetals() {
   return group;
 }
 
-function createSkyLanterns() {
-  const count = 240;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const speeds = new Float32Array(count);
-  const phases = new Float32Array(count);
-  const palette = [
-    new THREE.Color('#ffbe55'), new THREE.Color('#ffe08c'),
-    new THREE.Color('#ff7b54'), new THREE.Color('#ff5ae8'), new THREE.Color('#4cf5ff'),
-  ];
-  const rnd = makePrng(41731);
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = (rnd() - 0.5) * 480;
-    positions[i * 3 + 1] = 3 + rnd() * 92;
-    positions[i * 3 + 2] = 10 - rnd() * 500;
-    const c = palette[i % palette.length];
-    colors[i * 3] = c.r * 1.55;
-    colors[i * 3 + 1] = c.g * 1.55;
-    colors[i * 3 + 2] = c.b * 1.55;
-    speeds[i] = 0.72 + rnd() * 1.05;
-    phases[i] = rnd() * Math.PI * 2;
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.92, opacity: 0.94 });
-  let burstCursor = 0;
-  return {
-    points,
-    release(x, north, floor, amount = 22) {
-      for (let k = 0; k < amount; k++) {
-        const i = (burstCursor++) % count;
-        positions[i * 3] = x + (Math.random() - 0.5) * 10;
-        positions[i * 3 + 1] = floor + 1.4 + Math.random() * 2.8;
-        positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
-        speeds[i] = 1.65 + Math.random() * 1.1;
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-    update(time, dt) {
-      if (!dt) return;
-      for (let i = 0; i < count; i++) {
-        positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.45 * dt;
-        positions[i * 3 + 1] += speeds[i] * dt;
-        if (positions[i * 3 + 1] > 115) {
-          positions[i * 3 + 1] = 2 + (i % 9);
-          speeds[i] = 0.72 + (i % 5) * 0.2;
-        }
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
 
 function createFireworks() {
   const perBurst = 56;
@@ -630,101 +582,6 @@ function createFireworks() {
   };
 }
 
-/**
- * Shimmering glowing water-jet droplet arcs dancing above all 9 Coco plaza fountains!
- */
-function createFountainSparkles() {
-  const perFountain = 28;
-  const total = Math.max(1, fountainDefs.length * perFountain);
-  const positions = new Float32Array(total * 3);
-  const colors = new Float32Array(total * 3);
-  const palette = {
-    aqua: new THREE.Color('#45fff4'),
-    fuchsia: new THREE.Color('#ff5ae8'),
-    amber: new THREE.Color('#ffd452'),
-  };
-  for (let f = 0; f < fountainDefs.length; f++) {
-    const base = palette[fountainDefs[f].color] ?? palette.aqua;
-    const gold = palette.amber;
-    for (let k = 0; k < perFountain; k++) {
-      const idx = f * perFountain + k;
-      const c = k % 3 === 0 ? gold : base;
-      colors[idx * 3] = c.r * 1.65;
-      colors[idx * 3 + 1] = c.g * 1.65;
-      colors[idx * 3 + 2] = c.b * 1.65;
-    }
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.24, opacity: 0.9 });
-
-  let lastTime = -1;
-  return {
-    points,
-    update(time) {
-      if (!fountainDefs.length || time === lastTime) return;
-      lastTime = time;
-      for (let f = 0; f < fountainDefs.length; f++) {
-        const ft = fountainDefs[f];
-        const rMax = (ft.radius ?? 2.0) * 0.72;
-        for (let k = 0; k < perFountain; k++) {
-          const idx = f * perFountain + k;
-          const phase = (time * 0.95 + f * 0.37 + k / perFountain) % 1;
-          const ang = (k / perFountain) * Math.PI * 2 + time * 0.4;
-          const rad = phase * rMax;
-          const arcY = 2.65 + (1 - (2 * phase - 1) ** 2) * 1.15 - phase * 2.15;
-          positions[idx * 3] = ft.x + Math.cos(ang) * rad;
-          positions[idx * 3 + 1] = ft.floor + Math.max(0.55, arcY);
-          positions[idx * 3 + 2] = -ft.north + Math.sin(ang) * rad;
-        }
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
-
-/**
- * 640 Enchanted Bioluminescent Wonderland Fireflies & Fairy-Dust Motes gently drifting
- * across plazas, cafés, gardens, and promenades!
- */
-function createWonderlandFireflies() {
-  const count = 640;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const phases = new Float32Array(count);
-  const palette = [
-    new THREE.Color('#ffd86b'),
-    new THREE.Color('#5ef7f2'),
-    new THREE.Color('#ff6ee8'),
-    new THREE.Color('#c2ff6b'),
-    new THREE.Color('#b696ff'),
-  ];
-  const rnd = makePrng(88217);
-  for (let i = 0; i < count; i++) {
-    const core = i < 240;
-    positions[i * 3] = core ? (rnd() - 0.5) * 95 : (rnd() - 0.5) * 440;
-    positions[i * 3 + 1] = core ? 1.0 + rnd() * 14.0 : -2.0 + rnd() * 28.0;
-    positions[i * 3 + 2] = core ? -15 - rnd() * 155 : -10 - rnd() * 475;
-    const c = palette[i % palette.length];
-    colors[i * 3] = c.r * 1.5;
-    colors[i * 3 + 1] = c.g * 1.5;
-    colors[i * 3 + 2] = c.b * 1.5;
-    phases[i] = rnd() * Math.PI * 2;
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.34, opacity: 0.85 });
-
-  return {
-    points,
-    update(time, dt) {
-      if (!dt) return;
-      for (let i = 0; i < count; i++) {
-        const ph = phases[i];
-        positions[i * 3] += Math.sin(time * 0.72 + ph) * 0.35 * dt;
-        positions[i * 3 + 1] += Math.cos(time * 0.95 + ph * 1.3) * 0.24 * dt;
-        positions[i * 3 + 2] += Math.cos(time * 0.65 + ph * 0.8) * 0.35 * dt;
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
 
 export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -797,6 +654,11 @@ export function createWorld(canvas, names) {
     post.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    const pointScale = height * renderer.getPixelRatio() * 0.5;
+    lanterns.points.material.uniforms.uScale.value = pointScale;
+    if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+    fireflies.points.material.uniforms.uScale.value = pointScale;
+    npcSystem?.setScale(pointScale);
   }
 
   resize();
@@ -809,10 +671,13 @@ export function createWorld(canvas, names) {
     initDistrict() {
       if (districtInitialized) return;
       districtInitialized = true;
+      const pointScale = height * renderer.getPixelRatio() * 0.5;
       fountainSparkles = createFountainSparkles();
+      fountainSparkles.points.material.uniforms.uScale.value = pointScale;
       scene.add(fountainSparkles.points);
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
+      npcSystem.setScale(pointScale);
       screens.refreshLocale();
     },
     onStationChime(cb) { stationChimeCb = cb; },

@@ -1,7 +1,216 @@
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import * as THREE from 'three';
-import { createAdditivePoints } from '../src/particles.js';
+import {
+  createAdditivePoints,
+  createSkyLanterns,
+  createFountainSparkles,
+  createWonderlandFireflies,
+} from '../src/particles.js';
+import { createNpcSystem } from '../src/npcs.js';
+import { fountains as fountainDefs } from '../shared/navigation.js';
+
+function withMockDom(fn) {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        className: '',
+        textContent: '',
+        hidden: true,
+        style: {
+          transform: '',
+          setProperty() {},
+        },
+      };
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+}
+
+test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUpdate during update()', () => {
+  const fireflies = createWonderlandFireflies();
+  const fountainSparkles = createFountainSparkles();
+  const lanterns = createSkyLanterns();
+
+  const ffPos = fireflies.points.geometry.attributes.position;
+  const fsPos = fountainSparkles.points.geometry.attributes.position;
+  const lnPos = lanterns.points.geometry.attributes.position;
+  const lnParams = lanterns.points.geometry.attributes.aParams;
+
+  const ffVersion0 = ffPos.version;
+  const fsVersion0 = fsPos.version;
+  const lnVersion0 = lnPos.version;
+  const lnParamsVersion0 = lnParams.version;
+
+  for (let f = 1; f <= 30; f++) {
+    const time = f * (1 / 60);
+    fireflies.update(time, 1 / 60);
+    fountainSparkles.update(time);
+    lanterns.update(time, 1 / 60);
+  }
+
+  assert.equal(ffPos.version, ffVersion0, 'fireflies must not upload position VBO on update()');
+  assert.equal(fsPos.version, fsVersion0, 'fountainSparkles must not upload position VBO on update()');
+  assert.equal(lnPos.version, lnVersion0, 'idle lanterns must not upload position VBO on update()');
+  assert.equal(lnParams.version, lnParamsVersion0, 'idle lanterns must not upload aParams VBO on update()');
+
+  assert.ok(Math.abs(fireflies.points.material.uniforms.uTime.value - 0.5) < 1e-6);
+  assert.ok(Math.abs(fountainSparkles.points.material.uniforms.uTime.value - 0.5) < 1e-6);
+  assert.ok(Math.abs(lanterns.points.material.uniforms.uTime.value - 0.5) < 1e-6);
+});
+
+test('lanterns.release uploads only modified ring-buffer slots and splits update ranges on wrap past 240', () => {
+  const lanterns = createSkyLanterns();
+  const posAttr = lanterns.points.geometry.attributes.position;
+  const paramsAttr = lanterns.points.geometry.attributes.aParams;
+
+  // Advance clock to t = 12.5
+  lanterns.update(12.5, 1 / 60);
+  const posVersionBefore = posAttr.version;
+  const paramsVersionBefore = paramsAttr.version;
+
+  // Release 20 lanterns into slots 0..19
+  lanterns.release(15, 42, 3.0, 20);
+  assert.equal(posAttr.version, posVersionBefore + 1);
+  assert.equal(paramsAttr.version, paramsVersionBefore + 1);
+  assert.deepEqual(posAttr.updateRanges, [{ start: 0, count: 60 }]);
+  assert.deepEqual(paramsAttr.updateRanges, [{ start: 0, count: 80 }]);
+
+  for (let i = 0; i < 20; i++) {
+    const x = posAttr.array[i * 3];
+    const y = posAttr.array[i * 3 + 1];
+    const z = posAttr.array[i * 3 + 2];
+    assert.ok(x >= 10 && x <= 20, `released x=${x} out of range`);
+    assert.ok(y >= 4.4 && y <= 7.2, `released y=${y} out of range`);
+    assert.ok(z >= -47 && z <= -37, `released z=${z} out of range`);
+    assert.ok(paramsAttr.array[i * 4] >= 1.65 && paramsAttr.array[i * 4] <= 2.75);
+    assert.equal(paramsAttr.array[i * 4 + 2], 12.5, 'spawnTime must equal current time');
+  }
+  // Slot 20 should remain untouched (spawnTime === 0)
+  assert.equal(paramsAttr.array[20 * 4 + 2], 0);
+
+  // Subsequent idle update must not trigger another upload
+  const posVersionAfterRelease = posAttr.version;
+  lanterns.update(13.0, 1 / 60);
+  assert.equal(posAttr.version, posVersionAfterRelease);
+
+  // Advance cursor to 230 (20 + 210 = 230), then release 22 to wrap past 240 (230..239 and 0..11)
+  lanterns.release(0, 0, 0, 210);
+  lanterns.update(25.0, 1 / 60);
+  lanterns.release(-5, 80, 1.0, 22);
+
+  // clearUpdateRanges() must have cleared prior ranges, leaving exactly 2 wrapped ranges
+  assert.deepEqual(posAttr.updateRanges, [
+    { start: 230 * 3, count: 10 * 3 },
+    { start: 0, count: 12 * 3 },
+  ]);
+  assert.deepEqual(paramsAttr.updateRanges, [
+    { start: 230 * 4, count: 10 * 4 },
+    { start: 0, count: 12 * 4 },
+  ]);
+  assert.equal(paramsAttr.array[239 * 4 + 2], 25.0);
+  assert.equal(paramsAttr.array[0 * 4 + 2], 25.0);
+  assert.equal(paramsAttr.array[11 * 4 + 2], 25.0);
+});
+
+test('musicSparks partitions 11 stationary (0..43) and 14 moving (44..99) musical NPCs and uploads only 672 bytes', () => {
+  withMockDom(() => {
+    const scene = new THREE.Scene();
+    const namesContainer = { append() {} };
+    const npcSystem = createNpcSystem(scene, namesContainer);
+    const { musicSparks } = npcSystem;
+    const posAttr = musicSparks.geometry.attributes.position;
+
+    assert.equal(posAttr.count, 100, '25 musical NPCs x 4 sparks = 100 vertices');
+    const stationarySnapshot = Float32Array.from(posAttr.array.subarray(0, 44 * 3));
+
+    const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 1000);
+    camera.position.set(0, 2, 0);
+    camera.updateMatrixWorld();
+
+    // Run several frames so moving musicians advance along their paths
+    for (let f = 1; f <= 10; f++) {
+      npcSystem.update(f * 0.05, 0.05, camera, 1280, 720);
+    }
+
+    // Stationary musician vertices 0..43 must be untouched
+    assert.deepEqual(posAttr.array.subarray(0, 44 * 3), stationarySnapshot);
+
+    // Only indices 44..99 (float offset 132, count 168 = 672 bytes) should be uploaded, with no stale ranges
+    assert.deepEqual(posAttr.updateRanges, [{ start: 132, count: 168 }]);
+    assert.equal(posAttr.updateRanges[0].count * Float32Array.BYTES_PER_ELEMENT, 672);
+
+    // Moving musicians' 4 spark vertices must share their anchor position (a.x, a.floor, -a.north)
+    const movingSpark0 = [posAttr.array[132], posAttr.array[133], posAttr.array[134]];
+    const movingSpark1 = [posAttr.array[135], posAttr.array[136], posAttr.array[137]];
+    assert.deepEqual(movingSpark0, movingSpark1);
+
+    // setScale updates uScale uniform
+    npcSystem.setScale(504);
+    assert.equal(musicSparks.material.uniforms.uScale.value, 504);
+  });
+});
+
+test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.20, and colorspace_fragment', () => {
+  withMockDom(() => {
+    const scene = new THREE.Scene();
+    const npcSystem = createNpcSystem(scene, { append() {} });
+    const systems = [
+      { name: 'lanterns', points: createSkyLanterns().points, expectedCount: 240 },
+      { name: 'fountainSparkles', points: createFountainSparkles().points, expectedCount: fountainDefs.length * 28 },
+      { name: 'fireflies', points: createWonderlandFireflies().points, expectedCount: 640 },
+      { name: 'musicSparks', points: npcSystem.musicSparks, expectedCount: 100 },
+    ];
+
+    for (const { name, points, expectedCount } of systems) {
+      assert.ok(points instanceof THREE.Points, `${name} must be a single THREE.Points draw call`);
+      assert.equal(points.geometry.attributes.position.count, expectedCount, `${name} vertex count`);
+      const mat = points.material;
+      assert.ok(mat instanceof THREE.ShaderMaterial, `${name} must use ShaderMaterial`);
+      assert.equal(mat.fog, true, `${name} must enable fog`);
+      assert.equal(mat.transparent, true, `${name} must be transparent`);
+      assert.equal(mat.depthWrite, false, `${name} must disable depthWrite`);
+      assert.equal(mat.blending, THREE.AdditiveBlending, `${name} must use AdditiveBlending`);
+      assert.ok('uTime' in mat.uniforms && 'uScale' in mat.uniforms && 'uSize' in mat.uniforms && 'uOpacity' in mat.uniforms);
+      assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
+      assert.ok(mat.fragmentShader.includes('#include <colorspace_fragment>'), `${name} fragment shader needs colorspace_fragment`);
+      assert.ok(mat.fragmentShader.includes('#include <fog_fragment>'), `${name} fragment shader needs fog_fragment`);
+
+      // Verify HDR vertex color multipliers exceed UnrealBloomPass 1.20 threshold
+      const colArr = points.geometry.attributes.color.array;
+      let maxChannel = 0;
+      for (let i = 0; i < colArr.length; i++) if (colArr[i] > maxChannel) maxChannel = colArr[i];
+      assert.ok(maxChannel > 1.2, `${name} HDR color max=${maxChannel} must exceed 1.20 bloom threshold`);
+    }
+  });
+});
+
+test('closed-form firefly integral matches fine-step numerical integration', () => {
+  const ph = 1.83;
+  const T = 7.5;
+  const steps = 10000;
+  const dt = T / steps;
+  let nx = 0, ny = 0, nz = 0;
+  for (let s = 0; s < steps; s++) {
+    const t = (s + 0.5) * dt;
+    nx += Math.sin(t * 0.72 + ph) * 0.35 * dt;
+    ny += Math.cos(t * 0.95 + ph * 1.3) * 0.24 * dt;
+    nz += Math.cos(t * 0.65 + ph * 0.8) * 0.35 * dt;
+  }
+  const cx = (Math.cos(ph) - Math.cos(T * 0.72 + ph)) * (0.35 / 0.72);
+  const cy = (Math.sin(T * 0.95 + ph * 1.3) - Math.sin(ph * 1.3)) * (0.24 / 0.95);
+  const cz = (Math.sin(T * 0.65 + ph * 0.8) - Math.sin(ph * 0.8)) * (0.35 / 0.65);
+
+  assert.ok(Math.abs(nx - cx) < 1e-5);
+  assert.ok(Math.abs(ny - cy) < 1e-5);
+  assert.ok(Math.abs(nz - cz) < 1e-5);
+});
 
 test('createAdditivePoints binds position and color attributes and disables frustum culling', () => {
   const positions = new Float32Array([1, 2, 3, 4, 5, 6]);
