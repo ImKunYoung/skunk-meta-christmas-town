@@ -12,7 +12,7 @@
     "format": "biome format --write",
     "format:check": "biome format --error-on-warnings",
     "prepare": "node -e \"import('node:fs').then(async fs => { if (fs.existsSync('.git') && fs.existsSync('node_modules/lefthook')) { const { execFileSync } = await import('node:child_process'); execFileSync('lefthook', ['install'], { stdio: 'inherit', shell: process.platform === 'win32' }); } })\"",
-    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/particles.test.js test/static.test.js test/calavera.test.js test/preload.test.js test/bundle.test.js test/npcs.test.js test/transit.test.js test/i18n.test.js test/motion.test.js test/lang.test.js test/sky.test.js test/city-batching.test.js test/interactions.test.js test/reconnect.test.js test/deploy-oci.test.js test/journal.test.js test/minimap.test.js test/district-map-a11y.test.js test/shortcuts.test.js test/check-github-protection.test.js test/invite.test.js test/camera-photo.test.js",
+    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/particles.test.js test/static.test.js test/calavera.test.js test/preload.test.js test/bundle.test.js test/npcs.test.js test/transit.test.js test/i18n.test.js test/motion.test.js test/lang.test.js test/sky.test.js test/city-batching.test.js test/interactions.test.js test/reconnect.test.js test/deploy-oci.test.js test/journal.test.js test/minimap.test.js test/district-map-a11y.test.js test/shortcuts.test.js test/check-github-protection.test.js test/invite.test.js test/camera-photo.test.js test/hud-controls.test.js",
     "test:browser": "npm run build && node test/browser.js",
     "test:voice": "npm run build && node --test test/voice.browser.test.js"
   },

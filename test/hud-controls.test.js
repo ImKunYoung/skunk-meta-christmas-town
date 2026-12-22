@@ -1,0 +1,452 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHudOverlayManager, createShortcutDispatcher } from '../src/hud-controls.js';
+
+function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
+  const listeners = new Map();
+  const children = new Set();
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id,
+    open: false,
+    hidden: false,
+    focusCalls: 0,
+    parent: null,
+    addChild(child) {
+      child.parent = el;
+      children.add(child);
+      return child;
+    },
+    contains(target) {
+      if (!target) return false;
+      if (target === el) return true;
+      for (const child of children) {
+        if (child.contains(target)) return true;
+      }
+      return false;
+    },
+    closest(selector) {
+      if (interactive && selector.includes('button')) return el;
+      return el.parent ? el.parent.closest(selector) : null;
+    },
+    focus() {
+      el.focusCalls += 1;
+      docState.activeElement = el;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(type) {
+      for (const fn of listeners.get(type) ?? []) fn({ type, target: el });
+    },
+  };
+  return el;
+}
+
+const docState = { activeElement: null };
+
+function createMockDoc(roots) {
+  return {
+    contains(target) {
+      return roots.some((root) => root.contains(target));
+    },
+  };
+}
+
+function makeKeyEvent(overrides = {}) {
+  return {
+    key: '',
+    code: '',
+    repeat: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    shiftKey: false,
+    target: null,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    ...overrides,
+  };
+}
+
+test('overlay manager enforces mutual exclusion across all four HUD overlays and releases look', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const presenceCard = createMockElement('details', { id: 'presence-card' });
+  const presenceSummary = presenceCard.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = createMockElement('button', { id: 'nav-pad-toggle', interactive: true });
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+
+  const doc = createMockDoc([
+    canvas,
+    presenceCard,
+    audioSettings,
+    navPad,
+    navPadToggle,
+    mapModal,
+    mapToggle,
+  ]);
+  let releaseLookCount = 0;
+  let padHoldClears = 0;
+  let touchMode = 'pad';
+  let focusWorldCount = 0;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+    releaseLook: () => {
+      releaseLookCount += 1;
+    },
+  });
+
+  manager.register('presence', {
+    element: presenceCard,
+    trigger: presenceSummary,
+    isDetails: true,
+  });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+  manager.register('nav-pad', {
+    element: navPad,
+    trigger: navPadToggle,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+      padHoldClears += 1;
+      touchMode = 'joystick';
+    },
+  });
+  manager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+
+  // Native <details> open via toggle event
+  presenceCard.open = true;
+  presenceCard.dispatchEvent('toggle');
+  assert.equal(manager.getOpenId(), 'presence');
+  assert.equal(releaseLookCount, 1);
+
+  // Opening audio-settings closes presence-card
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(presenceCard.open, false);
+  assert.equal(manager.getOpenId(), 'audio-settings');
+  assert.equal(releaseLookCount, 2);
+
+  // Opening nav-pad closes audio-settings
+  manager.open('nav-pad');
+  assert.equal(audioSettings.open, false);
+  assert.equal(navPad.hidden, false);
+  assert.equal(manager.getOpenId(), 'nav-pad');
+
+  // Opening district-map closes nav-pad, clears pad holds, and syncs touch mode
+  manager.open('district-map', { opener: mapToggle });
+  assert.equal(navPad.hidden, true);
+  assert.equal(padHoldClears, 1);
+  assert.equal(touchMode, 'joystick');
+  assert.equal(mapModal.hidden, false);
+  assert.equal(manager.getOpenId(), 'district-map');
+  assert.equal(focusWorldCount, 0);
+
+  manager.destroy();
+});
+
+test('overlay manager dismisses on Escape (restoring trigger focus) and outside pointer click (focusing #world)', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const presenceCard = createMockElement('details', { id: 'presence-card' });
+  const presenceSummary = presenceCard.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const presenceItem = presenceCard.addChild(createMockElement('button', { interactive: true }));
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = createMockElement('button', { id: 'nav-pad-toggle', interactive: true });
+  const otherButton = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const doc = createMockDoc([canvas, presenceCard, navPad, navPadToggle, otherButton]);
+  let focusWorldCount = 0;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('presence', {
+    element: presenceCard,
+    trigger: presenceSummary,
+    isDetails: true,
+  });
+  manager.register('nav-pad', {
+    element: navPad,
+    trigger: navPadToggle,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  // Escape closes presence-card and restores focus to its summary trigger
+  presenceCard.open = true;
+  presenceCard.dispatchEvent('toggle');
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(presenceCard.open, false);
+  assert.equal(docState.activeElement, presenceSummary);
+
+  // Clicking inside presence-card does not dismiss it
+  presenceCard.open = true;
+  presenceCard.dispatchEvent('toggle');
+  assert.equal(manager.handlePointerDown({ target: presenceItem }), false);
+  assert.equal(presenceCard.open, true);
+
+  // Clicking on canvas dismisses presence-card and focuses #world
+  assert.equal(manager.handlePointerDown({ target: canvas }), true);
+  assert.equal(presenceCard.open, false);
+  assert.equal(focusWorldCount, 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // Clicking nav-pad trigger while open does not trigger outside-click dismissal
+  manager.open('nav-pad');
+  assert.equal(manager.handlePointerDown({ target: navPadToggle }), false);
+  assert.equal(navPad.hidden, false);
+
+  // Clicking another interactive HUD button closes nav-pad without stealing focus to #world
+  const prevWorldFocus = focusWorldCount;
+  assert.equal(manager.handlePointerDown({ target: otherButton }), true);
+  assert.equal(navPad.hidden, true);
+  assert.equal(focusWorldCount, prevWorldFocus);
+
+  manager.destroy();
+});
+
+test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic mute, and restricts Tab to canvas focus', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const hudButton = createMockElement('button', { id: 'audio-toggle', interactive: true });
+  const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
+
+  let shortcutsEnabled = true;
+  let pointerLocked = false;
+  let overlayOpen = false;
+  let mapOpen = false;
+  let riding = false;
+  let actionCount = 2;
+  let activeAction = true;
+  const calls = [];
+  const heldKeys = new Set();
+
+  const overlayManager = {
+    hasOpenOverlay: () => overlayOpen || mapOpen,
+    handleEscape: () => {
+      if (mapOpen) {
+        mapOpen = false;
+        calls.push('escape-map');
+        return true;
+      }
+      if (overlayOpen) {
+        overlayOpen = false;
+        calls.push('escape-overlay');
+        return true;
+      }
+      return false;
+    },
+  };
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget: (target) => target === chatInput,
+    hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
+    canUseCharacterShortcuts: (e) => {
+      if (!shortcutsEnabled || e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (overlayManager.hasOpenOverlay()) return false;
+      return docState.activeElement === canvas || pointerLocked;
+    },
+    isCharacterShortcutsEnabled: () => shortcutsEnabled,
+    isCanvasFocusedOrLocked: () => docState.activeElement === canvas || pointerLocked,
+    overlayManager,
+    isRiding: () => riding,
+    getActionCount: () => actionCount,
+    cycleAction: (dir) => calls.push(`cycle:${dir}`),
+    emoteKeys: { Digit1: 'wave', Digit2: 'clap', Digit3: 'cheer', Digit4: 'heart' },
+    sendEmote: (emote) => calls.push(`emote:${emote}`),
+    toggleMic: () => calls.push('mic-toggle'),
+    hasActiveAction: () => activeAction,
+    triggerInteraction: () => calls.push('interact'),
+    openDistrictMap: () => {
+      mapOpen = true;
+      calls.push('map-open');
+    },
+    isDistrictMapOpen: () => mapOpen,
+    closeDistrictMap: () => {
+      mapOpen = false;
+      calls.push('map-close');
+    },
+    canOpenChatWithEnter: (e) => e.target === canvas,
+    openChat: () => calls.push('open-chat'),
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => calls.push('reset-pitch'),
+    handleLookKeyTap: (code) => calls.push(`look:${code}`),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown', 'ShiftLeft']),
+    addKey: (code) => heldKeys.add(code),
+    hasKey: (code) => heldKeys.has(code),
+    releaseLook: () => calls.push('release-look'),
+    focusWorld: () => {
+      docState.activeElement = canvas;
+      calls.push('focus-world');
+    },
+    isHudFocused: () => docState.activeElement === hudButton,
+  });
+
+  // With canvas focus and Keys on: KeyV mutes mic, Digit1 emotes, KeyE interacts, KeyW moves, KeyM toggles map
+  docState.activeElement = canvas;
+  const vEv = makeKeyEvent({ code: 'KeyV', key: 'v', target: canvas });
+  assert.equal(dispatch(vEv), true);
+  assert.equal(vEv.defaultPrevented, true);
+
+  const d1Ev = makeKeyEvent({ code: 'Digit1', key: '1', target: canvas });
+  assert.equal(dispatch(d1Ev), true);
+  assert.equal(d1Ev.defaultPrevented, true);
+
+  const eEv = makeKeyEvent({ code: 'KeyE', key: 'e', target: canvas });
+  assert.equal(dispatch(eEv), true);
+
+  const wEv = makeKeyEvent({ code: 'KeyW', key: 'w', target: canvas });
+  assert.equal(dispatch(wEv), true);
+  assert.equal(heldKeys.has('KeyW'), true);
+
+  // Tab cycles actions when canvas has focus and no overlay is open
+  const tabCanvas = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
+  assert.equal(dispatch(tabCanvas), true);
+  assert.equal(tabCanvas.defaultPrevented, true);
+
+  const shiftTabCanvas = makeKeyEvent({
+    code: 'Tab',
+    key: 'Tab',
+    shiftKey: true,
+    target: canvas,
+  });
+  assert.equal(dispatch(shiftTabCanvas), true);
+  assert.equal(shiftTabCanvas.defaultPrevented, true);
+
+  assert.deepEqual(calls, ['mic-toggle', 'emote:wave', 'interact', 'cycle:1', 'cycle:-1']);
+  calls.length = 0;
+
+  // KeyM opens and closes district map
+  const mOpen = makeKeyEvent({ code: 'KeyM', key: 'm', target: canvas });
+  assert.equal(dispatch(mOpen), true);
+  assert.equal(mapOpen, true);
+  const mClose = makeKeyEvent({ code: 'KeyM', key: 'm', target: hudButton });
+  assert.equal(dispatch(mClose), true);
+  assert.equal(mapOpen, false);
+  assert.deepEqual(calls, ['map-open', 'map-close']);
+  calls.length = 0;
+
+  // Tab does NOT preventDefault when focus sits on a HUD button
+  docState.activeElement = hudButton;
+  const tabHud = makeKeyEvent({ code: 'Tab', key: 'Tab', target: hudButton });
+  assert.equal(dispatch(tabHud), false);
+  assert.equal(tabHud.defaultPrevented, false);
+
+  // Single-key shortcuts do NOT fire when focus sits on a HUD button
+  for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyM', 'KeyV', 'KeyE', 'KeyW']) {
+    const ev = makeKeyEvent({ code, target: hudButton });
+    assert.equal(dispatch(ev), false, `${code} must not fire on HUD button focus`);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.deepEqual(calls, []);
+
+  // Tab does NOT preventDefault when an overlay is open even if canvas had focus
+  docState.activeElement = canvas;
+  overlayOpen = true;
+  const tabOverlay = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
+  assert.equal(dispatch(tabOverlay), false);
+  assert.equal(tabOverlay.defaultPrevented, false);
+
+  // Escape closes active overlay without releasing look
+  const escOverlay = makeKeyEvent({ key: 'Escape', code: 'Escape', target: canvas });
+  assert.equal(dispatch(escOverlay), true);
+  assert.equal(escOverlay.defaultPrevented, true);
+  assert.deepEqual(calls, ['escape-overlay']);
+  calls.length = 0;
+
+  // Escape with no overlay open calls releaseLook()
+  const escWorld = makeKeyEvent({ key: 'Escape', code: 'Escape', target: canvas });
+  assert.equal(dispatch(escWorld), true);
+  assert.deepEqual(calls, ['release-look']);
+  calls.length = 0;
+
+  // Keys off blocks Digit1-4, KeyM, KeyV, KeyE, and WASD even with canvas focus
+  shortcutsEnabled = false;
+  heldKeys.clear();
+  for (const code of [
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'KeyM',
+    'KeyV',
+    'KeyE',
+    'KeyW',
+    'KeyA',
+    'KeyS',
+    'KeyD',
+  ]) {
+    const ev = makeKeyEvent({ code, target: canvas });
+    assert.equal(dispatch(ev), false, `${code} must be blocked when Keys off`);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(heldKeys.size, 0);
+
+  // Tab still works with pointerLockElement === canvas when no overlay is open
+  docState.activeElement = hudButton;
+  pointerLocked = true;
+  const tabLocked = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
+  assert.equal(dispatch(tabLocked), true);
+  assert.equal(tabLocked.defaultPrevented, true);
+  assert.deepEqual(calls, ['cycle:1']);
+
+  // Riding disables Tab cycling
+  riding = true;
+  actionCount = 2;
+  activeAction = true;
+  const tabRiding = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
+  assert.equal(dispatch(tabRiding), false);
+});

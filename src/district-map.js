@@ -1077,14 +1077,17 @@ export function createDistrictMap({
     closeBtn.focus({ preventScroll: true });
   }
 
-  function close() {
+  function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
     panDrag = null;
     modal.hidden = true;
     setBackgroundInert(false);
-    onClose?.();
+    const opener = returnFocusTo;
+    returnFocusTo = null;
+    onClose?.({ reason, returnFocusTo: opener });
+    if (!restoreFocus || reason === 'pointer') return;
     const fallback = get('map-toggle');
-    const target = resolveReturnFocusTarget(returnFocusTo, null, fallback);
+    const target = resolveReturnFocusTarget(opener, null, fallback);
     if (target) {
       target.focus({ preventScroll: true });
     }
@@ -1096,12 +1099,11 @@ export function createDistrictMap({
     ) {
       fallback.focus({ preventScroll: true });
     }
-    returnFocusTo = null;
   }
 
   function toggle(options) {
     if (modal.hidden) open(options);
-    else close();
+    else close(options);
   }
 
   function isOpen() {
@@ -1130,8 +1132,12 @@ export function createDistrictMap({
   });
 
   // Event wiring
-  closeBtn.addEventListener('click', close);
-  backdrop.addEventListener('click', close);
+  closeBtn.addEventListener('click', (event) => {
+    close({ reason: event.detail > 0 ? 'pointer' : 'keyboard' });
+  });
+  backdrop.addEventListener('click', () => {
+    close({ reason: 'pointer' });
+  });
 
   filterBar.addEventListener('click', (e) => {
     const btn = e.target.closest('.map-filter-chip');

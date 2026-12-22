@@ -389,7 +389,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   assert.deepEqual(errors, []);
 });
 
-test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/KeyM toggle mic, and KeyB push-to-talk gates frames', {
+test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV toggles mute, KeyM toggles map, and KeyB push-to-talk gates frames', {
   timeout: 150_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
@@ -495,13 +495,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/
   });
   assert.deepEqual(ignoredChecks, { afterCtrl: 'false', afterChat: 'false' });
 
-  // KeyJ toggles the district map modal without toggling the microphone.
-  await page.keyboard.press('KeyJ');
+  // KeyM toggles the district map modal without toggling the microphone.
+  await page.keyboard.press('KeyM');
   assert.equal(await page.locator('#district-map-modal').isHidden(), false);
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
-  await page.keyboard.press('KeyJ');
+  await page.keyboard.press('KeyM');
   assert.equal(await page.locator('#district-map-modal').isHidden(), true);
-
   // KeyV toggles microphone on without releasing pointer lock.
   await page.keyboard.press('KeyV');
   await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
@@ -585,9 +584,15 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/
   assert.equal(afterFallback.selectedValue, '');
   assert.equal(afterFallback.storedDevice, '');
 
-  // KeyV toggles microphone off after blurring select.
-  await page.evaluate(() => document.querySelector('#mic-device').blur());
+  // Escape closes audio mixer and restores focus to its trigger; focusing #world lets KeyV toggle mic off, and Leave closes a reopened popover.
+  await page.keyboard.press('Escape');
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
+  await page.evaluate(() => document.querySelector('#world').focus());
   await page.keyboard.press('KeyV');
+  assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  await audioSettings.locator('summary').click({ timeout: 25_000 });
+  assert.equal(await audioSettings.evaluate((el) => el.open), true);
+
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
   // Switch #mic-mode to push-to-talk and verify persistence and controls hint.

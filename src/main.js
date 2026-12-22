@@ -20,6 +20,7 @@ import {
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createCocoAudio } from './audio.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
   getLocale,
   localizeBench,
@@ -44,7 +45,6 @@ import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createReconnectController } from './reconnect.js';
 import {
-  canToggleMapShortcut,
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
@@ -70,6 +70,7 @@ const inviteDestination = get('invite-destination');
 const visitorName = get('visitor-name');
 const roster = get('roster');
 const presenceCard = roster.closest('details');
+const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
@@ -133,6 +134,7 @@ const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
+const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
@@ -575,21 +577,9 @@ function isEditableTarget(target) {
 }
 
 function canUseCharacterShortcuts(event) {
+  if (overlayManager.hasOpenOverlay()) return false;
   return canUseCharacterShortcutsForContext(event, {
     enabled: characterShortcutsEnabled,
-    activeElement: document.activeElement,
-    pointerLockElement: document.pointerLockElement,
-    canvas,
-    body: document.body,
-    hudTitle,
-  });
-}
-
-function canToggleMap(event) {
-  return canToggleMapShortcut(event, {
-    enabled: characterShortcutsEnabled,
-    mapOpen: districtMap.isOpen(),
-    mapContainer: districtMapModal,
     activeElement: document.activeElement,
     pointerLockElement: document.pointerLockElement,
     canvas,
@@ -670,9 +660,9 @@ function updateMicHint() {
     micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
     return;
   }
-  const kbdM = document.createElement('kbd');
-  kbdM.textContent = 'M';
-  micHint.append(kbdM, document.createTextNode(` ${t('controls.mic')}`));
+  const kbdV = document.createElement('kbd');
+  kbdV.textContent = 'V';
+  micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
 }
 
 async function refreshMicDevices() {
@@ -1409,7 +1399,9 @@ const districtMap = createDistrictMap({
   triggeredEvents,
   onOpen: () => {
     clearInput();
-    if (roster.closest('details')) roster.closest('details').open = false;
+  },
+  onClose: ({ reason }) => {
+    if (reason === 'pointer') focusWorld();
   },
   onWaypointReached: (target) => {
     showToast(t('toast.waypointReachedTitle'), target.title);
@@ -1417,7 +1409,67 @@ const districtMap = createDistrictMap({
   onTeleport: requestTeleport,
 });
 
-routeCard.addEventListener('click', () => districtMap.open({ opener: mapToggle }));
+const overlayManager = createHudOverlayManager({
+  doc: document,
+  canvas,
+  focusWorld,
+  releaseLook,
+});
+
+overlayManager.register('presence', {
+  element: presenceCard,
+  trigger: presenceSummary,
+  isDetails: true,
+});
+
+overlayManager.register('audio-settings', {
+  element: audioSettings,
+  trigger: audioSettingsSummary,
+  isDetails: true,
+  onOpen: () => {
+    void refreshMicDevices();
+  },
+});
+
+overlayManager.register('nav-pad', {
+  element: navPad,
+  trigger: navPadToggle,
+  isOpen: () => !navPad.hidden,
+  open: () => {
+    navPad.hidden = false;
+    navPadToggle.setAttribute('aria-expanded', 'true');
+  },
+  close: () => {
+    navPad.hidden = true;
+    navPadToggle.setAttribute('aria-expanded', 'false');
+    releasePadHolds();
+    if (coarsePointer.matches && navInput.touchMode === 'pad') {
+      syncTouchModeUI('joystick');
+    }
+  },
+});
+
+overlayManager.register('district-map', {
+  element: districtMapModal,
+  trigger: mapToggle,
+  triggers: [mapToggle, routeCard],
+  isOpen: () => districtMap.isOpen(),
+  open: (options) => {
+    districtMap.open(options);
+  },
+  close: (options) => {
+    districtMap.close(options);
+  },
+});
+
+document.addEventListener('pointerdown', (event) => {
+  if (!self) return;
+  overlayManager.handlePointerDown(event);
+});
+
+routeCard.addEventListener('click', () =>
+  overlayManager.open('district-map', { opener: mapToggle }),
+);
 
 function voiceBadgeIcon(symbolId, className) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -1534,8 +1586,7 @@ function visitorRow(player, own) {
   info.append(nameEl, areaEl);
   btn.append(dot, info);
   btn.addEventListener('click', () => {
-    if (roster.closest('details')) roster.closest('details').open = false;
-    districtMap.open({
+    overlayManager.open('district-map', {
       focusVisitorId: own ? null : player.id,
       tab: 'visitors',
       opener: mapToggle,
@@ -1853,32 +1904,34 @@ function setPadRun(enabled) {
   navRunToggle.setAttribute('aria-pressed', String(navInput.padRun));
 }
 
-function setNavPadOpen(open) {
-  const show = Boolean(open);
-  navPad.hidden = !show;
-  navPadToggle.setAttribute('aria-expanded', String(show));
-  if (!show) releasePadHolds();
-}
-
 function updateTouchModeButton() {
   const usingPad = navInput.touchMode === 'pad';
   touchModeToggle.setAttribute('aria-pressed', String(usingPad));
   touchModeToggle.textContent = usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad');
 }
 
-function setTouchMode(mode) {
+function syncTouchModeUI(mode) {
   const next = mode === 'pad' ? 'pad' : 'joystick';
   navInput.touchMode = next;
   touchControls.dataset.mode = next;
   hud.dataset.touchMode = next;
-  const usingPad = next === 'pad';
   updateTouchModeButton();
-  if (usingPad) {
+}
+
+function setNavPadOpen(open, { reason = 'programmatic' } = {}) {
+  if (open) overlayManager.open('nav-pad');
+  else overlayManager.close('nav-pad', { reason });
+}
+
+function setTouchMode(mode) {
+  const next = mode === 'pad' ? 'pad' : 'joystick';
+  syncTouchModeUI(next);
+  if (next === 'pad') {
     releaseStick();
     if (!chatBody.hidden && window.innerHeight < 920) setChatOpen(false);
-    setNavPadOpen(true);
+    overlayManager.open('nav-pad');
   } else {
-    setNavPadOpen(false);
+    overlayManager.close('nav-pad', { reason: 'programmatic' });
   }
 }
 
@@ -2148,13 +2201,15 @@ const reconnect = createReconnectController({
 
 function returnToLanding(statusKey, rawMessage = null) {
   setPhotoMode(false);
-  districtMap.close();
+  overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
   districtMap.clearWaypoint();
   reconnect.cancel();
   hideConnectionBanner();
   clearInput();
   releaseLook();
   disconnectSocket(false);
+  setPadRun(false);
+  setTouchMode('joystick');
   resumeToken = null;
   setChatEnabled(true);
   cocoAudio.suspend();
@@ -2180,8 +2235,6 @@ function returnToLanding(statusKey, rawMessage = null) {
   rosterRows.clear();
   districtMap.syncVisitors();
   roster.replaceChildren();
-  roster.closest('details').open = false;
-  audioSettings.open = false;
   chatInput.value = '';
   clearChatTarget();
   renderedChatKeys.clear();
@@ -2442,21 +2495,6 @@ function unlockAudio() {
 }
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('keydown', unlockAudio, { passive: true });
-const rosterDetails = roster.closest('details');
-rosterDetails?.addEventListener('toggle', () => {
-  if (rosterDetails.open) audioSettings.open = false;
-});
-audioSettings.addEventListener('toggle', () => {
-  if (audioSettings.open) {
-    if (presenceCard) presenceCard.open = false;
-    void refreshMicDevices();
-  }
-});
-document.addEventListener('pointerdown', (event) => {
-  if (audioSettings.open && event.target instanceof Node && !audioSettings.contains(event.target)) {
-    audioSettings.open = false;
-  }
-});
 musicVolumeInput.addEventListener('input', () => {
   const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
   const pct = Math.round(level * 100);
@@ -2544,13 +2582,17 @@ spotCycle.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 navPadToggle.addEventListener('click', (event) => {
-  setNavPadOpen(navPad.hidden);
-  releaseHudFocus(event);
+  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+  if (navPad.hidden) {
+    overlayManager.open('nav-pad');
+    releaseHudFocus(event);
+  } else {
+    overlayManager.close('nav-pad', { reason });
+  }
 });
 navPadClose.addEventListener('click', (event) => {
-  if (coarsePointer.matches && navInput.touchMode === 'pad') setTouchMode('joystick');
-  else setNavPadOpen(false);
-  releaseHudFocus(event);
+  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+  overlayManager.close('nav-pad', { reason });
 });
 touchModeToggle.addEventListener('click', (event) => {
   setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
@@ -2590,7 +2632,7 @@ photoExit.addEventListener('click', (event) => {
 });
 mapToggle.addEventListener('click', (event) => {
   event.stopPropagation();
-  districtMap.open({ opener: mapToggle });
+  overlayManager.open('district-map', { opener: mapToggle });
 });
 
 window.addEventListener(
@@ -2607,42 +2649,78 @@ window.addEventListener(
   { passive: true },
 );
 
-window.addEventListener('keydown', (event) => {
-  if (!self) return;
-  if (event.key === 'Escape') {
-    voice?.setPushToTalk(false);
-    if (photoMode) {
-      event.preventDefault();
-      setPhotoMode(false);
-      return;
-    }
-    if (districtMap.isOpen()) {
-      event.preventDefault();
-      districtMap.close();
-      return;
-    }
-    if (document.activeElement === chatInput && chatTarget) {
-      event.preventDefault();
-      clearChatTarget();
-      return;
-    }
-    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
-    audioSettings.open = false;
-    releaseLook();
-    return;
+const handleShortcutKeyDown = createShortcutDispatcher({
+  isInWorld: () => Boolean(self),
+  isEditableTarget,
+  hasShortcutModifier,
+  canUseCharacterShortcuts,
+  isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
+  isCanvasFocusedOrLocked: () =>
+    document.activeElement === canvas || document.pointerLockElement === canvas,
+  overlayManager,
+  isRiding: () => Boolean(riding),
+  getActionCount: () => actionCandidates.length,
+  cycleAction,
+  emoteKeys: EMOTE_KEYS,
+  sendEmote,
+  toggleMic: () => {
+    void voice?.toggle();
+  },
+  hasActiveAction: () => Boolean(activeAction),
+  triggerInteraction,
+  openDistrictMap: () => {
+    overlayManager.open('district-map', { opener: canvas });
+  },
+  isDistrictMapOpen: () => districtMap.isOpen(),
+  closeDistrictMap: () => {
+    overlayManager.close('district-map', { reason: 'keyboard' });
+  },
+  canOpenChatWithEnter: (event) =>
+    event.target === document.body || event.target === canvas || event.target === hudTitle,
+  openChat: () => {
+    setChatOpen(true);
+    chatInput.focus();
+  },
+  lookKeys,
+  resetCameraPitch,
+  handleLookKeyTap: (code) => {
+    if (code === 'ArrowLeft') applyTurn(-KEY_TAP_YAW, 0);
+    else if (code === 'ArrowRight') applyTurn(KEY_TAP_YAW, 0);
+    else if (code === 'PageUp') applyTurn(0, KEY_TAP_PITCH);
+    else if (code === 'PageDown') applyTurn(0, -KEY_TAP_PITCH);
+  },
+  characterWalkKeys,
+  navigationKeys,
+  addKey: (code) => keys.add(code),
+  hasKey: (code) => keys.has(code),
+  releaseLook,
+  focusWorld,
+  isHudFocused: () =>
+    document.activeElement instanceof HTMLElement && hud.contains(document.activeElement),
+});
+function handleExtraShortcutKeyDown(event) {
+  if (!self) return false;
+  if (event.key === 'Escape') voice?.setPushToTalk(false);
+  if (event.key === 'Escape' && photoMode) {
+    event.preventDefault();
+    setPhotoMode(false);
+    return true;
   }
-  if (isEditableTarget(event.target)) return;
+  if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
+    event.preventDefault();
+    clearChatTarget();
+    return true;
+  }
+  if (isEditableTarget(event.target)) return false;
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     setPhotoMode(!photoMode);
-    return;
+    return true;
   }
   if (event.code === 'KeyC' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     toggleCameraView();
-    return;
+    return true;
   }
   if (
     photoMode &&
@@ -2653,35 +2731,7 @@ window.addEventListener('keydown', (event) => {
   ) {
     event.preventDefault();
     void takePhoto();
-    return;
-  }
-  if (event.code === 'KeyJ') {
-    if (!photoMode && !event.repeat && canToggleMap(event)) {
-      event.preventDefault();
-      districtMap.toggle();
-      if (districtMap.isOpen()) voice?.setPushToTalk(false);
-    }
-    return;
-  }
-  if (districtMap.isOpen()) return;
-  if (event.code === 'Tab' && actionCandidates.length >= 2) {
-    event.preventDefault();
-    cycleAction(event.shiftKey ? -1 : 1);
-    return;
-  }
-  if (EMOTE_KEYS[event.code]) {
-    if (canUseCharacterShortcuts(event)) {
-      event.preventDefault();
-      sendEmote(EMOTE_KEYS[event.code]);
-    }
-    return;
-  }
-  if ((event.code === 'KeyV' || event.code === 'KeyM') && !event.repeat) {
-    if (canUseCharacterShortcuts(event)) {
-      event.preventDefault();
-      void voice?.toggle();
-    }
-    return;
+    return true;
   }
   if (
     event.code === 'KeyB' &&
@@ -2693,49 +2743,14 @@ window.addEventListener('keydown', (event) => {
   ) {
     event.preventDefault();
     voice?.setPushToTalk(true);
-    return;
+    return true;
   }
-  if (event.code === 'KeyE') {
-    if (activeAction && canUseCharacterShortcuts(event)) {
-      event.preventDefault();
-      triggerInteraction();
-    }
-    return;
-  }
-  if (
-    event.key === 'Enter' &&
-    (event.target === document.body || event.target === canvas || event.target === hudTitle)
-  ) {
-    event.preventDefault();
-    setChatOpen(true);
-    chatInput.focus();
-    return;
-  }
-  if (lookKeys.has(event.code)) {
-    if (hasShortcutModifier(event)) return;
-    event.preventDefault();
-    if (event.code === 'Home') {
-      if (!event.repeat) resetCameraPitch();
-      return;
-    }
-    if (!event.repeat && !keys.has(event.code)) {
-      if (event.code === 'ArrowLeft') applyTurn(-KEY_TAP_YAW, 0);
-      else if (event.code === 'ArrowRight') applyTurn(KEY_TAP_YAW, 0);
-      else if (event.code === 'PageUp') applyTurn(0, KEY_TAP_PITCH);
-      else if (event.code === 'PageDown') applyTurn(0, -KEY_TAP_PITCH);
-    }
-    keys.add(event.code);
-    return;
-  }
-  if (characterWalkKeys.has(event.code)) {
-    if (!canUseCharacterShortcuts(event)) return;
-    event.preventDefault();
-    keys.add(event.code);
-    return;
-  }
-  if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return;
-  event.preventDefault();
-  keys.add(event.code);
+  return false;
+}
+
+window.addEventListener('keydown', (event) => {
+  if (handleExtraShortcutKeyDown(event)) return;
+  handleShortcutKeyDown(event);
 });
 window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
