@@ -8,6 +8,8 @@ import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOIC
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const EMOTE_INTERVAL = 1000;
+const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const POSE_EPSILON = 1e-4;
@@ -244,7 +246,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const nextResumeToken = randomUUID();
     const now = performance.now();
     players.set(socket, {
-      player, idBytes, ip, resumeToken: nextResumeToken, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
+      player, idBytes, ip, resumeToken: nextResumeToken, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity, emoteAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     increment(playersByIp, ip);
@@ -460,10 +462,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat') {
         const line = text(message.text, 280);
+        if (!line) return;
         const now = performance.now();
-        if (!line || now - peer.chatAt < CHAT_INTERVAL) return;
+        const remaining = CHAT_INTERVAL - (now - peer.chatAt);
+        if (remaining > 0) {
+          send(socket, JSON.stringify({
+            type: 'chat_rate_limited',
+            retryAfterMs: Math.ceil(remaining),
+            message: 'Please wait a moment before sending another message.',
+          }));
+          return;
+        }
         peer.chatAt = now;
-        broadcast({ type: 'chat', name: peer.player.name, color: peer.player.color, text: line });
+        broadcast({ type: 'chat', id: peer.player.id, name: peer.player.name, color: peer.player.color, text: line });
+      }
+      if (message.type === 'emote') {
+        if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
+        const now = performance.now();
+        if (now - peer.emoteAt < EMOTE_INTERVAL) return;
+        peer.emoteAt = now;
+        broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
       }
     });
   });
