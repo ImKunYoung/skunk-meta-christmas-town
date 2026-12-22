@@ -1143,7 +1143,7 @@ function visitorRow(player, own) {
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
     item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1451,36 +1451,43 @@ function showConnectionBanner(
   }
 }
 
+function resetSessionState() {
+  others.clear();
+  world.clear();
+  riding = null;
+  sitting = false;
+  actionCandidates = [];
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  lastRideMoveHintAt = -Infinity;
+  lastMarkerCx = '';
+  lastMarkerCy = '';
+  lastAimTransform = '';
+  dirty = false;
+  lastMove = 0;
+  place = undefined;
+  setPrompt(null);
+  setTransitEta('');
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
+}
+
 function arrive(packet, isReconnect = false) {
   resumeToken = packet.resumeToken ?? null;
   setChatEnabled(true);
   if (isReconnect) {
-    others.clear();
-    world.clear();
-    riding = null;
-    sitting = false;
-    activeAction = null;
-    activeActionIndex = -1;
-    lastPromptKey = null;
-    lastMarkerCx = '';
-    lastMarkerCy = '';
-    lastAimTransform = '';
-    actionCandidates = [];
-    manualSelectionId = null;
-    manualSelectionOrigin = null;
-    promptBar.hidden = true;
-    spotCycle.hidden = true;
-    transitEta.hidden = true;
-    dirty = false;
-    lastMove = 0;
-    place = undefined;
-    spotAction.hidden = true;
+    resetSessionState();
     if (
       micStatus.textContent === 'Microphone paused while reconnecting.' ||
       micStatus.textContent === 'Microphone unavailable while reconnecting.'
     ) {
       showMic('off', '');
     }
+  } else {
+    setPadRun(false);
+    setTouchMode('joystick');
+    setNavPadOpen(false);
   }
   self = packet.self;
   for (const player of packet.players) {
@@ -1488,9 +1495,6 @@ function arrive(packet, isReconnect = false) {
     world.add(player);
   }
   hud.dataset.pitch = world.pitch.toFixed(3);
-  setPadRun(false);
-  setTouchMode('joystick');
-  setNavPadOpen(false);
   updatePresence();
   updatePlace();
   districtMap.syncProgress();
@@ -1594,9 +1598,6 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearInput();
   releaseLook();
   disconnectSocket(false);
-  setPadRun(false);
-  setTouchMode('joystick');
-  setNavPadOpen(false);
   resumeToken = null;
   setChatEnabled(true);
   cocoAudio.suspend();
@@ -1607,20 +1608,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   renderMicStatus();
   sessionName = '';
   self = undefined;
-  place = undefined;
-  activeAction = null;
-  actionCandidates = [];
-  activeActionIndex = -1;
-  manualSelectionId = null;
-  manualSelectionOrigin = null;
-  lastPromptKey = null;
-  lastEtaText = '';
-  lastMarkerCx = '';
-  lastMarkerCy = '';
-  lastAimTransform = '';
-  lastRideMoveHintAt = -Infinity;
-  riding = null;
-  sitting = false;
+  resetSessionState();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
   clearTimeout(rosterRefreshTimer);
@@ -1628,17 +1616,10 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastRosterRefresh = 0;
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
-  promptBar.hidden = true;
   emoteSelfBadge.hidden = true;
-  spotAction.hidden = true;
-  spotCycle.hidden = true;
-  transitEta.hidden = true;
-  dirty = false;
   lastMessage = -Infinity;
   lastEmote = -Infinity;
-  lastMove = 0;
   resetUnread();
-  others.clear();
   rosterRows.clear();
   districtMap.syncVisitors();
   roster.replaceChildren();
@@ -1648,7 +1629,6 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearChatStatus();
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
-  world.clear();
   arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
@@ -1712,8 +1692,6 @@ function connectRoom(name, { isReconnect = false } = {}) {
     const packet = JSON.parse(event.data);
     switch (packet.type) {
       case 'welcome': {
-        resumeToken = packet.resumeToken ?? null;
-        setChatEnabled(true);
         const reconnecting = isReconnect || Boolean(self);
         reconnect.markConnected();
         arrive(packet, reconnecting);
@@ -1855,8 +1833,6 @@ retryConnectButton.addEventListener('click', () => {
 });
 
 returnArrivalButton.addEventListener('click', () => {
-  reconnect.cancel();
-  disconnectSocket(false);
   returnToLanding('status.connectionLost');
 });
 

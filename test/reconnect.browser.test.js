@@ -305,3 +305,77 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   assert.deepEqual(errorsMobile, []);
   await contextMobile.close();
 });
+
+test('reconnect restores transit ETA visibility when ETA text matches pre-disconnect value', {
+  timeout: 90_000,
+}, async (t) => {
+  let server = await startServer(0);
+  t.after(() => stopServer(server));
+
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: [
+      '--no-sandbox',
+      '--enable-unsafe-swiftshader',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 760 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  // Position visitor at Estación Central trolley platform on every welcome packet
+  await page.routeWebSocket(/\/room$/, (ws) => {
+    const serverWs = ws.connectToServer();
+    serverWs.onMessage((message) => {
+      if (typeof message === 'string') {
+        const packet = JSON.parse(message);
+        if (packet.type === 'welcome' && packet.self) {
+          packet.self.x = 114.5;
+          packet.self.north = 122;
+          packet.self.floor = 2.7;
+          ws.send(JSON.stringify(packet));
+          return;
+        }
+      }
+      ws.send(message);
+    });
+  });
+
+  await joinVisitor(page, server.origin, 'Elena');
+
+  const transitEta = page.locator('#transit-eta');
+  await transitEta.waitFor({ state: 'visible', timeout: 20_000 });
+  // Pause motion so the transit ETA text stays identical across reconnect
+  await clickFast(page.getByRole('button', { name: 'Pause motion' }));
+  const etaBefore = (await transitEta.textContent()).trim();
+  assert.ok(etaBefore.length > 0, 'Expected non-empty transit ETA before disconnect');
+
+  const port = server.port;
+  await stopServer(server);
+  await page.locator('#connection-banner').waitFor({ state: 'visible', timeout: 10_000 });
+
+  server = await startServer(port);
+  await page.waitForFunction(
+    () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
+    null,
+    { timeout: 20_000 },
+  );
+
+  await transitEta.waitFor({ state: 'visible', timeout: 10_000 });
+  assert.equal((await transitEta.textContent()).trim(), etaBefore);
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: '/tmp/reconnect-transit-eta.png' });
+  }
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
