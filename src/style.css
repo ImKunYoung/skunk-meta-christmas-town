@@ -846,6 +846,15 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
   .map-sidebar { width: 100%; flex: 1; min-height: 260px; }
   .map-sidebar-panel { padding: 12px; }
 }
+html[data-motion="paused"] { scroll-behavior: auto; }
+html[data-motion="paused"] *,
+html[data-motion="paused"] *::before,
+html[data-motion="paused"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
