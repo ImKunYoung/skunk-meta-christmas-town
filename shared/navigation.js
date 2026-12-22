@@ -2,9 +2,7 @@ import district from './district.json' with { type: 'json' };
 
 export const { spawns, walks } = district;
 export const quads = district.quads ?? [];
-export const obbs = district.obbs ?? [];
-export const entrances = district.entrances ?? [];
-export const interiors = district.interiors ?? [];
+const obbs = district.obbs ?? [];
 export const benches = district.benches ?? [];
 export const spots = district.spots ?? [];
 export const events = district.events ?? [];
@@ -15,7 +13,7 @@ export const transit = district.transit ?? { trolley: null, cablecars: [] };
 
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
-export const PLAYER_RADIUS = 0.33;
+const PLAYER_RADIUS = 0.33;
 const PLAYER_HEIGHT = 1.76;
 const STEP_HEIGHT = 0.18;
 const SWEEP_SPACING = 0.16;
