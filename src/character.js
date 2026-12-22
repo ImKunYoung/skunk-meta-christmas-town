@@ -4,6 +4,19 @@ import { addPiece, boneMat, boxGeo, buildCalaveraRig, cheekMat, headGeo, project
 const ring = new RingGeometry(0.31, 0.343, 32);
 const ringTone = new MeshStandardMaterial({ color: 0xffc378, emissive: 0xe19e6e, emissiveIntensity: 0.5 });
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function voiceIcon(symbolId, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `voice-icon ${className}`);
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${symbolId}`);
+  svg.append(use);
+  return svg;
+}
+
 const EMOTE_BADGES = {
   wave: '👋',
   clap: '👏',
@@ -34,39 +47,29 @@ export function createCharacter(scene, names, player) {
 
   const label = document.createElement('span');
   label.className = 'avatar-name';
-  label.dataset.visitorId = player.id;
+  if (label.dataset) label.dataset.visitorId = player.id;
   label.style.setProperty('--avatar-color', player.color);
-  label.hidden = true;
-
-  const nameText = document.createElement('span');
-  nameText.className = 'avatar-label-text';
-  nameText.textContent = player.name;
-
-  const audioBadge = document.createElement('span');
-  audioBadge.className = 'avatar-audio-badge';
-  audioBadge.setAttribute('aria-hidden', 'true');
-  const micSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  micSvg.setAttribute('viewBox', '0 0 24 24');
-  const micUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  micUse.setAttribute('href', '#icon-mic');
-  const micSlash = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  micSlash.setAttribute('class', 'mic-slash');
-  micSlash.setAttribute('d', 'M3 3l18 18');
-  micSlash.setAttribute('fill', 'none');
-  micSlash.setAttribute('stroke', 'currentColor');
-  micSlash.setAttribute('stroke-width', '2');
-  micSvg.append(micUse, micSlash);
-  audioBadge.append(micSvg);
-
-  label.append(nameText, audioBadge);
-  names.append(label);
-
-  function setAudioState({ mic = false, speaking = false, muted = false } = {}) {
-    const state = muted ? 'muted' : speaking ? 'speaking' : mic ? 'mic' : 'idle';
-    label.dataset.audio = state;
-    audioBadge.hidden = state === 'idle';
+  if (typeof label.append === 'function' && typeof document.createElementNS === 'function') {
+    const nameText = document.createElement('span');
+    nameText.className = 'avatar-name-text';
+    nameText.textContent = player.name;
+    label.append(
+      nameText,
+      voiceIcon('icon-mic', 'voice-icon-mic'),
+      voiceIcon('icon-speaking', 'voice-icon-speaking'),
+    );
+  } else {
+    label.textContent = player.name;
   }
-  setAudioState({ mic: Boolean(player.mic), speaking: false, muted: false });
+  function setVoice({ mic = false, speaking = false, muted = false } = {}) {
+    if (!label.dataset) return;
+    label.dataset.mic = String(Boolean(mic));
+    label.dataset.muted = String(Boolean(muted));
+    label.dataset.speaking = String(Boolean(mic && speaking && !muted));
+  }
+  setVoice(player);
+  label.hidden = true;
+  names.append(label);
 
   let bubble = null;
 
@@ -109,7 +112,7 @@ export function createCharacter(scene, names, player) {
       target.set(x, floor, -north);
       angle = heading;
     },
-    setAudioState,
+    setVoice,
     showBubble,
     triggerEmote,
     animate(camera, frameWidth, frameHeight, dt) {

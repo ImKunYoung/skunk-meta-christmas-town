@@ -6,68 +6,76 @@ const decoder = new TextDecoder();
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
 const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
-const SPEECH_RMS_THRESHOLD = 0.015;
-const SPEAKING_HOLD_MS = 400;
+const SPEAKING_THROTTLE_MS = 150;
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function createVoice(connection, showMic, onSpeaking = () => {}) {
+export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onSpeaking } = {}) {
+  let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const voiceGain = context ? context.createGain() : null;
   const scheduled = new Map();
-  const mutedPeers = new Set();
-  const speakingTimers = new Map();
   let volume = 1;
   let selectedDeviceId = '';
   let capture;
   let worklet;
+  let muted = false;
+  let blocked = false;
+  let speaking = false;
+  let lastSpeakingSentAt = -Infinity;
+  let speakingTimer;
+  const mutedPeers = new Set();
 
-  if (voiceGain) {
-    voiceGain.gain.value = volume;
-    voiceGain.connect(context.destination);
+  function isPeerMuted(id) {
+    return mutedPeers.has(id);
   }
 
-  function clearSpeaking(id) {
-    const timer = speakingTimers.get(id);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    speakingTimers.delete(id);
-    onSpeaking(id, false);
-  }
-
-  function clearAllSpeaking() {
-    for (const timer of speakingTimers.values()) clearTimeout(timer);
-    speakingTimers.clear();
-  }
-
-  function markSpeaking(id) {
-    const existing = speakingTimers.get(id);
-    if (existing !== undefined) clearTimeout(existing);
-    else onSpeaking(id, true);
-    speakingTimers.set(id, setTimeout(() => {
-      speakingTimers.delete(id);
-      onSpeaking(id, false);
-    }, SPEAKING_HOLD_MS));
-  }
-
-  function setMuted(id, muted) {
-    if (muted) {
+  function setPeerMuted(id, nextMuted) {
+    if (nextMuted) {
       mutedPeers.add(id);
-      clearSpeaking(id);
+      scheduled.delete(id);
     } else {
       mutedPeers.delete(id);
     }
     return mutedPeers.has(id);
   }
 
-  function toggleMute(id) {
-    return setMuted(id, !mutedPeers.has(id));
+  function togglePeerMuted(id) {
+    return setPeerMuted(id, !mutedPeers.has(id));
+  }
+
+  function setBlocked(next) {
+    if (blocked === next) return;
+    blocked = next;
+    onPlaybackBlocked?.(blocked);
+  }
+
+  context?.addEventListener?.('statechange', () => {
+    if (context.state === 'running') setBlocked(false);
+  });
+
+  function applyGain() {
+    if (voiceGain) voiceGain.gain.value = muted ? 0 : volume;
+  }
+
+  if (voiceGain) {
+    applyGain();
+    voiceGain.connect(context.destination);
   }
 
   function resume() {
-    if (context?.state === 'suspended') void context.resume().catch(() => {});
+    if (!context) return;
+    if (context.state === 'running') {
+      setBlocked(false);
+      return;
+    }
+    if (context.state === 'suspended') {
+      void context.resume().then(() => {
+        if (context.state === 'running') setBlocked(false);
+      }).catch(() => {});
+    }
   }
   // Join is a user gesture, so listeners needn't enable their own microphone.
   resume();
@@ -75,7 +83,7 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   function setVolume(level) {
     const num = Number(level);
     if (Number.isFinite(num)) volume = Math.max(0, Math.min(1, num));
-    if (voiceGain) voiceGain.gain.value = volume;
+    applyGain();
     return volume;
   }
 
@@ -95,14 +103,55 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   }
 
   function sendMic(enabled) {
-    if (connection.readyState === WebSocket.OPEN) {
+    if (connection?.readyState === WebSocket.OPEN) {
       connection.send(JSON.stringify({ type: 'mic', enabled }));
     }
+  }
+
+  function sendSpeakingNow(next) {
+    clearTimeout(speakingTimer);
+    speakingTimer = undefined;
+    lastSpeakingSentAt = performance.now();
+    if (connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+      connection.send(JSON.stringify({ type: 'speaking', speaking: next }));
+    }
+  }
+
+  function updateSpeaking(next) {
+    if (speaking === next) return;
+    speaking = next;
+    onSpeaking?.(speaking);
+    const elapsed = performance.now() - lastSpeakingSentAt;
+    if (elapsed >= SPEAKING_THROTTLE_MS) {
+      sendSpeakingNow(speaking);
+    } else if (!speakingTimer) {
+      speakingTimer = setTimeout(() => {
+        speakingTimer = undefined;
+        if (capture?.input) sendSpeakingNow(speaking);
+      }, SPEAKING_THROTTLE_MS - elapsed);
+    }
+  }
+
+  function setMuted(next) {
+    muted = Boolean(next);
+    applyGain();
+    if (muted) setBlocked(false);
+  }
+
+  function toggleMute() {
+    setMuted(!muted);
+    return muted;
   }
 
   function stop(message = '') {
     const attempt = capture;
     capture = undefined;
+    clearTimeout(speakingTimer);
+    speakingTimer = undefined;
+    if (speaking) {
+      speaking = false;
+      onSpeaking?.(false);
+    }
     if (attempt?.input) {
       attempt.input.disconnect();
       attempt.node.disconnect();
@@ -129,6 +178,10 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   }
 
   async function startCapture() {
+    if (!connection || connection.readyState !== WebSocket.OPEN) {
+      showMic('off', 'Microphone unavailable while reconnecting.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
       showMic('off', t('voice.unsupported'), 'voice.unsupported');
       return;
@@ -156,9 +209,12 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
       const input = context.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
-        if (capture === attempt && connection.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
-          connection.send(data);
+        if (capture !== attempt) return;
+        const frame = data instanceof ArrayBuffer ? data : data?.frame;
+        if (frame && connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+          connection.send(frame);
         }
+        if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
       };
       input.connect(node).connect(context.destination); // The processor writes silence, not a local mic monitor.
       Object.assign(attempt, { input, node });
@@ -167,6 +223,18 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     } catch (error) {
       if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
     }
+  }
+
+  function disconnect(message = '') {
+    const wasCapturing = Boolean(capture);
+    connection = null;
+    scheduled.clear();
+    if (wasCapturing) stop(message);
+  }
+
+  function rebind(nextConnection) {
+    connection = nextConnection;
+    scheduled.clear();
   }
 
   async function toggle() {
@@ -188,26 +256,23 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   }
 
   function receive(data) {
-    if (context?.state !== 'running' || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
+    if (data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
+    if (context?.state !== 'running') {
+      if (context && !muted) setBlocked(true);
+      return;
+    }
+    if (blocked) setBlocked(false);
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
     if (mutedPeers.has(id)) return;
-    const scale = frame[VOICE_ID_BYTES] / 255;
-    if (!scale) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
     if (next - now > MAX_QUEUE) return;
     const at = next > now ? next : now + START_DELAY;
+    const scale = frame[VOICE_ID_BYTES] / 255;
     const buffer = context.createBuffer(1, VOICE_SAMPLES, VOICE_RATE);
     const samples = buffer.getChannelData(0);
-    let sumSquares = 0;
-    for (let i = 0; i < samples.length; i++) {
-      const sample = decodeSample(frame[VOICE_HEADER_BYTES + i]);
-      sumSquares += sample * sample;
-      samples[i] = sample * scale;
-    }
-    const rms = Math.sqrt(sumSquares / samples.length);
-    if (rms >= SPEECH_RMS_THRESHOLD) markSpeaking(id);
+    for (let i = 0; i < samples.length; i++) samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(voiceGain ?? context.destination);
@@ -216,12 +281,17 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   }
 
   return {
-    toggle,
-    receive,
-    isMuted: id => mutedPeers.has(id),
+    get muted() { return muted; },
     setMuted,
     toggleMute,
-    clearSpeaking,
+    isPeerMuted,
+    setPeerMuted,
+    togglePeerMuted,
+    unlock: resume,
+    toggle,
+    receive,
+    disconnect,
+    rebind,
     setVolume,
     listInputDevices,
     setInputDevice,
@@ -230,13 +300,13 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     forget(id) {
       scheduled.delete(id);
       mutedPeers.delete(id);
-      clearSpeaking(id);
     },
     close() {
-      clearAllSpeaking();
-      mutedPeers.clear();
-      scheduled.clear();
+      connection = null;
       stop();
+      setBlocked(false);
+      scheduled.clear();
+      mutedPeers.clear();
       if (context) void context.close();
     },
   };

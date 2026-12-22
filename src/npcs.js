@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
-import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
+import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, projectNameplate, shoeMat, torsoGeo } from './calavera.js';
 import { localizeNpc } from './i18n.js';
 import { createParticleShaderMaterial } from './particles.js';
 
@@ -180,7 +180,6 @@ export function createNpcSystem(scene, namesContainer) {
       hasAccordion,
       coatColor: new THREE.Color(def.color),
       label,
-      labelHidden: true,
       isMusical,
       seg: 0,
       segT: 0,
@@ -361,9 +360,8 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       if (!visible) {
-        if (!a.labelHidden) {
+        if (!a.label.hidden) {
           a.label.hidden = true;
-          a.labelHidden = true;
         }
         continue;
       }
@@ -486,21 +484,17 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
-      projected.set(a.x, a.floor + 1.98, -a.north);
-      const labelDistSq = projected.distanceToSquared(camPos);
-      let nextHidden = true;
-      if (labelDistSq < LABEL_DIST_SQ) {
-        projected.project(camera);
-        const onScreen = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
-        if (onScreen) {
-          nextHidden = false;
-          a.label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameW}px,${(0.5 - projected.y * 0.5) * frameH}px,0) translate(-50%,-100%)`;
-        }
-      }
-      if (nextHidden !== a.labelHidden) {
-        a.label.hidden = nextHidden;
-        a.labelHidden = nextHidden;
-      }
+      projectNameplate(
+        a.label,
+        a.x,
+        a.floor + 1.98,
+        -a.north,
+        camera,
+        frameW,
+        frameH,
+        LABEL_DIST_SQ,
+        projected,
+      );
     }
 
     // Finalize bucket counts and GPU dirty flags
@@ -542,6 +536,17 @@ export function createNpcSystem(scene, namesContainer) {
     }
   }
 
+  function nearbyNpcs(x, north, floor, maxDist = 4.2) {
+    const found = [];
+    for (const a of agents) {
+      const d = Math.hypot(x - a.x, north - a.north);
+      if (d <= maxDist && Math.abs(floor - a.floor) <= 2.2) {
+        found.push(a);
+      }
+    }
+    return found;
+  }
+
   function nearestNpc(x, north, floor, maxDist = 4.2) {
     let best = null;
     let bestD = Infinity;
@@ -580,5 +585,5 @@ export function createNpcSystem(scene, namesContainer) {
     sparkMat.uniforms.uScale.value = scale;
   }
 
-  return { update, nearestNpc, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
+  return { update, nearestNpc, nearbyNpcs, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
 }

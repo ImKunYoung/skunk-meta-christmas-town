@@ -262,6 +262,14 @@ function classifySurface(placeName = '') {
   return 'stone';
 }
 
+const FOOTSTEP_SURFACES = {
+  marigold: { filterType: 'bandpass', freq: 2600, q: 1.4, gainScale: 0.85, attackDur: 0.012, endDur: 0.095 },
+  wood: { filterType: 'lowpass', freq: 680, gainScale: 0.72, attackDur: 0.007, endDur: 0.068 },
+  marble: { filterType: 'bandpass', freq: 1850, q: 2.0, gainScale: 0.82, attackDur: 0.005, endDur: 0.055 },
+  cave: { filterType: 'bandpass', freq: 1150, q: 1.3, gainScale: 0.78, attackDur: 0.008, endDur: 0.065 },
+  stone: { filterType: 'bandpass', freq: 1280, q: 1.3, gainScale: 0.78, attackDur: 0.008, endDur: 0.065 },
+};
+
 const DEFAULT_SPEAKER_RADIUS = 7.0;
 const DEFAULT_SPEAKER_REF_DIST = 1.5;
 const SPEAKER_VERTICAL_WEIGHT = 2.0;
@@ -1003,10 +1011,7 @@ export function createCocoAudio() {
           bp.frequency.setValueAtTime(2800, now);
           bp.frequency.linearRampToValueAtTime(1900, now + 0.55);
           bp.Q.value = 1.8;
-          const g = ctx.createGain();
-          g.gain.setValueAtTime(0.0001, now);
-          g.gain.linearRampToValueAtTime(0.075 * gainAmt, now + 0.12);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+          const g = createGainEnvelope(now, 0.075 * gainAmt, 0.12, 0.62);
           src.connect(bp).connect(g).connect(dest);
           registerVoice(dest, [src], [bp, g], now + 0.68);
           src.start(now, Math.random() * 0.4, 0.68);
@@ -1102,41 +1107,14 @@ export function createCocoAudio() {
     const vol = running ? 0.058 : 0.038;
 
     // 1. Soft textured contact brush (noise burst filtered by surface material)
+    const surface = FOOTSTEP_SURFACES[surf] ?? FOOTSTEP_SURFACES.stone;
     const src = ctx.createBufferSource();
     src.buffer = noiseBuffer;
     const filt = ctx.createBiquadFilter();
-    const g = ctx.createGain();
-
-    if (surf === 'marigold') {
-      // Soft rustling marigold petals + gentle cobblestone tap!
-      filt.type = 'bandpass';
-      filt.frequency.value = 2600 * pitchVar;
-      filt.Q.value = 1.4;
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(vol * 0.85, now + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
-    } else if (surf === 'wood') {
-      filt.type = 'lowpass';
-      filt.frequency.value = 680 * pitchVar;
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(vol * 0.72, now + 0.007);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
-    } else if (surf === 'marble') {
-      filt.type = 'bandpass';
-      filt.frequency.value = 1850 * pitchVar;
-      filt.Q.value = 2.0;
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(vol * 0.82, now + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
-    } else {
-      // Stone / Cobblestone / Cave
-      filt.type = 'bandpass';
-      filt.frequency.value = (surf === 'cave' ? 1150 : 1280) * pitchVar;
-      filt.Q.value = 1.3;
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(vol * 0.78, now + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
-    }
+    filt.type = surface.filterType;
+    filt.frequency.value = surface.freq * pitchVar;
+    if (surface.q !== undefined) filt.Q.value = surface.q;
+    const g = createGainEnvelope(now, vol * surface.gainScale, surface.attackDur, surface.endDur);
 
     const pan = footLeft ? -0.09 : 0.09;
     const dest = makePannedDest(sfxBus, pan, surf === 'cave' ? 0.42 : 0.08);
@@ -1146,14 +1124,11 @@ export function createCocoAudio() {
 
     // 2. Subtle quiet woody/stony heel body thump
     const thump = ctx.createOscillator();
-    const tg = ctx.createGain();
     thump.type = 'sine';
     const baseFreq = surf === 'wood' ? 128 : surf === 'marble' ? 210 : 155;
     thump.frequency.setValueAtTime(baseFreq * pitchVar, now);
     thump.frequency.exponentialRampToValueAtTime(52, now + 0.05);
-    tg.gain.setValueAtTime(0.0001, now);
-    tg.gain.linearRampToValueAtTime(vol * 0.65, now + 0.005);
-    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
+    const tg = createGainEnvelope(now, vol * 0.65, 0.005, 0.052);
     thump.connect(tg).connect(dest);
     registerVoice(dest, [thump], [tg], now + 0.065);
     thump.start(now);

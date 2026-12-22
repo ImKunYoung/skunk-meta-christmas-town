@@ -3,9 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import {
   buildLangNodes,
-  captionSegments,
   detectSegmentLang,
-  renderLangSegments,
   renderTextWithLang,
   segmentText,
 } from '../src/lang.js';
@@ -133,13 +131,12 @@ test('segmentText preserves exact textContent and tags every Hangul string in sh
   }
 });
 
-test('captionSegments and renderLangSegments render inline spans and clear stale lang', () => {
+test('renderTextWithLang renders inline spans and clears stale lang', () => {
   const doc = createFakeDocument();
   const routeName = doc.createElement('span');
   routeName.setAttribute('lang', 'es');
 
-  const segments = captionSegments({ es: 'Puente de Flores', ko: '마리골드 다리' });
-  renderLangSegments(routeName, segments, doc);
+  renderTextWithLang(routeName, 'Puente de Flores · 마리골드 다리', doc);
 
   assert.equal(routeName.getAttribute('lang'), null);
   assert.equal(routeName.textContent, 'Puente de Flores · 마리골드 다리');
@@ -157,7 +154,7 @@ test('captionSegments and renderLangSegments render inline spans and clear stale
 test('renderTextWithLang and buildLangNodes keep English text as plain text nodes', () => {
   const doc = createFakeDocument();
   const loc = doc.createElement('span');
-  renderTextWithLang(loc, 'Plaza of Memories', undefined, doc);
+  renderTextWithLang(loc, 'Plaza of Memories', doc);
   assert.equal(loc.textContent, 'Plaza of Memories');
   assert.equal(loc.children.length, 1);
   assert.equal(loc.children[0].nodeType, 3);
