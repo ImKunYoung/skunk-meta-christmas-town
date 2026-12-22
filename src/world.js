@@ -696,14 +696,15 @@ export function createWorld(canvas, names) {
   const petals = driftingPetals();
   const lanterns = createSkyLanterns();
   const fireworks = createFireworks();
-  const fountainSparkles = createFountainSparkles();
   const fireflies = createWonderlandFireflies();
-  scene.add(sky, petals, lanterns.points, fireworks.points, fountainSparkles.points, fireflies.points);
+  scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
   const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
-  const transitSystem = createTransitSystem(scene);
-  const npcSystem = createNpcSystem(scene, names);
+  let fountainSparkles = null;
+  let transitSystem = null;
+  let npcSystem = null;
+  let districtInitialized = false;
 
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
@@ -739,8 +740,16 @@ export function createWorld(canvas, names) {
 
   return {
     get yaw() { return yaw; },
-    transit: transitSystem,
-    npcs: npcSystem,
+    get transit() { return transitSystem; },
+    get npcs() { return npcSystem; },
+    initDistrict() {
+      if (districtInitialized) return;
+      districtInitialized = true;
+      fountainSparkles = createFountainSparkles();
+      scene.add(fountainSparkles.points);
+      transitSystem = createTransitSystem(scene);
+      npcSystem = createNpcSystem(scene, names);
+    },
     onStationChime(cb) { stationChimeCb = cb; },
     nextMeetingSlide() { return screens.nextSlide(); },
     async load() {
@@ -810,7 +819,7 @@ export function createWorld(canvas, names) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem.update(time, dt, stationChimeCb);
+      transitSystem?.update(time, dt, stationChimeCb);
       alebrijes.update(time);
 
       if (player) {
@@ -844,9 +853,9 @@ export function createWorld(canvas, names) {
       petals.material.uniforms.elapsed.value = time;
       lanterns.update(time, dt);
       fireworks.update(dt);
-      fountainSparkles.update(time);
+      fountainSparkles?.update(time);
       fireflies.update(time, dt);
-      npcSystem.update(time, dt, camera, width, height);
+      npcSystem?.update(time, dt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },
