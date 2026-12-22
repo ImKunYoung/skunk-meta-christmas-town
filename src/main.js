@@ -1,5 +1,6 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { createMotionController } from './motion.js';
 import {
   getLocale,
   localizeBench,
@@ -64,6 +65,9 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const arrivalControls = get('arrival-controls');
+const motionButton = get('motion-toggle');
+const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
@@ -281,6 +285,18 @@ async function refreshMicDevices() {
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+
+function updateMotionButton() {
+  const paused = motion.paused;
+  const label = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.dataset.state = paused ? 'paused' : 'running';
+  motionButton.setAttribute('aria-pressed', String(paused));
+  motionButton.setAttribute('aria-label', label);
+  motionLabel.textContent = label;
+}
+
+const motion = createMotionController({ onChange: updateMotionButton });
+updateMotionButton();
 
 function showToast(title, detail) {
   eventToast.replaceChildren();
@@ -742,6 +758,7 @@ function arrive(packet) {
   updatePresence();
   updatePlace();
   setChatOpen(!coarsePointer.matches);
+  audioButton.before(motionButton);
   arrival.hidden = true;
   hud.hidden = false;
   document.body.classList.add('in-world');
@@ -800,6 +817,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
+  arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
@@ -919,6 +937,9 @@ micDeviceSelect.addEventListener('change', () => {
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshMicDevices();
+});
+motionButton.addEventListener('click', () => {
+  motion.toggle();
 });
 
 get('leave').addEventListener('click', () => {
@@ -1160,13 +1181,12 @@ function walk(dt, time) {
 }
 
 let previous;
-let started;
 function tick(time) {
-  started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
+  const { ambientTime, ambientDt } = motion.step(dt);
   if (self) walk(dt, time);
-  world.frame((time - started) / 1_000, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self);
   if (self) {
     cocoAudio.update(
       dt,
