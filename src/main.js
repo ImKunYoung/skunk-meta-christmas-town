@@ -127,10 +127,12 @@ const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
 const interactHint = get('interact-hint');
+const micHint = get('mic-hint');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
+const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
@@ -193,11 +195,11 @@ const EMOTE_KEYS = {
   Digit3: 'cheer',
   Digit4: 'heart',
 };
-const EMOTE_LABELS = {
-  wave: '👋 Wave',
-  clap: '👏 Clap',
-  cheer: '🎉 Cheer',
-  heart: '❤️ Heart',
+const EMOTE_LABEL_KEYS = {
+  wave: 'emote.waveBadge',
+  clap: 'emote.clapBadge',
+  cheer: 'emote.cheerBadge',
+  heart: 'emote.heartBadge',
 };
 const EMOTE_COOLDOWN = 1000;
 
@@ -205,6 +207,7 @@ const AUDIO_STORAGE_KEYS = {
   musicVolume: 'coco.musicVolume',
   voiceVolume: 'coco.voiceVolume',
   micDeviceId: 'coco.micDeviceId',
+  micMode: 'coco.micMode',
 };
 
 function readStorage(key) {
@@ -228,15 +231,21 @@ function parseSavedVolume(raw) {
   const num = Number(raw);
   return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
 }
+
+function parseSavedMicMode(raw) {
+  return raw === 'ptt' ? 'ptt' : 'toggle';
+}
 const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
+let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let world;
 let socket;
 let voice;
 let self;
 let micState = 'off';
 let micMessage = '';
+let micMessageKey = null;
 let voiceBlocked = false;
 let dirty = false;
 let lastMove = 0;
@@ -247,6 +256,8 @@ let chatTarget = null;
 const renderedChatKeys = new Set();
 const chatTimeFormatters = new Map();
 let selfEmoteTimer;
+let activeSelfEmote = null;
+let connectionBannerState = null;
 let place;
 let drag;
 let stick;
@@ -409,25 +420,36 @@ function applyLocale() {
   for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    el.title = t(el.dataset.i18nTitle);
+  }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
+  updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
   updateCameraUI();
   updatePhotoUI();
+  updateTouchModeButton();
   voiceRangeHint.textContent = t('voice.rangeHint', {
     full: FULL_VOLUME_METRES,
     silent: SILENT_METRES,
   });
-  showMic(micState, micMessage);
+  showMic(micState, micMessage, micMessageKey);
+  updateMicHint();
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
-  lastPromptKey = null;
+  if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
+    emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+  }
+  renderConnectionBanner();
+  lastPromptKey = '';
+  lastEtaText = '';
   if (self) {
     updatePresence();
     place = undefined;
@@ -437,8 +459,9 @@ function applyLocale() {
     locationLabel.textContent = start.location;
     routeName.textContent = start.caption;
   }
+  districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
-  districtMap.refreshLocale?.();
+  districtMap?.refreshLocale?.();
   updateInvitePreview();
 }
 
@@ -633,6 +656,21 @@ function syncVolumeControls() {
   const voicePct = Math.round(voiceVolume * 100);
   voiceVolumeInput.value = String(voicePct);
   voiceVolumeValue.textContent = `${voicePct}%`;
+  micModeSelect.value = savedMicMode;
+}
+
+function updateMicHint() {
+  if (!micHint) return;
+  micHint.replaceChildren();
+  if (savedMicMode === 'ptt') {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'B';
+    micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
+    return;
+  }
+  const kbdM = document.createElement('kbd');
+  kbdM.textContent = 'M';
+  micHint.append(kbdM, document.createTextNode(` ${t('controls.mic')}`));
 }
 
 async function refreshMicDevices() {
@@ -656,6 +694,7 @@ async function refreshMicDevices() {
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+updateMicHint();
 
 function updateVoiceButton() {
   const on = !(voice?.muted ?? false);
@@ -670,9 +709,10 @@ function renderMicStatus() {
     micStatus.textContent = t('voice.playbackBlocked');
     return;
   }
-  if (micMessage) {
+  const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
+  if (activeMicMessage) {
     micStatus.dataset.tone = 'error';
-    micStatus.textContent = micMessage;
+    micStatus.textContent = activeMicMessage;
     return;
   }
   if (micState === 'on') {
@@ -683,13 +723,18 @@ function renderMicStatus() {
     });
     return;
   }
+  if (micState === 'standby') {
+    micStatus.dataset.tone = 'standby';
+    micStatus.textContent = t('voice.pttStandby');
+    return;
+  }
   delete micStatus.dataset.tone;
   micStatus.textContent = '';
 }
 
 function updateMotionButton() {
   const paused = motion.paused;
-  const label = paused ? 'Resume motion' : 'Pause motion';
+  const label = paused ? t('hud.motionResume') : t('hud.motionPause');
   motionButton.dataset.state = paused ? 'paused' : 'running';
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
@@ -878,7 +923,7 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
       tabKbd.textContent = 'Tab';
       spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
     } else {
-      spotCycle.textContent = `Next ${index + 1}/${total} ⟳`;
+      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
     }
     spotCycle.hidden = false;
   } else {
@@ -960,10 +1005,12 @@ function checkInteractions() {
     if (pose.nearStation) {
       label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
     } else {
-      const nextName = pose.nextStation ? localizeStation(pose.nextStation) : 'Next Station';
+      const nextName = pose.nextStation
+        ? localizeStation(pose.nextStation)
+        : t('transit.nextStationFallback');
       label = riding.stopRequested
-        ? `Stop requested · ${nextName} (Cancel)`
-        : `Request stop · Next: ${nextName}`;
+        ? t('prompt.stopRequested', { station: nextName })
+        : t('prompt.requestStop', { station: nextName });
     }
     setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
     world.setMood('outdoor');
@@ -1223,18 +1270,17 @@ function triggerInteraction() {
     }
     riding.stopRequested = !riding.stopRequested;
     const pose = world.transit.getRiderPose(riding);
-    const nextName = pose.nextStation ? localizeStation(pose.nextStation) : '다음 승강장';
+    const nextName = pose.nextStation
+      ? localizeStation(pose.nextStation)
+      : t('transit.nextStationFallback');
     if (riding.stopRequested) {
       playBell();
       showToast(
-        'Stop requested · 하차 예약됨',
-        `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`,
+        t('toast.stopRequestedTitle'),
+        t('toast.stopRequestedDetail', { station: nextName }),
       );
     } else {
-      showToast(
-        'Stop request canceled · 하차 예약 취소',
-        '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.',
-      );
+      showToast(t('toast.stopCanceledTitle'), t('toast.stopCanceledDetail'));
     }
     checkInteractions();
     return;
@@ -1364,7 +1410,7 @@ const districtMap = createDistrictMap({
     if (roster.closest('details')) roster.closest('details').open = false;
   },
   onWaypointReached: (target) => {
-    showToast('Waypoint reached', target.title);
+    showToast(t('toast.waypointReachedTitle'), target.title);
   },
   onTeleport: requestTeleport,
 });
@@ -1384,7 +1430,10 @@ function voiceBadgeIcon(symbolId, className) {
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
-  return districtOf(player.x, player.north, player.floor);
+  const area = districtOf(player.x, player.north, player.floor);
+  return area === 'Land of the Dead'
+    ? t('hud.brandTitle')
+    : localizeRegion(area).location || t('hud.exploringDistrict');
 }
 
 function locateVisitor(id) {
@@ -1397,8 +1446,10 @@ function locateVisitor(id) {
   const deltaFloor = target.floor - self.floor;
   const elevation =
     Math.abs(deltaFloor) < 0.8
-      ? 'same level'
-      : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+      ? t('locate.sameLevel')
+      : deltaFloor > 0
+        ? t('locate.above', { meters: Math.abs(deltaFloor).toFixed(1) })
+        : t('locate.below', { meters: Math.abs(deltaFloor).toFixed(1) });
   const area = areaFor(target, false);
 
   const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
@@ -1407,7 +1458,10 @@ function locateVisitor(id) {
     dirty = true;
   }
   updatePlace();
-  showToast(`Locating ${target.name}`, `${area} · ${distance}m away (${elevation})`);
+  showToast(
+    t('toast.locatingTitle', { name: target.name }),
+    t('toast.locatingDetail', { area, distance, elevation }),
+  );
 }
 
 function updateRosterRowVoice(row, player) {
@@ -1420,7 +1474,7 @@ function updateRosterRowVoice(row, player) {
   row.item.dataset.muted = String(muted);
   if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', 'Muted locally');
+    row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
@@ -1432,11 +1486,17 @@ function updateRosterRowVoice(row, player) {
     row.voiceBadge.setAttribute('aria-hidden', 'true');
   }
   if (row.muteButton) {
-    const label = `${muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    const label = muted
+      ? t('hud.unmutePeerAria', { name: player.name })
+      : t('hud.mutePeerAria', { name: player.name });
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? 'Unmute' : 'Mute';
+    row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
+  }
+  if (row.locateBtn) {
+    row.locateBtn.textContent = t('hud.locate');
+    row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
   }
 }
 
@@ -1708,7 +1768,8 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
-    resolvedArea = area ?? place ?? 'Exploring district';
+    const activeArea = area ?? place;
+    resolvedArea = activeArea ? localizeRegion(activeArea).location : t('hud.exploringDistrict');
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
@@ -1756,19 +1817,21 @@ function highlightEmoteButton(emote) {
 }
 
 function showSelfEmote(emote) {
-  const label = EMOTE_LABELS[emote];
-  if (!label) return;
-  emoteSelfBadge.textContent = label;
+  const key = EMOTE_LABEL_KEYS[emote];
+  if (!key) return;
+  activeSelfEmote = emote;
+  emoteSelfBadge.textContent = t(key);
   emoteSelfBadge.hidden = false;
   highlightEmoteButton(emote);
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
     emoteSelfBadge.hidden = true;
+    activeSelfEmote = null;
   }, 1800);
 }
 
 function sendEmote(emote) {
-  if (!self || !EMOTE_LABELS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+  if (!self || !EMOTE_LABEL_KEYS[emote] || socket?.readyState !== WebSocket.OPEN) return;
   const now = performance.now();
   if (now - lastEmote < EMOTE_COOLDOWN) return;
   lastEmote = now;
@@ -1795,16 +1858,22 @@ function setNavPadOpen(open) {
   if (!show) releasePadHolds();
 }
 
+function updateTouchModeButton() {
+  const usingPad = navInput.touchMode === 'pad';
+  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
+  touchModeToggle.textContent = usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad');
+}
+
 function setTouchMode(mode) {
   const next = mode === 'pad' ? 'pad' : 'joystick';
   navInput.touchMode = next;
   touchControls.dataset.mode = next;
   hud.dataset.touchMode = next;
   const usingPad = next === 'pad';
-  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
-  touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
+  updateTouchModeButton();
   if (usingPad) {
     releaseStick();
+    if (!chatBody.hidden && window.innerHeight < 920) setChatOpen(false);
     setNavPadOpen(true);
   } else {
     setNavPadOpen(false);
@@ -1863,9 +1932,17 @@ function setChatEnabled(enabled) {
   chatSubmit.disabled = !enabled;
 }
 
+function renderConnectionBanner() {
+  if (!connectionBannerState || connectionBanner.hidden) return;
+  connectionMessage.textContent =
+    connectionBannerState.rawMessage ??
+    t(connectionBannerState.key, connectionBannerState.vars ?? null);
+}
+
 function hideConnectionBanner() {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = null;
   connectionBanner.hidden = true;
   connectionBanner.removeAttribute('data-state');
   connectionMessage.textContent = '';
@@ -1875,54 +1952,63 @@ function hideConnectionBanner() {
 
 function showConnectionBanner(
   state,
-  message,
+  { key = null, vars = null, rawMessage = null } = {},
   { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
 ) {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = { state, key, vars, rawMessage };
   connectionBanner.dataset.state = state;
-  connectionMessage.textContent = message;
+  connectionBanner.hidden = false;
+  renderConnectionBanner();
   connectionActions.hidden = !showActions;
   retryConnectButton.disabled = retryDisabled;
-  connectionBanner.hidden = false;
   if (autoDismissMs > 0) {
     bannerTimer = setTimeout(() => {
       bannerTimer = undefined;
+      connectionBannerState = null;
       connectionBanner.hidden = true;
     }, autoDismissMs);
   }
+}
+
+function resetSessionState({ preserveCameraMode = false } = {}) {
+  others.clear();
+  world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
+  riding = null;
+  sitting = false;
+  actionCandidates = [];
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  lastRideMoveHintAt = -Infinity;
+  lastMarkerCx = '';
+  lastMarkerCy = '';
+  lastAimTransform = '';
+  dirty = false;
+  lastMove = 0;
+  place = undefined;
+  setPrompt(null);
+  setTransitEta('');
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
 }
 
 function arrive(packet, isReconnect = false) {
   resumeToken = packet.resumeToken ?? null;
   setChatEnabled(true);
   if (isReconnect) {
-    others.clear();
-    world.clear({ preserveCameraMode: true });
-    riding = null;
-    sitting = false;
-    activeAction = null;
-    activeActionIndex = -1;
-    lastPromptKey = null;
-    lastMarkerCx = '';
-    lastMarkerCy = '';
-    lastAimTransform = '';
-    actionCandidates = [];
-    manualSelectionId = null;
-    manualSelectionOrigin = null;
-    promptBar.hidden = true;
-    spotCycle.hidden = true;
-    transitEta.hidden = true;
-    dirty = false;
-    lastMove = 0;
-    place = undefined;
-    spotAction.hidden = true;
+    resetSessionState({ preserveCameraMode: true });
     if (
-      micStatus.textContent === 'Microphone paused while reconnecting.' ||
-      micStatus.textContent === 'Microphone unavailable while reconnecting.'
+      micMessageKey === 'voice.pausedReconnecting' ||
+      micMessageKey === 'voice.unavailableReconnecting'
     ) {
-      showMic('off', '');
+      showMic('off', '', null);
     }
+  } else {
+    setPadRun(false);
+    setTouchMode('joystick');
+    setNavPadOpen(false);
   }
   self = packet.self;
   world.setLocalPlayer(self);
@@ -1943,9 +2029,6 @@ function arrive(packet, isReconnect = false) {
     }
   }
   hud.dataset.pitch = world.pitch.toFixed(3);
-  setPadRun(false);
-  setTouchMode('joystick');
-  setNavPadOpen(false);
   updatePresence();
   updatePlace();
   districtMap.syncProgress();
@@ -1972,20 +2055,25 @@ function arrive(packet, isReconnect = false) {
   } else {
     showConnectionBanner(
       'reconnected',
-      packet.resumed
-        ? 'Reconnected at Marigold Bridge · Restored your place.'
-        : 'Reconnected at Marigold Bridge.',
+      { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
       { showActions: false, autoDismissMs: 4500 },
     );
     districtMap.syncVisitors();
   }
 }
 
-function showMic(state, message = '') {
+function showMic(state, message = '', messageKey = null) {
   micState = state;
   micMessage = message;
+  micMessageKey = messageKey;
   const label =
-    state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+    state === 'pending'
+      ? t('hud.micPending')
+      : state === 'on'
+        ? t('hud.micOn')
+        : state === 'standby'
+          ? t('hud.micStandby')
+          : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micButton.title = label;
@@ -2000,7 +2088,7 @@ function showMic(state, message = '') {
     }
   }
   renderMicStatus();
-  if (state === 'on') {
+  if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
       writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
@@ -2031,22 +2119,27 @@ const reconnect = createReconnectController({
     if (state === 'waiting') {
       showConnectionBanner(
         'reconnecting',
-        `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+        { key: 'connection.waiting', vars: { attempt: attempt + 1, maxAttempts } },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'connecting') {
-      showConnectionBanner('reconnecting', `Reconnecting (attempt ${attempt} of ${maxAttempts})…`, {
-        showActions: true,
-        retryDisabled: true,
-      });
+      showConnectionBanner(
+        'reconnecting',
+        { key: 'connection.connecting', vars: { attempt, maxAttempts } },
+        { showActions: true, retryDisabled: true },
+      );
     } else if (state === 'offline') {
       showConnectionBanner(
         'offline',
-        'Unable to reconnect to the district. Check your connection and try again.',
+        { key: 'connection.offline' },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'error') {
-      showConnectionBanner('offline', errorMessage, { showActions: true, retryDisabled: false });
+      showConnectionBanner(
+        'offline',
+        { rawMessage: errorMessage },
+        { showActions: true, retryDisabled: false },
+      );
     }
   },
 });
@@ -2060,9 +2153,6 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearInput();
   releaseLook();
   disconnectSocket(false);
-  setPadRun(false);
-  setTouchMode('joystick');
-  setNavPadOpen(false);
   resumeToken = null;
   setChatEnabled(true);
   cocoAudio.suspend();
@@ -2073,20 +2163,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   renderMicStatus();
   sessionName = '';
   self = undefined;
-  place = undefined;
-  activeAction = null;
-  actionCandidates = [];
-  activeActionIndex = -1;
-  manualSelectionId = null;
-  manualSelectionOrigin = null;
-  lastPromptKey = null;
-  lastEtaText = '';
-  lastMarkerCx = '';
-  lastMarkerCy = '';
-  lastAimTransform = '';
-  lastRideMoveHintAt = -Infinity;
-  riding = null;
-  sitting = false;
+  resetSessionState();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
   clearTimeout(rosterRefreshTimer);
@@ -2094,17 +2171,10 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastRosterRefresh = 0;
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
-  promptBar.hidden = true;
   emoteSelfBadge.hidden = true;
-  spotAction.hidden = true;
-  spotCycle.hidden = true;
-  transitEta.hidden = true;
-  dirty = false;
   lastMessage = -Infinity;
   lastEmote = -Infinity;
-  lastMove = 0;
   resetUnread();
-  others.clear();
   rosterRows.clear();
   districtMap.syncVisitors();
   roster.replaceChildren();
@@ -2148,6 +2218,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
       },
     });
     voice.setVolume(voiceVolume);
+    voice.setMode(savedMicMode);
     if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
     void refreshMicDevices();
   }
@@ -2173,7 +2244,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
       returnToLanding('status.unreachable');
       return;
     }
-    voice?.disconnect('Microphone paused while reconnecting.');
+    voice?.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
     reconnect.handleDisconnect();
   });
 
@@ -2186,8 +2257,6 @@ function connectRoom(name, { isReconnect = false } = {}) {
     const packet = JSON.parse(event.data);
     switch (packet.type) {
       case 'welcome': {
-        resumeToken = packet.resumeToken ?? null;
-        setChatEnabled(true);
         const reconnecting = isReconnect || Boolean(self);
         reconnect.markConnected();
         arrive(packet, reconnecting);
@@ -2371,8 +2440,15 @@ function unlockAudio() {
 }
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('keydown', unlockAudio, { passive: true });
+const rosterDetails = roster.closest('details');
+rosterDetails?.addEventListener('toggle', () => {
+  if (rosterDetails.open) audioSettings.open = false;
+});
 audioSettings.addEventListener('toggle', () => {
-  if (audioSettings.open) void refreshMicDevices();
+  if (audioSettings.open) {
+    if (rosterDetails) rosterDetails.open = false;
+    void refreshMicDevices();
+  }
 });
 musicVolumeInput.addEventListener('input', () => {
   const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
@@ -2387,6 +2463,12 @@ voiceVolumeInput.addEventListener('input', () => {
   const pct = Math.round(voiceVolume * 100);
   voiceVolumeValue.textContent = `${pct}%`;
   writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
+});
+micModeSelect.addEventListener('change', () => {
+  savedMicMode = parseSavedMicMode(micModeSelect.value);
+  writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  voice?.setMode(savedMicMode);
+  updateMicHint();
 });
 micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
@@ -2409,8 +2491,6 @@ retryConnectButton.addEventListener('click', () => {
 });
 
 returnArrivalButton.addEventListener('click', () => {
-  reconnect.cancel();
-  disconnectSocket(false);
   returnToLanding('status.connectionLost');
 });
 
@@ -2523,6 +2603,7 @@ window.addEventListener(
 window.addEventListener('keydown', (event) => {
   if (!self) return;
   if (event.key === 'Escape') {
+    voice?.setPushToTalk(false);
     if (photoMode) {
       event.preventDefault();
       setPhotoMode(false);
@@ -2551,7 +2632,7 @@ window.addEventListener('keydown', (event) => {
     setPhotoMode(!photoMode);
     return;
   }
-  if (event.code === 'KeyV' && !event.repeat && canUseCharacterShortcuts(event)) {
+  if (event.code === 'KeyC' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     toggleCameraView();
     return;
@@ -2571,6 +2652,7 @@ window.addEventListener('keydown', (event) => {
     if (!photoMode && !event.repeat && canToggleMap(event)) {
       event.preventDefault();
       districtMap.toggle();
+      if (districtMap.isOpen()) voice?.setPushToTalk(false);
     }
     return;
   }
@@ -2587,11 +2669,23 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (event.code === 'KeyM') {
-    if (!event.repeat && canUseCharacterShortcuts(event)) {
+  if ((event.code === 'KeyV' || event.code === 'KeyM') && !event.repeat) {
+    if (canUseCharacterShortcuts(event)) {
       event.preventDefault();
       void voice?.toggle();
     }
+    return;
+  }
+  if (
+    event.code === 'KeyB' &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    savedMicMode === 'ptt'
+  ) {
+    event.preventDefault();
+    voice?.setPushToTalk(true);
     return;
   }
   if (event.code === 'KeyE') {
@@ -2636,7 +2730,10 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
   keys.add(event.code);
 });
-window.addEventListener('keyup', (event) => keys.delete(event.code));
+window.addEventListener('keyup', (event) => {
+  keys.delete(event.code);
+  if (event.code === 'KeyB') voice?.setPushToTalk(false);
+});
 window.addEventListener('blur', clearInput);
 canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
@@ -2741,6 +2838,7 @@ function clearInput() {
   releasePadHolds();
   releaseStick();
   releaseLook();
+  voice?.setPushToTalk(false);
 }
 
 function moveStick(event) {
@@ -2895,18 +2993,25 @@ function walk(dt, time) {
         showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
       } else if (pose.nearStation) {
         showToast(
-          'At platform · 승강장 정차 중',
-          `Press [E] to disembark at ${pose.nearStation.name}.`,
+          t('toast.rideAtPlatformTitle'),
+          t('toast.rideAtPlatformDetail', { station: localizeStation(pose.nearStation) }),
         );
       } else if (riding.stopRequested) {
-        const nextName = pose.nextStation?.name ?? 'the next station';
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
         showToast(
-          'Stop requested · 하차 예약됨',
-          `You will disembark automatically at ${nextName}.`,
+          t('toast.stopRequestedTitle'),
+          t('toast.rideStopRequestedDetail', { station: nextName }),
         );
       } else {
-        const nextName = pose.nextStation?.name ?? 'the next station';
-        showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
+        showToast(
+          t('toast.ridingTransitTitle'),
+          t('toast.ridingTransitDetail', { station: nextName }),
+        );
       }
     }
 
@@ -3062,8 +3167,8 @@ function formatMegabytes(bytes) {
 function updateLoadProgress(progress) {
   entryStatus.classList.remove('is-error');
   retryLoadButton.hidden = true;
-  const showProgress = (pct, detail, metaText = `${pct}%`) => {
-    setEntryStatus('status.loading', detail);
+  const showProgress = (pct, statusKey, metaText = `${pct}%`) => {
+    setEntryStatus(statusKey);
     entryProgressMeta.textContent = metaText;
     entryProgressMeta.hidden = false;
     entryProgress.hidden = false;
@@ -3075,13 +3180,13 @@ function updateLoadProgress(progress) {
     const pct = Math.round(ratio * 90);
     showProgress(
       pct,
-      'Downloading city…',
+      'status.downloading',
       `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
     );
   } else if (progress.stage === 'optimize') {
-    showProgress(92, 'Optimizing instances…');
+    showProgress(92, 'status.optimizing');
   } else if (progress.stage === 'compile') {
-    showProgress(97, 'Compiling shaders…');
+    showProgress(97, 'status.compiling');
   } else if (progress.stage === 'ready') {
     entryProgress.setAttribute('aria-valuenow', '100');
     entryProgressBar.style.width = '100%';
@@ -3095,14 +3200,14 @@ function classifyStartupError(error, phase) {
   if (phase === 'webgl') {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
   if (detail.includes('webgl')) {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   if (
@@ -3113,7 +3218,7 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not decode the city model. Check your connection and try again.',
+      statusKey: 'status.decodeError',
     };
   }
   if (
@@ -3129,12 +3234,12 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not download the city over the network. Check your connection and try again.',
+      statusKey: 'status.networkError',
     };
   }
   return {
     retryable: true,
-    message: 'Could not load the city right now. Try again in a moment.',
+    statusKey: 'status.loadError',
   };
 }
 
@@ -3193,10 +3298,7 @@ async function openDistrict() {
     entryProgress.hidden = true;
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
-    setEntryStatus(
-      classified.retryable ? 'status.unreachable' : 'status.webglError',
-      classified.retryable ? classified.message : null,
-    );
+    setEntryStatus(classified.statusKey);
     retryLoadButton.hidden = !classified.retryable;
   } finally {
     loadingDistrict = false;

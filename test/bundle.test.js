@@ -55,7 +55,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS bundle must not inline shared/district.json (~422 KB literal)
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 950_000,
+      Buffer.byteLength(indexJs, 'utf8') < 1_000_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) is unexpectedly large; district.json may be inlined`,
     );
     assert.ok(

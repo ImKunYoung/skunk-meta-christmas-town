@@ -265,3 +265,355 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
   assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'ko-KR' } }), 'ko');
   assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'en-US' } }), 'en');
 });
+
+test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
+  const boundKeys = new Set();
+  for (const match of html.matchAll(attrRe)) {
+    boundKeys.add(match[1]);
+  }
+  assert.ok(boundKeys.size > 0, 'Expected data-i18n* bindings in index.html');
+
+  for (const key of boundKeys) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en key referenced by index.html: ${key}`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko key referenced by index.html: ${key}`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en value for ${key}`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko value for ${key}`);
+  }
+
+  // Confirm every target HUD control has an explicit data-i18n* binding
+  const requiredElementPatterns = [
+    {
+      name: '#motion-toggle',
+      re: /<button[^>]*id="motion-toggle"[^>]*data-i18n-aria-label="hud\.motionPause"/,
+    },
+    { name: '#motion-label', re: /<span[^>]*id="motion-label"[^>]*data-i18n="hud\.motionPause"/ },
+    { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
+    {
+      name: '#invite-copy',
+      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.inviteAria"/,
+    },
+    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.inviteCopy"/ },
+    { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
+    {
+      name: '.emote-btn[wave]',
+      re: /<button[^>]*data-emote="wave"[^>]*data-i18n-aria-label="emote\.waveAria"[^>]*data-i18n-title="emote\.waveAria"/,
+    },
+    {
+      name: '.emote-btn[clap]',
+      re: /<button[^>]*data-emote="clap"[^>]*data-i18n-aria-label="emote\.clapAria"[^>]*data-i18n-title="emote\.clapAria"/,
+    },
+    {
+      name: '.emote-btn[cheer]',
+      re: /<button[^>]*data-emote="cheer"[^>]*data-i18n-aria-label="emote\.cheerAria"[^>]*data-i18n-title="emote\.cheerAria"/,
+    },
+    {
+      name: '.emote-btn[heart]',
+      re: /<button[^>]*data-emote="heart"[^>]*data-i18n-aria-label="emote\.heartAria"[^>]*data-i18n-title="emote\.heartAria"/,
+    },
+    {
+      name: '#map-toggle',
+      re: /<button[^>]*id="map-toggle"[^>]*data-i18n-aria-label="map\.openAria"[^>]*data-i18n-title="map\.openAria"/,
+    },
+    {
+      name: '.map-legend',
+      re: /<div[^>]*class="map-legend"[^>]*data-i18n-aria-label="map\.legendAria"/,
+    },
+    {
+      name: '.controls turn/tilt/emote',
+      re: /data-i18n="controls\.turn"[\s\S]*data-i18n="controls\.tilt"[\s\S]*data-i18n="controls\.emote"/,
+    },
+    {
+      name: '#nav-pad',
+      re: /<section[^>]*id="nav-pad"[^>]*data-i18n-aria-label="navPad\.ariaLabel"/,
+    },
+    { name: '#nav-run-toggle', re: /<button[^>]*id="nav-run-toggle"[^>]*data-i18n="navPad\.run"/ },
+    {
+      name: '#touch-mode-toggle',
+      re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
+    },
+  ];
+  for (const { name, re } of requiredElementPatterns) {
+    assert.match(html, re, `Expected i18n binding on ${name} in index.html`);
+  }
+});
+
+test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5.3)', async () => {
+  for (const locale of ['en', 'ko']) {
+    const messages = MESSAGES[locale];
+    const toggleAria = messages['locale.toggleAria'];
+    assert.ok(
+      toggleAria.includes('EN') && toggleAria.includes('KO'),
+      `locale.toggleAria in ${locale} must include both EN and KO: ${toggleAria}`,
+    );
+    assert.ok(
+      toggleAria.startsWith('EN / KO'),
+      `locale.toggleAria in ${locale} should start with visible label "EN / KO": ${toggleAria}`,
+    );
+
+    const mixerLabel = messages['hud.mixer'];
+    const mixerAria = messages['hud.mixerAria'];
+    assert.ok(
+      mixerAria.includes(mixerLabel),
+      `hud.mixerAria in ${locale} must include hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+    );
+    assert.ok(
+      mixerAria.startsWith(mixerLabel),
+      `hud.mixerAria in ${locale} should start with hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+    );
+
+    const emotes = [
+      ['emote.waveAria', '1'],
+      ['emote.clapAria', '2'],
+      ['emote.cheerAria', '3'],
+      ['emote.heartAria', '4'],
+    ];
+    for (const [key, digit] of emotes) {
+      const label = messages[key];
+      assert.ok(label.includes(digit), `${key} in ${locale} must include "${digit}": ${label}`);
+      assert.ok(
+        !label.includes(`(${digit})`),
+        `${key} in ${locale} must not wrap "${digit}" in parentheses: ${label}`,
+      );
+    }
+  }
+
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(
+    html,
+    /id="arrival-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
+  );
+  assert.match(
+    html,
+    /id="hud-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
+  );
+  assert.match(
+    html,
+    /<details id="audio-settings"[^>]*>\s*<summary aria-label="Mixer, audio settings" data-i18n-aria-label="hud\.mixerAria">[\s\S]*?<span class="chevron" aria-hidden="true">⌄<\/span>/,
+  );
+  for (const [emote, label, key, digit] of [
+    ['wave', 'Wave 1', 'emote.waveAria', '1'],
+    ['clap', 'Clap 2', 'emote.clapAria', '2'],
+    ['cheer', 'Cheer 3', 'emote.cheerAria', '3'],
+    ['heart', 'Heart 4', 'emote.heartAria', '4'],
+  ]) {
+    const pattern = new RegExp(
+      `data-emote="${emote}"[^>]*aria-label="${label}"[^>]*data-i18n-aria-label="${key}"[^>]*aria-keyshortcuts="${digit}"[^>]*title="${label}"[\\s\\S]*?<kbd aria-hidden="true">${digit}</kbd>`,
+    );
+    assert.match(html, pattern, `Expected updated markup for emote "${emote}" in index.html`);
+  }
+});
+
+function extractPlaceholders(str) {
+  return [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+}
+
+test('EN and KO message catalogs have identical placeholders and clean single-language copy', () => {
+  for (const key of Object.keys(MESSAGES.en)) {
+    const enVal = MESSAGES.en[key];
+    const koVal = MESSAGES.ko[key];
+    assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Empty MESSAGES.en[${key}]`);
+    assert.ok(typeof koVal === 'string' && koVal.trim().length > 0, `Empty MESSAGES.ko[${key}]`);
+    assert.ok(!HANGUL.test(enVal), `Hangul leaked in MESSAGES.en[${key}]: ${enVal}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch for MESSAGES key "${key}"`,
+    );
+    assert.ok(HANGUL.test(koVal), `Expected Korean copy in MESSAGES.ko[${key}]: ${koVal}`);
+    assert.ok(
+      !koVal
+        .split(' · ')
+        .some(
+          (seg) =>
+            !HANGUL.test(seg) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(seg) && seg !== 'Plaza Fit',
+        ),
+      `Mixed EN/KO concatenation in MESSAGES.ko[${key}]: ${koVal}`,
+    );
+  }
+});
+
+test('index.html data-i18n* attributes resolve in EN/KO and cover all static HUD controls', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  const attrPattern = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
+  const referencedKeys = [...html.matchAll(attrPattern)].map((m) => m[1]);
+  assert.ok(
+    referencedKeys.length >= 60,
+    `Expected comprehensive data-i18n* coverage in index.html, found ${referencedKeys.length}`,
+  );
+  for (const key of referencedKeys) {
+    assert.ok(key in MESSAGES.en, `index.html references undefined MESSAGES.en key "${key}"`);
+    assert.ok(key in MESSAGES.ko, `index.html references undefined MESSAGES.ko key "${key}"`);
+  }
+
+  // Every static aria-label/title outside dynamic #chat-toggle must have a matching data-i18n-* attribute.
+  const tagPattern = /<([a-zA-Z0-9-]+)\b([^>]*)>/g;
+  for (const match of html.matchAll(tagPattern)) {
+    const attrs = match[2];
+    if (/\bid="chat-toggle"/.test(attrs)) continue;
+    if (/\baria-label="[^"]+"/.test(attrs)) {
+      assert.ok(
+        /\bdata-i18n-aria-label="[^"]+"/.test(attrs),
+        `Element with aria-label is missing data-i18n-aria-label: <${match[1]}${attrs}>`,
+      );
+    }
+    if (/\btitle="[^"]+"/.test(attrs)) {
+      assert.ok(
+        /\bdata-i18n-title="[^"]+"/.test(attrs),
+        `Element with title is missing data-i18n-title: <${match[1]}${attrs}>`,
+      );
+    }
+  }
+
+  // Verify the .controls hint bar has no bare untranslated English words outside <kbd> and data-i18n spans.
+  const controlsMatch = html.match(/<div class="controls plaque"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(controlsMatch, 'Expected .controls bar in index.html');
+  const controlsBare = controlsMatch[1]
+    .replace(/<kbd>[\s\S]*?<\/kbd>/g, '')
+    .replace(/<span[^>]*data-i18n="[^"]+"[^>]*>[\s\S]*?<\/span>/g, '')
+    .replace(/<span[^>]*id="look-hint"[^>]*>[\s\S]*?<\/span>/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[·–\s]+/g, '');
+  assert.equal(
+    controlsBare,
+    '',
+    `Untranslated bare text remained in .controls bar: "${controlsBare}"`,
+  );
+
+  // Verify intentional Spanish branding with lang="es" is preserved.
+  assert.ok(html.includes('lang="es"><span></span> DÍA DE MUERTOS <span></span>'));
+  assert.ok(html.includes('<span lang="es">01 / PUENTE DE FLORES</span>'));
+  assert.ok(html.includes('lang="es">TIERRA DE LOS MUERTOS</div>'));
+});
+
+test('guarded HUD source files do not regress to hardcoded English or mixed-language copy', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [mainSrc, transitSrc, voiceSrc, districtMapSrc] = await Promise.all([
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/transit.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/voice.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/district-map.js', import.meta.url), 'utf8'),
+  ]);
+
+  const forbiddenByFile = [
+    [
+      'src/main.js',
+      mainSrc,
+      [
+        "'Pause motion'",
+        "'Resume motion'",
+        "'Tap pad'",
+        "'Joystick'",
+        "'Invite link copied'",
+        "'Copy room URL'",
+        "'Waypoint reached'",
+        "'Muted locally'",
+        "'same level'",
+        "'Exploring district'",
+        'Stop requested · 하차',
+        'Stop request canceled · 하차',
+        'At platform · 승강장',
+        'Riding transit · 탑승',
+        'Request stop · Next:',
+        'Microphone paused while reconnecting.',
+        'Microphone unavailable while reconnecting.',
+        'Reconnected at Marigold Bridge',
+        'Unable to reconnect to the district.',
+        'micStatus.textContent ===',
+      ],
+    ],
+    ['src/transit.js', transitSrc, ['Next trolley in ', 'Arrives in ']],
+    [
+      'src/voice.js',
+      voiceSrc,
+      ['Microphone unavailable while reconnecting.', "'Default microphone'"],
+    ],
+    [
+      'src/district-map.js',
+      districtMapSrc,
+      [
+        'All districts (',
+        "'Cable Car Terminal'",
+        "'Trolley Station'",
+        "'Clear Waypoint'",
+        "'Set Waypoint'",
+        "'Online · Visitor'",
+        'Nearest transit: ',
+        'Visitors (',
+        "player.own ? ' (you)'",
+        "'Every item in this filter has been discovered!'",
+      ],
+    ],
+  ];
+
+  for (const [fileName, source, patterns] of forbiddenByFile) {
+    for (const pattern of patterns) {
+      assert.ok(
+        !source.includes(pattern),
+        `Hardcoded or mixed-language HUD copy regressed in ${fileName}: found "${pattern}"`,
+      );
+    }
+  }
+
+  // Verify applyLocale handles data-i18n-title and refreshes dynamic HUD state.
+  assert.ok(
+    mainSrc.includes('[data-i18n-title]'),
+    'applyLocale() must update [data-i18n-title] attributes',
+  );
+  assert.ok(
+    mainSrc.includes('districtMap?.refreshLocale?.()'),
+    'applyLocale() must refresh districtMap locale state',
+  );
+  assert.ok(
+    !mainSrc.includes('nameEl: name'),
+    'visitorRow() must store the nameEl DOM element, not global window.name',
+  );
+});
+
+test('transit wait ETA labels localize cleanly in both EN and KO', async () => {
+  const THREE = await import('three');
+  const { createTransitSystem } = await import('../src/transit.js');
+  const prevLocale = getLocale();
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  sys.update(0, 0.016);
+  scene.updateMatrixWorld(true);
+
+  const firstStation = district.transit.trolley.stations[0];
+  try {
+    setLocale('en');
+    const enWait = sys
+      .nearestBoardable(
+        firstStation.platform[0],
+        firstStation.platform[1],
+        firstStation.platform[2],
+      )
+      .find((m) => m.kind === 'trolley' && !m.boardable);
+    assert.ok(enWait, 'expected a waiting trolley match at t=0');
+    assert.ok(!HANGUL.test(enWait.label), `Hangul leaked in EN trolley ETA: ${enWait.label}`);
+    assert.ok(enWait.label.includes('Next trolley in'), `Unexpected EN ETA label: ${enWait.label}`);
+
+    setLocale('ko');
+    const koWait = sys
+      .nearestBoardable(
+        firstStation.platform[0],
+        firstStation.platform[1],
+        firstStation.platform[2],
+      )
+      .find((m) => m.kind === 'trolley' && !m.boardable);
+    assert.ok(koWait, 'expected a waiting trolley match at t=0 in KO');
+    assert.ok(HANGUL.test(koWait.label), `Expected Korean trolley ETA: ${koWait.label}`);
+    assert.ok(
+      !koWait.label.includes('Next trolley in'),
+      `English leaked in KO trolley ETA: ${koWait.label}`,
+    );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
