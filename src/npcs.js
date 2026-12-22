@@ -262,6 +262,17 @@ export function createNpcSystem(scene, namesContainer) {
     musicSparks.geometry.attributes.position.needsUpdate = true;
   }
 
+  function nearbyNpcs(x, north, floor, maxDist = 4.2) {
+    const found = [];
+    for (const a of agents) {
+      const d = Math.hypot(x - a.x, north - a.north);
+      if (d <= maxDist && Math.abs(floor - a.floor) <= 2.2) {
+        found.push(a);
+      }
+    }
+    return found;
+  }
+
   function nearestNpc(x, north, floor, maxDist = 4.2) {
     let best = null;
     let bestD = Infinity;
@@ -288,5 +299,5 @@ export function createNpcSystem(scene, namesContainer) {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents };
+  return { update, nearestNpc, nearbyNpcs, talk, getAgents };
 }

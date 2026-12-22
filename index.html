@@ -113,7 +113,13 @@
 
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
-      <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+      <div id="prompt-stack" class="prompt-stack">
+        <div id="transit-eta" class="transit-eta plaque" role="status" aria-live="polite" hidden></div>
+        <div id="prompt-bar" class="prompt-bar" hidden>
+          <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+          <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" hidden></button>
+        </div>
+      </div>
       <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>

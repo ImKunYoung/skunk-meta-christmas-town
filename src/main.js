@@ -1,5 +1,6 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
@@ -45,7 +46,10 @@ const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const eventToast = get('event-toast');
+const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
+const spotCycle = get('spot-cycle');
+const transitEta = get('transit-eta');
 
 const keys = new Set();
 const others = new Map();
@@ -114,7 +118,16 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
+let actionCandidates = [];
+let activeActionIndex = -1;
+let manualSelectionId = null;
+let manualSelectionOrigin = null;
+let lastPromptKey = '';
+let lastEtaText = '';
+let lastInteractionCheck = 0;
+let lastWheelCycle = 0;
+let lastRideMoveHintAt = -Infinity;
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
@@ -146,10 +159,30 @@ function showToast(title, detail) {
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
 }
 
-function setPrompt(action) {
+function setTransitEta(text) {
+  if (text === lastEtaText) return;
+  lastEtaText = text;
+  if (!text) {
+    transitEta.hidden = true;
+    transitEta.textContent = '';
+    return;
+  }
+  transitEta.textContent = text;
+  transitEta.hidden = false;
+}
+
+function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
+  activeActionIndex = action ? index : -1;
+  const isTouch = coarsePointer.matches;
+  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}` : '';
+  if (key === lastPromptKey) return;
+  lastPromptKey = key;
+
   if (!action) {
+    promptBar.hidden = true;
     spotAction.hidden = true;
+    spotCycle.hidden = true;
     return;
   }
   spotAction.replaceChildren();
@@ -157,6 +190,32 @@ function setPrompt(action) {
   kbd.textContent = 'E';
   spotAction.append(kbd, document.createTextNode(action.label));
   spotAction.hidden = false;
+
+  if (total > 1) {
+    spotCycle.replaceChildren();
+    if (!isTouch) {
+      const tabKbd = document.createElement('kbd');
+      tabKbd.textContent = 'Tab';
+      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    } else {
+      spotCycle.textContent = `Next ${index + 1}/${total} ⟳`;
+    }
+    spotCycle.hidden = false;
+  } else {
+    spotCycle.hidden = true;
+  }
+  promptBar.hidden = false;
+}
+
+function cycleAction(delta = 1) {
+  if (!self || riding || actionCandidates.length < 2) return;
+  const count = actionCandidates.length;
+  const current = activeActionIndex >= 0 ? activeActionIndex : 0;
+  const nextIdx = ((current + delta) % count + count) % count;
+  const next = actionCandidates[nextIdx];
+  manualSelectionId = next.id;
+  manualSelectionOrigin = { x: self.x, north: self.north };
+  setPrompt(next, nextIdx, count);
 }
 
 function checkInteractions() {
@@ -165,11 +224,21 @@ function checkInteractions() {
 
   // 1. If currently riding a Trolley or Cable Car!
   if (riding) {
+    actionCandidates = [];
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    setTransitEta('');
     const pose = world.transit.getRiderPose(riding);
-    const label = pose.nearStation
-      ? `Disembark at ${pose.nearStation.name}`
-      : `Exit ${riding.kind === 'trolley' ? 'Trolley' : 'Cable Car'} (Nearest Station)`;
-    setPrompt({ type: 'disembark', label });
+    let label;
+    if (pose.nearStation) {
+      label = `Disembark at ${pose.nearStation.name}`;
+    } else {
+      const nextName = pose.nextStation?.name ?? 'Next Station';
+      label = riding.stopRequested
+        ? `Stop requested · ${nextName} (Cancel)`
+        : `Request stop · Next: ${nextName}`;
+    }
+    setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
     world.setMood('outdoor');
     return;
   }
@@ -197,14 +266,18 @@ function checkInteractions() {
     }
   }
 
-  // 3. Check first-time Landmark Spot discovery
+  // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
+  const nearSpots = [];
   let nearestSpot = null;
   let spotDist = Infinity;
   for (const s of spots) {
     const d = Math.hypot(x - s.x, north - s.north);
-    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4 && d < spotDist) {
-      spotDist = d;
-      nearestSpot = s;
+    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
+      nearSpots.push(s);
+      if (d < spotDist) {
+        spotDist = d;
+        nearestSpot = s;
+      }
     }
   }
   if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
@@ -222,51 +295,123 @@ function checkInteractions() {
       : 'outdoor';
   world.setMood(mood);
 
-  // 4. Priority for [E] Prompt: Sit Stand-Up -> Transit Boarding -> Bench Seat -> Talk to NPC -> Spot Action!
+  // Clear manual cycle pin if the visitor walked away from where they cycled
+  if (manualSelectionOrigin && Math.hypot(x - manualSelectionOrigin.x, north - manualSelectionOrigin.north) > 3.0) {
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+  }
+
+  // 4. Collect all in-range interaction candidates (stand, docked board, bench, npc, spot)
+  const candidates = [];
+
   if (sitting) {
-    setPrompt({ type: 'stand', label: 'Stand up' });
-    return;
+    candidates.push({
+      id: 'stand',
+      type: 'stand',
+      label: 'Stand up',
+      x,
+      north,
+      maxDist: 1.0,
+    });
   }
 
-  const boardable = world.transit.nearestBoardable(x, north, floor);
-  if (boardable) {
-    setPrompt({ type: 'board', boardable, label: boardable.label });
-    return;
-  }
-
-  // Nearest Sit-able Bench or Conference Table Chair (108 seats city-wide!)
-  let nearBench = null;
-  let benchDist = 2.45;
-  for (const b of benches) {
-    const d = Math.hypot(x - b.x, north - b.north);
-    if (d <= benchDist && Math.abs(floor - b.floor) <= 1.4) {
-      benchDist = d;
-      nearBench = b;
+  const platformMatches = world.transit.nearestBoardable(x, north, floor) ?? [];
+  const waitingLabels = [];
+  for (const match of platformMatches) {
+    if (match.boardable) {
+      candidates.push({
+        id: match.id,
+        type: 'board',
+        boardable: match,
+        label: match.label,
+        x: match.x,
+        north: match.north,
+        maxDist: match.maxDist,
+      });
+    } else {
+      waitingLabels.push(match.label);
     }
   }
-  if (nearBench) {
-    setPrompt({ type: 'bench', bench: nearBench, label: `${nearBench.label} · ${nearBench.name}` });
-    return;
+  setTransitEta(waitingLabels.join(' · '));
+
+  // In-range Benches or Conference Table Chairs (only when not already seated)
+  if (!sitting) {
+    for (const b of benches) {
+      const d = Math.hypot(x - b.x, north - b.north);
+      if (d <= 2.45 && Math.abs(floor - b.floor) <= 1.4) {
+        candidates.push({
+          id: `bench:${b.id}`,
+          type: 'bench',
+          bench: b,
+          label: `${b.label} · ${b.name}`,
+          x: b.x,
+          north: b.north,
+          maxDist: 2.45,
+        });
+      }
+    }
   }
 
-  // Nearest Coco Skeleton NPC
-  const npc = world.npcs.nearestNpc(x, north, floor, 3.6);
-  if (npc) {
-    setPrompt({ type: 'npc', npc, label: `Talk to ${npc.def.name} (${npc.def.role})` });
-    return;
+  // In-range Coco Skeleton NPCs
+  const nearNpcs = world.npcs.nearbyNpcs(x, north, floor, 3.6);
+  for (const npc of nearNpcs) {
+    candidates.push({
+      id: `npc:${npc.def.id}`,
+      type: 'npc',
+      npc,
+      label: `Talk to ${npc.def.name} (${npc.def.role})`,
+      x: npc.x,
+      north: npc.north,
+      maxDist: 3.6,
+    });
   }
 
-  // Nearest Interactive Spot Action
-  if (nearestSpot) {
-    let label = nearestSpot.action;
-    if (nearestSpot.kind === 'fitness' && gymReps > 0) label = `${nearestSpot.action} (${gymReps} reps)`;
-    else if (nearestSpot.kind === 'shrine' && candlesLit > 0) label = `${nearestSpot.action} (${candlesLit} lit)`;
-    else if (nearestSpot.kind === 'supermarket' && marketSamples > 0) label = `${nearestSpot.action} (${marketSamples})`;
-    setPrompt({ type: 'spot', spot: nearestSpot, label });
-    return;
+  // In-range Interactive Spot Actions
+  for (const spot of nearSpots) {
+    let label = spot.action;
+    if (spot.kind === 'fitness' && gymReps > 0) label = `${spot.action} (${gymReps} reps)`;
+    else if (spot.kind === 'shrine' && candlesLit > 0) label = `${spot.action} (${candlesLit} lit)`;
+    else if (spot.kind === 'supermarket' && marketSamples > 0) label = `${spot.action} (${marketSamples})`;
+    candidates.push({
+      id: `spot:${spot.id}`,
+      type: 'spot',
+      spot,
+      label,
+      x: spot.x,
+      north: spot.north,
+      maxDist: spot.radius,
+    });
   }
 
-  setPrompt(null);
+  const ranked = rankCandidates(candidates, self, world.yaw, activeAction?.id ?? null);
+  const resolved = resolveSelectedAction(ranked, manualSelectionId);
+  if (manualSelectionId && resolved.active?.id !== manualSelectionId) {
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+  }
+  actionCandidates = resolved.candidates;
+  setPrompt(resolved.active, resolved.index, resolved.candidates.length);
+}
+
+function disembarkRider(dest) {
+  riding = null;
+  lastRideMoveHintAt = -Infinity;
+  self.x = dest.x;
+  self.north = dest.north;
+  self.floor = dest.floor;
+  playBell();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({
+      type: 'transit',
+      mode: 'disembark',
+      x: dest.x,
+      north: dest.north,
+      floor: dest.floor,
+      angle: self.angle,
+    }));
+  }
+  showToast(`하차 완료 · ${dest.name}`, '안전하게 승강장에 내렸습니다.');
+  updatePlace();
 }
 
 function triggerInteraction() {
@@ -285,7 +430,10 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle };
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    lastRideMoveHintAt = -Infinity;
+    riding = { kind: b.kind, vehicle: b.vehicle, stopRequested: false };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -301,23 +449,20 @@ function triggerInteraction() {
 
   if (act.type === 'disembark' && riding) {
     const dest = world.transit.getDisembarkPlatform(riding);
-    riding = null;
-    self.x = dest.x;
-    self.north = dest.north;
-    self.floor = dest.floor;
-    playBell();
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'transit',
-        mode: 'disembark',
-        x: dest.x,
-        north: dest.north,
-        floor: dest.floor,
-        angle: self.angle,
-      }));
+    if (dest) {
+      disembarkRider(dest);
+      return;
     }
-    showToast(`하차 완료 · ${dest.name}`, '안전하게 승강장에 내렸습니다.');
-    updatePlace();
+    riding.stopRequested = !riding.stopRequested;
+    const pose = world.transit.getRiderPose(riding);
+    const nextName = pose.nextStation?.name ?? '다음 승강장';
+    if (riding.stopRequested) {
+      playBell();
+      showToast('Stop requested · 하차 예약됨', `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`);
+    } else {
+      showToast('Stop request canceled · 하차 예약 취소', '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.');
+    }
+    checkInteractions();
     return;
   }
 
@@ -557,6 +702,13 @@ function returnToLanding(message) {
   self = undefined;
   place = undefined;
   activeAction = null;
+  actionCandidates = [];
+  activeActionIndex = -1;
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  lastPromptKey = '';
+  lastEtaText = '';
+  lastRideMoveHintAt = -Infinity;
   riding = null;
   sitting = false;
   discoveredSpots.clear();
@@ -564,7 +716,10 @@ function returnToLanding(message) {
   eventCooldowns.clear();
   clearTimeout(toastTimer);
   eventToast.hidden = true;
+  promptBar.hidden = true;
   spotAction.hidden = true;
+  spotCycle.hidden = true;
+  transitEta.hidden = true;
   dirty = false;
   lastMessage = -Infinity;
   lastMove = 0;
@@ -665,6 +820,17 @@ get('chat-form').addEventListener('submit', event => {
 });
 chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
 spotAction.addEventListener('click', triggerInteraction);
+spotCycle.addEventListener('click', () => cycleAction(1));
+
+window.addEventListener('wheel', event => {
+  if (!self || riding || actionCandidates.length < 2) return;
+  if (event.target instanceof Node && chatLog.contains(event.target)) return;
+  const now = performance.now();
+  if (now - lastWheelCycle < 120) return;
+  if (Math.abs(event.deltaY) < 4) return;
+  lastWheelCycle = now;
+  cycleAction(event.deltaY > 0 ? 1 : -1);
+}, { passive: true });
 
 window.addEventListener('keydown', event => {
   if (!self) return;
@@ -674,6 +840,11 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (event.target instanceof HTMLInputElement) return;
+  if (event.code === 'Tab' && !riding && actionCandidates.length >= 2) {
+    event.preventDefault();
+    cycleAction(event.shiftKey ? -1 : 1);
+    return;
+  }
   if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
     triggerInteraction();
@@ -754,6 +925,7 @@ function aim(dx, dy) {
   if (self.angle !== world.yaw) {
     self.angle = world.yaw;
     dirty = true;
+    checkInteractions();
   }
 }
 
@@ -791,6 +963,32 @@ function walk(dt, time) {
     self.x = pose.x;
     self.north = pose.north;
     self.floor = pose.floor;
+
+    // Automatic disembark when a stop was requested and the vehicle docks
+    if (riding.stopRequested) {
+      const dest = world.transit.getDisembarkPlatform(riding);
+      if (dest) {
+        disembarkRider(dest);
+        return;
+      }
+    }
+
+    // Detect WASD, arrow keys, or touch joystick input while riding and show a rate-limited exit hint
+    const rideForward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
+    const rideRight = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    if ((rideForward || rideRight || stick?.speed > 0) && time - lastRideMoveHintAt >= 3500) {
+      lastRideMoveHintAt = time;
+      if (pose.nearStation) {
+        showToast('At platform · 승강장 정차 중', `Press [E] to disembark at ${pose.nearStation.name}.`);
+      } else if (riding.stopRequested) {
+        const nextName = pose.nextStation?.name ?? 'the next station';
+        showToast('Stop requested · 하차 예약됨', `You will disembark automatically at ${nextName}.`);
+      } else {
+        const nextName = pose.nextStation?.name ?? 'the next station';
+        showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
+      }
+    }
+
     if (time - lastMove >= 75) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({
@@ -856,7 +1054,13 @@ function tick(time) {
   started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
-  if (self) walk(dt, time);
+  if (self) {
+    walk(dt, time);
+    if (time - lastInteractionCheck >= 150) {
+      lastInteractionCheck = time;
+      checkInteractions();
+    }
+  }
   world.frame((time - started) / 1_000, dt, self);
   cocoAudio.update(
     dt,
@@ -872,7 +1076,7 @@ async function openDistrict() {
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
         playBell();
-        if (riding?.vehicle === tr) {
+        if (riding?.vehicle === tr && !riding.stopRequested) {
           showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
         }
       }

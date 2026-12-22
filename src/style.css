@@ -148,15 +148,40 @@ input::placeholder { color: #a993aa; opacity: 1; }
   border-color: #f6ba7088; box-shadow: 0 8px 26px #0b061fb8; pointer-events: none;
 }
 .event-toast strong { color: #ffcf82; font-weight: 700; }
+.prompt-stack {
+  position: absolute; left: 50%; bottom: 60px; translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  max-width: min(92vw, 560px); pointer-events: none;
+}
+.transit-eta {
+  padding: 6px 12px; font-size: 11px; font-weight: 600; color: #ffe7bf;
+  border-color: #f6ba7075; border-radius: 999px; white-space: nowrap;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+}
+.prompt-bar {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  max-width: 100%; pointer-events: none;
+}
 .spot-action {
-  position: absolute; left: 50%; bottom: 60px; translate: -50% 0; display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 8px;
   padding: 9px 15px; font-size: 12px; font-weight: 700; color: #2b1530; background: #f2b472f2;
   border: 1px solid #ffe0a8; border-radius: 999px; box-shadow: 0 6px 20px #0b071fb0; white-space: nowrap;
+  max-width: min(76vw, 420px); overflow: hidden; text-overflow: ellipsis;
 }
 .spot-action:hover { background: #ffce8c; }
 .spot-action kbd {
   border: 1px solid #2b153044; border-radius: 4px; padding: 1px 5px; font-size: 11px;
-  background: #2b15301f; color: #2b1530;
+  background: #2b15301f; color: #2b1530; flex: none;
+}
+.spot-cycle {
+  display: flex; align-items: center; gap: 5px;
+  padding: 8px 11px; font-size: 11px; font-weight: 700; color: #ffe7bf; background: var(--glass);
+  border: 1px solid #f6ba7088; border-radius: 999px; box-shadow: 0 6px 20px #0b071fb0; white-space: nowrap; flex: none;
+}
+.spot-cycle:hover { background: #2d1e42f2; color: #fff4dd; border-color: #ffcf87; }
+.spot-cycle kbd {
+  border: 1px solid #cfa4795e; border-radius: 4px; padding: 1px 5px; font-size: 10px;
+  color: #f2c593; background: #9f716c2d;
 }
 .route { position: absolute; bottom: 22px; right: 22px; width: 155px; padding: 10px 8px 9px; color: var(--dim); }
 .route-caption { display: flex; align-items: center; gap: 5px; justify-content: center; font-size: 9px; letter-spacing: .14em; }
@@ -218,6 +243,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   }
   .top-bar { position: relative; inset: auto; z-index: 1; }
   .controls { display: none; }
+  .prompt-stack { bottom: 162px; }
   .side-panels {
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
     grid-area: 2 / 1; place-self: end; max-height: 100%;
