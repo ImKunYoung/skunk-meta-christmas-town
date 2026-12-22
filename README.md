@@ -45,7 +45,7 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 
 ## Production release for OCI
 
-GitHub Actions runs tests and builds on pushes and pull requests. Successful pushes and manual runs publish a `coco-release-<commit SHA>` artifact under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for a manual release, or enable automatic installation on OCI below.
+GitHub Actions runs tests and builds on pushes to `main`, pull requests, and manual runs. Successful pushes to `main` and manual runs publish a `coco-release-<commit SHA>` artifact (retained for 14 days) under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for a manual release, or enable automatic installation on OCI below.
 
 Target: `free-tier-amd-2` in `ap-osaka-1`, `VM.Standard.E2.1.Micro` (AMD x86-64, 1 OCPU, 1 GiB RAM). Build off-host so the VM runs just the production Node process.
 
