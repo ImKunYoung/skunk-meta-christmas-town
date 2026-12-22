@@ -146,59 +146,67 @@
                 <p id="voice-range-hint" class="roster-footer"></p>
               </div>
             </details>
-            <button id="nav-pad-toggle" type="button" class="plaque button-quiet" aria-controls="nav-pad" aria-expanded="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
-              <span id="nav-pad-label">Nav pad</span>
-            </button>
-            <button id="invite-copy" type="button" class="plaque button-quiet" aria-label="Copy invite link">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
-              <span id="invite-label">Copy invite</span>
-            </button>
-            <button id="hud-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
-              <span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span>
-            </button>
-            <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-              <span id="audio-label">Music off</span>
-            </button>
-            <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-              <span id="voice-label">Voice on</span>
-            </button>
-            <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-              <span id="mic-label">Mic off</span>
-            </button>
-            <button id="shortcuts-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-              <span id="shortcuts-label">Keys on</span>
-            </button>
-            <details id="audio-settings" class="plaque audio-settings">
-              <summary aria-label="Audio settings" data-i18n-aria-label="hud.mixerAria">
+            <div class="audio-quick-group" role="group" aria-label="Quick audio controls" data-i18n-aria-label="hud.quickAudioAria">
+              <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="audio-label">Music off</span>
+              </button>
+              <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="voice-label">Voice on</span>
+              </button>
+              <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="mic-label">Mic off</span>
+              </button>
+            </div>
+            <details id="audio-settings" class="plaque audio-settings settings-menu">
+              <summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
-                <span class="audio-settings-label" data-i18n="hud.mixer">Mixer</span>
-                <span class="chevron">⌄</span>
+                <span class="audio-settings-label" data-i18n="hud.settings">Settings</span>
               </summary>
-              <div class="audio-popover" role="group" aria-label="Audio mixer" data-i18n-aria-label="hud.mixerGroupAria">
-                <div class="audio-field">
-                  <label for="mic-device" data-i18n="hud.micDevice">Microphone</label>
-                  <select id="mic-device" name="mic-device">
-                    <option value="" data-i18n="hud.defaultMic">Default microphone</option>
-                  </select>
+              <div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
+                <div id="settings-actions" class="settings-actions">
+                  <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+                    <span class="settings-item-label" data-i18n="hud.language">Language</span>
+                    <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
+                  </button>
+                  <button id="invite-copy" type="button" class="button-quiet settings-item" aria-label="Copy invite link" data-i18n-aria-label="hud.copyInviteAria">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
+                    <span id="invite-label" data-i18n="hud.copyInvite">Copy invite</span>
+                  </button>
+                  <button id="shortcuts-toggle" type="button" class="button-quiet settings-item" data-state="on" aria-pressed="true">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                    <span id="shortcuts-label">Keys on</span>
+                  </button>
+                  <button id="nav-pad-toggle" type="button" class="button-quiet settings-item" aria-controls="nav-pad" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
+                    <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
+                  </button>
                 </div>
-                <div class="audio-field">
-                  <div class="audio-field-head">
-                    <label for="music-volume" data-i18n="hud.musicVolume">Park music</label>
-                    <output id="music-volume-value" for="music-volume">100%</output>
+                <div class="settings-divider" role="separator"></div>
+                <div class="settings-mixer">
+                  <div class="settings-section-title" data-i18n="hud.audioMixer">Audio mixer</div>
+                  <div class="audio-field">
+                    <label for="mic-device" data-i18n="hud.micDevice">Microphone</label>
+                    <select id="mic-device" name="mic-device">
+                      <option value="" data-i18n="hud.defaultMic">Default microphone</option>
+                    </select>
                   </div>
-                  <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
-                </div>
-                <div class="audio-field">
-                  <div class="audio-field-head">
-                    <label for="voice-volume" data-i18n="hud.voiceVolume">Voice chat</label>
-                    <output id="voice-volume-value" for="voice-volume">100%</output>
+                  <div class="audio-field">
+                    <div class="audio-field-head">
+                      <label for="music-volume" data-i18n="hud.musicVolume">Park music</label>
+                      <output id="music-volume-value" for="music-volume">100%</output>
+                    </div>
+                    <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
-                  <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+                  <div class="audio-field">
+                    <div class="audio-field-head">
+                      <label for="voice-volume" data-i18n="hud.voiceVolume">Voice chat</label>
+                      <output id="voice-volume-value" for="voice-volume">100%</output>
+                    </div>
+                    <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+                  </div>
                 </div>
               </div>
             </details>

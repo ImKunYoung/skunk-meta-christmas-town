@@ -49,6 +49,7 @@ const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
 const roster = get('roster');
+const presenceCard = roster.closest('details');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
@@ -315,6 +316,7 @@ function applyLocale() {
   });
   showMic(micState, micMessage);
   updateShortcutsUI();
+  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   lastPromptKey = null;
   if (self) {
@@ -495,7 +497,7 @@ function renderMicStatus() {
 
 function updateMotionButton() {
   const paused = motion.paused;
-  const label = paused ? 'Resume motion' : 'Pause motion';
+  const label = paused ? t('hud.motionResume') : t('hud.motionPause');
   motionButton.dataset.state = paused ? 'paused' : 'running';
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
@@ -1496,7 +1498,7 @@ function arrive(packet, isReconnect = false) {
   districtMap.syncProgress();
   if (!isReconnect) {
     setChatOpen(!coarsePointer.matches);
-    audioButton.before(motionButton);
+    inviteCopy.before(motionButton);
     arrival.hidden = true;
     hud.hidden = false;
     document.body.classList.add('in-world');
@@ -1818,7 +1820,18 @@ function unlockAudio() {
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('keydown', unlockAudio, { passive: true });
 audioSettings.addEventListener('toggle', () => {
-  if (audioSettings.open) void refreshMicDevices();
+  if (audioSettings.open) {
+    if (presenceCard) presenceCard.open = false;
+    void refreshMicDevices();
+  }
+});
+presenceCard?.addEventListener('toggle', () => {
+  if (presenceCard.open) audioSettings.open = false;
+});
+document.addEventListener('pointerdown', (event) => {
+  if (audioSettings.open && event.target instanceof Node && !audioSettings.contains(event.target)) {
+    audioSettings.open = false;
+  }
 });
 musicVolumeInput.addEventListener('input', () => {
   const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
