@@ -98,7 +98,7 @@ export function renderBaseMapPaths(container, geometry) {
 }
 
 export function createDistrictMap({
-  geometry,
+  geometry = null,
   getSelf,
   getOthers,
   discoveredSpots,
@@ -150,36 +150,13 @@ export function createDistrictMap({
   const miniWaypoint = get('map-waypoint');
   const routeWaypointLabel = get('route-waypoint');
 
-  const { vbX, vbY, vbW, vbH } = geometry.bounds;
-  const platforms = allTransitPlatforms().map((p, idx, all) => {
-    const sameSpotCount = all.slice(0, idx).filter(o => o.x === p.x && o.north === p.north).length;
-    const totalSame = all.filter(o => o.x === p.x && o.north === p.north).length;
-    const visualOffsetX = totalSame > 1 ? (sameSpotCount === 0 ? -4.5 : 4.5) : 0;
-    return {
-      ...p,
-      isCable: !p.id.startsWith('trolley:'),
-      district: districtOf(p.x, p.north, p.floor),
-      vx: p.x + visualOffsetX,
-      vy: -p.north,
-      showLabel: sameSpotCount === 0,
-    };
-  });
-
-  const enrichedSpots = spots.map(s => ({
-    ...s,
-    category: spotCategory(s.kind),
-    categoryLabel: spotCategoryLabel(s.kind),
-    district: districtOf(s.x, s.north, s.floor),
-    vx: s.x,
-    vy: -s.north,
-  }));
-
-  const enrichedEvents = events.map(e => ({
-    ...e,
-    district: districtOf(e.x, e.north, e.floor),
-    vx: e.x,
-    vy: -e.north,
-  }));
+  let vbX = -260;
+  let vbY = -440;
+  let vbW = 520;
+  let vbH = 520;
+  let platforms = [];
+  let enrichedSpots = [];
+  let enrichedEvents = [];
 
   let activeFilter = 'all';
   let activeTab = 'journal';
@@ -197,8 +174,44 @@ export function createDistrictMap({
   const spotPinEls = new Map();
   const transitPinEls = new Map();
 
-  // Render static base map geometry inside modal SVG
-  renderBaseMapPaths(modalRegions, geometry);
+  function initDistrict(nextGeometry) {
+    if (!nextGeometry) return;
+    ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
+    centerX = vbX + vbW / 2;
+    centerY = vbY + vbH / 2;
+    platforms = allTransitPlatforms().map((p, idx, all) => {
+      const sameSpotCount = all.slice(0, idx).filter(o => o.x === p.x && o.north === p.north).length;
+      const totalSame = all.filter(o => o.x === p.x && o.north === p.north).length;
+      const visualOffsetX = totalSame > 1 ? (sameSpotCount === 0 ? -4.5 : 4.5) : 0;
+      return {
+        ...p,
+        isCable: !p.id.startsWith('trolley:'),
+        district: districtOf(p.x, p.north, p.floor),
+        vx: p.x + visualOffsetX,
+        vy: -p.north,
+        showLabel: sameSpotCount === 0,
+      };
+    });
+    enrichedSpots = spots.map(s => ({
+      ...s,
+      category: spotCategory(s.kind),
+      categoryLabel: spotCategoryLabel(s.kind),
+      district: districtOf(s.x, s.north, s.floor),
+      vx: s.x,
+      vy: -s.north,
+    }));
+    enrichedEvents = events.map(e => ({
+      ...e,
+      district: districtOf(e.x, e.north, e.floor),
+      vx: e.x,
+      vy: -e.north,
+    }));
+    renderBaseMapPaths(modalRegions, nextGeometry);
+    renderStaticPins();
+    applyViewBox();
+    updatePinStates();
+    syncProgress();
+  }
 
   // Build district filter dropdown options
   function populateDistrictOptions() {
@@ -979,12 +992,11 @@ export function createDistrictMap({
     renderJournalSidebar();
   });
 
-  // Initialize static map pins and default viewBox
-  renderStaticPins();
-  applyViewBox();
-  updatePinStates();
+  // Initialize static map pins and default viewBox if geometry was provided eagerly
+  if (geometry) initDistrict(geometry);
 
   return {
+    initDistrict,
     open,
     close,
     toggle,

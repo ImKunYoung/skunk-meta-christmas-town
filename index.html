@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#170f29" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/assets/ciudad.glb?v=20261220-coco-wonderland" as="fetch" crossorigin="anonymous" />
     <title>Coco · Land of the Dead</title>
     <script type="module" src="/src/main.js"></script>
   </head>
@@ -49,73 +50,125 @@
       <symbol id="icon-circle" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
       </symbol>
+      <symbol id="icon-sliders" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="9" cy="6" r="2" fill="currentColor"/>
+        <circle cx="15" cy="12" r="2" fill="currentColor"/>
+        <circle cx="11" cy="18" r="2" fill="currentColor"/>
+      </symbol>
     </svg>
 
-    <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
-    <div id="names" aria-hidden="true"></div>
+    <main id="app">
+      <canvas id="world" tabindex="-1" aria-label="The three-dimensional Land of the Dead" data-i18n-aria-label="world.ariaLabel"></canvas>
+      <div id="names" aria-hidden="true"></div>
 
-    <main id="arrival" class="arrival">
-      <section class="entry" aria-labelledby="entry-title">
-        <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+      <section id="arrival" class="arrival" aria-labelledby="entry-title">
+      <section class="entry">
+        <div class="entry-head">
+          <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+            <span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span>
+          </button>
+        </div>
         <p class="eyebrow entry-eyebrow"><span></span> DÍA DE MUERTOS <span></span></p>
-        <h1 id="entry-title">Land of<br />the <em>Dead</em></h1>
-        <p class="entry-tagline">Follow the marigolds.</p>
-        <p class="entry-copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <h1 id="entry-title" data-i18n-html="arrival.titleHtml">Land of<br />the <em>Dead</em></h1>
+        <p class="entry-tagline" data-i18n="arrival.tagline">Follow the marigolds.</p>
+        <p class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
         <form id="join-form" autocomplete="off">
-          <label for="visitor-name" class="eyebrow">YOUR VISITOR NAME</label>
+          <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
-            <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" maxlength="24" required />
-            <button id="join-button" type="submit" disabled>Cross the bridge <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+            <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" data-i18n-placeholder="arrival.namePlaceholder" maxlength="24" required />
+            <button id="join-button" type="submit" disabled><span data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
         </form>
         <div class="entry-status" role="status" id="entry-status">Lighting the city…</div>
       </section>
-      <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span>COCO <b>·</b> A FAN-MADE WORLD</span></footer>
-    </main>
+      <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span data-i18n-html="arrival.footerWorld">COCO <b>·</b> A FAN-MADE WORLD</span></footer>
+      </section>
 
-    <section id="hud" aria-label="Visitor controls" hidden>
+      <section id="hud" aria-labelledby="hud-title" hidden>
       <header class="top-bar">
         <div class="brand plaque">
           <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+          <div><h1 id="hud-title" class="brand-title" tabindex="-1" data-i18n="hud.brandTitle">Land of the Dead</h1><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
         </div>
         <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
         <div class="presence">
           <details class="plaque presence-card">
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
-            <ul id="roster" aria-label="Visitors in the district"></ul>
+            <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
           </details>
-          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
+          <button id="hud-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+            <span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span>
+          </button>
+          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            <span id="audio-label">Music on</span>
+            <span id="audio-label">Music off</span>
           </button>
           <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="mic-label">Mic off</span>
           </button>
-          <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          <details id="audio-settings" class="plaque audio-settings">
+            <summary aria-label="Audio settings" data-i18n-aria-label="hud.mixerAria">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+              <span class="audio-settings-label" data-i18n="hud.mixer">Mixer</span>
+              <span class="chevron">⌄</span>
+            </summary>
+            <div class="audio-popover" role="group" aria-label="Audio mixer" data-i18n-aria-label="hud.mixerGroupAria">
+              <div class="audio-field">
+                <label for="mic-device" data-i18n="hud.micDevice">Microphone</label>
+                <select id="mic-device" name="mic-device">
+                  <option value="" data-i18n="hud.defaultMic">Default microphone</option>
+                </select>
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="music-volume" data-i18n="hud.musicVolume">Park music</label>
+                  <output id="music-volume-value" for="music-volume">100%</output>
+                </div>
+                <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="voice-volume" data-i18n="hud.voiceVolume">Voice chat</label>
+                  <output id="voice-volume-value" for="voice-volume">100%</output>
+                </div>
+                <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+            </div>
+          </details>
+          <button id="leave" type="button" class="plaque button-quiet"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
         </div>
         <p id="mic-status" class="plaque" role="status"></p>
       </header>
 
       <div class="side-panels">
+        <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes">
+          <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave (1)" title="Wave (1)"><span class="emote-icon" aria-hidden="true">👋</span><kbd>1</kbd></button>
+          <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap (2)" title="Clap (2)"><span class="emote-icon" aria-hidden="true">👏</span><kbd>2</kbd></button>
+          <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer (3)" title="Cheer (3)"><span class="emote-icon" aria-hidden="true">🎉</span><kbd>3</kbd></button>
+          <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart (4)" title="Heart (4)"><span class="emote-icon" aria-hidden="true">❤️</span><kbd>4</kbd></button>
+        </div>
+
         <div class="chat plaque">
           <header>
-            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> Plaza chat</h2>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" aria-live="polite" hidden>0</span></h2>
             <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
           </header>
           <div id="chat-body">
-            <p id="chat-empty">Say hello to the other side.</p>
-            <ol id="chat-log" aria-label="Chat messages" aria-live="polite"></ol>
+            <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
+            <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite"></ol>
             <form id="chat-form" autocomplete="off">
-              <input id="chat-input" aria-label="Message" placeholder="Write a message…" maxlength="280" required />
-              <button type="submit" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <input id="chat-input" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
+              <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
             </form>
+            <p id="chat-status" role="status" aria-live="polite"></p>
           </div>
         </div>
 
-        <aside id="route-card" class="route plaque" role="button" tabindex="0" aria-label="Open District Map (M)" aria-haspopup="dialog" aria-controls="district-map-modal">
-          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
+        <aside id="route-card" class="route plaque" role="button" tabindex="0" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
+          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
           <svg id="district-plan" class="route-map" aria-hidden="true">
             <g transform="scale(1 -1)">
               <g id="map-regions"></g>
@@ -132,13 +185,13 @@
 
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
+      <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <kbd>M</kbd> map <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
-      <div class="touch-controls" role="group" aria-label="Movement joystick">
+      <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> <span data-i18n="controls.mute">mute</span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+      <div class="touch-controls" role="group" aria-label="Movement joystick" data-i18n-aria-label="touch.ariaLabel">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
-        <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
+        <span class="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
       </div>
-
       <div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
         <div id="district-map-backdrop" class="map-modal-backdrop"></div>
         <div class="map-modal-shell">
@@ -148,7 +201,7 @@
               <span class="eyebrow map-modal-subtitle">NOCTURNAL ATLAS · 145 AREAS</span>
             </div>
             <div class="map-modal-actions">
-              <span class="map-shortcut-pill">M / Esc</span>
+              <span class="map-shortcut-pill">J / Esc</span>
               <button id="district-map-close" type="button" class="map-icon-btn" aria-label="Close district map">
                 <svg aria-hidden="true"><use href="#icon-close"/></svg>
               </button>
@@ -276,6 +329,7 @@
           </div>
         </div>
       </div>
-    </section>
+      </section>
+    </main>
   </body>
 </html>
