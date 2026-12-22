@@ -1,8 +1,20 @@
 import { Mesh, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
-import { addPiece, boneMat, boxGeo, buildCalaveraRig, cheekMat, headGeo, projectNameplate } from './calavera.js';
+import {
+  addPiece,
+  boneMat,
+  boxGeo,
+  buildCalaveraRig,
+  cheekMat,
+  headGeo,
+  projectNameplate,
+} from './calavera.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
-const ringTone = new MeshStandardMaterial({ color: 0xffc378, emissive: 0xe19e6e, emissiveIntensity: 0.5 });
+const ringTone = new MeshStandardMaterial({
+  color: 0xffc378,
+  emissive: 0xe19e6e,
+  emissiveIntensity: 0.5,
+});
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -93,7 +105,8 @@ export function createCharacter(scene, names, player) {
       bubble.hidden = true;
       names.append(bubble);
     }
-    bubble.textContent = clean.length > MAX_BUBBLE_CHARS ? `${clean.slice(0, MAX_BUBBLE_CHARS - 1)}…` : clean;
+    bubble.textContent =
+      clean.length > MAX_BUBBLE_CHARS ? `${clean.slice(0, MAX_BUBBLE_CHARS - 1)}…` : clean;
     bubble.dataset.kind = kind;
     bubbleEndsAt = performance.now() + (kind === 'emote' ? EMOTE_BUBBLE_MS : CHAT_BUBBLE_MS);
     bubble.style.opacity = '1';
@@ -122,7 +135,7 @@ export function createCharacter(scene, names, player) {
       const da = -angle - root.rotation.y;
       root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * (1 - Math.exp(-dt * 16));
       root.position.lerp(target, follow);
-      const speed = dt ? Math.hypot(dx, dz) * follow / dt : 0;
+      const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
       const moving = Math.min(1, speed / 2.8);
       pace += (moving - pace) * (1 - Math.exp(-dt * 13));
       stride += dt * (8 + moving * 2.5);

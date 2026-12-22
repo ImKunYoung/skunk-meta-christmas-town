@@ -1,11 +1,4 @@
-import {
-  allTransitPlatforms,
-  events,
-  quads,
-  spots,
-  transit,
-  walks,
-} from '../shared/navigation.js';
+import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
 import {
   districtOf,
   formatElevation,
@@ -62,8 +55,8 @@ export function buildMapGeometry() {
     : '';
 
   const cablePaths = (transit.cablecars ?? [])
-    .filter(line => line.points?.length)
-    .map(line => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
+    .filter((line) => line.points?.length)
+    .map((line) => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
 
   const vbX = west - 10;
   const vbY = -north - 10;
@@ -107,7 +100,7 @@ export function createDistrictMap({
   onClose,
   onWaypointReached,
 }) {
-  const get = id => document.getElementById(id);
+  const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
   const backdrop = get('district-map-backdrop');
   const closeBtn = get('district-map-close');
@@ -180,8 +173,10 @@ export function createDistrictMap({
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
     platforms = allTransitPlatforms().map((p, idx, all) => {
-      const sameSpotCount = all.slice(0, idx).filter(o => o.x === p.x && o.north === p.north).length;
-      const totalSame = all.filter(o => o.x === p.x && o.north === p.north).length;
+      const sameSpotCount = all
+        .slice(0, idx)
+        .filter((o) => o.x === p.x && o.north === p.north).length;
+      const totalSame = all.filter((o) => o.x === p.x && o.north === p.north).length;
       const visualOffsetX = totalSame > 1 ? (sameSpotCount === 0 ? -4.5 : 4.5) : 0;
       return {
         ...p,
@@ -192,7 +187,7 @@ export function createDistrictMap({
         showLabel: sameSpotCount === 0,
       };
     });
-    enrichedSpots = spots.map(s => ({
+    enrichedSpots = spots.map((s) => ({
       ...s,
       category: spotCategory(s.kind),
       categoryLabel: spotCategoryLabel(s.kind),
@@ -200,7 +195,7 @@ export function createDistrictMap({
       vx: s.x,
       vy: -s.north,
     }));
-    enrichedEvents = events.map(e => ({
+    enrichedEvents = events.map((e) => ({
       ...e,
       district: districtOf(e.x, e.north, e.floor),
       vx: e.x,
@@ -216,7 +211,9 @@ export function createDistrictMap({
   // Build district filter dropdown options
   function populateDistrictOptions() {
     const items = journalView === 'landmarks' ? enrichedSpots : enrichedEvents;
-    const districts = Array.from(new Set(items.map(i => i.district))).sort((a, b) => a.localeCompare(b));
+    const districts = Array.from(new Set(items.map((i) => i.district))).sort((a, b) =>
+      a.localeCompare(b),
+    );
     const prev = selectedDistrictFilter;
     journalDistrictSelect.replaceChildren();
     const allOpt = document.createElement('option');
@@ -242,8 +239,11 @@ export function createDistrictMap({
     const maxCy = vbY + vbH - h / 2;
     centerX = Math.max(minCx, Math.min(maxCx, centerX));
     centerY = Math.max(minCy, Math.min(maxCy, centerY));
-    mapSvg.setAttribute('viewBox', `${(centerX - w / 2).toFixed(2)} ${(centerY - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
-    mapSvg.style.setProperty('--pin-scale', String(1 / Math.pow(zoom, 0.55)));
+    mapSvg.setAttribute(
+      'viewBox',
+      `${(centerX - w / 2).toFixed(2)} ${(centerY - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`,
+    );
+    mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
   }
 
   function focusCoordinates(x, north, targetZoom = Math.max(zoom, 2.4)) {
@@ -284,7 +284,7 @@ export function createDistrictMap({
         inner.append(label);
       }
       g.append(inner);
-      const activate = e => {
+      const activate = (e) => {
         e.stopPropagation();
         selectPin({
           kind: 'transit',
@@ -299,7 +299,7 @@ export function createDistrictMap({
         });
       };
       g.addEventListener('click', activate);
-      g.addEventListener('keydown', e => {
+      g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           activate(e);
@@ -331,12 +331,12 @@ export function createDistrictMap({
       label.textContent = s.name.split(' · ')[0];
       inner.append(label);
       g.append(inner);
-      const activate = e => {
+      const activate = (e) => {
         e.stopPropagation();
         selectSpot(s, { center: false });
       };
       g.addEventListener('click', activate);
-      g.addEventListener('keydown', e => {
+      g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           activate(e);
@@ -359,7 +359,10 @@ export function createDistrictMap({
     for (const p of platforms) {
       const el = transitPinEls.get(p.id);
       if (!el) continue;
-      el.classList.toggle('is-selected', selectedPin?.kind === 'transit' && selectedPin.id === p.id);
+      el.classList.toggle(
+        'is-selected',
+        selectedPin?.kind === 'transit' && selectedPin.id === p.id,
+      );
       const visible = activeFilter === 'all' || activeFilter === 'transit';
       el.classList.toggle('is-dimmed', !visible);
     }
@@ -390,7 +393,8 @@ export function createDistrictMap({
       detailExtra.hidden = true;
     }
 
-    const isCurrentWaypoint = waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
+    const isCurrentWaypoint =
+      waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
     detailWaypointBtn.textContent = isCurrentWaypoint ? 'Clear Waypoint' : 'Set Waypoint';
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
   }
@@ -405,18 +409,23 @@ export function createDistrictMap({
   function selectSpot(spot, { center = true, setAsWaypoint = false } = {}) {
     const discovered = discoveredSpots.has(spot.id);
     const near = nearestTransitPlatform(spot.x, spot.north, spot.floor, platforms);
-    selectPin({
-      kind: 'spot',
-      id: spot.id,
-      title: spot.name,
-      district: spot.district,
-      floor: spot.floor,
-      x: spot.x,
-      north: spot.north,
-      status: discovered ? 'Discovered' : 'Undiscovered',
-      statusTone: discovered ? 'discovered' : 'undiscovered',
-      extra: near ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)` : spot.categoryLabel,
-    }, { center });
+    selectPin(
+      {
+        kind: 'spot',
+        id: spot.id,
+        title: spot.name,
+        district: spot.district,
+        floor: spot.floor,
+        x: spot.x,
+        north: spot.north,
+        status: discovered ? 'Discovered' : 'Undiscovered',
+        statusTone: discovered ? 'discovered' : 'undiscovered',
+        extra: near
+          ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)`
+          : spot.categoryLabel,
+      },
+      { center },
+    );
     if (setAsWaypoint) {
       setWaypoint({
         kind: 'spot',
@@ -431,18 +440,21 @@ export function createDistrictMap({
 
   function selectEvent(ev, { center = true, setAsWaypoint = false } = {}) {
     const triggered = triggeredEvents.has(ev.id);
-    selectPin({
-      kind: 'event',
-      id: ev.id,
-      title: ev.title,
-      district: ev.district,
-      floor: ev.floor,
-      x: ev.x,
-      north: ev.north,
-      status: triggered ? 'Discovered' : 'Undiscovered',
-      statusTone: triggered ? 'discovered' : 'undiscovered',
-      extra: ev.detail,
-    }, { center });
+    selectPin(
+      {
+        kind: 'event',
+        id: ev.id,
+        title: ev.title,
+        district: ev.district,
+        floor: ev.floor,
+        x: ev.x,
+        north: ev.north,
+        status: triggered ? 'Discovered' : 'Undiscovered',
+        statusTone: triggered ? 'discovered' : 'undiscovered',
+        extra: ev.detail,
+      },
+      { center },
+    );
     if (setAsWaypoint) {
       setWaypoint({
         kind: 'event',
@@ -458,18 +470,21 @@ export function createDistrictMap({
   function selectVisitor(player, { center = true } = {}) {
     const dist = districtOf(player.x, player.north, player.floor);
     const near = nearestTransitPlatform(player.x, player.north, player.floor, platforms);
-    selectPin({
-      kind: 'visitor',
-      id: player.id,
-      title: player.name,
-      district: dist,
-      floor: player.floor,
-      x: player.x,
-      north: player.north,
-      status: 'Online · Visitor',
-      statusTone: 'visitor',
-      extra: near ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)` : '',
-    }, { center });
+    selectPin(
+      {
+        kind: 'visitor',
+        id: player.id,
+        title: player.name,
+        district: dist,
+        floor: player.floor,
+        x: player.x,
+        north: player.north,
+        status: 'Online · Visitor',
+        statusTone: 'visitor',
+        extra: near ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)` : '',
+      },
+      { center },
+    );
   }
 
   function setWaypoint(target) {
@@ -511,8 +526,18 @@ export function createDistrictMap({
 
     // Minimap waypoint marker (inside scale(1 -1) group, so y = +north)
     miniWaypoint.append(
-      svgEl('circle', { class: 'mini-waypoint-ring', cx: x.toFixed(2), cy: north.toFixed(2), r: '10' }),
-      svgEl('circle', { class: 'mini-waypoint-dot', cx: x.toFixed(2), cy: north.toFixed(2), r: '4.5' }),
+      svgEl('circle', {
+        class: 'mini-waypoint-ring',
+        cx: x.toFixed(2),
+        cy: north.toFixed(2),
+        r: '10',
+      }),
+      svgEl('circle', {
+        class: 'mini-waypoint-dot',
+        cx: x.toFixed(2),
+        cy: north.toFixed(2),
+        r: '4.5',
+      }),
     );
     if (routeWaypointLabel) {
       routeWaypointLabel.textContent = `✦ ${title.split(' · ')[0]}`;
@@ -537,8 +562,11 @@ export function createDistrictMap({
   function syncSelf() {
     const self = getSelf();
     if (!self) return;
-    const deg = (self.angle * 180 / Math.PI).toFixed(1);
-    modalSelfGroup.setAttribute('transform', `translate(${self.x.toFixed(2)} ${(-self.north).toFixed(2)})`);
+    const deg = ((self.angle * 180) / Math.PI).toFixed(1);
+    modalSelfGroup.setAttribute(
+      'transform',
+      `translate(${self.x.toFixed(2)} ${(-self.north).toFixed(2)})`,
+    );
     const arrow = modalSelfGroup.querySelector('.self-arrow');
     if (arrow) arrow.setAttribute('transform', `rotate(${deg})`);
     checkWaypointReached();
@@ -570,7 +598,9 @@ export function createDistrictMap({
         selectedPin.floor = tracked.floor;
         selectedPin.district = districtOf(tracked.x, tracked.north, tracked.floor);
         const near = nearestTransitPlatform(tracked.x, tracked.north, tracked.floor, platforms);
-        selectedPin.extra = near ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)` : '';
+        selectedPin.extra = near
+          ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)`
+          : '';
         renderDetailCard();
       } else {
         selectedPin = null;
@@ -581,13 +611,15 @@ export function createDistrictMap({
     // Update corner minimap visitor dots (inside scale(1 -1) group -> cy = +north)
     miniVisitors.replaceChildren();
     for (const player of others.values()) {
-      miniVisitors.append(svgEl('circle', {
-        class: 'mini-visitor-dot',
-        cx: player.x.toFixed(2),
-        cy: player.north.toFixed(2),
-        r: '4',
-        fill: player.color,
-      }));
+      miniVisitors.append(
+        svgEl('circle', {
+          class: 'mini-visitor-dot',
+          cx: player.x.toFixed(2),
+          cy: player.north.toFixed(2),
+          r: '4',
+          fill: player.color,
+        }),
+      );
     }
 
     // Update expanded map modal visitor pins (non-flipped -> y = -north)
@@ -610,16 +642,21 @@ export function createDistrictMap({
         svgEl('circle', { class: 'pin-hit', r: '12', cx: '0', cy: '0' }),
         svgEl('circle', { class: 'visitor-dot', r: '5.5', cx: '0', cy: '0', fill: player.color }),
       );
-      const tagText = svgEl('text', { class: 'visitor-tag-text', x: '9', y: '3.5', fill: player.color });
+      const tagText = svgEl('text', {
+        class: 'visitor-tag-text',
+        x: '9',
+        y: '3.5',
+        fill: player.color,
+      });
       tagText.textContent = player.name;
       inner.append(tagText);
       g.append(inner);
-      const activate = e => {
+      const activate = (e) => {
         e.stopPropagation();
         selectVisitor(player, { center: false });
       };
       g.addEventListener('click', activate);
-      g.addEventListener('keydown', e => {
+      g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           activate(e);
@@ -652,7 +689,7 @@ export function createDistrictMap({
         district: districtOf(p.x, p.north, p.floor),
       });
     }
-    const groups = groupByDistrict(all, p => p.district);
+    const groups = groupByDistrict(all, (p) => p.district);
     visitorsList.replaceChildren();
     for (const group of groups) {
       const section = document.createElement('div');
@@ -721,8 +758,9 @@ export function createDistrictMap({
     journalViewEventsBtn.setAttribute('aria-pressed', String(!isLandmarks));
 
     const source = isLandmarks ? enrichedSpots : enrichedEvents;
-    const filtered = source.filter(item => {
-      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) return false;
+    const filtered = source.filter((item) => {
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter)
+        return false;
       if (undiscoveredOnly) {
         const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
         if (found) return false;
@@ -741,7 +779,7 @@ export function createDistrictMap({
       return;
     }
 
-    const groups = groupByDistrict(filtered, item => item.district);
+    const groups = groupByDistrict(filtered, (item) => item.district);
     for (const group of groups) {
       const section = document.createElement('div');
       section.className = 'sidebar-group';
@@ -826,7 +864,8 @@ export function createDistrictMap({
 
   function open({ focusVisitorId = null, tab = null, opener = null } = {}) {
     if (!getSelf()) return;
-    returnFocusTo = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    returnFocusTo =
+      opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     onOpen?.();
     modal.hidden = false;
     populateDistrictOptions();
@@ -876,7 +915,7 @@ export function createDistrictMap({
   closeBtn.addEventListener('click', close);
   backdrop.addEventListener('click', close);
 
-  filterBar.addEventListener('click', e => {
+  filterBar.addEventListener('click', (e) => {
     const btn = e.target.closest('.map-filter-chip');
     if (!btn) return;
     setFilter(btn.dataset.filter);
@@ -892,16 +931,21 @@ export function createDistrictMap({
   });
   zoomResetBtn.addEventListener('click', resetView);
 
-  mapStage.addEventListener('wheel', e => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-    zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((zoom * factor).toFixed(2))));
-    applyViewBox();
-  }, { passive: false });
+  mapStage.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((zoom * factor).toFixed(2))));
+      applyViewBox();
+    },
+    { passive: false },
+  );
 
   // Pointer drag panning (mouse + touch) with threshold so pin clicks stay crisp
-  mapStage.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('button') || e.target.closest('#map-detail-card')) return;
+  mapStage.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button') || e.target.closest('#map-detail-card'))
+      return;
     panDrag = {
       id: e.pointerId,
       startX: e.clientX,
@@ -912,7 +956,7 @@ export function createDistrictMap({
     };
   });
 
-  mapStage.addEventListener('pointermove', e => {
+  mapStage.addEventListener('pointermove', (e) => {
     if (!panDrag || panDrag.id !== e.pointerId) return;
     const dx = e.clientX - panDrag.lastX;
     const dy = e.clientY - panDrag.lastY;
@@ -924,8 +968,8 @@ export function createDistrictMap({
     }
     const rect = mapSvg.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      const scaleX = (vbW / zoom) / rect.width;
-      const scaleY = (vbH / zoom) / rect.height;
+      const scaleX = vbW / zoom / rect.width;
+      const scaleY = vbH / zoom / rect.height;
       centerX -= dx * scaleX;
       centerY -= dy * scaleY;
       applyViewBox();
@@ -934,7 +978,7 @@ export function createDistrictMap({
     panDrag.lastY = e.clientY;
   });
 
-  const endPan = e => {
+  const endPan = (e) => {
     if (!panDrag || panDrag.id !== e.pointerId) return;
     if (panDrag.dragging && mapStage.hasPointerCapture(e.pointerId)) {
       mapStage.releasePointerCapture(e.pointerId);
@@ -947,7 +991,8 @@ export function createDistrictMap({
 
   detailWaypointBtn.addEventListener('click', () => {
     if (!selectedPin) return;
-    const isCurrent = waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
+    const isCurrent =
+      waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
     if (isCurrent) {
       clearWaypoint();
     } else {

@@ -16,7 +16,7 @@ import { speakers as speakerDefs } from '../shared/navigation.js';
  */
 
 // MIDI note number -> Hz
-const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 
 // ============================================================================
 // 8 COCO-INSPIRED THEME-PARK MUSICAL COMPOSITIONS
@@ -32,19 +32,36 @@ const THEMES = {
     steps: 24,
     leadVoice: 'celesta',
     padVoice: 'accordion',
-    bass:   [50, 0, 0, 57, 0, 0, 54, 0, 0, 57, 0, 0, 55, 0, 0, 59, 0, 0, 57, 0, 0, 52, 0, 0],
+    bass: [50, 0, 0, 57, 0, 0, 54, 0, 0, 57, 0, 0, 55, 0, 0, 59, 0, 0, 57, 0, 0, 52, 0, 0],
     chords: [
-      [62, 66, 69], null, [66, 69, 74], null, [62, 66, 69], null,
-      [61, 66, 69], null, [66, 69, 73], null, [61, 66, 69], null,
-      [62, 67, 71], null, [67, 71, 74], null, [62, 67, 71], null,
-      [61, 64, 69], null, [64, 69, 73], null, [61, 67, 69], null,
+      [62, 66, 69],
+      null,
+      [66, 69, 74],
+      null,
+      [62, 66, 69],
+      null,
+      [61, 66, 69],
+      null,
+      [66, 69, 73],
+      null,
+      [61, 66, 69],
+      null,
+      [62, 67, 71],
+      null,
+      [67, 71, 74],
+      null,
+      [62, 67, 71],
+      null,
+      [61, 64, 69],
+      null,
+      [64, 69, 73],
+      null,
+      [61, 67, 69],
+      null,
     ],
-    melody: [
-      74, 0, 78, 81, 0, 78, 76, 0, 73, 74, 0, 0,
-      79, 0, 78, 76, 0, 74, 73, 0, 76, 74, 0, 0,
-    ],
+    melody: [74, 0, 78, 81, 0, 78, 76, 0, 73, 74, 0, 0, 79, 0, 78, 76, 0, 74, 73, 0, 76, 74, 0, 0],
     sparkle: [86, 0, 0, 90, 0, 0, 85, 0, 0, 88, 0, 0, 91, 0, 0, 86, 0, 0, 85, 0, 88, 86, 0, 0],
-    shaker:  [0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0],
+    shaker: [0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0],
   },
 
   // 2. Plaza of Memories & Lantern Street: Joyful Coco Mariachi Fiesta Theme-Park Waltz (G Major)
@@ -54,19 +71,38 @@ const THEMES = {
     steps: 24,
     leadVoice: 'trumpet',
     padVoice: 'accordion',
-    bass:   [43, 0, 0, 50, 0, 0, 50, 0, 0, 45, 0, 0, 48, 0, 0, 52, 0, 0, 50, 0, 0, 43, 0, 0],
+    bass: [43, 0, 0, 50, 0, 0, 50, 0, 0, 45, 0, 0, 48, 0, 0, 52, 0, 0, 50, 0, 0, 43, 0, 0],
     chords: [
-      [59, 62, 67], null, [62, 67, 71], null, [59, 62, 67], null,
-      [60, 62, 66], null, [62, 66, 69], null, [60, 62, 66], null,
-      [60, 64, 67], null, [64, 67, 72], null, [60, 64, 67], null,
-      [62, 66, 69], null, [60, 66, 69], null, [59, 62, 67], null,
+      [59, 62, 67],
+      null,
+      [62, 67, 71],
+      null,
+      [59, 62, 67],
+      null,
+      [60, 62, 66],
+      null,
+      [62, 66, 69],
+      null,
+      [60, 62, 66],
+      null,
+      [60, 64, 67],
+      null,
+      [64, 67, 72],
+      null,
+      [60, 64, 67],
+      null,
+      [62, 66, 69],
+      null,
+      [60, 66, 69],
+      null,
+      [59, 62, 67],
+      null,
     ],
     melody: [
-      71, 74, 79, 0, 78, 79, 81, 0, 78, 74, 0, 0,
-      76, 79, 84, 0, 83, 79, 78, 81, 79, 0, 74, 0,
+      71, 74, 79, 0, 78, 79, 81, 0, 78, 74, 0, 0, 76, 79, 84, 0, 83, 79, 78, 81, 79, 0, 74, 0,
     ],
     sparkle: [83, 0, 86, 0, 91, 0, 86, 0, 90, 0, 86, 0, 84, 0, 88, 0, 91, 0, 90, 0, 86, 0, 83, 0],
-    shaker:  [1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1],
+    shaker: [1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1],
   },
 
   // 3. All Cafés & Chocolaterías: Warm Mexican Acoustic Guitar & Marimba Bolero (F Major, cozy & relaxing!)
@@ -76,18 +112,28 @@ const THEMES = {
     steps: 16,
     leadVoice: 'marimba',
     padVoice: null,
-    bass:   [53, 0, 0, 48, 50, 0, 0, 45, 55, 0, 0, 50, 48, 0, 52, 0],
+    bass: [53, 0, 0, 48, 50, 0, 0, 45, 55, 0, 0, 50, 48, 0, 52, 0],
     chords: [
-      [65, 69, 72], null, [69, 72, 77], [65, 69, 72],
-      [62, 65, 69], null, [65, 69, 74], [62, 65, 69],
-      [62, 67, 70], null, [67, 70, 74], [62, 67, 70],
-      [60, 64, 67], null, [64, 67, 70], [60, 64, 67],
+      [65, 69, 72],
+      null,
+      [69, 72, 77],
+      [65, 69, 72],
+      [62, 65, 69],
+      null,
+      [65, 69, 74],
+      [62, 65, 69],
+      [62, 67, 70],
+      null,
+      [67, 70, 74],
+      [62, 67, 70],
+      [60, 64, 67],
+      null,
+      [64, 67, 70],
+      [60, 64, 67],
     ],
-    melody: [
-      77, 0, 76, 74, 72, 0, 69, 0, 74, 0, 76, 77, 79, 0, 76, 0,
-    ],
+    melody: [77, 0, 76, 74, 72, 0, 69, 0, 74, 0, 76, 77, 79, 0, 76, 0],
     sparkle: [81, 0, 0, 0, 86, 0, 0, 0, 82, 0, 0, 0, 84, 0, 88, 0],
-    shaker:  [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+    shaker: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
   },
 
   // 4. Grand Central Station & Trolley Hubs: Vintage Amusement-Park Main Street Promenade March (C Major)
@@ -97,18 +143,28 @@ const THEMES = {
     steps: 16,
     leadVoice: 'accordion',
     padVoice: 'celesta',
-    bass:   [48, 0, 55, 0, 50, 0, 55, 0, 45, 0, 52, 0, 53, 0, 55, 0],
+    bass: [48, 0, 55, 0, 50, 0, 55, 0, 45, 0, 52, 0, 53, 0, 55, 0],
     chords: [
-      null, [60, 64, 67], null, [60, 64, 67],
-      null, [59, 62, 67], null, [59, 65, 67],
-      null, [60, 64, 69], null, [60, 64, 69],
-      null, [60, 65, 69], null, [59, 62, 67],
+      null,
+      [60, 64, 67],
+      null,
+      [60, 64, 67],
+      null,
+      [59, 62, 67],
+      null,
+      [59, 65, 67],
+      null,
+      [60, 64, 69],
+      null,
+      [60, 64, 69],
+      null,
+      [60, 65, 69],
+      null,
+      [59, 62, 67],
     ],
-    melody: [
-      72, 76, 79, 0, 77, 76, 74, 0, 76, 72, 69, 72, 74, 76, 79, 0,
-    ],
+    melody: [72, 76, 79, 0, 77, 76, 74, 0, 76, 72, 69, 72, 74, 76, 79, 0],
     sparkle: [84, 0, 88, 0, 91, 0, 86, 0, 88, 0, 84, 0, 89, 0, 91, 0],
-    shaker:  [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1],
+    shaker: [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1],
   },
 
   // 5. Lantern Quarter, Crown Overlook & Sky Terraces: Magical Floating Theme-Park Carousel Waltz (A Major)
@@ -118,19 +174,36 @@ const THEMES = {
     steps: 24,
     leadVoice: 'celesta',
     padVoice: 'accordion',
-    bass:   [45, 0, 0, 52, 0, 0, 52, 0, 0, 47, 0, 0, 54, 0, 0, 49, 0, 0, 50, 0, 0, 52, 0, 0],
+    bass: [45, 0, 0, 52, 0, 0, 52, 0, 0, 47, 0, 0, 54, 0, 0, 49, 0, 0, 50, 0, 0, 52, 0, 0],
     chords: [
-      [61, 64, 69], null, [64, 69, 73], null, [61, 64, 69], null,
-      [59, 64, 68], null, [64, 68, 71], null, [59, 64, 68], null,
-      [61, 66, 69], null, [66, 69, 73], null, [61, 66, 69], null,
-      [62, 66, 69], null, [64, 68, 71], null, [62, 68, 71], null,
+      [61, 64, 69],
+      null,
+      [64, 69, 73],
+      null,
+      [61, 64, 69],
+      null,
+      [59, 64, 68],
+      null,
+      [64, 68, 71],
+      null,
+      [59, 64, 68],
+      null,
+      [61, 66, 69],
+      null,
+      [66, 69, 73],
+      null,
+      [61, 66, 69],
+      null,
+      [62, 66, 69],
+      null,
+      [64, 68, 71],
+      null,
+      [62, 68, 71],
+      null,
     ],
-    melody: [
-      76, 0, 81, 80, 0, 76, 73, 0, 76, 71, 0, 0,
-      78, 0, 81, 80, 0, 78, 76, 0, 74, 73, 0, 0,
-    ],
+    melody: [76, 0, 81, 80, 0, 76, 73, 0, 76, 71, 0, 0, 78, 0, 81, 80, 0, 78, 76, 0, 74, 73, 0, 0],
     sparkle: [88, 0, 93, 0, 88, 0, 83, 0, 88, 0, 92, 0, 90, 0, 93, 0, 88, 0, 86, 0, 88, 0, 93, 0],
-    shaker:  [0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0],
+    shaker: [0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0],
   },
 
   // 6. Gran Panteón de las Velas & Starlight Summit: Heartfelt *Remember Me* Candlelit Serenade (D Major)
@@ -140,18 +213,28 @@ const THEMES = {
     steps: 16,
     leadVoice: 'trumpet',
     padVoice: 'accordion',
-    bass:   [50, 0, 0, 0, 47, 0, 0, 0, 55, 0, 0, 0, 45, 0, 52, 0],
+    bass: [50, 0, 0, 0, 47, 0, 0, 0, 55, 0, 0, 0, 45, 0, 52, 0],
     chords: [
-      [62, 66, 69], [66, 69, 73], [69, 73, 74], [66, 69, 73],
-      [62, 66, 71], [66, 71, 74], [69, 71, 74], [66, 71, 74],
-      [62, 67, 71], [67, 71, 74], [67, 70, 74], [62, 67, 70],
-      [61, 64, 69], [64, 69, 73], [67, 69, 73], [61, 64, 69],
+      [62, 66, 69],
+      [66, 69, 73],
+      [69, 73, 74],
+      [66, 69, 73],
+      [62, 66, 71],
+      [66, 71, 74],
+      [69, 71, 74],
+      [66, 71, 74],
+      [62, 67, 71],
+      [67, 71, 74],
+      [67, 70, 74],
+      [62, 67, 70],
+      [61, 64, 69],
+      [64, 69, 73],
+      [67, 69, 73],
+      [61, 64, 69],
     ],
-    melody: [
-      78, 0, 76, 74, 73, 0, 71, 0, 74, 0, 78, 81, 79, 0, 76, 0,
-    ],
+    melody: [78, 0, 76, 74, 73, 0, 71, 0, 74, 0, 78, 81, 79, 0, 76, 0],
     sparkle: [86, 0, 0, 90, 85, 0, 0, 83, 86, 0, 0, 91, 88, 0, 85, 0],
-    shaker:  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    shaker: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   },
 
   // 7. Cenote Crystal Cave, Marigold Tunnel & Alebrije Trail: Shimmering Fantasy Grotto (D Lydian)
@@ -161,18 +244,28 @@ const THEMES = {
     steps: 16,
     leadVoice: 'celesta',
     padVoice: null,
-    bass:   [50, 0, 0, 0, 52, 0, 0, 0, 55, 0, 0, 0, 57, 0, 0, 0],
+    bass: [50, 0, 0, 0, 52, 0, 0, 0, 55, 0, 0, 0, 57, 0, 0, 0],
     chords: [
-      [62, 66, 69], null, [66, 69, 73], null,
-      [64, 68, 71], null, [68, 71, 76], null,
-      [62, 66, 71], null, [66, 71, 74], null,
-      [64, 69, 73], null, [69, 73, 76], null,
+      [62, 66, 69],
+      null,
+      [66, 69, 73],
+      null,
+      [64, 68, 71],
+      null,
+      [68, 71, 76],
+      null,
+      [62, 66, 71],
+      null,
+      [66, 71, 74],
+      null,
+      [64, 69, 73],
+      null,
+      [69, 73, 76],
+      null,
     ],
-    melody: [
-      78, 81, 85, 0, 83, 80, 76, 0, 78, 83, 86, 0, 85, 81, 76, 0,
-    ],
+    melody: [78, 81, 85, 0, 83, 80, 76, 0, 78, 83, 86, 0, 85, 81, 76, 0],
     sparkle: [90, 0, 93, 97, 0, 92, 0, 95, 90, 0, 95, 98, 0, 93, 0, 88],
-    shaker:  [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+    shaker: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
   },
 
   // 8. Supermarkets, Guitar Row & Fiesta Concert Plaza: High-Energy *Un Poco Loco* Carnival Ranchera (D Major)
@@ -182,18 +275,28 @@ const THEMES = {
     steps: 16,
     leadVoice: 'marimba',
     padVoice: 'accordion',
-    bass:   [50, 0, 57, 0, 45, 0, 52, 0, 55, 0, 50, 0, 57, 0, 50, 0],
+    bass: [50, 0, 57, 0, 45, 0, 52, 0, 55, 0, 50, 0, 57, 0, 50, 0],
     chords: [
-      null, [62, 66, 69], null, [62, 66, 69],
-      null, [61, 64, 69], null, [61, 67, 69],
-      null, [62, 67, 71], null, [62, 67, 71],
-      null, [61, 64, 69], null, [62, 66, 69],
+      null,
+      [62, 66, 69],
+      null,
+      [62, 66, 69],
+      null,
+      [61, 64, 69],
+      null,
+      [61, 67, 69],
+      null,
+      [62, 67, 71],
+      null,
+      [62, 67, 71],
+      null,
+      [61, 64, 69],
+      null,
+      [62, 66, 69],
     ],
-    melody: [
-      74, 78, 81, 78, 76, 73, 69, 73, 79, 78, 74, 71, 76, 78, 74, 0,
-    ],
+    melody: [74, 78, 81, 78, 76, 73, 69, 73, 79, 78, 74, 71, 76, 78, 74, 0],
     sparkle: [86, 0, 90, 0, 88, 0, 85, 0, 91, 0, 86, 0, 88, 90, 86, 0],
-    shaker:  [1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1],
+    shaker: [1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1],
   },
 };
 
@@ -231,7 +334,7 @@ function createParkReverbImpulse(ctx, duration = 1.65, decay = 2.6) {
     let lp = 0;
     for (let i = 0; i < length; i++) {
       const t = i / length;
-      const env = Math.pow(1 - t, decay);
+      const env = (1 - t) ** decay;
       const white = Math.random() * 2 - 1;
       lp = lp * 0.72 + white * 0.28; // warm open-air plaza tail
       data[i] = lp * env * 0.42;
@@ -252,22 +355,60 @@ function classifySurface(placeName = '') {
   const p = placeName.toLowerCase();
   if (p.includes('marigold bridge') || p.includes('puente de flores')) return 'marigold';
   if (p.includes('cenote') || p.includes('cave')) return 'cave';
-  if (p.includes('estación central') || p.includes('mausoleo') || p.includes('palacio')) return 'marble';
+  if (p.includes('estación central') || p.includes('mausoleo') || p.includes('palacio'))
+    return 'marble';
   if (
-    p.includes('café') || p.includes('cafe') || p.includes('chocolatería') || p.includes('panadería')
-    || p.includes('casa') || p.includes('shop') || p.includes('consejo') || p.includes('mirador')
-    || p.includes('supermercado') || p.includes('mercado express') || p.includes('checkpoint')
-    || p.includes('tower')
-  ) return 'wood';
+    p.includes('café') ||
+    p.includes('cafe') ||
+    p.includes('chocolatería') ||
+    p.includes('panadería') ||
+    p.includes('casa') ||
+    p.includes('shop') ||
+    p.includes('consejo') ||
+    p.includes('mirador') ||
+    p.includes('supermercado') ||
+    p.includes('mercado express') ||
+    p.includes('checkpoint') ||
+    p.includes('tower')
+  )
+    return 'wood';
   return 'stone';
 }
 
 const FOOTSTEP_SURFACES = {
-  marigold: { filterType: 'bandpass', freq: 2600, q: 1.4, gainScale: 0.85, attackDur: 0.012, endDur: 0.095 },
+  marigold: {
+    filterType: 'bandpass',
+    freq: 2600,
+    q: 1.4,
+    gainScale: 0.85,
+    attackDur: 0.012,
+    endDur: 0.095,
+  },
   wood: { filterType: 'lowpass', freq: 680, gainScale: 0.72, attackDur: 0.007, endDur: 0.068 },
-  marble: { filterType: 'bandpass', freq: 1850, q: 2.0, gainScale: 0.82, attackDur: 0.005, endDur: 0.055 },
-  cave: { filterType: 'bandpass', freq: 1150, q: 1.3, gainScale: 0.78, attackDur: 0.008, endDur: 0.065 },
-  stone: { filterType: 'bandpass', freq: 1280, q: 1.3, gainScale: 0.78, attackDur: 0.008, endDur: 0.065 },
+  marble: {
+    filterType: 'bandpass',
+    freq: 1850,
+    q: 2.0,
+    gainScale: 0.82,
+    attackDur: 0.005,
+    endDur: 0.055,
+  },
+  cave: {
+    filterType: 'bandpass',
+    freq: 1150,
+    q: 1.3,
+    gainScale: 0.78,
+    attackDur: 0.008,
+    endDur: 0.065,
+  },
+  stone: {
+    filterType: 'bandpass',
+    freq: 1280,
+    q: 1.3,
+    gainScale: 0.78,
+    attackDur: 0.008,
+    endDur: 0.065,
+  },
 };
 
 const DEFAULT_SPEAKER_RADIUS = 7.0;
@@ -282,7 +423,7 @@ function powerAttenuation(distance, maxDist, refDist) {
   if (distance <= refDist) return 1;
   const span = Math.max(0.001, maxDist - refDist);
   const u = 1 - (distance - refDist) / span;
-  return Math.pow(u, 2.2);
+  return u ** 2.2;
 }
 
 function listenerRightVector(yaw = 0) {
@@ -303,11 +444,19 @@ function projectSpatialSource(listener, source, verticalWeight, basis) {
   return { distance, panRatio };
 }
 
-export function speakerAttenuation(distance, radius = DEFAULT_SPEAKER_RADIUS, refDist = DEFAULT_SPEAKER_REF_DIST) {
+export function speakerAttenuation(
+  distance,
+  radius = DEFAULT_SPEAKER_RADIUS,
+  refDist = DEFAULT_SPEAKER_REF_DIST,
+) {
   return powerAttenuation(distance, radius, refDist);
 }
 
-export function npcAttenuation(distance, maxDist = NPC_AUDIO_MAX_DIST, refDist = NPC_AUDIO_REF_DIST) {
+export function npcAttenuation(
+  distance,
+  maxDist = NPC_AUDIO_MAX_DIST,
+  refDist = NPC_AUDIO_REF_DIST,
+) {
   return powerAttenuation(distance, maxDist, refDist);
 }
 
@@ -320,7 +469,12 @@ export function evaluateSpeakers(listener, speakers = speakerDefs) {
   let nearestSpk = null;
 
   for (const spk of speakers) {
-    const { distance: d, panRatio } = projectSpatialSource(listener, spk, SPEAKER_VERTICAL_WEIGHT, basis);
+    const { distance: d, panRatio } = projectSpatialSource(
+      listener,
+      spk,
+      SPEAKER_VERTICAL_WEIGHT,
+      basis,
+    );
     const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
     const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
     const atten = speakerAttenuation(d, radius, refDist);
@@ -465,7 +619,7 @@ export function createCocoAudio() {
   }
 
   function resumeContext() {
-    if (!ctx || ctx.state !== 'suspended' || typeof ctx.resume !== 'function') return;
+    if (ctx?.state !== 'suspended' || typeof ctx.resume !== 'function') return;
     try {
       Promise.resolve(ctx.resume()).then(notifyStateChange, notifyStateChange);
     } catch {
@@ -551,7 +705,7 @@ export function createCocoAudio() {
 
     lease.panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
     if (lease.send) {
-      lease.send.gain.value = reverbAmt > 0 ? reverbAmt : 0;
+      lease.send.gain.value = Math.max(reverbAmt, 0);
     }
     if (!lease.connected) {
       lease.panner.connect(bus);
@@ -727,7 +881,14 @@ export function createCocoAudio() {
     const osc = ctx.createOscillator();
     const bp = ctx.createBiquadFilter();
     const lp = ctx.createBiquadFilter();
-    const gain = createGainEnvelope(time, vol, Math.min(0.11, dur * 0.35), dur, vol * 0.9, dur * 0.72);
+    const gain = createGainEnvelope(
+      time,
+      vol,
+      Math.min(0.11, dur * 0.35),
+      dur,
+      vol * 0.9,
+      dur * 0.72,
+    );
     const endTime = time + dur + 0.05;
 
     osc.type = 'sawtooth';
@@ -931,7 +1092,12 @@ export function createCocoAudio() {
     if (def.prop === 'maracas') return 'maracas';
     if (def.prop === 'coffee') return 'coffee';
     if (def.role?.includes('가수')) return 'singer';
-    if (def.role?.includes('기관사') || def.role?.includes('역무원') || def.role?.includes('안내원')) return 'conductor';
+    if (
+      def.role?.includes('기관사') ||
+      def.role?.includes('역무원') ||
+      def.role?.includes('안내원')
+    )
+      return 'conductor';
     if (def.role?.includes('마트') || def.role?.includes('슈퍼')) return 'market';
     if (def.role?.includes('코치')) return 'coach';
     if (def.role?.includes('동굴') || def.role?.includes('천문학자')) return 'crystal';
@@ -941,7 +1107,7 @@ export function createCocoAudio() {
   }
 
   function triggerNpcPhrase(agent, soundKind, gainAmt, pan, now) {
-    const dest = makePannedDest(npcBus, pan, 0.30);
+    const dest = makePannedDest(npcBus, pan, 0.3);
     const st = npcTimers.get(agent.def.id);
     const step = st.cursor++;
 
@@ -952,7 +1118,7 @@ export function createCocoAudio() {
         const n0 = riff[step % riff.length];
         const n1 = riff[(step + 2) % riff.length];
         playNylonGuitar(midi(n0), now, 0.58, 0.24 * gainAmt, dest);
-        playNylonGuitar(midi(n1), now + 0.14, 0.50, 0.16 * gainAmt, dest);
+        playNylonGuitar(midi(n1), now + 0.14, 0.5, 0.16 * gainAmt, dest);
         if (step % 4 === 0) {
           playNylonGuitar(midi(n0 - 12), now + 0.01, 0.72, 0.18 * gainAmt, dest);
         }
@@ -960,14 +1126,14 @@ export function createCocoAudio() {
       }
 
       if (soundKind === 'violin') {
-        const riff = NPC_RIFFS.violin[(Math.floor(step / 8)) % NPC_RIFFS.violin.length];
+        const riff = NPC_RIFFS.violin[Math.floor(step / 8) % NPC_RIFFS.violin.length];
         const note = riff[step % riff.length];
-        playViolin(midi(note), now, 0.56, 0.20 * gainAmt, dest);
+        playViolin(midi(note), now, 0.56, 0.2 * gainAmt, dest);
         return 0.48;
       }
 
       if (soundKind === 'trumpet') {
-        const riff = NPC_RIFFS.trumpet[(Math.floor(step / 8)) % NPC_RIFFS.trumpet.length];
+        const riff = NPC_RIFFS.trumpet[Math.floor(step / 8) % NPC_RIFFS.trumpet.length];
         const note = riff[step % riff.length];
         if (note) {
           playTrumpet(midi(note), now, 0.48, 0.18 * gainAmt, dest);
@@ -977,7 +1143,7 @@ export function createCocoAudio() {
       }
 
       if (soundKind === 'accordion') {
-        const riff = NPC_RIFFS.accordion[(Math.floor(step / 8)) % NPC_RIFFS.accordion.length];
+        const riff = NPC_RIFFS.accordion[Math.floor(step / 8) % NPC_RIFFS.accordion.length];
         const note = riff[step % riff.length];
         playAccordion(midi(note), now, 0.46, 0.18 * gainAmt, dest);
         if (step % 2 === 0) playAccordion(midi(note + 4), now + 0.02, 0.42, 0.11 * gainAmt, dest);
@@ -985,15 +1151,15 @@ export function createCocoAudio() {
       }
 
       if (soundKind === 'singer') {
-        const riff = NPC_RIFFS.singer[(Math.floor(step / 8)) % NPC_RIFFS.singer.length];
+        const riff = NPC_RIFFS.singer[Math.floor(step / 8) % NPC_RIFFS.singer.length];
         const note = riff[step % riff.length];
-        if (note) playSingerVoice(midi(note), now, 0.62, 0.20 * gainAmt, dest);
+        if (note) playSingerVoice(midi(note), now, 0.62, 0.2 * gainAmt, dest);
         return 0.55;
       }
 
       if (soundKind === 'maracas') {
         playShaker(now, 0.15 * gainAmt, dest, 5600);
-        playShaker(now + 0.16, 0.10 * gainAmt, dest, 6400);
+        playShaker(now + 0.16, 0.1 * gainAmt, dest, 6400);
         if (step % 4 === 0) playCelesta(midi(86), now + 0.06, 0.45, 0.07 * gainAmt, dest);
         return 0.42;
       }
@@ -1035,14 +1201,14 @@ export function createCocoAudio() {
       if (soundKind === 'market') {
         // Friendly vintage supermarket register ding!
         playCelesta(midi(84), now, 0.25, 0.11 * gainAmt, dest);
-        playCelesta(midi(91), now + 0.10, 0.45, 0.12 * gainAmt, dest);
+        playCelesta(midi(91), now + 0.1, 0.45, 0.12 * gainAmt, dest);
         return 2.4 + Math.random() * 1.0;
       }
 
       if (soundKind === 'crystal' || soundKind === 'lantern') {
         const notes = [78, 81, 85, 88, 90];
         const n = notes[step % notes.length];
-        playCelesta(midi(n), now, 1.15, 0.10 * gainAmt, dest);
+        playCelesta(midi(n), now, 1.15, 0.1 * gainAmt, dest);
         return 1.35 + Math.random() * 0.6;
       }
 
@@ -1068,7 +1234,12 @@ export function createCocoAudio() {
     // Rank nearby NPCs within a very tight 4.5m proximity bubble
     const near = [];
     for (const a of agents) {
-      const { distance: d, panRatio } = projectSpatialSource(listener, a, NPC_VERTICAL_WEIGHT, basis);
+      const { distance: d, panRatio } = projectSpatialSource(
+        listener,
+        a,
+        NPC_VERTICAL_WEIGHT,
+        basis,
+      );
       const atten = npcAttenuation(d);
       if (atten >= 0.03) {
         near.push({ a, d, pan: panRatio * 0.78, atten });
@@ -1136,7 +1307,7 @@ export function createCocoAudio() {
   function stepMovement(distanceMoved, placeName, running) {
     if (distanceMoved <= 0.0005) return;
     footstepDist += distanceMoved;
-    const stride = running ? 0.90 : 0.72;
+    const stride = running ? 0.9 : 0.72;
     if (footstepDist >= stride) {
       footstepDist %= stride;
       playFootstep(placeName, running);
@@ -1147,19 +1318,15 @@ export function createCocoAudio() {
   // MAIN FRAME UPDATE: SPATIAL INVISIBLE SPEAKERS + NPC PROXIMITY SCHEDULING
   // --------------------------------------------------------------------------
   function update(dt, listener, agents) {
-    if (!ctx || ctx.state !== 'running' || muted || !listener) return;
+    if (ctx?.state !== 'running' || muted || !listener) return;
     const now = ctx.currentTime;
     reclaimStaleLeases(now);
 
     // 1. Evaluate all 36 INVISIBLE spatial speakers with tight local range (silent outside!)
-    const {
-      top2,
-      totalW,
-      presence,
-      themePanSum,
-      activeSpeaker,
-      activeTheme,
-    } = evaluateSpeakers(listener, speakerDefs);
+    const { top2, totalW, presence, themePanSum, activeSpeaker, activeTheme } = evaluateSpeakers(
+      listener,
+      speakerDefs,
+    );
 
     activeSpeakerName = activeSpeaker;
     activeThemeName = activeTheme;
@@ -1196,7 +1363,12 @@ export function createCocoAudio() {
   // --------------------------------------------------------------------------
   // EVENT CELEBRATION CHIMES & TROLLEY BELLS
   // --------------------------------------------------------------------------
-  function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.068, dur = 0.85) {
+  function playNotes(
+    notes = [293.66, 369.99, 440.0, 587.33],
+    wave = 'celesta',
+    step = 0.068,
+    dur = 0.85,
+  ) {
     const c = ensureContext();
     if (!c || muted) return;
     const now = c.currentTime + 0.01;
@@ -1252,7 +1424,12 @@ export function createCocoAudio() {
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
-    if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
+    if (
+      ctx &&
+      ctx.state !== 'suspended' &&
+      ctx.state !== 'closed' &&
+      typeof ctx.suspend === 'function'
+    ) {
       void ctx.suspend().then(notifyStateChange, notifyStateChange);
     }
     notifyStateChange();
@@ -1269,11 +1446,23 @@ export function createCocoAudio() {
     setMusicVolume,
     toggleMute,
     onStateChange,
-    get active() { return isActive(); },
-    get muted() { return muted; },
-    get musicVolume() { return musicVolume; },
-    get activeSpeaker() { return activeSpeakerName; },
-    get activeTheme() { return activeThemeName; },
-    get speakerCount() { return speakerDefs.length; },
+    get active() {
+      return isActive();
+    },
+    get muted() {
+      return muted;
+    },
+    get musicVolume() {
+      return musicVolume;
+    },
+    get activeSpeaker() {
+      return activeSpeakerName;
+    },
+    get activeTheme() {
+      return activeThemeName;
+    },
+    get speakerCount() {
+      return speakerDefs.length;
+    },
   };
 }

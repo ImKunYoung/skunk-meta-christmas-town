@@ -20,9 +20,7 @@ export const NPC_EN = {
   },
   'npc-bridge-dancer': {
     role: 'Maracas Petal Dancer',
-    lines: [
-      'The marigold petals are dancing right along with the rhythm!',
-    ],
+    lines: ['The marigold petals are dancing right along with the rhythm!'],
   },
   'npc-mariachi-1': {
     role: 'Mariachi Guitarist',
@@ -33,21 +31,15 @@ export const NPC_EN = {
   },
   'npc-mariachi-2': {
     role: 'Mariachi Singer',
-    lines: [
-      '♪ La la la~ Singing to the radiant night in Plaza de los Recuerdos!',
-    ],
+    lines: ['♪ La la la~ Singing to the radiant night in Plaza de los Recuerdos!'],
   },
   'npc-mariachi-trumpet': {
     role: 'Mariachi Trumpeter',
-    lines: [
-      '♪ Ta-da-da-daa! Hear the festive trumpet fanfare of our celebration!',
-    ],
+    lines: ['♪ Ta-da-da-daa! Hear the festive trumpet fanfare of our celebration!'],
   },
   'npc-plaza-cafe-barista': {
     role: 'Plaza Café Barista',
-    lines: [
-      'Welcome to the open-air plaza café! Grab a warm Café de Olla and relax on a bench.',
-    ],
+    lines: ['Welcome to the open-air plaza café! Grab a warm Café de Olla and relax on a bench.'],
   },
   'npc-plaza-walker-1': {
     role: 'Plaza Stroller',
@@ -75,9 +67,7 @@ export const NPC_EN = {
   },
   'npc-belfry-stroll': {
     role: 'Belfry Violinist',
-    lines: [
-      'Nothing beats playing the violin along Belfry Walk while taking in the city lights!',
-    ],
+    lines: ['Nothing beats playing the violin along Belfry Walk while taking in the city lights!'],
   },
   'npc-lq-merchant': {
     role: 'Lantern Artisan',
@@ -99,9 +89,7 @@ export const NPC_EN = {
   },
   'npc-crown-musician': {
     role: 'Crown Overlook Guitarist',
-    lines: [
-      'A starlit serenade for you from Crown Overlook, where lanterns meet the night sky!',
-    ],
+    lines: ['A starlit serenade for you from Crown Overlook, where lanterns meet the night sky!'],
   },
   'npc-crown-guide': {
     role: 'Cable Car Attendant',
@@ -119,27 +107,19 @@ export const NPC_EN = {
   },
   'npc-station-commuter-1': {
     role: 'Central Station Passenger',
-    lines: [
-      'The checkered marble concourse and violet glass dome feel straight out of a film!',
-    ],
+    lines: ['The checkered marble concourse and violet glass dome feel straight out of a film!'],
   },
   'npc-station-commuter-2': {
     role: 'Trolley Traveler',
-    lines: [
-      'I love sitting at the east platform espresso tables watching the trolleys glide in.',
-    ],
+    lines: ['I love sitting at the east platform espresso tables watching the trolleys glide in.'],
   },
   'npc-station-violinist': {
     role: 'Station Violinist',
-    lines: [
-      '♪ A violin echoing beneath the Central Station clock bridge is pure enchantment!',
-    ],
+    lines: ['♪ A violin echoing beneath the Central Station clock bridge is pure enchantment!'],
   },
   'npc-station-accordion': {
     role: 'Concourse Accordionist',
-    lines: [
-      '♪ Playing a lively accordion march to welcome every arriving train!',
-    ],
+    lines: ['♪ Playing a lively accordion march to welcome every arriving train!'],
   },
   'npc-super-cashier': {
     role: 'Supermarket Manager',
@@ -180,21 +160,15 @@ export const NPC_EN = {
   },
   'npc-cafe-marigold': {
     role: 'Café Marigold Barista',
-    lines: [
-      'Welcome to Café Marigold! Would you like a cinnamon-spiced cup of Café de Olla?',
-    ],
+    lines: ['Welcome to Café Marigold! Would you like a cinnamon-spiced cup of Café de Olla?'],
   },
   'npc-cafe-marigold-gtr': {
     role: 'Café Marigold Guitarist',
-    lines: [
-      '♪ Sip a warm coffee and enjoy a gentle bolero guitar melody.',
-    ],
+    lines: ['♪ Sip a warm coffee and enjoy a gentle bolero guitar melody.'],
   },
   'npc-cafe-estacion': {
     role: 'Station Café Barista',
-    lines: [
-      'How about a hot espresso before your train? The pergola terrace view is unbeatable!',
-    ],
+    lines: ['How about a hot espresso before your train? The pergola terrace view is unbeatable!'],
   },
   'npc-cafe-abuelita': {
     role: 'Bakery Grandmother',
@@ -228,9 +202,7 @@ export const NPC_EN = {
   },
   'npc-cafe-summit': {
     role: 'Summit Café Host',
-    lines: [
-      'You made it to the highest café in the city! Care for coffee beneath the Milky Way?',
-    ],
+    lines: ['You made it to the highest café in the city! Care for coffee beneath the Milky Way?'],
   },
   'npc-panteon-keeper': {
     role: 'Candle Sanctuary Keeper',
@@ -240,21 +212,15 @@ export const NPC_EN = {
   },
   'npc-panteon-violin': {
     role: 'Sanctuary Violinist',
-    lines: [
-      '♪ Playing a tender violin serenade in memory of everyone we love.',
-    ],
+    lines: ['♪ Playing a tender violin serenade in memory of everyone we love.'],
   },
   'npc-panteon-visitor': {
     role: 'Sanctuary Visitor',
-    lines: [
-      'The warm golden candlelight inside the mausoleum brings such peace.',
-    ],
+    lines: ['The warm golden candlelight inside the mausoleum brings such peace.'],
   },
   'npc-fiesta-star': {
     role: 'Fiesta Lead Vocal & Guitar',
-    lines: [
-      '¡Viva la Música! Welcome to the live mariachi stage at the northeast Fiesta Plaza!',
-    ],
+    lines: ['¡Viva la Música! Welcome to the live mariachi stage at the northeast Fiesta Plaza!'],
   },
   'npc-fiesta-trumpet': {
     role: 'Fiesta Trumpeter',
@@ -264,15 +230,11 @@ export const NPC_EN = {
   },
   'npc-fiesta-accordion': {
     role: 'Fiesta Accordionist',
-    lines: [
-      '♪ Let yourself move to the festive Mexican rhythm!',
-    ],
+    lines: ['♪ Let yourself move to the festive Mexican rhythm!'],
   },
   'npc-fiesta-dancer': {
     role: 'Festival Maracas Dancer',
-    lines: [
-      'Lively music and fireworks! Every moment in this city is a celebration!',
-    ],
+    lines: ['Lively music and fireworks! Every moment in this city is a celebration!'],
   },
   'npc-cenote-explorer': {
     role: 'Crystal Cave Explorer',
@@ -295,15 +257,11 @@ export const NPC_EN = {
   },
   'npc-north-station': {
     role: 'North Station Attendant',
-    lines: [
-      'Welcome to Estación Norte! A trolley is arriving soon—press E to hop aboard!',
-    ],
+    lines: ['Welcome to Estación Norte! A trolley is arriving soon—press E to hop aboard!'],
   },
   'npc-west-station': {
     role: 'West Station Attendant',
-    lines: [
-      'Welcome to Estación Oeste! The north ramp links directly to the west market!',
-    ],
+    lines: ['Welcome to Estación Oeste! The north ramp links directly to the west market!'],
   },
   'npc-east-station': {
     role: 'East Station Attendant',
@@ -313,21 +271,15 @@ export const NPC_EN = {
   },
   'npc-alley-w1': {
     role: 'Guitar Alley Musician',
-    lines: [
-      'Improvising a tune along the cobblestone twists of Guitar Alley!',
-    ],
+    lines: ['Improvising a tune along the cobblestone twists of Guitar Alley!'],
   },
   'npc-alley-e1': {
     role: 'Strolling Painter',
-    lines: [
-      'Aren’t the colors of this city as vivid as a dream?',
-    ],
+    lines: ['Aren’t the colors of this city as vivid as a dream?'],
   },
   'npc-lower-stroll-1': {
     role: 'Lower Gallery Trumpeter',
-    lines: [
-      'Follow the west corridor to reach Panadería Abuelita and the west market!',
-    ],
+    lines: ['Follow the west corridor to reach Panadería Abuelita and the west market!'],
   },
   'npc-lower-stroll-2': {
     role: 'Lower Gallery Merchant',
@@ -349,9 +301,7 @@ export const NPC_EN = {
   },
   'npc-balcony-musician': {
     role: 'Skybridge Serenader',
-    lines: [
-      'Serenading the night from the Lantern Skybridge overlooking Marigold Bridge!',
-    ],
+    lines: ['Serenading the night from the Lantern Skybridge overlooking Marigold Bridge!'],
   },
 };
 
@@ -386,7 +336,8 @@ export const EVENT_EN = {
   },
   'evt-rampa-mercado-w': {
     title: 'Rampa del Mercado',
-    detail: 'A festive petal-lined stairway connects the west trolley station straight to the market!',
+    detail:
+      'A festive petal-lined stairway connects the west trolley station straight to the market!',
   },
   'evt-acantilado-sur': {
     title: 'Mirador del Acantilado',
@@ -438,7 +389,8 @@ export const EVENT_EN = {
   },
   'evt-pasarela-estacion': {
     title: 'Pasarela de la Estación',
-    detail: 'A scenic skywalk overlooks the violet glass dome of Estación Central toward East Rest Lounge!',
+    detail:
+      'A scenic skywalk overlooks the violet glass dome of Estación Central toward East Rest Lounge!',
   },
   'evt-arcos-east': {
     title: 'Sendero de los Arcos',
@@ -462,7 +414,8 @@ export const EVENT_EN = {
   },
   'evt-subida-panteon-e': {
     title: 'Subida del Panteón',
-    detail: 'A starlit bridge climbs straight from Lower City to the north trolley station and fiesta stage!',
+    detail:
+      'A starlit bridge climbs straight from Lower City to the north trolley station and fiesta stage!',
   },
   'evt-artists-alley': {
     title: 'Callejón de los Artistas',
@@ -490,7 +443,8 @@ export const EVENT_EN = {
   },
   'evt-puente-teleferico': {
     title: 'Puente del Teleférico',
-    detail: 'This skybridge spans directly from the Crown Overlook cable car hub to the Cenote Crystal Cave!',
+    detail:
+      'This skybridge spans directly from the Crown Overlook cable car hub to the Cenote Crystal Cave!',
   },
   'evt-marigold-bridge': {
     title: 'Puente de Flores',
@@ -530,7 +484,8 @@ export const EVENT_EN = {
   },
   'evt-belfry-walk': {
     title: 'Paseo del Campanario',
-    detail: 'Step inside Palacio de los Recuerdos to admire the murals or unwind on a lookout bench!',
+    detail:
+      'Step inside Palacio de los Recuerdos to admire the murals or unwind on a lookout bench!',
   },
   'evt-balcony-skybridge': {
     title: 'Puente de los Faroles',
@@ -566,7 +521,8 @@ export const EVENT_EN = {
   },
   'evt-teleferico-hub': {
     title: 'Teleférico Corona',
-    detail: 'Glowing gondolas depart here! Press E to ride, or cross the skybridge to the Cenote cave!',
+    detail:
+      'Glowing gondolas depart here! Press E to ride, or cross the skybridge to the Cenote cave!',
   },
   'evt-crown-stair': {
     title: 'Escalinata de la Corona',
@@ -1026,23 +982,50 @@ export const CABLECAR_LABELS = {
 // (e.g. "Arrival Gate", "Lantern Street", "Plaza of Memories", "East Lookout",
 // "Belfry Walk", "Terrace Stair", "Lantern Quarter", "Sky Stair", "Crown Overlook").
 export const REGION_LABELS = {
-  'Marigold Bridge': { en: ['Marigold Bridge', 'Puente de Flores'], ko: ['마리골드 다리', 'Puente de Flores'] },
+  'Marigold Bridge': {
+    en: ['Marigold Bridge', 'Puente de Flores'],
+    ko: ['마리골드 다리', 'Puente de Flores'],
+  },
   'Arrival Gate': { en: ['Arrival Gate', 'Puerta de Llegada'], ko: ['입국 관문', '입국 관문'] },
-  'Arrival Checkpoint': { en: ['Arrival Checkpoint', 'Aduana (Interior)'], ko: ['입국 검문소', '입국 검문소 (실내)'] },
-  'Lantern Street': { en: ['Lantern Street', 'Calle de las Luces'], ko: ['등불 거리', '등불 거리'] },
-  'Plaza of Memories': { en: ['Plaza of Memories', 'Plaza de los Recuerdos'], ko: ['추억 광장', 'Plaza de los Recuerdos'] },
-  'Palacio de los Recuerdos': { en: ['Palacio de los Recuerdos', 'Palacio (Interior)'], ko: ['추억의 궁전', '추억의 궁전 (실내)'] },
+  'Arrival Checkpoint': {
+    en: ['Arrival Checkpoint', 'Aduana (Interior)'],
+    ko: ['입국 검문소', '입국 검문소 (실내)'],
+  },
+  'Lantern Street': {
+    en: ['Lantern Street', 'Calle de las Luces'],
+    ko: ['등불 거리', '등불 거리'],
+  },
+  'Plaza of Memories': {
+    en: ['Plaza of Memories', 'Plaza de los Recuerdos'],
+    ko: ['추억 광장', 'Plaza de los Recuerdos'],
+  },
+  'Palacio de los Recuerdos': {
+    en: ['Palacio de los Recuerdos', 'Palacio (Interior)'],
+    ko: ['추억의 궁전', '추억의 궁전 (실내)'],
+  },
   'Belfry Walk': { en: ['Belfry Walk', 'Paseo del Campanario'], ko: ['종탑 길', '종탑 길'] },
   'Belfry Court': { en: ['Belfry Court', 'Patio del Campanario'], ko: ['종탑 안뜰', '종탑 안뜰'] },
   'Terrace Stair': { en: ['Terrace Stair', 'Escalinata'], ko: ['테라스 계단', '테라스 계단'] },
-  'Lantern Quarter': { en: ['Lantern Quarter', 'Barrio de las Luces'], ko: ['랜턴 지구', '랜턴 지구'] },
+  'Lantern Quarter': {
+    en: ['Lantern Quarter', 'Barrio de las Luces'],
+    ko: ['랜턴 지구', '랜턴 지구'],
+  },
   'West Gallery': { en: ['West Gallery', 'Galería Poniente'], ko: ['서쪽 회랑', '서쪽 회랑'] },
   'East Gallery': { en: ['East Gallery', 'Galería Oriente'], ko: ['동쪽 회랑', '동쪽 회랑'] },
   'Sky Stair': { en: ['Sky Stair', 'Escalera del Cielo'], ko: ['하늘 계단', '하늘 계단'] },
-  'Crown Overlook': { en: ['Crown Overlook', 'Mirador de la Corona'], ko: ['왕관 전망대', '왕관 전망대'] },
+  'Crown Overlook': {
+    en: ['Crown Overlook', 'Mirador de la Corona'],
+    ko: ['왕관 전망대', '왕관 전망대'],
+  },
   'Lower City': { en: ['Lower City', 'Ciudad Baja'], ko: ['아래 도시', '아래 도시'] },
-  'Hillside Stair': { en: ['Hillside Stair', 'Escalinata de la Ladera'], ko: ['언덕 계단', '언덕 계단'] },
-  'Lantern Balcony': { en: ['Lantern Balcony', 'Balcón de las Luces'], ko: ['등불 발코니', '등불 발코니'] },
+  'Hillside Stair': {
+    en: ['Hillside Stair', 'Escalinata de la Ladera'],
+    ko: ['언덕 계단', '언덕 계단'],
+  },
+  'Lantern Balcony': {
+    en: ['Lantern Balcony', 'Balcón de las Luces'],
+    ko: ['등불 발코니', '등불 발코니'],
+  },
   'Crown Stair': { en: ['Crown Stair', 'Escalinata de la Corona'], ko: ['왕관 계단', '왕관 계단'] },
   'West Passage': { en: ['West Passage', 'Pasaje Poniente'], ko: ['서쪽 통로', '서쪽 통로'] },
   'East Passage': { en: ['East Passage', 'Pasaje Oriente'], ko: ['동쪽 통로', '동쪽 통로'] },
@@ -1051,30 +1034,108 @@ export const REGION_LABELS = {
   'West Lookout': { en: ['West Lookout', 'Mirador Poniente'], ko: ['서쪽 전망대', '서쪽 전망대'] },
   'East Lookout': { en: ['East Lookout', 'Mirador Oriente'], ko: ['동쪽 전망대', '동쪽 전망대'] },
   'Gate Stair': { en: ['Gate Stair', 'Bajada de la Puerta'], ko: ['관문 계단', '관문 계단'] },
-  'Estación Central': { en: ['Estación Central', 'Grand Central Station'], ko: ['중앙 기차역', '중앙 기차역'] },
-  'Estación Mercado Oeste': { en: ['Estación Mercado Oeste', 'West Trolley Station'], ko: ['서쪽 트램역', '서쪽 트램역'] },
-  'Estación Panteón Norte': { en: ['Estación Panteón Norte', 'North Sanctuary Station'], ko: ['북쪽 성소역', '북쪽 성소역'] },
-  'Teleférico Corona': { en: ['Teleférico Corona', 'Sky Cable Car Hub'], ko: ['스카이 케이블카 승강장', '스카이 케이블카 승강장'] },
-  'Supermercado Cempasúchil · 코코 슈퍼마켓': { en: ['Supermercado Cempasúchil', 'Supermercado (Interior)'], ko: ['코코 슈퍼마켓', '코코 슈퍼마켓 (실내)'] },
-  'Mercado Express · 서쪽 슈퍼마켓': { en: ['Mercado Express', 'Mercado Express (Interior)'], ko: ['서쪽 슈퍼마켓', '서쪽 마트 (실내)'] },
-  'Casa del Consejo · 대회의실 센터': { en: ['Casa del Consejo', 'Conference Hall (Interior)'], ko: ['대회의실 센터', '대회의실 (실내)'] },
-  'Sala Mirador · 스카이 전망 회의실': { en: ['Sala Mirador', 'Sky Conference Room (Interior)'], ko: ['스카이 전망 회의실', '전망 회의실 (실내)'] },
-  'Café Marigold': { en: ['Café Marigold', 'Café Marigold'], ko: ['카페 마리골드', '카페 마리골드'] },
-  'Café de la Estación': { en: ['Café de la Estación', 'Station Café'], ko: ['중앙역 카페', '중앙역 카페'] },
-  'Café de la Estación · 중앙역 카페': { en: ['Café de la Estación', 'Station Café (Interior)'], ko: ['중앙역 카페', '중앙역 카페 (실내)'] },
-  'Panadería & Café Abuelita': { en: ['Panadería & Café Abuelita', 'Abuelita Bakery & Café'], ko: ['할머니 빵집 카페', '할머니 빵집 카페'] },
-  'Café del Mirador · 서쪽 전망 카페': { en: ['Café del Mirador', 'West Cliff Café'], ko: ['서쪽 전망 카페', '절벽 전망 카페'] },
-  'Café Estrella Norte · 별빛 카페': { en: ['Café Estrella Norte', 'Starlight Café'], ko: ['별빛 카페', '별빛 카페'] },
-  'Café de las Velas · 촛불 성소 카페': { en: ['Café de las Velas', 'Candle Sanctuary Café'], ko: ['촛불 성소 카페', '촛불 성소 카페'] },
-  'Chocolatería del Acantilado': { en: ['Chocolatería del Acantilado', 'Cliffside Chocolate Café'], ko: ['절벽 초콜릿 카페', '절벽 초콜릿 카페'] },
-  'Chocolatería del Acantilado · 절벽 초콜릿 카페': { en: ['Chocolatería del Acantilado', 'Cliffside Chocolate Café (Interior)'], ko: ['절벽 초콜릿 카페', '절벽 초콜릿 카페 (실내)'] },
-  'Café Mirador de las Estrellas · 별빛 정상 카페': { en: ['Café Mirador de las Estrellas', 'Starlight Summit Café'], ko: ['별빛 정상 카페', '별빛 정상 카페'] },
-  'Gran Panteón de las Velas': { en: ['Gran Panteón de las Velas', 'Candlelit Sanctuary'], ko: ['촛불 묘지 성소', '촛불 묘지 성소'] },
-  'Mausoleo de las Velas': { en: ['Mausoleo de las Velas', 'Mausoleum (Interior)'], ko: ['촛불 마우솔레움', '촛불 마우솔레움 (실내)'] },
-  'Plaza de la Música': { en: ['Plaza de la Música', 'Fiesta Music Plaza'], ko: ['피에스타 음악당', '피에스타 음악당'] },
-  'Mirador de las Estrellas': { en: ['Mirador de las Estrellas', 'Starlight Summit'], ko: ['별빛 정상', '별빛 정상'] },
-  'Cenote Crystal Cave': { en: ['Cenote Crystal Cave', 'Gruta del Cenote'], ko: ['발광 수정 동굴', '발광 수정 동굴'] },
-  'Marigold Vault Tunnel': { en: ['Marigold Vault Tunnel', 'Túnel de Cempasúchil'], ko: ['마리골드 터널', '마리골드 터널'] },
-  'Plaza Fit Gym': { en: ['Plaza Fit Gym', 'Outdoor Fitness Park'], ko: ['야외 피트니스 파크', '야외 피트니스 파크'] },
-  'East Rest Lounge': { en: ['East Rest Lounge', 'East Rest Lounge'], ko: ['동쪽 휴식 라운지', '동쪽 휴식 라운지'] },
+  'Estación Central': {
+    en: ['Estación Central', 'Grand Central Station'],
+    ko: ['중앙 기차역', '중앙 기차역'],
+  },
+  'Estación Mercado Oeste': {
+    en: ['Estación Mercado Oeste', 'West Trolley Station'],
+    ko: ['서쪽 트램역', '서쪽 트램역'],
+  },
+  'Estación Panteón Norte': {
+    en: ['Estación Panteón Norte', 'North Sanctuary Station'],
+    ko: ['북쪽 성소역', '북쪽 성소역'],
+  },
+  'Teleférico Corona': {
+    en: ['Teleférico Corona', 'Sky Cable Car Hub'],
+    ko: ['스카이 케이블카 승강장', '스카이 케이블카 승강장'],
+  },
+  'Supermercado Cempasúchil · 코코 슈퍼마켓': {
+    en: ['Supermercado Cempasúchil', 'Supermercado (Interior)'],
+    ko: ['코코 슈퍼마켓', '코코 슈퍼마켓 (실내)'],
+  },
+  'Mercado Express · 서쪽 슈퍼마켓': {
+    en: ['Mercado Express', 'Mercado Express (Interior)'],
+    ko: ['서쪽 슈퍼마켓', '서쪽 마트 (실내)'],
+  },
+  'Casa del Consejo · 대회의실 센터': {
+    en: ['Casa del Consejo', 'Conference Hall (Interior)'],
+    ko: ['대회의실 센터', '대회의실 (실내)'],
+  },
+  'Sala Mirador · 스카이 전망 회의실': {
+    en: ['Sala Mirador', 'Sky Conference Room (Interior)'],
+    ko: ['스카이 전망 회의실', '전망 회의실 (실내)'],
+  },
+  'Café Marigold': {
+    en: ['Café Marigold', 'Café Marigold'],
+    ko: ['카페 마리골드', '카페 마리골드'],
+  },
+  'Café de la Estación': {
+    en: ['Café de la Estación', 'Station Café'],
+    ko: ['중앙역 카페', '중앙역 카페'],
+  },
+  'Café de la Estación · 중앙역 카페': {
+    en: ['Café de la Estación', 'Station Café (Interior)'],
+    ko: ['중앙역 카페', '중앙역 카페 (실내)'],
+  },
+  'Panadería & Café Abuelita': {
+    en: ['Panadería & Café Abuelita', 'Abuelita Bakery & Café'],
+    ko: ['할머니 빵집 카페', '할머니 빵집 카페'],
+  },
+  'Café del Mirador · 서쪽 전망 카페': {
+    en: ['Café del Mirador', 'West Cliff Café'],
+    ko: ['서쪽 전망 카페', '절벽 전망 카페'],
+  },
+  'Café Estrella Norte · 별빛 카페': {
+    en: ['Café Estrella Norte', 'Starlight Café'],
+    ko: ['별빛 카페', '별빛 카페'],
+  },
+  'Café de las Velas · 촛불 성소 카페': {
+    en: ['Café de las Velas', 'Candle Sanctuary Café'],
+    ko: ['촛불 성소 카페', '촛불 성소 카페'],
+  },
+  'Chocolatería del Acantilado': {
+    en: ['Chocolatería del Acantilado', 'Cliffside Chocolate Café'],
+    ko: ['절벽 초콜릿 카페', '절벽 초콜릿 카페'],
+  },
+  'Chocolatería del Acantilado · 절벽 초콜릿 카페': {
+    en: ['Chocolatería del Acantilado', 'Cliffside Chocolate Café (Interior)'],
+    ko: ['절벽 초콜릿 카페', '절벽 초콜릿 카페 (실내)'],
+  },
+  'Café Mirador de las Estrellas · 별빛 정상 카페': {
+    en: ['Café Mirador de las Estrellas', 'Starlight Summit Café'],
+    ko: ['별빛 정상 카페', '별빛 정상 카페'],
+  },
+  'Gran Panteón de las Velas': {
+    en: ['Gran Panteón de las Velas', 'Candlelit Sanctuary'],
+    ko: ['촛불 묘지 성소', '촛불 묘지 성소'],
+  },
+  'Mausoleo de las Velas': {
+    en: ['Mausoleo de las Velas', 'Mausoleum (Interior)'],
+    ko: ['촛불 마우솔레움', '촛불 마우솔레움 (실내)'],
+  },
+  'Plaza de la Música': {
+    en: ['Plaza de la Música', 'Fiesta Music Plaza'],
+    ko: ['피에스타 음악당', '피에스타 음악당'],
+  },
+  'Mirador de las Estrellas': {
+    en: ['Mirador de las Estrellas', 'Starlight Summit'],
+    ko: ['별빛 정상', '별빛 정상'],
+  },
+  'Cenote Crystal Cave': {
+    en: ['Cenote Crystal Cave', 'Gruta del Cenote'],
+    ko: ['발광 수정 동굴', '발광 수정 동굴'],
+  },
+  'Marigold Vault Tunnel': {
+    en: ['Marigold Vault Tunnel', 'Túnel de Cempasúchil'],
+    ko: ['마리골드 터널', '마리골드 터널'],
+  },
+  'Plaza Fit Gym': {
+    en: ['Plaza Fit Gym', 'Outdoor Fitness Park'],
+    ko: ['야외 피트니스 파크', '야외 피트니스 파크'],
+  },
+  'East Rest Lounge': {
+    en: ['East Rest Lounge', 'East Rest Lounge'],
+    ko: ['동쪽 휴식 라운지', '동쪽 휴식 라운지'],
+  },
 };

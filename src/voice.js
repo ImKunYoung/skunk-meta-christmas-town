@@ -1,6 +1,13 @@
-import captureUrl from './voice-capture.js?worker&url';
+import {
+  decodeSample,
+  VOICE_BACKLOG,
+  VOICE_HEADER_BYTES,
+  VOICE_ID_BYTES,
+  VOICE_RATE,
+  VOICE_SAMPLES,
+} from '../shared/voice.js';
 import { t } from './i18n.js';
-import { decodeSample, VOICE_BACKLOG, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
+import captureUrl from './voice-capture.js?worker&url';
 
 const decoder = new TextDecoder();
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
@@ -72,9 +79,12 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       return;
     }
     if (context.state === 'suspended') {
-      void context.resume().then(() => {
-        if (context.state === 'running') setBlocked(false);
-      }).catch(() => {});
+      void context
+        .resume()
+        .then(() => {
+          if (context.state === 'running') setBlocked(false);
+        })
+        .catch(() => {});
     }
   }
   // Join is a user gesture, so listeners needn't enable their own microphone.
@@ -92,10 +102,12 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       return devices
-        .filter(device => device.kind === 'audioinput')
+        .filter((device) => device.kind === 'audioinput')
         .map((device, index) => ({
           deviceId: device.deviceId,
-          label: device.label || (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
+          label:
+            device.label ||
+            (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
         }));
     } catch {
       return [];
@@ -200,7 +212,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       stream.getAudioTracks()[0].addEventListener('ended', () => {
         if (capture === attempt) stop(t('voice.disconnected'));
       });
-      worklet ??= context.audioWorklet.addModule(captureUrl).catch(error => {
+      worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
         worklet = undefined;
         throw error;
       });
@@ -211,7 +223,11 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       node.port.onmessage = ({ data }) => {
         if (capture !== attempt) return;
         const frame = data instanceof ArrayBuffer ? data : data?.frame;
-        if (frame && connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+        if (
+          frame &&
+          connection?.readyState === WebSocket.OPEN &&
+          connection.bufferedAmount < VOICE_BACKLOG
+        ) {
           connection.send(frame);
         }
         if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
@@ -221,7 +237,8 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       sendMic(true);
       showMic('on');
     } catch (error) {
-      if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
+      if (capture === attempt)
+        stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
     }
   }
 
@@ -272,7 +289,8 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     const scale = frame[VOICE_ID_BYTES] / 255;
     const buffer = context.createBuffer(1, VOICE_SAMPLES, VOICE_RATE);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
+    for (let i = 0; i < samples.length; i++)
+      samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(voiceGain ?? context.destination);
@@ -281,7 +299,9 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
   }
 
   return {
-    get muted() { return muted; },
+    get muted() {
+      return muted;
+    },
     setMuted,
     toggleMute,
     isPeerMuted,
@@ -295,8 +315,12 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     setVolume,
     listInputDevices,
     setInputDevice,
-    get volume() { return volume; },
-    get inputDeviceId() { return selectedDeviceId; },
+    get volume() {
+      return volume;
+    },
+    get inputDeviceId() {
+      return selectedDeviceId;
+    },
     forget(id) {
       scheduled.delete(id);
       mutedPeers.delete(id);

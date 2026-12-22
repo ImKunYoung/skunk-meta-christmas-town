@@ -39,7 +39,9 @@ class VoiceCapture extends AudioWorkletProcessor {
             this.silentFrames = 0;
           }
         }
-        this.port.postMessage({ frame: this.frame.buffer, speaking: this.speaking }, [this.frame.buffer]);
+        this.port.postMessage({ frame: this.frame.buffer, speaking: this.speaking }, [
+          this.frame.buffer,
+        ]);
         this.frame = new Uint8Array(VOICE_SAMPLES);
         this.offset = 0;
       }
