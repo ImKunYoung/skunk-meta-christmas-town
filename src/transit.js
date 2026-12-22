@@ -12,7 +12,7 @@ import {
 } from '../shared/transit.js';
 import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
 
-export const TROLLEY_DOCK_DISTANCE = 7.0;
+const TROLLEY_DOCK_DISTANCE = 7.0;
 export const CABLE_DOCK_THRESHOLD = 0.05;
 // Smoothstep inverse of 0.05: 3u^2 - 2u^3 = 0.05 => u ≈ 0.13245, raw = 0.08 + u * 0.84 ≈ 0.19126
 const CABLE_DOCK_RAW = 0.08 + 0.13245 * 0.84;
@@ -445,7 +445,6 @@ export function createTransitSystem(scene) {
             x: dockedTr.pos.x,
             north: -dockedTr.pos.z,
             floor: st.platform[2],
-            maxDist: 12.0,
             label: t('prompt.boardTrolley', {
               vehicle: localizeTrolley(dockedTr),
               station: localizeStation(st),
@@ -465,7 +464,6 @@ export function createTransitSystem(scene) {
             x: st.track[0],
             north: st.track[1],
             floor: st.platform[2],
-            maxDist: 12.0,
             label: t('transit.nextTrolleyEta', {
               station: localizeStation(st),
               seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
@@ -500,7 +498,6 @@ export function createTransitSystem(scene) {
               x: bestCar.pos.x,
               north: -bestCar.pos.z,
               floor: term.platform[2],
-              maxDist: 10.5,
               label: t('prompt.rideCableCar', {
                 line: localizeCableCar(line),
                 terminal: localizeTerminal(line.id, endKey, term.name),
@@ -519,7 +516,6 @@ export function createTransitSystem(scene) {
               x: term.platform[0],
               north: term.platform[1],
               floor: term.platform[2],
-              maxDist: 10.5,
               label: t('transit.cableCarEta', {
                 line: localizeCableCar(line),
                 seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
