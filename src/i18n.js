@@ -221,17 +221,30 @@ export const MESSAGES = {
 
 const listeners = new Set();
 
-function readSavedLocale() {
+function normalizeLocale(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().toLowerCase();
+  if (!tag) return null;
+  if (tag === 'ko' || tag.startsWith('ko-')) return 'ko';
+  if (tag === 'en' || tag.startsWith('en-')) return 'en';
+  return null;
+}
+
+export function detectLocale({
+  storage = typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null,
+  navigator: nav = typeof globalThis.navigator !== 'undefined' ? globalThis.navigator : null,
+} = {}) {
   try {
-    const saved = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const saved = storage?.getItem(STORAGE_KEY);
     if (saved === 'en' || saved === 'ko') return saved;
   } catch {
     // Storage may be unavailable in restricted contexts or Node tests.
   }
-  return 'en';
+  const browserLang = nav?.language ?? nav?.languages?.[0];
+  return normalizeLocale(browserLang) === 'ko' ? 'ko' : 'en';
 }
 
-let currentLocale = readSavedLocale();
+let currentLocale = detectLocale();
 
 function syncDocumentLang() {
   if (globalThis.document?.documentElement) {
