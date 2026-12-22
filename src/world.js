@@ -763,7 +763,7 @@ function createFireworks() {
   };
 }
 
-export function createWorld(canvas, names, options = {}) {
+export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -861,10 +861,7 @@ export function createWorld(canvas, names, options = {}) {
   resize();
   window.addEventListener('resize', resize);
 
-  let contextHandlers = {
-    onContextLost: options.onContextLost,
-    onContextRestored: options.onContextRestored,
-  };
+  let contextHandlers = {};
 
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
@@ -886,12 +883,6 @@ export function createWorld(canvas, names, options = {}) {
   return {
     get yaw() {
       return yaw;
-    },
-    get contextLost() {
-      return contextLost;
-    },
-    get aspect() {
-      return camera.aspect;
     },
     get pitch() {
       return pitch;

@@ -38,7 +38,7 @@ function indexSidecars(distDir) {
   return index;
 }
 
-export function negotiateEncoding(acceptEncodingHeader, available) {
+function negotiateEncoding(acceptEncodingHeader, available) {
   if (!acceptEncodingHeader || typeof acceptEncodingHeader !== 'string') return null;
 
   const weights = new Map();
