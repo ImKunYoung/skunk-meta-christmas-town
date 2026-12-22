@@ -10,13 +10,19 @@ const SUPPORT_RANGE = 0.28;
 const FLOOR_EPSILON = 1e-6;
 const diagonal = PLAYER_RADIUS * Math.SQRT1_2;
 const offsets = [
-  [-PLAYER_RADIUS, 0], [PLAYER_RADIUS, 0], [0, -PLAYER_RADIUS], [0, PLAYER_RADIUS],
-  [-diagonal, -diagonal], [-diagonal, diagonal], [diagonal, -diagonal], [diagonal, diagonal],
+  [-PLAYER_RADIUS, 0],
+  [PLAYER_RADIUS, 0],
+  [0, -PLAYER_RADIUS],
+  [0, PLAYER_RADIUS],
+  [-diagonal, -diagonal],
+  [-diagonal, diagonal],
+  [diagonal, -diagonal],
+  [diagonal, diagonal],
 ];
 
 const CELL_SIZE = 4;
 const LEVEL_SIZE = 2;
-const levelAt = height => Math.floor(height / LEVEL_SIZE);
+const levelAt = (height) => Math.floor(height / LEVEL_SIZE);
 
 function pointInQuad(region, x, north) {
   const [, ax, ay, bx, by, cx, cy, dx, dy] = region;
@@ -25,8 +31,10 @@ function pointInQuad(region, x, north) {
   const c3 = (dx - cx) * (north - cy) - (dy - cy) * (x - cx);
   const c4 = (ax - dx) * (north - dy) - (ay - dy) * (x - dx);
   const eps = 1e-5;
-  return (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps)
-    || (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps);
+  return (
+    (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps) ||
+    (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps)
+  );
 }
 
 function heightAt(region, x, north) {
@@ -40,7 +48,8 @@ function heightAt(region, x, north) {
     const vx = ex - sx;
     const vy = ey - sy;
     const lenSq = vx * vx + vy * vy;
-    const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
+    const t =
+      lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
     return h0 + t * (h1 - h0);
   }
   const [, x0, x1, n0, n1, h0, h1, axis] = region;
@@ -60,7 +69,8 @@ export function createNavigation(initialDistrict = null) {
   let surfaces = [];
   let indexed = false;
 
-  const cellAt = (x, north) => cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(north / CELL_SIZE));
+  const cellAt = (x, north) =>
+    cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(north / CELL_SIZE));
 
   function index(kind, item, x0, x1, n0, n1, bottom, top) {
     const east = Math.floor(x1 / CELL_SIZE);
@@ -69,15 +79,28 @@ export function createNavigation(initialDistrict = null) {
     const high = levelAt(top);
     for (let x = Math.floor(x0 / CELL_SIZE); x <= east; x++) {
       let column = cells.get(x);
-      if (!column) cells.set(x, column = new Map());
+      if (!column) {
+        column = new Map();
+        cells.set(x, column);
+      }
       for (let n = Math.floor(n0 / CELL_SIZE); n <= north; n++) {
         let cell = column.get(n);
-        if (!cell) column.set(n, cell = { levels: new Map() });
-        if (kind === 'surfaces') (cell.surfaces ??= []).push(item);
+        if (!cell) {
+          cell = { levels: new Map() };
+          column.set(n, cell);
+        }
+        if (kind === 'surfaces') {
+          if (!cell.surfaces) cell.surfaces = [];
+          cell.surfaces.push(item);
+        }
         for (let h = low; h <= high; h++) {
           let level = cell.levels.get(h);
-          if (!level) cell.levels.set(h, level = {});
-          (level[kind] ??= []).push(item);
+          if (!level) {
+            level = {};
+            cell.levels.set(h, level);
+          }
+          if (!level[kind]) level[kind] = [];
+          level[kind].push(item);
         }
       }
     }
@@ -113,20 +136,45 @@ export function createNavigation(initialDistrict = null) {
     }
     for (const box of boxes) {
       const [x0, x1, n0, n1, bottom, top] = box;
-      index('boxes', box, x0 - PLAYER_RADIUS, x1 + PLAYER_RADIUS, n0 - PLAYER_RADIUS, n1 + PLAYER_RADIUS,
-        bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+      index(
+        'boxes',
+        box,
+        x0 - PLAYER_RADIUS,
+        x1 + PLAYER_RADIUS,
+        n0 - PLAYER_RADIUS,
+        n1 + PLAYER_RADIUS,
+        bottom - PLAYER_HEIGHT,
+        top - STEP_HEIGHT,
+      );
     }
     for (const obb of obbs) {
       const [cx, cn, hw, hd, c, s, bottom, top] = obb;
       const ex = Math.abs(c) * hw + Math.abs(s) * hd + PLAYER_RADIUS;
       const en = Math.abs(s) * hw + Math.abs(c) * hd + PLAYER_RADIUS;
-      index('obbs', obb, cx - ex, cx + ex, cn - en, cn + en, bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+      index(
+        'obbs',
+        obb,
+        cx - ex,
+        cx + ex,
+        cn - en,
+        cn + en,
+        bottom - PLAYER_HEIGHT,
+        top - STEP_HEIGHT,
+      );
     }
     for (const circle of circles) {
       const [x, north, radius, bottom, top] = circle;
       const reach = radius + PLAYER_RADIUS;
-      index('circles', circle, x - reach, x + reach, north - reach, north + reach,
-        bottom - PLAYER_HEIGHT, top - STEP_HEIGHT);
+      index(
+        'circles',
+        circle,
+        x - reach,
+        x + reach,
+        north - reach,
+        north + reach,
+        bottom - PLAYER_HEIGHT,
+        top - STEP_HEIGHT,
+      );
     }
 
     indexed = true;
@@ -169,7 +217,8 @@ export function createNavigation(initialDistrict = null) {
       best = found;
       limit = Math.abs(heightAt(surfaces[best], x, north) - nearFloor);
     }
-    if (best === -1 && maxDelta === Infinity) best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
+    if (best === -1 && maxDelta === Infinity)
+      best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
     return surfaces[best];
   }
 
@@ -248,12 +297,30 @@ export function createNavigation(initialDistrict = null) {
     const list = [];
     if (transit.trolley?.stations) {
       for (const st of transit.trolley.stations) {
-        list.push({ id: `trolley:${st.id}`, name: st.name, x: st.platform[0], north: st.platform[1], floor: st.platform[2] });
+        list.push({
+          id: `trolley:${st.id}`,
+          name: st.name,
+          x: st.platform[0],
+          north: st.platform[1],
+          floor: st.platform[2],
+        });
       }
     }
     for (const line of transit.cablecars ?? []) {
-      list.push({ id: `${line.id}:start`, name: line.start.name, x: line.start.platform[0], north: line.start.platform[1], floor: line.start.platform[2] });
-      list.push({ id: `${line.id}:end`, name: line.end.name, x: line.end.platform[0], north: line.end.platform[1], floor: line.end.platform[2] });
+      list.push({
+        id: `${line.id}:start`,
+        name: line.start.name,
+        x: line.start.platform[0],
+        north: line.start.platform[1],
+        floor: line.start.platform[2],
+      });
+      list.push({
+        id: `${line.id}:end`,
+        name: line.end.name,
+        x: line.end.platform[0],
+        north: line.end.platform[1],
+        floor: line.end.platform[2],
+      });
     }
     return list;
   }

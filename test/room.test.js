@@ -12,7 +12,9 @@ async function start(t, port = 0, publicOrigin, options) {
   const { http, stop } = createCityServer(publicOrigin, options);
   http.listen(port, '127.0.0.1');
   await once(http, 'listening');
-  t.after(() => { if (http.listening) return stop(); });
+  t.after(() => {
+    if (http.listening) return stop();
+  });
   return { origin: `http://127.0.0.1:${http.address().port}`, port: http.address().port, stop };
 }
 
@@ -30,12 +32,12 @@ async function expectUpgradeStatus(origin, status, options = {}) {
 
 async function expectRejectedJoin(wire, name, expectedCode) {
   const inbox = [];
-  wire.on('message', data => inbox.push(JSON.parse(data.toString())));
+  wire.on('message', (data) => inbox.push(JSON.parse(data.toString())));
   const closed = once(wire, 'close');
   wire.send(JSON.stringify({ type: 'join', name }));
   const [code] = await closed;
   assert.equal(code, expectedCode);
-  const errorPacket = inbox.find(packet => packet.type === 'error');
+  const errorPacket = inbox.find((packet) => packet.type === 'error');
   assert.ok(errorPacket, 'expected an error packet before socket close');
   return errorPacket;
 }
@@ -49,11 +51,11 @@ async function connect(origin, name, headers) {
     else inbox.push(JSON.parse(data.toString()));
   });
   await once(wire, 'open');
-  const send = packet => wire.send(JSON.stringify(packet));
+  const send = (packet) => wire.send(JSON.stringify(packet));
   async function take(type) {
     const signal = AbortSignal.timeout(2_000);
     for (;;) {
-      const i = inbox.findIndex(packet => packet.type === type);
+      const i = inbox.findIndex((packet) => packet.type === type);
       if (i >= 0) return inbox.splice(i, 1)[0];
       await once(wire, 'message', { signal });
     }
@@ -62,7 +64,7 @@ async function connect(origin, name, headers) {
   return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
 }
 
-test('visitors see live positions, do not receive old chat, and are removed on both exits', async t => {
+test('visitors see live positions, do not receive old chat, and are removed on both exits', async (t) => {
   const { origin, stop, port } = await start(t);
   const a = await connect(origin, 'Alma');
   const aSelf = a.welcome.self;
@@ -82,11 +84,20 @@ test('visitors see live positions, do not receive old chat, and are removed on b
   assert.equal(moved.floor, aSelf.floor, 'the room ignores a submitted elevation');
   a.send({ type: 'move', x: 0, north: 81, angle: 0 });
   const corrected = await a.take('position');
-  assert.deepEqual(corrected, { type: 'position', x: moved.x, north: moved.north, floor: aSelf.floor });
+  assert.deepEqual(corrected, {
+    type: 'position',
+    x: moved.x,
+    north: moved.north,
+    floor: aSelf.floor,
+  });
 
   b.send({ type: 'chat', text: '<b>Viva</b>' });
   assert.equal((await a.take('chat')).text, '<b>Viva</b>');
-  assert.equal((await b.take('chat')).text, '<b>Viva</b>', 'old chat was not replayed before live chat');
+  assert.equal(
+    (await b.take('chat')).text,
+    '<b>Viva</b>',
+    'old chat was not replayed before live chat',
+  );
 
   const bClosed = once(b.wire, 'close');
   b.send({ type: 'leave' });
@@ -108,7 +119,7 @@ test('visitors see live positions, do not receive old chat, and are removed on b
   assert.equal((await reset.take('chat')).text, 'New process state.');
 });
 
-test('the room relays only valid microphone frames while enabled, never back to the speaker', async t => {
+test('the room relays only valid microphone frames while enabled, never back to the speaker', async (t) => {
   const { origin } = await start(t);
   const a = await connect(origin, 'Sol');
   const b = await connect(origin, 'Luna');
@@ -151,7 +162,7 @@ test('voice fades in three dimensions and is silent starting at 12 metres', () =
   assert.equal(voiceVolume(a, { x: 0, north: 12 }, 0), 0);
 });
 
-test('the room relays identical full-volume voice frames to multiple clustered listeners', async t => {
+test('the room relays identical full-volume voice frames to multiple clustered listeners', async (t) => {
   const { origin } = await start(t);
   const speaker = await connect(origin, 'Sol');
   const listeners = await Promise.all([
@@ -167,12 +178,16 @@ test('the room relays identical full-volume voice frames to multiple clustered l
   speaker.wire.send(frame1);
   speaker.wire.send(frame2);
   speaker.send({ type: 'move', x, north, angle: 0.1 });
-  await Promise.all(listeners.map(l => l.take('move')));
+  await Promise.all(listeners.map((l) => l.take('move')));
 
   assert.equal(speaker.voiceFrames.length, 0);
   for (const listener of listeners) {
     assert.equal(
-      voiceVolume(speaker.welcome.self, listener.welcome.self, speaker.welcome.self.floor - listener.welcome.self.floor),
+      voiceVolume(
+        speaker.welcome.self,
+        listener.welcome.self,
+        speaker.welcome.self.floor - listener.welcome.self.floor,
+      ),
       255,
     );
     assert.equal(listener.voiceFrames.length, 2);
@@ -186,31 +201,35 @@ test('the room relays identical full-volume voice frames to multiple clustered l
   }
 });
 
-test('the room relays mixed full-volume, attenuated, and silent voice frames without mutating shared buffers', async t => {
+test('the room relays mixed full-volume, attenuated, and silent voice frames without mutating shared buffers', async (t) => {
   const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 24, maxPlayersPerIp: 24 });
   const visitors = [];
   for (let i = 0; i < 19; i++) visitors.push(await connect(origin, `Visitor${i}`));
 
   const speaker = visitors[9];
-  const others = visitors.filter(v => v !== speaker);
+  const others = visitors.filter((v) => v !== speaker);
   const { x, north, id, floor } = speaker.welcome.self;
-  const expectedVolume = v => voiceVolume(speaker.welcome.self, v.welcome.self, floor - v.welcome.self.floor);
+  const expectedVolume = (v) =>
+    voiceVolume(speaker.welcome.self, v.welcome.self, floor - v.welcome.self.floor);
 
-  const fullListeners = others.filter(v => expectedVolume(v) === 255);
-  const attenuatedListeners = others.filter(v => {
+  const fullListeners = others.filter((v) => expectedVolume(v) === 255);
+  const attenuatedListeners = others.filter((v) => {
     const vol = expectedVolume(v);
     return vol > 0 && vol < 255;
   });
-  const silentListeners = others.filter(v => expectedVolume(v) === 0);
+  const silentListeners = others.filter((v) => expectedVolume(v) === 0);
   assert.ok(fullListeners.length >= 2, 'expected at least 2 full-volume listeners');
-  assert.ok(new Set(attenuatedListeners.map(expectedVolume)).size >= 2, 'expected at least 2 distinct attenuated volumes');
+  assert.ok(
+    new Set(attenuatedListeners.map(expectedVolume)).size >= 2,
+    'expected at least 2 distinct attenuated volumes',
+  );
   assert.ok(silentListeners.length >= 1, 'expected at least 1 silent listener beyond 12 metres');
 
   const frame1 = Buffer.alloc(VOICE_SAMPLES, 0x73);
   speaker.send({ type: 'mic', enabled: true });
   speaker.wire.send(frame1);
   speaker.send({ type: 'move', x, north, angle: 0.1 });
-  await Promise.all(others.map(v => v.take('move')));
+  await Promise.all(others.map((v) => v.take('move')));
 
   assert.equal(speaker.voiceFrames.length, 0);
   for (const listener of others) {
@@ -239,7 +258,7 @@ test('the room relays mixed full-volume, attenuated, and silent voice frames wit
   const frame2 = Buffer.alloc(VOICE_SAMPLES, 0x3c);
   speaker.wire.send(frame2);
   speaker.send({ type: 'move', x, north, angle: 0.2 });
-  await Promise.all(remaining.map(v => v.take('move')));
+  await Promise.all(remaining.map((v) => v.take('move')));
 
   for (const listener of attenuatedListeners) {
     assert.equal(listener.voiceFrames.length, 2);
@@ -254,14 +273,16 @@ test('the room relays mixed full-volume, attenuated, and silent voice frames wit
   }
 });
 
-test('a foreign-origin page cannot join the loopback room', async t => {
+test('a foreign-origin page cannot join the loopback room', async (t) => {
   const { origin } = await start(t);
-  const outsider = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin: 'https://example.com' });
+  const outsider = new WebSocket(origin.replace('http:', 'ws:') + '/room', {
+    origin: 'https://example.com',
+  });
   const [error] = await once(outsider, 'error');
   assert.match(error.message, /403/);
 });
 
-test('localhost and the loopback IP still lead to the same room', async t => {
+test('localhost and the loopback IP still lead to the same room', async (t) => {
   const { origin, port } = await start(t);
   const a = await connect(origin, 'Alma');
   const b = await connect(`http://localhost:${port}`, 'Beto');
@@ -269,7 +290,7 @@ test('localhost and the loopback IP still lead to the same room', async t => {
   assert.equal((await a.take('join')).player.id, b.welcome.self.id);
 });
 
-test('matching Host and Origin are rejected if the hostname is not served by the listener', async t => {
+test('matching Host and Origin are rejected if the hostname is not served by the listener', async (t) => {
   const { origin, port } = await start(t);
   const host = `elsewhere.test:${port}`;
   const outsider = new WebSocket(origin.replace('http:', 'ws:') + '/room', {
@@ -280,7 +301,7 @@ test('matching Host and Origin are rejected if the hostname is not served by the
   assert.match(error.message, /403/);
 });
 
-test('the configured HTTPS origin can join and chat through the proxy, but the HTTP origin cannot', async t => {
+test('the configured HTTPS origin can join and chat through the proxy, but the HTTP origin cannot', async (t) => {
   const front = new URL('https://district.example:8443');
   const { origin } = await start(t, 0, front);
   const headers = { Host: front.host };
@@ -299,7 +320,7 @@ test('the configured HTTPS origin can join and chat through the proxy, but the H
   assert.match(error.message, /403/);
 });
 
-test('chat broadcasts include sender id and emotes validate allowed IDs with a 1000 ms cooldown', async t => {
+test('chat broadcasts include sender id and emotes validate allowed IDs with a 1000 ms cooldown', async (t) => {
   const { origin } = await start(t);
   const a = await connect(origin, 'Alma');
   const b = await connect(origin, 'Beto');
@@ -328,7 +349,11 @@ test('chat broadcasts include sender id and emotes validate allowed IDs with a 1
   const peerEmoteB = await b.take('emote');
   assert.deepEqual(peerEmoteA, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
   assert.deepEqual(peerEmoteB, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
-  assert.equal(b.inbox.filter(p => p.type === 'emote').length, 0, 'throttled emote must not be broadcast');
+  assert.equal(
+    b.inbox.filter((p) => p.type === 'emote').length,
+    0,
+    'throttled emote must not be broadcast',
+  );
 
   // After 1000 ms cooldown, the original peer can send another valid emote.
   await delay(1050);
@@ -338,10 +363,29 @@ test('chat broadcasts include sender id and emotes validate allowed IDs with a 1
 });
 
 const CROWN_HUB_WAYPOINTS = [
-  [0, 30], [0, 48], [0, 54], [0, 64], [0, 74],
-  [10, 77], [16, 80], [21, 80], [28, 80], [28, 95], [28, 98],
-  [28, 113], [28, 124], [37, 124], [37, 136], [25, 136], [25, 126],
-  [2, 126], [2, 132], [0, 141], [0, 146], [0, 156], [-12, 160],
+  [0, 30],
+  [0, 48],
+  [0, 54],
+  [0, 64],
+  [0, 74],
+  [10, 77],
+  [16, 80],
+  [21, 80],
+  [28, 80],
+  [28, 95],
+  [28, 98],
+  [28, 113],
+  [28, 124],
+  [37, 124],
+  [37, 136],
+  [25, 136],
+  [25, 126],
+  [2, 126],
+  [2, 132],
+  [0, 141],
+  [0, 146],
+  [0, 156],
+  [-12, 160],
 ];
 
 async function walkWaypoints(walker, observer, waypoints, advanceClock) {
@@ -364,10 +408,12 @@ async function walkWaypoints(walker, observer, waypoints, advanceClock) {
   return { x, north, floor };
 }
 
-test('transit rejects unknown vehicles and mismatched platforms and prevents voice eavesdropping via ride teleport', async t => {
+test('transit rejects unknown vehicles and mismatched platforms and prevents voice eavesdropping via ride teleport', async (t) => {
   let fakeNow = 10_000;
   t.mock.method(performance, 'now', () => fakeNow);
-  const advanceClock = ms => { fakeNow += ms; };
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
 
   const { origin } = await start(t);
   const victim = await connect(origin, 'Victim');
@@ -389,7 +435,12 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
     advanceClock(100);
     syncAngle += 0.1;
     victim.wire.send(frame);
-    victim.send({ type: 'move', x: victim.welcome.self.x, north: victim.welcome.self.north, angle: syncAngle });
+    victim.send({
+      type: 'move',
+      x: victim.welcome.self.x,
+      north: victim.welcome.self.north,
+      angle: syncAngle,
+    });
     await attacker.take('move');
   }
 
@@ -401,25 +452,44 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
   attacker.send({ type: 'transit', mode: 'board', vehicle: 'arbitrary-fake-vehicle' });
   attacker.send({ type: 'transit', mode: 'ride', x: 0, north: 3, floor: -3, angle: 0 });
   const correctedFake = await attacker.take('position');
-  assert.deepEqual(correctedFake, { type: 'position', x: hubPos.x, north: hubPos.north, floor: hubPos.floor });
+  assert.deepEqual(correctedFake, {
+    type: 'position',
+    x: hubPos.x,
+    north: hubPos.north,
+    floor: hubPos.floor,
+  });
 
   // Attempt to board a trolley from a cable car platform (mismatched line).
   const trolley = getTransitVehicle('trolley-red');
   const [tx, tn, tf] = trolley.sampler.getPointAt(0);
   attacker.send({ type: 'transit', mode: 'board', vehicle: 'trolley-red' });
-  attacker.send({ type: 'transit', mode: 'ride', x: tx, north: tn, floor: tf + trolley.floorOffset, angle: 0 });
+  attacker.send({
+    type: 'transit',
+    mode: 'ride',
+    x: tx,
+    north: tn,
+    floor: tf + trolley.floorOffset,
+    angle: 0,
+  });
   const correctedMismatch = await attacker.take('position');
-  assert.deepEqual(correctedMismatch, { type: 'position', x: hubPos.x, north: hubPos.north, floor: hubPos.floor });
+  assert.deepEqual(correctedMismatch, {
+    type: 'position',
+    x: hubPos.x,
+    north: hubPos.north,
+    floor: hubPos.floor,
+  });
 
   // Victim speaks again: attacker must still receive 0 voice frames.
   await sendVoiceAndSync();
   assert.equal(attacker.voiceFrames.length, 0);
 });
 
-test('transit ride enforces route geometry, speed limits, and line-scoped disembark while allowing valid rides', async t => {
+test('transit ride enforces route geometry, speed limits, and line-scoped disembark while allowing valid rides', async (t) => {
   let fakeNow = 20_000;
   t.mock.method(performance, 'now', () => fakeNow);
-  const advanceClock = ms => { fakeNow += ms; };
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
 
   const { origin } = await start(t);
   const observer = await connect(origin, 'Observer');
@@ -435,14 +505,27 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
   // Reject off-route coordinates.
   rider.send({ type: 'transit', mode: 'ride', x: 0, north: 3, floor: -3, angle: 0 });
   assert.deepEqual(await rider.take('position'), {
-    type: 'position', x: hubPos.x, north: hubPos.north, floor: hubPos.floor,
+    type: 'position',
+    x: hubPos.x,
+    north: hubPos.north,
+    floor: hubPos.floor,
   });
 
   // Reject instant teleport to the far end of the same cable car route.
   const [endX, endN, endF] = cable.sampler.getPointAt(1);
-  rider.send({ type: 'transit', mode: 'ride', x: endX, north: endN, floor: endF + CABLE_CABIN_OFFSET_Y, angle: 0 });
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: endX,
+    north: endN,
+    floor: endF + CABLE_CABIN_OFFSET_Y,
+    angle: 0,
+  });
   assert.deepEqual(await rider.take('position'), {
-    type: 'position', x: hubPos.x, north: hubPos.north, floor: hubPos.floor,
+    type: 'position',
+    x: hubPos.x,
+    north: hubPos.north,
+    floor: hubPos.floor,
   });
 
   // Reject disembark-teleport to the far terminal when still at the start.
@@ -467,11 +550,16 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
 
   // Disembark cleanly at the start station.
   rider.send({ type: 'transit', mode: 'disembark', x: -24, north: 158, floor: 8.1, angle: 0 });
-  assert.deepEqual(await rider.take('position'), { type: 'position', x: -24, north: 158, floor: 8.1 });
+  assert.deepEqual(await rider.take('position'), {
+    type: 'position',
+    x: -24,
+    north: 158,
+    floor: 8.1,
+  });
   await observer.take('move');
 });
 
-test('zero-distance move bursts are deduplicated and rapid move bursts are rate-limited', async t => {
+test('zero-distance move bursts are deduplicated and rapid move bursts are rate-limited', async (t) => {
   const { origin } = await start(t);
   const sender = await connect(origin, 'Sender');
   const observer = await connect(origin, 'Observer');
@@ -484,7 +572,7 @@ test('zero-distance move bursts are deduplicated and rapid move bursts are rate-
   }
   sender.send({ type: 'chat', text: 'noop-barrier' });
   await observer.take('chat');
-  const noopMoves = observer.inbox.filter(m => m.type === 'move');
+  const noopMoves = observer.inbox.filter((m) => m.type === 'move');
   assert.equal(noopMoves.length, 0, 'zero-distance no-op moves must not broadcast');
 
   // 50 rapid distinct angle updates in a tight burst should be capped to the burst allowance (3).
@@ -496,11 +584,14 @@ test('zero-distance move bursts are deduplicated and rapid move bursts are rate-
   await delay(420);
   sender.send({ type: 'chat', text: 'burst-barrier' });
   await observer.take('chat');
-  const burstMoves = observer.inbox.filter(m => m.type === 'move');
-  assert.ok(burstMoves.length >= 1 && burstMoves.length <= 4, `expected rapid burst to be capped, got ${burstMoves.length}`);
+  const burstMoves = observer.inbox.filter((m) => m.type === 'move');
+  assert.ok(
+    burstMoves.length >= 1 && burstMoves.length <= 4,
+    `expected rapid burst to be capped, got ${burstMoves.length}`,
+  );
 });
 
-test('legitimate 55ms movement cadence broadcasts every update normally', async t => {
+test('legitimate 55ms movement cadence broadcasts every update normally', async (t) => {
   const { origin } = await start(t);
   const walker = await connect(origin, 'Walker');
   const observer = await connect(origin, 'Observer');
@@ -518,10 +609,12 @@ test('legitimate 55ms movement cadence broadcasts every update normally', async 
   }
 });
 
-test('transit ride frames are deduplicated, rate-limited on bursts, and broadcast normally at 75ms cadence', async t => {
+test('transit ride frames are deduplicated, rate-limited on bursts, and broadcast normally at 75ms cadence', async (t) => {
   let fakeNow = performance.now();
   t.mock.method(performance, 'now', () => fakeNow);
-  const advanceClock = ms => { fakeNow += ms; };
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
 
   const { origin } = await start(t);
   const rider = await connect(origin, 'Rider');
@@ -547,7 +640,14 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
     advanceClock(75);
     const [rx, rn, rf] = cable.sampler.getPointAt(i * 0.001);
     const cabinFloor = rf + CABLE_CABIN_OFFSET_Y;
-    rider.send({ type: 'transit', mode: 'ride', x: rx, north: rn, floor: cabinFloor, angle: i * 0.1 });
+    rider.send({
+      type: 'transit',
+      mode: 'ride',
+      x: rx,
+      north: rn,
+      floor: cabinFloor,
+      angle: i * 0.1,
+    });
     const moved = await observer.take('move');
     assert.equal(moved.id, rider.welcome.self.id);
     assert.ok(Math.abs(moved.x - rx) < 1e-6);
@@ -565,28 +665,41 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
   advanceClock(500);
   rider.send({ type: 'chat', text: 'ride-noop-barrier' });
   await observer.take('chat');
-  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 0, 'identical ride frames must not broadcast');
+  assert.equal(
+    observer.inbox.filter((m) => m.type === 'move').length,
+    0,
+    'identical ride frames must not broadcast',
+  );
 
   // Rapid burst of 50 distinct on-route ride frames at the same timestamp should be throttled to burst limit (3).
   for (let i = 1; i <= 50; i++) {
     const [rx, rn, rf] = cable.sampler.getPointAt(0.005 + i * 0.0002);
-    rider.send({ type: 'transit', mode: 'ride', x: rx, north: rn, floor: rf + CABLE_CABIN_OFFSET_Y, angle: 0.5 });
+    rider.send({
+      type: 'transit',
+      mode: 'ride',
+      x: rx,
+      north: rn,
+      floor: rf + CABLE_CABIN_OFFSET_Y,
+      angle: 0.5,
+    });
   }
   advanceClock(500);
   rider.send({ type: 'chat', text: 'ride-burst-barrier' });
   await observer.take('chat');
-  const rideBurstMoves = observer.inbox.filter(m => m.type === 'move');
+  const rideBurstMoves = observer.inbox.filter((m) => m.type === 'move');
   assert.equal(rideBurstMoves.length, 3, 'rapid ride burst must be capped to burst allowance');
 });
 
-test('a backpressured victim stays connected during a sender burst', async t => {
+test('a backpressured victim stays connected during a sender burst', async (t) => {
   const { origin } = await start(t);
   const sender = await connect(origin, 'Attacker');
   const victim = await connect(origin, 'Victim');
   await sender.take('join');
 
   let victimClosed = false;
-  victim.wire.on('close', () => { victimClosed = true; });
+  victim.wire.on('close', () => {
+    victimClosed = true;
+  });
 
   // Pause reads on the victim socket to simulate a slow/backpressured recipient.
   victim.wire._socket.pause();
@@ -610,7 +723,7 @@ test('a backpressured victim stays connected during a sender burst', async t => 
   assert.equal((await victim.take('chat')).text, 'still-alive');
 });
 
-test('per-IP connection cap rejects excess upgrades with 429 and frees capacity on close', async t => {
+test('per-IP connection cap rejects excess upgrades with 429 and frees capacity on close', async (t) => {
   const { origin } = await start(t);
   const sockets = [];
   for (let i = 0; i < 6; i++) sockets.push(await openRaw(origin));
@@ -630,16 +743,18 @@ test('per-IP connection cap rejects excess upgrades with 429 and frees capacity 
   for (const s of sockets) if (s.readyState === WebSocket.OPEN) s.terminate();
 });
 
-test('global connection cap rejects excess upgrades with 503 across distinct proxied IPs', async t => {
+test('global connection cap rejects excess upgrades with 503 across distinct proxied IPs', async (t) => {
   const front = new URL('https://district.example:8443');
   const { origin } = await start(t, 0, front, { maxConnections: 8, maxConnectionsPerIp: 4 });
   const sockets = [];
 
   for (let i = 0; i < 4; i++) {
-    sockets.push(await openRaw(origin, {
-      origin: front.origin,
-      headers: { Host: front.host, 'X-Forwarded-For': '198.51.100.1, 203.0.113.10' },
-    }));
+    sockets.push(
+      await openRaw(origin, {
+        origin: front.origin,
+        headers: { Host: front.host, 'X-Forwarded-For': '198.51.100.1, 203.0.113.10' },
+      }),
+    );
   }
   // Rightmost valid IP (203.0.113.10) is capped at 4 even if the leftmost spoofed IP changes.
   await expectUpgradeStatus(origin, 429, {
@@ -649,10 +764,12 @@ test('global connection cap rejects excess upgrades with 503 across distinct pro
 
   // Distinct proxied client IP fills the remaining 4 slots up to the global cap of 8.
   for (let i = 0; i < 4; i++) {
-    sockets.push(await openRaw(origin, {
-      origin: front.origin,
-      headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.11' },
-    }));
+    sockets.push(
+      await openRaw(origin, {
+        origin: front.origin,
+        headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.11' },
+      }),
+    );
   }
   // A third distinct IP hits the global cap (503 Service Unavailable).
   await expectUpgradeStatus(origin, 503, {
@@ -663,7 +780,7 @@ test('global connection cap rejects excess upgrades with 503 across distinct pro
   for (const s of sockets) if (s.readyState === WebSocket.OPEN) s.terminate();
 });
 
-test('unjoined sockets are closed after the pre-join timeout while joined sockets stay open', async t => {
+test('unjoined sockets are closed after the pre-join timeout while joined sockets stay open', async (t) => {
   const { origin } = await start(t, 0, null, { preJoinTimeoutMs: 120 });
   const joined = await connect(origin, 'Alma');
   const idle = await openRaw(origin);
@@ -671,12 +788,12 @@ test('unjoined sockets are closed after the pre-join timeout while joined socket
   assert.equal(code, 1008);
 
   // Joined socket remains open well past the pre-join timeout.
-  await new Promise(resolve => setTimeout(resolve, 180));
+  await new Promise((resolve) => setTimeout(resolve, 180));
   assert.equal(joined.wire.readyState, WebSocket.OPEN);
   joined.wire.terminate();
 });
 
-test('one IP cannot claim all 24 slots and rejected joins close the socket after sending error', async t => {
+test('one IP cannot claim all 24 slots and rejected joins close the socket after sending error', async (t) => {
   const { origin } = await start(t);
 
   // Invalid name returns error packet and closes with 1008.
@@ -694,7 +811,7 @@ test('one IP cannot claim all 24 slots and rejected joins close the socket after
   for (const p of players) p.wire.terminate();
 });
 
-test('room-full join delivers an error packet and closes the rejected socket', async t => {
+test('room-full join delivers an error packet and closes the rejected socket', async (t) => {
   const front = new URL('https://district.example:8443');
   const { origin } = await start(t, 0, front);
   const joined = [];
@@ -702,10 +819,12 @@ test('room-full join delivers an error packet and closes the rejected socket', a
   // Fill all 24 room slots across 6 distinct proxied IPs (4 players each).
   for (let i = 0; i < 24; i++) {
     const ip = `203.0.113.${10 + Math.floor(i / 4)}`;
-    joined.push(await connect(origin, `Visitor-${i + 1}`, {
-      origin: front.origin,
-      headers: { Host: front.host, 'X-Forwarded-For': ip },
-    }));
+    joined.push(
+      await connect(origin, `Visitor-${i + 1}`, {
+        origin: front.origin,
+        headers: { Host: front.host, 'X-Forwarded-For': ip },
+      }),
+    );
   }
 
   // A 25th visitor from a fresh IP receives the room-full error and the server closes its socket.
@@ -719,7 +838,7 @@ test('room-full join delivers an error packet and closes the rejected socket', a
   for (const p of joined) p.wire.terminate();
 });
 
-test('rapid chat messages send chat_rate_limited to the sender without closing the socket or broadcasting', async t => {
+test('rapid chat messages send chat_rate_limited to the sender without closing the socket or broadcasting', async (t) => {
   let fakeNow = 50_000;
   t.mock.method(performance, 'now', () => fakeNow);
 
@@ -737,16 +856,23 @@ test('rapid chat messages send chat_rate_limited to the sender without closing t
   sender.send({ type: 'chat', text: 'Too fast!' });
   const limited = await sender.take('chat_rate_limited');
   assert.equal(limited.type, 'chat_rate_limited');
-  assert.ok(limited.retryAfterMs > 0 && limited.retryAfterMs <= 320, `expected retryAfterMs in (0, 320], got ${limited.retryAfterMs}`);
+  assert.ok(
+    limited.retryAfterMs > 0 && limited.retryAfterMs <= 320,
+    `expected retryAfterMs in (0, 320], got ${limited.retryAfterMs}`,
+  );
   assert.equal(typeof limited.message, 'string');
   assert.ok(limited.message.length > 0);
-  assert.equal(sender.wire.readyState, WebSocket.OPEN, 'rate-limited sender socket must remain open');
+  assert.equal(
+    sender.wire.readyState,
+    WebSocket.OPEN,
+    'rate-limited sender socket must remain open',
+  );
 
   // After the cooldown passes, another chat message succeeds and only the allowed messages reach the observer.
   fakeNow += 350;
   sender.send({ type: 'chat', text: 'After cooldown' });
   assert.equal((await sender.take('chat')).text, 'After cooldown');
   assert.equal((await observer.take('chat')).text, 'After cooldown');
-  assert.equal(observer.inbox.filter(m => m.type === 'chat_rate_limited').length, 0);
-  assert.equal(observer.inbox.filter(m => m.type === 'chat').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'chat_rate_limited').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'chat').length, 0);
 });

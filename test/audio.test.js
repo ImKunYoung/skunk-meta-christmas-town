@@ -34,16 +34,29 @@ test('speaker attenuation drops steeply and hits exact silence outside the narro
 });
 
 test('evaluateSpeakers plays right next to a speaker and goes completely silent once outside range', () => {
-  const bridge = speakers.find(s => s.id === 'spk-bridge-south');
+  const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
   assert.ok(bridge, 'expected spk-bridge-south');
 
-  const atSpeaker = evaluateSpeakers({ x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 });
+  const atSpeaker = evaluateSpeakers({
+    x: bridge.x,
+    north: bridge.north,
+    floor: bridge.floor,
+    yaw: 0,
+  });
   assert.equal(atSpeaker.activeTheme, bridge.theme);
   assert.equal(atSpeaker.activeSpeaker, bridge.name);
-  assert.ok(atSpeaker.presence >= 0.95, `expected strong presence at speaker, got ${atSpeaker.presence}`);
+  assert.ok(
+    atSpeaker.presence >= 0.95,
+    `expected strong presence at speaker, got ${atSpeaker.presence}`,
+  );
 
   // Walking just past the narrow radius along Marigold Bridge must be completely silent (no global echo)
-  const justOutside = evaluateSpeakers({ x: bridge.x, north: bridge.north + bridge.radius + 0.5, floor: bridge.floor, yaw: 0 });
+  const justOutside = evaluateSpeakers({
+    x: bridge.x,
+    north: bridge.north + bridge.radius + 0.5,
+    floor: bridge.floor,
+    yaw: 0,
+  });
   assert.equal(justOutside.presence, 0);
   assert.equal(justOutside.totalW, 0);
   assert.deepEqual(justOutside.top2, []);
@@ -51,12 +64,20 @@ test('evaluateSpeakers plays right next to a speaker and goes completely silent 
   assert.equal(justOutside.activeTheme, '');
 
   // Different vertical terrace above/below must not bleed through
-  const differentFloor = evaluateSpeakers({ x: bridge.x, north: bridge.north, floor: bridge.floor + 4.0, yaw: 0 });
+  const differentFloor = evaluateSpeakers({
+    x: bridge.x,
+    north: bridge.north,
+    floor: bridge.floor + 4.0,
+    yaw: 0,
+  });
   assert.equal(differentFloor.presence, 0);
 });
 
 test('NPC proximity music range is tightly localized within 4.5 metres', () => {
-  assert.ok(NPC_AUDIO_MAX_DIST <= 4.5, `expected NPC_AUDIO_MAX_DIST <= 4.5m, got ${NPC_AUDIO_MAX_DIST}`);
+  assert.ok(
+    NPC_AUDIO_MAX_DIST <= 4.5,
+    `expected NPC_AUDIO_MAX_DIST <= 4.5m, got ${NPC_AUDIO_MAX_DIST}`,
+  );
   assert.equal(npcAttenuation(0), 1);
   assert.equal(npcAttenuation(NPC_AUDIO_REF_DIST), 1);
   const near = npcAttenuation(2.5);
@@ -73,7 +94,7 @@ test('audio engine initializes without forcing a theme active before approaching
   assert.equal(audio.musicVolume, 1);
 });
 
-test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master gain', t => {
+test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master gain', (t) => {
   const previousWindow = globalThis.window;
   const gainNodes = [];
 
@@ -89,7 +110,9 @@ test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master 
   }
 
   class FakeNode {
-    connect(dest) { return dest; }
+    connect(dest) {
+      return dest;
+    }
   }
 
   class FakeGainNode extends FakeNode {
@@ -116,13 +139,19 @@ test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master 
       node.release = new FakeAudioParam();
       return node;
     }
-    createGain() { return new FakeGainNode(); }
-    createConvolver() { return new FakeNode(); }
-    createBuffer(channels, length) {
+    createGain() {
+      return new FakeGainNode();
+    }
+    createConvolver() {
+      return new FakeNode();
+    }
+    createBuffer(_channels, length) {
       const data = new Float32Array(length);
       return { getChannelData: () => data };
     }
-    resume() { return Promise.resolve(); }
+    resume() {
+      return Promise.resolve();
+    }
   }
 
   globalThis.window = { AudioContext: FakeAudioContext };
@@ -163,14 +192,24 @@ function createFakeAudioEnv() {
   const instances = [];
   const makeParam = (initial = 0) => ({
     value: initial,
-    setValueAtTime(v) { this.value = v; },
-    linearRampToValueAtTime(v) { this.value = v; },
-    exponentialRampToValueAtTime(v) { this.value = v; },
-    setTargetAtTime(v) { this.value = v; },
+    setValueAtTime(v) {
+      this.value = v;
+    },
+    linearRampToValueAtTime(v) {
+      this.value = v;
+    },
+    exponentialRampToValueAtTime(v) {
+      this.value = v;
+    },
+    setTargetAtTime(v) {
+      this.value = v;
+    },
   });
   const makeNode = (extra = {}) => ({
     ...extra,
-    connect(dest) { return dest; },
+    connect(dest) {
+      return dest;
+    },
     disconnect() {},
   });
 
@@ -202,7 +241,7 @@ function createFakeAudioEnv() {
     }
     createBuffer(channels, length) {
       const data = Array.from({ length: channels }, () => new Float32Array(length));
-      return { getChannelData: ch => data[ch] };
+      return { getChannelData: (ch) => data[ch] };
     }
     createStereoPanner() {
       return makeNode({ pan: makeParam(0) });
@@ -216,7 +255,9 @@ function createFakeAudioEnv() {
         type: 'sine',
         frequency: makeParam(440),
         detune: makeParam(0),
-        start() { ctx.oscillatorStarts += 1; },
+        start() {
+          ctx.oscillatorStarts += 1;
+        },
         stop() {},
       });
     }
@@ -244,7 +285,7 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
   globalThis.window = { AudioContext: FakeAudioContext };
   try {
     const audio = createCocoAudio();
-    const bridge = speakers.find(s => s.id === 'spk-bridge-south');
+    const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
     assert.ok(bridge, 'expected spk-bridge-south');
 
     // Suspending before unlock should be a safe no-op and must not construct an AudioContext.
@@ -261,7 +302,10 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
     assert.equal(audio.activeSpeaker, bridge.name);
     assert.equal(audio.activeTheme, bridge.theme);
     const startsWhileActive = ctx.oscillatorStarts;
-    assert.ok(startsWhileActive > 0, 'expected notes to be scheduled while unlocked near a speaker');
+    assert.ok(
+      startsWhileActive > 0,
+      'expected notes to be scheduled while unlocked near a speaker',
+    );
 
     // Suspending stops the context, clears active speaker/theme, and halts further scheduling.
     audio.suspend();
@@ -272,7 +316,11 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
 
     ctx.currentTime += 1.0;
     audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
-    assert.equal(ctx.oscillatorStarts, startsWhileActive, 'no notes should schedule while suspended');
+    assert.equal(
+      ctx.oscillatorStarts,
+      startsWhileActive,
+      'no notes should schedule while suspended',
+    );
     assert.equal(audio.activeSpeaker, '');
     assert.equal(audio.activeTheme, '');
 
@@ -301,7 +349,7 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
   globalThis.window = { AudioContext: FakeAudioContext };
   try {
     const audio = createCocoAudio();
-    const bridge = speakers.find(s => s.id === 'spk-bridge-south');
+    const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
     audio.unlock();
     audio.toggleMute();
     assert.equal(audio.muted, true);
@@ -317,14 +365,22 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
     const startsBefore = instances[0].oscillatorStarts;
     instances[0].currentTime += 0.5;
     audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
-    assert.equal(instances[0].oscillatorStarts, startsBefore, 'muted audio must not schedule notes after rejoin');
+    assert.equal(
+      instances[0].oscillatorStarts,
+      startsBefore,
+      'muted audio must not schedule notes after rejoin',
+    );
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
 });
 
-function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'running', resumeMode = 'resolve' } = {}) {
+function createMockAudioEnv({
+  supportsStereoPanner = true,
+  initialState = 'running',
+  resumeMode = 'resolve',
+} = {}) {
   const nodes = [];
   const panners = [];
   const scheduled = [];
@@ -334,7 +390,9 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
   function makeParam(initial = 0, onSet = null) {
     let val = initial;
     return {
-      get value() { return val; },
+      get value() {
+        return val;
+      },
       set value(v) {
         val = v;
         if (onSet) onSet(v);
@@ -343,9 +401,15 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
         val = v;
         if (onSet) onSet(v);
       },
-      linearRampToValueAtTime(v) { val = v; },
-      exponentialRampToValueAtTime(v) { val = v; },
-      setTargetAtTime(v) { val = v; },
+      linearRampToValueAtTime(v) {
+        val = v;
+      },
+      exponentialRampToValueAtTime(v) {
+        val = v;
+      },
+      setTargetAtTime(v) {
+        val = v;
+      },
     };
   }
 
@@ -402,7 +466,12 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
     }
     createBuffer(channels, length, rate) {
       const data = Array.from({ length: channels }, () => new Float32Array(length));
-      return { numberOfChannels: channels, length, sampleRate: rate, getChannelData: ch => data[ch] };
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate: rate,
+        getChannelData: (ch) => data[ch],
+      };
     }
     createDynamicsCompressor() {
       const n = new MockNode('DynamicsCompressorNode');
@@ -437,7 +506,9 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
       n.frequency = makeParam(440);
       n.onended = null;
       n.ended = false;
-      n.start = (t = this.currentTime) => { n.startTime = t; };
+      n.start = (t = this.currentTime) => {
+        n.startTime = t;
+      };
       n.stop = (t = this.currentTime) => {
         n.stopTime = t;
         scheduled.push(n);
@@ -454,7 +525,9 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
         n.stopTime = t + dur;
         scheduled.push(n);
       };
-      n.stop = (t = this.currentTime) => { n.stopTime = t; };
+      n.stop = (t = this.currentTime) => {
+        n.stopTime = t;
+      };
       return n;
     }
   }
@@ -462,10 +535,14 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
   if (supportsStereoPanner) {
     MockAudioContext.prototype.createStereoPanner = function createStereoPanner() {
       const n = new MockNode('StereoPannerNode');
-      n.pan = makeParam(0, v => {
+      n.pan = makeParam(0, (v) => {
         // Verify panner is never reassigned while an attached source is still active
         const activeCount = activeSourcesByPanner.get(n) ?? 0;
-        assert.equal(activeCount, 0, 'pooled panner must not be reassigned while voices are still active');
+        assert.equal(
+          activeCount,
+          0,
+          'pooled panner must not be reassigned while voices are still active',
+        );
         pannerUsageEvents.push({ panner: n, pan: v, time: this.currentTime });
       });
       panners.push(n);
@@ -504,7 +581,10 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
       if (!src.ended && src.stopTime !== undefined && src.stopTime <= nextTime) {
         src.ended = true;
         if (src._panner) {
-          activeSourcesByPanner.set(src._panner, Math.max(0, (activeSourcesByPanner.get(src._panner) ?? 1) - 1));
+          activeSourcesByPanner.set(
+            src._panner,
+            Math.max(0, (activeSourcesByPanner.get(src._panner) ?? 1) - 1),
+          );
         }
         if (fireEnded && typeof src.onended === 'function') {
           src.onended();
@@ -518,7 +598,9 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
     globalThis.window = { AudioContext: MockAudioContext };
     try {
       return fn({
-        get ctx() { return ctxInstance; },
+        get ctx() {
+          return ctxInstance;
+        },
         nodes,
         panners,
         scheduled,
@@ -537,21 +619,36 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
 
 test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, and disconnect finished voices onended', () => {
   const { withMockWindow } = createMockAudioEnv();
-  withMockWindow(env => {
+  withMockWindow((env) => {
     const audio = createCocoAudio();
     audio.unlock();
 
-    const spk = speakers.find(s => s.theme === 'plaza_fiesta') || speakers[0];
+    const spk = speakers.find((s) => s.theme === 'plaza_fiesta') || speakers[0];
     const agents = [
-      { def: { id: 'npc-guitar', prop: 'guitar' }, x: spk.x + 1.1, north: spk.north + 0.4, floor: spk.floor },
-      { def: { id: 'npc-coffee', prop: 'coffee' }, x: spk.x - 1.2, north: spk.north + 0.6, floor: spk.floor },
+      {
+        def: { id: 'npc-guitar', prop: 'guitar' },
+        x: spk.x + 1.1,
+        north: spk.north + 0.4,
+        floor: spk.floor,
+      },
+      {
+        def: { id: 'npc-coffee', prop: 'coffee' },
+        x: spk.x - 1.2,
+        north: spk.north + 0.6,
+        floor: spk.floor,
+      },
     ];
 
     const dt = 1 / 60;
     for (let f = 0; f < 60 * 6; f++) {
       const t = f * dt;
       env.advanceTo(t);
-      const listener = { x: spk.x + Math.sin(t) * 0.4, north: spk.north, floor: spk.floor, yaw: t * 0.25 };
+      const listener = {
+        x: spk.x + Math.sin(t) * 0.4,
+        north: spk.north,
+        floor: spk.floor,
+        yaw: t * 0.25,
+      };
       audio.update(dt, listener, agents);
       audio.stepMovement(3.25 * dt, f % 120 < 60 ? 'Cenote Cave' : 'Plaza of Memories', false);
       if (f === 60 || f === 180 || f === 300) {
@@ -564,16 +661,28 @@ test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, 
     env.advanceTo(12.0);
 
     // Total panners created must stay bounded and far smaller than total panner leases
-    assert.ok(env.pannerUsageEvents.length >= 40, `expected 40+ panned events, got ${env.pannerUsageEvents.length}`);
+    assert.ok(
+      env.pannerUsageEvents.length >= 40,
+      `expected 40+ panned events, got ${env.pannerUsageEvents.length}`,
+    );
     assert.ok(env.panners.length < 32, `expected live panners < 32, got ${env.panners.length}`);
-    assert.ok(env.panners.length < env.pannerUsageEvents.length / 2, 'expected panner-send pairs to be reused');
+    assert.ok(
+      env.panners.length < env.pannerUsageEvents.length / 2,
+      'expected panner-send pairs to be reused',
+    );
 
     // Verify exact unquantized pan values (clamped to [-0.85, 0.85]) and reverb send gains
     for (const evt of env.pannerUsageEvents) {
-      assert.ok(evt.pan >= -0.85 && evt.pan <= 0.85, `pan ${evt.pan} must stay within [-0.85, 0.85]`);
+      assert.ok(
+        evt.pan >= -0.85 && evt.pan <= 0.85,
+        `pan ${evt.pan} must stay within [-0.85, 0.85]`,
+      );
     }
-    const distinctPans = new Set(env.pannerUsageEvents.map(e => Number(e.pan.toFixed(4))));
-    assert.ok(distinctPans.size >= 5, `expected continuous unquantized pan values, got ${distinctPans.size}`);
+    const distinctPans = new Set(env.pannerUsageEvents.map((e) => Number(e.pan.toFixed(4))));
+    assert.ok(
+      distinctPans.size >= 5,
+      `expected continuous unquantized pan values, got ${distinctPans.size}`,
+    );
 
     // Verify cave vs stone footstep reverb amounts were applied on sfxBus send gain
     const sendGains = new Set();
@@ -588,7 +697,7 @@ test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, 
 
     // Every ephemeral voice node (excluding 7 static graph nodes + 2 * pooled panners) must be disconnected
     const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
-    const livePanners = env.panners.filter(p => p.disconnectCalls === 0).length;
+    const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
     assert.ok(totalDisconnects > 0, 'expected non-zero .disconnect() calls');
     assert.equal(
       env.nodes.length - totalDisconnects,
@@ -600,7 +709,7 @@ test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, 
 
 test('overflow panner-send pairs disconnect both nodes when bursts exceed per-bus pool cap', () => {
   const { withMockWindow } = createMockAudioEnv();
-  withMockWindow(env => {
+  withMockWindow((env) => {
     const audio = createCocoAudio();
     audio.unlock();
 
@@ -613,8 +722,8 @@ test('overflow panner-send pairs disconnect both nodes when bursts exceed per-bu
 
     // Finish all chimes; excess pairs beyond the per-bus cap (10) must be disconnected
     env.advanceTo(2.0);
-    const disconnectedPanners = env.panners.filter(p => p.disconnectCalls === 1);
-    const retainedPanners = env.panners.filter(p => p.disconnectCalls === 0);
+    const disconnectedPanners = env.panners.filter((p) => p.disconnectCalls === 1);
+    const retainedPanners = env.panners.filter((p) => p.disconnectCalls === 0);
     assert.equal(retainedPanners.length, 10, 'expected per-bus pool to retain at most 10 pairs');
     assert.equal(disconnectedPanners.length, 5, 'expected 5 overflow panners to disconnect');
 
@@ -628,7 +737,7 @@ test('overflow panner-send pairs disconnect both nodes when bursts exceed per-bu
 
 test('fallback reclamation reclaims panner-send pairs and disconnects voices when onended does not fire', () => {
   const { withMockWindow } = createMockAudioEnv();
-  withMockWindow(env => {
+  withMockWindow((env) => {
     const audio = createCocoAudio();
     audio.unlock();
 
@@ -638,8 +747,11 @@ test('fallback reclamation reclaims panner-send pairs and disconnects voices whe
     assert.equal(env.panners.length, 1);
 
     const leakedSources = [...env.scheduled];
-    const cachedHandlers = leakedSources.map(s => s.onended);
-    assert.ok(cachedHandlers.every(fn => typeof fn === 'function'), 'expected onended handlers attached');
+    const cachedHandlers = leakedSources.map((s) => s.onended);
+    assert.ok(
+      cachedHandlers.every((fn) => typeof fn === 'function'),
+      'expected onended handlers attached',
+    );
 
     // Advance past scheduled end + grace period WITHOUT firing onended
     env.advanceTo(2.0, { fireEnded: false });
@@ -649,14 +761,22 @@ test('fallback reclamation reclaims panner-send pairs and disconnects voices whe
     env.trackStartedSources();
     assert.equal(env.panners.length, 1, 'stale panner-send pair must be reclaimed and reused');
     for (const src of leakedSources) {
-      assert.equal(src.disconnectCalls, 1, 'stale voice source must be disconnected during fallback reclamation');
+      assert.equal(
+        src.disconnectCalls,
+        1,
+        'stale voice source must be disconnected during fallback reclamation',
+      );
       assert.equal(src.onended, null, 'stale onended handler must be cleared');
     }
 
     // Invoking a delayed cached onended handler must be a safe no-op
     const disconnectsBeforeLateEvent = leakedSources[0].disconnectCalls;
     cachedHandlers[0]();
-    assert.equal(leakedSources[0].disconnectCalls, disconnectsBeforeLateEvent, 'late onended must not double-disconnect');
+    assert.equal(
+      leakedSources[0].disconnectCalls,
+      disconnectsBeforeLateEvent,
+      'late onended must not double-disconnect',
+    );
 
     env.advanceTo(4.0);
   });
@@ -664,7 +784,7 @@ test('fallback reclamation reclaims panner-send pairs and disconnects voices whe
 
 test('falls back to raw bus when createStereoPanner is unavailable while still disconnecting voices onended', () => {
   const { withMockWindow } = createMockAudioEnv({ supportsStereoPanner: false });
-  withMockWindow(env => {
+  withMockWindow((env) => {
     const audio = createCocoAudio();
     audio.unlock();
 
@@ -672,12 +792,20 @@ test('falls back to raw bus when createStereoPanner is unavailable while still d
     audio.stepMovement(1.0, 'Plaza of Memories', false);
     env.trackStartedSources();
 
-    assert.equal(env.panners.length, 0, 'expected no StereoPannerNode allocations when unsupported');
+    assert.equal(
+      env.panners.length,
+      0,
+      'expected no StereoPannerNode allocations when unsupported',
+    );
     assert.ok(env.scheduled.length > 0, 'expected voices to still be scheduled on raw bus');
 
     env.advanceTo(2.0);
     for (const src of env.scheduled) {
-      assert.equal(src.disconnectCalls, 1, 'expected voice source to disconnect onended even on raw bus fallback');
+      assert.equal(
+        src.disconnectCalls,
+        1,
+        'expected voice source to disconnect onended even on raw bus fallback',
+      );
     }
   });
 });
@@ -687,7 +815,7 @@ test('audio.active and onStateChange track AudioContext running state and mute t
   withMockWindow(() => {
     const audio = createCocoAudio();
     const states = [];
-    const unsubscribe = audio.onStateChange(active => states.push(active));
+    const unsubscribe = audio.onStateChange((active) => states.push(active));
 
     assert.equal(audio.active, false, 'audio must be inactive before unlock()');
 
@@ -713,10 +841,10 @@ test('audio.active and onStateChange track AudioContext running state and mute t
 
 test('audio.active stays false when AudioContext.resume() rejects or stays suspended until running', async () => {
   const rejectedEnv = createMockAudioEnv({ initialState: 'suspended', resumeMode: 'reject' });
-  await rejectedEnv.withMockWindow(async env => {
+  await rejectedEnv.withMockWindow(async (env) => {
     const audio = createCocoAudio();
     const states = [];
-    audio.onStateChange(active => states.push(active));
+    audio.onStateChange((active) => states.push(active));
 
     audio.unlock();
     await Promise.resolve();
@@ -739,7 +867,7 @@ test('audio.active stays false when AudioContext.resume() rejects or stays suspe
   await asyncEnv.withMockWindow(async () => {
     const audio = createCocoAudio();
     const states = [];
-    audio.onStateChange(active => states.push(active));
+    audio.onStateChange((active) => states.push(active));
 
     audio.unlock();
     assert.equal(audio.active, false, 'audio stays inactive while resume promise is pending');

@@ -1,6 +1,6 @@
 export const VOICE_RATE = 8_000;
 export const VOICE_FRAME_MS = 40;
-export const VOICE_SAMPLES = VOICE_RATE * VOICE_FRAME_MS / 1_000;
+export const VOICE_SAMPLES = (VOICE_RATE * VOICE_FRAME_MS) / 1_000;
 export const VOICE_ID_BYTES = 36; // Room UUID in ASCII.
 export const VOICE_HEADER_BYTES = VOICE_ID_BYTES + 1;
 export const VOICE_BACKLOG = 2_048;
@@ -12,7 +12,9 @@ export function voiceVolume(a, b, heightDifference) {
   const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
   if (distanceSquared >= SILENT_METRES ** 2) return 0;
   if (distanceSquared <= FULL_VOLUME_METRES ** 2) return 255;
-  return Math.round(255 * (SILENT_METRES - Math.sqrt(distanceSquared)) / (SILENT_METRES - FULL_VOLUME_METRES));
+  return Math.round(
+    (255 * (SILENT_METRES - Math.sqrt(distanceSquared))) / (SILENT_METRES - FULL_VOLUME_METRES),
+  );
 }
 
 // G.711 µ-law: one byte per sample, about 8 KB/s per speaking visitor.

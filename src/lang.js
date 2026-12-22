@@ -1,7 +1,9 @@
 const HANGUL_RE = /[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/;
 const SPANISH_DIACRITIC_RE = /[áéíóúüñ¡¿ÁÉÍÓÚÜÑ]/;
-const SPANISH_MARKER_RE = /\b(?:de\s+(?:la|las|los)|del|Pan\s+de\s+Muerto|Abuelita|Alebrije|Arco|Avenida|Bajada|Barrio|Calle|Camino|Ciudad|Corredor|Cuesta|Escalera|Escalinata|Gruta|Mausoleo|Mercado|Mirador|Oriente|Palacio|Pasaje|Paseo|Poniente|Puente|Puerta|Rampa|Sala|Santuario|Sendero|Subida|Supermercado|Terrazas)\b/i;
-const ENGLISH_ACTION_PREFIX_RE = /^(?:Sit|Drink|Sip|Sample|Strum|Echo|Enjoy|Do|Switch|Ring|Launch|Light|Resonate|Encore|Stand|Exit|Talk)\b/;
+const SPANISH_MARKER_RE =
+  /\b(?:de\s+(?:la|las|los)|del|Pan\s+de\s+Muerto|Abuelita|Alebrije|Arco|Avenida|Bajada|Barrio|Calle|Camino|Ciudad|Corredor|Cuesta|Escalera|Escalinata|Gruta|Mausoleo|Mercado|Mirador|Oriente|Palacio|Pasaje|Paseo|Poniente|Puente|Puerta|Rampa|Sala|Santuario|Sendero|Subida|Supermercado|Terrazas)\b/i;
+const ENGLISH_ACTION_PREFIX_RE =
+  /^(?:Sit|Drink|Sip|Sample|Strum|Echo|Enjoy|Do|Switch|Ring|Launch|Light|Resonate|Encore|Stand|Exit|Talk)\b/;
 const ENGLISH_TRANSIT_PREFIX_RE = /^(Board|Ride|Disembark at)(\s+)(.+)$/;
 const PAREN_SUFFIX_RE = /^(.+?)(\s*\()([^()]+)(\))$/;
 
@@ -31,7 +33,10 @@ function segmentPart(part) {
     const [, head, open, inner, close] = parenMatch;
     const headLang = detectSegmentLang(head);
     const innerLang = detectSegmentLang(inner);
-    if (headLang !== innerLang && (headLang === 'ko' || innerLang === 'ko' || (headLang === 'es' && innerLang === null))) {
+    if (
+      headLang !== innerLang &&
+      (headLang === 'ko' || innerLang === 'ko' || (headLang === 'es' && innerLang === null))
+    ) {
       const headSeg = headLang ? { text: head, lang: headLang } : head;
       const innerSeg = innerLang ? { text: inner, lang: innerLang } : inner;
       return [headSeg, open, innerSeg, close];
@@ -77,11 +82,7 @@ export function segmentText(text) {
  * Build structured segments for a bilingual `{ es, ko }` route caption.
  */
 export function captionSegments(entry) {
-  return [
-    { text: entry.es, lang: 'es' },
-    ' · ',
-    { text: entry.ko, lang: 'ko' },
-  ];
+  return [{ text: entry.es, lang: 'es' }, ' · ', { text: entry.ko, lang: 'ko' }];
 }
 
 /**

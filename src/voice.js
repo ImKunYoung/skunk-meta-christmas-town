@@ -1,6 +1,13 @@
-import captureUrl from './voice-capture.js?worker&url';
+import {
+  decodeSample,
+  VOICE_BACKLOG,
+  VOICE_HEADER_BYTES,
+  VOICE_ID_BYTES,
+  VOICE_RATE,
+  VOICE_SAMPLES,
+} from '../shared/voice.js';
 import { t } from './i18n.js';
-import { decodeSample, VOICE_BACKLOG, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
+import captureUrl from './voice-capture.js?worker&url';
 
 const decoder = new TextDecoder();
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
@@ -44,10 +51,12 @@ export function createVoice(initialConnection, showMic) {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       return devices
-        .filter(device => device.kind === 'audioinput')
+        .filter((device) => device.kind === 'audioinput')
         .map((device, index) => ({
           deviceId: device.deviceId,
-          label: device.label || (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
+          label:
+            device.label ||
+            (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
         }));
     } catch {
       return [];
@@ -111,7 +120,7 @@ export function createVoice(initialConnection, showMic) {
       stream.getAudioTracks()[0].addEventListener('ended', () => {
         if (capture === attempt) stop(t('voice.disconnected'));
       });
-      worklet ??= context.audioWorklet.addModule(captureUrl).catch(error => {
+      worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
         worklet = undefined;
         throw error;
       });
@@ -120,7 +129,11 @@ export function createVoice(initialConnection, showMic) {
       const input = context.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
-        if (capture === attempt && connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+        if (
+          capture === attempt &&
+          connection?.readyState === WebSocket.OPEN &&
+          connection.bufferedAmount < VOICE_BACKLOG
+        ) {
           connection.send(data);
         }
       };
@@ -129,7 +142,8 @@ export function createVoice(initialConnection, showMic) {
       sendMic(true);
       showMic('on');
     } catch (error) {
-      if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
+      if (capture === attempt)
+        stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
     }
   }
 
@@ -164,7 +178,8 @@ export function createVoice(initialConnection, showMic) {
   }
 
   function receive(data) {
-    if (context?.state !== 'running' || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
+    if (context?.state !== 'running' || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES)
+      return;
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
     const now = context.currentTime;
@@ -174,7 +189,8 @@ export function createVoice(initialConnection, showMic) {
     const scale = frame[VOICE_ID_BYTES] / 255;
     const buffer = context.createBuffer(1, VOICE_SAMPLES, VOICE_RATE);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
+    for (let i = 0; i < samples.length; i++)
+      samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(voiceGain ?? context.destination);
@@ -190,9 +206,13 @@ export function createVoice(initialConnection, showMic) {
     setVolume,
     listInputDevices,
     setInputDevice,
-    get volume() { return volume; },
-    get inputDeviceId() { return selectedDeviceId; },
-    forget: id => scheduled.delete(id),
+    get volume() {
+      return volume;
+    },
+    get inputDeviceId() {
+      return selectedDeviceId;
+    },
+    forget: (id) => scheduled.delete(id),
     close() {
       connection = null;
       stop();

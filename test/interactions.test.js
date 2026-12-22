@@ -2,11 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
-import {
-  rankCandidates,
-  resolveSelectedAction,
-  scoreCandidate,
-} from '../src/interactions.js';
+import { benches, spots, transit } from '../shared/navigation.js';
+import { CABLE_CYCLE, STATION_DWELL, TROLLEY_SPEED } from '../shared/transit.js';
+import { rankCandidates, resolveSelectedAction, scoreCandidate } from '../src/interactions.js';
 import {
   CABLE_DOCK_THRESHOLD,
   computeCableCarEta,
@@ -15,8 +13,6 @@ import {
   isCableCarDocked,
   isTrolleyDocked,
 } from '../src/transit.js';
-import { benches, spots, transit } from '../shared/navigation.js';
-import { CABLE_CYCLE, STATION_DWELL, TROLLEY_SPEED } from '../shared/transit.js';
 
 const district = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
@@ -24,17 +20,47 @@ const district = JSON.parse(
 
 test('scored selector favors looked-at meeting screen or host over adjacent chairs', () => {
   const player = { x: 152.6, north: 63.6, floor: -3.6 };
-  const screen = { id: 'spot:meeting-consejo', type: 'spot', x: 154, north: 61.2, maxDist: 6.2, label: 'Switch Slide' };
-  const chair = { id: 'bench:c1', type: 'bench', bench: { name: 'Seat' }, x: 151.8, north: 63.0, maxDist: 2.45, label: 'Sit' };
-  const chair2 = { id: 'bench:c2', type: 'bench', bench: { name: 'Seat' }, x: 151.8, north: 65.2, maxDist: 2.45, label: 'Sit' };
-  const host = { id: 'npc:luis', type: 'npc', x: 154.0, north: 65.0, maxDist: 3.6, label: 'Talk to Arquitecto Luis' };
+  const screen = {
+    id: 'spot:meeting-consejo',
+    type: 'spot',
+    x: 154,
+    north: 61.2,
+    maxDist: 6.2,
+    label: 'Switch Slide',
+  };
+  const chair = {
+    id: 'bench:c1',
+    type: 'bench',
+    bench: { name: 'Seat' },
+    x: 151.8,
+    north: 63.0,
+    maxDist: 2.45,
+    label: 'Sit',
+  };
+  const chair2 = {
+    id: 'bench:c2',
+    type: 'bench',
+    bench: { name: 'Seat' },
+    x: 151.8,
+    north: 65.2,
+    maxDist: 2.45,
+    label: 'Sit',
+  };
+  const host = {
+    id: 'npc:luis',
+    type: 'npc',
+    x: 154.0,
+    north: 65.0,
+    maxDist: 3.6,
+    label: 'Talk to Arquitecto Luis',
+  };
 
   // Look straight at the presentation screen (southeast) while chairs sit to the west/northwest
   const yawToScreen = Math.atan2(screen.x - player.x, screen.north - player.north);
   const rankedLookingAtScreen = rankCandidates([chair, chair2, host, screen], player, yawToScreen);
   assert.equal(rankedLookingAtScreen[0].id, screen.id);
   // Identical chair group should be deduplicated to a single bench entry
-  assert.equal(rankedLookingAtScreen.filter(c => c.type === 'bench').length, 1);
+  assert.equal(rankedLookingAtScreen.filter((c) => c.type === 'bench').length, 1);
 
   // Turn to look straight at Arquitecto Luis
   const yawToHost = Math.atan2(host.x - player.x, host.north - player.north);
@@ -66,7 +92,10 @@ test('scored selector applies stability hysteresis and keeps stand as default wh
   // Manual cycling pins selection while candidate remains available
   const pinned = resolveSelectedAction(seatedRanked, right.id);
   assert.equal(pinned.active.id, right.id);
-  assert.equal(pinned.index, seatedRanked.findIndex(c => c.id === right.id));
+  assert.equal(
+    pinned.index,
+    seatedRanked.findIndex((c) => c.id === right.id),
+  );
 
   // If pinned candidate leaves range, falls back to index 0
   const fallback = resolveSelectedAction(seatedRanked, 'npc:gone');
@@ -81,7 +110,11 @@ test('arrival-gated transit blocks boarding when empty, computes live ETAs, and 
   // Advance to a mid-route moment where no trolley is docked at Estación Central
   sys.update(20, 0.016);
   const central = transit.trolley.stations[0];
-  const emptyCentral = sys.nearestBoardable(central.platform[0], central.platform[1], central.platform[2]);
+  const emptyCentral = sys.nearestBoardable(
+    central.platform[0],
+    central.platform[1],
+    central.platform[2],
+  );
   assert.equal(emptyCentral.length, 1);
   assert.equal(emptyCentral[0].kind, 'trolley');
   assert.equal(emptyCentral[0].boardable, false);
@@ -91,7 +124,7 @@ test('arrival-gated transit blocks boarding when empty, computes live ETAs, and 
   // At Crown Hub [-24, 158, 8.1] at t = 0: cabin 0 of BOTH teleferico-norte and teleferico-este is docked at start (u = 0)
   sys.update(0, 0.016);
   const crownMatches = sys.nearestBoardable(-24, 158, 8.1);
-  const lineIds = crownMatches.map(m => m.lineId).sort();
+  const lineIds = crownMatches.map((m) => m.lineId).sort();
   assert.deepEqual(lineIds, ['teleferico-este', 'teleferico-norte']);
   for (const m of crownMatches) {
     assert.equal(m.boardable, true);
@@ -116,7 +149,9 @@ test('getDisembarkPlatform returns null mid-route and returns exact platform whe
 
   // Board teleferico-norte at t = 0 (docked at Crown Hub start)
   sys.update(0, 0.016);
-  const dockedCrown = sys.nearestBoardable(-24, 158, 8.1).find(m => m.lineId === 'teleferico-norte');
+  const dockedCrown = sys
+    .nearestBoardable(-24, 158, 8.1)
+    .find((m) => m.lineId === 'teleferico-norte');
   assert.ok(dockedCrown?.boardable);
   const ride = { kind: 'cablecar', vehicle: dockedCrown.vehicle };
 
@@ -179,7 +214,7 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
     'meeting-mirador',
   ];
 
-  const allNpcs = district.npcs.map(def => ({
+  const allNpcs = district.npcs.map((def) => ({
     def,
     x: def.path[0][0],
     north: def.path[0][1],
@@ -189,18 +224,51 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
   function collectAt(player) {
     const candidates = [];
     for (const b of benches) {
-      if (Math.hypot(player.x - b.x, player.north - b.north) <= 2.45 && Math.abs(player.floor - b.floor) <= 1.4) {
-        candidates.push({ id: `bench:${b.id}`, type: 'bench', bench: b, label: `${b.label} · ${b.name}`, x: b.x, north: b.north, maxDist: 2.45 });
+      if (
+        Math.hypot(player.x - b.x, player.north - b.north) <= 2.45 &&
+        Math.abs(player.floor - b.floor) <= 1.4
+      ) {
+        candidates.push({
+          id: `bench:${b.id}`,
+          type: 'bench',
+          bench: b,
+          label: `${b.label} · ${b.name}`,
+          x: b.x,
+          north: b.north,
+          maxDist: 2.45,
+        });
       }
     }
     for (const npc of allNpcs) {
-      if (Math.hypot(player.x - npc.x, player.north - npc.north) <= 3.6 && Math.abs(player.floor - npc.floor) <= 2.2) {
-        candidates.push({ id: `npc:${npc.def.id}`, type: 'npc', npc, label: `Talk to ${npc.def.name}`, x: npc.x, north: npc.north, maxDist: 3.6 });
+      if (
+        Math.hypot(player.x - npc.x, player.north - npc.north) <= 3.6 &&
+        Math.abs(player.floor - npc.floor) <= 2.2
+      ) {
+        candidates.push({
+          id: `npc:${npc.def.id}`,
+          type: 'npc',
+          npc,
+          label: `Talk to ${npc.def.name}`,
+          x: npc.x,
+          north: npc.north,
+          maxDist: 3.6,
+        });
       }
     }
     for (const s of spots) {
-      if (Math.hypot(player.x - s.x, player.north - s.north) <= s.radius && Math.abs(player.floor - s.floor) <= 2.4) {
-        candidates.push({ id: `spot:${s.id}`, type: 'spot', spot: s, label: s.action, x: s.x, north: s.north, maxDist: s.radius });
+      if (
+        Math.hypot(player.x - s.x, player.north - s.north) <= s.radius &&
+        Math.abs(player.floor - s.floor) <= 2.4
+      ) {
+        candidates.push({
+          id: `spot:${s.id}`,
+          type: 'spot',
+          spot: s,
+          label: s.action,
+          x: s.x,
+          north: s.north,
+          maxDist: s.radius,
+        });
       }
     }
     return candidates;
@@ -208,11 +276,15 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
 
   // Every key NPC can be focused as #1 when standing 1m away and looking at them
   for (const name of keyNpcNames) {
-    const npc = allNpcs.find(n => n.def.name === name);
+    const npc = allNpcs.find((n) => n.def.name === name);
     assert.ok(npc, `NPC ${name} should exist in district.json`);
     const player = { x: npc.x, north: npc.north - 1.0, floor: npc.floor };
     const ranked = rankCandidates(collectAt(player), player, 0);
-    assert.equal(ranked[0]?.id, `npc:${npc.def.id}`, `${name} must be selectable as #1 when looked at`);
+    assert.equal(
+      ranked[0]?.id,
+      `npc:${npc.def.id}`,
+      `${name} must be selectable as #1 when looked at`,
+    );
   }
 
   // Every key spot can be focused as #1 from an unobstructed 1m approach angle
@@ -223,7 +295,7 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
     [1, 0, -Math.PI / 2],
   ];
   for (const id of keySpotIds) {
-    const spot = spots.find(s => s.id === id);
+    const spot = spots.find((s) => s.id === id);
     assert.ok(spot, `Spot ${id} should exist`);
     const focused = approaches.some(([dx, dn, yaw]) => {
       const player = { x: spot.x + dx, north: spot.north + dn, floor: spot.floor };
@@ -234,9 +306,20 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
   }
 
   // Station benches (within 12m of any trolley station or 10.5m of any cable car terminal) are all selectable
-  const stationBenches = benches.filter(b =>
-    transit.trolley.stations.some(st => Math.hypot(b.x - st.platform[0], b.north - st.platform[1]) <= 12.0 && Math.abs(b.floor - st.platform[2]) <= 3.5)
-    || transit.cablecars.some(line => ['start', 'end'].some(k => Math.hypot(b.x - line[k].platform[0], b.north - line[k].platform[1]) <= 10.5 && Math.abs(b.floor - line[k].platform[2]) <= 3.2)),
+  const stationBenches = benches.filter(
+    (b) =>
+      transit.trolley.stations.some(
+        (st) =>
+          Math.hypot(b.x - st.platform[0], b.north - st.platform[1]) <= 12.0 &&
+          Math.abs(b.floor - st.platform[2]) <= 3.5,
+      ) ||
+      transit.cablecars.some((line) =>
+        ['start', 'end'].some(
+          (k) =>
+            Math.hypot(b.x - line[k].platform[0], b.north - line[k].platform[1]) <= 10.5 &&
+            Math.abs(b.floor - line[k].platform[2]) <= 3.2,
+        ),
+      ),
   );
   assert.ok(stationBenches.length >= 5, 'Expected at least 5 station benches');
   for (const b of stationBenches) {

@@ -1,13 +1,18 @@
 import './style.css';
-import { createCocoAudio } from './audio.js';
-import { createReconnectController } from './reconnect.js';
-import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import {
-  buildLangNodes,
-  renderTextWithLang,
-  segmentText,
-} from './lang.js';
-import { createMotionController } from './motion.js';
+  benches,
+  events,
+  loadDistrict,
+  moveFloor,
+  quads,
+  RUN_SPEED,
+  regionAt,
+  spots,
+  transit,
+  WALK_SPEED,
+  walks,
+} from '../shared/navigation.js';
+import { createCocoAudio } from './audio.js';
 import {
   getLocale,
   localizeBench,
@@ -22,23 +27,14 @@ import {
   t,
   toggleLocale,
 } from './i18n.js';
+import { rankCandidates, resolveSelectedAction } from './interactions.js';
+import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
+import { createMotionController } from './motion.js';
+import { createReconnectController } from './reconnect.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
-import {
-  benches,
-  events,
-  loadDistrict,
-  moveFloor,
-  quads,
-  regionAt,
-  RUN_SPEED,
-  spots,
-  transit,
-  walks,
-  WALK_SPEED,
-} from '../shared/navigation.js';
 
-const get = id => document.getElementById(id);
+const get = (id) => document.getElementById(id);
 const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
@@ -122,11 +118,14 @@ const triggeredEvents = new Set();
 const eventCooldowns = new Map();
 const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const navigationKeys = new Set([
-  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowDown',
+  'ArrowRight',
+  'ShiftLeft',
+  'ShiftRight',
 ]);
-const lookKeys = new Set([
-  'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home',
-]);
+const lookKeys = new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']);
 const PAD_TAP_YAW = Math.PI / 12;
 const PAD_TAP_PITCH = Math.PI / 18;
 const PAD_TAP_STEP = 1.2;
@@ -308,7 +307,7 @@ function applyLocale() {
 }
 
 for (const btn of localeButtons) {
-  btn.addEventListener('click', event => {
+  btn.addEventListener('click', (event) => {
     toggleLocale();
     if (self) releaseHudFocus(event);
   });
@@ -334,10 +333,12 @@ function saveCharacterShortcutsPref(enabled) {
 let characterShortcutsEnabled = loadCharacterShortcutsPref();
 
 function isEditableTarget(target) {
-  return target instanceof HTMLInputElement
-    || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement
-    || (target instanceof HTMLElement && target.isContentEditable);
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
 }
 
 function hasShortcutModifier(event) {
@@ -347,10 +348,12 @@ function hasShortcutModifier(event) {
 function canUseCharacterShortcuts(event) {
   if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
   const active = document.activeElement;
-  return active === canvas
-    || document.pointerLockElement === canvas
-    || active === document.body
-    || active === hudTitle;
+  return (
+    active === canvas ||
+    document.pointerLockElement === canvas ||
+    active === document.body ||
+    active === hudTitle
+  );
 }
 
 function updateShortcutsUI() {
@@ -382,7 +385,12 @@ function setCharacterShortcuts(enabled, { persist = false } = {}) {
   updateShortcutsUI();
 }
 
-function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
+function playNotes(
+  notes = [293.66, 369.99, 440.0, 587.33],
+  wave = 'celesta',
+  step = 0.065,
+  dur = 0.85,
+) {
   cocoAudio.playNotes(notes, wave, step, dur);
 }
 
@@ -465,7 +473,9 @@ function showToast(title, detail, options = {}) {
   eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
+  toastTimer = setTimeout(() => {
+    eventToast.hidden = true;
+  }, 4800);
 }
 
 function setTransitEta(text) {
@@ -484,7 +494,9 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
   activeActionIndex = action ? index : -1;
   const isTouch = coarsePointer.matches;
-  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}` : '';
+  const key = action
+    ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}`
+    : '';
   if (key === lastPromptKey) return;
   lastPromptKey = key;
 
@@ -526,8 +538,8 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 function cycleAction(delta = 1) {
   if (!self || riding || actionCandidates.length < 2) return;
   const count = actionCandidates.length;
-  const current = activeActionIndex >= 0 ? activeActionIndex : 0;
-  const nextIdx = ((current + delta) % count + count) % count;
+  const current = Math.max(activeActionIndex, 0);
+  const nextIdx = (((current + delta) % count) + count) % count;
   const next = actionCandidates[nextIdx];
   manualSelectionId = next.id;
   manualSelectionOrigin = { x: self.x, north: self.north };
@@ -604,21 +616,30 @@ function checkInteractions() {
   if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
     discoveredSpots.add(nearestSpot.id);
     world.celebrate(nearestSpot.event, x, north, floor);
-    if (nearestSpot.kind === 'shop' || nearestSpot.kind === 'shrine' || nearestSpot.kind === 'concert') playNotes();
+    if (
+      nearestSpot.kind === 'shop' ||
+      nearestSpot.kind === 'shrine' ||
+      nearestSpot.kind === 'concert'
+    )
+      playNotes();
     const locSpot = localizeSpot(nearestSpot);
     showToast(`${locSpot.name} (${discoveredSpots.size}/${spots.length})`, locSpot.subtitle);
   }
 
   // Atmospheric mood for Cave & Tunnel
-  const mood = nearestSpot?.kind === 'cave' || place === 'Cenote Crystal Cave'
-    ? 'cave'
-    : nearestSpot?.kind === 'tunnel' || place === 'Marigold Vault Tunnel'
-      ? 'tunnel'
-      : 'outdoor';
+  const mood =
+    nearestSpot?.kind === 'cave' || place === 'Cenote Crystal Cave'
+      ? 'cave'
+      : nearestSpot?.kind === 'tunnel' || place === 'Marigold Vault Tunnel'
+        ? 'tunnel'
+        : 'outdoor';
   world.setMood(mood);
 
   // Clear manual cycle pin if the visitor walked away from where they cycled
-  if (manualSelectionOrigin && Math.hypot(x - manualSelectionOrigin.x, north - manualSelectionOrigin.north) > 3.0) {
+  if (
+    manualSelectionOrigin &&
+    Math.hypot(x - manualSelectionOrigin.x, north - manualSelectionOrigin.north) > 3.0
+  ) {
     manualSelectionId = null;
     manualSelectionOrigin = null;
   }
@@ -694,9 +715,12 @@ function checkInteractions() {
   for (const spot of nearSpots) {
     const locSpot = localizeSpot(spot);
     let label = locSpot.action;
-    if (spot.kind === 'fitness' && gymReps > 0) label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
-    else if (spot.kind === 'shrine' && candlesLit > 0) label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
-    else if (spot.kind === 'supermarket' && marketSamples > 0) label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
+    if (spot.kind === 'fitness' && gymReps > 0)
+      label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
+    else if (spot.kind === 'shrine' && candlesLit > 0)
+      label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
+    else if (spot.kind === 'supermarket' && marketSamples > 0)
+      label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
     candidates.push({
       id: `spot:${spot.id}`,
       type: 'spot',
@@ -726,14 +750,16 @@ function disembarkRider(dest) {
   self.floor = dest.floor;
   playBell();
   if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: 'transit',
-      mode: 'disembark',
-      x: dest.x,
-      north: dest.north,
-      floor: dest.floor,
-      angle: self.angle,
-    }));
+    socket.send(
+      JSON.stringify({
+        type: 'transit',
+        mode: 'disembark',
+        x: dest.x,
+        north: dest.north,
+        floor: dest.floor,
+        angle: self.angle,
+      }),
+    );
   }
   showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
   updatePlace();
@@ -764,7 +790,8 @@ function triggerInteraction() {
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id }));
     }
-    const vehicleName = b.kind === 'trolley' ? localizeTrolley(b.vehicle) : localizeCableCar(b.vehicle);
+    const vehicleName =
+      b.kind === 'trolley' ? localizeTrolley(b.vehicle) : localizeCableCar(b.vehicle);
     showToast(
       b.kind === 'trolley'
         ? t('toast.boardTrolleyTitle', { vehicle: vehicleName })
@@ -786,9 +813,15 @@ function triggerInteraction() {
     const nextName = pose.nextStation ? localizeStation(pose.nextStation) : '다음 승강장';
     if (riding.stopRequested) {
       playBell();
-      showToast('Stop requested · 하차 예약됨', `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`);
+      showToast(
+        'Stop requested · 하차 예약됨',
+        `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`,
+      );
     } else {
-      showToast('Stop request canceled · 하차 예약 취소', '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.');
+      showToast(
+        'Stop request canceled · 하차 예약 취소',
+        '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.',
+      );
     }
     checkInteractions();
     return;
@@ -809,8 +842,10 @@ function triggerInteraction() {
 
   if (act.type === 'npc') {
     const speech = world.npcs.talk(act.npc, self.x, self.north);
-    if (speech.prop === 'guitar' || speech.sound === 'guitar') playNotes([293.66, 369.99, 440.0, 587.33], 'guitar', 0.055, 0.9);
-    else if (speech.prop === 'violin' || speech.prop === 'trumpet' || speech.prop === 'accordion') playNotes([392.0, 493.88, 587.33, 783.99], 'celesta', 0.06, 0.75);
+    if (speech.prop === 'guitar' || speech.sound === 'guitar')
+      playNotes([293.66, 369.99, 440.0, 587.33], 'guitar', 0.055, 0.9);
+    else if (speech.prop === 'violin' || speech.prop === 'trumpet' || speech.prop === 'accordion')
+      playNotes([392.0, 493.88, 587.33, 783.99], 'celesta', 0.06, 0.75);
     else playNotes([440.0, 554.37, 659.25], 'celesta', 0.06, 0.45);
     world.celebrate('petal_whirl', act.npc.x, act.npc.north, act.npc.floor);
     showToast(`${speech.name} (${speech.role})`, speech.text);
@@ -826,7 +861,10 @@ function triggerInteraction() {
       if (sitting) {
         world.celebrate(spot.event, self.x, self.north, self.floor);
         playNotes([293.66, 369.99, 440.0, 587.33]);
-        showToast(locSpot.name, spot.kind === 'cafe' ? t('toast.cafeSitDetail') : t('toast.restSitDetail'));
+        showToast(
+          locSpot.name,
+          spot.kind === 'cafe' ? t('toast.cafeSitDetail') : t('toast.restSitDetail'),
+        );
       } else {
         showToast(locSpot.name, t('toast.spotStandDetail'));
       }
@@ -919,7 +957,10 @@ function drawMap() {
   for (const [outline, high] of footprints) (high ? raised : street).push(outline);
   const regions = get('map-regions');
   regions.replaceChildren();
-  for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
+  for (const [outlines, classes] of [
+    [street, 'walk-route'],
+    [raised, 'walk-route high-route'],
+  ]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', outlines.join(''));
     path.setAttribute('class', classes);
@@ -971,8 +1012,12 @@ function drawMap() {
     label.textContent = spot.name;
 
     const inspectText = spot.subtitle ? `${spot.name} · ${spot.subtitle}` : spot.name;
-    const showSpot = () => { mapInspect.textContent = inspectText; };
-    const clearSpot = () => { if (mapInspect.textContent === inspectText) mapInspect.textContent = DEFAULT_MAP_INSPECT; };
+    const showSpot = () => {
+      mapInspect.textContent = inspectText;
+    };
+    const clearSpot = () => {
+      if (mapInspect.textContent === inspectText) mapInspect.textContent = DEFAULT_MAP_INSPECT;
+    };
     group.addEventListener('pointerenter', showSpot);
     group.addEventListener('focus', showSpot);
     group.addEventListener('pointerleave', clearSpot);
@@ -982,7 +1027,10 @@ function drawMap() {
     group.append(title, hit, dot, label);
     mapSpots.append(group);
   }
-  get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
+  get('district-plan').setAttribute(
+    'viewBox',
+    `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`,
+  );
 }
 
 function areaFor(player, own = false) {
@@ -1057,14 +1105,15 @@ function upsertRemotePin(player) {
       mapInspect.textContent = `${current.name} · ${areaFor(current, false)}`;
     };
     const clearVisitor = () => {
-      if (mapInspect.textContent.startsWith(`${player.name} · `)) mapInspect.textContent = DEFAULT_MAP_INSPECT;
+      if (mapInspect.textContent.startsWith(`${player.name} · `))
+        mapInspect.textContent = DEFAULT_MAP_INSPECT;
     };
     group.addEventListener('pointerenter', inspectVisitor);
     group.addEventListener('focus', inspectVisitor);
     group.addEventListener('pointerleave', clearVisitor);
     group.addEventListener('blur', clearVisitor);
     group.addEventListener('click', () => locateVisitor(player.id));
-    group.addEventListener('keydown', event => {
+    group.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         locateVisitor(player.id);
@@ -1103,9 +1152,10 @@ function locateVisitor(id) {
   const dn = target.north - self.north;
   const distance = Math.round(Math.hypot(dx, dn));
   const deltaFloor = target.floor - self.floor;
-  const elevation = Math.abs(deltaFloor) < 0.8
-    ? 'same level'
-    : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+  const elevation =
+    Math.abs(deltaFloor) < 0.8
+      ? 'same level'
+      : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
   const area = areaFor(target, false);
 
   const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
@@ -1270,11 +1320,17 @@ async function copyInviteLink() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? localizeTrolley(riding.vehicle) : localizeCableCar(riding.vehicle);
+    const label =
+      riding.kind === 'trolley'
+        ? localizeTrolley(riding.vehicle)
+        : localizeCableCar(riding.vehicle);
     if (place !== label) {
       place = label;
       renderTextWithLang(locationLabel, label);
-      renderTextWithLang(routeName, riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'));
+      renderTextWithLang(
+        routeName,
+        riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'),
+      );
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
@@ -1289,7 +1345,10 @@ function updatePlace() {
   const northing = north.toFixed(2);
   mapMarker.setAttribute('cx', easting);
   mapMarker.setAttribute('cy', northing);
-  mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
+  mapAim.setAttribute(
+    'transform',
+    `translate(${easting} ${northing}) rotate(${((-self.angle * 180) / Math.PI).toFixed(1)})`,
+  );
   updateRosterRowArea(self, true);
   checkInteractions();
 }
@@ -1317,10 +1376,14 @@ function showSelfEmote(emote) {
   const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
   if (activeBtn) {
     activeBtn.dataset.active = 'true';
-    setTimeout(() => { delete activeBtn.dataset.active; }, 350);
+    setTimeout(() => {
+      delete activeBtn.dataset.active;
+    }, 350);
   }
   clearTimeout(selfEmoteTimer);
-  selfEmoteTimer = setTimeout(() => { emoteSelfBadge.hidden = true; }, 1800);
+  selfEmoteTimer = setTimeout(() => {
+    emoteSelfBadge.hidden = true;
+  }, 1800);
 }
 
 function sendEmote(emote) {
@@ -1396,7 +1459,11 @@ function hideConnectionBanner() {
   retryConnectButton.disabled = false;
 }
 
-function showConnectionBanner(state, message, { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {}) {
+function showConnectionBanner(
+  state,
+  message,
+  { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
+) {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
   connectionBanner.dataset.state = state;
@@ -1432,8 +1499,8 @@ function arrive(packet, isReconnect = false) {
     place = undefined;
     spotAction.hidden = true;
     if (
-      micStatus.textContent === 'Microphone paused while reconnecting.'
-      || micStatus.textContent === 'Microphone unavailable while reconnecting.'
+      micStatus.textContent === 'Microphone paused while reconnecting.' ||
+      micStatus.textContent === 'Microphone unavailable while reconnecting.'
     ) {
       showMic('off', '');
     }
@@ -1462,14 +1529,18 @@ function arrive(packet, isReconnect = false) {
     hideConnectionBanner();
     hudTitle.focus({ preventScroll: true });
   } else {
-    showConnectionBanner('reconnected', 'Reconnected at Marigold Bridge.', { showActions: false, autoDismissMs: 4500 });
+    showConnectionBanner('reconnected', 'Reconnected at Marigold Bridge.', {
+      showActions: false,
+      autoDismissMs: 4500,
+    });
   }
 }
 
 function showMic(state, message = '') {
   micState = state;
   micStatusText = message;
-  const label = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+  const label =
+    state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micButton.title = label;
@@ -1509,11 +1580,10 @@ const reconnect = createReconnectController({
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'connecting') {
-      showConnectionBanner(
-        'reconnecting',
-        `Reconnecting (attempt ${attempt} of ${maxAttempts})…`,
-        { showActions: true, retryDisabled: true },
-      );
+      showConnectionBanner('reconnecting', `Reconnecting (attempt ${attempt} of ${maxAttempts})…`, {
+        showActions: true,
+        retryDisabled: true,
+      });
     } else if (state === 'offline') {
       showConnectionBanner(
         'offline',
@@ -1592,7 +1662,9 @@ function returnToLanding(statusKey, rawMessage = null) {
 }
 
 function connectRoom(name, { isReconnect = false } = {}) {
-  const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
+  const connection = new WebSocket(
+    new URL('/room', window.location.href).href.replace(/^http/, 'ws'),
+  );
   connection.binaryType = 'arraybuffer';
   socket = connection;
   if (voice) {
@@ -1623,7 +1695,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
     reconnect.handleDisconnect();
   });
 
-  connection.addEventListener('message', event => {
+  connection.addEventListener('message', (event) => {
     if (connection !== socket) return;
     if (event.data instanceof ArrayBuffer) {
       voice?.receive(event.data);
@@ -1697,7 +1769,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
   });
 }
 
-get('join-form').addEventListener('submit', event => {
+get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
@@ -1708,28 +1780,36 @@ get('join-form').addEventListener('submit', event => {
   connectRoom(name, { isReconnect: false });
 });
 
-micButton.addEventListener('click', event => {
+micButton.addEventListener('click', (event) => {
   void voice?.toggle();
   releaseHudFocus(event);
 });
-audioButton.addEventListener('click', event => {
+audioButton.addEventListener('click', (event) => {
   cocoAudio.toggleMute();
   updateAudioButton();
   releaseHudFocus(event);
 });
-shortcutsButton.addEventListener('click', event => {
+shortcutsButton.addEventListener('click', (event) => {
   setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
   releaseHudFocus(event);
 });
 updateShortcutsUI();
-window.addEventListener('pointerdown', () => {
-  if (!self) return;
-  cocoAudio.unlock();
-}, { passive: true });
-window.addEventListener('keydown', () => {
-  if (!self) return;
-  cocoAudio.unlock();
-}, { passive: true });
+window.addEventListener(
+  'pointerdown',
+  () => {
+    if (!self) return;
+    cocoAudio.unlock();
+  },
+  { passive: true },
+);
+window.addEventListener(
+  'keydown',
+  () => {
+    if (!self) return;
+    cocoAudio.unlock();
+  },
+  { passive: true },
+);
 audioSettings.addEventListener('toggle', () => {
   if (audioSettings.open) void refreshMicDevices();
 });
@@ -1779,7 +1859,7 @@ get('leave').addEventListener('click', () => {
   returnToLanding('status.left');
 });
 
-get('chat-form').addEventListener('submit', event => {
+get('chat-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
@@ -1793,61 +1873,65 @@ get('chat-form').addEventListener('submit', event => {
   socket.send(JSON.stringify({ type: 'chat', text }));
   chatInput.value = '';
 });
-chatToggle.addEventListener('click', event => {
+chatToggle.addEventListener('click', (event) => {
   setChatOpen(chatBody.hidden);
   releaseHudFocus(event);
 });
-emoteBar.addEventListener('click', event => {
+emoteBar.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-emote]');
   if (btn) sendEmote(btn.dataset.emote);
   releaseHudFocus(event);
 });
-spotAction.addEventListener('click', event => {
+spotAction.addEventListener('click', (event) => {
   triggerInteraction();
   releaseHudFocus(event);
 });
-spotCycle.addEventListener('click', event => {
+spotCycle.addEventListener('click', (event) => {
   cycleAction(1);
   releaseHudFocus(event);
 });
-navPadToggle.addEventListener('click', event => {
+navPadToggle.addEventListener('click', (event) => {
   setNavPadOpen(navPad.hidden);
   releaseHudFocus(event);
 });
-navPadClose.addEventListener('click', event => {
+navPadClose.addEventListener('click', (event) => {
   if (coarsePointer.matches && navInput.touchMode === 'pad') setTouchMode('joystick');
   else setNavPadOpen(false);
   releaseHudFocus(event);
 });
-touchModeToggle.addEventListener('click', event => {
+touchModeToggle.addEventListener('click', (event) => {
   setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
   releaseHudFocus(event);
 });
-navRunToggle.addEventListener('click', event => {
+navRunToggle.addEventListener('click', (event) => {
   setPadRun(!navInput.padRun);
   releaseHudFocus(event);
 });
-inviteCopy.addEventListener('click', event => {
+inviteCopy.addEventListener('click', (event) => {
   void copyInviteLink();
   releaseHudFocus(event);
 });
-mapToggle.addEventListener('click', event => {
+mapToggle.addEventListener('click', (event) => {
   setMapExpanded(!mapExpanded);
   releaseHudFocus(event);
 });
 mapBackdrop.addEventListener('click', () => setMapExpanded(false));
 
-window.addEventListener('wheel', event => {
-  if (!self || riding || actionCandidates.length < 2) return;
-  if (event.target instanceof Node && chatLog.contains(event.target)) return;
-  const now = performance.now();
-  if (now - lastWheelCycle < 120) return;
-  if (Math.abs(event.deltaY) < 4) return;
-  lastWheelCycle = now;
-  cycleAction(event.deltaY > 0 ? 1 : -1);
-}, { passive: true });
+window.addEventListener(
+  'wheel',
+  (event) => {
+    if (!self || riding || actionCandidates.length < 2) return;
+    if (event.target instanceof Node && chatLog.contains(event.target)) return;
+    const now = performance.now();
+    if (now - lastWheelCycle < 120) return;
+    if (Math.abs(event.deltaY) < 4) return;
+    lastWheelCycle = now;
+    cycleAction(event.deltaY > 0 ? 1 : -1);
+  },
+  { passive: true },
+);
 
-window.addEventListener('keydown', event => {
+window.addEventListener('keydown', (event) => {
   if (!self) return;
   if (event.key === 'Escape') {
     if (mapExpanded) setMapExpanded(false);
@@ -1881,7 +1965,10 @@ window.addEventListener('keydown', event => {
     }
     return;
   }
-  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
+  if (
+    event.key === 'Enter' &&
+    (event.target === document.body || event.target === canvas || event.target === hudTitle)
+  ) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
@@ -1913,12 +2000,14 @@ window.addEventListener('keydown', event => {
   event.preventDefault();
   keys.add(event.code);
 });
-window.addEventListener('keyup', event => keys.delete(event.code));
+window.addEventListener('keyup', (event) => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
 canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
-document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearInput();
+});
 
 function releasePadHold(pointerId) {
   const hold = navInput.holds.get(pointerId);
@@ -1978,11 +2067,13 @@ function runPadStep(action) {
 
 for (const btn of navPadButtons) {
   const action = btn.dataset.navAction;
-  btn.addEventListener('pointerdown', event => {
+  btn.addEventListener('pointerdown', (event) => {
     if (!self || event.button !== 0 || action === 'level-view') return;
     navInput.suppressClickButton = null;
     if (document.activeElement === chatInput) chatInput.blur();
-    try { btn.setPointerCapture?.(event.pointerId); } catch {}
+    try {
+      btn.setPointerCapture?.(event.pointerId);
+    } catch {}
     const hold = {
       button: btn,
       action,
@@ -1998,7 +2089,7 @@ for (const btn of navPadButtons) {
     navInput.holds.set(event.pointerId, hold);
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    btn.addEventListener(type, event => releasePadHold(event.pointerId));
+    btn.addEventListener(type, (event) => releasePadHold(event.pointerId));
   }
   btn.addEventListener('click', () => {
     if (navInput.suppressClickButton === btn) {
@@ -2025,7 +2116,10 @@ function moveStick(event) {
   const scale = distance > stick.radius ? stick.radius / distance : 1;
   joystickThumb.style.translate = `${dx * scale}px ${dy * scale}px`;
   const deadZone = 0.15;
-  stick.speed = travel <= deadZone ? 0 : WALK_SPEED + (RUN_SPEED - WALK_SPEED) * (travel - deadZone) / (1 - deadZone);
+  stick.speed =
+    travel <= deadZone
+      ? 0
+      : WALK_SPEED + ((RUN_SPEED - WALK_SPEED) * (travel - deadZone)) / (1 - deadZone);
   stick.angle = Math.atan2(dx, -dy);
 }
 
@@ -2037,7 +2131,7 @@ function releaseStick() {
   if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
 }
 
-joystick.addEventListener('pointerdown', event => {
+joystick.addEventListener('pointerdown', (event) => {
   if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
@@ -2053,7 +2147,9 @@ joystick.addEventListener('pointerdown', event => {
 });
 joystick.addEventListener('pointermove', moveStick);
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  joystick.addEventListener(type, event => { if (stick?.id === event.pointerId) releaseStick(); });
+  joystick.addEventListener(type, (event) => {
+    if (stick?.id === event.pointerId) releaseStick();
+  });
 }
 
 function releaseLook() {
@@ -2093,7 +2189,7 @@ function aim(dx, dy) {
   syncLook(true);
 }
 
-canvas.addEventListener('pointerdown', event => {
+canvas.addEventListener('pointerdown', (event) => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
   if (document.activeElement === chatInput) chatInput.blur();
   if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
@@ -2112,17 +2208,19 @@ document.addEventListener('pointerlockchange', () => {
   lookHintKey = locked ? 'controls.mouseLook' : 'controls.clickOrDragToLook';
   lookHint.textContent = t(lookHintKey);
 });
-document.addEventListener('mousemove', event => {
+document.addEventListener('mousemove', (event) => {
   if (self && document.pointerLockElement === canvas) aim(event.movementX, event.movementY);
 });
-canvas.addEventListener('pointermove', event => {
+canvas.addEventListener('pointermove', (event) => {
   if (!self || drag?.id !== event.pointerId || document.pointerLockElement === canvas) return;
   aim(event.clientX - drag.x, event.clientY - drag.y);
   drag.x = event.clientX;
   drag.y = event.clientY;
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  canvas.addEventListener(type, event => { if (drag?.id === event.pointerId) drag = undefined; });
+  canvas.addEventListener(type, (event) => {
+    if (drag?.id === event.pointerId) drag = undefined;
+  });
 }
 
 function walk(dt, time) {
@@ -2143,15 +2241,25 @@ function walk(dt, time) {
     }
 
     // Detect WASD, arrow keys, or touch joystick input while riding and show a rate-limited exit hint
-    const rideForward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
-    const rideRight = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    const rideForward =
+      Number(keys.has('KeyW') || keys.has('ArrowUp')) -
+      Number(keys.has('KeyS') || keys.has('ArrowDown'));
+    const rideRight =
+      Number(keys.has('KeyD') || keys.has('ArrowRight')) -
+      Number(keys.has('KeyA') || keys.has('ArrowLeft'));
     if ((rideForward || rideRight || stick?.speed > 0) && time - lastRideMoveHintAt >= 3500) {
       lastRideMoveHintAt = time;
       if (pose.nearStation) {
-        showToast('At platform · 승강장 정차 중', `Press [E] to disembark at ${pose.nearStation.name}.`);
+        showToast(
+          'At platform · 승강장 정차 중',
+          `Press [E] to disembark at ${pose.nearStation.name}.`,
+        );
       } else if (riding.stopRequested) {
         const nextName = pose.nextStation?.name ?? 'the next station';
-        showToast('Stop requested · 하차 예약됨', `You will disembark automatically at ${nextName}.`);
+        showToast(
+          'Stop requested · 하차 예약됨',
+          `You will disembark automatically at ${nextName}.`,
+        );
       } else {
         const nextName = pose.nextStation?.name ?? 'the next station';
         showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
@@ -2160,14 +2268,16 @@ function walk(dt, time) {
 
     if (time - lastMove >= 75) {
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'transit',
-          mode: 'ride',
-          x: self.x,
-          north: self.north,
-          floor: self.floor,
-          angle: self.angle,
-        }));
+        socket.send(
+          JSON.stringify({
+            type: 'transit',
+            mode: 'ride',
+            x: self.x,
+            north: self.north,
+            floor: self.floor,
+            angle: self.angle,
+          }),
+        );
       }
       lastMove = time;
       updatePlace();
@@ -2175,10 +2285,12 @@ function walk(dt, time) {
     return;
   }
 
-  const forward = Number(keys.has('KeyW') || keys.has('ArrowUp') || navInput.held.has('move-forward'))
-    - Number(keys.has('KeyS') || keys.has('ArrowDown') || navInput.held.has('move-back'));
-  const right = Number(keys.has('KeyD') || navInput.held.has('strafe-right'))
-    - Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
+  const forward =
+    Number(keys.has('KeyW') || keys.has('ArrowUp') || navInput.held.has('move-forward')) -
+    Number(keys.has('KeyS') || keys.has('ArrowDown') || navInput.held.has('move-back'));
+  const right =
+    Number(keys.has('KeyD') || navInput.held.has('strafe-right')) -
+    Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
   const hasManualMove = Boolean(forward || right || stick?.speed);
   if (hasManualMove) navInput.pendingWalk = null;
   if (dt && (hasManualMove || navInput.pendingWalk)) {
@@ -2239,10 +2351,12 @@ function walk(dt, time) {
 
 function applyContinuousLook(dt) {
   if (!dt) return;
-  const yawDir = Number(keys.has('ArrowRight') || navInput.held.has('turn-right'))
-    - Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
-  const pitchDir = Number(keys.has('PageUp') || navInput.held.has('look-up'))
-    - Number(keys.has('PageDown') || navInput.held.has('look-down'));
+  const yawDir =
+    Number(keys.has('ArrowRight') || navInput.held.has('turn-right')) -
+    Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
+  const pitchDir =
+    Number(keys.has('PageUp') || navInput.held.has('look-up')) -
+    Number(keys.has('PageDown') || navInput.held.has('look-down'));
   if (yawDir || pitchDir) {
     applyTurn(yawDir * HOLD_YAW_SPEED * dt, pitchDir * HOLD_PITCH_SPEED * dt);
   }

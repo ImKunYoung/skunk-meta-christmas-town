@@ -62,9 +62,10 @@ function districtClientPlugin() {
     },
     load(id) {
       if (id === RESOLVED_VIRTUAL_DISTRICT_URL_ID) {
-        const url = command === 'build' && emittedAsset
-          ? `${base}${emittedAsset.fileName}`
-          : DEV_DISTRICT_PATH;
+        const url =
+          command === 'build' && emittedAsset
+            ? `${base}${emittedAsset.fileName}`
+            : DEV_DISTRICT_PATH;
         return `export default ${JSON.stringify(url)};`;
       }
       return null;

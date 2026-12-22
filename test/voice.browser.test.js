@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { createCityServer } from '../server/index.js';
 import { VOICE_ID_BYTES } from '../shared/voice.js';
@@ -14,26 +14,41 @@ async function until(check) {
   }
 }
 
-test('nearby voices play with the mic off, cut out with distance, and return on approach', { timeout: 30_000 }, async t => {
+test('nearby voices play with the mic off, cut out with distance, and return on approach', {
+  timeout: 30_000,
+}, async (t) => {
   const { http, stop } = createCityServer();
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   t.after(stop);
   const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-  ] });
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: [
+      '--use-fake-device-for-media-stream',
+      '--enable-unsafe-swiftshader',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ],
+  });
   t.after(() => browser.close());
 
   async function visit(name, viewport, hasTouch = false) {
-    const context = await browser.newContext({ permissions: ['microphone'], viewport, hasTouch, isMobile: hasTouch });
+    const context = await browser.newContext({
+      permissions: ['microphone'],
+      viewport,
+      hasTouch,
+      isMobile: hasTouch,
+    });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', (error) => errors.push(error.message));
     const traffic = { sent: 0, volume: [], north: 0 };
-    page.on('websocket', ws => {
-      ws.on('framesent', ({ payload }) => { if (Buffer.isBuffer(payload)) traffic.sent++; });
+    page.on('websocket', (ws) => {
+      ws.on('framesent', ({ payload }) => {
+        if (Buffer.isBuffer(payload)) traffic.sent++;
+      });
       ws.on('framereceived', ({ payload }) => {
         if (Buffer.isBuffer(payload)) traffic.volume.push(payload[VOICE_ID_BYTES]);
         else {
@@ -43,9 +58,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       });
     });
     await page.addInitScript(() => {
-      const probe = window.voiceProbe = { tracks: [], audibleChunks: 0 };
+      const probe = { tracks: [], audibleChunks: 0 };
+      window.voiceProbe = probe;
       const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      navigator.mediaDevices.getUserMedia = async constraints => {
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
         const stream = await capture(constraints);
         probe.tracks.push(...stream.getAudioTracks());
         return stream;
@@ -53,7 +69,8 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         start.apply(this, args);
-        if (this.buffer.getChannelData(0).some(sample => Math.abs(sample) > 0.01)) probe.audibleChunks++;
+        if (this.buffer.getChannelData(0).some((sample) => Math.abs(sample) > 0.01))
+          probe.audibleChunks++;
       };
     });
     await page.goto(origin);
@@ -68,8 +85,9 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     return { page, mic, traffic, errors };
   }
 
-  const trackStates = page => page.evaluate(() => window.voiceProbe.tracks.map(track => track.readyState));
-  const audible = page => page.evaluate(() => window.voiceProbe.audibleChunks);
+  const trackStates = (page) =>
+    page.evaluate(() => window.voiceProbe.tracks.map((track) => track.readyState));
+  const audible = (page) => page.evaluate(() => window.voiceProbe.audibleChunks);
   const a = await visit('Sol', { width: 1100, height: 700 });
   const b = await visit('Luna', { width: 320, height: 680 }, true);
   const micBox = await b.mic.boundingBox();
@@ -91,23 +109,34 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await b.page.bringToFront();
     await b.page.keyboard.down('Shift');
     await b.page.keyboard.down(key);
-    try { await until(() => arrived(a.traffic.north)); }
-    finally {
+    try {
+      await until(() => arrived(a.traffic.north));
+    } finally {
       await b.page.keyboard.up(key);
       await b.page.keyboard.up('Shift');
     }
   }
 
-  await walkTo('ArrowUp', north => north >= 16);
-  assert.ok(b.traffic.volume.some(volume => volume > 0 && volume < 255), 'voice should fade before the cutoff');
+  await walkTo('ArrowUp', (north) => north >= 16);
+  assert.ok(
+    b.traffic.volume.some((volume) => volume > 0 && volume < 255),
+    'voice should fade before the cutoff',
+  );
   const farFrames = b.traffic.volume.length;
   const sentFar = a.traffic.sent;
   await until(() => a.traffic.sent >= sentFar + 8);
-  assert.equal(b.traffic.volume.length, farFrames, 'the server should not relay voice outside the radius');
+  assert.equal(
+    b.traffic.volume.length,
+    farFrames,
+    'the server should not relay voice outside the radius',
+  );
   const farPlayback = await audible(b.page);
 
-  await walkTo('ArrowDown', north => north <= 6);
-  await b.page.waitForFunction(previous => window.voiceProbe.audibleChunks > previous, farPlayback);
+  await walkTo('ArrowDown', (north) => north <= 6);
+  await b.page.waitForFunction(
+    (previous) => window.voiceProbe.audibleChunks > previous,
+    farPlayback,
+  );
   await a.mic.click();
   assert.equal(await a.mic.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(await trackStates(a.page), ['ended']);
@@ -120,32 +149,44 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual([...a.errors, ...b.errors], []);
 });
 
-test('audio mixer popover updates sliders, falls back on missing deviceId, and KeyM toggles mute', { timeout: 150_000 }, async t => {
+test('audio mixer popover updates sliders, falls back on missing deviceId, and KeyM toggles mute', {
+  timeout: 150_000,
+}, async (t) => {
   const { http, stop } = createCityServer();
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   t.after(stop);
   const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-  ] });
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: [
+      '--use-fake-device-for-media-stream',
+      '--enable-unsafe-swiftshader',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ],
+  });
   t.after(() => browser.close());
 
-  const context = await browser.newContext({ permissions: ['microphone'], viewport: { width: 480, height: 320 } });
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 480, height: 320 },
+  });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.message));
 
   await page.addInitScript(() => {
-    const probe = window.mixerProbe = {
+    const probe = {
       constraints: [],
       tracks: [],
       gainNodes: [],
       exitPointerLockCalls: 0,
     };
+    window.mixerProbe = probe;
     const origExitPointerLock = document.exitPointerLock?.bind(document);
-    document.exitPointerLock = function () {
+    document.exitPointerLock = () => {
       probe.exitPointerLockCalls++;
       return origExitPointerLock?.();
     };
@@ -156,11 +197,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
       return node;
     };
     const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async constraints => {
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
       probe.constraints.push(structuredClone(constraints));
-      const exactId = constraints?.audio && typeof constraints.audio === 'object'
-        ? constraints.audio.deviceId?.exact
-        : undefined;
+      const exactId =
+        constraints?.audio && typeof constraints.audio === 'object'
+          ? constraints.audio.deviceId?.exact
+          : undefined;
       if (exactId === 'mic-missing') {
         throw new DOMException('Requested device not found', 'NotFoundError');
       }
@@ -177,7 +219,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   });
 
   await page.goto(origin);
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, { timeout: 28_000 });
+  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
+    timeout: 28_000,
+  });
   await page.getByLabel('Your visitor name').fill('Elena');
   await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
   const mic = page.getByRole('button', { name: /^Mic/ });
@@ -188,7 +232,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   const ignoredChecks = await page.evaluate(() => {
     const micBtn = document.querySelector('#mic-toggle');
     const chat = document.querySelector('#chat-input');
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true, bubbles: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true, bubbles: true }),
+    );
     const afterCtrl = micBtn.getAttribute('aria-pressed');
     chat.focus();
     chat.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
@@ -210,7 +256,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
     const details = document.querySelector('#audio-settings');
     const select = document.querySelector('#mic-device');
     const micBtn = document.querySelector('#mic-toggle');
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', repeat: true, bubbles: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', repeat: true, bubbles: true }),
+    );
     const afterRepeat = micBtn.getAttribute('aria-pressed');
     select.focus();
     select.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
@@ -225,14 +273,16 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
 
     return {
       open: details.open,
-      optionValues: Array.from(select.options, o => o.value),
+      optionValues: Array.from(select.options, (o) => o.value),
       afterRepeat,
       afterSelectKeyM,
       musicLabel: document.querySelector('#music-volume-value').textContent,
       voiceLabel: document.querySelector('#voice-volume-value').textContent,
       storedMusic: localStorage.getItem('coco.musicVolume'),
       storedVoice: localStorage.getItem('coco.voiceVolume'),
-      hasVoiceGain65: window.mixerProbe.gainNodes.some(node => Math.abs(node.gain.value - 0.65) < 1e-4),
+      hasVoiceGain65: window.mixerProbe.gainNodes.some(
+        (node) => Math.abs(node.gain.value - 0.65) < 1e-4,
+      ),
     };
   });
   assert.equal(mixerCheck.open, true);
@@ -248,18 +298,22 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   // Switching to a valid device restarts active capture with { deviceId: { exact } }.
   const micSelect = page.locator('#mic-device');
   await micSelect.selectOption('mic-usb', { timeout: 25_000 });
-  await page.waitForFunction(() => window.mixerProbe.constraints.length >= 2, null, { timeout: 25_000 });
+  await page.waitForFunction(() => window.mixerProbe.constraints.length >= 2, null, {
+    timeout: 25_000,
+  });
   await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   const afterUsb = await page.evaluate(() => ({
     lastConstraint: window.mixerProbe.constraints.at(-1),
-    trackStates: window.mixerProbe.tracks.map(track => track.readyState),
+    trackStates: window.mixerProbe.tracks.map((track) => track.readyState),
   }));
   assert.deepEqual(afterUsb.lastConstraint, { audio: { deviceId: { exact: 'mic-usb' } } });
   assert.deepEqual(afterUsb.trackStates, ['ended', 'live']);
 
   // Switching to a disconnected device falls back cleanly to { audio: true }.
   await micSelect.selectOption('mic-missing', { timeout: 25_000 });
-  await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, { timeout: 25_000 });
+  await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, {
+    timeout: 25_000,
+  });
   await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   const afterFallback = await page.evaluate(() => ({
     lastTwo: window.mixerProbe.constraints.slice(-2),
@@ -278,6 +332,6 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   await page.keyboard.press('KeyM');
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
   await page.getByRole('button', { name: 'Leave' }).click({ timeout: 25_000 });
-  assert.equal(await audioSettings.evaluate(el => el.open), false);
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
 });

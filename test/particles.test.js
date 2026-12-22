@@ -1,14 +1,14 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import * as THREE from 'three';
+import { fountains as fountainDefs } from '../shared/navigation.js';
+import { createNpcSystem } from '../src/npcs.js';
 import {
   createAdditivePoints,
-  createSkyLanterns,
   createFountainSparkles,
+  createSkyLanterns,
   createWonderlandFireflies,
 } from '../src/particles.js';
-import { createNpcSystem } from '../src/npcs.js';
-import { fountains as fountainDefs } from '../shared/navigation.js';
 
 function withMockDom(fn) {
   const prevDocument = globalThis.document;
@@ -56,9 +56,17 @@ test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUp
   }
 
   assert.equal(ffPos.version, ffVersion0, 'fireflies must not upload position VBO on update()');
-  assert.equal(fsPos.version, fsVersion0, 'fountainSparkles must not upload position VBO on update()');
+  assert.equal(
+    fsPos.version,
+    fsVersion0,
+    'fountainSparkles must not upload position VBO on update()',
+  );
   assert.equal(lnPos.version, lnVersion0, 'idle lanterns must not upload position VBO on update()');
-  assert.equal(lnParams.version, lnParamsVersion0, 'idle lanterns must not upload aParams VBO on update()');
+  assert.equal(
+    lnParams.version,
+    lnParamsVersion0,
+    'idle lanterns must not upload aParams VBO on update()',
+  );
 
   assert.ok(Math.abs(fireflies.points.material.uniforms.uTime.value - 0.5) < 1e-6);
   assert.ok(Math.abs(fountainSparkles.points.material.uniforms.uTime.value - 0.5) < 1e-6);
@@ -163,30 +171,52 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
     const npcSystem = createNpcSystem(scene, { append() {} });
     const systems = [
       { name: 'lanterns', points: createSkyLanterns().points, expectedCount: 240 },
-      { name: 'fountainSparkles', points: createFountainSparkles().points, expectedCount: fountainDefs.length * 28 },
+      {
+        name: 'fountainSparkles',
+        points: createFountainSparkles().points,
+        expectedCount: fountainDefs.length * 28,
+      },
       { name: 'fireflies', points: createWonderlandFireflies().points, expectedCount: 640 },
       { name: 'musicSparks', points: npcSystem.musicSparks, expectedCount: 100 },
     ];
 
     for (const { name, points, expectedCount } of systems) {
       assert.ok(points instanceof THREE.Points, `${name} must be a single THREE.Points draw call`);
-      assert.equal(points.geometry.attributes.position.count, expectedCount, `${name} vertex count`);
+      assert.equal(
+        points.geometry.attributes.position.count,
+        expectedCount,
+        `${name} vertex count`,
+      );
       const mat = points.material;
       assert.ok(mat instanceof THREE.ShaderMaterial, `${name} must use ShaderMaterial`);
       assert.equal(mat.fog, true, `${name} must enable fog`);
       assert.equal(mat.transparent, true, `${name} must be transparent`);
       assert.equal(mat.depthWrite, false, `${name} must disable depthWrite`);
       assert.equal(mat.blending, THREE.AdditiveBlending, `${name} must use AdditiveBlending`);
-      assert.ok('uTime' in mat.uniforms && 'uScale' in mat.uniforms && 'uSize' in mat.uniforms && 'uOpacity' in mat.uniforms);
+      assert.ok(
+        'uTime' in mat.uniforms &&
+          'uScale' in mat.uniforms &&
+          'uSize' in mat.uniforms &&
+          'uOpacity' in mat.uniforms,
+      );
       assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
-      assert.ok(mat.fragmentShader.includes('#include <colorspace_fragment>'), `${name} fragment shader needs colorspace_fragment`);
-      assert.ok(mat.fragmentShader.includes('#include <fog_fragment>'), `${name} fragment shader needs fog_fragment`);
+      assert.ok(
+        mat.fragmentShader.includes('#include <colorspace_fragment>'),
+        `${name} fragment shader needs colorspace_fragment`,
+      );
+      assert.ok(
+        mat.fragmentShader.includes('#include <fog_fragment>'),
+        `${name} fragment shader needs fog_fragment`,
+      );
 
       // Verify HDR vertex color multipliers exceed UnrealBloomPass 1.20 threshold
       const colArr = points.geometry.attributes.color.array;
       let maxChannel = 0;
       for (let i = 0; i < colArr.length; i++) if (colArr[i] > maxChannel) maxChannel = colArr[i];
-      assert.ok(maxChannel > 1.2, `${name} HDR color max=${maxChannel} must exceed 1.20 bloom threshold`);
+      assert.ok(
+        maxChannel > 1.2,
+        `${name} HDR color max=${maxChannel} must exceed 1.20 bloom threshold`,
+      );
     }
   });
 });
@@ -196,7 +226,9 @@ test('closed-form firefly integral matches fine-step numerical integration', () 
   const T = 7.5;
   const steps = 10000;
   const dt = T / steps;
-  let nx = 0, ny = 0, nz = 0;
+  let nx = 0,
+    ny = 0,
+    nz = 0;
   for (let s = 0; s < steps; s++) {
     const t = (s + 0.5) * dt;
     nx += Math.sin(t * 0.72 + ph) * 0.35 * dt;
@@ -254,8 +286,14 @@ test('createAdditivePoints configures additive vertex-colored PointsMaterial opt
 });
 
 test('createAdditivePoints creates independent instances per call', () => {
-  const a = createAdditivePoints(new Float32Array(3), new Float32Array(3), { size: 0.24, opacity: 0.88 });
-  const b = createAdditivePoints(new Float32Array(3), new Float32Array(3), { size: 0.34, opacity: 0.85 });
+  const a = createAdditivePoints(new Float32Array(3), new Float32Array(3), {
+    size: 0.24,
+    opacity: 0.88,
+  });
+  const b = createAdditivePoints(new Float32Array(3), new Float32Array(3), {
+    size: 0.34,
+    opacity: 0.85,
+  });
 
   assert.notEqual(a, b);
   assert.notEqual(a.geometry, b.geometry);

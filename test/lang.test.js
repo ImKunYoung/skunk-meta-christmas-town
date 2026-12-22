@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { benches, events, npcs, quads, spots, transit, walks } from '../shared/navigation.js';
 import {
   buildLangNodes,
   captionSegments,
@@ -9,7 +10,6 @@ import {
   renderTextWithLang,
   segmentText,
 } from '../src/lang.js';
-import { benches, events, npcs, quads, spots, transit, walks } from '../shared/navigation.js';
 
 function createFakeDocument() {
   function makeElement(tagName) {
@@ -34,13 +34,15 @@ function createFakeDocument() {
         attrs.delete(name);
       },
       get textContent() {
-        return el.children.map(c => c.textContent).join('');
+        return el.children.map((c) => c.textContent).join('');
       },
       set textContent(value) {
         el.children = [{ nodeType: 3, textContent: String(value) }];
       },
       replaceChildren(...nodes) {
-        el.children = nodes.map(n => (typeof n === 'string' ? { nodeType: 3, textContent: n } : n));
+        el.children = nodes.map((n) =>
+          typeof n === 'string' ? { nodeType: 3, textContent: n } : n,
+        );
       },
     };
     return el;
@@ -54,12 +56,15 @@ function createFakeDocument() {
 }
 
 function concatSegments(segments) {
-  return segments.map(seg => (typeof seg === 'string' ? seg : seg.text)).join('');
+  return segments.map((seg) => (typeof seg === 'string' ? seg : seg.text)).join('');
 }
 
 test('detectSegmentLang identifies Korean, Spanish, and English default segments', () => {
   assert.equal(detectSegmentLang('마리골드 다리'), 'ko');
-  assert.equal(detectSegmentLang('따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.'), 'ko');
+  assert.equal(
+    detectSegmentLang('따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.'),
+    'ko',
+  );
   assert.equal(detectSegmentLang('Puente de Flores'), 'es');
   assert.equal(detectSegmentLang('Palacio de los Recuerdos'), 'es');
   assert.equal(detectSegmentLang('Estación Central'), 'es');
@@ -110,14 +115,14 @@ test('segmentText splits bilingual strings while preserving exact textContent', 
 test('segmentText preserves exact textContent and tags every Hangul string in shared/district.json', () => {
   const hangulRe = /[\uAC00-\uD7A3]/;
   const allStrings = [
-    ...walks.map(w => w[0]),
-    ...quads.map(q => q[0]),
-    ...events.flatMap(e => [e.title, e.detail]),
-    ...spots.flatMap(s => [s.name, s.subtitle, s.action]),
-    ...benches.flatMap(b => [b.label, b.name]),
-    ...npcs.flatMap(n => [n.role, ...n.lines]),
-    ...(transit.trolley?.stations ?? []).map(s => s.name),
-    ...(transit.cablecars ?? []).flatMap(c => [c.name, c.start?.name, c.end?.name]),
+    ...walks.map((w) => w[0]),
+    ...quads.map((q) => q[0]),
+    ...events.flatMap((e) => [e.title, e.detail]),
+    ...spots.flatMap((s) => [s.name, s.subtitle, s.action]),
+    ...benches.flatMap((b) => [b.label, b.name]),
+    ...npcs.flatMap((n) => [n.role, ...n.lines]),
+    ...(transit.trolley?.stations ?? []).map((s) => s.name),
+    ...(transit.cablecars ?? []).flatMap((c) => [c.name, c.start?.name, c.end?.name]),
   ].filter(Boolean);
 
   for (const text of allStrings) {
@@ -162,7 +167,10 @@ test('renderTextWithLang and buildLangNodes keep English text as plain text node
   assert.equal(loc.children.length, 1);
   assert.equal(loc.children[0].nodeType, 3);
 
-  const nodes = buildLangNodes(['Talk to Héctor (', { text: '길잡이 기타리스트', lang: 'ko' }, ')'], doc);
+  const nodes = buildLangNodes(
+    ['Talk to Héctor (', { text: '길잡이 기타리스트', lang: 'ko' }, ')'],
+    doc,
+  );
   assert.equal(nodes.length, 3);
   assert.equal(nodes[1].tagName, 'SPAN');
   assert.equal(nodes[1].lang, 'ko');
@@ -171,7 +179,10 @@ test('renderTextWithLang and buildLangNodes keep English text as plain text node
 
 test('index.html marks all static Spanish labels with lang="es" without breaking .entry-eyebrow', () => {
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<p class="eyebrow entry-eyebrow" lang="es"><span><\/span> DÍA DE MUERTOS <span><\/span><\/p>/);
+  assert.match(
+    html,
+    /<p class="eyebrow entry-eyebrow" lang="es"><span><\/span> DÍA DE MUERTOS <span><\/span><\/p>/,
+  );
   assert.match(html, /<span lang="es">01 \/ PUENTE DE FLORES<\/span>/);
   assert.match(html, /<div class="eyebrow world-label" lang="es">TIERRA DE LOS MUERTOS<\/div>/);
   assert.match(html, /<span id="route-name" lang="es">Puente de Flores<\/span>/);

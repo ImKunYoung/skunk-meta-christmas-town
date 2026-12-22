@@ -20,8 +20,8 @@ function createMockMediaQuery(initialMatches = false, { legacy = false } = {}) {
     },
   };
   if (legacy) {
-    mql.addListener = fn => listeners.add(fn);
-    mql.removeListener = fn => listeners.delete(fn);
+    mql.addListener = (fn) => listeners.add(fn);
+    mql.removeListener = (fn) => listeners.delete(fn);
   } else {
     mql.addEventListener = (type, fn) => {
       if (type === 'change') listeners.add(fn);
@@ -37,7 +37,7 @@ test('initializes paused when prefers-reduced-motion: reduce matches', () => {
   let queried = null;
   const mql = createMockMediaQuery(true);
   const controller = createMotionController({
-    matchMedia: q => {
+    matchMedia: (q) => {
       queried = q;
       return mql;
     },
@@ -62,7 +62,7 @@ test('follows OS reduced-motion changes until an explicit in-session override is
   const changes = [];
   const controller = createMotionController({
     matchMedia: () => mql,
-    onChange: state => changes.push(state.paused),
+    onChange: (state) => changes.push(state.paused),
   });
 
   assert.equal(controller.paused, false);

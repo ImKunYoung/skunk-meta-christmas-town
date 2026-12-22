@@ -1,4 +1,11 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry } from 'three';
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  SphereGeometry,
+} from 'three';
 import { positionNameplate } from './nameplate.js';
 
 export const headGeo = new SphereGeometry(1, 12, 9);

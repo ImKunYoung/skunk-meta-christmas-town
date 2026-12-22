@@ -45,14 +45,17 @@ test('retries with exponential backoff up to maxAttempts and enters offline stat
     maxAttempts: 3,
     baseDelayMs: 500,
     maxDelayMs: 4000,
-    onAttempt: n => attempts.push(n),
-    onStateChange: s => states.push(s),
+    onAttempt: (n) => attempts.push(n),
+    onStateChange: (s) => states.push(s),
     schedule: clock.schedule,
     unschedule: clock.unschedule,
   });
 
   controller.handleDisconnect();
-  assert.deepEqual(clock.pending().map(t => t.ms), [500]);
+  assert.deepEqual(
+    clock.pending().map((t) => t.ms),
+    [500],
+  );
   assert.equal(states.at(-1).state, 'waiting');
   assert.equal(states.at(-1).attempt, 0);
 
@@ -61,12 +64,18 @@ test('retries with exponential backoff up to maxAttempts and enters offline stat
   assert.equal(states.at(-1).state, 'connecting');
 
   controller.handleDisconnect();
-  assert.deepEqual(clock.pending().map(t => t.ms), [1000]);
+  assert.deepEqual(
+    clock.pending().map((t) => t.ms),
+    [1000],
+  );
   clock.flushNext();
   assert.deepEqual(attempts, [1, 2]);
 
   controller.handleDisconnect();
-  assert.deepEqual(clock.pending().map(t => t.ms), [2000]);
+  assert.deepEqual(
+    clock.pending().map((t) => t.ms),
+    [2000],
+  );
   clock.flushNext();
   assert.deepEqual(attempts, [1, 2, 3]);
 
@@ -81,7 +90,7 @@ test('online event retries immediately while waiting or offline, and retryNow re
   const controller = createReconnectController({
     maxAttempts: 2,
     baseDelayMs: 1000,
-    onAttempt: n => attempts.push(n),
+    onAttempt: (n) => attempts.push(n),
     schedule: clock.schedule,
     unschedule: clock.unschedule,
   });
@@ -120,8 +129,8 @@ test('fail and cancel clear pending timers and fail does not auto-retry on onlin
   const controller = createReconnectController({
     maxAttempts: 3,
     baseDelayMs: 1000,
-    onAttempt: n => attempts.push(n),
-    onStateChange: s => states.push(s),
+    onAttempt: (n) => attempts.push(n),
+    onStateChange: (s) => states.push(s),
     schedule: clock.schedule,
     unschedule: clock.unschedule,
   });

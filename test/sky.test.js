@@ -7,7 +7,10 @@ import * as THREE from 'three';
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.endsWith('?url')) {
-      return { url: `data:text/javascript,export default ${JSON.stringify(specifier)};`, shortCircuit: true };
+      return {
+        url: `data:text/javascript,export default ${JSON.stringify(specifier)};`,
+        shortCircuit: true,
+      };
     }
     return nextResolve(specifier, context);
   },

@@ -1,5 +1,5 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
 import {
   addPiece,
@@ -222,7 +222,10 @@ test('createNpcSystem reuses shared geometries and projects nameplates within 15
     // Verify NPC instanced batches reuse shared headGeo, boxGeo, torsoGeo
     const foundGeos = new Set();
     scene.traverse((obj) => {
-      if (obj.isMesh && (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)) {
+      if (
+        obj.isMesh &&
+        (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)
+      ) {
         foundGeos.add(obj.geometry);
       }
     });

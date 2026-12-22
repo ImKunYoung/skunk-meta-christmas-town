@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const root = new URL('../', import.meta.url);
-const read = rel => readFileSync(new URL(rel, root), 'utf8');
+const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
 
 function extractGlbUrl(worldSource) {
   const match = worldSource.match(/GLB_URL\s*=\s*['"]([^'"]+)['"]/);
@@ -13,13 +13,17 @@ function extractGlbUrl(worldSource) {
 
 function assertPreloadLink(html, glbUrl, label) {
   const links = html.match(/<link\b[^>]*>/gi) ?? [];
-  const preload = links.find(tag =>
-    /\brel=["']preload["']/i.test(tag) &&
-    tag.includes(`href="${glbUrl}"`) &&
-    /\bas=["']fetch["']/i.test(tag) &&
-    /\bcrossorigin=["']anonymous["']/i.test(tag),
+  const preload = links.find(
+    (tag) =>
+      /\brel=["']preload["']/i.test(tag) &&
+      tag.includes(`href="${glbUrl}"`) &&
+      /\bas=["']fetch["']/i.test(tag) &&
+      /\bcrossorigin=["']anonymous["']/i.test(tag),
   );
-  assert.ok(preload, `expected ${label} to preload ${glbUrl} with as="fetch" and crossorigin="anonymous"`);
+  assert.ok(
+    preload,
+    `expected ${label} to preload ${glbUrl} with as="fetch" and crossorigin="anonymous"`,
+  );
 }
 
 test('index.html (and built dist/index.html when present) preloads ciudad.glb matching GLB_URL', () => {
@@ -33,9 +37,15 @@ test('index.html (and built dist/index.html when present) preloads ciudad.glb ma
 
 test('src/world.js warms DRACOLoader with DRACO_GLTF_CONFIG and disposes workers in finally', () => {
   const worldSource = read('src/world.js');
-  assert.match(worldSource, /import\s*\{[^}]*\bDRACO_GLTF_CONFIG\b[^}]*\}\s*from\s*['"]three\/addons\/loaders\/DRACOLoader\.js['"]/);
+  assert.match(
+    worldSource,
+    /import\s*\{[^}]*\bDRACO_GLTF_CONFIG\b[^}]*\}\s*from\s*['"]three\/addons\/loaders\/DRACOLoader\.js['"]/,
+  );
   assert.doesNotMatch(worldSource, /draco_decoder\.wasm\?url|draco_wasm_wrapper\.js\?url/);
-  assert.match(worldSource, /new DRACOLoader\(\)\.setDecoderPath\(DRACO_GLTF_CONFIG\)\.setWorkerLimit\(2\)\.preload\(\)/);
+  assert.match(
+    worldSource,
+    /new DRACOLoader\(\)\.setDecoderPath\(DRACO_GLTF_CONFIG\)\.setWorkerLimit\(2\)\.preload\(\)/,
+  );
   assert.match(worldSource, /finally\s*\{[\s\S]*?draco\.dispose\(\)/);
 });
 
@@ -46,7 +56,9 @@ test('src/main.js starts city preload before createWorld() and passes it to worl
   const body = openDistrictMatch[0];
   const preloadIdx = body.indexOf('preloadCity()');
   const createWorldIdx = body.indexOf('createWorld(canvas, names)');
-  assert.ok(preloadIdx !== -1 && createWorldIdx !== -1 && preloadIdx < createWorldIdx,
-    'expected preloadCity() to run before createWorld(canvas, names)');
+  assert.ok(
+    preloadIdx !== -1 && createWorldIdx !== -1 && preloadIdx < createWorldIdx,
+    'expected preloadCity() to run before createWorld(canvas, names)',
+  );
   assert.match(body, /await world\.load\([^)]+\)/);
 });
