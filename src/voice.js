@@ -13,15 +13,45 @@ function stopTracks(stream) {
 export function createVoice(initialConnection, showMic) {
   let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
+  const voiceGain = context ? context.createGain() : null;
   const scheduled = new Map();
+  let volume = 1;
+  let selectedDeviceId = '';
   let capture;
   let worklet;
+
+  if (voiceGain) {
+    voiceGain.gain.value = volume;
+    voiceGain.connect(context.destination);
+  }
 
   function resume() {
     if (context?.state === 'suspended') void context.resume().catch(() => {});
   }
   // Join is a user gesture, so listeners needn't enable their own microphone.
   resume();
+
+  function setVolume(level) {
+    const num = Number(level);
+    if (Number.isFinite(num)) volume = Math.max(0, Math.min(1, num));
+    if (voiceGain) voiceGain.gain.value = volume;
+    return volume;
+  }
+
+  async function listInputDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter(device => device.kind === 'audioinput')
+        .map((device, index) => ({
+          deviceId: device.deviceId,
+          label: device.label || (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
+        }));
+    } catch {
+      return [];
+    }
+  }
 
   function sendMic(enabled) {
     if (connection?.readyState === WebSocket.OPEN) {
@@ -42,11 +72,22 @@ export function createVoice(initialConnection, showMic) {
     showMic('off', message);
   }
 
-  async function toggle() {
-    if (capture) {
-      stop();
-      return;
+  async function openStream() {
+    if (!selectedDeviceId) return navigator.mediaDevices.getUserMedia({ audio: true });
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: selectedDeviceId } },
+      });
+    } catch (error) {
+      if (error?.name === 'OverconstrainedError' || error?.name === 'NotFoundError') {
+        selectedDeviceId = '';
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      throw error;
     }
+  }
+
+  async function startCapture() {
     if (!connection || connection.readyState !== WebSocket.OPEN) {
       showMic('off', 'Microphone unavailable while reconnecting.');
       return;
@@ -60,7 +101,7 @@ export function createVoice(initialConnection, showMic) {
     capture = attempt;
     showMic('pending');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openStream();
       if (capture !== attempt) {
         stopTracks(stream);
         return;
@@ -103,6 +144,24 @@ export function createVoice(initialConnection, showMic) {
     scheduled.clear();
   }
 
+  async function toggle() {
+    if (capture) {
+      stop();
+      return;
+    }
+    await startCapture();
+  }
+
+  async function setInputDevice(deviceId) {
+    const nextDeviceId = typeof deviceId === 'string' ? deviceId : '';
+    if (nextDeviceId === selectedDeviceId) return;
+    selectedDeviceId = nextDeviceId;
+    if (capture) {
+      stop();
+      await startCapture();
+    }
+  }
+
   function receive(data) {
     if (context?.state !== 'running' || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     const frame = new Uint8Array(data);
@@ -117,7 +176,7 @@ export function createVoice(initialConnection, showMic) {
     for (let i = 0; i < samples.length; i++) samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(voiceGain ?? context.destination);
     source.start(at);
     scheduled.set(id, at + FRAME_SECONDS);
   }
@@ -127,6 +186,11 @@ export function createVoice(initialConnection, showMic) {
     receive,
     disconnect,
     rebind,
+    setVolume,
+    listInputDevices,
+    setInputDevice,
+    get volume() { return volume; },
+    get inputDeviceId() { return selectedDeviceId; },
     forget: id => scheduled.delete(id),
     close() {
       connection = null;

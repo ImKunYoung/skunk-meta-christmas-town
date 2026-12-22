@@ -2,10 +2,11 @@ import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createReconnectController } from './reconnect.js';
 import { createVoice } from './voice.js';
-import { createWorld } from './world.js';
+import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
+  loadDistrict,
   moveFloor,
   quads,
   regionAt,
@@ -21,6 +22,7 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 const hud = get('hud');
+const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
@@ -35,6 +37,7 @@ const routeName = get('route-name');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
+const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
 const joystick = get('joystick');
@@ -45,6 +48,12 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const audioSettings = get('audio-settings');
+const micDeviceSelect = get('mic-device');
+const musicVolumeInput = get('music-volume');
+const musicVolumeValue = get('music-volume-value');
+const voiceVolumeInput = get('voice-volume');
+const voiceVolumeValue = get('voice-volume-value');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 const connectionBanner = get('connection-banner');
@@ -108,7 +117,37 @@ const captions = {
   'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
 };
 
+const AUDIO_STORAGE_KEYS = {
+  musicVolume: 'coco.musicVolume',
+  voiceVolume: 'coco.voiceVolume',
+  micDeviceId: 'coco.micDeviceId',
+};
+
+function readStorage(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore unavailable or quota-limited storage.
+  }
+}
+
+function parseSavedVolume(raw) {
+  if (raw === null) return 1;
+  const num = Number(raw);
+  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+}
+
 const cocoAudio = createCocoAudio();
+let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
+let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let world;
 let socket;
 let voice;
@@ -120,7 +159,7 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, station }
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
@@ -128,6 +167,28 @@ let marketSamples = 0;
 let toastTimer;
 let bannerTimer;
 let sessionName = '';
+let chatStatusTimer;
+
+function focusWorld() {
+  canvas.focus({ preventScroll: true });
+}
+
+function releaseHudFocus(event) {
+  if (event.detail > 0) focusWorld();
+}
+
+function clearChatStatus() {
+  clearTimeout(chatStatusTimer);
+  chatStatus.textContent = '';
+}
+
+function showChatStatus(message = 'Please wait a moment before sending another message.') {
+  chatStatus.textContent = message;
+  clearTimeout(chatStatusTimer);
+  chatStatusTimer = setTimeout(() => {
+    chatStatus.textContent = '';
+  }, 2400);
+}
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -138,11 +199,44 @@ function playBell() {
 }
 
 function updateAudioButton() {
-  const on = !cocoAudio.muted;
+  const on = cocoAudio.active;
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
   audioLabel.textContent = on ? 'Music on' : 'Music off';
 }
+cocoAudio.onStateChange(updateAudioButton);
+updateAudioButton();
+
+function syncVolumeControls() {
+  const musicPct = Math.round(cocoAudio.musicVolume * 100);
+  musicVolumeInput.value = String(musicPct);
+  musicVolumeValue.textContent = `${musicPct}%`;
+  const voicePct = Math.round(voiceVolume * 100);
+  voiceVolumeInput.value = String(voicePct);
+  voiceVolumeValue.textContent = `${voicePct}%`;
+}
+
+async function refreshMicDevices() {
+  if (!voice) return;
+  const devices = await voice.listInputDevices();
+  const options = [new Option('Default microphone', '')];
+  const seen = new Set(['', 'default']);
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    options.push(new Option(device.label, device.deviceId));
+  }
+  micDeviceSelect.replaceChildren(...options);
+  const activeId = voice.inputDeviceId || savedMicDeviceId;
+  if (activeId && seen.has(activeId)) {
+    micDeviceSelect.value = activeId;
+  } else {
+    micDeviceSelect.value = '';
+  }
+}
+
+cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
+syncVolumeControls();
 
 function showToast(title, detail) {
   eventToast.replaceChildren();
@@ -293,7 +387,7 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle, station: b.station };
+    riding = { kind: b.kind, vehicle: b.vehicle };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -448,6 +542,7 @@ function drawMap() {
   const raised = [];
   for (const [outline, high] of footprints) (high ? raised : street).push(outline);
   const regions = get('map-regions');
+  regions.replaceChildren();
   for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', outlines.join(''));
@@ -473,7 +568,6 @@ function drawMap() {
   }
   get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
 }
-drawMap();
 
 function visitorRow(player, own) {
   const item = document.createElement('li');
@@ -493,7 +587,7 @@ function updatePresence() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    const label = riding.vehicle.name;
     if (place !== label) {
       place = label;
       locationLabel.textContent = label;
@@ -589,7 +683,11 @@ function arrive(packet, isReconnect = false) {
     setChatOpen(!coarsePointer.matches);
     arrival.hidden = true;
     hud.hidden = false;
+    document.body.classList.add('in-world');
+    window.scrollTo(0, 0);
+    updateAudioButton();
     hideConnectionBanner();
+    hudTitle.focus({ preventScroll: true });
   } else {
     showConnectionBanner('reconnected', 'Reconnected at Marigold Bridge.', { showActions: false, autoDismissMs: 4500 });
   }
@@ -600,6 +698,13 @@ function showMic(state, message = '') {
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
   micStatus.textContent = message;
+  if (state === 'on') {
+    if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+      savedMicDeviceId = '';
+      writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+    }
+    void refreshMicDevices();
+  }
 }
 
 function disconnectSocket(sendLeave = false) {
@@ -650,6 +755,7 @@ function returnToLanding(message) {
   clearInput();
   releaseLook();
   disconnectSocket(false);
+  cocoAudio.suspend();
   voice?.close();
   voice = undefined;
   sessionName = '';
@@ -670,12 +776,15 @@ function returnToLanding(message) {
   others.clear();
   roster.replaceChildren();
   roster.parentElement.open = false;
+  audioSettings.open = false;
   chatInput.value = '';
+  clearChatStatus();
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
   hud.hidden = true;
   arrival.hidden = false;
+  document.body.classList.remove('in-world');
   entryButton.disabled = false;
   entryStatus.textContent = message;
   visitorName.focus({ preventScroll: true });
@@ -685,8 +794,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
-  if (voice) voice.rebind(connection);
-  else voice = createVoice(connection, showMic);
+  if (voice) {
+    voice.rebind(connection);
+  } else {
+    voice = createVoice(connection, showMic);
+    voice.setVolume(voiceVolume);
+    if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
+    void refreshMicDevices();
+  }
 
   connection.addEventListener('open', () => {
     if (connection !== socket) {
@@ -755,28 +870,66 @@ function connectRoom(name, { isReconnect = false } = {}) {
       case 'chat':
         say(packet);
         break;
+      case 'chat_rate_limited':
+        showChatStatus(packet.message || 'Please wait a moment before sending another message.');
+        break;
     }
   });
 }
 
 get('join-form').addEventListener('submit', event => {
   event.preventDefault();
-  cocoAudio.unlock();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  cocoAudio.unlock();
   sessionName = name;
   entryButton.disabled = true;
   entryStatus.textContent = 'Opening the arrival gate…';
   connectRoom(name, { isReconnect: false });
 });
 
-micButton.addEventListener('click', () => void voice?.toggle());
-audioButton.addEventListener('click', () => {
+micButton.addEventListener('click', event => {
+  void voice?.toggle();
+  releaseHudFocus(event);
+});
+audioButton.addEventListener('click', event => {
   cocoAudio.toggleMute();
   updateAudioButton();
+  releaseHudFocus(event);
 });
-window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
-window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
+window.addEventListener('pointerdown', () => {
+  if (!self) return;
+  cocoAudio.unlock();
+}, { passive: true });
+window.addEventListener('keydown', () => {
+  if (!self) return;
+  cocoAudio.unlock();
+}, { passive: true });
+audioSettings.addEventListener('toggle', () => {
+  if (audioSettings.open) void refreshMicDevices();
+});
+musicVolumeInput.addEventListener('input', () => {
+  const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
+  const pct = Math.round(level * 100);
+  musicVolumeValue.textContent = `${pct}%`;
+  writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
+});
+voiceVolumeInput.addEventListener('input', () => {
+  const num = Number(voiceVolumeInput.value) / 100;
+  voiceVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : voiceVolume;
+  voice?.setVolume(voiceVolume);
+  const pct = Math.round(voiceVolume * 100);
+  voiceVolumeValue.textContent = `${pct}%`;
+  writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
+});
+micDeviceSelect.addEventListener('change', () => {
+  savedMicDeviceId = micDeviceSelect.value;
+  writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
+  void voice?.setInputDevice(savedMicDeviceId);
+});
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  void refreshMicDevices();
+});
 window.addEventListener('online', () => {
   if (self && sessionName) reconnect.handleOnline();
 });
@@ -801,28 +954,51 @@ get('chat-form').addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
-  if (!text || socket?.readyState !== WebSocket.OPEN || now - lastMessage < 430) return;
+  if (!text || socket?.readyState !== WebSocket.OPEN) return;
+  if (now - lastMessage < 430) {
+    showChatStatus('Please wait a moment before sending another message.');
+    return;
+  }
   lastMessage = now;
+  clearChatStatus();
   socket.send(JSON.stringify({ type: 'chat', text }));
   chatInput.value = '';
 });
-chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
-spotAction.addEventListener('click', triggerInteraction);
+chatToggle.addEventListener('click', event => {
+  setChatOpen(chatBody.hidden);
+  releaseHudFocus(event);
+});
+spotAction.addEventListener('click', event => {
+  triggerInteraction();
+  releaseHudFocus(event);
+});
 
 window.addEventListener('keydown', event => {
   if (!self) return;
   if (event.key === 'Escape') {
-    if (document.activeElement === chatInput) chatInput.blur();
+    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    audioSettings.open = false;
     releaseLook();
     return;
   }
-  if (event.target instanceof HTMLInputElement) return;
+  if (
+    event.target instanceof HTMLInputElement
+    || event.target instanceof HTMLSelectElement
+    || event.target instanceof HTMLTextAreaElement
+  ) return;
+  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    void voice?.toggle();
+    return;
+  }
   if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
     triggerInteraction();
     return;
   }
-  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
+  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
@@ -902,7 +1078,9 @@ function aim(dx, dy) {
 
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
-  if (document.activeElement === chatInput) chatInput.blur();
+  if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {
@@ -1001,16 +1179,22 @@ function tick(time) {
   previous = time;
   if (self) walk(dt, time);
   world.frame((time - started) / 1_000, dt, self);
-  cocoAudio.update(
-    dt,
-    self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },
-    world.npcs.getAgents(),
-  );
+  if (self) {
+    cocoAudio.update(
+      dt,
+      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
+      world.npcs.getAgents(),
+    );
+  }
   requestAnimationFrame(tick);
 }
 
 async function openDistrict() {
+  let pendingCity;
   try {
+    pendingCity = preloadCity();
+    const districtPromise = loadDistrict();
+    districtPromise.catch(() => {});
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -1020,11 +1204,18 @@ async function openDistrict() {
         }
       }
     });
-    await world.load();
+    const districtReady = districtPromise.then(() => {
+      drawMap();
+      world.initDistrict();
+    });
+    districtReady.catch(() => {});
+    await world.load(pendingCity);
+    await districtReady;
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
+    pendingCity?.dispose();
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
   }
