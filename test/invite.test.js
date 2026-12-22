@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  buildInviteUrl,
+  findNearestSpot,
+  parseInviteSearch,
+  sanitizeInvitePayload,
+  stripInviteParams,
+} from '../shared/invite.js';
+import { spots } from '../shared/navigation.js';
+
+const SAMPLE_UUID = '123e4567-e89b-12d3-a456-426614174000';
+
+test('buildInviteUrl encodes clean origin, pathname, host UUID, rounded pose, and optional spot without PII', () => {
+  const url = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    hostId: SAMPLE_UUID,
+    x: -12.126,
+    north: 474.004,
+    floor: 18.896,
+    angle: 1.574,
+    spotId: 'starlight-summit',
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, 'https://coco.example.com');
+  assert.equal(parsed.pathname, '/');
+  assert.equal(parsed.searchParams.get('host'), SAMPLE_UUID);
+  assert.equal(parsed.searchParams.get('spot'), 'starlight-summit');
+  assert.equal(parsed.searchParams.get('x'), '-12.13');
+  assert.equal(parsed.searchParams.get('z'), '474');
+  assert.equal(parsed.searchParams.get('floor'), '18.9');
+  assert.equal(parsed.searchParams.get('yaw'), '1.57');
+  assert.equal(parsed.searchParams.has('name'), false);
+
+  const withoutSpot = buildInviteUrl({
+    origin: 'http://127.0.0.1:4173',
+    pathname: '/city',
+    hostId: SAMPLE_UUID,
+    x: 2.5,
+    north: 70,
+    floor: 0.9,
+    angle: -0.5,
+  });
+  const parsedNoSpot = new URL(withoutSpot);
+  assert.equal(parsedNoSpot.pathname, '/city');
+  assert.equal(parsedNoSpot.searchParams.has('spot'), false);
+  assert.equal(parsedNoSpot.searchParams.get('host'), SAMPLE_UUID);
+});
+
+test('findNearestSpot matches landmarks within radius and elevation tolerance', () => {
+  const summit = spots.find((s) => s.id === 'starlight-summit');
+  assert.ok(summit, 'expected starlight-summit in district spots');
+
+  const hit = findNearestSpot(spots, summit.x + 1, summit.north - 1, summit.floor);
+  assert.equal(hit?.id, 'starlight-summit');
+
+  const wrongFloor = findNearestSpot(spots, summit.x, summit.north, summit.floor - 10);
+  assert.equal(wrongFloor, null);
+
+  const bridge = findNearestSpot(spots, 0, 0, 0);
+  assert.equal(bridge, null);
+});
+
+test('parseInviteSearch parses valid host, spot, and coordinate queries and ignores malformed inputs', () => {
+  const full = parseInviteSearch(
+    `?host=${SAMPLE_UUID}&spot=starlight-summit&x=12.5&z=474&floor=18.9&yaw=1.25&foo=bar`,
+  );
+  assert.deepEqual(full, {
+    hostId: SAMPLE_UUID,
+    spotId: 'starlight-summit',
+    x: 12.5,
+    north: 474,
+    floor: 18.9,
+    angle: 1.25,
+  });
+
+  const spotOnly = parseInviteSearch('?spot=cafe-plaza-terrace');
+  assert.deepEqual(spotOnly, { spotId: 'cafe-plaza-terrace' });
+
+  const hostOnly = parseInviteSearch(`?host=${SAMPLE_UUID}`);
+  assert.deepEqual(hostOnly, { hostId: SAMPLE_UUID });
+
+  const coordsDefaultYaw = parseInviteSearch('?x=0&z=74&floor=0.9');
+  assert.deepEqual(coordsDefaultYaw, { x: 0, north: 74, floor: 0.9, angle: 0 });
+
+  // Malformed or partial inputs are ignored cleanly.
+  assert.equal(parseInviteSearch(''), null);
+  assert.equal(parseInviteSearch('?x=NaN&z=10&floor=0'), null);
+  assert.equal(parseInviteSearch('?x=10&z=20'), null);
+  assert.equal(parseInviteSearch('?x=99999&z=0&floor=0'), null);
+  assert.equal(parseInviteSearch('?host=not-a-uuid&spot=INVALID_SPOT!'), null);
+});
+
+test('sanitizeInvitePayload validates fields and keeps join payload well under 2048 bytes', () => {
+  assert.equal(sanitizeInvitePayload(null), null);
+  assert.equal(sanitizeInvitePayload([]), null);
+  assert.equal(sanitizeInvitePayload({ hostId: 'alice', spotId: '../etc', x: 'bad' }), null);
+
+  const clean = sanitizeInvitePayload({
+    hostId: SAMPLE_UUID,
+    spotId: 'starlight-summit',
+    x: 1.5,
+    north: 474,
+    floor: 18.9,
+    angle: 0.5,
+    extra: 'ignored',
+  });
+  assert.deepEqual(clean, {
+    hostId: SAMPLE_UUID,
+    spotId: 'starlight-summit',
+    x: 1.5,
+    north: 474,
+    floor: 18.9,
+    angle: 0.5,
+  });
+
+  const packetBytes = Buffer.byteLength(
+    JSON.stringify({ type: 'join', name: 'Marisol', invite: clean }),
+    'utf8',
+  );
+  assert.ok(packetBytes < 512, `expected compact join payload, got ${packetBytes} bytes`);
+});
+
+test('stripInviteParams removes consumed invite params while preserving unrelated params and hash', () => {
+  const cleaned = stripInviteParams(
+    `https://coco.example.com/?host=${SAMPLE_UUID}&spot=starlight-summit&x=1&z=2&floor=3&yaw=0&keep=1#top`,
+  );
+  assert.equal(cleaned, '/?keep=1#top');
+
+  const rootClean = stripInviteParams('https://coco.example.com/?spot=starlight-summit');
+  assert.equal(rootClean, '/');
+});
