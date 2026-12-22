@@ -70,4 +70,173 @@ test('audio engine initializes without forcing a theme active before approaching
   assert.equal(audio.activeSpeaker, '');
   assert.equal(audio.activeTheme, '');
   assert.equal(audio.speakerCount, speakers.length);
+  assert.equal(audio.unlocked, false);
+});
+
+function createFakeAudioEnv() {
+  const instances = [];
+  const makeParam = (initial = 0) => ({
+    value: initial,
+    setValueAtTime(v) { this.value = v; },
+    linearRampToValueAtTime(v) { this.value = v; },
+    exponentialRampToValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { this.value = v; },
+  });
+  const makeNode = (extra = {}) => ({
+    ...extra,
+    connect(dest) { return dest; },
+  });
+
+  class FakeAudioContext {
+    constructor() {
+      this.sampleRate = 1000;
+      this.currentTime = 0;
+      this.state = 'running';
+      this.destination = {};
+      this.suspendCalls = 0;
+      this.resumeCalls = 0;
+      this.oscillatorStarts = 0;
+      instances.push(this);
+    }
+    createDynamicsCompressor() {
+      return makeNode({
+        threshold: makeParam(-14),
+        knee: makeParam(18),
+        ratio: makeParam(4),
+        attack: makeParam(0.008),
+        release: makeParam(0.18),
+      });
+    }
+    createGain() {
+      return makeNode({ gain: makeParam(1) });
+    }
+    createConvolver() {
+      return makeNode({ buffer: null });
+    }
+    createBuffer(channels, length) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return { getChannelData: ch => data[ch] };
+    }
+    createStereoPanner() {
+      return makeNode({ pan: makeParam(0) });
+    }
+    createBiquadFilter() {
+      return makeNode({ type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1) });
+    }
+    createOscillator() {
+      const ctx = this;
+      return makeNode({
+        type: 'sine',
+        frequency: makeParam(440),
+        detune: makeParam(0),
+        start() { ctx.oscillatorStarts += 1; },
+        stop() {},
+      });
+    }
+    createBufferSource() {
+      return makeNode({ buffer: null, playbackRate: makeParam(1), start() {}, stop() {} });
+    }
+    suspend() {
+      this.suspendCalls += 1;
+      this.state = 'suspended';
+      return Promise.resolve();
+    }
+    resume() {
+      this.resumeCalls += 1;
+      this.state = 'running';
+      return Promise.resolve();
+    }
+  }
+
+  return { FakeAudioContext, instances };
+}
+
+test('suspend() stops running AudioContext, resets active theme state, and unlock() resumes it', () => {
+  const previousWindow = globalThis.window;
+  const { FakeAudioContext, instances } = createFakeAudioEnv();
+  globalThis.window = { AudioContext: FakeAudioContext };
+  try {
+    const audio = createCocoAudio();
+    const bridge = speakers.find(s => s.id === 'spk-bridge-south');
+    assert.ok(bridge, 'expected spk-bridge-south');
+
+    // Suspending before unlock should be a safe no-op and must not construct an AudioContext.
+    audio.suspend();
+    assert.equal(instances.length, 0);
+    assert.equal(audio.unlocked, false);
+
+    // Unlocking creates a running context and allows spatial updates to activate a theme.
+    audio.unlock();
+    assert.equal(instances.length, 1);
+    const ctx = instances[0];
+    assert.equal(audio.unlocked, true);
+    assert.equal(ctx.state, 'running');
+
+    audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
+    assert.equal(audio.activeSpeaker, bridge.name);
+    assert.equal(audio.activeTheme, bridge.theme);
+    const startsWhileActive = ctx.oscillatorStarts;
+    assert.ok(startsWhileActive > 0, 'expected notes to be scheduled while unlocked near a speaker');
+
+    // Suspending stops the context, clears active speaker/theme, and halts further scheduling.
+    audio.suspend();
+    assert.equal(ctx.suspendCalls, 1);
+    assert.equal(ctx.state, 'suspended');
+    assert.equal(audio.unlocked, false);
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+
+    ctx.currentTime += 1.0;
+    audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
+    assert.equal(ctx.oscillatorStarts, startsWhileActive, 'no notes should schedule while suspended');
+    assert.equal(audio.activeSpeaker, '');
+    assert.equal(audio.activeTheme, '');
+
+    // Re-unlocking resumes the same context and allows playback again.
+    audio.unlock();
+    assert.equal(instances.length, 1, 're-unlock should reuse the existing AudioContext');
+    assert.equal(ctx.resumeCalls, 1);
+    assert.equal(ctx.state, 'running');
+    assert.equal(audio.unlocked, true);
+
+    for (let i = 0; i < 4; i++) {
+      ctx.currentTime += 0.25;
+      audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
+    }
+    assert.equal(audio.activeSpeaker, bridge.name);
+    assert.equal(audio.activeTheme, bridge.theme);
+    assert.ok(ctx.oscillatorStarts > startsWhileActive, 'notes should resume after re-unlock');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test('muted state is preserved across suspend() and subsequent unlock()', () => {
+  const previousWindow = globalThis.window;
+  const { FakeAudioContext, instances } = createFakeAudioEnv();
+  globalThis.window = { AudioContext: FakeAudioContext };
+  try {
+    const audio = createCocoAudio();
+    const bridge = speakers.find(s => s.id === 'spk-bridge-south');
+    audio.unlock();
+    audio.setMuted(true);
+    assert.equal(audio.muted, true);
+
+    audio.suspend();
+    assert.equal(audio.muted, true);
+    assert.equal(instances[0].state, 'suspended');
+
+    audio.unlock();
+    assert.equal(audio.muted, true);
+    assert.equal(instances[0].state, 'running');
+
+    const startsBefore = instances[0].oscillatorStarts;
+    instances[0].currentTime += 0.5;
+    audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
+    assert.equal(instances[0].oscillatorStarts, startsBefore, 'muted audio must not schedule notes after rejoin');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
 });
