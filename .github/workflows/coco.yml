@@ -27,6 +27,16 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: shellcheck ops/deploy-oci.sh
+      - name: Run actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIONLINT_VERSION="1.7.12"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/coco.yml
       - run: npm test
       - run: npm run build
       - name: Package the prebuilt server
@@ -90,5 +100,7 @@ jobs:
           printf '%s\n' "$OCI_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           target="$OCI_USER@$OCI_HOST"
           ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
-          ssh "${ssh_opts[@]}" "$target" "umask 077; cat > \"\$HOME/.coco-$GITHUB_SHA.tgz\"" < coco-release.tgz
-          ssh "${ssh_opts[@]}" "$target" "bash -s -- $GITHUB_SHA $expected_sha256" < ops/deploy-oci.sh
+          upload_ssh=("${ssh_opts[@]}" "$target" "umask 077; cat > \"\$HOME/.coco-${GITHUB_SHA}.tgz\"")
+          deploy_ssh=("${ssh_opts[@]}" "$target" "bash -s -- ${GITHUB_SHA} ${expected_sha256}")
+          ssh "${upload_ssh[@]}" < coco-release.tgz
+          ssh "${deploy_ssh[@]}" < ops/deploy-oci.sh

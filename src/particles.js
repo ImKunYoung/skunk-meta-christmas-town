@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
 
-const PARTICLE_FRAGMENT_SHADER = /* glsl */`
+const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uOpacity;
 varying vec3 vColor;
 #include <fog_pars_fragment>
@@ -41,11 +41,17 @@ export function createSkyLanterns() {
   // aParams: x = speed, y = phase, z = spawnTime, w = indexMod (i % 45 encodes both i % 9 and i % 5)
   const params = new Float32Array(count * 4);
   const palette = [
-    new THREE.Color('#ffbe55'), new THREE.Color('#ffe08c'),
-    new THREE.Color('#ff7b54'), new THREE.Color('#ff5ae8'), new THREE.Color('#4cf5ff'),
+    new THREE.Color('#ffbe55'),
+    new THREE.Color('#ffe08c'),
+    new THREE.Color('#ff7b54'),
+    new THREE.Color('#ff5ae8'),
+    new THREE.Color('#4cf5ff'),
   ];
   let seed = 41731;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (rnd() - 0.5) * 480;
     positions[i * 3 + 1] = 3 + rnd() * 92;
@@ -70,7 +76,7 @@ export function createSkyLanterns() {
   const mat = createParticleShaderMaterial({
     size: 0.92,
     opacity: 0.94,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uSize;
       uniform float uScale;
@@ -122,7 +128,7 @@ export function createSkyLanterns() {
       if (amount <= 0) return;
       const start = burstCursor % count;
       for (let k = 0; k < amount; k++) {
-        const i = (burstCursor++) % count;
+        const i = burstCursor++ % count;
         positions[i * 3] = x + (Math.random() - 0.5) * 10;
         positions[i * 3 + 1] = floor + 1.4 + Math.random() * 2.8;
         positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
@@ -203,7 +209,7 @@ export function createFountainSparkles() {
   const mat = createParticleShaderMaterial({
     size: 0.24,
     opacity: 0.9,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uSize;
       uniform float uScale;
@@ -259,7 +265,10 @@ export function createWonderlandFireflies() {
     new THREE.Color('#b696ff'),
   ];
   let seed = 88217;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
   for (let i = 0; i < count; i++) {
     const core = i < 240;
     positions[i * 3] = core ? (rnd() - 0.5) * 95 : (rnd() - 0.5) * 440;
@@ -280,7 +289,7 @@ export function createWonderlandFireflies() {
   const mat = createParticleShaderMaterial({
     size: 0.34,
     opacity: 0.85,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uSize;
       uniform float uScale;

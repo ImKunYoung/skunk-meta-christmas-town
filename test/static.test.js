@@ -11,14 +11,16 @@ import { createCityServer } from '../server/index.js';
 
 function request(port, path, { method = 'GET', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path, method, headers }, res => {
+    const req = http.request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
       const chunks = [];
-      res.on('data', chunk => chunks.push(chunk));
-      res.on('end', () => resolve({
-        status: res.statusCode,
-        headers: res.headers,
-        body: Buffer.concat(chunks),
-      }));
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
     });
     req.on('error', reject);
     req.end();
@@ -40,14 +42,27 @@ async function createFixtureServer(t) {
   await mkdir(join(distDir, 'assets'), { recursive: true });
 
   const fixtures = {
-    'index.html': Buffer.from(`<!doctype html><html><body>${'Land of the Dead '.repeat(60)}</body></html>`),
-    'favicon.svg': Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${'<circle cx="10" cy="10" r="5"/>'.repeat(20)}</svg>`),
+    'index.html': Buffer.from(
+      `<!doctype html><html><body>${'Land of the Dead '.repeat(60)}</body></html>`,
+    ),
+    'favicon.svg': Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg">${'<circle cx="10" cy="10" r="5"/>'.repeat(20)}</svg>`,
+    ),
     'assets/index-CiOP5aQ1.css': Buffer.from(`body { color: #ffbe55; }\n`.repeat(80)),
     'assets/index-z-xezBay.js': Buffer.from(`export const city = "${'marigold '.repeat(120)}";\n`),
-    'assets/district-client-34900999.json': Buffer.from(JSON.stringify({
-      zones: Array.from({ length: 40 }, (_, i) => ({ id: `plaza-${i}`, name: 'Santa Cecilia', walkable: true })),
-    })),
-    'assets/draco_decoder-Z1_iN-Ht.wasm': Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(1024, 0x42)]),
+    'assets/district-client-34900999.json': Buffer.from(
+      JSON.stringify({
+        zones: Array.from({ length: 40 }, (_, i) => ({
+          id: `plaza-${i}`,
+          name: 'Santa Cecilia',
+          walkable: true,
+        })),
+      }),
+    ),
+    'assets/draco_decoder-Z1_iN-Ht.wasm': Buffer.concat([
+      Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+      Buffer.alloc(1024, 0x42),
+    ]),
     'assets/ciudad.glb': Buffer.concat([Buffer.from('glTF'), Buffer.alloc(2048, 0x2a)]),
     'assets/tiny-AbCd1234.js': Buffer.from('1;'),
   };
@@ -61,12 +76,14 @@ async function createFixtureServer(t) {
   const server = createCityServer(null, { distDir });
   server.http.listen(0, '127.0.0.1');
   await once(server.http, 'listening');
-  t.after(() => { if (server.http.listening) return server.stop(); });
+  t.after(() => {
+    if (server.http.listening) return server.stop();
+  });
 
   return { distDir, fixtures, port: server.http.address().port };
 }
 
-test('compressDist creates .br and .gz sidecars only when smaller than raw files', async t => {
+test('compressDist creates .br and .gz sidecars only when smaller than raw files', async (t) => {
   const { distDir } = await createFixtureServer(t);
 
   for (const rel of [
@@ -82,21 +99,45 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     assert.equal(await exists(join(distDir, `${rel}.gz`)), true, `${rel}.gz should exist`);
   }
 
-  assert.equal(await exists(join(distDir, 'assets/tiny-AbCd1234.js.br')), false, 'incompressible file should not have .br sidecar');
-  assert.equal(await exists(join(distDir, 'assets/tiny-AbCd1234.js.gz')), false, 'incompressible file should not have .gz sidecar');
+  assert.equal(
+    await exists(join(distDir, 'assets/tiny-AbCd1234.js.br')),
+    false,
+    'incompressible file should not have .br sidecar',
+  );
+  assert.equal(
+    await exists(join(distDir, 'assets/tiny-AbCd1234.js.gz')),
+    false,
+    'incompressible file should not have .gz sidecar',
+  );
 });
 
-test('negotiates br, gzip, and identity with original Content-Type and Vary: Accept-Encoding', async t => {
+test('negotiates br, gzip, and identity with original Content-Type and Vary: Accept-Encoding', async (t) => {
   const { port, fixtures } = await createFixtureServer(t);
 
   const cases = [
     { url: '/', key: 'index.html', type: /^text\/html\b/ },
     { url: '/favicon.svg', key: 'favicon.svg', type: /^image\/svg\+xml\b/ },
     { url: '/assets/index-CiOP5aQ1.css', key: 'assets/index-CiOP5aQ1.css', type: /^text\/css\b/ },
-    { url: '/assets/index-z-xezBay.js', key: 'assets/index-z-xezBay.js', type: /^text\/javascript\b/ },
-    { url: '/assets/district-client-34900999.json', key: 'assets/district-client-34900999.json', type: /^application\/json\b/ },
-    { url: '/assets/draco_decoder-Z1_iN-Ht.wasm', key: 'assets/draco_decoder-Z1_iN-Ht.wasm', type: /^application\/wasm\b/ },
-    { url: '/assets/ciudad.glb?v=20261220-coco-wonderland', key: 'assets/ciudad.glb', type: /^model\/gltf-binary\b/ },
+    {
+      url: '/assets/index-z-xezBay.js',
+      key: 'assets/index-z-xezBay.js',
+      type: /^text\/javascript\b/,
+    },
+    {
+      url: '/assets/district-client-34900999.json',
+      key: 'assets/district-client-34900999.json',
+      type: /^application\/json\b/,
+    },
+    {
+      url: '/assets/draco_decoder-Z1_iN-Ht.wasm',
+      key: 'assets/draco_decoder-Z1_iN-Ht.wasm',
+      type: /^application\/wasm\b/,
+    },
+    {
+      url: '/assets/ciudad.glb?v=20261220-coco-wonderland',
+      key: 'assets/ciudad.glb',
+      type: /^model\/gltf-binary\b/,
+    },
   ];
 
   for (const { url, key, type } of cases) {
@@ -130,15 +171,19 @@ test('negotiates br, gzip, and identity with original Content-Type and Vary: Acc
   const reverseOrder = await request(port, '/', { headers: { 'Accept-Encoding': 'gzip, br' } });
   assert.equal(reverseOrder.headers['content-encoding'], 'br');
 
-  const brDisabled = await request(port, '/', { headers: { 'Accept-Encoding': 'br;q=0, gzip;q=1' } });
+  const brDisabled = await request(port, '/', {
+    headers: { 'Accept-Encoding': 'br;q=0, gzip;q=1' },
+  });
   assert.equal(brDisabled.headers['content-encoding'], 'gzip');
 
-  const bothDisabled = await request(port, '/', { headers: { 'Accept-Encoding': 'br;q=0, gzip;q=0' } });
+  const bothDisabled = await request(port, '/', {
+    headers: { 'Accept-Encoding': 'br;q=0, gzip;q=0' },
+  });
   assert.equal(bothDisabled.headers['content-encoding'], undefined);
   assert.deepEqual(bothDisabled.body, fixtures['index.html']);
 });
 
-test('emits immutable, no-cache, and short-lived Cache-Control headers per asset class', async t => {
+test('emits immutable, no-cache, and short-lived Cache-Control headers per asset class', async (t) => {
   const { port } = await createFixtureServer(t);
 
   const checks = [
@@ -157,11 +202,15 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
   for (const [url, expectedCacheControl] of checks) {
     const res = await request(port, url, { headers: { 'Accept-Encoding': 'br, gzip' } });
     assert.equal(res.status, 200, `${url} should return 200`);
-    assert.equal(res.headers['cache-control'], expectedCacheControl, `${url} Cache-Control mismatch`);
+    assert.equal(
+      res.headers['cache-control'],
+      expectedCacheControl,
+      `${url} Cache-Control mismatch`,
+    );
   }
 });
 
-test('blocks direct .br/.gz requests and preserves security headers, HEAD, and Range behavior', async t => {
+test('blocks direct .br/.gz requests and preserves security headers, HEAD, and Range behavior', async (t) => {
   const { port, fixtures } = await createFixtureServer(t);
 
   for (const blocked of [
@@ -192,15 +241,20 @@ test('blocks direct .br/.gz requests and preserves security headers, HEAD, and R
   });
   assert.equal(rangeRes.status, 206);
   assert.equal(rangeRes.headers['content-encoding'], undefined);
-  assert.equal(rangeRes.headers['content-range'], `bytes 0-15/${fixtures['assets/ciudad.glb'].length}`);
+  assert.equal(
+    rangeRes.headers['content-range'],
+    `bytes 0-15/${fixtures['assets/ciudad.glb'].length}`,
+  );
   assert.deepEqual(rangeRes.body, fixtures['assets/ciudad.glb'].subarray(0, 16));
 });
 
-test('createCityServer starts cleanly even if dist directory does not exist yet', async t => {
+test('createCityServer starts cleanly even if dist directory does not exist yet', async (t) => {
   const server = createCityServer(null, { distDir: join(tmpdir(), 'nonexistent-coco-dist-dir') });
   server.http.listen(0, '127.0.0.1');
   await once(server.http, 'listening');
-  t.after(() => { if (server.http.listening) return server.stop(); });
+  t.after(() => {
+    if (server.http.listening) return server.stop();
+  });
 
   const res = await request(server.http.address().port, '/');
   assert.equal(res.status, 404);

@@ -52,16 +52,20 @@ async function clickFast(locator) {
 async function joinVisitor(page, origin, name) {
   await page.addInitScript(() => {
     const origRAF = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = cb => window.setTimeout(() => origRAF(cb), 350);
+    window.requestAnimationFrame = (cb) => window.setTimeout(() => origRAF(cb), 350);
   });
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, { timeout: 30_000 });
+  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
+    timeout: 30_000,
+  });
   await page.getByLabel('Your visitor name').fill(name);
   await clickFast(page.getByRole('button', { name: 'Cross the bridge' }));
   await page.locator('#hud').waitFor({ state: 'visible', timeout: 20_000 });
 }
 
-test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/rebind, offline retry, and Leave teardown', { timeout: 180_000 }, async t => {
+test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/rebind, offline retry, and Leave teardown', {
+  timeout: 180_000,
+}, async (t) => {
   let server = await startServer(0);
   t.after(() => stopServer(server));
 
@@ -79,19 +83,29 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   t.after(() => browser.close());
 
   // --- Part 1: Desktop session ---
-  const contextA = await browser.newContext({ viewport: { width: 1280, height: 760 }, permissions: ['microphone'] });
+  const contextA = await browser.newContext({
+    viewport: { width: 1280, height: 760 },
+    permissions: ['microphone'],
+  });
   const pageA = await contextA.newPage();
   const errorsA = [];
-  pageA.on('pageerror', err => errorsA.push(err.message));
+  pageA.on('pageerror', (err) => errorsA.push(err.message));
 
   await joinVisitor(pageA, server.origin, 'Sol');
   const luna = await connectWsVisitor(server.origin, 'Luna');
-  await pageA.waitForFunction(() => document.querySelector('#presence-count').textContent === '2', null, { timeout: 10_000 });
+  await pageA.waitForFunction(
+    () => document.querySelector('#presence-count').textContent === '2',
+    null,
+    { timeout: 10_000 },
+  );
 
   // Send chat before disconnect
   await pageA.getByRole('textbox', { name: 'Message' }).fill('Hola from before the blip!');
   await clickFast(pageA.getByRole('button', { name: 'Send message' }));
-  await pageA.locator('#chat-log li').filter({ hasText: 'Hola from before the blip!' }).waitFor({ timeout: 15_000 });
+  await pageA
+    .locator('#chat-log li')
+    .filter({ hasText: 'Hola from before the blip!' })
+    .waitFor({ timeout: 15_000 });
 
   // Enable mic to verify pause on disconnect and rebind on reconnect
   const micA = pageA.getByRole('button', { name: /^Mic/ });
@@ -111,7 +125,11 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   assert.equal(await bannerA.getAttribute('aria-live'), 'polite');
   assert.equal(await pageA.locator('#hud').isVisible(), true);
   assert.equal(await pageA.locator('#arrival').isVisible(), false);
-  assert.equal(await micA.getAttribute('aria-pressed'), 'false', 'Mic should pause during disconnect');
+  assert.equal(
+    await micA.getAttribute('aria-pressed'),
+    'false',
+    'Mic should pause during disconnect',
+  );
 
   if (process.env.CAPTURE_SCREENSHOTS) {
     await pageA.screenshot({ path: '/tmp/reconnect-desktop-reconnecting.png' });
@@ -123,7 +141,10 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.keyboard.up('KeyW');
   await pageA.getByRole('textbox', { name: 'Message' }).fill('Draft while offline');
   await clickFast(pageA.getByRole('button', { name: 'Send message' }));
-  assert.equal(await pageA.getByRole('textbox', { name: 'Message' }).inputValue(), 'Draft while offline');
+  assert.equal(
+    await pageA.getByRole('textbox', { name: 'Message' }).inputValue(),
+    'Draft while offline',
+  );
 
   // Restart server -> automatic reconnect succeeds
   server = await startServer(port);
@@ -142,9 +163,16 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   }
 
   // Chat preserved, roster reflects only current visitors (Sol + Mateo, NOT stale Luna)
-  await pageA.locator('#chat-log li').filter({ hasText: 'Hola from before the blip!' }).waitFor({ timeout: 5_000 });
+  await pageA
+    .locator('#chat-log li')
+    .filter({ hasText: 'Hola from before the blip!' })
+    .waitFor({ timeout: 5_000 });
   assert.equal(await pageA.locator('#location').textContent(), 'Marigold Bridge');
-  await pageA.waitForFunction(() => document.querySelector('#presence-count').textContent === '2', null, { timeout: 10_000 });
+  await pageA.waitForFunction(
+    () => document.querySelector('#presence-count').textContent === '2',
+    null,
+    { timeout: 10_000 },
+  );
   const rosterText = await pageA.locator('#roster').textContent();
   assert.match(rosterText, /Sol/);
   assert.match(rosterText, /Mateo/);
@@ -155,7 +183,10 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 
   // Draft chat sends cleanly on rebound connection
   await clickFast(pageA.getByRole('button', { name: 'Send message' }));
-  await pageA.locator('#chat-log li').filter({ hasText: 'Draft while offline' }).waitFor({ timeout: 15_000 });
+  await pageA
+    .locator('#chat-log li')
+    .filter({ hasText: 'Draft while offline' })
+    .waitFor({ timeout: 15_000 });
 
   // Voice rebinds cleanly
   await clickFast(micA);
@@ -169,11 +200,15 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await bannerA.waitFor({ state: 'visible', timeout: 15_000 });
   const retryBtn = pageA.getByRole('button', { name: 'Retry now' });
   for (let i = 0; i < 6; i++) {
-    await pageA.waitForFunction(() => {
-      const b = document.querySelector('#connection-banner');
-      const btn = document.querySelector('#retry-connect');
-      return b?.dataset.state === 'offline' || (btn && !btn.disabled);
-    }, null, { timeout: 20_000 });
+    await pageA.waitForFunction(
+      () => {
+        const b = document.querySelector('#connection-banner');
+        const btn = document.querySelector('#retry-connect');
+        return b?.dataset.state === 'offline' || (btn && !btn.disabled);
+      },
+      null,
+      { timeout: 20_000 },
+    );
     if ((await bannerA.getAttribute('data-state')) === 'offline') break;
     await clickFast(retryBtn);
   }
@@ -205,7 +240,9 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await contextA.close();
 });
 
-test('mobile auto-reconnect keeps banner readable, preserves chat visibility, and Return to arrival resets cleanly', { timeout: 90_000 }, async t => {
+test('mobile auto-reconnect keeps banner readable, preserves chat visibility, and Return to arrival resets cleanly', {
+  timeout: 90_000,
+}, async (t) => {
   let server = await startServer(0);
   t.after(() => stopServer(server));
 
@@ -228,7 +265,7 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   });
   const pageMobile = await contextMobile.newPage();
   const errorsMobile = [];
-  pageMobile.on('pageerror', err => errorsMobile.push(err.message));
+  pageMobile.on('pageerror', (err) => errorsMobile.push(err.message));
 
   await joinVisitor(pageMobile, server.origin, 'Mar');
   // Open chat explicitly to confirm visibility is preserved across reconnect
@@ -241,7 +278,9 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   await bannerMobile.waitFor({ state: 'visible', timeout: 10_000 });
 
   if (process.env.CAPTURE_SCREENSHOTS) {
-    await pageMobile.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await pageMobile.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await pageMobile.screenshot({ path: '/tmp/reconnect-mobile-reconnecting.png' });
   }
 
@@ -251,7 +290,11 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
     null,
     { timeout: 20_000 },
   );
-  assert.equal(await pageMobile.locator('#chat-body').isVisible(), true, 'Mobile chat visibility should stay open');
+  assert.equal(
+    await pageMobile.locator('#chat-body').isVisible(),
+    true,
+    'Mobile chat visibility should stay open',
+  );
 
   // Stop server again and test Return to arrival button
   await stopServer(server);

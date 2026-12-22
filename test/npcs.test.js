@@ -20,12 +20,16 @@ test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 unin
     let points = 0;
     let totalObjects = 0;
 
-    scene.traverse(obj => {
+    scene.traverse((obj) => {
       if (obj === scene) return;
       totalObjects += 1;
       if (obj.isInstancedMesh) {
         instancedMeshes += 1;
-        assert.equal(obj.frustumCulled, false, 'InstancedMesh batches must have frustumCulled = false');
+        assert.equal(
+          obj.frustumCulled,
+          false,
+          'InstancedMesh batches must have frustumCulled = false',
+        );
       } else if (obj.isMesh) {
         uninstancedMeshes += 1;
       } else if (obj.isGroup) {
@@ -35,7 +39,10 @@ test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 unin
       }
     });
 
-    assert.ok(instancedMeshes > 0 && instancedMeshes <= 27, `expected 1..27 InstancedMesh objects, got ${instancedMeshes}`);
+    assert.ok(
+      instancedMeshes > 0 && instancedMeshes <= 27,
+      `expected 1..27 InstancedMesh objects, got ${instancedMeshes}`,
+    );
     assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
     assert.equal(groups, 0, 'expected 0 THREE.Group objects');
     assert.equal(points, 1, 'expected 1 THREE.Points object (musicSparks)');
@@ -49,7 +56,9 @@ test('distance and frustum culling reduce active instances while moving NPCs sti
     const sys = createNpcSystem(scene, namesContainer);
 
     const batches = [];
-    scene.traverse(obj => { if (obj.isInstancedMesh) batches.push(obj); });
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
 
     // Place camera far away (> 500m from every NPC) so all NPCs are distance-culled
     const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1400);
@@ -57,7 +66,7 @@ test('distance and frustum culling reduce active instances while moving NPCs sti
     camera.lookAt(1000, 50, 900);
     camera.updateMatrixWorld();
 
-    const mover = sys.getAgents().find(a => a.def.path.length >= 2 && a.def.speed > 0.05);
+    const mover = sys.getAgents().find((a) => a.def.path.length >= 2 && a.def.speed > 0.05);
     assert.ok(mover, 'expected at least one moving NPC');
     const x0 = mover.x;
     const n0 = mover.north;
@@ -66,7 +75,10 @@ test('distance and frustum culling reduce active instances while moving NPCs sti
 
     const activeFar = batches.reduce((sum, im) => sum + im.count, 0);
     assert.equal(activeFar, 0, 'expected 0 active instances when all NPCs are beyond 180m');
-    assert.ok(batches.every(im => !im.visible), 'expected all empty batches to be hidden');
+    assert.ok(
+      batches.every((im) => !im.visible),
+      'expected all empty batches to be hidden',
+    );
     assert.ok(
       Math.hypot(mover.x - x0, mover.north - n0) > 0.1,
       'moving NPC must continue advancing along its path even while culled',
@@ -87,7 +99,10 @@ test('distance and frustum culling reduce active instances while moving NPCs sti
     camera.updateMatrixWorld();
     sys.update(1.6, 1 / 60, camera, 1440, 900);
     const activeLookingAway = batches.reduce((sum, im) => sum + im.count, 0);
-    assert.ok(activeLookingAway < activeLookingAt, 'expected frustum culling to reduce active instances when turning away');
+    assert.ok(
+      activeLookingAway < activeLookingAt,
+      'expected frustum culling to reduce active instances when turning away',
+    );
   });
 });
 
@@ -97,10 +112,14 @@ test('coat instanceColor stays synchronized with packed active instances across 
     const sys = createNpcSystem(scene, namesContainer);
 
     const colorBatches = [];
-    scene.traverse(obj => {
+    scene.traverse((obj) => {
       if (obj.isInstancedMesh && obj.instanceColor) colorBatches.push(obj);
     });
-    assert.equal(colorBatches.length, 3, 'expected exactly 3 coat InstancedMesh buckets (cyl, box, brim)');
+    assert.equal(
+      colorBatches.length,
+      3,
+      'expected exactly 3 coat InstancedMesh buckets (cyl, box, brim)',
+    );
 
     // Find two NPCs with different coat colors that are far apart (> 100m)
     const agents = sys.getAgents();
@@ -130,7 +149,7 @@ test('coat instanceColor stays synchronized with packed active instances across 
     sys.update(0.1, 1 / 60, camera, 800, 800);
 
     // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 114
-    const sleeveBucket = colorBatches.find(im => im.instanceColor.count === 57 * 2);
+    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 57 * 2);
     assert.ok(sleeveBucket && sleeveBucket.count >= 2, 'expected active arm sleeves for npcA');
 
     // Find if npcA's color is present in active slots
@@ -191,24 +210,36 @@ test('dirty-checked nameplates produce 0 redundant label.hidden writes across st
     for (let f = 1; f <= 30; f++) {
       sys.update(f * (1 / 60), 1 / 60, camera, 1440, 900);
     }
-    assert.equal(dom.getHiddenWrites(), 0, 'expected 0 redundant label.hidden writes on steady distant frames');
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'expected 0 redundant label.hidden writes on steady distant frames',
+    );
 
     // Move camera within 5m of a stationary NPC so its label becomes visible
-    const stationary = sys.getAgents().find(a => a.def.path.length < 2 || a.def.speed <= 0.05);
+    const stationary = sys.getAgents().find((a) => a.def.path.length < 2 || a.def.speed <= 0.05);
     assert.ok(stationary, 'expected at least one stationary NPC');
     camera.position.set(stationary.x, stationary.floor + 1.6, -stationary.north + 5);
     camera.lookAt(stationary.x, stationary.floor + 1.8, -stationary.north);
     camera.updateMatrixWorld();
 
     sys.update(1.0, 1 / 60, camera, 1440, 900);
-    assert.equal(stationary.label.hidden, false, 'expected nearby stationary NPC label to become visible');
+    assert.equal(
+      stationary.label.hidden,
+      false,
+      'expected nearby stationary NPC label to become visible',
+    );
 
     // Steady frames while looking at the stationary NPC should produce 0 writes for it
     dom.resetHiddenWrites();
     for (let f = 1; f <= 20; f++) {
       sys.update(1.0 + f * (1 / 60), 1 / 60, camera, 1440, 900);
     }
-    assert.equal(dom.getHiddenWrites(), 0, 'expected 0 redundant label.hidden writes on steady close-up frames');
+    assert.equal(
+      dom.getHiddenWrites(),
+      0,
+      'expected 0 redundant label.hidden writes on steady close-up frames',
+    );
 
     // Move camera far away -> label transitions back to hidden once
     camera.position.set(stationary.x, stationary.floor + 1.6, -stationary.north + 60);

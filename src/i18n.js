@@ -21,7 +21,8 @@ export const MESSAGES = {
     'world.ariaLabel': 'The three-dimensional Land of the Dead',
     'arrival.titleHtml': 'Land of<br />the <em>Dead</em>',
     'arrival.tagline': 'Follow the marigolds.',
-    'arrival.copy': 'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
+    'arrival.copy':
+      'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
     'arrival.nameLabel': 'YOUR VISITOR NAME',
     'arrival.namePlaceholder': 'e.g. Marisol',
     'arrival.joinButton': 'Cross the bridge',
@@ -33,7 +34,8 @@ export const MESSAGES = {
     'status.connectionLost': 'Connection lost. Cross again to rejoin.',
     'status.unreachable': 'The local district could not be reached. Try again.',
     'status.left': 'You left the district. Cross again any time.',
-    'status.webglError': 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    'status.webglError':
+      'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
     'hud.brandTitle': 'Land of the Dead',
     'hud.rosterAria': 'Visitors in the district',
     'hud.visitorSingular': 'visitor',
@@ -132,7 +134,8 @@ export const MESSAGES = {
     'world.ariaLabel': '3차원 죽은 자들의 땅',
     'arrival.titleHtml': '죽은 자들의<br /><em>땅</em>',
     'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
-    'arrival.copy': '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
+    'arrival.copy':
+      '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
     'arrival.nameLabel': '방문자 이름',
     'arrival.namePlaceholder': '예: Marisol',
     'arrival.joinButton': '다리 건너기',
@@ -144,7 +147,8 @@ export const MESSAGES = {
     'status.connectionLost': '연결이 끊겼습니다. 다시 다리를 건너 입장해 주세요.',
     'status.unreachable': '도시에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
     'status.left': '도시를 떠났습니다. 언제든 다시 다리를 건너오세요.',
-    'status.webglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
+    'status.webglError':
+      '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
     'hud.brandTitle': '죽은 자들의 땅',
     'hud.rosterAria': '도시의 방문자 목록',
     'hud.visitorSingular': '명 접속',
@@ -312,7 +316,10 @@ export function t(key, vars = null, locale = currentLocale) {
 
 function stripKoreanSuffix(text) {
   if (!text) return '';
-  return text.replace(/\s*·\s*[^·]*[가-힣][^·]*/g, '').replace(/\s*\([^)]*[가-힣][^)]*\)/g, '').trim();
+  return text
+    .replace(/\s*·\s*[^·]*[가-힣][^·]*/g, '')
+    .replace(/\s*\([^)]*[가-힣][^)]*\)/g, '')
+    .trim();
 }
 
 export function localizeRegion(area, locale = currentLocale) {
@@ -350,9 +357,10 @@ export function localizeEvent(ev, locale = currentLocale) {
   }
   // Remove mixed "Spanish · Korean" concatenation in Korean locale by keeping the Korean title.
   const parts = ev.title.split(' · ');
-  const koTitle = parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
-    ? parts[parts.length - 1].trim()
-    : ev.title;
+  const koTitle =
+    parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
+      ? parts[parts.length - 1].trim()
+      : ev.title;
   return { title: koTitle, detail: ev.detail };
 }
 
@@ -416,7 +424,7 @@ export function localizeStation(stationOrId, locale = currentLocale) {
   if (id && STATION_LABELS[id]) {
     return STATION_LABELS[id][locale] ?? STATION_LABELS[id].en;
   }
-  if (id && id.includes(':')) {
+  if (id?.includes(':')) {
     const [lineId, endKey] = id.split(':');
     const line = CABLECAR_LABELS[lineId];
     if (line?.[endKey]) return line[endKey][locale] ?? line[endKey].en;

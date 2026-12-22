@@ -21,9 +21,12 @@ function findGltfDracoAssetFileNames(bundle) {
   const found = new Map();
   for (const item of Object.values(bundle)) {
     if (item.type !== 'asset') continue;
-    const originalNames = Array.isArray(item.originalFileNames) && item.originalFileNames.length > 0
-      ? item.originalFileNames
-      : (item.originalFileName ? [item.originalFileName] : []);
+    const originalNames =
+      Array.isArray(item.originalFileNames) && item.originalFileNames.length > 0
+        ? item.originalFileNames
+        : item.originalFileName
+          ? [item.originalFileName]
+          : [];
     for (const originalName of originalNames) {
       const normalized = originalName.replace(/\\/g, '/');
       for (const suffix of GLTF_DRACO_SUFFIXES) {
@@ -33,7 +36,7 @@ function findGltfDracoAssetFileNames(bundle) {
       }
     }
   }
-  return GLTF_DRACO_SUFFIXES.map(suffix => found.get(suffix)).filter(Boolean);
+  return GLTF_DRACO_SUFFIXES.map((suffix) => found.get(suffix)).filter(Boolean);
 }
 
 function buildPrunedDistrictAsset() {
@@ -85,9 +88,10 @@ function districtClientPlugin() {
     },
     load(id) {
       if (id === RESOLVED_VIRTUAL_DISTRICT_URL_ID) {
-        const url = command === 'build' && emittedAsset
-          ? `${base}${emittedAsset.fileName}`
-          : DEV_DISTRICT_PATH;
+        const url =
+          command === 'build' && emittedAsset
+            ? `${base}${emittedAsset.fileName}`
+            : DEV_DISTRICT_PATH;
         return `export default ${JSON.stringify(url)};`;
       }
       return null;
@@ -111,7 +115,7 @@ function districtClientPlugin() {
           emittedAsset?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
-        return preloadFileNames.map(fileName => ({
+        return preloadFileNames.map((fileName) => ({
           tag: 'link',
           attrs: {
             rel: 'preload',

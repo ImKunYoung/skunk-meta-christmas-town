@@ -2,7 +2,7 @@ export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 export function createMotionController({
   matchMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? query => window.matchMedia(query)
+    ? (query) => window.matchMedia(query)
     : null,
   onChange = null,
 } = {}) {
@@ -27,12 +27,8 @@ export function createMotionController({
     notify();
   }
 
-  if (mediaQuery) {
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', handleMediaChange);
-    } else if (typeof mediaQuery.addListener === 'function') {
-      mediaQuery.addListener(handleMediaChange);
-    }
+  if (mediaQuery && typeof mediaQuery.addEventListener === 'function') {
+    mediaQuery.addEventListener('change', handleMediaChange);
   }
 
   return {
@@ -69,8 +65,6 @@ export function createMotionController({
       if (!mediaQuery) return;
       if (typeof mediaQuery.removeEventListener === 'function') {
         mediaQuery.removeEventListener('change', handleMediaChange);
-      } else if (typeof mediaQuery.removeListener === 'function') {
-        mediaQuery.removeListener(handleMediaChange);
       }
     },
   };

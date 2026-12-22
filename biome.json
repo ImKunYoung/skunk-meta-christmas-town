@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "src/**/*.js",
+      "src/**/*.json",
+      "server/**/*.js",
+      "server/**/*.json",
+      "shared/**/*.js",
+      "shared/**/*.json",
+      "scripts/**/*.js",
+      "scripts/**/*.json",
+      "test/**/*.js",
+      "test/**/*.json",
+      "vite.config.js",
+      "package.json",
+      "biome.json",
+      "!dist",
+      "!node_modules",
+      "!shared/district.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  }
+}

@@ -27,7 +27,11 @@ import {
 } from './calavera.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
-const ringTone = new MeshStandardMaterial({ color: 0xffc378, emissive: 0xe19e6e, emissiveIntensity: 0.5 });
+const ringTone = new MeshStandardMaterial({
+  color: 0xffc378,
+  emissive: 0xe19e6e,
+  emissiveIntensity: 0.5,
+});
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
 
@@ -231,7 +235,8 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
     state.bubbleY = NaN;
     state.bubbleOpacity = '';
   }
-  state.bubble.textContent = clean.length > MAX_BUBBLE_CHARS ? `${clean.slice(0, MAX_BUBBLE_CHARS - 1)}…` : clean;
+  state.bubble.textContent =
+    clean.length > MAX_BUBBLE_CHARS ? `${clean.slice(0, MAX_BUBBLE_CHARS - 1)}…` : clean;
   state.bubble.dataset.kind = kind;
   state.bubbleEndsAt = performance.now() + (kind === 'emote' ? EMOTE_BUBBLE_MS : CHAT_BUBBLE_MS);
   if (state.bubbleOpacity !== '1') {
@@ -436,7 +441,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       actor.x += dx * follow;
       actor.y += dy * follow;
       actor.z += dz * follow;
-      const speed = dt ? Math.hypot(dx, dz) * follow / dt : 0;
+      const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
       const moving = Math.min(1, speed / 2.8);
       actor.pace += (moving - actor.pace) * paceFollow;
       actor.stride += dt * (8 + moving * 2.5);
@@ -455,7 +460,7 @@ export function createCharacterSystem(scene, names, options = {}) {
 
       // Squared-distance (180m) + frustum culling
       const cdx = actor.x - camPos.x;
-      const cdy = (actor.y + 1.05) - camPos.y;
+      const cdy = actor.y + 1.05 - camPos.y;
       const cdz = actor.z - camPos.z;
       const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
       let visible = distSq <= CULL_DIST_SQ;
@@ -632,9 +637,15 @@ export function createCharacterSystem(scene, names, options = {}) {
     clear,
     animate,
     dispose,
-    get size() { return actors.size; },
-    get capacity() { return visitorCapacity; },
-    getActors() { return actors; },
+    get size() {
+      return actors.size;
+    },
+    get capacity() {
+      return visitorCapacity;
+    },
+    getActors() {
+      return actors;
+    },
   };
 }
 
@@ -705,7 +716,7 @@ export function createCharacter(scene, names, player) {
       const da = -angle - root.rotation.y;
       root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * (1 - Math.exp(-dt * 16));
       root.position.lerp(target, follow);
-      const speed = dt ? Math.hypot(dx, dz) * follow / dt : 0;
+      const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
       const moving = Math.min(1, speed / 2.8);
       pace += (moving - pace) * (1 - Math.exp(-dt * 13));
       stride += dt * (8 + moving * 2.5);

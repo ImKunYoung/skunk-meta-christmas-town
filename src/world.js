@@ -1,15 +1,10 @@
 import * as THREE from 'three';
-import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
+import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createCharacterSystem } from './character.js';
-import { getLocale } from './i18n.js';
-import { createNpcSystem } from './npcs.js';
-import { createAdditivePoints, createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
-import { createTransitSystem } from './transit.js';
 import {
   benches as benchDefs,
   doorwayCount,
@@ -17,6 +12,16 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+import { createCharacterSystem } from './character.js';
+import { getLocale } from './i18n.js';
+import { createNpcSystem } from './npcs.js';
+import {
+  createAdditivePoints,
+  createFountainSparkles,
+  createSkyLanterns,
+  createWonderlandFireflies,
+} from './particles.js';
+import { createTransitSystem } from './transit.js';
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -25,17 +30,17 @@ const VISTA_FOV = 58;
 const START_PITCH = 0.045;
 const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
 const GLB_BYTES = 6_110_976;
-const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
+const nextPaint = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 export function preloadCity() {
   const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
-  const emit = update => {
+  const emit = (update) => {
     lastProgress = update;
     progressListener?.(update);
   };
-  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, event => {
+  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, (event) => {
     const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
     const loaded = Math.min(total, event.loaded ?? 0);
     const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
@@ -192,11 +197,14 @@ export function firmament() {
 function optimizeInstancing(root) {
   root.updateMatrixWorld(true);
   const buckets = new Map();
-  root.traverse(obj => {
+  root.traverse((obj) => {
     if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry || !obj.material) return;
     const key = `${obj.geometry.uuid}|${obj.material.uuid}`;
     let list = buckets.get(key);
-    if (!list) buckets.set(key, list = []);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
     list.push(obj);
   });
   const instancedGroup = new THREE.Group();
@@ -227,7 +235,7 @@ function createSoaringAlebrijes(scene) {
     { cx: -110, cy: 30, cz: -115, rx: 42, rz: 34, speed: 0.19, colA: 0xff6ee8, colB: 0xffcb3d },
     { cx: 0, cy: 40, cz: -315, rx: 48, rz: 38, speed: 0.18, colA: 0x5ef7f2, colB: 0xa678ff },
     { cx: -140, cy: 38, cz: -345, rx: 45, rz: 35, speed: 0.22, colA: 0xff9238, colB: 0xff3dc6 },
-    { cx: 145, cy: 42, cz: -375, rx: 46, rz: 36, speed: 0.20, colA: 0x62ff9e, colB: 0xff48c4 },
+    { cx: 145, cy: 42, cz: -375, rx: 46, rz: 36, speed: 0.2, colA: 0x62ff9e, colB: 0xff48c4 },
     { cx: 0, cy: 46, cz: -465, rx: 52, rz: 34, speed: 0.23, colA: 0xffd04d, colB: 0x4df2ff },
     { cx: 48, cy: 24, cz: -28, rx: 44, rz: 22, speed: 0.26, colA: 0xff48c4, colB: 0x6bff4d },
   ];
@@ -239,8 +247,18 @@ function createSoaringAlebrijes(scene) {
   for (let i = 0; i < specs.length; i++) {
     const s = specs[i];
     const g = new THREE.Group();
-    const matA = new THREE.MeshStandardMaterial({ color: s.colA, emissive: s.colA, emissiveIntensity: 1.65, roughness: 0.3 });
-    const matB = new THREE.MeshStandardMaterial({ color: s.colB, emissive: s.colB, emissiveIntensity: 1.85, roughness: 0.3 });
+    const matA = new THREE.MeshStandardMaterial({
+      color: s.colA,
+      emissive: s.colA,
+      emissiveIntensity: 1.65,
+      roughness: 0.3,
+    });
+    const matB = new THREE.MeshStandardMaterial({
+      color: s.colB,
+      emissive: s.colB,
+      emissiveIntensity: 1.85,
+      roughness: 0.3,
+    });
     const body = new THREE.Mesh(bodyGeo, matA);
     const wingL = new THREE.Mesh(wingGeo, matB);
     const wingR = new THREE.Mesh(wingGeo, matB);
@@ -281,7 +299,7 @@ function buildPresentationSlides(locale = getLocale()) {
   const npcCount = npcDefs.length;
   const eventCount = eventDefs.length;
   const benchCount = benchDefs.length;
-  const cafeCount = spotDefs.filter(s => s.kind === 'cafe').length;
+  const cafeCount = spotDefs.filter((s) => s.kind === 'cafe').length;
   const entranceCount = doorwayCount;
 
   if (locale === 'ko') {
@@ -445,7 +463,10 @@ function createPresentationScreens(scene) {
   // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
   // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
   // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
-  for (const [x, y, north] of [[154, -1.05, 70.14], [186, 10.65, 186.64]]) {
+  for (const [x, y, north] of [
+    [154, -1.05, 70.14],
+    [186, 10.65, 186.64],
+  ]) {
     const m = new THREE.Mesh(planeGeo, mat);
     m.position.set(x, y, -north);
     scene.add(m);
@@ -466,7 +487,10 @@ function createPresentationScreens(scene) {
 
 function makePrng(seed) {
   let state = seed;
-  return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
 }
 
 function driftingPetals() {
@@ -519,7 +543,6 @@ function driftingPetals() {
   return group;
 }
 
-
 function createFireworks() {
   const perBurst = 56;
   const maxBursts = 8;
@@ -542,12 +565,14 @@ function createFireworks() {
   };
 
   function spawn(x, y, z, theme = 'festive', spread = 1.0) {
-    const b = (slot++) % maxBursts;
+    const b = slot++ % maxBursts;
     ages[b] = 0;
     durations[b] = 2.4 + Math.random() * 0.7;
     const cols = palettes[theme] ?? palettes.festive;
     const baseCol = new THREE.Color(cols[Math.floor(Math.random() * cols.length)]);
-    const accentCol = new THREE.Color(cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length]);
+    const accentCol = new THREE.Color(
+      cols[(Math.floor(Math.random() * cols.length) + 1) % cols.length],
+    );
     for (let k = 0; k < perBurst; k++) {
       const idx = b * perBurst + k;
       const theta = Math.random() * Math.PI * 2;
@@ -559,7 +584,12 @@ function createFireworks() {
       velocities[idx * 3] = Math.sin(phi) * Math.cos(theta) * speed;
       velocities[idx * 3 + 1] = Math.cos(phi) * speed + 2.4;
       velocities[idx * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-      const c = theme === 'confetti' ? new THREE.Color(cols[k % cols.length]) : (k % 3 === 0 ? accentCol : baseCol);
+      const c =
+        theme === 'confetti'
+          ? new THREE.Color(cols[k % cols.length])
+          : k % 3 === 0
+            ? accentCol
+            : baseCol;
       colors[idx * 3] = c.r * 1.85;
       colors[idx * 3 + 1] = c.g * 1.85;
       colors[idx * 3 + 2] = c.b * 1.85;
@@ -576,7 +606,12 @@ function createFireworks() {
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
         ambientTimer = 3.2 + Math.random() * 3.0;
-        spawn((Math.random() - 0.5) * 320, 40 + Math.random() * 44, -80 - Math.random() * 360, 'festive');
+        spawn(
+          (Math.random() - 0.5) * 320,
+          40 + Math.random() * 44,
+          -80 - Math.random() * 360,
+          'festive',
+        );
       }
       let active = false;
       for (let b = 0; b < maxBursts; b++) {
@@ -610,9 +645,12 @@ function createFireworks() {
   };
 }
 
-
 export function createWorld(canvas, names, options = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -666,7 +704,7 @@ export function createWorld(canvas, names, options = {}) {
   const post = new EffectComposer(renderer);
   post.addPass(new RenderPass(scene, camera));
   // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
-  post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.20));
+  post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2));
   post.addPass(new OutputPass());
   const actors = createCharacterSystem(scene, names);
   let width = 1;
@@ -702,7 +740,7 @@ export function createWorld(canvas, names, options = {}) {
     onContextRestored: options.onContextRestored,
   };
 
-  canvas.addEventListener('webglcontextlost', event => {
+  canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     contextLost = true;
     contextHandlers.onContextLost?.();
@@ -720,12 +758,24 @@ export function createWorld(canvas, names, options = {}) {
   });
 
   return {
-    get yaw() { return yaw; },
-    get contextLost() { return contextLost; },
-    get aspect() { return camera.aspect; },
-    get pitch() { return pitch; },
-    get transit() { return transitSystem; },
-    get npcs() { return npcSystem; },
+    get yaw() {
+      return yaw;
+    },
+    get contextLost() {
+      return contextLost;
+    },
+    get aspect() {
+      return camera.aspect;
+    },
+    get pitch() {
+      return pitch;
+    },
+    get transit() {
+      return transitSystem;
+    },
+    get npcs() {
+      return npcSystem;
+    },
     setContextHandlers(handlers = {}) {
       contextHandlers = { ...contextHandlers, ...handlers };
     },
@@ -741,15 +791,19 @@ export function createWorld(canvas, names, options = {}) {
       npcSystem.setScale(pointScale);
       screens.refreshLocale();
     },
-    onStationChime(cb) { stationChimeCb = cb; },
-    nextMeetingSlide() { return screens.nextSlide(); },
+    onStationChime(cb) {
+      stationChimeCb = cb;
+    },
+    nextMeetingSlide() {
+      return screens.nextSlide();
+    },
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
     },
     async load(pendingCity = preloadCity(), onProgress) {
       const { draco, promise, setProgressListener } = pendingCity;
-      const report = update => onProgress?.(update);
+      const report = (update) => onProgress?.(update);
       try {
         setProgressListener?.(report);
         const { scene: city } = await promise;
@@ -782,7 +836,11 @@ export function createWorld(canvas, names, options = {}) {
         fireworks.spawn(x, floor + 3.2, -north, 'crystal', 0.65);
       } else if (kind === 'tunnel_glow' || kind === 'petal_whirl') {
         fireworks.spawn(x, floor + 2.6, -north, 'warm', 0.55);
-      } else if (kind === 'confetti_swirl' || kind === 'supermarket_chime' || kind === 'meeting_slide') {
+      } else if (
+        kind === 'confetti_swirl' ||
+        kind === 'supermarket_chime' ||
+        kind === 'meeting_slide'
+      ) {
         fireworks.spawn(x, floor + 3.5, -north, 'confetti', 0.65);
       } else if (kind === 'concert_finale' || kind === 'alebrije_swoop') {
         fireworks.spawn(x - 10, floor + 20, -north - 14, 'festive', 1.15);
@@ -854,10 +912,18 @@ export function createWorld(canvas, names, options = {}) {
         const eye = floor + eyeHeight;
         const horizontal = Math.cos(pitch);
         camera.position.set(x, eye, -north);
-        camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
+        camera.lookAt(
+          x + Math.sin(yaw) * horizontal,
+          eye + Math.sin(pitch),
+          -north - Math.cos(yaw) * horizontal,
+        );
         personalLight.position.set(x, eye + 0.6, -north);
         // Move colorful bounce accent light smoothly near player's forward sightline
-        const accentGoal = new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7);
+        const accentGoal = new THREE.Vector3(
+          x + Math.sin(yaw) * 7,
+          eye + 3.5,
+          -north - Math.cos(yaw) * 7,
+        );
         if (!hadPlayer) {
           accentLight.position.copy(accentGoal);
           hadPlayer = true;
@@ -868,13 +934,18 @@ export function createWorld(canvas, names, options = {}) {
         hadPlayer = false;
         // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
         const p = ambientTime * 0.065;
-        camera.position.set(-13.4 + Math.sin(p) * 1.4, 8.2 + Math.cos(p) * 0.7, 21.5 + Math.sin(p) * 0.9);
+        camera.position.set(
+          -13.4 + Math.sin(p) * 1.4,
+          8.2 + Math.cos(p) * 0.7,
+          21.5 + Math.sin(p) * 0.9,
+        );
         camera.lookAt(2.5, 11.4, -56);
         personalLight.position.set(0, 6, -15);
         accentLight.position.set(0, 18, -50);
       }
 
-      const moodColor = targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
+      const moodColor =
+        targetMood === 'cave' ? caveFog : targetMood === 'tunnel' ? tunnelFog : outdoorFog;
       const moodDensity = targetMood === 'cave' ? 0.011 : targetMood === 'tunnel' ? 0.0085 : 0.0024;
       scene.fog.color.lerp(moodColor, Math.min(1, dt * 3.5));
       scene.fog.density += (moodDensity - scene.fog.density) * Math.min(1, dt * 3.5);

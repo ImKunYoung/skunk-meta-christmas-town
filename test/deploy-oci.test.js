@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -28,7 +39,9 @@ async function createReleaseArchive(homeDir, sha) {
     await writeFile(path.join(stageDir, 'package.json'), '{"name":"coco-stub"}\n', 'utf8');
     const archivePath = path.join(homeDir, `.coco-${sha}.tgz`);
     await execFileAsync('tar', ['-czf', archivePath, '-C', stageDir, 'package.json']);
-    const sha256 = createHash('sha256').update(await readFile(archivePath)).digest('hex');
+    const sha256 = createHash('sha256')
+      .update(await readFile(archivePath))
+      .digest('hex');
     return { archivePath, sha256 };
   } finally {
     await rm(stageDir, { recursive: true, force: true });
@@ -73,7 +86,8 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
         PATH: `${binDir}:${process.env.PATH}`,
         ...envOverrides,
       };
-      const args = expectedSha256 === undefined ? [deployScript, sha] : [deployScript, sha, expectedSha256];
+      const args =
+        expectedSha256 === undefined ? [deployScript, sha] : [deployScript, sha, expectedSha256];
       try {
         const { stdout, stderr } = await execFileAsync('bash', args, { env });
         return { code: 0, stdout, stderr };
@@ -120,10 +134,7 @@ test('prunes old releases after health check, retaining current plus KEEP_RELEAS
     assert.match(active1, new RegExp(`^${newSha}\\..{6}$`));
 
     const entries1 = (await readdir(harness.releasesDir)).sort();
-    assert.deepEqual(
-      entries1,
-      [oldReleases[2], oldReleases[3], oldReleases[4], active1].sort(),
-    );
+    assert.deepEqual(entries1, [oldReleases[2], oldReleases[3], oldReleases[4], active1].sort());
 
     // Custom KEEP_RELEASES=2: keeps new active release + 2 newest previous releases (active1, 5)
     const nextSha = makeSha('b');
@@ -134,10 +145,7 @@ test('prunes old releases after health check, retaining current plus KEEP_RELEAS
 
     const active2 = path.basename(await readlink(harness.currentLink));
     const entries2 = (await readdir(harness.releasesDir)).sort();
-    assert.deepEqual(
-      entries2,
-      [oldReleases[4], active1, active2].sort(),
-    );
+    assert.deepEqual(entries2, [oldReleases[4], active1, active2].sort());
   } finally {
     await harness.cleanup();
   }
@@ -234,10 +242,7 @@ test('leaves unrelated files and directories in releases/ untouched', async () =
   try {
     await mkdir(harness.releasesDir, { recursive: true });
     const baseTime = 1_700_000_000;
-    const oldReleases = [
-      `${makeSha('1')}.dddd01`,
-      `${makeSha('2')}.dddd02`,
-    ];
+    const oldReleases = [`${makeSha('1')}.dddd01`, `${makeSha('2')}.dddd02`];
     for (let i = 0; i < oldReleases.length; i++) {
       await seedRelease(harness.releasesDir, oldReleases[i], baseTime + i * 100);
     }
@@ -290,11 +295,7 @@ exec /bin/rm "$@"`,
   try {
     await mkdir(harness.releasesDir, { recursive: true });
     const baseTime = 1_700_000_000;
-    const oldReleases = [
-      failingOld,
-      `${makeSha('2')}.eeee02`,
-      `${makeSha('3')}.eeee03`,
-    ];
+    const oldReleases = [failingOld, `${makeSha('2')}.eeee02`, `${makeSha('3')}.eeee03`];
     for (let i = 0; i < oldReleases.length; i++) {
       await seedRelease(harness.releasesDir, oldReleases[i], baseTime + i * 100);
     }
@@ -326,7 +327,11 @@ test('fails fast on missing or invalid SHA-256 digest without modifying host', a
 
     for (const missing of [undefined, '']) {
       const missingRes = await harness.run(sha, missing);
-      assert.notEqual(missingRes.code, 0, `expected non-zero exit for digest=${JSON.stringify(missing)}`);
+      assert.notEqual(
+        missingRes.code,
+        0,
+        `expected non-zero exit for digest=${JSON.stringify(missing)}`,
+      );
     }
 
     for (const invalid of ['deadbeef', 'A'.repeat(64), 'z'.repeat(64), `${'a'.repeat(63)} `]) {

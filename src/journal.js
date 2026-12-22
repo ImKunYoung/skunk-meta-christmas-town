@@ -72,7 +72,7 @@ export function nearestTransitPlatform(x, north, floor = 0, platforms = allTrans
   return best;
 }
 
-export function groupByDistrict(items, getDistrict = item => item.district) {
+export function groupByDistrict(items, getDistrict = (item) => item.district) {
   const groups = new Map();
   for (const item of items) {
     const district = getDistrict(item) || 'Land of the Dead';
@@ -120,10 +120,13 @@ export function saveProgress(discoveredSpots, triggeredEvents, storage = globalT
   if (!storage) return;
   if (discoveredSpots.size === 0 && triggeredEvents.size === 0) return;
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify({
-      spots: Array.from(discoveredSpots),
-      events: Array.from(triggeredEvents),
-    }));
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        spots: Array.from(discoveredSpots),
+        events: Array.from(triggeredEvents),
+      }),
+    );
   } catch {
     // Ignore quota or private-mode errors.
   }

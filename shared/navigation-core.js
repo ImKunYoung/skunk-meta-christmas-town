@@ -15,7 +15,7 @@ const OFFSET_N = [0, 0, -PLAYER_RADIUS, PLAYER_RADIUS, -diagonal, diagonal, -dia
 
 const CELL_SIZE = 4;
 const LEVEL_SIZE = 2;
-const levelAt = height => Math.floor(height / LEVEL_SIZE);
+const levelAt = (height) => Math.floor(height / LEVEL_SIZE);
 
 function pointInQuad(region, x, north) {
   const [, ax, ay, bx, by, cx, cy, dx, dy] = region;
@@ -24,8 +24,10 @@ function pointInQuad(region, x, north) {
   const c3 = (dx - cx) * (north - cy) - (dy - cy) * (x - cx);
   const c4 = (ax - dx) * (north - dy) - (ay - dy) * (x - dx);
   const eps = 1e-5;
-  return (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps)
-    || (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps);
+  return (
+    (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps) ||
+    (c1 <= eps && c2 <= eps && c3 <= eps && c4 <= eps)
+  );
 }
 
 function heightAt(region, x, north) {
@@ -39,7 +41,8 @@ function heightAt(region, x, north) {
     const vx = ex - sx;
     const vy = ey - sy;
     const lenSq = vx * vx + vy * vy;
-    const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
+    const t =
+      lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
     return h0 + t * (h1 - h0);
   }
   const [, x0, x1, n0, n1, h0, h1, axis] = region;
@@ -86,13 +89,23 @@ export function createNavigation(initialDistrict = null) {
       for (let cx = startX; cx <= endX; cx++) {
         const idx = row + cx;
         let cell = cells[idx];
-        if (!cell) cells[idx] = cell = { surfaces: null, levels: new Array(levelCount) };
-        if (kind === 'surfaces') (cell.surfaces ??= []).push(item);
+        if (!cell) {
+          cell = { surfaces: null, levels: new Array(levelCount) };
+          cells[idx] = cell;
+        }
+        if (kind === 'surfaces') {
+          if (!cell.surfaces) cell.surfaces = [];
+          cell.surfaces.push(item);
+        }
         const levels = cell.levels;
         for (let h = low; h <= high; h++) {
           let level = levels[h];
-          if (!level) levels[h] = level = { surfaces: null, boxes: null, obbs: null, circles: null };
-          (level[kind] ??= []).push(item);
+          if (!level) {
+            level = { surfaces: null, boxes: null, obbs: null, circles: null };
+            levels[h] = level;
+          }
+          if (!level[kind]) level[kind] = [];
+          level[kind].push(item);
         }
       }
     }
@@ -140,7 +153,7 @@ export function createNavigation(initialDistrict = null) {
       const w = walks[i];
       const h0 = w[5];
       const h1 = w[6] === undefined ? h0 : w[6];
-      includeBounds(w[1], w[2], w[3], w[4], h0 < h1 ? h0 : h1, h0 > h1 ? h0 : h1);
+      includeBounds(w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
     }
     for (let q = 0; q < quads.length; q++) {
       const quad = quads[q];
@@ -150,14 +163,17 @@ export function createNavigation(initialDistrict = null) {
       const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
       const h0 = quad[9];
       const h1 = quad[10] === undefined ? h0 : quad[10];
-      includeBounds(x0, x1, n0, n1, h0 < h1 ? h0 : h1, h0 > h1 ? h0 : h1);
+      includeBounds(x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
     }
     for (let i = 0; i < boxes.length; i++) {
       const box = boxes[i];
       includeBounds(
-        box[0] - PLAYER_RADIUS, box[1] + PLAYER_RADIUS,
-        box[2] - PLAYER_RADIUS, box[3] + PLAYER_RADIUS,
-        box[4] - PLAYER_HEIGHT, box[5] - STEP_HEIGHT,
+        box[0] - PLAYER_RADIUS,
+        box[1] + PLAYER_RADIUS,
+        box[2] - PLAYER_RADIUS,
+        box[3] + PLAYER_RADIUS,
+        box[4] - PLAYER_HEIGHT,
+        box[5] - STEP_HEIGHT,
       );
     }
     for (let i = 0; i < obbs.length; i++) {
@@ -165,18 +181,24 @@ export function createNavigation(initialDistrict = null) {
       const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
       const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
       includeBounds(
-        obb[0] - ex, obb[0] + ex,
-        obb[1] - en, obb[1] + en,
-        obb[6] - PLAYER_HEIGHT, obb[7] - STEP_HEIGHT,
+        obb[0] - ex,
+        obb[0] + ex,
+        obb[1] - en,
+        obb[1] + en,
+        obb[6] - PLAYER_HEIGHT,
+        obb[7] - STEP_HEIGHT,
       );
     }
     for (let i = 0; i < circles.length; i++) {
       const circle = circles[i];
       const reach = circle[2] + PLAYER_RADIUS;
       includeBounds(
-        circle[0] - reach, circle[0] + reach,
-        circle[1] - reach, circle[1] + reach,
-        circle[3] - PLAYER_HEIGHT, circle[4] - STEP_HEIGHT,
+        circle[0] - reach,
+        circle[0] + reach,
+        circle[1] - reach,
+        circle[1] + reach,
+        circle[3] - PLAYER_HEIGHT,
+        circle[4] - STEP_HEIGHT,
       );
     }
 
@@ -208,7 +230,7 @@ export function createNavigation(initialDistrict = null) {
       const w = walks[i];
       const h0 = w[5];
       const h1 = w[6] === undefined ? h0 : w[6];
-      index('surfaces', i, w[1], w[2], w[3], w[4], h0 < h1 ? h0 : h1, h0 > h1 ? h0 : h1);
+      index('surfaces', i, w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
     }
     for (let q = 0; q < quads.length; q++) {
       const quad = quads[q];
@@ -218,15 +240,19 @@ export function createNavigation(initialDistrict = null) {
       const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
       const h0 = quad[9];
       const h1 = quad[10] === undefined ? h0 : quad[10];
-      index('surfaces', walks.length + q, x0, x1, n0, n1, h0 < h1 ? h0 : h1, h0 > h1 ? h0 : h1);
+      index('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
     }
     for (let i = 0; i < boxes.length; i++) {
       const box = boxes[i];
       index(
-        'boxes', box,
-        box[0] - PLAYER_RADIUS, box[1] + PLAYER_RADIUS,
-        box[2] - PLAYER_RADIUS, box[3] + PLAYER_RADIUS,
-        box[4] - PLAYER_HEIGHT, box[5] - STEP_HEIGHT,
+        'boxes',
+        box,
+        box[0] - PLAYER_RADIUS,
+        box[1] + PLAYER_RADIUS,
+        box[2] - PLAYER_RADIUS,
+        box[3] + PLAYER_RADIUS,
+        box[4] - PLAYER_HEIGHT,
+        box[5] - STEP_HEIGHT,
       );
     }
     for (let i = 0; i < obbs.length; i++) {
@@ -234,20 +260,28 @@ export function createNavigation(initialDistrict = null) {
       const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
       const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
       index(
-        'obbs', obb,
-        obb[0] - ex, obb[0] + ex,
-        obb[1] - en, obb[1] + en,
-        obb[6] - PLAYER_HEIGHT, obb[7] - STEP_HEIGHT,
+        'obbs',
+        obb,
+        obb[0] - ex,
+        obb[0] + ex,
+        obb[1] - en,
+        obb[1] + en,
+        obb[6] - PLAYER_HEIGHT,
+        obb[7] - STEP_HEIGHT,
       );
     }
     for (let i = 0; i < circles.length; i++) {
       const circle = circles[i];
       const reach = circle[2] + PLAYER_RADIUS;
       index(
-        'circles', circle,
-        circle[0] - reach, circle[0] + reach,
-        circle[1] - reach, circle[1] + reach,
-        circle[3] - PLAYER_HEIGHT, circle[4] - STEP_HEIGHT,
+        'circles',
+        circle,
+        circle[0] - reach,
+        circle[0] + reach,
+        circle[1] - reach,
+        circle[1] + reach,
+        circle[3] - PLAYER_HEIGHT,
+        circle[4] - STEP_HEIGHT,
       );
     }
 
@@ -300,7 +334,8 @@ export function createNavigation(initialDistrict = null) {
       best = found;
       limit = Math.abs(heightAt(surfaces[best], x, north) - nearFloor);
     }
-    if (best === -1 && maxDelta === Infinity) best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
+    if (best === -1 && maxDelta === Infinity)
+      best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
     return surfaces[best];
   }
 
@@ -315,7 +350,10 @@ export function createNavigation(initialDistrict = null) {
       if (!candidates) continue;
       for (let i = candidates.length - 1; i >= 0; i--) {
         const region = surfaces[candidates[i]];
-        if (containsPoint(region, x, north) && Math.abs(heightAt(region, x, north) - nearFloor) <= range) {
+        if (
+          containsPoint(region, x, north) &&
+          Math.abs(heightAt(region, x, north) - nearFloor) <= range
+        ) {
           return true;
         }
       }
@@ -345,8 +383,8 @@ export function createNavigation(initialDistrict = null) {
         for (let i = 0; i < boxes.length; i++) {
           const box = boxes[i];
           if (box[5] <= feet || box[4] >= head) continue;
-          const dx = x < box[0] ? box[0] - x : (x > box[1] ? x - box[1] : 0);
-          const dn = north < box[2] ? box[2] - north : (north > box[3] ? north - box[3] : 0);
+          const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
+          const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
           if (dx * dx + dn * dn < PLAYER_RADIUS_SQ) return false;
         }
       }
@@ -363,8 +401,8 @@ export function createNavigation(initialDistrict = null) {
           const ln = -rx * s + rn * c;
           const dx = Math.abs(lx) - obb[2];
           const dn = Math.abs(ln) - obb[3];
-          const cx = dx > 0 ? dx : 0;
-          const cn = dn > 0 ? dn : 0;
+          const cx = Math.max(dx, 0);
+          const cn = Math.max(dn, 0);
           if (cx * cx + cn * cn < PLAYER_RADIUS_SQ) return false;
         }
       }
@@ -381,16 +419,23 @@ export function createNavigation(initialDistrict = null) {
       }
     }
     if (region && region.length < 10 && !region[7]) {
-      if (x - PLAYER_RADIUS >= region[1] && x + PLAYER_RADIUS <= region[2]
-        && north - PLAYER_RADIUS >= region[3] && north + PLAYER_RADIUS <= region[4]) {
+      if (
+        x - PLAYER_RADIUS >= region[1] &&
+        x + PLAYER_RADIUS <= region[2] &&
+        north - PLAYER_RADIUS >= region[3] &&
+        north + PLAYER_RADIUS <= region[4]
+      ) {
         return true;
       }
     }
     for (let i = 0; i < 8; i++) {
       const px = x + OFFSET_X[i];
       const pn = north + OFFSET_N[i];
-      if (region && containsPoint(region, px, pn)
-        && Math.abs(heightAt(region, px, pn) - floor) <= SUPPORT_RANGE) {
+      if (
+        region &&
+        containsPoint(region, px, pn) &&
+        Math.abs(heightAt(region, px, pn) - floor) <= SUPPORT_RANGE
+      ) {
         continue;
       }
       if (!hasSupport(px, pn, floor, SUPPORT_RANGE)) return false;
@@ -434,12 +479,30 @@ export function createNavigation(initialDistrict = null) {
     const list = [];
     if (transit.trolley?.stations) {
       for (const st of transit.trolley.stations) {
-        list.push({ id: `trolley:${st.id}`, name: st.name, x: st.platform[0], north: st.platform[1], floor: st.platform[2] });
+        list.push({
+          id: `trolley:${st.id}`,
+          name: st.name,
+          x: st.platform[0],
+          north: st.platform[1],
+          floor: st.platform[2],
+        });
       }
     }
     for (const line of transit.cablecars ?? []) {
-      list.push({ id: `${line.id}:start`, name: line.start.name, x: line.start.platform[0], north: line.start.platform[1], floor: line.start.platform[2] });
-      list.push({ id: `${line.id}:end`, name: line.end.name, x: line.end.platform[0], north: line.end.platform[1], floor: line.end.platform[2] });
+      list.push({
+        id: `${line.id}:start`,
+        name: line.start.name,
+        x: line.start.platform[0],
+        north: line.start.platform[1],
+        floor: line.start.platform[2],
+      });
+      list.push({
+        id: `${line.id}:end`,
+        name: line.end.name,
+        x: line.end.platform[0],
+        north: line.end.platform[1],
+        floor: line.end.platform[2],
+      });
     }
     return list;
   }

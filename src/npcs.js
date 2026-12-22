@@ -1,20 +1,60 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
-import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, projectNameplate, shoeMat, torsoGeo } from './calavera.js';
+import {
+  boneMat,
+  boxGeo,
+  eyeMat,
+  headGeo,
+  pantsMat,
+  projectNameplate,
+  shoeMat,
+  torsoGeo,
+} from './calavera.js';
 import { localizeNpc } from './i18n.js';
 import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
-const crownGeo = new THREE.TorusGeometry(0.20, 0.055, 6, 12);
+const crownGeo = new THREE.TorusGeometry(0.2, 0.055, 6, 12);
 
-const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.45, roughness: 0.38 });
-const brassMat = new THREE.MeshStandardMaterial({ color: 0xffd268, emissive: 0xffa724, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.4 });
-const petalMat = new THREE.MeshStandardMaterial({ color: 0xff9d24, emissive: 0xff7b14, emissiveIntensity: 0.95, roughness: 0.4 });
-const fuchsiaMat = new THREE.MeshStandardMaterial({ color: 0xff40c8, emissive: 0xff2eb8, emissiveIntensity: 0.9, roughness: 0.35 });
-const aquaMat = new THREE.MeshStandardMaterial({ color: 0x45fff4, emissive: 0x22e8e0, emissiveIntensity: 0.9, roughness: 0.35 });
-const lanternGlow = new THREE.MeshStandardMaterial({ color: 0xffe094, emissive: 0xffba42, emissiveIntensity: 2.2, roughness: 0.25 });
+const goldMat = new THREE.MeshStandardMaterial({
+  color: 0xf4b252,
+  emissive: 0xd98e38,
+  emissiveIntensity: 0.45,
+  roughness: 0.38,
+});
+const brassMat = new THREE.MeshStandardMaterial({
+  color: 0xffd268,
+  emissive: 0xffa724,
+  emissiveIntensity: 0.65,
+  roughness: 0.28,
+  metalness: 0.4,
+});
+const petalMat = new THREE.MeshStandardMaterial({
+  color: 0xff9d24,
+  emissive: 0xff7b14,
+  emissiveIntensity: 0.95,
+  roughness: 0.4,
+});
+const fuchsiaMat = new THREE.MeshStandardMaterial({
+  color: 0xff40c8,
+  emissive: 0xff2eb8,
+  emissiveIntensity: 0.9,
+  roughness: 0.35,
+});
+const aquaMat = new THREE.MeshStandardMaterial({
+  color: 0x45fff4,
+  emissive: 0x22e8e0,
+  emissiveIntensity: 0.9,
+  roughness: 0.35,
+});
+const lanternGlow = new THREE.MeshStandardMaterial({
+  color: 0xffe094,
+  emissive: 0xffba42,
+  emissiveIntensity: 2.2,
+  roughness: 0.25,
+});
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x8c4b2b, roughness: 0.65 });
 const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5eadc, roughness: 0.7 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
@@ -46,7 +86,21 @@ function buildNpcDescriptors(def, getBucketIndex) {
   const pieces = [];
   let hasAccordion = false;
 
-  function addPiece(slot, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, parentMat = null, rx = 0, ry = 0, rz = 0) {
+  function addPiece(
+    slot,
+    geo,
+    mat,
+    x,
+    y,
+    z,
+    sx = 1,
+    sy = 1,
+    sz = 1,
+    parentMat = null,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
     const localMatrix = makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz);
     if (parentMat) localMatrix.premultiply(parentMat);
     const bucketIndex = getBucketIndex(geo, mat);
@@ -56,8 +110,8 @@ function buildNpcDescriptors(def, getBucketIndex) {
   addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74);
   addPiece(SLOT_BODY, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
   addPiece(SLOT_BODY, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
-  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.54, 0, 0.20, 0.22, 0.16);
-  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.41, -0.025, 0.13, 0.10, 0.12);
+  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.54, 0, 0.2, 0.22, 0.16);
+  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.41, -0.025, 0.13, 0.1, 0.12);
   for (const s of [-1, 1]) {
     addPiece(SLOT_BODY, headGeo, eyeMat, s * 0.088, 1.55, -0.142, 0.062, 0.072, 0.032);
     addPiece(SLOT_BODY, headGeo, goldMat, s * 0.125, 1.47, -0.126, 0.036, 0.032, 0.018);
@@ -72,11 +126,11 @@ function buildNpcDescriptors(def, getBucketIndex) {
     addPiece(SLOT_BODY, crownGeo, petalMat, 0, 1.73, 0, 1, 1, 1, null, Math.PI / 2, 0, 0);
   } else if (def.hat === 'tophat') {
     addPiece(SLOT_BODY, brimGeo, pantsMat, 0, 1.72, 0, 0.65, 1, 0.65);
-    addPiece(SLOT_BODY, torsoGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
+    addPiece(SLOT_BODY, torsoGeo, pantsMat, 0, 1.9, 0, 0.72, 0.65, 0.72);
     addPiece(SLOT_BODY, torsoGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
   } else if (def.hat === 'cap') {
     addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.74, 0, 0.82, 0.25, 0.82);
-    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 1.70, -0.18, 0.26, 0.04, 0.18);
+    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 1.7, -0.18, 0.26, 0.04, 0.18);
   } else if (def.hat === 'fedora') {
     addPiece(SLOT_BODY, brimGeo, coatMat, 0, 1.72, 0, 0.74, 1, 0.74);
     addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.82, 0, 0.72, 0.35, 0.72);
@@ -86,17 +140,17 @@ function buildNpcDescriptors(def, getBucketIndex) {
   for (const s of [-1, 1]) {
     const legSlot = s < 0 ? SLOT_LEG_L : SLOT_LEG_R;
     addPiece(legSlot, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
-    addPiece(legSlot, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.10, 0.26);
+    addPiece(legSlot, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.1, 0.26);
 
     const armSlot = s < 0 ? SLOT_ARM_L : SLOT_ARM_R;
     addPiece(armSlot, boxGeo, coatMat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
-    addPiece(armSlot, headGeo, boneMat, s * 0.02, -0.50, 0, 0.068, 0.095, 0.060);
+    addPiece(armSlot, headGeo, boneMat, s * 0.02, -0.5, 0, 0.068, 0.095, 0.06);
   }
 
   // Distinctive Coco Musical Instruments & Props!
   if (def.prop === 'guitar') {
     const gMat = makePieceMatrix(0.05, 0.96, -0.24, 1, 1, 1, 0, 0, 0.48);
-    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.20, 0.25, 0.07, gMat);
+    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.2, 0.25, 0.07, gMat);
     addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04, gMat);
   } else if (def.prop === 'violin') {
     const vMat = makePieceMatrix(-0.14, 1.28, -0.24, 1, 1, 1, 0.32, 0.38, 0.42);
@@ -105,27 +159,27 @@ function buildNpcDescriptors(def, getBucketIndex) {
     // Violin bow in right hand!
     addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
   } else if (def.prop === 'trumpet') {
-    const trMat = makePieceMatrix(0.0, 1.40, -0.34, 1, 1, 1, Math.PI / 2 - 0.18, 0, 0);
+    const trMat = makePieceMatrix(0.0, 1.4, -0.34, 1, 1, 1, Math.PI / 2 - 0.18, 0, 0);
     addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
     addPiece(SLOT_BODY, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1, trMat);
   } else if (def.prop === 'accordion') {
     hasAccordion = true;
-    addPiece(SLOT_ACCORDION, boxGeo, paperMat, 0, 0, 0, 0.34, 0.30, 0.16);
+    addPiece(SLOT_ACCORDION, boxGeo, paperMat, 0, 0, 0, 0.34, 0.3, 0.16);
     addPiece(SLOT_ACCORDION, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
     addPiece(SLOT_ACCORDION, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
   } else if (def.prop === 'maracas') {
-    addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
-    addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.1, 0.09, 0.11, 0.09);
   } else if (def.prop === 'lantern') {
     addPiece(SLOT_ARM_R, boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16);
   } else if (def.prop === 'marigold') {
-    addPiece(SLOT_ARM_R, headGeo, petalMat, 0.03, -0.56, -0.10, 0.14, 0.14, 0.14);
+    addPiece(SLOT_ARM_R, headGeo, petalMat, 0.03, -0.56, -0.1, 0.14, 0.14, 0.14);
   } else if (def.prop === 'coffee') {
     addPiece(SLOT_ARM_R, torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
   } else if (def.prop === 'briefcase') {
-    addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.06, -0.64, 0, 0.10, 0.28, 0.38);
+    addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.06, -0.64, 0, 0.1, 0.28, 0.38);
   } else if (def.prop === 'clipboard') {
-    addPiece(SLOT_ARM_R, boxGeo, paperMat, 0.04, -0.52, -0.10, 0.22, 0.28, 0.03);
+    addPiece(SLOT_ARM_R, boxGeo, paperMat, 0.04, -0.52, -0.1, 0.22, 0.28, 0.03);
   }
 
   return { pieces, hasAccordion };
@@ -212,7 +266,10 @@ export function createNpcSystem(scene, namesContainer) {
     im.frustumCulled = false;
     if (bucket.usesColor) {
       // Pre-allocate full-capacity instanceColor buffer before culling shrinks im.count
-      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(bucket.capacity * 3), 3);
+      im.instanceColor = new THREE.InstancedBufferAttribute(
+        new Float32Array(bucket.capacity * 3),
+        3,
+      );
     }
     im.count = 0;
     bucket.mesh = im;
@@ -258,7 +315,7 @@ export function createNpcSystem(scene, namesContainer) {
   const sparkMat = createParticleShaderMaterial({
     size: 0.24,
     opacity: 0.88,
-    vertexShader: /* glsl */`
+    vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uSize;
       uniform float uScale;
@@ -350,7 +407,7 @@ export function createNpcSystem(scene, namesContainer) {
 
       // Squared-distance (180m) + frustum culling
       const dx = a.x - camPos.x;
-      const dy = (a.floor + 1.05) - camPos.y;
+      const dy = a.floor + 1.05 - camPos.y;
       const dz = -a.north - camPos.z;
       const distSq = dx * dx + dy * dy + dz * dz;
       let visible = distSq <= CULL_DIST_SQ;
@@ -372,7 +429,7 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
-      const bodyY = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.020 : 0.012);
+      const bodyY = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012);
 
       // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
       const bodyMat = slotMats[SLOT_BODY];
@@ -412,14 +469,12 @@ export function createNpcSystem(scene, namesContainer) {
           if (prop === 'guitar' && side > 0) {
             armRx = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
           } else if (prop === 'violin') {
-            armRx = side > 0
-              ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36
-              : -1.15;
+            armRx = side > 0 ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36 : -1.15;
           } else if (prop === 'trumpet') {
             armRx = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
           } else if (prop === 'accordion') {
             armRx = -0.82;
-            armRz = side * (0.20 + Math.sin(time * 5.6 + a.stride) * 0.12);
+            armRz = side * (0.2 + Math.sin(time * 5.6 + a.stride) * 0.12);
           } else if (prop === 'maracas') {
             armRx = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
           } else {
@@ -585,5 +640,15 @@ export function createNpcSystem(scene, namesContainer) {
     sparkMat.uniforms.uScale.value = scale;
   }
 
-  return { update, nearestNpc, nearbyNpcs, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
+  return {
+    update,
+    nearestNpc,
+    nearbyNpcs,
+    talk,
+    refreshLocale,
+    getAgents,
+    count: agents.length,
+    setScale,
+    musicSparks,
+  };
 }
