@@ -324,7 +324,7 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
   }
 });
 
-function createMockAudioEnv({ supportsStereoPanner = true } = {}) {
+function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'running', resumeMode = 'resolve' } = {}) {
   const nodes = [];
   const panners = [];
   const scheduled = [];
@@ -372,11 +372,31 @@ function createMockAudioEnv({ supportsStereoPanner = true } = {}) {
     constructor() {
       this.currentTime = 0;
       this.sampleRate = 48000;
-      this.state = 'running';
+      this.state = initialState;
       this.destination = { kind: 'AudioDestinationNode' };
+      this._listeners = new Map();
       ctxInstance = this;
     }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    dispatchStateChange(nextState) {
+      if (nextState !== undefined) this.state = nextState;
+      for (const fn of this._listeners.get('statechange') ?? []) fn();
+    }
     resume() {
+      if (resumeMode === 'reject') {
+        return Promise.reject(new Error('Autoplay blocked'));
+      }
+      if (resumeMode === 'stay-suspended') {
+        return Promise.resolve();
+      }
+      if (resumeMode === 'async-resolve') {
+        return Promise.resolve().then(() => {
+          this.dispatchStateChange('running');
+        });
+      }
       this.state = 'running';
       return Promise.resolve();
     }
@@ -659,5 +679,73 @@ test('falls back to raw bus when createStereoPanner is unavailable while still d
     for (const src of env.scheduled) {
       assert.equal(src.disconnectCalls, 1, 'expected voice source to disconnect onended even on raw bus fallback');
     }
+  });
+});
+
+test('audio.active and onStateChange track AudioContext running state and mute toggles', () => {
+  const { withMockWindow } = createMockAudioEnv({ initialState: 'running' });
+  withMockWindow(() => {
+    const audio = createCocoAudio();
+    const states = [];
+    const unsubscribe = audio.onStateChange(active => states.push(active));
+
+    assert.equal(audio.active, false, 'audio must be inactive before unlock()');
+
+    audio.unlock();
+    assert.equal(audio.active, true, 'audio must be active once unlocked and running');
+    assert.deepEqual(states, [true]);
+
+    audio.toggleMute();
+    assert.equal(audio.muted, true);
+    assert.equal(audio.active, false);
+    assert.deepEqual(states, [true, false]);
+
+    audio.toggleMute();
+    assert.equal(audio.muted, false);
+    assert.equal(audio.active, true);
+    assert.deepEqual(states, [true, false, true]);
+
+    unsubscribe();
+    audio.toggleMute();
+    assert.deepEqual(states, [true, false, true], 'unsubscribed listener must not be notified');
+  });
+});
+
+test('audio.active stays false when AudioContext.resume() rejects or stays suspended until running', async () => {
+  const rejectedEnv = createMockAudioEnv({ initialState: 'suspended', resumeMode: 'reject' });
+  await rejectedEnv.withMockWindow(async env => {
+    const audio = createCocoAudio();
+    const states = [];
+    audio.onStateChange(active => states.push(active));
+
+    audio.unlock();
+    await Promise.resolve();
+    assert.equal(audio.active, false, 'rejected resume must leave audio inactive');
+    assert.deepEqual(states, []);
+
+    // Clicking toggleMute while suspended should try to unlock rather than permanently muting.
+    audio.toggleMute();
+    await Promise.resolve();
+    assert.equal(audio.muted, false);
+    assert.equal(audio.active, false);
+
+    // Once the context later transitions to running, audio becomes active and notifies listeners.
+    env.ctx.dispatchStateChange('running');
+    assert.equal(audio.active, true);
+    assert.deepEqual(states, [true]);
+  });
+
+  const asyncEnv = createMockAudioEnv({ initialState: 'suspended', resumeMode: 'async-resolve' });
+  await asyncEnv.withMockWindow(async () => {
+    const audio = createCocoAudio();
+    const states = [];
+    audio.onStateChange(active => states.push(active));
+
+    audio.unlock();
+    assert.equal(audio.active, false, 'audio stays inactive while resume promise is pending');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(audio.active, true, 'audio becomes active once async resume resolves');
+    assert.deepEqual(states, [true]);
   });
 });
