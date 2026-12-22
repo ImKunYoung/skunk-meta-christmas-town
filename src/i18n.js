@@ -46,6 +46,8 @@ export const MESSAGES = {
     'hud.micOn': 'Mic on',
     'hud.micOff': 'Mic off',
     'hud.micPending': 'Mic…',
+    'hud.shortcutsOn': 'Keys on',
+    'hud.shortcutsOff': 'Keys off',
     'hud.mixerAria': 'Audio settings',
     'hud.mixer': 'Mixer',
     'hud.mixerGroupAria': 'Audio mixer',
@@ -68,6 +70,7 @@ export const MESSAGES = {
     'map.caption': 'DISTRICT MAP',
     'controls.ariaLabel': 'Movement controls',
     'controls.walk': 'walk',
+    'controls.arrows': 'Arrows',
     'controls.run': 'run',
     'controls.interact': 'interact',
     'controls.mute': 'mute',
@@ -148,6 +151,8 @@ export const MESSAGES = {
     'hud.micOn': '마이크 켜짐',
     'hud.micOff': '마이크 꺼짐',
     'hud.micPending': '마이크…',
+    'hud.shortcutsOn': '키 켜짐',
+    'hud.shortcutsOff': '키 꺼짐',
     'hud.mixerAria': '오디오 설정',
     'hud.mixer': '믹서',
     'hud.mixerGroupAria': '오디오 믹서',
@@ -170,6 +175,7 @@ export const MESSAGES = {
     'map.caption': '도시 지도',
     'controls.ariaLabel': '이동 조작 안내',
     'controls.walk': '걷기',
+    'controls.arrows': '방향키',
     'controls.run': '달리기',
     'controls.interact': '상호작용',
     'controls.mute': '음소거',
@@ -225,17 +231,30 @@ export const MESSAGES = {
 
 const listeners = new Set();
 
-function readSavedLocale() {
+function normalizeLocale(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().toLowerCase();
+  if (!tag) return null;
+  if (tag === 'ko' || tag.startsWith('ko-')) return 'ko';
+  if (tag === 'en' || tag.startsWith('en-')) return 'en';
+  return null;
+}
+
+export function detectLocale({
+  storage = typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null,
+  navigator: nav = typeof globalThis.navigator !== 'undefined' ? globalThis.navigator : null,
+} = {}) {
   try {
-    const saved = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const saved = storage?.getItem(STORAGE_KEY);
     if (saved === 'en' || saved === 'ko') return saved;
   } catch {
     // Storage may be unavailable in restricted contexts or Node tests.
   }
-  return 'en';
+  const browserLang = nav?.language ?? nav?.languages?.[0];
+  return normalizeLocale(browserLang) === 'ko' ? 'ko' : 'en';
 }
 
-let currentLocale = readSavedLocale();
+let currentLocale = detectLocale();
 
 function syncDocumentLang() {
   if (globalThis.document?.documentElement) {

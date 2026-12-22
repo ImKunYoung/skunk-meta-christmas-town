@@ -3,6 +3,12 @@ import { createCocoAudio } from './audio.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import {
+  buildLangNodes,
+  renderTextWithLang,
+  segmentText,
+} from './lang.js';
+import { createMotionController } from './motion.js';
+import {
   getLocale,
   localizeBench,
   localizeCableCar,
@@ -42,11 +48,13 @@ const roster = get('roster');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
+const mapToggle = get('map-toggle');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
 const lookHint = get('look-hint');
 const routeName = get('route-name');
+const inviteCopy = get('invite-copy');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
@@ -64,6 +72,13 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const shortcutsButton = get('shortcuts-toggle');
+const shortcutsLabel = get('shortcuts-label');
+const walkHint = get('walk-hint');
+const interactHint = get('interact-hint');
+const arrivalControls = get('arrival-controls');
+const motionButton = get('motion-toggle');
+const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
@@ -74,17 +89,16 @@ const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
 
+const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
+const rosterRows = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
-const rosterDistricts = new Map();
-let rosterRefreshTimer = null;
-let lastRosterRefresh = 0;
-const walkKeys = new Set([
-  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
+const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const navigationKeys = new Set([
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
 ]);
 const EMOTE_KEYS = {
   Digit1: 'wave',
@@ -150,6 +164,10 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let rosterRefreshTimer = null;
+let lastRosterRefresh = 0;
+
+const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
 let entryStatusRaw = null;
 let lookHintKey = 'controls.clickToLook';
@@ -216,6 +234,7 @@ function applyLocale() {
   lookHint.textContent = t(lookHintKey);
   updateAudioButton();
   showMic(micState, micStatusText);
+  updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   if (self) {
     updatePresence();
@@ -236,6 +255,73 @@ for (const btn of localeButtons) {
   });
 }
 subscribeLocale(applyLocale);
+
+function loadCharacterShortcutsPref() {
+  try {
+    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function saveCharacterShortcutsPref(enabled) {
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
+
+let characterShortcutsEnabled = loadCharacterShortcutsPref();
+
+function isEditableTarget(target) {
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable);
+}
+
+function hasShortcutModifier(event) {
+  return event.ctrlKey || event.altKey || event.metaKey;
+}
+
+function canUseCharacterShortcuts(event) {
+  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
+  const active = document.activeElement;
+  return active === canvas
+    || document.pointerLockElement === canvas
+    || active === document.body
+    || active === hudTitle;
+}
+
+function updateShortcutsUI() {
+  const on = characterShortcutsEnabled;
+  shortcutsButton.dataset.state = on ? 'on' : 'off';
+  shortcutsButton.setAttribute('aria-pressed', String(on));
+  shortcutsLabel.textContent = on ? t('hud.shortcutsOn') : t('hud.shortcutsOff');
+  walkHint.replaceChildren();
+  if (on) {
+    for (const key of ['W', 'A', 'S', 'D']) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      walkHint.append(kbd);
+    }
+    walkHint.append(document.createTextNode(` ${t('controls.walk')}`));
+  } else {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = t('controls.arrows');
+    walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
+  }
+  interactHint.hidden = !on;
+  if (activeAction) setPrompt(activeAction);
+}
+
+function setCharacterShortcuts(enabled, { persist = false } = {}) {
+  characterShortcutsEnabled = enabled;
+  if (persist) saveCharacterShortcutsPref(enabled);
+  if (!enabled) clearInput();
+  updateShortcutsUI();
+}
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -285,11 +371,37 @@ async function refreshMicDevices() {
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
 
-function showToast(title, detail) {
+function updateMotionButton() {
+  const paused = motion.paused;
+  const label = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.dataset.state = paused ? 'paused' : 'running';
+  motionButton.setAttribute('aria-pressed', String(paused));
+  motionButton.setAttribute('aria-label', label);
+  motionLabel.textContent = label;
+}
+
+const motion = createMotionController({ onChange: updateMotionButton });
+updateMotionButton();
+
+function showToast(title, detail, options = {}) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  strong.textContent = `✦ ${title}`;
-  eventToast.append(strong, detail ? ` — ${detail}` : '');
+  const titleSegments = Array.isArray(title)
+    ? title
+    : options.titleLang
+      ? [{ text: title, lang: options.titleLang }]
+      : segmentText(title);
+  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  const detailNodes = [];
+  if (detail) {
+    const detailSegments = Array.isArray(detail)
+      ? detail
+      : options.detailLang
+        ? [{ text: detail, lang: options.detailLang }]
+        : segmentText(detail);
+    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+  }
+  eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
@@ -299,12 +411,19 @@ function setPrompt(action) {
   activeAction = action;
   if (!action) {
     spotAction.hidden = true;
+    spotAction.replaceChildren();
     return;
   }
   spotAction.replaceChildren();
-  const kbd = document.createElement('kbd');
-  kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  const segments = action.segments ?? segmentText(action.label);
+  const label = document.createElement('span');
+  label.append(...buildLangNodes(segments));
+  if (characterShortcutsEnabled) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    spotAction.append(kbd);
+  }
+  spotAction.append(label);
   spotAction.hidden = false;
 }
 
@@ -610,10 +729,37 @@ routeCard.addEventListener('keydown', event => {
   }
 });
 
+function areaFor(player, own = false) {
+  if (own && riding && place) return place;
+  return districtOf(player.x, player.north, player.floor);
+}
+
+function locateVisitor(id) {
+  if (!self) return;
+  const target = others.get(id);
+  if (!target) return;
+  const dx = target.x - self.x;
+  const dn = target.north - self.north;
+  const distance = Math.round(Math.hypot(dx, dn));
+  const deltaFloor = target.floor - self.floor;
+  const elevation = Math.abs(deltaFloor) < 0.8
+    ? 'same level'
+    : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+  const area = areaFor(target, false);
+
+  const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
+  if (self.angle !== nextYaw) {
+    self.angle = nextYaw;
+    dirty = true;
+  }
+  updatePlace();
+  showToast(`Locating ${target.name}`, `${area} · ${distance}m away (${elevation})`);
+}
+
 function visitorRow(player, own) {
   const item = document.createElement('li');
-  const district = districtOf(player.x, player.north, player.floor);
-  rosterDistricts.set(player.id, district);
+  item.dataset.playerId = player.id;
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'roster-btn';
@@ -625,53 +771,126 @@ function visitorRow(player, own) {
   const nameEl = document.createElement('span');
   nameEl.className = 'roster-name';
   nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
-  const districtEl = document.createElement('span');
-  districtEl.className = 'roster-district';
-  districtEl.textContent = district;
-  info.append(nameEl, districtEl);
+  const areaEl = document.createElement('span');
+  areaEl.className = 'roster-district';
+  areaEl.textContent = areaFor(player, own);
+  info.append(nameEl, areaEl);
   btn.append(dot, info);
   btn.addEventListener('click', () => {
     if (roster.parentElement) roster.parentElement.open = false;
     districtMap.open({ focusVisitorId: own ? null : player.id, tab: 'visitors', opener: routeCard });
   });
   item.append(btn);
-  return item;
+
+  let locateBtn = null;
+  if (!own) {
+    locateBtn = document.createElement('button');
+    locateBtn.type = 'button';
+    locateBtn.className = 'roster-locate';
+    locateBtn.textContent = 'Locate';
+    locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
+    locateBtn.addEventListener('click', () => locateVisitor(player.id));
+    item.append(locateBtn);
+  }
+  return { item, areaEl, locateBtn };
+}
+
+function updateRosterRowArea(player, own = false) {
+  const row = rosterRows.get(player.id);
+  if (!row) return;
+  const nextArea = areaFor(player, own);
+  if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
+}
+
+function refreshRosterAreas() {
+  rosterRefreshTimer = null;
+  lastRosterRefresh = performance.now();
+  if (self) updateRosterRowArea(self, true);
+  for (const player of others.values()) {
+    updateRosterRowArea(player, false);
+  }
+}
+
+function scheduleRosterRefresh() {
+  const now = performance.now();
+  const elapsed = now - lastRosterRefresh;
+  if (elapsed >= ROSTER_REFRESH_MS) {
+    if (rosterRefreshTimer) {
+      clearTimeout(rosterRefreshTimer);
+      rosterRefreshTimer = null;
+    }
+    refreshRosterAreas();
+    return;
+  }
+  if (!rosterRefreshTimer) {
+    rosterRefreshTimer = setTimeout(refreshRosterAreas, ROSTER_REFRESH_MS - elapsed);
+  }
 }
 
 function updatePresence() {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
-  rosterDistricts.clear();
-  roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
-  lastRosterRefresh = performance.now();
+
+  const activeIds = new Set([self.id, ...others.keys()]);
+  for (const [id, row] of rosterRows) {
+    if (!activeIds.has(id)) {
+      row.item.remove();
+      rosterRows.delete(id);
+    }
+  }
+
+  let selfRow = rosterRows.get(self.id);
+  if (!selfRow) {
+    selfRow = visitorRow(self, true);
+    rosterRows.set(self.id, selfRow);
+    roster.prepend(selfRow.item);
+  } else {
+    updateRosterRowArea(self, true);
+  }
+
+  for (const player of others.values()) {
+    let row = rosterRows.get(player.id);
+    if (!row) {
+      row = visitorRow(player, false);
+      rosterRows.set(player.id, row);
+      roster.append(row.item);
+    } else {
+      updateRosterRowArea(player, false);
+    }
+  }
   districtMap.syncVisitors();
 }
 
-function scheduleRosterDistrictRefresh() {
-  if (!self) return;
-  let changed = false;
-  const selfDistrict = districtOf(self.x, self.north, self.floor);
-  if (rosterDistricts.get(self.id) !== selfDistrict) changed = true;
-  if (!changed) {
-    for (const p of others.values()) {
-      if (rosterDistricts.get(p.id) !== districtOf(p.x, p.north, p.floor)) {
-        changed = true;
-        break;
-      }
+async function copyInviteLink() {
+  const url = window.location.href;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      copied = false;
     }
   }
-  if (!changed) return;
-  const elapsed = performance.now() - lastRosterRefresh;
-  if (elapsed >= 500) {
-    clearTimeout(rosterRefreshTimer);
-    rosterRefreshTimer = null;
-    updatePresence();
-  } else if (!rosterRefreshTimer) {
-    rosterRefreshTimer = setTimeout(() => {
-      rosterRefreshTimer = null;
-      if (self) updatePresence();
-    }, 500 - elapsed);
+  if (!copied) {
+    const probe = document.createElement('textarea');
+    probe.value = url;
+    probe.setAttribute('readonly', '');
+    probe.style.cssText = 'position:fixed;inset:0 auto auto -9999px;opacity:0;';
+    document.body.append(probe);
+    probe.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    probe.remove();
+  }
+  if (copied) {
+    showToast('Invite link copied', 'Share this room URL so friends can join the district.');
+  } else {
+    showToast('Copy room URL', url);
   }
 }
 
@@ -681,16 +900,16 @@ function updatePlace() {
     const label = riding.kind === 'trolley' ? localizeTrolley(riding.vehicle) : localizeCableCar(riding.vehicle);
     if (place !== label) {
       place = label;
-      locationLabel.textContent = label;
-      routeName.textContent = riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar');
+      renderTextWithLang(locationLabel, label);
+      renderTextWithLang(routeName, riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'));
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
       place = area;
       const loc = localizeRegion(area);
-      locationLabel.textContent = loc.location;
-      routeName.textContent = loc.caption;
+      renderTextWithLang(locationLabel, loc.location);
+      renderTextWithLang(routeName, loc.caption);
     }
   }
   const easting = x.toFixed(2);
@@ -699,7 +918,7 @@ function updatePlace() {
   mapMarker.setAttribute('cy', northing);
   mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
   districtMap.syncSelf();
-  scheduleRosterDistrictRefresh();
+  updateRosterRowArea(self, true);
   checkInteractions();
 }
 
@@ -777,6 +996,7 @@ function arrive(packet) {
   updatePlace();
   districtMap.syncProgress();
   setChatOpen(!coarsePointer.matches);
+  audioButton.before(motionButton);
   arrival.hidden = true;
   hud.hidden = false;
   document.body.classList.add('in-world');
@@ -807,9 +1027,6 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearInput();
   releaseLook();
   cocoAudio.suspend();
-  clearTimeout(rosterRefreshTimer);
-  rosterRefreshTimer = null;
-  rosterDistricts.clear();
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -820,6 +1037,9 @@ function returnToLanding(statusKey, rawMessage = null) {
   sitting = false;
   eventCooldowns.clear();
   clearTimeout(toastTimer);
+  clearTimeout(rosterRefreshTimer);
+  rosterRefreshTimer = null;
+  lastRosterRefresh = 0;
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
   emoteSelfBadge.hidden = true;
@@ -830,6 +1050,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastMove = 0;
   resetUnread();
   others.clear();
+  rosterRows.clear();
   districtMap.syncVisitors();
   roster.replaceChildren();
   roster.parentElement.open = false;
@@ -839,6 +1060,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
+  arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
@@ -886,16 +1108,16 @@ get('join-form').addEventListener('submit', event => {
         updatePresence();
         break;
       case 'move': {
-        const peer = others.get(packet.id);
-        if (peer) {
-          peer.x = packet.x;
-          peer.north = packet.north;
-          peer.floor = packet.floor;
-          peer.angle = packet.angle;
+        const remote = others.get(packet.id);
+        if (remote) {
+          remote.x = packet.x;
+          remote.north = packet.north;
+          remote.floor = packet.floor;
+          remote.angle = packet.angle;
+          scheduleRosterRefresh();
         }
         world.update(packet);
         districtMap.syncVisitors();
-        scheduleRosterDistrictRefresh();
         break;
       }
       case 'leave':
@@ -936,6 +1158,11 @@ audioButton.addEventListener('click', event => {
   updateAudioButton();
   releaseHudFocus(event);
 });
+shortcutsButton.addEventListener('click', event => {
+  setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
+  releaseHudFocus(event);
+});
+updateShortcutsUI();
 window.addEventListener('pointerdown', () => {
   if (!self) return;
   cocoAudio.unlock();
@@ -968,6 +1195,9 @@ micDeviceSelect.addEventListener('change', () => {
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshMicDevices();
+});
+motionButton.addEventListener('click', () => {
+  motion.toggle();
 });
 
 get('leave').addEventListener('click', () => {
@@ -1003,6 +1233,14 @@ spotAction.addEventListener('click', event => {
   triggerInteraction();
   releaseHudFocus(event);
 });
+inviteCopy.addEventListener('click', event => {
+  void copyInviteLink();
+  releaseHudFocus(event);
+});
+mapToggle.addEventListener('click', event => {
+  event.stopPropagation();
+  districtMap.open({ opener: mapToggle });
+});
 
 window.addEventListener('keydown', event => {
   if (!self) return;
@@ -1019,11 +1257,7 @@ window.addEventListener('keydown', event => {
     releaseLook();
     return;
   }
-  if (
-    event.target instanceof HTMLInputElement
-    || event.target instanceof HTMLSelectElement
-    || event.target instanceof HTMLTextAreaElement
-  ) return;
+  if (isEditableTarget(event.target)) return;
   if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
     districtMap.toggle();
@@ -1040,22 +1274,32 @@ window.addEventListener('keydown', event => {
     void voice?.toggle();
     return;
   }
-  if (event.code === 'KeyE' && activeAction) {
-    event.preventDefault();
-    triggerInteraction();
+  if (event.code === 'KeyE') {
+    if (activeAction && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      triggerInteraction();
+    }
     return;
   }
   if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
+    return;
   }
-  if (!walkKeys.has(event.code)) return;
+  if (characterWalkKeys.has(event.code)) {
+    if (!canUseCharacterShortcuts(event)) return;
+    event.preventDefault();
+    keys.add(event.code);
+    return;
+  }
+  if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return;
   event.preventDefault();
   keys.add(event.code);
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
+canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
@@ -1125,9 +1369,11 @@ function aim(dx, dy) {
 
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
+  if (document.activeElement === chatInput) chatInput.blur();
   if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
     document.activeElement.blur();
   }
+  canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {
@@ -1220,13 +1466,12 @@ function walk(dt, time) {
 }
 
 let previous;
-let started;
 function tick(time) {
-  started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
+  const { ambientTime, ambientDt } = motion.step(dt);
   if (self) walk(dt, time);
-  world.frame((time - started) / 1_000, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self);
   if (self) {
     cocoAudio.update(
       dt,
