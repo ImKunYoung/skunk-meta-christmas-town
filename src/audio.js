@@ -31,7 +31,6 @@ const THEMES = {
     meter: 3, // 3/4 waltz (24 eighth-note steps = 4 bars)
     steps: 24,
     leadVoice: 'celesta',
-    counterVoice: 'trumpet',
     padVoice: 'accordion',
     bass:   [50, 0, 0, 57, 0, 0, 54, 0, 0, 57, 0, 0, 55, 0, 0, 59, 0, 0, 57, 0, 0, 52, 0, 0],
     chords: [
@@ -54,7 +53,6 @@ const THEMES = {
     meter: 3,
     steps: 24,
     leadVoice: 'trumpet',
-    counterVoice: 'marimba',
     padVoice: 'accordion',
     bass:   [43, 0, 0, 50, 0, 0, 50, 0, 0, 45, 0, 0, 48, 0, 0, 52, 0, 0, 50, 0, 0, 43, 0, 0],
     chords: [
@@ -77,7 +75,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'marimba',
-    counterVoice: 'celesta',
     padVoice: null,
     bass:   [53, 0, 0, 48, 50, 0, 0, 45, 55, 0, 0, 50, 48, 0, 52, 0],
     chords: [
@@ -99,7 +96,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'accordion',
-    counterVoice: 'trumpet',
     padVoice: 'celesta',
     bass:   [48, 0, 55, 0, 50, 0, 55, 0, 45, 0, 52, 0, 53, 0, 55, 0],
     chords: [
@@ -121,7 +117,6 @@ const THEMES = {
     meter: 3,
     steps: 24,
     leadVoice: 'celesta',
-    counterVoice: 'accordion',
     padVoice: 'accordion',
     bass:   [45, 0, 0, 52, 0, 0, 52, 0, 0, 47, 0, 0, 54, 0, 0, 49, 0, 0, 50, 0, 0, 52, 0, 0],
     chords: [
@@ -144,7 +139,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'trumpet',
-    counterVoice: 'celesta',
     padVoice: 'accordion',
     bass:   [50, 0, 0, 0, 47, 0, 0, 0, 55, 0, 0, 0, 45, 0, 52, 0],
     chords: [
@@ -166,7 +160,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'celesta',
-    counterVoice: 'marimba',
     padVoice: null,
     bass:   [50, 0, 0, 0, 52, 0, 0, 0, 55, 0, 0, 0, 57, 0, 0, 0],
     chords: [
@@ -188,7 +181,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'marimba',
-    counterVoice: 'trumpet',
     padVoice: 'accordion',
     bass:   [50, 0, 57, 0, 45, 0, 52, 0, 55, 0, 50, 0, 57, 0, 50, 0],
     chords: [
@@ -270,12 +262,12 @@ function classifySurface(placeName = '') {
   return 'stone';
 }
 
-export const DEFAULT_SPEAKER_RADIUS = 7.0;
-export const DEFAULT_SPEAKER_REF_DIST = 1.5;
-export const SPEAKER_VERTICAL_WEIGHT = 2.0;
+const DEFAULT_SPEAKER_RADIUS = 7.0;
+const DEFAULT_SPEAKER_REF_DIST = 1.5;
+const SPEAKER_VERTICAL_WEIGHT = 2.0;
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
-export const NPC_VERTICAL_WEIGHT = 2.0;
+const NPC_VERTICAL_WEIGHT = 2.0;
 
 export function speakerAttenuation(distance, radius = DEFAULT_SPEAKER_RADIUS, refDist = DEFAULT_SPEAKER_REF_DIST) {
   if (distance >= radius) return 0;
@@ -350,7 +342,6 @@ export function createCocoAudio() {
   let reverbSend = null;
   let noiseBuffer = null;
   let muted = false;
-  let unlocked = false;
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
   const themeState = {};
@@ -415,7 +406,6 @@ export function createCocoAudio() {
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
       for (const st of Object.values(themeState)) st.nextTime = now;
-      unlocked = true;
       return ctx;
     } catch {
       return null;
@@ -714,8 +704,6 @@ export function createCocoAudio() {
     else if (name === 'celesta') playCelesta(freq, time, dur * 1.45, vol * 0.92, dest);
     else if (name === 'marimba') playMarimba(freq, time, dur * 0.95, vol * 1.05, dest);
     else if (name === 'accordion') playAccordion(freq, time, dur, vol * 0.62, dest);
-    else if (name === 'violin') playViolin(freq, time, dur, vol * 0.75, dest);
-    else playNylonGuitar(freq, time, dur, vol, dest);
   }
 
   // --------------------------------------------------------------------------
@@ -930,7 +918,6 @@ export function createCocoAudio() {
 
     for (let i = 0; i < Math.min(3, near.length); i++) {
       const { a, pan, atten } = near[i];
-      if (atten < 0.03) continue;
       let st = npcTimers.get(a.def.id);
       if (!st) {
         st = { next: now + Math.random() * 0.35, cursor: Math.floor(Math.random() * 8) };
@@ -1090,17 +1077,13 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
-  function setMuted(nextMuted) {
-    muted = Boolean(nextMuted);
+  function toggleMute() {
+    ensureContext();
+    muted = !muted;
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0.0 : 0.85, ctx.currentTime, 0.05);
     }
     return muted;
-  }
-
-  function toggleMute() {
-    ensureContext();
-    return setMuted(!muted);
   }
 
   function unlock() {
@@ -1113,10 +1096,8 @@ export function createCocoAudio() {
     stepMovement,
     playNotes,
     playBell,
-    setMuted,
     toggleMute,
     get muted() { return muted; },
-    get unlocked() { return unlocked; },
     get activeSpeaker() { return activeSpeakerName; },
     get activeTheme() { return activeThemeName; },
     get speakerCount() { return speakerDefs.length; },
