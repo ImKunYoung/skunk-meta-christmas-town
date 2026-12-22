@@ -6,10 +6,18 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createCharacter } from './character.js';
+import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
 import { createAdditivePoints } from './particles.js';
 import { createTransitSystem } from './transit.js';
-import { fountains as fountainDefs } from '../shared/navigation.js';
+import {
+  benches as benchDefs,
+  doorwayCount,
+  events as eventDefs,
+  fountains as fountainDefs,
+  npcs as npcDefs,
+  spots as spotDefs,
+} from '../shared/navigation.js';
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -239,54 +247,130 @@ function createSoaringAlebrijes(scene) {
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
-function createPresentationScreens(scene) {
-  const slides = [
+export function buildPresentationSlides(locale = getLocale()) {
+  const npcCount = npcDefs.length;
+  const eventCount = eventDefs.length;
+  const benchCount = benchDefs.length;
+  const cafeCount = spotDefs.filter(s => s.kind === 'cafe').length;
+  const entranceCount = doorwayCount;
+
+  if (locale === 'ko') {
+    return [
+      {
+        title: 'CIUDAD DE LOS MUERTOS · 도시 안내',
+        subtitle: 'Casa del Consejo · 죽은 자들의 땅 마스터플랜',
+        bullets: [
+          `• 500m × 500m 야경 도시 · ${entranceCount}개 건물 입구 자유 입장`,
+          `• 구불구불한 골목길 & ${benchCount}개 휴식 벤치 · ${cafeCount}개 테마 카페`,
+          '• Estación Central 중앙역 · 순환 트램 3대 · 케이블카 2노선',
+          '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
+        ],
+        accent: '#ff66d9',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: '트램 & 스카이 케이블카 노선',
+        subtitle: '실시간 순환 트램 & Teleférico 운행 안내',
+        bullets: [
+          '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
+          '• 마리골드 다리 위 이중 철교를 가로지르는 파노라마 야경',
+          '• 케이블카 1호선: 왕관 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
+          '• 케이블카 2호선: 왕관 전망대 ↔ 스카이 회의실 (Sala Mirador)',
+        ],
+        accent: '#45fff4',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: 'DÍA DE MUERTOS 축제 & 주민',
+        subtitle: '거리마다 펼쳐지는 인터랙티브 이벤트와 NPC',
+        bullets: [
+          `• ${npcCount}명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)`,
+          `• ${eventCount}개 거리 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데`,
+          '• 슈퍼마켓 Pan de Muerto 시식 & Café de Olla 휴식 모드',
+          '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
+        ],
+        accent: '#ffc845',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+      {
+        title: '팀 브레인스토밍 · 회의 보드',
+        subtitle: '마이크를 켜고 동료들과 함께 대화해 보세요',
+        bullets: [
+          '• 안건 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
+          '• 안건 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
+          '• 안건 3: Mirador de las Estrellas에서 단체 불꽃놀이 보기',
+          '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
+        ],
+        accent: '#a682ff',
+        footer: (i, n) => `슬라이드 ${i + 1} / ${n}`,
+      },
+    ];
+  }
+
+  return [
     {
-      title: 'CIUDAD DE LOS MUERTOS · 4x EXPANSION',
-      subtitle: 'Casa del Consejo · 도시 확장 마스터플랜',
+      title: 'CIUDAD DE LOS MUERTOS · CITY OVERVIEW',
+      subtitle: 'Casa del Consejo · Land of the Dead Masterplan',
       bullets: [
-        '• 4배 규모 도시 확장 (500m × 500m · 519+ 모든 건물 입장 가능)',
-        '• 울퉁불퉁 불규칙 골목길 & 108개 휴식 벤치 · 5개 테마 카페',
-        '• 중앙 기차역(Estación Central) · 탑승 트램 3대 · 케이블카 2노선',
-        '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
+        `• 500m × 500m illuminated city · ${entranceCount} enterable doorways`,
+        `• Winding alleys & ${benchCount} benches · ${cafeCount} themed cafés`,
+        '• Estación Central · 3 circulating trolleys · 2 cable car lines',
+        '• 2 markets · 2 conference rooms · Candle Sanctuary · Cenote Cave',
       ],
       accent: '#ff66d9',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
     },
     {
       title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
-      subtitle: '실시간 순환 트램 & 스카이 케이블카 노선도',
+      subtitle: 'Live Circulating Trolley & Sky Cable Car Routes',
       bullets: [
-        '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
-        '• 마리골드 다리 위 거대한 이중 철교 횡단 파노라마 뷰',
-        '• 케이블카 1호선: 크라운 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
-        '• 케이블카 2호선: 크라운 전망대 ↔ 스카이 회의실 (Sala Mirador)',
+        '• Trolley Loop: Central → East Overlook → North → West Market',
+        '• Panoramic double-viaduct crossing above Puente de Flores',
+        '• Cable Car 1: Crown Hub ↔ Mirador de las Estrellas Summit',
+        '• Cable Car 2: Crown Hub ↔ Sala Mirador Sky Conference',
       ],
       accent: '#45fff4',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
     },
     {
-      title: 'DÍA DE MUERTOS FESTIVAL EVENTS',
-      subtitle: '모든 길 위의 인터랙티브 이벤트 & NPC',
+      title: 'DÍA DE MUERTOS FESTIVAL & RESIDENTS',
+      subtitle: 'Interactive Street Events & Skeleton NPCs City-Wide',
       bullets: [
-        '• 43명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)',
-        '• 30개 골목 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데',
-        '• 슈퍼마켓 판 데 무에르토 시식 & 카페 드 오야 휴식 모드',
-        '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
+        `• ${npcCount} animated skeleton NPCs (mariachis, baristas & conductors)`,
+        `• ${eventCount} street events: petal swirls, lanterns, fireworks & serenades`,
+        '• Pan de Muerto market checkout & Café de Olla lounge seating',
+        '• Pull up a conference chair and talk live with proximity voice!',
       ],
       accent: '#ffc845',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
     },
     {
-      title: 'TEAM BRAINSTORMING · 회의 보드',
-      subtitle: 'Mic On 버튼으로 동료들과 함께 대화해 보세요',
+      title: 'TEAM BRAINSTORMING · MEETING BOARD',
+      subtitle: 'Toggle Mic On to chat live with fellow visitors',
       bullets: [
-        '• Agenda 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
-        '• Agenda 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
-        '• Agenda 3: 별빛 정상(Mirador)에서 단체 불꽃놀이 보기',
-        '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
+        '• Agenda 1: Pick today’s walking & scenic trolley tour route',
+        '• Agenda 2: Vote on the best night-view café & bench spot',
+        '• Agenda 3: Watch the fireworks finale at Mirador de las Estrellas',
+        '• Press E again to advance to the next presentation slide ✦',
       ],
       accent: '#a682ff',
+      footer: (i, n) => `SLIDE ${i + 1} / ${n}`,
     },
   ];
+}
 
+function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
+  let size = fontSize;
+  const prefix = weight ? `${weight} ` : '';
+  ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
+  while (size > 12 && ctx.measureText(text).width > maxWidth) {
+    size -= 1;
+    ctx.font = `${prefix}${size}px "Segoe UI", sans-serif`;
+  }
+  ctx.fillText(text, x, y, maxWidth);
+}
+
+function createPresentationScreens(scene) {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
   canvas.height = 384;
@@ -295,8 +379,14 @@ function createPresentationScreens(scene) {
   tex.colorSpace = THREE.SRGBColorSpace;
   let slideIdx = 0;
 
+  function currentSlides() {
+    return buildPresentationSlides(getLocale());
+  }
+
   function renderSlide() {
-    const s = slides[slideIdx % slides.length];
+    const slides = currentSlides();
+    const idx = slideIdx % slides.length;
+    const s = slides[idx];
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
     grad.addColorStop(1, '#2b1854');
@@ -306,19 +396,16 @@ function createPresentationScreens(scene) {
     ctx.lineWidth = 8;
     ctx.strokeRect(14, 14, 740, 356);
     ctx.fillStyle = s.accent;
-    ctx.font = 'bold 26px "Segoe UI", sans-serif';
-    ctx.fillText(s.title, 42, 68);
+    drawFittedText(ctx, s.title, 42, 68, 684, 26, 'bold');
     ctx.fillStyle = '#ffe5b0';
-    ctx.font = '20px "Segoe UI", sans-serif';
-    ctx.fillText(s.subtitle, 42, 106);
+    drawFittedText(ctx, s.subtitle, 42, 106, 684, 20);
     ctx.fillStyle = '#f5e8ff';
-    ctx.font = '19px "Segoe UI", sans-serif';
     s.bullets.forEach((line, i) => {
-      ctx.fillText(line, 44, 162 + i * 44);
+      drawFittedText(ctx, line, 44, 162 + i * 44, 680, 19);
     });
     ctx.fillStyle = '#c8b2e8';
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
-    ctx.fillText(`SLIDE ${slideIdx + 1} / ${slides.length}`, 615, 348);
+    ctx.fillText(s.footer(idx, slides.length), 605, 348, 125);
     tex.needsUpdate = true;
   }
   renderSlide();
@@ -336,9 +423,13 @@ function createPresentationScreens(scene) {
 
   return {
     nextSlide() {
+      const slides = currentSlides();
       slideIdx = (slideIdx + 1) % slides.length;
       renderSlide();
       return slides[slideIdx].title;
+    },
+    refreshLocale() {
+      renderSlide();
     },
   };
 }
@@ -668,14 +759,15 @@ export function createWorld(canvas, names) {
   const petals = driftingPetals();
   const lanterns = createSkyLanterns();
   const fireworks = createFireworks();
-  const fountainSparkles = createFountainSparkles();
   const fireflies = createWonderlandFireflies();
-  scene.add(sky, petals, lanterns.points, fireworks.points, fountainSparkles.points, fireflies.points);
+  scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
   const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
-  const transitSystem = createTransitSystem(scene);
-  const npcSystem = createNpcSystem(scene, names);
+  let fountainSparkles = null;
+  let transitSystem = null;
+  let npcSystem = null;
+  let districtInitialized = false;
 
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
@@ -712,10 +804,23 @@ export function createWorld(canvas, names) {
 
   return {
     get yaw() { return yaw; },
-    transit: transitSystem,
-    npcs: npcSystem,
+    get transit() { return transitSystem; },
+    get npcs() { return npcSystem; },
+    initDistrict() {
+      if (districtInitialized) return;
+      districtInitialized = true;
+      fountainSparkles = createFountainSparkles();
+      scene.add(fountainSparkles.points);
+      transitSystem = createTransitSystem(scene);
+      npcSystem = createNpcSystem(scene, names);
+      screens.refreshLocale();
+    },
     onStationChime(cb) { stationChimeCb = cb; },
     nextMeetingSlide() { return screens.nextSlide(); },
+    refreshLocale() {
+      screens.refreshLocale();
+      npcSystem?.refreshLocale();
+    },
     async load(pendingCity = preloadCity()) {
       const { draco, promise } = pendingCity;
       try {
@@ -760,6 +865,12 @@ export function createWorld(canvas, names) {
     update(player) {
       actors.get(player.id)?.update(player);
     },
+    showBubble(id, text, kind = 'chat') {
+      actors.get(id)?.showBubble(text, kind);
+    },
+    triggerEmote(id, emote) {
+      actors.get(id)?.triggerEmote(emote);
+    },
     remove(id) {
       actors.get(id)?.dispose();
       actors.delete(id);
@@ -783,7 +894,7 @@ export function createWorld(canvas, names) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem.update(ambientTime, ambientDt, stationChimeCb);
+      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
       alebrijes.update(ambientTime);
 
       if (player) {
@@ -824,9 +935,9 @@ export function createWorld(canvas, names) {
       petals.material.uniforms.elapsed.value = ambientTime;
       lanterns.update(ambientTime, ambientDt);
       fireworks.update(ambientDt);
-      fountainSparkles.update(ambientTime);
+      fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime, ambientDt);
-      npcSystem.update(ambientTime, ambientDt, camera, width, height);
+      npcSystem?.update(ambientTime, ambientDt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },
