@@ -131,9 +131,11 @@ function playBell() {
 
 function updateAudioButton() {
   const on = !cocoAudio.muted;
+  const label = on ? 'Music on' : 'Music off';
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
-  audioLabel.textContent = on ? 'Music on' : 'Music off';
+  audioButton.title = label;
+  audioLabel.textContent = label;
 }
 
 function showToast(title, detail) {
@@ -153,11 +155,18 @@ function setPrompt(action) {
     return;
   }
   spotAction.replaceChildren();
-  const kbd = document.createElement('kbd');
-  kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  if (!coarsePointer.matches) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    spotAction.append(kbd);
+  }
+  spotAction.append(document.createTextNode(action.label));
   spotAction.hidden = false;
 }
+
+coarsePointer.addEventListener?.('change', () => {
+  if (activeAction) setPrompt(activeAction);
+});
 
 function checkInteractions() {
   if (!self) return;
@@ -542,9 +551,11 @@ function arrive(packet) {
 }
 
 function showMic(state, message = '') {
+  const label = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
+  micButton.title = label;
+  micLabel.textContent = label;
   micStatus.textContent = message;
 }
 

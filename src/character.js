@@ -1,4 +1,5 @@
 import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, RingGeometry, SphereGeometry, Vector3 } from 'three';
+import { positionNameplate } from './nameplate.js';
 
 const head = new SphereGeometry(1, 12, 9);
 const box = new BoxGeometry(1, 1, 1);
@@ -98,12 +99,12 @@ export function createCharacter(scene, names, player) {
         arm.rotation.x = -swing * 0.43;
       }
       projected.copy(root.position);
-      const near = projected.distanceToSquared(camera.position) < 30 ** 2;
-      projected.y += 1.91;
-      projected.project(camera);
-      label.hidden = !near || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1;
-      if (!label.hidden) {
-        label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameWidth}px,${(0.5 - projected.y * 0.5) * frameHeight}px,0) translate(-50%,-100%)`;
+      if (projected.distanceToSquared(camera.position) < 30 ** 2) {
+        projected.y += 1.91;
+        projected.project(camera);
+        positionNameplate(label, projected, frameWidth, frameHeight);
+      } else {
+        label.hidden = true;
       }
     },
     dispose() {

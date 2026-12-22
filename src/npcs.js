@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
 import { createAdditivePoints } from './particles.js';
+import { positionNameplate } from './nameplate.js';
 
 // Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const headGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -291,14 +292,9 @@ export function createNpcSystem(scene, namesContainer) {
       // Project floating NPC nameplate when player is within 15 metres
       projected.set(a.x, a.floor + 1.98, -a.north);
       const distSq = projected.distanceToSquared(camera.position);
-      const near = distSq < 15 ** 2;
-      if (near) {
+      if (distSq < 15 ** 2) {
         projected.project(camera);
-        const onScreen = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
-        a.label.hidden = !onScreen;
-        if (onScreen) {
-          a.label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameW}px,${(0.5 - projected.y * 0.5) * frameH}px,0) translate(-50%,-100%)`;
-        }
+        positionNameplate(a.label, projected, frameW, frameH);
       } else {
         a.label.hidden = true;
       }

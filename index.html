@@ -58,29 +58,38 @@
     </main>
 
     <section id="hud" aria-label="Visitor controls" hidden>
-      <header class="top-bar">
-        <div class="brand plaque">
-          <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+      <div class="hud-top">
+        <header class="top-bar">
+          <div class="brand plaque">
+            <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+            <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+          </div>
+          <div class="presence">
+            <details class="plaque presence-card">
+              <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
+              <ul id="roster" aria-label="Visitors in the district"></ul>
+            </details>
+            <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true" title="Music on">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <span id="audio-label">Music on</span>
+            </button>
+            <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Mic off">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <span id="mic-label">Mic off</span>
+            </button>
+            <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          </div>
+        </header>
+
+        <div class="hud-stack">
+          <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+          <p id="mic-status" class="plaque" role="status"></p>
+          <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
+          <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
         </div>
-        <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
-        <div class="presence">
-          <details class="plaque presence-card">
-            <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
-            <ul id="roster" aria-label="Visitors in the district"></ul>
-          </details>
-          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            <span id="audio-label">Music on</span>
-          </button>
-          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            <span id="mic-label">Mic off</span>
-          </button>
-          <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-        </div>
-        <p id="mic-status" class="plaque" role="status"></p>
-      </header>
+      </div>
+
+      <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
 
       <div class="side-panels">
         <div class="chat plaque">
@@ -112,9 +121,6 @@
       </div>
 
       <span class="reticle" aria-hidden="true"></span>
-      <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
-      <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
