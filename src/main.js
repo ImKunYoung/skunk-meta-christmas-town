@@ -32,6 +32,11 @@ import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { createReconnectController } from './reconnect.js';
+import {
+  canToggleMapShortcut,
+  canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
+  hasShortcutModifier,
+} from './shortcuts.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
 
@@ -53,6 +58,7 @@ const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
+const districtMapModal = get('district-map-modal');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
@@ -356,19 +362,28 @@ function isEditableTarget(target) {
   );
 }
 
-function hasShortcutModifier(event) {
-  return event.ctrlKey || event.altKey || event.metaKey;
+function canUseCharacterShortcuts(event) {
+  return canUseCharacterShortcutsForContext(event, {
+    enabled: characterShortcutsEnabled,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
-function canUseCharacterShortcuts(event) {
-  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
-  const active = document.activeElement;
-  return (
-    active === canvas ||
-    document.pointerLockElement === canvas ||
-    active === document.body ||
-    active === hudTitle
-  );
+function canToggleMap(event) {
+  return canToggleMapShortcut(event, {
+    enabled: characterShortcutsEnabled,
+    mapOpen: districtMap.isOpen(),
+    mapContainer: districtMapModal,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
 function updateShortcutsUI() {
@@ -1934,9 +1949,11 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (isEditableTarget(event.target)) return;
-  if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    districtMap.toggle();
+  if (event.code === 'KeyJ') {
+    if (!event.repeat && canToggleMap(event)) {
+      event.preventDefault();
+      districtMap.toggle();
+    }
     return;
   }
   if (districtMap.isOpen()) return;
@@ -1945,14 +1962,18 @@ window.addEventListener('keydown', (event) => {
     cycleAction(event.shiftKey ? -1 : 1);
     return;
   }
-  if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
-    event.preventDefault();
-    sendEmote(EMOTE_KEYS[event.code]);
+  if (EMOTE_KEYS[event.code]) {
+    if (canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      sendEmote(EMOTE_KEYS[event.code]);
+    }
     return;
   }
-  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    void voice?.toggle();
+  if (event.code === 'KeyM') {
+    if (!event.repeat && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      void voice?.toggle();
+    }
     return;
   }
   if (event.code === 'KeyE') {
