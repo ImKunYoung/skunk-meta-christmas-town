@@ -654,3 +654,31 @@ test('createCharacterSystem remove() and clear() clean up DOM nodes, hide empty 
     }
   });
 });
+
+test('createCharacterSystem initializes and updates voice dataset attributes via setVoice()', () => {
+  withMockDom(({ namesContainer, appended }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    sys.add(makeVisitor(0, { id: 'speaker-1', mic: true, speaking: true, muted: false }));
+    const label = appended[0];
+    assert.equal(label.dataset.visitorId, 'speaker-1');
+    assert.equal(label.dataset.mic, 'true');
+    assert.equal(label.dataset.muted, 'false');
+    assert.equal(label.dataset.speaking, 'true');
+
+    sys.setVoice('speaker-1', { mic: true, speaking: true, muted: true });
+    assert.equal(label.dataset.mic, 'true');
+    assert.equal(label.dataset.muted, 'true');
+    assert.equal(label.dataset.speaking, 'false');
+
+    sys.setVoice('speaker-1', { mic: false, speaking: true, muted: false });
+    assert.equal(label.dataset.mic, 'false');
+    assert.equal(label.dataset.muted, 'false');
+    assert.equal(label.dataset.speaking, 'false');
+
+    // Unknown id is a safe no-op
+    assert.doesNotThrow(() => sys.setVoice('missing-id', { mic: true, speaking: true, muted: false }));
+  });
+});
+

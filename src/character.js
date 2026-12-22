@@ -137,6 +137,39 @@ const AVATAR_PIECES = [];
   registerPiece(SLOT_ROOT, ring, ringTone, 0, 0.027, 0, 1, 1, 1, -Math.PI / 2, 0, 0);
 }
 
+function applyVoiceDataset(label, { mic = false, speaking = false, muted = false } = {}) {
+  if (!label.dataset) return;
+  const nextMic = String(Boolean(mic));
+  const nextMuted = String(Boolean(muted));
+  const nextSpeaking = String(Boolean(mic && speaking && !muted));
+  if (label.dataset.mic !== nextMic) label.dataset.mic = nextMic;
+  if (label.dataset.muted !== nextMuted) label.dataset.muted = nextMuted;
+  if (label.dataset.speaking !== nextSpeaking) label.dataset.speaking = nextSpeaking;
+}
+
+function createNameplateLabel(names, player) {
+  const label = document.createElement('span');
+  label.className = 'avatar-name';
+  if (label.dataset) label.dataset.visitorId = player.id;
+  label.style.setProperty('--avatar-color', player.color);
+  if (typeof label.append === 'function' && typeof document.createElementNS === 'function') {
+    const nameText = document.createElement('span');
+    nameText.className = 'avatar-name-text';
+    nameText.textContent = player.name;
+    label.append(
+      nameText,
+      voiceIcon('icon-mic', 'voice-icon-mic'),
+      voiceIcon('icon-speaking', 'voice-icon-speaking'),
+    );
+  } else {
+    label.textContent = player.name;
+  }
+  applyVoiceDataset(label, player);
+  label.hidden = true;
+  names.append(label);
+  return label;
+}
+
 function quantizeOpacity(remaining) {
   const ratio = Math.min(1, Math.max(0, remaining / BUBBLE_FADE_DURATION));
   return String(Math.round(ratio * 100) / 100);
@@ -279,12 +312,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       remove(player.id);
     }
 
-    const label = document.createElement('span');
-    label.className = 'avatar-name';
-    label.textContent = player.name;
-    label.style.setProperty('--avatar-color', player.color);
-    label.hidden = true;
-    names.append(label);
+    const label = createNameplateLabel(names, player);
 
     const actor = {
       id: player.id,
@@ -323,6 +351,12 @@ export function createCharacterSystem(scene, names, options = {}) {
     actor.targetY = player.floor;
     actor.targetZ = -player.north;
     actor.targetAngle = player.angle;
+  }
+
+  function setVoice(id, state) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    applyVoiceDataset(actor.label, state);
   }
 
   function showBubble(id, text, kind = 'chat') {
@@ -591,6 +625,7 @@ export function createCharacterSystem(scene, names, options = {}) {
   return {
     add,
     update,
+    setVoice,
     showBubble,
     triggerEmote,
     remove,
@@ -620,31 +655,10 @@ export function createCharacter(scene, names, player) {
   marker.position.y = 0.027;
   root.add(marker);
 
-  const label = document.createElement('span');
-  label.className = 'avatar-name';
-  if (label.dataset) label.dataset.visitorId = player.id;
-  label.style.setProperty('--avatar-color', player.color);
-  if (typeof label.append === 'function' && typeof document.createElementNS === 'function') {
-    const nameText = document.createElement('span');
-    nameText.className = 'avatar-name-text';
-    nameText.textContent = player.name;
-    label.append(
-      nameText,
-      voiceIcon('icon-mic', 'voice-icon-mic'),
-      voiceIcon('icon-speaking', 'voice-icon-speaking'),
-    );
-  } else {
-    label.textContent = player.name;
+  const label = createNameplateLabel(names, player);
+  function setVoice(state) {
+    applyVoiceDataset(label, state);
   }
-  function setVoice({ mic = false, speaking = false, muted = false } = {}) {
-    if (!label.dataset) return;
-    label.dataset.mic = String(Boolean(mic));
-    label.dataset.muted = String(Boolean(muted));
-    label.dataset.speaking = String(Boolean(mic && speaking && !muted));
-  }
-  setVoice(player);
-  label.hidden = true;
-  names.append(label);
 
   const bubbleState = {
     bubble: null,
