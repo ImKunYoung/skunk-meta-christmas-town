@@ -8,6 +8,7 @@
   --gold: #f6ba70;
   --dim: #c0acbe;
   --edge: #e9b28642;
+  --input-border: #c9966b;
   --glass: #1c132be8;
 }
 
@@ -54,7 +55,7 @@ h1 em { font-weight: 500; color: #f3a66d; }
 .entry form label { display: block; margin-bottom: 9px; }
 .entry-field { display: flex; align-items: stretch; gap: 8px; }
 .entry-field input {
-  width: 0; flex: 1 1 auto; min-width: 98px; background: #140f207d; border-radius: 5px; border: 1px solid #d5a2776e;
+  width: 0; flex: 1 1 auto; min-width: 98px; background: #140f207d; border-radius: 5px; border: 1px solid var(--input-border);
   padding: 11px 12px; color: var(--cream);
 }
 .entry-field button {
@@ -68,7 +69,11 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .entry-status { font-size: 12px; margin-top: 13px; min-height: 1.5em; color: #dfb8db; }
 .entry-footer {
   position: absolute; bottom: clamp(14px, 3.5vh, 36px); left: clamp(24px, 7.9vw, 138px); right: clamp(24px, 5vw, 100px);
-  display: flex; justify-content: space-between; gap: 16px; color: #e3c0a7; font-size: 9px; letter-spacing: .22em; font-weight: 750;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px;
+  color: var(--cream); font-size: 9px; letter-spacing: .22em; font-weight: 750;
+}
+.entry-footer span {
+  background: var(--glass); border: 1px solid var(--edge); border-radius: 999px; padding: 4px 10px;
 }
 .entry-footer b { color: var(--gold); margin: 0 5px; }
 #hud { position: absolute; inset: 0; pointer-events: none; }
@@ -124,7 +129,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 #chat-log li { font-size: 12px; margin: 0 0 6px; line-height: 1.4; overflow-wrap: anywhere; }
 #chat-log strong { color: var(--avatar-color); }
 #chat-form { display: flex; gap: 4px; }
-#chat-input { flex: 1; min-width: 0; padding: 6px 7px; font-size: 12px; background: #140e20; color: var(--cream); border: 1px solid #e5ab794f; border-radius: 5px; }
+#chat-input { flex: 1; min-width: 0; padding: 6px 7px; font-size: 12px; background: #140e20; color: var(--cream); border: 1px solid var(--input-border); border-radius: 5px; }
 #chat-form button { border-radius: 5px; border: 1px solid #efb5746e; background: #9e695c2f; padding: 3px 7px; color: var(--gold); }
 #chat-form button:hover { background: #a5786470; }
 #chat-form button svg { width: 17px; height: 17px; }
