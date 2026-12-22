@@ -114,7 +114,7 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, station }
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
@@ -285,7 +285,7 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle, station: b.station };
+    riding = { kind: b.kind, vehicle: b.vehicle };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -485,7 +485,7 @@ function updatePresence() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    const label = riding.vehicle.name;
     if (place !== label) {
       place = label;
       locationLabel.textContent = label;
