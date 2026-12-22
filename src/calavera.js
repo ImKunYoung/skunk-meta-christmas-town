@@ -74,8 +74,8 @@ export function projectNameplate(label, x, y, z, camera, frameW, frameH, maxDist
   scratchVec.set(x, y, z);
   if (scratchVec.distanceToSquared(camera.position) >= maxDistSq) {
     if (!label.hidden) label.hidden = true;
-    return;
+    return false;
   }
   scratchVec.project(camera);
-  positionNameplate(label, scratchVec, frameW, frameH);
+  return positionNameplate(label, scratchVec, frameW, frameH);
 }
