@@ -5,7 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createCharacter } from './character.js';
+import { createCharacterSystem } from './character.js';
 import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
 import { createAdditivePoints, createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
@@ -668,7 +668,7 @@ export function createWorld(canvas, names, options = {}) {
   // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
   post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.20));
   post.addPass(new OutputPass());
-  const actors = new Map();
+  const actors = createCharacterSystem(scene, names);
   let width = 1;
   let height = 1;
   let contextLost = false;
@@ -795,23 +795,21 @@ export function createWorld(canvas, names, options = {}) {
       }
     },
     add(player) {
-      actors.set(player.id, createCharacter(scene, names, player));
+      actors.add(player);
     },
     update(player) {
-      actors.get(player.id)?.update(player);
+      actors.update(player);
     },
     showBubble(id, text, kind = 'chat') {
-      actors.get(id)?.showBubble(text, kind);
+      actors.showBubble(id, text, kind);
     },
     triggerEmote(id, emote) {
-      actors.get(id)?.triggerEmote(emote);
+      actors.triggerEmote(id, emote);
     },
     remove(id) {
-      actors.get(id)?.dispose();
-      actors.delete(id);
+      actors.remove(id);
     },
     clear() {
-      for (const actor of actors.values()) actor.dispose();
       actors.clear();
       yaw = 0;
       pitch = START_PITCH;
@@ -887,7 +885,7 @@ export function createWorld(canvas, names, options = {}) {
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
-      for (const actor of actors.values()) actor.animate(camera, width, height, dt);
+      actors.animate(camera, width, height, dt);
       post.render(dt);
     },
   };
