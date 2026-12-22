@@ -253,6 +253,10 @@
           <div id="chat-body">
             <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
             <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite"></ol>
+            <div id="chat-target" class="chat-target" hidden>
+              <span id="chat-target-label" class="chat-target-label"></span>
+              <button type="button" id="chat-target-clear" class="chat-target-clear" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
+            </div>
             <form id="chat-form" autocomplete="off">
               <input id="chat-input" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
               <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
