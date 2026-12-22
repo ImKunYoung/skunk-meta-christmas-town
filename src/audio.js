@@ -529,9 +529,6 @@ export function createCocoAudio() {
   function makePannedDest(bus, pan = 0, reverbAmt = 0.25) {
     if (!ctx) return null;
     reclaimStaleLeases(ctx.currentTime);
-    if (typeof ctx.createStereoPanner !== 'function') {
-      return bus;
-    }
 
     const pool = freePools.get(bus);
     let lease = pool && pool.length > 0 ? pool.pop() : null;

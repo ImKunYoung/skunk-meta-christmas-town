@@ -27,7 +27,7 @@ async function visit(width = 1440, height = 900, touch = false) {
   await page.addInitScript(() => {
     const contexts = [];
     window.__audioContexts = contexts;
-    const NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+    const NativeAudioContext = window.AudioContext;
     if (!NativeAudioContext) return;
     class TrackedAudioContext extends NativeAudioContext {
       constructor(...args) {
@@ -36,7 +36,6 @@ async function visit(width = 1440, height = 900, touch = false) {
       }
     }
     window.AudioContext = TrackedAudioContext;
-    if (window.webkitAudioContext) window.webkitAudioContext = TrackedAudioContext;
   });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
