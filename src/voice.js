@@ -1,4 +1,5 @@
 import captureUrl from './voice-capture.js?worker&url';
+import { t } from './i18n.js';
 import { decodeSample, VOICE_BACKLOG, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
 
 const decoder = new TextDecoder();
@@ -14,11 +15,19 @@ function stopTracks(stream) {
 
 export function createVoice(connection, showMic, onSpeaking = () => {}) {
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
+  const voiceGain = context ? context.createGain() : null;
   const scheduled = new Map();
   const mutedPeers = new Set();
   const speakingTimers = new Map();
+  let volume = 1;
+  let selectedDeviceId = '';
   let capture;
   let worklet;
+
+  if (voiceGain) {
+    voiceGain.gain.value = volume;
+    voiceGain.connect(context.destination);
+  }
 
   function clearSpeaking(id) {
     const timer = speakingTimers.get(id);
@@ -63,6 +72,28 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
   // Join is a user gesture, so listeners needn't enable their own microphone.
   resume();
 
+  function setVolume(level) {
+    const num = Number(level);
+    if (Number.isFinite(num)) volume = Math.max(0, Math.min(1, num));
+    if (voiceGain) voiceGain.gain.value = volume;
+    return volume;
+  }
+
+  async function listInputDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter(device => device.kind === 'audioinput')
+        .map((device, index) => ({
+          deviceId: device.deviceId,
+          label: device.label || (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
   function sendMic(enabled) {
     if (connection.readyState === WebSocket.OPEN) {
       connection.send(JSON.stringify({ type: 'mic', enabled }));
@@ -82,13 +113,24 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     showMic('off', message);
   }
 
-  async function toggle() {
-    if (capture) {
-      stop();
-      return;
+  async function openStream() {
+    if (!selectedDeviceId) return navigator.mediaDevices.getUserMedia({ audio: true });
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: selectedDeviceId } },
+      });
+    } catch (error) {
+      if (error?.name === 'OverconstrainedError' || error?.name === 'NotFoundError') {
+        selectedDeviceId = '';
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      throw error;
     }
+  }
+
+  async function startCapture() {
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
-      showMic('off', 'Microphone needs a supported browser on HTTPS or loopback.');
+      showMic('off', t('voice.unsupported'), 'voice.unsupported');
       return;
     }
     resume();
@@ -96,14 +138,14 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     capture = attempt;
     showMic('pending');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openStream();
       if (capture !== attempt) {
         stopTracks(stream);
         return;
       }
       attempt.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => {
-        if (capture === attempt) stop('Microphone disconnected.');
+        if (capture === attempt) stop(t('voice.disconnected'));
       });
       worklet ??= context.audioWorklet.addModule(captureUrl).catch(error => {
         worklet = undefined;
@@ -123,7 +165,25 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
       sendMic(true);
       showMic('on');
     } catch (error) {
-      if (capture === attempt) stop(error.name === 'NotAllowedError' ? 'Microphone permission denied.' : 'Could not start the microphone.');
+      if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
+    }
+  }
+
+  async function toggle() {
+    if (capture) {
+      stop();
+      return;
+    }
+    await startCapture();
+  }
+
+  async function setInputDevice(deviceId) {
+    const nextDeviceId = typeof deviceId === 'string' ? deviceId : '';
+    if (nextDeviceId === selectedDeviceId) return;
+    selectedDeviceId = nextDeviceId;
+    if (capture) {
+      stop();
+      await startCapture();
     }
   }
 
@@ -150,7 +210,7 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     if (rms >= SPEECH_RMS_THRESHOLD) markSpeaking(id);
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(voiceGain ?? context.destination);
     source.start(at);
     scheduled.set(id, at + FRAME_SECONDS);
   }
@@ -162,6 +222,11 @@ export function createVoice(connection, showMic, onSpeaking = () => {}) {
     setMuted,
     toggleMute,
     clearSpeaking,
+    setVolume,
+    listInputDevices,
+    setInputDevice,
+    get volume() { return volume; },
+    get inputDeviceId() { return selectedDeviceId; },
     forget(id) {
       scheduled.delete(id);
       mutedPeers.delete(id);

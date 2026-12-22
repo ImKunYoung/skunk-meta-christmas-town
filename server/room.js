@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { allTransitPlatforms, canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { findVehiclePlatform, getTransitVehicle, isPositionOnVehicleRoute } from '../shared/transit.js';
 import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const EMOTE_INTERVAL = 1000;
+const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const POSE_EPSILON = 1e-4;
@@ -20,7 +23,6 @@ const MAX_PLAYERS_PER_IP = 4;
 const PRE_JOIN_TIMEOUT_MS = 5_000;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
-const TRANSIT_PLATFORMS = allTransitPlatforms();
 
 function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -80,19 +82,6 @@ function decrement(map, key) {
   const next = (map.get(key) ?? 0) - 1;
   if (next > 0) map.set(key, next);
   else map.delete(key);
-}
-
-function nearPlatform(x, north, floor, maxDist = 14) {
-  let best = null;
-  let bestD = Infinity;
-  for (const p of TRANSIT_PLATFORMS) {
-    const d = Math.hypot(x - p.x, north - p.north);
-    if (d <= maxDist && Math.abs(floor - p.floor) <= 4.5 && d < bestD) {
-      bestD = d;
-      best = p;
-    }
-  }
-  return best;
 }
 
 export function attachRoom(http, publicOrigin, options = {}) {
@@ -166,7 +155,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const idBytes = Buffer.from(player.id, 'ascii');
     const now = performance.now();
     players.set(socket, {
-      player, idBytes, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
+      player, idBytes, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity, emoteAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     increment(playersByIp, ip);
@@ -201,21 +190,60 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function handleTransit(socket, peer, msg) {
     const { player } = peer;
     const mode = msg.mode;
+    const correctPosition = () => {
+      send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
+    };
+
     if (mode === 'board') {
-      const plat = nearPlatform(player.x, player.north, player.floor, 16);
-      if (!plat || typeof msg.vehicle !== 'string' || msg.vehicle.length > 48) return;
-      if (!consumeMoveToken(peer)) return;
-      peer.riding = msg.vehicle;
+      if (peer.riding) return;
+      const vehicle = getTransitVehicle(msg.vehicle);
+      if (!vehicle) return;
+      const plat = findVehiclePlatform(vehicle, player.x, player.north, player.floor, 16, 4.5);
+      if (!plat) return;
+      const now = performance.now();
+      if (!consumeMoveToken(peer, now)) return;
+      peer.riding = {
+        vehicle,
+        platform: plat,
+        at: now,
+        credit: vehicle.boardCredit,
+        started: false,
+      };
       return;
     }
     if (mode === 'ride') {
-      if (!peer.riding) return;
+      if (!peer.riding) {
+        correctPosition();
+        return;
+      }
       const { x, north, floor, angle } = msg;
-      if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor) || !Number.isFinite(angle)) return;
-      if (Math.abs(x) > 360 || north < -60 || north > 560 || floor < -20 || floor > 90) return;
+      if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor) || !Number.isFinite(angle)) {
+        correctPosition();
+        return;
+      }
+      const { vehicle } = peer.riding;
+      if (!isPositionOnVehicleRoute(vehicle, x, north, floor)) {
+        correctPosition();
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.max(0, (now - peer.riding.at) / 1000);
+      const maxCredit = Math.max(4.0, vehicle.maxSpeed * 0.6);
+      const cap = peer.riding.started ? maxCredit : vehicle.boardCredit;
+      peer.riding.credit = Math.min(cap, peer.riding.credit + dt * (vehicle.maxSpeed + 1.0));
+      peer.riding.at = now;
+      const distance = Math.hypot(x - player.x, north - player.north, floor - player.floor);
+      if (distance > peer.riding.credit) {
+        correctPosition();
+        return;
+      }
       const nextAngle = normalizeAngle(angle);
       if (samePose(player, x, north, floor, nextAngle)) return;
-      if (!consumeMoveToken(peer)) return;
+      if (!consumeMoveToken(peer, now)) return;
+      peer.riding.credit = peer.riding.started
+        ? peer.riding.credit - distance
+        : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
+      peer.riding.started = true;
       player.x = x;
       player.north = north;
       player.floor = floor;
@@ -227,29 +255,28 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peer.riding) return;
       const now = performance.now();
       if (!consumeMoveToken(peer, now)) return;
+      const { vehicle } = peer.riding;
       peer.riding = null;
       peer.moveAt = now;
       peer.credit = MAX_CREDIT;
+      let nearestPlat = null;
+      let bestD = Infinity;
+      for (const p of vehicle.platforms) {
+        const d = Math.hypot(player.x - p.x, player.north - p.north);
+        if (d < bestD && canStand(p.x, p.north, p.floor)) {
+          bestD = d;
+          nearestPlat = p;
+        }
+      }
       const { x, north, floor, angle = player.angle } = msg;
       let dest = null;
       if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
-        const plat = nearPlatform(x, north, floor, 12);
-        if (plat && canStand(x, north, floor)) dest = { x, north, floor };
-        else if (plat && canStand(plat.x, plat.north, plat.floor)) dest = plat;
+        const plat = findVehiclePlatform(vehicle, x, north, floor, 12, 4.5);
+        const nearRider = plat && (plat === nearestPlat || Math.hypot(player.x - plat.x, player.north - plat.north) <= 28);
+        if (nearRider && canStand(x, north, floor)) dest = { x, north, floor };
+        else if (nearRider && canStand(plat.x, plat.north, plat.floor)) dest = plat;
       }
-      if (!dest) {
-        // Fallback to nearest valid transit platform
-        let best = TRANSIT_PLATFORMS[0];
-        let bestD = Infinity;
-        for (const p of TRANSIT_PLATFORMS) {
-          const d = Math.hypot(player.x - p.x, player.north - p.north);
-          if (d < bestD && canStand(p.x, p.north, p.floor)) {
-            bestD = d;
-            best = p;
-          }
-        }
-        dest = best;
-      }
+      if (!dest) dest = nearestPlat;
       if (dest) {
         const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : 0;
         const changed = !samePose(player, dest.x, dest.north, dest.floor, nextAngle);
@@ -257,7 +284,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = dest.north;
         player.floor = dest.floor;
         player.angle = nextAngle;
-        send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
+        correctPosition();
         if (changed) {
           broadcast({ type: 'move', id: player.id, x: player.x, north: player.north, floor: player.floor, angle: player.angle }, socket, { droppable: true });
         }
@@ -347,10 +374,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat') {
         const line = text(message.text, 280);
+        if (!line) return;
         const now = performance.now();
-        if (!line || now - peer.chatAt < CHAT_INTERVAL) return;
+        const remaining = CHAT_INTERVAL - (now - peer.chatAt);
+        if (remaining > 0) {
+          send(socket, JSON.stringify({
+            type: 'chat_rate_limited',
+            retryAfterMs: Math.ceil(remaining),
+            message: 'Please wait a moment before sending another message.',
+          }));
+          return;
+        }
         peer.chatAt = now;
-        broadcast({ type: 'chat', name: peer.player.name, color: peer.player.color, text: line });
+        broadcast({ type: 'chat', id: peer.player.id, name: peer.player.name, color: peer.player.color, text: line });
+      }
+      if (message.type === 'emote') {
+        if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
+        const now = performance.now();
+        if (now - peer.emoteAt < EMOTE_INTERVAL) return;
+        peer.emoteAt = now;
+        broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
       }
     });
   });
