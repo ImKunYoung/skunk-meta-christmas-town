@@ -235,29 +235,23 @@ class Layout:
             wx, wy, _ = pt(side * (w / 2 - wall_t / 2), 0, z)
             self.block_obb(wx, wy, wall_t / 2, d / 2, angle, z, z + h)
 
-        # Front wall (split around doorway if door_front)
+        def _block_end_wall(v, has_door):
+            if has_door:
+                seg = max(0.22, (w - door_w) / 2)
+                for side in (-1, 1):
+                    u = side * (door_w / 2 + seg / 2)
+                    wx, wy, _ = pt(u, v, z)
+                    self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
+            else:
+                wx, wy, _ = pt(0, v, z)
+                self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+
+        # Front and back walls (split around doorway when open)
+        _block_end_wall(-d / 2 + wall_t / 2, door_front)
         if door_front:
-            seg = max(0.22, (w - door_w) / 2)
-            for side in (-1, 1):
-                u = side * (door_w / 2 + seg / 2)
-                wx, wy, _ = pt(u, -d / 2 + wall_t / 2, z)
-                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
             ex, ey, _ = pt(0, -d / 2 - 0.78, z)
             self.entrances.append((ex, ey, z))
-        else:
-            wx, wy, _ = pt(0, -d / 2 + wall_t / 2, z)
-            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
-
-        # Back wall (split if door_back else solid)
-        if door_back:
-            seg = max(0.22, (w - door_w) / 2)
-            for side in (-1, 1):
-                u = side * (door_w / 2 + seg / 2)
-                wx, wy, _ = pt(u, d / 2 - wall_t / 2, z)
-                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
-        else:
-            wx, wy, _ = pt(0, d / 2 - wall_t / 2, z)
-            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+        _block_end_wall(d / 2 - wall_t / 2, door_back)
 
         # Interior reachable verification point slightly inside center
         if add_default_interior:
@@ -959,6 +953,108 @@ def sign(collection, materials, words, x, y, z, size, shade='bone', rot_z=0.0):
     return obj
 
 
+def build_hollow_room_shell(
+    mesh,
+    cx,
+    cy,
+    z,
+    w,
+    d,
+    wall_h,
+    angle=0.0,
+    wall_t=0.28,
+    door_w=1.64,
+    door_h=2.38,
+    wall_mat='teal',
+    floor_mat='wood-floor',
+    ceiling_mat='wood-dark',
+    front_wall_mat=None,
+    side_wall_mat=None,
+    back_wall_mat=None,
+    side_lining_mat=None,
+    back_lining_mat=None,
+    front_lining_mat=None,
+    floor_z=0.02,
+    floor_t=0.05,
+    floor_inset=0.10,
+    ceiling_z=None,
+    ceiling_t=0.22,
+    ceiling_inset=None,
+    header_pad=0.04,
+    lining_inset=0.40,
+    lining_h_inset=0.30,
+    front_lining_inset=0.16,
+    register_room=True,
+    room_name=None,
+    collision_h=None,
+    door_front=True,
+    door_back=False,
+    extra_thresh=0.95,
+    add_default_interior=True,
+):
+    """Builds a hollow 4-wall room shell with open front doorway and optional collision registration."""
+    if register_room and mesh.layout is not None:
+        mesh.layout.add_enterable_room(
+            room_name or mesh.name,
+            cx, cy, z, w, d,
+            wall_h if collision_h is None else collision_h,
+            angle,
+            wall_t=wall_t,
+            door_w=door_w,
+            door_front=door_front,
+            door_back=door_back,
+            extra_thresh=extra_thresh,
+            add_default_interior=add_default_interior,
+        )
+
+    pt = frame(cx, cy, angle)
+    front_mat = wall_mat if front_wall_mat is None else front_wall_mat
+    side_mat = wall_mat if side_wall_mat is None else side_wall_mat
+    back_mat = wall_mat if back_wall_mat is None else back_wall_mat
+    c_inset = floor_inset if ceiling_inset is None else ceiling_inset
+    c_z = (wall_h - ceiling_t / 2) if ceiling_z is None else ceiling_z
+
+    # Floor and ceiling
+    mesh.box(*pt(0, 0, z + floor_z), w - floor_inset, d - floor_inset, floor_t, floor_mat, angle)
+    mesh.box(*pt(0, 0, z + c_z), w - c_inset, d - c_inset, ceiling_t, ceiling_mat, angle)
+
+    # Front wall split around doorway + optional front interior lining
+    seg = (w - door_w) / 2
+    for side in (-1, 1):
+        u = side * (door_w / 2 + seg / 2)
+        mesh.box(*pt(u, -d / 2 + wall_t / 2, z + wall_h / 2), seg, wall_t, wall_h, front_mat, angle)
+        if front_lining_mat is not None:
+            mesh.box(
+                *pt(u, -d / 2 + wall_t + 0.02, z + wall_h / 2),
+                seg - front_lining_inset, 0.04, wall_h - lining_h_inset, front_lining_mat, angle,
+            )
+
+    # Header above open doorway
+    head_h = wall_h - door_h
+    if head_h > 0:
+        mesh.box(
+            *pt(0, -d / 2 + wall_t / 2, z + door_h + head_h / 2),
+            door_w + header_pad, wall_t, head_h, front_mat, angle,
+        )
+
+    # Side walls + optional side interior lining
+    for side in (-1, 1):
+        mesh.box(*pt(side * (w / 2 - wall_t / 2), 0, z + wall_h / 2), wall_t, d, wall_h, side_mat, angle)
+        if side_lining_mat is not None:
+            mesh.box(
+                *pt(side * (w / 2 - wall_t - 0.02), 0, z + wall_h / 2),
+                0.04, d - lining_inset, wall_h - lining_h_inset, side_lining_mat, angle,
+            )
+
+    # Back wall + optional back interior lining
+    mesh.box(*pt(0, d / 2 - wall_t / 2, z + wall_h / 2), w, wall_t, wall_h, back_mat, angle)
+    if back_lining_mat is not None:
+        mesh.box(
+            *pt(0, d / 2 - wall_t - 0.02, z + wall_h / 2),
+            w - lining_inset, 0.04, wall_h - lining_h_inset, back_lining_mat, angle,
+        )
+
+
 # ==============================================================================
 # INSTANCED ARCHETYPES (Enterable Houses, Benches, Lamps, Dense Coco Towers)
 # ==============================================================================
@@ -1069,32 +1165,27 @@ def build_enterable_house_archetype(materials, spec):
 
     m = Mesh(f'Archetype | House_{name}')
 
-    # Ground interior floor & ceiling (hollow room, cleanly raised above +0.024m deck paving!)
-    m.box(0, 0, 0.024, w - 0.10, d - 0.10, 0.04, 'wood-floor')
-    m.box(0, 0, story - 0.10, w - 0.10, d - 0.10, 0.18, 'wood-dark')
+    # Ground-floor hollow room shell (cleanly raised above +0.024m deck paving; collision registered per instance)
+    build_hollow_room_shell(
+        m, 0, 0, 0, w, d, story,
+        wall_t=wall_t, door_w=door_w, door_h=door_h,
+        wall_mat=paint, floor_mat='wood-floor', ceiling_mat='wood-dark',
+        side_lining_mat=interior_wall, back_lining_mat=interior_wall, front_lining_mat=interior_wall,
+        floor_z=0.024, floor_t=0.04, floor_inset=0.10,
+        ceiling_z=story - 0.10, ceiling_t=0.18,
+        lining_inset=0.45, lining_h_inset=0.2, front_lining_inset=0.18,
+        register_room=False,
+    )
     # Plinth base outside (split around doorway)
     seg = (w - door_w) / 2
     for side in (-1, 1):
         u = side * (door_w / 2 + seg / 2)
-        m.box(u, -d / 2 + wall_t / 2, story / 2, seg, wall_t, story, paint)
-        m.box(u, -d / 2 + wall_t + 0.02, story / 2, seg - 0.18, 0.04, story - 0.2, interior_wall)
-        # Exterior plinth
         m.box(u, -d / 2 - 0.04, 0.18, seg + 0.06, 0.14, 0.36, 'basalt')
-    # Header above open doorway
-    head_h = story - door_h
-    m.box(0, -d / 2 + wall_t / 2, door_h + head_h / 2, door_w + 0.04, wall_t, head_h, paint)
     # Ornate arched doorway jambs & glowing porch lantern
     for side in (-1, 1):
         m.box(side * (door_w / 2 + 0.09), -d / 2 - 0.05, door_h / 2, 0.18, 0.18, door_h + 0.16, trim)
     m.box(0, -d / 2 - 0.05, door_h + 0.10, door_w + 0.36, 0.20, 0.22, trim)
     m.box(0, -d / 2 - 0.14, door_h + 0.24, door_w + 0.18, 0.08, 0.09, fairy)
-    # Side walls (ground floor: exterior + interior lining)
-    for side in (-1, 1):
-        m.box(side * (w / 2 - wall_t / 2), 0, story / 2, wall_t, d, story, paint)
-        m.box(side * (w / 2 - wall_t - 0.02), 0, story / 2, 0.04, d - 0.45, story - 0.2, interior_wall)
-    # Back wall (ground floor: exterior + interior lining)
-    m.box(0, d / 2 - wall_t / 2, story / 2, w, wall_t, story, paint)
-    m.box(0, d / 2 - wall_t - 0.02, story / 2, w - 0.45, 0.04, story - 0.2, interior_wall)
 
     # Interior warm glowing pendant chandelier hanging from ceiling
     m.box(0, 0.0, story - 0.35, 0.06, 0.06, 0.42, 'iron')
