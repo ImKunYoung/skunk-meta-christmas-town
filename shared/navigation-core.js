@@ -507,6 +507,45 @@ export function createNavigation(initialDistrict = null) {
     return list;
   }
 
+  function findStandableOffset(
+    x,
+    north,
+    floor = 0,
+    { radii = [0, 1.0, 1.5, 2.2, 3.0], angles = 16, maxFloorDelta = 1.5 } = {},
+  ) {
+    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor)) return null;
+    for (let rIdx = 0; rIdx < radii.length; rIdx++) {
+      const radius = radii[rIdx];
+      if (!Number.isFinite(radius) || radius < 0) continue;
+      if (radius === 0) {
+        const candidateFloor = floorAt(x, north, floor);
+        if (
+          candidateFloor !== undefined &&
+          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+          canStand(x, north, candidateFloor)
+        ) {
+          return { x, north, floor: candidateFloor };
+        }
+        continue;
+      }
+      const steps = Math.max(1, Math.floor(angles));
+      for (let i = 0; i < steps; i++) {
+        const theta = (i * Math.PI * 2) / steps;
+        const cx = x + Math.sin(theta) * radius;
+        const cn = north + Math.cos(theta) * radius;
+        const candidateFloor = floorAt(cx, cn, floor);
+        if (
+          candidateFloor !== undefined &&
+          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+          canStand(cx, cn, candidateFloor)
+        ) {
+          return { x: cx, north: cn, floor: candidateFloor };
+        }
+      }
+    }
+    return null;
+  }
+
   return {
     setDistrict,
     isIndexed: () => indexed,
@@ -514,6 +553,7 @@ export function createNavigation(initialDistrict = null) {
     floorAt,
     canStand,
     moveFloor,
+    findStandableOffset,
     allTransitPlatforms,
   };
 }

@@ -1,4 +1,5 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
+import { t } from './i18n.js';
 import {
   districtOf,
   formatElevation,
@@ -13,6 +14,40 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+export function getFocusableWithin(container) {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.hasAttribute('disabled')) return false;
+    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    const style = window.getComputedStyle?.(el);
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    const rect = el.getBoundingClientRect?.();
+    if (rect && rect.width === 0 && rect.height === 0) return false;
+    return true;
+  });
+}
+
+export function resolveReturnFocusTarget(opener, activeElement, fallback) {
+  const candidates = [opener, activeElement, fallback];
+  for (const el of candidates) {
+    if (!el || typeof el.focus !== 'function') continue;
+    if (el === document.body || el === document.documentElement) continue;
+    if (!document.contains(el)) continue;
+    if (el.hasAttribute('disabled')) continue;
+    if (el.closest('[hidden], [inert]')) continue;
+    return el;
+  }
+  return null;
+}
 
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -99,6 +134,7 @@ export function createDistrictMap({
   onOpen,
   onClose,
   onWaypointReached,
+  onTeleport,
 }) {
   const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
@@ -120,6 +156,7 @@ export function createDistrictMap({
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
   const detailExtra = get('map-detail-extra');
+  const detailWarpBtn = get('map-detail-warp');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -163,9 +200,38 @@ export function createDistrictMap({
   let centerY = vbY + vbH / 2;
   let panDrag = null;
   let returnFocusTo = null;
+  let inertElements = [];
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
+
+  function setBackgroundInert(active) {
+    if (active) {
+      if (inertElements.length > 0) return;
+      const targets = [];
+      const hudParent = modal.parentElement;
+      if (hudParent) {
+        for (const sibling of hudParent.children) {
+          if (sibling !== modal && !sibling.inert) targets.push(sibling);
+        }
+        const appParent = hudParent.parentElement;
+        if (appParent) {
+          for (const sibling of appParent.children) {
+            if (sibling !== hudParent && !sibling.inert) targets.push(sibling);
+          }
+        }
+      }
+      for (const el of targets) {
+        el.inert = true;
+      }
+      inertElements = targets;
+      return;
+    }
+    for (const el of inertElements) {
+      el.inert = false;
+    }
+    inertElements = [];
+  }
 
   function initDistrict(nextGeometry) {
     if (!nextGeometry) return;
@@ -347,6 +413,12 @@ export function createDistrictMap({
     }
   }
 
+  function setPinInteractive(el, interactive) {
+    el.setAttribute('tabindex', interactive ? '0' : '-1');
+    if (interactive) el.removeAttribute('aria-hidden');
+    else el.setAttribute('aria-hidden', 'true');
+  }
+
   function updatePinStates() {
     for (const s of enrichedSpots) {
       const el = spotPinEls.get(s.id);
@@ -355,6 +427,7 @@ export function createDistrictMap({
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
       const visible = activeFilter === 'all' || activeFilter === s.category;
       el.classList.toggle('is-dimmed', !visible);
+      setPinInteractive(el, visible);
     }
     for (const p of platforms) {
       const el = transitPinEls.get(p.id);
@@ -365,9 +438,13 @@ export function createDistrictMap({
       );
       const visible = activeFilter === 'all' || activeFilter === 'transit';
       el.classList.toggle('is-dimmed', !visible);
+      setPinInteractive(el, visible);
     }
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
+    for (const el of modalVisitorsLayer.children) {
+      setPinInteractive(el, visitorsVisible);
+    }
   }
 
   function renderDetailCard() {
@@ -397,6 +474,26 @@ export function createDistrictMap({
       waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
     detailWaypointBtn.textContent = isCurrentWaypoint ? 'Clear Waypoint' : 'Set Waypoint';
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
+
+    if (detailWarpBtn) {
+      if (selectedPin.kind === 'spot') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.warpHere');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.warpToAria', { name: selectedPin.title }),
+        );
+      } else if (selectedPin.kind === 'visitor') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.jumpTo');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.jumpToAria', { name: selectedPin.title }),
+        );
+      } else {
+        detailWarpBtn.hidden = true;
+      }
+    }
   }
 
   function selectPin(pin, { center = false } = {}) {
@@ -623,6 +720,7 @@ export function createDistrictMap({
     }
 
     // Update expanded map modal visitor pins (non-flipped -> y = -north)
+    const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.replaceChildren();
     for (const player of others.values()) {
       const g = svgEl('g', {
@@ -631,9 +729,10 @@ export function createDistrictMap({
         'data-category': 'visitors',
         'data-visitor-id': player.id,
         role: 'button',
-        tabindex: '0',
+        tabindex: visitorsVisible ? '0' : '-1',
         'aria-label': `${player.name}, ${districtOf(player.x, player.north, player.floor)}`,
       });
+      if (!visitorsVisible) g.setAttribute('aria-hidden', 'true');
       if (selectedPin?.kind === 'visitor' && selectedPin.id === player.id) {
         g.classList.add('is-selected');
       }
@@ -722,7 +821,7 @@ export function createDistrictMap({
         left.append(dot, info);
         const status = document.createElement('span');
         status.className = 'visitor-card-status';
-        status.textContent = player.own ? 'Here' : 'Locate';
+        status.textContent = player.own ? 'Here' : t('hud.locate');
         btn.append(left, status);
         btn.addEventListener('click', () => {
           if (player.own) {
@@ -733,6 +832,18 @@ export function createDistrictMap({
           }
         });
         li.append(btn);
+        if (!player.own) {
+          li.className = 'visitor-card-row';
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'visitor-card-jump';
+          jumpBtn.textContent = t('teleport.jumpTo');
+          jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+          jumpBtn.addEventListener('click', () => {
+            onTeleport?.({ targetType: 'player', playerId: player.id });
+          });
+          li.append(jumpBtn);
+        }
         ul.append(li);
       }
       section.append(ul);
@@ -864,10 +975,13 @@ export function createDistrictMap({
 
   function open({ focusVisitorId = null, tab = null, opener = null } = {}) {
     if (!getSelf()) return;
-    returnFocusTo =
-      opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    onOpen?.();
-    modal.hidden = false;
+    const wasOpen = !modal.hidden;
+    if (!wasOpen) {
+      returnFocusTo = resolveReturnFocusTarget(opener, document.activeElement, get('map-toggle'));
+      onOpen?.();
+      modal.hidden = false;
+      setBackgroundInert(true);
+    }
     populateDistrictOptions();
     syncSelf();
     syncVisitors();
@@ -895,9 +1009,20 @@ export function createDistrictMap({
     if (modal.hidden) return;
     panDrag = null;
     modal.hidden = true;
+    setBackgroundInert(false);
     onClose?.();
-    if (returnFocusTo && document.contains(returnFocusTo)) {
-      returnFocusTo.focus({ preventScroll: true });
+    const fallback = get('map-toggle');
+    const target = resolveReturnFocusTarget(returnFocusTo, null, fallback);
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+    if (
+      document.activeElement === document.body &&
+      fallback &&
+      fallback !== target &&
+      !fallback.closest('[hidden], [inert]')
+    ) {
+      fallback.focus({ preventScroll: true });
     }
     returnFocusTo = null;
   }
@@ -910,6 +1035,27 @@ export function createDistrictMap({
   function isOpen() {
     return !modal.hidden;
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (modal.hidden || e.key !== 'Tab') return;
+    const focusables = getFocusableWithin(modal);
+    if (focusables.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !modal.contains(active)) {
+        e.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (active === last || !modal.contains(active)) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  });
 
   // Event wiring
   closeBtn.addEventListener('click', close);
@@ -989,6 +1135,15 @@ export function createDistrictMap({
   mapStage.addEventListener('pointerup', endPan);
   mapStage.addEventListener('pointercancel', endPan);
 
+  detailWarpBtn?.addEventListener('click', () => {
+    if (!selectedPin) return;
+    if (selectedPin.kind === 'spot') {
+      onTeleport?.({ targetType: 'spot', spotId: selectedPin.id });
+    } else if (selectedPin.kind === 'visitor') {
+      onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
+    }
+  });
+
   detailWaypointBtn.addEventListener('click', () => {
     if (!selectedPin) return;
     const isCurrent =
@@ -1037,6 +1192,11 @@ export function createDistrictMap({
     renderJournalSidebar();
   });
 
+  function refreshLocale() {
+    renderDetailCard();
+    if (!modal.hidden) renderVisitorsSidebar();
+  }
+
   // Initialize static map pins and default viewBox if geometry was provided eagerly
   if (geometry) initDistrict(geometry);
 
@@ -1049,6 +1209,7 @@ export function createDistrictMap({
     syncSelf,
     syncVisitors,
     syncProgress,
+    refreshLocale,
     clearWaypoint,
     getWaypoint: () => waypoint,
     checkWaypointReached,

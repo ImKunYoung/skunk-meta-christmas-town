@@ -2,7 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
-import { canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
+import { sanitizeInvitePayload } from '../shared/invite.js';
+import {
+  canStand,
+  findStandableOffset,
+  floorAt,
+  moveFloor,
+  RUN_SPEED,
+  spawns,
+  spots,
+} from '../shared/navigation.js';
 import {
   findVehiclePlatform,
   getTransitVehicle,
@@ -19,7 +28,12 @@ import {
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const CHAT_HISTORY_LIMIT = 30;
 const EMOTE_INTERVAL = 1000;
+const TELEPORT_INTERVAL = 3000;
+const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
+const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
+const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
@@ -39,6 +53,10 @@ const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
+const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
+const INVITE_RING_SAMPLES = 16;
+const INVITE_PLAYER_SPACING = 0.85;
+const INVITE_MAX_FLOOR_DELTA = 1.5;
 
 function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -139,6 +157,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
+  const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
@@ -147,6 +166,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const players = new Map();
+  const chatHistory = [];
   const connectionsByIp = new Map();
   const playersByIp = new Map();
   const preJoinTimers = new Map();
@@ -199,6 +219,133 @@ export function attachRoom(http, publicOrigin, options = {}) {
       spawns.find(([sx, sn]) => existing.every((p) => Math.hypot(sx - p.x, sn - p.north) > 0.85)) ??
       spawns[0];
     return { x, north, floor: floorAt(x, north), angle: 0 };
+  }
+
+  function findClearStandablePose(
+    targetX,
+    targetNorth,
+    nearFloor,
+    existing,
+    preferredAngle = 0,
+    { faceTarget = false, allowCenter = true } = {},
+  ) {
+    const baseAngle = Number.isFinite(preferredAngle) ? normalizeAngle(preferredAngle) : 0;
+    const isClear = (cx, cn) =>
+      existing.every((p) => Math.hypot(cx - p.x, cn - p.north) > INVITE_PLAYER_SPACING);
+    const buildPose = (cx, cn, cFloor) => {
+      const dx = targetX - cx;
+      const dn = targetNorth - cn;
+      const angle =
+        faceTarget && Math.hypot(dx, dn) > 1e-4 ? normalizeAngle(Math.atan2(dx, dn)) : baseAngle;
+      return { x: cx, north: cn, floor: cFloor, angle };
+    };
+
+    let fallback = null;
+    if (allowCenter) {
+      const centerFloor = floorAt(targetX, targetNorth, nearFloor);
+      if (
+        centerFloor !== undefined &&
+        Math.abs(centerFloor - nearFloor) <= INVITE_MAX_FLOOR_DELTA &&
+        canStand(targetX, targetNorth, centerFloor)
+      ) {
+        const pose = buildPose(targetX, targetNorth, centerFloor);
+        if (isClear(targetX, targetNorth)) return pose;
+        fallback = pose;
+      }
+    }
+
+    for (const radius of INVITE_RING_RADII) {
+      for (let i = 0; i < INVITE_RING_SAMPLES; i++) {
+        const theta = baseAngle + (i * Math.PI * 2) / INVITE_RING_SAMPLES;
+        const cx = targetX + Math.sin(theta) * radius;
+        const cn = targetNorth + Math.cos(theta) * radius;
+        const cFloor = floorAt(cx, cn, nearFloor);
+        if (cFloor === undefined || Math.abs(cFloor - nearFloor) > INVITE_MAX_FLOOR_DELTA) {
+          continue;
+        }
+        if (!canStand(cx, cn, cFloor)) continue;
+        const pose = buildPose(cx, cn, cFloor);
+        if (isClear(cx, cn)) return pose;
+        if (!fallback) fallback = pose;
+      }
+    }
+    return fallback;
+  }
+
+  function resolveInvitePose(invite, existingPeers, existingPlayers) {
+    if (invite.hostId) {
+      const hostPeer = existingPeers.find((peer) => peer.player.id === invite.hostId);
+      if (hostPeer) {
+        if (hostPeer.riding?.vehicle) {
+          const plat = findNearestStandablePlatform(
+            hostPeer.riding.vehicle,
+            hostPeer.player.x,
+            hostPeer.player.north,
+          );
+          if (plat) {
+            const pose = findClearStandablePose(
+              plat.x,
+              plat.north,
+              plat.floor,
+              existingPlayers,
+              hostPeer.player.angle,
+              { faceTarget: false, allowCenter: true },
+            );
+            if (pose) return pose;
+          }
+        } else {
+          const pose = findClearStandablePose(
+            hostPeer.player.x,
+            hostPeer.player.north,
+            hostPeer.player.floor,
+            existingPlayers,
+            hostPeer.player.angle,
+            { faceTarget: true, allowCenter: false },
+          );
+          if (pose) return pose;
+        }
+      }
+    }
+
+    if (invite.spotId) {
+      const spot = SPOTS_BY_ID.get(invite.spotId);
+      if (spot) {
+        const pose = findClearStandablePose(
+          spot.x,
+          spot.north,
+          spot.floor,
+          existingPlayers,
+          invite.angle ?? 0,
+          { faceTarget: false, allowCenter: true },
+        );
+        if (pose) return pose;
+      }
+    }
+
+    if (
+      Number.isFinite(invite.x) &&
+      Number.isFinite(invite.north) &&
+      Number.isFinite(invite.floor)
+    ) {
+      const pose = findClearStandablePose(
+        invite.x,
+        invite.north,
+        invite.floor,
+        existingPlayers,
+        invite.angle ?? 0,
+        { faceTarget: false, allowCenter: true },
+      );
+      if (pose) return pose;
+    }
+
+    return pickSpawnPose(existingPlayers);
+  }
+
+  function pickVisitorColor(existing) {
+    return (
+      COLORS.find((value) => existing.every((p) => p.color !== value)) ??
+      COLORS[existing.length % COLORS.length]
+    );
   }
 
   function resolveResumePose(record, existing) {
@@ -261,8 +408,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
     broadcast({ type: 'leave', id: peer.player.id });
   }
 
-  function join(socket, name, ip, resumeToken) {
-    const existing = [...players.values()].map((peer) => peer.player);
+  function join(socket, name, ip, resumeToken, invite = null) {
+    const existingPeers = [...players.values()];
+    const existing = existingPeers.map((peer) => peer.player);
     if (!name) {
       rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
       return;
@@ -287,16 +435,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resumed = true;
       pose = resolveResumePose(record, existing);
       id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
-      color =
-        record.color ||
-        (COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-          COLORS[existing.length % COLORS.length]);
+      color = record.color || pickVisitorColor(existing);
     } else {
-      pose = pickSpawnPose(existing);
+      pose = invite ? resolveInvitePose(invite, existingPeers, existing) : pickSpawnPose(existing);
       id = randomUUID();
-      color =
-        COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-        COLORS[existing.length % COLORS.length];
+      color = pickVisitorColor(existing);
     }
     const player = {
       id,
@@ -325,6 +468,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       credit: MAX_CREDIT,
       chatAt: -Infinity,
       emoteAt: -Infinity,
+      teleportAt: -Infinity,
       speakingRateAt: now,
       speakingTokens: SPEAKING_BURST,
       mic: false,
@@ -339,6 +483,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         type: 'welcome',
         self: player,
         players: existing,
+        history: chatHistory,
         resumeToken: nextResumeToken,
         resumed,
       }),
@@ -398,9 +543,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function handleTransit(socket, peer, msg) {
     const { player } = peer;
     const mode = msg.mode;
-    const correctPosition = () => {
-      sendPosition(socket, player);
-    };
 
     if (mode === 'board') {
       if (peer.riding) return;
@@ -452,7 +594,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!hasCorrectionToken(peer, now)) return;
       if (!checkVehicleRoute(vehicle, x, north, floor)) {
         peer.correctionTokens -= 1;
-        correctPosition();
+        sendPosition(socket, player);
         return;
       }
       peer.moveTokens -= 1;
@@ -477,15 +619,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       peer.riding = null;
       peer.moveAt = now;
       peer.credit = MAX_CREDIT;
-      let nearestPlat = null;
-      let bestD = Infinity;
-      for (const p of vehicle.platforms) {
-        const d = Math.hypot(player.x - p.x, player.north - p.north);
-        if (d < bestD && canStand(p.x, p.north, p.floor)) {
-          bestD = d;
-          nearestPlat = p;
-        }
-      }
+      const nearestPlat = findNearestStandablePlatform(vehicle, player.x, player.north);
       const { x, north, floor, angle = player.angle } = msg;
       let dest = null;
       if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
@@ -504,7 +638,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = dest.north;
         player.floor = dest.floor;
         player.angle = nextAngle;
-        correctPosition();
+        sendPosition(socket, player);
         if (changed) {
           broadcast(
             {
@@ -521,6 +655,138 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
     }
+  }
+
+  function sendTeleportRejected(socket, reason, retryAfterMs) {
+    const payload = { type: 'teleport_rejected', reason };
+    if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+    send(socket, JSON.stringify(payload));
+  }
+
+  function handleTeleport(socket, peer, message) {
+    const { targetType } = message;
+    if (targetType !== 'spot' && targetType !== 'player') {
+      sendTeleportRejected(socket, 'invalid_target');
+      return;
+    }
+    const now = performance.now();
+    const remaining = teleportIntervalMs - (now - peer.teleportAt);
+    if (remaining > 0) {
+      sendTeleportRejected(socket, 'cooldown', Math.ceil(remaining));
+      return;
+    }
+
+    let pose = null;
+    let targetX = 0;
+    let targetNorth = 0;
+    let label = '';
+    let spotId;
+    let playerId;
+
+    if (targetType === 'spot') {
+      const spot = typeof message.spotId === 'string' ? SPOTS_BY_ID.get(message.spotId) : null;
+      if (!spot) {
+        sendTeleportRejected(socket, 'unknown_spot');
+        return;
+      }
+      pose = findStandableOffset(spot.x, spot.north, spot.floor, {
+        radii: SPOT_TELEPORT_RADII,
+      });
+      if (!pose) {
+        sendTeleportRejected(socket, 'no_landing');
+        return;
+      }
+      targetX = spot.x;
+      targetNorth = spot.north;
+      label = spot.name;
+      spotId = spot.id;
+    } else {
+      if (typeof message.playerId !== 'string' || !message.playerId) {
+        sendTeleportRejected(socket, 'player_not_found');
+        return;
+      }
+      if (message.playerId === peer.player.id) {
+        sendTeleportRejected(socket, 'self_target');
+        return;
+      }
+      let targetPeer = null;
+      for (const candidate of players.values()) {
+        if (candidate.player.id === message.playerId) {
+          targetPeer = candidate;
+          break;
+        }
+      }
+      if (!targetPeer) {
+        sendTeleportRejected(socket, 'player_not_found');
+        return;
+      }
+      const target = targetPeer.player;
+      if (targetPeer.riding) {
+        const plat = findNearestStandablePlatform(
+          targetPeer.riding.vehicle,
+          target.x,
+          target.north,
+        );
+        if (!plat) {
+          sendTeleportRejected(socket, 'target_in_transit');
+          return;
+        }
+        pose = { x: plat.x, north: plat.north, floor: plat.floor };
+      } else {
+        pose = findStandableOffset(target.x, target.north, target.floor, {
+          radii: PLAYER_TELEPORT_RADII,
+        });
+        if (!pose) {
+          sendTeleportRejected(socket, 'no_landing');
+          return;
+        }
+      }
+      targetX = target.x;
+      targetNorth = target.north;
+      label = target.name;
+      playerId = target.id;
+    }
+
+    const { player } = peer;
+    const dx = targetX - pose.x;
+    const dn = targetNorth - pose.north;
+    const angle = normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
+
+    peer.riding = null;
+    peer.credit = MAX_CREDIT;
+    peer.moveAt = now;
+    peer.teleportAt = now;
+    player.x = pose.x;
+    player.north = pose.north;
+    player.floor = pose.floor;
+    player.angle = angle;
+
+    const response = {
+      type: 'teleport',
+      x: player.x,
+      north: player.north,
+      floor: player.floor,
+      angle: player.angle,
+      label,
+      targetType,
+      targetX,
+      targetNorth,
+    };
+    if (spotId) response.spotId = spotId;
+    if (playerId) response.playerId = playerId;
+
+    send(socket, JSON.stringify(response));
+    broadcast(
+      {
+        type: 'move',
+        id: player.id,
+        x: player.x,
+        north: player.north,
+        floor: player.floor,
+        angle: player.angle,
+      },
+      socket,
+    );
   }
 
   function relayVoice(socket, peer, data) {
@@ -605,12 +871,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peer) {
         if (message.type === 'join') {
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
-          join(socket, text(message.name, 24), ip, token);
+          const invite = sanitizeInvitePayload(message.invite);
+          join(socket, text(message.name, 24), ip, token, invite);
         }
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
+      if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;
@@ -657,14 +925,60 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
+        const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasTarget) {
+          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
+          let targetSocket = null;
+          let targetPeer = null;
+          if (targetId && targetId !== peer.player.id) {
+            for (const [candidateSocket, candidatePeer] of players) {
+              if (candidatePeer.player.id === targetId) {
+                targetSocket = candidateSocket;
+                targetPeer = candidatePeer;
+                break;
+              }
+            }
+          }
+          if (!targetSocket || !targetPeer || targetSocket.readyState !== WebSocket.OPEN) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_error',
+                code: 'recipient_offline',
+                message: 'That visitor is no longer in the district.',
+              }),
+            );
+            return;
+          }
+          peer.chatAt = now;
+          const payload = JSON.stringify({
+            type: 'chat',
+            id: peer.player.id,
+            name: peer.player.name,
+            color: peer.player.color,
+            text: line,
+            ts: Date.now(),
+            dm: true,
+            to: targetPeer.player.id,
+            toName: targetPeer.player.name,
+          });
+          send(socket, payload);
+          send(targetSocket, payload);
+          return;
+        }
         peer.chatAt = now;
-        broadcast({
-          type: 'chat',
+        const entry = {
           id: peer.player.id,
           name: peer.player.name,
           color: peer.player.color,
           text: line,
-        });
+          ts: Date.now(),
+        };
+        chatHistory.push(entry);
+        if (chatHistory.length > CHAT_HISTORY_LIMIT) {
+          chatHistory.shift();
+        }
+        broadcast({ type: 'chat', ...entry });
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
