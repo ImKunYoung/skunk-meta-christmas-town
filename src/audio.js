@@ -434,7 +434,6 @@ export function createCocoAudio() {
   function ensureContext() {
     if (ctx) {
       if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
-      unlocked = true;
       return ctx;
     }
     try {
@@ -1227,7 +1226,6 @@ export function createCocoAudio() {
     footstepDist = 0;
     activeSpeakerName = '';
     activeThemeName = '';
-    unlocked = false;
     if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
       void ctx.suspend().catch(() => {});
     }

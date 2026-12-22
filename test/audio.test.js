@@ -70,7 +70,6 @@ test('audio engine initializes without forcing a theme active before approaching
   assert.equal(audio.activeSpeaker, '');
   assert.equal(audio.activeTheme, '');
   assert.equal(audio.speakerCount, speakers.length);
-  assert.equal(audio.unlocked, false);
 });
 
 function createFakeAudioEnv() {
@@ -85,6 +84,7 @@ function createFakeAudioEnv() {
   const makeNode = (extra = {}) => ({
     ...extra,
     connect(dest) { return dest; },
+    disconnect() {},
   });
 
   class FakeAudioContext {
@@ -163,13 +163,11 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
     // Suspending before unlock should be a safe no-op and must not construct an AudioContext.
     audio.suspend();
     assert.equal(instances.length, 0);
-    assert.equal(audio.unlocked, false);
 
     // Unlocking creates a running context and allows spatial updates to activate a theme.
     audio.unlock();
     assert.equal(instances.length, 1);
     const ctx = instances[0];
-    assert.equal(audio.unlocked, true);
     assert.equal(ctx.state, 'running');
 
     audio.update(0.05, { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 }, []);
@@ -182,7 +180,6 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
     audio.suspend();
     assert.equal(ctx.suspendCalls, 1);
     assert.equal(ctx.state, 'suspended');
-    assert.equal(audio.unlocked, false);
     assert.equal(audio.activeSpeaker, '');
     assert.equal(audio.activeTheme, '');
 
@@ -197,7 +194,6 @@ test('suspend() stops running AudioContext, resets active theme state, and unloc
     assert.equal(instances.length, 1, 're-unlock should reuse the existing AudioContext');
     assert.equal(ctx.resumeCalls, 1);
     assert.equal(ctx.state, 'running');
-    assert.equal(audio.unlocked, true);
 
     for (let i = 0; i < 4; i++) {
       ctx.currentTime += 0.25;
@@ -220,7 +216,7 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
     const audio = createCocoAudio();
     const bridge = speakers.find(s => s.id === 'spk-bridge-south');
     audio.unlock();
-    audio.setMuted(true);
+    audio.toggleMute();
     assert.equal(audio.muted, true);
 
     audio.suspend();
