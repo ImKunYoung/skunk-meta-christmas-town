@@ -771,7 +771,7 @@ function createFireworks() {
   };
 }
 
-export function createWorld(canvas, names, options = {}) {
+export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -878,10 +878,7 @@ export function createWorld(canvas, names, options = {}) {
   resize();
   window.addEventListener('resize', resize);
 
-  let contextHandlers = {
-    onContextLost: options.onContextLost,
-    onContextRestored: options.onContextRestored,
-  };
+  let contextHandlers = {};
 
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
@@ -906,9 +903,6 @@ export function createWorld(canvas, names, options = {}) {
     },
     get contextLost() {
       return contextLost;
-    },
-    get aspect() {
-      return camera.aspect;
     },
     get pitch() {
       return pitch;
@@ -1106,6 +1100,9 @@ export function createWorld(canvas, names, options = {}) {
       yaw = (yaw + dYaw) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
     },
+    setYaw(nextYaw) {
+      if (Number.isFinite(nextYaw)) yaw = nextYaw;
+    },
     resetPitch() {
       if (selfieOrbit) {
         orbitPitch = -0.08;
@@ -1123,14 +1120,14 @@ export function createWorld(canvas, names, options = {}) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
-    frame(ambientTime, ambientDt, dt, player) {
+    frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
       alebrijes.update(ambientTime);
 
       let showLocal = false;
