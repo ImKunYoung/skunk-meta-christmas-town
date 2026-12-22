@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { transit } from '../shared/navigation.js';
-
-const TROLLEY_SPEED = 12.0; // metres/sec along the scenic viaduct loop
-const STATION_DWELL = 6.0;  // seconds paused at each station
-const CABLE_CYCLE = 52.0;   // seconds one-way + dwell
+import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
+import {
+  CABLE_CABIN_OFFSET_Y,
+  CABLE_CYCLE,
+  getTransitVehicle,
+  STATION_DWELL,
+  TROLLEY_DECK_OFFSET_Y,
+  TROLLEY_SPECS,
+  TROLLEY_SPEED,
+} from '../shared/transit.js';
 
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55) {
   return new THREE.MeshStandardMaterial({
@@ -152,38 +158,25 @@ function buildGondolaCabin(accentHex) {
   return group;
 }
 
-function buildSplineSampler(rawPoints, closed) {
-  const pts = rawPoints.map(([x, north, z]) => new THREE.Vector3(x, z, -north));
-  const curve = new THREE.CatmullRomCurve3(pts, closed, 'centripetal', 0.45);
-  const length = curve.getLength();
-  return { curve, length };
-}
-
 export function createTransitSystem(scene) {
   const trolleys = [];
   const cablecars = [];
   const trolleyStations = transit.trolley?.stations ?? [];
 
   if (transit.trolley?.points?.length >= 4) {
-    const sampler = buildSplineSampler(transit.trolley.points, true);
-    const styles = [
-      { id: 'trolley-red', name: 'Tranvía Rojo (빨간 전망 트램)', body: 0xb8293d, trim: 0xf0ad55, stripe: 0xffc645, offset: 0.0 },
-      { id: 'trolley-pink', name: 'Tranvía Rosa (분홍 축제 트램)', body: 0xd93ca6, trim: 0xffd166, stripe: 0x55fff4, offset: 0.333 },
-      { id: 'trolley-gold', name: 'Tranvía Dorado (황금 마리골드 트램)', body: 0xe68a2e, trim: 0x9b2d5e, stripe: 0xff62ec, offset: 0.667 },
-    ];
-    for (const s of styles) {
+    for (const s of TROLLEY_SPECS) {
+      const meta = getTransitVehicle(s.id);
+      if (!meta) continue;
       const mesh = buildVintageTrolley(s.body, s.trim, s.stripe);
       scene.add(mesh);
       trolleys.push({
         ...s,
-        sampler,
+        sampler: meta.sampler,
         mesh,
         t: s.offset,
         dwell: 0,
         lastStationIdx: -1,
         pos: new THREE.Vector3(),
-        tangent: new THREE.Vector3(0, 0, -1),
-        heading: 0,
         stoppedAt: null,
       });
     }
@@ -191,23 +184,24 @@ export function createTransitSystem(scene) {
 
   for (const line of transit.cablecars ?? []) {
     if (!line.points || line.points.length < 2) continue;
-    const sampler = buildSplineSampler(line.points, false);
     const accent = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
     for (let k = 0; k < 2; k++) {
+      const id = `${line.id}-${k}`;
+      const meta = getTransitVehicle(id);
+      if (!meta) continue;
       const mesh = buildGondolaCabin(accent);
       scene.add(mesh);
       cablecars.push({
-        id: `${line.id}-${k}`,
+        id,
         lineId: line.id,
         name: line.name,
         start: line.start,
         end: line.end,
-        sampler,
+        sampler: meta.sampler,
         mesh,
         phase: k * Math.PI,
         u: k,
         pos: new THREE.Vector3(),
-        heading: 0,
       });
     }
   }
@@ -239,15 +233,15 @@ export function createTransitSystem(scene) {
           }
         }
       }
-      tr.sampler.curve.getPointAt(tr.t, tmpPos);
-      tr.sampler.curve.getTangentAt(tr.t, tmpTan);
+      const [px, pn, pf] = tr.sampler.getPointAt(tr.t);
+      const [tx, tn, tf] = tr.sampler.getTangentAt(tr.t);
+      tmpPos.set(px, pf, -pn);
+      tmpTan.set(tx, tf, -tn);
       tr.pos.copy(tmpPos);
-      tr.tangent.copy(tmpTan);
       tr.mesh.position.copy(tmpPos);
       // Orient trolley smoothly along 3D tangent (nose facing +Z)
       const lookTarget = tmpPos.clone().add(tmpTan);
       tr.mesh.lookAt(lookTarget);
-      tr.heading = Math.atan2(tmpTan.x, -tmpTan.z);
     }
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
@@ -258,8 +252,10 @@ export function createTransitSystem(scene) {
       // Hold softly at both ends (first/last 8% of half-cycle)
       const u = THREE.MathUtils.clamp((raw - 0.08) / 0.84, 0, 1);
       cc.u = u * u * (3 - 2 * u);
-      cc.sampler.curve.getPointAt(cc.u, tmpPos);
-      cc.sampler.curve.getTangentAt(cc.u, tmpTan);
+      const [px, pn, pf] = cc.sampler.getPointAt(cc.u);
+      const [tx, tn, tf] = cc.sampler.getTangentAt(cc.u);
+      tmpPos.set(px, pf, -pn);
+      tmpTan.set(tx, tf, -tn);
       cc.pos.copy(tmpPos);
       cc.mesh.position.copy(tmpPos);
       const yaw = Math.atan2(tmpTan.x, tmpTan.z);
@@ -268,7 +264,6 @@ export function createTransitSystem(scene) {
         yaw,
         Math.cos(time * 1.15 + cc.phase) * 0.032,
       );
-      cc.heading = Math.atan2(tmpTan.x, -tmpTan.z);
     }
   }
 
@@ -291,7 +286,10 @@ export function createTransitSystem(scene) {
           kind: 'trolley',
           vehicle: bestTr,
           station: st,
-          label: `Board ${bestTr.name} · ${st.name}`,
+          label: t('prompt.boardTrolley', {
+            vehicle: localizeTrolley(bestTr),
+            station: localizeStation(st),
+          }),
         };
       }
     }
@@ -308,7 +306,10 @@ export function createTransitSystem(scene) {
             kind: 'cablecar',
             vehicle: bestCar,
             station: { id: `${line.id}:${endKey}`, name: term.name, platform: term.platform },
-            label: `Ride ${line.name} · ${term.name}`,
+            label: t('prompt.rideCableCar', {
+              line: localizeCableCar(line),
+              terminal: localizeTerminal(line.id, endKey, term.name),
+            }),
           };
         }
       }
@@ -320,7 +321,7 @@ export function createTransitSystem(scene) {
     if (ride.kind === 'trolley') {
       const tr = ride.vehicle;
       // Stand right on the open observation balcony deck (3.1m rear of center, +0.85m above rail)!
-      const deckWorld = new THREE.Vector3(0, 0.85, -3.15).applyMatrix4(tr.mesh.matrixWorld);
+      const deckWorld = new THREE.Vector3(0, TROLLEY_DECK_OFFSET_Y, -3.15).applyMatrix4(tr.mesh.matrixWorld);
       let nearStation = tr.stoppedAt;
       if (!nearStation) {
         for (const st of trolleyStations) {
@@ -334,22 +335,20 @@ export function createTransitSystem(scene) {
         x: deckWorld.x,
         north: -deckWorld.z,
         floor: deckWorld.y,
-        heading: tr.heading,
         nearStation,
       };
     }
     const cc = ride.vehicle;
-    const cabinFloor = new THREE.Vector3(0, -4.05, 0).applyMatrix4(cc.mesh.matrixWorld);
+    const cabinFloor = new THREE.Vector3(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(cc.mesh.matrixWorld);
     const nearStation = cc.u < 0.14
-      ? { name: cc.start.name, platform: cc.start.platform }
+      ? { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
       : cc.u > 0.86
-        ? { name: cc.end.name, platform: cc.end.platform }
+        ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
     return {
       x: cabinFloor.x,
       north: -cabinFloor.z,
       floor: cabinFloor.y,
-      heading: cc.heading,
       nearStation,
     };
   }
@@ -361,7 +360,8 @@ export function createTransitSystem(scene) {
         x: pose.nearStation.platform[0],
         north: pose.nearStation.platform[1],
         floor: pose.nearStation.platform[2],
-        name: pose.nearStation.name,
+        id: pose.nearStation.id,
+        name: localizeStation(pose.nearStation),
       };
     }
     if (ride.kind === 'trolley') {
@@ -372,15 +372,18 @@ export function createTransitSystem(scene) {
         const d = Math.hypot(pose.x - st.platform[0], pose.north - st.platform[1]);
         if (d < bestD) { bestD = d; best = st; }
       }
-      return { x: best.platform[0], north: best.platform[1], floor: best.platform[2], name: best.name };
+      return { x: best.platform[0], north: best.platform[1], floor: best.platform[2], id: best.id, name: localizeStation(best) };
     }
     const cc = ride.vehicle;
-    const term = cc.u < 0.5 ? cc.start : cc.end;
-    return { x: term.platform[0], north: term.platform[1], floor: term.platform[2], name: term.name };
-  }
-
-  function getLightTargets() {
-    return trolleys.map(t => ({ x: t.pos.x, y: t.pos.y + 2.0, z: t.pos.z, color: 0xffc857 }));
+    const endKey = cc.u < 0.5 ? 'start' : 'end';
+    const term = cc[endKey];
+    return {
+      x: term.platform[0],
+      north: term.platform[1],
+      floor: term.platform[2],
+      id: `${cc.lineId}:${endKey}`,
+      name: localizeTerminal(cc.lineId, endKey, term.name),
+    };
   }
 
   return {
@@ -388,6 +391,5 @@ export function createTransitSystem(scene) {
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
-    getLightTargets,
   };
 }
