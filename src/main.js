@@ -20,6 +20,7 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 const hud = get('hud');
+const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
@@ -537,6 +538,7 @@ function arrive(packet) {
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
+  hudTitle.focus({ preventScroll: true });
 }
 
 function showMic(state, message = '') {
@@ -676,7 +678,7 @@ window.addEventListener('keydown', event => {
     triggerInteraction();
     return;
   }
-  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
+  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
