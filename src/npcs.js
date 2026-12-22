@@ -540,6 +540,17 @@ export function createNpcSystem(scene, namesContainer) {
     }
   }
 
+  function nearbyNpcs(x, north, floor, maxDist = 4.2) {
+    const found = [];
+    for (const a of agents) {
+      const d = Math.hypot(x - a.x, north - a.north);
+      if (d <= maxDist && Math.abs(floor - a.floor) <= 2.2) {
+        found.push(a);
+      }
+    }
+    return found;
+  }
+
   function nearestNpc(x, north, floor, maxDist = 4.2) {
     let best = null;
     let bestD = Infinity;
@@ -578,5 +589,5 @@ export function createNpcSystem(scene, namesContainer) {
     sparkMat.uniforms.uScale.value = scale;
   }
 
-  return { update, nearestNpc, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
+  return { update, nearestNpc, nearbyNpcs, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
 }

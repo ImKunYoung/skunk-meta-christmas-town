@@ -168,7 +168,13 @@
         </div>
       </div>
 
-      <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+      <div id="prompt-stack" class="prompt-stack">
+        <div id="transit-eta" class="transit-eta plaque" role="status" aria-live="polite" hidden></div>
+        <div id="prompt-bar" class="prompt-bar" hidden>
+          <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+          <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" hidden></button>
+        </div>
+      </div>
 
       <div class="side-panels">
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes">
