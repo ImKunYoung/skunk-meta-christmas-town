@@ -24,6 +24,20 @@ async function serve(port = 0) {
 async function visit(width = 1440, height = 900, touch = false) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    const contexts = [];
+    window.__audioContexts = contexts;
+    const NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!NativeAudioContext) return;
+    class TrackedAudioContext extends NativeAudioContext {
+      constructor(...args) {
+        super(...args);
+        contexts.push(this);
+      }
+    }
+    window.AudioContext = TrackedAudioContext;
+    if (window.webkitAudioContext) window.webkitAudioContext = TrackedAudioContext;
+  });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await Promise.all([
@@ -266,6 +280,14 @@ async function districtTour() {
   assert.equal(staticLangs.initialRouteLang, 'es');
   assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
   await shot(a.page, '01-arrival-vista');
+  assert.equal(await a.page.locator('#audio-toggle').isVisible(), false, 'Audio toggle stays hidden on arrival');
+  const nameBox = await a.page.getByLabel('Your visitor name').boundingBox();
+  await a.page.mouse.click(nameBox.x + nameBox.width / 2, nameBox.y + nameBox.height / 2);
+  await a.page.keyboard.type('Sol');
+  await a.page.keyboard.press('ArrowUp');
+  await a.page.mouse.click(24, 24);
+  await a.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await a.page.evaluate(() => window.__audioContexts.length), 0, 'Arrival input must not unlock audio before join');
   await join(a.page, 'Sol');
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
@@ -277,6 +299,9 @@ async function districtTour() {
   assert.equal(bridgeRoute.text, 'Puente de Flores · 마리골드 다리');
   assert.equal(bridgeRoute.es, 'Puente de Flores');
   assert.equal(bridgeRoute.ko, '마리골드 다리');
+  assert.equal(await a.page.locator('#audio-toggle').isVisible(), true, 'Audio toggle is visible after join');
+  await a.page.waitForFunction(() => window.__audioContexts.length > 0 && window.__audioContexts[0].state === 'running', null, { timeout });
+  console.log('Arrival audio gate: pointer/key interactions kept AudioContext locked until explicit join.');
   const b = await visit(1040, 720);
   await join(b.page, 'Luna');
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
@@ -320,10 +345,12 @@ async function districtTour() {
   console.log('Two Chrome contexts saw each other from first person and saw remote movement; two-way text chat and no browser storage.');
 
   await b.page.getByRole('button', { name: 'Leave' }).click();
+  await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'suspended', null, { timeout });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await join(b.page, 'Luna');
+  await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, { timeout });
   await query(a.page, '#presence-count', '2');
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await b.context.close();
