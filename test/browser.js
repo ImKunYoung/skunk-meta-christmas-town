@@ -260,6 +260,25 @@ async function noStorage({ page, context }) {
 async function districtTour() {
   const port = service.http.address().port;
   const a = await visit();
+  const staticLangs = await a.page.evaluate(() => {
+    const eyebrow = document.querySelector('.entry-eyebrow');
+    const rules = [...eyebrow.querySelectorAll('span')].map(el => Math.round(el.getBoundingClientRect().width));
+    return {
+      eyebrowLang: eyebrow.getAttribute('lang'),
+      eyebrowRules: rules,
+      footerEs: document.querySelector('.entry-footer span[lang="es"]')?.textContent,
+      worldLabelLang: document.querySelector('.world-label')?.getAttribute('lang'),
+      initialRouteLang: document.querySelector('#route-name')?.getAttribute('lang'),
+      initialRouteText: document.querySelector('#route-name')?.textContent,
+    };
+  });
+  assert.equal(staticLangs.eyebrowLang, 'es');
+  assert.equal(staticLangs.eyebrowRules.length, 2);
+  assert.ok(staticLangs.eyebrowRules.every(w => w >= 20), `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`);
+  assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
+  assert.equal(staticLangs.worldLabelLang, 'es');
+  assert.equal(staticLangs.initialRouteLang, 'es');
+  assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await a.page.locator('#audio-label').textContent(), 'Music off');
@@ -273,6 +292,16 @@ async function districtTour() {
   await a.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await a.page.evaluate(() => window.__audioContexts.length), 0, 'Arrival input must not unlock audio before join');
   await join(a.page, 'Sol');
+  const bridgeRoute = await a.page.evaluate(() => ({
+    parentLang: document.querySelector('#route-name').getAttribute('lang'),
+    text: document.querySelector('#route-name').textContent,
+    es: document.querySelector('#route-name span[lang="es"]')?.textContent,
+    ko: document.querySelector('#route-name span[lang="ko"]')?.textContent,
+  }));
+  assert.equal(bridgeRoute.parentLang, null);
+  assert.equal(bridgeRoute.text, 'Puente de Flores');
+  assert.equal(bridgeRoute.es, 'Puente de Flores');
+  assert.equal(bridgeRoute.ko, undefined);
   assert.equal(await a.page.locator('#audio-toggle').isVisible(), true, 'Audio toggle is visible after join');
   await a.page.waitForFunction(() => window.__audioContexts.length > 0 && window.__audioContexts[0].state === 'running', null, { timeout });
   console.log('Arrival audio gate: pointer/key interactions kept AudioContext locked until explicit join.');
@@ -378,8 +407,36 @@ async function districtTour() {
   await a.page.bringToFront();
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
+  const gateLangs = await a.page.evaluate(() => {
+    const route = document.querySelector('#route-name');
+    const span = route.querySelector('span[lang]');
+    return {
+      routeLang: route.getAttribute('lang'),
+      routeText: route.textContent,
+      routeSpanLang: span?.getAttribute('lang'),
+      routeSpanText: span?.textContent,
+      toastHidden: document.querySelector('#event-toast').hidden,
+    };
+  });
+  assert.equal(gateLangs.routeLang, null);
+  assert.ok(['es', 'ko'].includes(gateLangs.routeSpanLang), `expected a lang-tagged route span, got ${gateLangs.routeSpanLang}`);
+  assert.equal(gateLangs.routeSpanText, gateLangs.routeText);
+  assert.equal(gateLangs.toastHidden, false);
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
+  await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  const npcPrompt = await a.page.waitForFunction(() => {
+    const el = document.querySelector('#spot-action');
+    const span = el && !el.hidden && el.querySelector('span[lang]');
+    return span ? { text: el.textContent, lang: span.getAttribute('lang'), spanText: span.textContent } : null;
+  }, null, { timeout }).then(handle => handle.jsonValue());
+  assert.ok(['es', 'ko'].includes(npcPrompt.lang), `expected a lang-tagged NPC role in #spot-action, got ${npcPrompt.text}`);
+  await a.page.keyboard.press('KeyE');
+  await a.page.waitForFunction(() => {
+    const toast = document.querySelector('#event-toast');
+    return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
+  }, null, { timeout });
+  console.log(`Multilingual lang tags verified: static lang="es", #route-name, #spot-action (${npcPrompt.spanText}), and #event-toast.`);
   await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
   await a.page.getByRole('button', { name: 'Hide chat' }).click();

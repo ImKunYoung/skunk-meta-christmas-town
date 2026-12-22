@@ -1,6 +1,12 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
 import {
+  buildLangNodes,
+  renderTextWithLang,
+  segmentText,
+} from './lang.js';
+import { createMotionController } from './motion.js';
+import {
   getLocale,
   localizeBench,
   localizeCableCar,
@@ -44,10 +50,18 @@ const roster = get('roster');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
+const districtMap = get('district-map');
+const mapToggle = get('map-toggle');
+const mapToggleIcon = get('map-toggle-icon');
+const mapBackdrop = get('map-backdrop');
+const mapSpots = get('map-spots');
+const mapOthers = get('map-others');
+const mapInspect = get('map-inspect');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const lookHint = get('look-hint');
 const routeName = get('route-name');
+const inviteCopy = get('invite-copy');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
@@ -68,6 +82,13 @@ const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
 const voiceLabel = get('voice-label');
 const voiceRangeHint = get('voice-range-hint');
+const shortcutsButton = get('shortcuts-toggle');
+const shortcutsLabel = get('shortcuts-label');
+const walkHint = get('walk-hint');
+const interactHint = get('interact-hint');
+const arrivalControls = get('arrival-controls');
+const motionButton = get('motion-toggle');
+const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
@@ -78,17 +99,19 @@ const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 voiceRangeHint.textContent = t('voice.rangeHint', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
 
+const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
+const remotePins = new Map();
+const rosterRows = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
-const walkKeys = new Set([
-  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
+const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const navigationKeys = new Set([
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
 ]);
 const EMOTE_KEYS = {
   Digit1: 'wave',
@@ -157,6 +180,15 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let mapExpanded = false;
+let locatedVisitorId = null;
+let locateTimer;
+let rosterRefreshTimer = null;
+let lastRosterRefresh = 0;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const DEFAULT_MAP_INSPECT = 'Hover or focus a pin · Press M or Esc to close';
+const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
 let entryStatusRaw = null;
 let lookHintKey = 'controls.clickToLook';
@@ -223,6 +255,7 @@ function applyLocale() {
   updateVoiceButton();
   voiceRangeHint.textContent = t('voice.rangeHint', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
   showMic(micState, micMessage);
+  updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   if (self) {
     updatePresence();
@@ -243,6 +276,73 @@ for (const btn of localeButtons) {
   });
 }
 subscribeLocale(applyLocale);
+
+function loadCharacterShortcutsPref() {
+  try {
+    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function saveCharacterShortcutsPref(enabled) {
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
+
+let characterShortcutsEnabled = loadCharacterShortcutsPref();
+
+function isEditableTarget(target) {
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable);
+}
+
+function hasShortcutModifier(event) {
+  return event.ctrlKey || event.altKey || event.metaKey;
+}
+
+function canUseCharacterShortcuts(event) {
+  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
+  const active = document.activeElement;
+  return active === canvas
+    || document.pointerLockElement === canvas
+    || active === document.body
+    || active === hudTitle;
+}
+
+function updateShortcutsUI() {
+  const on = characterShortcutsEnabled;
+  shortcutsButton.dataset.state = on ? 'on' : 'off';
+  shortcutsButton.setAttribute('aria-pressed', String(on));
+  shortcutsLabel.textContent = on ? t('hud.shortcutsOn') : t('hud.shortcutsOff');
+  walkHint.replaceChildren();
+  if (on) {
+    for (const key of ['W', 'A', 'S', 'D']) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      walkHint.append(kbd);
+    }
+    walkHint.append(document.createTextNode(` ${t('controls.walk')}`));
+  } else {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = t('controls.arrows');
+    walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
+  }
+  interactHint.hidden = !on;
+  if (activeAction) setPrompt(activeAction);
+}
+
+function setCharacterShortcuts(enabled, { persist = false } = {}) {
+  characterShortcutsEnabled = enabled;
+  if (persist) saveCharacterShortcutsPref(enabled);
+  if (!enabled) clearInput();
+  updateShortcutsUI();
+}
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -319,11 +419,37 @@ function renderMicStatus() {
   micStatus.textContent = '';
 }
 
-function showToast(title, detail) {
+function updateMotionButton() {
+  const paused = motion.paused;
+  const label = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.dataset.state = paused ? 'paused' : 'running';
+  motionButton.setAttribute('aria-pressed', String(paused));
+  motionButton.setAttribute('aria-label', label);
+  motionLabel.textContent = label;
+}
+
+const motion = createMotionController({ onChange: updateMotionButton });
+updateMotionButton();
+
+function showToast(title, detail, options = {}) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  strong.textContent = `✦ ${title}`;
-  eventToast.append(strong, detail ? ` — ${detail}` : '');
+  const titleSegments = Array.isArray(title)
+    ? title
+    : options.titleLang
+      ? [{ text: title, lang: options.titleLang }]
+      : segmentText(title);
+  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  const detailNodes = [];
+  if (detail) {
+    const detailSegments = Array.isArray(detail)
+      ? detail
+      : options.detailLang
+        ? [{ text: detail, lang: options.detailLang }]
+        : segmentText(detail);
+    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+  }
+  eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
@@ -333,12 +459,19 @@ function setPrompt(action) {
   activeAction = action;
   if (!action) {
     spotAction.hidden = true;
+    spotAction.replaceChildren();
     return;
   }
   spotAction.replaceChildren();
-  const kbd = document.createElement('kbd');
-  kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  const segments = action.segments ?? segmentText(action.label);
+  const label = document.createElement('span');
+  label.append(...buildLangNodes(segments));
+  if (characterShortcutsEnabled) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    spotAction.append(kbd);
+  }
+  spotAction.append(label);
   spotAction.hidden = false;
 }
 
@@ -662,6 +795,46 @@ function drawMap() {
     path.setAttribute('class', 'cable-route');
     regions.append(path);
   }
+  // Draw landmark pins from spots for the expanded map overlay
+  for (const spot of spots) {
+    const group = document.createElementNS(SVG_NS, 'g');
+    group.setAttribute('class', 'map-spot');
+    group.setAttribute('transform', `translate(${spot.x.toFixed(2)} ${spot.north.toFixed(2)})`);
+    group.setAttribute('tabindex', '0');
+    group.setAttribute('role', 'button');
+    group.setAttribute('aria-label', `${spot.name} landmark`);
+    group.dataset.spotId = spot.id;
+
+    const title = document.createElementNS(SVG_NS, 'title');
+    title.textContent = spot.subtitle ? `${spot.name} — ${spot.subtitle}` : spot.name;
+
+    const hit = document.createElementNS(SVG_NS, 'circle');
+    hit.setAttribute('class', 'map-hit');
+    hit.setAttribute('r', '9');
+
+    const dot = document.createElementNS(SVG_NS, 'circle');
+    dot.setAttribute('class', 'map-spot-dot');
+    dot.setAttribute('r', '3.8');
+
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.setAttribute('class', 'map-pin-label map-spot-label');
+    label.setAttribute('transform', 'scale(1 -1)');
+    label.setAttribute('y', '-8');
+    label.setAttribute('text-anchor', 'middle');
+    label.textContent = spot.name;
+
+    const inspectText = spot.subtitle ? `${spot.name} · ${spot.subtitle}` : spot.name;
+    const showSpot = () => { mapInspect.textContent = inspectText; };
+    const clearSpot = () => { if (mapInspect.textContent === inspectText) mapInspect.textContent = DEFAULT_MAP_INSPECT; };
+    group.addEventListener('pointerenter', showSpot);
+    group.addEventListener('focus', showSpot);
+    group.addEventListener('pointerleave', clearSpot);
+    group.addEventListener('blur', clearSpot);
+    group.addEventListener('click', showSpot);
+
+    group.append(title, hit, dot, label);
+    mapSpots.append(group);
+  }
   get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
 }
 
@@ -676,37 +849,319 @@ function voiceBadgeIcon(symbolId, className) {
   return svg;
 }
 
-function visitorRow(player, own) {
-  const item = document.createElement('li');
+function areaFor(player, own = false) {
+  if (own && riding && place) return place;
+  const resolved = regionAt(player.x, player.north, player.floor)?.[0];
+  if (resolved) return resolved;
+  if (own && place) return place;
+  return 'Exploring district';
+}
+
+function setMapExpanded(expanded) {
+  const next = Boolean(expanded);
+  if (mapExpanded === next) return;
+  mapExpanded = next;
+  districtMap.classList.toggle('is-expanded', next);
+  mapBackdrop.hidden = !next;
+  mapToggle.setAttribute('aria-expanded', String(next));
+  mapToggle.setAttribute('aria-label', next ? 'Collapse district map' : 'Expand district map');
+  mapToggle.title = next ? 'Close map (Esc or M)' : 'Expand map (M)';
+  mapToggleIcon.setAttribute('href', next ? '#icon-close' : '#icon-expand');
+  if (next) {
+    releaseLook();
+    mapInspect.textContent = DEFAULT_MAP_INSPECT;
+  }
+}
+
+function clearLocatedPin() {
+  clearTimeout(locateTimer);
+  locateTimer = undefined;
+  if (locatedVisitorId) {
+    remotePins.get(locatedVisitorId)?.group.classList.remove('is-located');
+    locatedVisitorId = null;
+  }
+}
+
+function upsertRemotePin(player) {
+  let entry = remotePins.get(player.id);
+  const area = areaFor(player, false);
+  const x = player.x.toFixed(2);
+  const north = player.north.toFixed(2);
+  if (!entry) {
+    const group = document.createElementNS(SVG_NS, 'g');
+    group.setAttribute('class', 'map-other');
+    group.setAttribute('tabindex', '0');
+    group.setAttribute('role', 'button');
+    group.dataset.playerId = player.id;
+    group.style.setProperty('--avatar-color', player.color);
+
+    const title = document.createElementNS(SVG_NS, 'title');
+    const hit = document.createElementNS(SVG_NS, 'circle');
+    hit.setAttribute('class', 'map-hit');
+    hit.setAttribute('r', '10');
+
+    const pulse = document.createElementNS(SVG_NS, 'circle');
+    pulse.setAttribute('class', 'map-other-pulse');
+    pulse.setAttribute('r', '7');
+
+    const dot = document.createElementNS(SVG_NS, 'circle');
+    dot.setAttribute('class', 'map-other-dot');
+    dot.setAttribute('r', '4.8');
+
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.setAttribute('class', 'map-pin-label map-other-label');
+    label.setAttribute('transform', 'scale(1 -1)');
+    label.setAttribute('y', '-9');
+    label.setAttribute('text-anchor', 'middle');
+    label.textContent = player.name;
+
+    const inspectVisitor = () => {
+      const current = others.get(player.id);
+      if (!current) return;
+      mapInspect.textContent = `${current.name} · ${areaFor(current, false)}`;
+    };
+    const clearVisitor = () => {
+      if (mapInspect.textContent.startsWith(`${player.name} · `)) mapInspect.textContent = DEFAULT_MAP_INSPECT;
+    };
+    group.addEventListener('pointerenter', inspectVisitor);
+    group.addEventListener('focus', inspectVisitor);
+    group.addEventListener('pointerleave', clearVisitor);
+    group.addEventListener('blur', clearVisitor);
+    group.addEventListener('click', () => locateVisitor(player.id));
+    group.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        locateVisitor(player.id);
+      }
+    });
+
+    group.append(title, hit, pulse, dot, label);
+    mapOthers.append(group);
+    entry = { group, title, dot, label };
+    remotePins.set(player.id, entry);
+  }
+  entry.group.setAttribute('transform', `translate(${x} ${north})`);
+  entry.group.setAttribute('aria-label', `${player.name}, ${area}. Activate to locate.`);
+  entry.title.textContent = `${player.name} — ${area}`;
+}
+
+function removeRemotePin(id) {
+  if (locatedVisitorId === id) clearLocatedPin();
+  const entry = remotePins.get(id);
+  if (!entry) return;
+  entry.group.remove();
+  remotePins.delete(id);
+}
+
+function clearRemotePins() {
+  clearLocatedPin();
+  for (const entry of remotePins.values()) entry.group.remove();
+  remotePins.clear();
+}
+
+function locateVisitor(id) {
+  if (!self) return;
+  const target = others.get(id);
+  if (!target) return;
+  const dx = target.x - self.x;
+  const dn = target.north - self.north;
+  const distance = Math.round(Math.hypot(dx, dn));
+  const deltaFloor = target.floor - self.floor;
+  const elevation = Math.abs(deltaFloor) < 0.8
+    ? 'same level'
+    : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+  const area = areaFor(target, false);
+
+  const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
+  if (self.angle !== nextYaw) {
+    self.angle = nextYaw;
+    dirty = true;
+  }
+  updatePlace();
+
+  clearLocatedPin();
+  locatedVisitorId = id;
+  const pin = remotePins.get(id);
+  if (pin) {
+    pin.group.classList.add('is-located');
+    mapOthers.append(pin.group);
+  }
+  locateTimer = setTimeout(clearLocatedPin, 6000);
+
+  const summary = `${area} · ${distance}m away (${elevation})`;
+  if (mapExpanded) mapInspect.textContent = `${target.name} · ${summary}`;
+  showToast(`Locating ${target.name}`, summary);
+}
+
+function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const speaking = Boolean(micOn && player.speaking);
+  row.item.dataset.mic = String(micOn);
+  row.item.dataset.speaking = String(speaking);
+  if (speaking) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
+  } else if (micOn) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', t('voice.micOn'));
+  } else {
+    row.voiceBadge.removeAttribute('aria-label');
+    row.voiceBadge.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function visitorRow(player, own) {
+  const item = document.createElement('li');
   item.dataset.id = player.id;
-  item.dataset.mic = String(micOn);
-  item.dataset.speaking = String(speaking);
+  item.dataset.playerId = player.id;
   if (own) item.dataset.own = 'true';
+
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
   dot.style.setProperty('--avatar-color', player.color);
-  const nameSpan = document.createElement('span');
-  nameSpan.className = 'roster-name';
-  nameSpan.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
+  const info = document.createElement('span');
+  info.className = 'roster-info';
+
+  const name = document.createElement('span');
+  name.className = 'roster-name';
+  name.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
+
+  const areaEl = document.createElement('span');
+  areaEl.className = 'roster-area';
+  areaEl.textContent = areaFor(player, own);
+
+  info.append(name, areaEl);
+
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
-  if (speaking) voiceBadge.setAttribute('aria-label', t('voice.speaking'));
-  else if (micOn) voiceBadge.setAttribute('aria-label', t('voice.micOn'));
-  else voiceBadge.setAttribute('aria-hidden', 'true');
   voiceBadge.append(
     voiceBadgeIcon('icon-mic', 'voice-icon-mic'),
     voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
   );
-  item.append(dot, nameSpan, voiceBadge);
-  return item;
+
+  item.append(dot, info, voiceBadge);
+
+  let locateBtn = null;
+  if (!own) {
+    locateBtn = document.createElement('button');
+    locateBtn.type = 'button';
+    locateBtn.className = 'roster-locate';
+    locateBtn.textContent = 'Locate';
+    locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
+    locateBtn.addEventListener('click', () => locateVisitor(player.id));
+    item.append(locateBtn);
+  }
+  const row = { item, nameEl: name, areaEl, voiceBadge, locateBtn };
+  updateRosterRowVoice(row, player);
+  return row;
+}
+
+function updateRosterRowArea(player, own = false) {
+  const row = rosterRows.get(player.id);
+  if (!row) return;
+  const nextArea = areaFor(player, own);
+  if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
+}
+
+function refreshRosterAreas() {
+  rosterRefreshTimer = null;
+  lastRosterRefresh = performance.now();
+  if (self) updateRosterRowArea(self, true);
+  for (const player of others.values()) {
+    updateRosterRowArea(player, false);
+    const pin = remotePins.get(player.id);
+    if (pin) {
+      const area = areaFor(player, false);
+      pin.group.setAttribute('aria-label', `${player.name}, ${area}. Activate to locate.`);
+      pin.title.textContent = `${player.name} — ${area}`;
+    }
+  }
+}
+
+function scheduleRosterRefresh() {
+  const now = performance.now();
+  const elapsed = now - lastRosterRefresh;
+  if (elapsed >= ROSTER_REFRESH_MS) {
+    if (rosterRefreshTimer) {
+      clearTimeout(rosterRefreshTimer);
+      rosterRefreshTimer = null;
+    }
+    refreshRosterAreas();
+    return;
+  }
+  if (!rosterRefreshTimer) {
+    rosterRefreshTimer = setTimeout(refreshRosterAreas, ROSTER_REFRESH_MS - elapsed);
+  }
 }
 
 function updatePresence() {
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
-  roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
+  if (!self) return;
+
+  const activeIds = new Set([self.id, ...others.keys()]);
+  for (const [id, row] of rosterRows) {
+    if (!activeIds.has(id)) {
+      row.item.remove();
+      rosterRows.delete(id);
+    }
+  }
+
+  let selfRow = rosterRows.get(self.id);
+  if (!selfRow) {
+    selfRow = visitorRow(self, true);
+    rosterRows.set(self.id, selfRow);
+    roster.prepend(selfRow.item);
+  } else {
+    selfRow.nameEl.textContent = `${self.name}${t('hud.youSuffix')}`;
+    updateRosterRowArea(self, true);
+    updateRosterRowVoice(selfRow, self);
+  }
+
+  for (const player of others.values()) {
+    let row = rosterRows.get(player.id);
+    if (!row) {
+      row = visitorRow(player, false);
+      rosterRows.set(player.id, row);
+      roster.append(row.item);
+    } else {
+      row.nameEl.textContent = player.name;
+      updateRosterRowArea(player, false);
+      updateRosterRowVoice(row, player);
+    }
+  }
+}
+
+async function copyInviteLink() {
+  const url = window.location.href;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const probe = document.createElement('textarea');
+    probe.value = url;
+    probe.setAttribute('readonly', '');
+    probe.style.cssText = 'position:fixed;inset:0 auto auto -9999px;opacity:0;';
+    document.body.append(probe);
+    probe.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    probe.remove();
+  }
+  if (copied) {
+    showToast('Invite link copied', 'Share this room URL so friends can join the district.');
+  } else {
+    showToast('Copy room URL', url);
+  }
 }
 
 function applyVoiceState(id, mic, speaking) {
@@ -734,16 +1189,16 @@ function updatePlace() {
     const label = riding.kind === 'trolley' ? localizeTrolley(riding.vehicle) : localizeCableCar(riding.vehicle);
     if (place !== label) {
       place = label;
-      locationLabel.textContent = label;
-      routeName.textContent = riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar');
+      renderTextWithLang(locationLabel, label);
+      renderTextWithLang(routeName, riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'));
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
       place = area;
       const loc = localizeRegion(area);
-      locationLabel.textContent = loc.location;
-      routeName.textContent = loc.caption;
+      renderTextWithLang(locationLabel, loc.location);
+      renderTextWithLang(routeName, loc.caption);
     }
   }
   const easting = x.toFixed(2);
@@ -751,6 +1206,7 @@ function updatePlace() {
   mapMarker.setAttribute('cx', easting);
   mapMarker.setAttribute('cy', northing);
   mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
+  updateRosterRowArea(self, true);
   checkInteractions();
 }
 
@@ -820,13 +1276,16 @@ function say({ id, name, color, text }) {
 
 function arrive(packet) {
   self = packet.self;
+  clearRemotePins();
   for (const player of packet.players) {
     others.set(player.id, player);
     world.add(player);
+    upsertRemotePin(player);
   }
   updatePresence();
   updatePlace();
   setChatOpen(!coarsePointer.matches);
+  audioButton.before(motionButton);
   arrival.hidden = true;
   hud.hidden = false;
   document.body.classList.add('in-world');
@@ -879,6 +1338,11 @@ function returnToLanding(statusKey, rawMessage = null) {
   triggeredEvents.clear();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
+  clearTimeout(rosterRefreshTimer);
+  rosterRefreshTimer = null;
+  lastRosterRefresh = 0;
+  setMapExpanded(false);
+  clearRemotePins();
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
   emoteSelfBadge.hidden = true;
@@ -889,6 +1353,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastMove = 0;
   resetUnread();
   others.clear();
+  rosterRows.clear();
   roster.replaceChildren();
   roster.closest('details').open = false;
   audioSettings.open = false;
@@ -897,6 +1362,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
+  arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
@@ -950,17 +1416,29 @@ get('join-form').addEventListener('submit', event => {
       case 'join':
         others.set(packet.player.id, packet.player);
         world.add(packet.player);
+        upsertRemotePin(packet.player);
         updatePresence();
         break;
-      case 'move':
+      case 'move': {
+        const remote = others.get(packet.id);
+        if (remote) {
+          remote.x = packet.x;
+          remote.north = packet.north;
+          remote.floor = packet.floor;
+          remote.angle = packet.angle;
+          upsertRemotePin(remote);
+          scheduleRosterRefresh();
+        }
         world.update(packet);
         break;
+      }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
       case 'leave':
         voice.forget(packet.id);
         others.delete(packet.id);
+        removeRemotePin(packet.id);
         world.remove(packet.id);
         updatePresence();
         break;
@@ -1001,6 +1479,11 @@ voiceButton.addEventListener('click', event => {
   updateVoiceButton();
   releaseHudFocus(event);
 });
+shortcutsButton.addEventListener('click', event => {
+  setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
+  releaseHudFocus(event);
+});
+updateShortcutsUI();
 function unlockAudio() {
   if (self) cocoAudio.unlock();
   voice?.unlock();
@@ -1031,6 +1514,9 @@ micDeviceSelect.addEventListener('change', () => {
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshMicDevices();
+});
+motionButton.addEventListener('click', () => {
+  motion.toggle();
 });
 
 get('leave').addEventListener('click', () => {
@@ -1066,10 +1552,20 @@ spotAction.addEventListener('click', event => {
   triggerInteraction();
   releaseHudFocus(event);
 });
+inviteCopy.addEventListener('click', event => {
+  void copyInviteLink();
+  releaseHudFocus(event);
+});
+mapToggle.addEventListener('click', event => {
+  setMapExpanded(!mapExpanded);
+  releaseHudFocus(event);
+});
+mapBackdrop.addEventListener('click', () => setMapExpanded(false));
 
 window.addEventListener('keydown', event => {
   if (!self) return;
   if (event.key === 'Escape') {
+    if (mapExpanded) setMapExpanded(false);
     if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
       document.activeElement.blur();
     }
@@ -1077,11 +1573,7 @@ window.addEventListener('keydown', event => {
     releaseLook();
     return;
   }
-  if (
-    event.target instanceof HTMLInputElement
-    || event.target instanceof HTMLSelectElement
-    || event.target instanceof HTMLTextAreaElement
-  ) return;
+  if (isEditableTarget(event.target)) return;
   if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
     event.preventDefault();
     sendEmote(EMOTE_KEYS[event.code]);
@@ -1089,25 +1581,35 @@ window.addEventListener('keydown', event => {
   }
   if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
-    void voice?.toggle();
+    setMapExpanded(!mapExpanded);
     return;
   }
-  if (event.code === 'KeyE' && activeAction) {
-    event.preventDefault();
-    triggerInteraction();
+  if (event.code === 'KeyE') {
+    if (activeAction && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      triggerInteraction();
+    }
     return;
   }
   if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
+    return;
   }
-  if (!walkKeys.has(event.code)) return;
+  if (characterWalkKeys.has(event.code)) {
+    if (!canUseCharacterShortcuts(event)) return;
+    event.preventDefault();
+    keys.add(event.code);
+    return;
+  }
+  if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return;
   event.preventDefault();
   keys.add(event.code);
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
+canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
@@ -1177,9 +1679,11 @@ function aim(dx, dy) {
 
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
+  if (document.activeElement === chatInput) chatInput.blur();
   if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
     document.activeElement.blur();
   }
+  canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {
@@ -1272,13 +1776,12 @@ function walk(dt, time) {
 }
 
 let previous;
-let started;
 function tick(time) {
-  started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
+  const { ambientTime, ambientDt } = motion.step(dt);
   if (self) walk(dt, time);
-  world.frame((time - started) / 1_000, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self);
   if (self) {
     cocoAudio.update(
       dt,
