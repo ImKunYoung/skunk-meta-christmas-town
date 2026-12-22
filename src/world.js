@@ -25,7 +25,7 @@ const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
  * marigold-plum horizon mist, animated cosmic nebula clouds, delicate cyan-violet aurora ribbons,
  * multi-colored twinkling starfield, Milky Way stardust band, and luminous pearlescent moon!
  */
-function firmament() {
+export function firmament() {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       elapsed: { value: 0 },
@@ -39,7 +39,9 @@ function firmament() {
       lunar: { value: new THREE.Color('#ffefc2') },
     },
     vertexShader: `varying vec3 sky; void main() {
-      sky = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      sky = position;
+      vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      gl_Position = pos.xyww;
     }`,
     fragmentShader: `
       uniform float elapsed;
@@ -90,28 +92,34 @@ function firmament() {
         col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
 
         // Subtle shimmering fantasy aurora ribbons high across the violet dome
-        float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
-        float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
-        vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
-        col += aurCol * aur * 0.24;
+        if (h > 0.12) {
+          float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
+          float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
+          vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
+          col += aurCol * aur * 0.24;
+        }
 
         // Diagonal Milky Way stardust veil
-        float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
-        float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
-        col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+        if (h > 0.05) {
+          float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
+          float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
+          col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+        }
 
         // Multi-scale twinkling colorful stars
-        for (int layer = 0; layer < 2; layer++) {
-          float scale = layer == 0 ? 190.0 : 340.0;
-          vec2 cell = uv * vec2(scale, scale * 1.15);
-          vec2 id = floor(cell);
-          float rnd = hash(id + float(layer) * 19.3);
-          vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
-          float dist = length(fract(cell) - 0.5 - off * 0.62);
-          float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
-          float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
-          vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
-          col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+        if (h > 0.02) {
+          for (int layer = 0; layer < 2; layer++) {
+            float scale = layer == 0 ? 190.0 : 340.0;
+            vec2 cell = uv * vec2(scale, scale * 1.15);
+            vec2 id = floor(cell);
+            float rnd = hash(id + float(layer) * 19.3);
+            vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
+            float dist = length(fract(cell) - 0.5 - off * 0.62);
+            float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
+            float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
+            vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
+            col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+          }
         }
 
         // Luminous pearlescent Full Moon with warm golden-violet corona halo
@@ -127,10 +135,16 @@ function firmament() {
       }
     `,
     side: THREE.BackSide,
+    transparent: false,
+    depthTest: true,
     depthWrite: false,
+    depthFunc: THREE.LessEqualDepth,
     toneMapped: false,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
+  mesh.renderOrder = 1000;
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 /**
