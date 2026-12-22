@@ -1,7 +1,7 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
-import { createWorld } from './world.js';
+import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
@@ -867,7 +867,9 @@ function tick(time) {
 }
 
 async function openDistrict() {
+  let pendingCity;
   try {
+    pendingCity = preloadCity();
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -877,11 +879,12 @@ async function openDistrict() {
         }
       }
     });
-    await world.load();
+    await world.load(pendingCity);
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
+    pendingCity?.dispose();
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
   }
