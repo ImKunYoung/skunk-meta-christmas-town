@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import district from '../shared/district.json' with { type: 'json' };
+import { TROLLEY_SPECS } from '../shared/transit.js';
+import {
+  BENCH_LABEL_KO,
+  BENCH_NAME_EN,
+  CABLECAR_LABELS,
+  EVENT_EN,
+  getLocale,
+  localizeBench,
+  localizeCableCar,
+  localizeEvent,
+  localizeNpc,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+  localizeTerminal,
+  localizeTrolley,
+  MESSAGES,
+  NPC_EN,
+  setLocale,
+  SPOT_EN,
+  SPOT_KO,
+  STATION_LABELS,
+  STORAGE_KEY,
+  subscribe,
+  t,
+  toggleLocale,
+} from '../src/i18n.js';
+
+const HANGUL = /[가-힣]/;
+
+test('every NPC in shared/district.json has a complete English overlay with zero Hangul', () => {
+  assert.equal(district.npcs.length, 57);
+  for (const npc of district.npcs) {
+    assert.ok(NPC_EN[npc.id], `Missing NPC_EN overlay for ${npc.id}`);
+    const en = localizeNpc(npc, 'en');
+    assert.ok(en.role.trim().length > 0, `Empty English role for ${npc.id}`);
+    assert.equal(en.lines.length, npc.lines.length, `Line count mismatch for ${npc.id}`);
+    assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN name for ${npc.id}: ${en.name}`);
+    assert.ok(!HANGUL.test(en.role), `Hangul leaked in EN role for ${npc.id}: ${en.role}`);
+    for (const line of en.lines) {
+      assert.ok(line.trim().length > 0, `Empty English line for ${npc.id}`);
+      assert.ok(!HANGUL.test(line), `Hangul leaked in EN dialogue for ${npc.id}: ${line}`);
+    }
+    const ko = localizeNpc(npc, 'ko');
+    assert.equal(ko.role, npc.role);
+    assert.deepEqual(ko.lines, npc.lines);
+  }
+});
+
+test('every street event in shared/district.json has complete EN and clean KO localization', () => {
+  assert.equal(district.events.length, 71);
+  for (const ev of district.events) {
+    assert.ok(EVENT_EN[ev.id], `Missing EVENT_EN overlay for ${ev.id}`);
+    const en = localizeEvent(ev, 'en');
+    assert.ok(en.title.trim().length > 0, `Empty EN title for ${ev.id}`);
+    assert.ok(en.detail.trim().length > 0, `Empty EN detail for ${ev.id}`);
+    assert.ok(!HANGUL.test(en.title), `Hangul leaked in EN event title for ${ev.id}: ${en.title}`);
+    assert.ok(!HANGUL.test(en.detail), `Hangul leaked in EN event detail for ${ev.id}: ${en.detail}`);
+
+    const ko = localizeEvent(ev, 'ko');
+    assert.ok(HANGUL.test(ko.title), `Expected Korean event title for ${ev.id}, got: ${ko.title}`);
+    assert.ok(!ko.title.includes(' · '), `Mixed concatenation remained in KO event title for ${ev.id}: ${ko.title}`);
+    assert.ok(HANGUL.test(ko.detail), `Expected Korean event detail for ${ev.id}`);
+  }
+});
+
+test('every interactive spot in shared/district.json has complete EN and KO overlays', () => {
+  assert.equal(district.spots.length, 27);
+  for (const spot of district.spots) {
+    assert.ok(SPOT_EN[spot.id], `Missing SPOT_EN overlay for ${spot.id}`);
+    assert.ok(SPOT_KO[spot.id], `Missing SPOT_KO overlay for ${spot.id}`);
+
+    const en = localizeSpot(spot, 'en');
+    assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN spot name for ${spot.id}: ${en.name}`);
+    assert.ok(!HANGUL.test(en.subtitle), `Hangul leaked in EN spot subtitle for ${spot.id}: ${en.subtitle}`);
+    assert.ok(!HANGUL.test(en.action), `Hangul leaked in EN spot action for ${spot.id}: ${en.action}`);
+
+    const ko = localizeSpot(spot, 'ko');
+    assert.ok(HANGUL.test(ko.subtitle), `Expected Korean subtitle for ${spot.id}: ${ko.subtitle}`);
+    assert.ok(HANGUL.test(ko.action), `Expected Korean action for ${spot.id}: ${ko.action}`);
+  }
+});
+
+test('every Korean-named bench has an EN overlay and every bench label has a KO translation', () => {
+  assert.equal(district.benches.length, 176);
+  const koBenches = district.benches.filter(b => HANGUL.test(b.name));
+  assert.equal(koBenches.length, 36);
+  for (const bench of koBenches) {
+    assert.ok(BENCH_NAME_EN[bench.id], `Missing BENCH_NAME_EN overlay for ${bench.id}`);
+  }
+  for (const bench of district.benches) {
+    const en = localizeBench(bench, 'en');
+    assert.ok(!HANGUL.test(en.name), `Hangul leaked in EN bench name for ${bench.id}: ${en.name}`);
+    assert.ok(!HANGUL.test(en.label), `Hangul leaked in EN bench label for ${bench.id}: ${en.label}`);
+
+    assert.ok(BENCH_LABEL_KO[bench.label], `Missing KO translation for bench label "${bench.label}"`);
+    const ko = localizeBench(bench, 'ko');
+    assert.ok(HANGUL.test(ko.label), `Expected Korean bench label for ${bench.id}: ${ko.label}`);
+    assert.ok(!ko.name.includes(' · '), `Mixed concatenation remained in KO bench name for ${bench.id}: ${ko.name}`);
+  }
+});
+
+test('transit vehicles, stations, cable car lines, and all walk/quad regions localize cleanly without Hangul in EN', () => {
+  for (const spec of TROLLEY_SPECS) {
+    const en = localizeTrolley(spec, 'en');
+    const ko = localizeTrolley(spec, 'ko');
+    assert.ok(!HANGUL.test(en), `Hangul leaked in EN trolley ${spec.id}: ${en}`);
+    assert.ok(HANGUL.test(ko), `Expected Korean trolley name for ${spec.id}: ${ko}`);
+  }
+
+  for (const st of district.transit.trolley.stations) {
+    assert.ok(STATION_LABELS[st.id], `Missing STATION_LABELS entry for ${st.id}`);
+    const en = localizeStation(st, 'en');
+    const ko = localizeStation(st, 'ko');
+    assert.ok(!HANGUL.test(en), `Hangul leaked in EN station ${st.id}: ${en}`);
+    assert.ok(HANGUL.test(ko), `Expected Korean station name for ${st.id}: ${ko}`);
+  }
+
+  for (const line of district.transit.cablecars) {
+    assert.ok(CABLECAR_LABELS[line.id], `Missing CABLECAR_LABELS entry for ${line.id}`);
+    assert.ok(!HANGUL.test(localizeCableCar(line, 'en')));
+    assert.ok(HANGUL.test(localizeCableCar(line, 'ko')));
+    for (const endKey of ['start', 'end']) {
+      const enTerm = localizeTerminal(line.id, endKey, line[endKey].name, 'en');
+      const koTerm = localizeTerminal(line.id, endKey, line[endKey].name, 'ko');
+      assert.ok(!HANGUL.test(enTerm), `Hangul leaked in EN terminal ${line.id}:${endKey}: ${enTerm}`);
+      assert.ok(HANGUL.test(koTerm), `Expected Korean terminal ${line.id}:${endKey}: ${koTerm}`);
+    }
+  }
+
+  const regions = new Set([
+    ...district.walks.map(w => w[0]),
+    ...(district.quads ?? []).map(q => q[0]),
+  ]);
+  for (const area of regions) {
+    const en = localizeRegion(area, 'en');
+    assert.ok(!HANGUL.test(en.location), `Hangul leaked in EN region location for ${area}: ${en.location}`);
+    assert.ok(!HANGUL.test(en.caption), `Hangul leaked in EN region caption for ${area}: ${en.caption}`);
+  }
+});
+
+test('UI message catalogs match across EN and KO and locale state notifies subscribers and persists', () => {
+  const enKeys = Object.keys(MESSAGES.en).sort();
+  const koKeys = Object.keys(MESSAGES.ko).sort();
+  assert.deepEqual(koKeys, enKeys, 'EN and KO message catalogs must contain identical keys');
+  for (const key of enKeys) {
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en[${key}]`);
+  }
+  assert.ok(!MESSAGES.en['status.ready'].includes('4x Coco Wonderland'));
+
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  const prevDoc = globalThis.document;
+  globalThis.localStorage = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  globalThis.document = { documentElement: { lang: 'en' } };
+  try {
+    setLocale('en');
+    assert.equal(getLocale(), 'en');
+    assert.equal(globalThis.document.documentElement.lang, 'en');
+
+    const seen = [];
+    const unsubscribe = subscribe(loc => seen.push(loc));
+    assert.equal(toggleLocale(), 'ko');
+    assert.equal(getLocale(), 'ko');
+    assert.equal(store.get(STORAGE_KEY), 'ko');
+    assert.equal(globalThis.document.documentElement.lang, 'ko');
+    assert.equal(t('hud.leave'), '나가기');
+
+    assert.equal(toggleLocale(), 'en');
+    assert.equal(getLocale(), 'en');
+    assert.equal(store.get(STORAGE_KEY), 'en');
+    assert.equal(globalThis.document.documentElement.lang, 'en');
+    assert.equal(t('hud.leave'), 'Leave');
+    assert.deepEqual(seen, ['ko', 'en']);
+    unsubscribe();
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.document = prevDoc;
+  }
+});
+
+test('3D presentation slides use live district.json counts and contain zero Hangul in EN', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.ok(!worldSrc.includes('43명의'), 'Stale hardcoded 43 NPC count must be removed');
+  assert.ok(!worldSrc.includes('30개 골목'), 'Stale hardcoded 30 event count must be removed');
+  assert.ok(!worldSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
+  assert.ok(!worldSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
+  assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
+  assert.ok(worldSrc.includes('eventDefs.length'), 'Event count must be derived dynamically');
+  assert.ok(worldSrc.includes('benchDefs.length'), 'Bench count must be derived dynamically');
+  assert.ok(worldSrc.includes('entranceDefs.length'), 'Entrance count must be derived dynamically');
+});

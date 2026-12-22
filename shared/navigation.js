@@ -3,6 +3,8 @@ import district from './district.json' with { type: 'json' };
 export const { spawns, walks } = district;
 export const quads = district.quads ?? [];
 const obbs = district.obbs ?? [];
+export const entrances = district.entrances ?? [];
+export const interiors = district.interiors ?? [];
 export const benches = district.benches ?? [];
 export const spots = district.spots ?? [];
 export const events = district.events ?? [];
