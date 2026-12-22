@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#170f29" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/assets/ciudad.glb?v=20261220-coco-wonderland" as="fetch" crossorigin="anonymous" />
     <title>Coco · Land of the Dead</title>
     <script type="module" src="/src/main.js"></script>
   </head>
@@ -70,11 +71,11 @@
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
             <ul id="roster" aria-label="Visitors in the district"></ul>
           </details>
-          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Music and sound" aria-pressed="true">
+          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="audio-label">Music on</span>
           </button>
-          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-label="Microphone" aria-pressed="false">
+          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="mic-label">Mic off</span>
           </button>

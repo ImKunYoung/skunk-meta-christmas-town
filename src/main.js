@@ -1,7 +1,7 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
-import { createWorld } from './world.js';
+import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
@@ -115,7 +115,7 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, station }
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
@@ -286,7 +286,7 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle, station: b.station };
+    riding = { kind: b.kind, vehicle: b.vehicle };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -486,7 +486,7 @@ function updatePresence() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    const label = riding.vehicle.name;
     if (place !== label) {
       place = label;
       locationLabel.textContent = label;
@@ -538,6 +538,8 @@ function arrive(packet) {
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
+  document.body.classList.add('in-world');
+  window.scrollTo(0, 0);
   hudTitle.focus({ preventScroll: true });
 }
 
@@ -577,6 +579,7 @@ function returnToLanding(message) {
   world.clear();
   hud.hidden = true;
   arrival.hidden = false;
+  document.body.classList.remove('in-world');
   entryButton.disabled = false;
   entryStatus.textContent = message;
   visitorName.focus({ preventScroll: true });
@@ -866,7 +869,9 @@ function tick(time) {
 }
 
 async function openDistrict() {
+  let pendingCity;
   try {
+    pendingCity = preloadCity();
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -876,11 +881,12 @@ async function openDistrict() {
         }
       }
     });
-    await world.load();
+    await world.load(pendingCity);
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
+    pendingCity?.dispose();
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
   }
