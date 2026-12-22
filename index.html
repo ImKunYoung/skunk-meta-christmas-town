@@ -28,11 +28,30 @@
       <symbol id="icon-mic" viewBox="0 0 24 24">
         <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </symbol>
+      <symbol id="icon-voice" viewBox="0 0 24 24">
+        <path d="M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-speaking" viewBox="0 0 24 24">
+        <path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </symbol>
       <symbol id="icon-music" viewBox="0 0 24 24">
         <path d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
       <symbol id="icon-compass" viewBox="0 0 24 24">
         <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="icon-minus" viewBox="0 0 24 24">
+        <path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="m8.5 12.2 2.4 2.4 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-circle" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/>
       </symbol>
       <symbol id="icon-keys" viewBox="0 0 24 24">
         <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -122,7 +141,10 @@
           <div class="presence">
             <details class="plaque presence-card">
               <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
-              <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
+              <div class="roster-popover">
+                <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
+                <p id="voice-range-hint" class="roster-footer"></p>
+              </div>
             </details>
             <button id="nav-pad-toggle" type="button" class="plaque button-quiet" aria-controls="nav-pad" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
@@ -138,6 +160,10 @@
             <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
               <span id="audio-label">Music off</span>
+            </button>
+            <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              <span id="voice-label">Voice on</span>
             </button>
             <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -184,7 +210,7 @@
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
           <p id="mic-status" class="plaque" role="status"></p>
           <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
-          <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> turn <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> tilt <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> map <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+          <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> turn <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> tilt <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> <span data-i18n="controls.mute">mute</span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
         </div>
       </div>
 
@@ -228,40 +254,27 @@
           </div>
         </div>
 
-        <aside id="district-map" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
+        <aside id="route-card" class="route plaque" role="button" tabindex="0" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
           <div class="route-header">
             <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-            <button id="map-toggle" type="button" class="map-toggle" aria-expanded="false" aria-label="Expand district map" title="Expand map (M)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use id="map-toggle-icon" href="#icon-expand"/></svg>
+            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" title="Open District Map (J)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
             </button>
           </div>
-          <div id="route-stage" class="route-stage">
-            <canvas id="district-base" class="route-base" aria-hidden="true"></canvas>
-            <svg id="district-plan" class="route-map" role="img" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
-              <g transform="scale(1 -1)">
-                <g id="map-regions"></g>
-                <g id="map-spots"></g>
-                <g id="map-others"></g>
-                <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
-                <circle id="map-marker" r="3.2"/>
-              </g>
-            </svg>
-          </div>
-          <div class="route-footer">
-            <span id="route-name" lang="es">Puente de Flores</span>
-            <span id="map-inspect" class="map-inspect" aria-live="polite">Hover or focus a pin · Press M or Esc to close</span>
-          </div>
-          <div class="map-legend" aria-hidden="true">
-            <span><i class="legend-dot legend-self"></i>You</span>
-            <span><i class="legend-dot legend-other"></i>Visitor</span>
-            <span><i class="legend-dot legend-spot"></i>Landmark</span>
-            <span><i class="legend-line legend-trolley"></i>Trolley</span>
-            <span><i class="legend-line legend-cable"></i>Cable car</span>
-          </div>
+          <svg id="district-plan" class="route-map" aria-hidden="true">
+            <g transform="scale(1 -1)">
+              <g id="map-regions"></g>
+              <g id="map-visitors"></g>
+              <g id="map-waypoint"></g>
+              <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
+              <circle id="map-marker" r="3.2"/>
+            </g>
+          </svg>
+          <span id="route-name" lang="es">Puente de Flores</span>
+          <span id="route-waypoint" class="route-waypoint" hidden></span>
         </aside>
       </div>
 
-      <div id="map-backdrop" class="map-backdrop" hidden></div>
       <span class="reticle" aria-hidden="true"></span>
       <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
       <section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" hidden>
@@ -296,6 +309,143 @@
         <button id="touch-mode-toggle" type="button" class="plaque button-quiet touch-mode-toggle" aria-pressed="false">Tap pad</button>
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint" id="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
+      </div>
+      <div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
+        <div id="district-map-backdrop" class="map-modal-backdrop"></div>
+        <div class="map-modal-shell">
+          <header class="map-modal-header">
+            <div class="map-modal-heading">
+              <h2 id="district-map-title">District Map</h2>
+              <span class="eyebrow map-modal-subtitle">NOCTURNAL ATLAS · 145 AREAS</span>
+            </div>
+            <div class="map-modal-actions">
+              <span class="map-shortcut-pill">J / Esc</span>
+              <button id="district-map-close" type="button" class="map-icon-btn" aria-label="Close district map">
+                <svg aria-hidden="true"><use href="#icon-close"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <div class="map-modal-body">
+            <div class="map-main-col">
+              <div id="map-filter-bar" class="map-filter-bar" role="group" aria-label="Filter map markers">
+                <button type="button" class="map-filter-chip is-active" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="map-filter-chip" data-filter="transit" aria-pressed="false">Transit</button>
+                <button type="button" class="map-filter-chip" data-filter="cafes" aria-pressed="false">Cafes</button>
+                <button type="button" class="map-filter-chip" data-filter="shrines" aria-pressed="false">Shrines &amp; Culture</button>
+                <button type="button" class="map-filter-chip" data-filter="shops" aria-pressed="false">Shops &amp; Markets</button>
+                <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false">Visitors</button>
+              </div>
+
+              <div id="district-map-stage" class="map-stage">
+                <svg id="district-map-svg" class="map-canvas-svg" role="img" aria-label="Interactive map of the Land of the Dead">
+                  <defs>
+                    <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
+                    </pattern>
+                  </defs>
+                  <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
+                  <g transform="scale(1 -1)">
+                    <g id="modal-map-regions"></g>
+                  </g>
+                  <g id="modal-map-transit"></g>
+                  <g id="modal-map-landmarks"></g>
+                  <g id="modal-map-visitors"></g>
+                  <g id="modal-map-waypoint"></g>
+                  <g id="modal-map-self" class="map-self-marker">
+                    <g class="pin-scale-group">
+                      <polygon class="self-arrow" points="0,-11 8,8 0,4 -8,8"/>
+                    </g>
+                  </g>
+                </svg>
+
+                <div class="map-zoom-controls" role="group" aria-label="Map zoom controls">
+                  <button id="map-zoom-in" type="button" class="map-zoom-btn" aria-label="Zoom in" title="Zoom in">
+                    <svg aria-hidden="true"><use href="#icon-plus"/></svg>
+                  </button>
+                  <button id="map-zoom-out" type="button" class="map-zoom-btn" aria-label="Zoom out" title="Zoom out">
+                    <svg aria-hidden="true"><use href="#icon-minus"/></svg>
+                  </button>
+                  <div class="map-zoom-divider"></div>
+                  <button id="map-zoom-reset" type="button" class="map-zoom-reset">Reset</button>
+                </div>
+
+                <div id="map-detail-card" class="map-detail-card" hidden>
+                  <div class="map-detail-text">
+                    <div class="map-detail-top">
+                      <strong id="map-detail-title"></strong>
+                      <button id="map-detail-close" type="button" class="map-detail-dismiss" aria-label="Dismiss selection">
+                        <svg aria-hidden="true"><use href="#icon-close"/></svg>
+                      </button>
+                    </div>
+                    <p id="map-detail-meta" class="map-detail-meta"></p>
+                    <p id="map-detail-extra" class="map-detail-extra" hidden></p>
+                  </div>
+                  <button id="map-detail-waypoint" type="button" class="map-waypoint-btn">Set Waypoint</button>
+                </div>
+              </div>
+
+              <div class="map-legend" aria-label="Map legend">
+                <div class="map-legend-items">
+                  <span class="legend-item"><span class="legend-swatch swatch-walk"></span>Walkways</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-sky"></span>Skyways</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-trolley"></span>Trolley</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-cable"></span>Cable Car</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-station"></span>Station</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-landmark"></span>Landmark</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-visitor"></span>Visitors</span>
+                </div>
+                <span class="map-legend-hint">Drag to pan · Click pin to inspect</span>
+              </div>
+            </div>
+
+            <aside class="map-sidebar" aria-label="Exploration journal and visitors">
+              <div class="map-sidebar-tabs" role="tablist">
+                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal">Journal</button>
+                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors">Visitors (1)</button>
+              </div>
+
+              <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">
+                <div class="journal-progress">
+                  <div class="progress-row">
+                    <div class="progress-labels">
+                      <span>Landmarks</span>
+                      <span id="journal-landmark-count" class="progress-value-gold">0 / 27</span>
+                    </div>
+                    <div class="progress-track"><div id="journal-landmark-bar" class="progress-fill-gold"></div></div>
+                  </div>
+                  <div class="progress-row">
+                    <div class="progress-labels">
+                      <span>Walking Events</span>
+                      <span id="journal-event-count" class="progress-value-teal">0 / 71</span>
+                    </div>
+                    <div class="progress-track"><div id="journal-event-bar" class="progress-fill-teal"></div></div>
+                  </div>
+                </div>
+
+                <div class="journal-controls">
+                  <div class="journal-subtabs" role="group" aria-label="Journal entry type">
+                    <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (27)</button>
+                    <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (71)</button>
+                  </div>
+                  <div class="journal-filter-row">
+                    <select id="journal-district-filter" class="journal-select" aria-label="Filter by district"></select>
+                    <label class="journal-toggle">
+                      <input id="journal-undiscovered-only" type="checkbox" />
+                      <span>Undiscovered</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div id="journal-list" class="sidebar-scroll"></div>
+              </div>
+
+              <div id="map-panel-visitors" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-visitors" hidden>
+                <div id="modal-visitors-list" class="sidebar-scroll"></div>
+              </div>
+            </aside>
+          </div>
+        </div>
       </div>
       </section>
 

@@ -97,8 +97,8 @@ export function computeMapTransform(viewBox, cssWidth, cssHeight) {
     scale,
     offsetX,
     offsetY,
-    projectX: wx => offsetX + (wx - viewBox.x) * scale,
-    projectY: wn => offsetY + (-wn - viewBox.y) * scale,
+    projectX: (wx) => offsetX + (wx - viewBox.x) * scale,
+    projectY: (wn) => offsetY + (-wn - viewBox.y) * scale,
   };
 }
 
@@ -193,7 +193,13 @@ export function renderMinimapCanvas(canvasEl, mapData, cssWidth, cssHeight, dpr 
   return true;
 }
 
-export function createRemotePinCoalescer({ getPlayer, getPin, onMissingPin, applyTransform, applyMetadata }) {
+export function createRemotePinCoalescer({
+  getPlayer,
+  getPin,
+  onMissingPin,
+  applyTransform,
+  applyMetadata,
+}) {
   const dirtyIds = new Set();
 
   function markDirty(id) {

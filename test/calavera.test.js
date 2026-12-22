@@ -1,6 +1,6 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
+import test from 'node:test';
+import { Color, Matrix4, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three';
 import {
   addPiece,
   boneMat,
@@ -14,7 +14,7 @@ import {
   shoeMat,
   torsoGeo,
 } from '../src/calavera.js';
-import { createCharacter } from '../src/character.js';
+import { createCharacter, createCharacterSystem } from '../src/character.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
@@ -107,7 +107,9 @@ test('projectNameplate skips redundant label.hidden writes when visibility is un
   let hiddenWrites = 0;
   const label = {
     style: { transform: '' },
-    get hidden() { return hidden; },
+    get hidden() {
+      return hidden;
+    },
     set hidden(v) {
       hiddenWrites += 1;
       hidden = Boolean(v);
@@ -226,7 +228,10 @@ test('createNpcSystem reuses shared geometries and projects nameplates within 15
     // Verify NPC instanced batches reuse shared headGeo, boxGeo, torsoGeo
     const foundGeos = new Set();
     scene.traverse((obj) => {
-      if (obj.isMesh && (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)) {
+      if (
+        obj.isMesh &&
+        (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)
+      ) {
         foundGeos.add(obj.geometry);
       }
     });
@@ -253,5 +258,508 @@ test('createNpcSystem reuses shared geometries and projects nameplates within 15
 
     npcSystem.update(0.6, 0.016, camera, 1200, 800);
     assert.equal(first.label.hidden, true);
+  });
+});
+
+function makeVisitor(index, overrides = {}) {
+  const palette = ['#e64980', '#22b8cf', '#fab005', '#40c057', '#7950f2', '#fd7e14'];
+  return {
+    id: `v-${index}`,
+    name: `Visitor ${index}`,
+    color: palette[index % palette.length],
+    x: (index % 6) * 2 - 5,
+    north: 8 + Math.floor(index / 6) * 2,
+    floor: 0,
+    angle: (index * 0.35) % (Math.PI * 2),
+    ...overrides,
+  };
+}
+
+test('createCharacterSystem batches 23 remote visitors into 11 InstancedMeshes, 0 uninstanced Meshes, and 7 materials', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    for (let i = 0; i < 23; i++) {
+      sys.add(makeVisitor(i));
+    }
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 5);
+    camera.lookAt(0, 1.2, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    sys.animate(camera, 1280, 720, 1 / 60);
+
+    let instancedMeshes = 0;
+    let uninstancedMeshes = 0;
+    let totalInstances = 0;
+    const materials = new Set();
+
+    scene.traverse((obj) => {
+      if (obj === scene) return;
+      if (obj.isInstancedMesh) {
+        instancedMeshes += 1;
+        assert.equal(
+          obj.frustumCulled,
+          false,
+          'InstancedMesh batches must have frustumCulled = false',
+        );
+        materials.add(obj.material);
+        totalInstances += obj.count;
+      } else if (obj.isMesh) {
+        uninstancedMeshes += 1;
+      }
+    });
+
+    assert.equal(instancedMeshes, 11, 'expected exactly 11 InstancedMesh draw calls');
+    assert.equal(uninstancedMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
+    assert.equal(materials.size, 7, 'expected 7 distinct materials across all remote visitors');
+    assert.equal(
+      totalInstances,
+      23 * 23,
+      'expected 23 pieces * 23 visible visitors = 529 packed instances',
+    );
+  });
+});
+
+test('createCharacterSystem applies 180m distance and frustum culling while continuing position interpolation', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    const batches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) batches.push(obj);
+    });
+
+    const visitor = sys.add(makeVisitor(0, { x: 0, north: 10, floor: 0, angle: 0 }));
+    sys.update({ id: 'v-0', x: 10, north: 20, floor: 0, angle: 1.0 });
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    // Distance > 180m away
+    camera.position.set(500, 10, 500);
+    camera.lookAt(500, 10, 400);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const x0 = visitor.x;
+    const z0 = visitor.z;
+    const rot0 = visitor.rotY;
+    sys.animate(camera, 1280, 720, 0.1);
+
+    assert.equal(
+      batches.reduce((s, im) => s + im.count, 0),
+      0,
+      'expected 0 active instances beyond 180m',
+    );
+    assert.ok(
+      batches.every((im) => !im.visible),
+      'expected all empty batches hidden',
+    );
+    assert.ok(visitor.x > x0 + 1, 'culled visitor must continue interpolating x toward target');
+    assert.ok(visitor.z < z0 - 1, 'culled visitor must continue interpolating z toward target');
+    assert.notEqual(visitor.rotY, rot0, 'culled visitor must continue interpolating heading');
+
+    // Move camera near visitor, facing directly at them
+    camera.position.set(visitor.x, visitor.y + 1.6, visitor.z + 5);
+    camera.lookAt(visitor.x, visitor.y + 1.0, visitor.z);
+    camera.updateMatrixWorld();
+    sys.animate(camera, 1280, 720, 1 / 60);
+
+    assert.equal(
+      batches.reduce((s, im) => s + im.count, 0),
+      23,
+      'expected 23 active instances when in view',
+    );
+    assert.ok(
+      batches.every((im) => im.visible),
+      'expected all batches visible',
+    );
+
+    // Turn camera 180 degrees away (off-frustum)
+    camera.lookAt(visitor.x, visitor.y + 1.6, visitor.z + 50);
+    camera.updateMatrixWorld();
+    sys.animate(camera, 1280, 720, 1 / 60);
+
+    assert.equal(
+      batches.reduce((s, im) => s + im.count, 0),
+      0,
+      'expected 0 active instances when off-frustum',
+    );
+    assert.ok(
+      batches.every((im) => !im.visible),
+      'expected all empty batches hidden when off-frustum',
+    );
+  });
+});
+
+test('createCharacterSystem keeps coat instanceColor synchronized across culling shifts', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    const colorBatches = [];
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh && obj.instanceColor) colorBatches.push(obj);
+    });
+    assert.equal(
+      colorBatches.length,
+      3,
+      'expected 3 coat-tinted InstancedMesh buckets (torso, arms, head accent)',
+    );
+
+    sys.add(makeVisitor(0, { id: 'a', color: '#ff2244', x: -100, north: 0, floor: 0, angle: 0 }));
+    sys.add(makeVisitor(1, { id: 'b', color: '#22ccff', x: 100, north: 0, floor: 0, angle: 0 }));
+
+    const camera = new PerspectiveCamera(35, 1, 0.1, 1400);
+    const readColor = new Color();
+    const expectedA = new Color('#ff2244');
+    const expectedB = new Color('#22ccff');
+
+    // Focus tightly on visitor A
+    camera.position.set(-100, 1.4, 4);
+    camera.lookAt(-100, 1.1, 0);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    sys.animate(camera, 800, 800, 1 / 60);
+
+    for (const im of colorBatches) {
+      assert.ok(im.count > 0);
+      for (let k = 0; k < im.count; k++) {
+        im.getColorAt(k, readColor);
+        assert.ok(
+          Math.abs(readColor.r - expectedA.r) < 1e-4 &&
+            Math.abs(readColor.g - expectedA.g) < 1e-4 &&
+            Math.abs(readColor.b - expectedA.b) < 1e-4,
+          'expected visitor A coat color in packed slot',
+        );
+      }
+    }
+
+    // Switch focus tightly to visitor B
+    camera.position.set(100, 1.4, 4);
+    camera.lookAt(100, 1.1, 0);
+    camera.updateMatrixWorld();
+    sys.animate(camera, 800, 800, 1 / 60);
+
+    for (const im of colorBatches) {
+      assert.ok(im.count > 0);
+      for (let k = 0; k < im.count; k++) {
+        im.getColorAt(k, readColor);
+        assert.ok(
+          Math.abs(readColor.r - expectedB.r) < 1e-4 &&
+            Math.abs(readColor.g - expectedB.g) < 1e-4 &&
+            Math.abs(readColor.b - expectedB.b) < 1e-4,
+          'expected visitor B coat color in packed slot after focus switch',
+        );
+      }
+    }
+  });
+});
+
+test('createCharacterSystem grows instance buffers safely when occupancy exceeds initial capacity', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 2 });
+    assert.equal(sys.capacity, 2);
+
+    for (let i = 0; i < 5; i++) {
+      sys.add(makeVisitor(i, { x: i - 2, north: 10, floor: 0, angle: 0 }));
+    }
+    assert.ok(sys.capacity >= 5);
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 5);
+    camera.lookAt(0, 1.2, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    sys.animate(camera, 1280, 720, 1 / 60);
+
+    let batchCount = 0;
+    let totalInstances = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) {
+        batchCount += 1;
+        totalInstances += obj.count;
+      }
+    });
+    assert.equal(batchCount, 11, 'expected still 11 InstancedMesh batches after capacity growth');
+    assert.equal(totalInstances, 5 * 23, 'expected all 5 visitors * 23 pieces packed after growth');
+  });
+});
+
+test('createCharacterSystem matches createCharacter piece world matrices across walk and all 4 emotes', () => {
+  const emotes = [null, 'wave', 'clap', 'cheer', 'heart'];
+
+  for (const emote of emotes) {
+    withMockDom(({ namesContainer }) => {
+      const refScene = new Scene();
+      const batchScene = new Scene();
+      const player = {
+        id: 'p1',
+        name: 'Hector',
+        color: '#ff8800',
+        x: 2.5,
+        north: 9.0,
+        floor: 0.5,
+        angle: 0.7,
+      };
+
+      const origNow = performance.now;
+      let fakeNow = 1000;
+      performance.now = () => fakeNow;
+      try {
+        const refChar = createCharacter(refScene, namesContainer, player);
+        const batchSys = createCharacterSystem(batchScene, namesContainer);
+        batchSys.add(player);
+
+        if (emote) {
+          refChar.triggerEmote(emote);
+          batchSys.triggerEmote('p1', emote);
+        }
+
+        // Move target slightly so walk cycle is active too
+        const nextPose = { id: 'p1', x: 4.0, north: 11.0, floor: 0.5, angle: 1.1 };
+        refChar.update(nextPose);
+        batchSys.update(nextPose);
+
+        const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+        camera.position.set(3, 2, 0);
+        camera.lookAt(3, 1.5, -10);
+        camera.updateMatrixWorld();
+        camera.updateProjectionMatrix();
+
+        // Advance several frames into the emote curve
+        for (let step = 0; step < 8; step++) {
+          fakeNow += 50;
+          refChar.animate(camera, 1280, 720, 0.05);
+          batchSys.animate(camera, 1280, 720, 0.05);
+        }
+
+        refScene.updateMatrixWorld(true);
+        const refMatrices = [];
+        refScene.traverse((obj) => {
+          if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+        });
+
+        const batchMatrices = [];
+        const tmp = new Matrix4();
+        batchScene.traverse((obj) => {
+          if (obj.isInstancedMesh) {
+            for (let k = 0; k < obj.count; k++) {
+              obj.getMatrixAt(k, tmp);
+              batchMatrices.push(tmp.clone());
+            }
+          }
+        });
+
+        assert.equal(refMatrices.length, 23);
+        assert.equal(batchMatrices.length, 23);
+
+        // Every reference mesh world matrix must match a unique batched instance matrix
+        const used = new Set();
+        for (const rm of refMatrices) {
+          const matchIdx = batchMatrices.findIndex((bm, idx) => {
+            if (used.has(idx)) return false;
+            for (let e = 0; e < 16; e++) {
+              if (Math.abs(rm.elements[e] - bm.elements[e]) > 1e-5) return false;
+            }
+            return true;
+          });
+          assert.ok(matchIdx !== -1, `expected matching world matrix for emote=${emote}`);
+          used.add(matchIdx);
+        }
+      } finally {
+        performance.now = origNow;
+      }
+    });
+  }
+});
+
+test('23 stationary remote visitors produce 0 steady-state DOM writes across all 4 nameplate and bubble scenarios', () => {
+  withMockDom((dom) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, dom.namesContainer);
+    for (let i = 0; i < 23; i++) {
+      sys.add(makeVisitor(i));
+    }
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.updateProjectionMatrix();
+
+    const origNow = performance.now;
+    let fakeNow = 10_000;
+    performance.now = () => fakeNow;
+    try {
+      // Scenario 1: On-screen within 30m (no bubbles)
+      camera.position.set(0, 1.64, 5);
+      camera.lookAt(0, 1.2, -10);
+      camera.updateMatrixWorld();
+      sys.animate(camera, 1280, 720, 1 / 60);
+      dom.resetDomWrites();
+      for (let f = 0; f < 10; f++) {
+        fakeNow += 16;
+        sys.animate(camera, 1280, 720, 1 / 60);
+      }
+      assert.equal(
+        dom.getTotalDomWrites(),
+        0,
+        'Scenario 1 (on-screen): expected 0 steady-state DOM writes',
+      );
+
+      // Scenario 2: Beyond 30m (labels hidden)
+      camera.position.set(0, 1.64, 45);
+      camera.lookAt(0, 1.2, -10);
+      camera.updateMatrixWorld();
+      sys.animate(camera, 1280, 720, 1 / 60);
+      dom.resetDomWrites();
+      for (let f = 0; f < 10; f++) {
+        fakeNow += 16;
+        sys.animate(camera, 1280, 720, 1 / 60);
+      }
+      assert.equal(
+        dom.getTotalDomWrites(),
+        0,
+        'Scenario 2 (beyond 30m): expected 0 steady-state DOM writes',
+      );
+
+      // Scenario 3: Active chat bubbles on-screen (well before fade window)
+      camera.position.set(0, 1.64, 5);
+      camera.lookAt(0, 1.2, -10);
+      camera.updateMatrixWorld();
+      for (let i = 0; i < 23; i++) {
+        sys.showBubble(`v-${i}`, `Hola ${i}`, 'chat');
+      }
+      sys.animate(camera, 1280, 720, 1 / 60);
+      dom.resetDomWrites();
+      for (let f = 0; f < 10; f++) {
+        fakeNow += 16;
+        sys.animate(camera, 1280, 720, 1 / 60);
+      }
+      assert.equal(
+        dom.getTotalDomWrites(),
+        0,
+        'Scenario 3 (active bubbles): expected 0 steady-state DOM writes',
+      );
+
+      // Scenario 4: Expired chat bubbles on-screen
+      fakeNow += 6000;
+      sys.animate(camera, 1280, 720, 1 / 60); // transitions bubbles to expired/hidden
+      dom.resetDomWrites();
+      for (let f = 0; f < 10; f++) {
+        fakeNow += 16;
+        sys.animate(camera, 1280, 720, 1 / 60);
+      }
+      assert.equal(
+        dom.getTotalDomWrites(),
+        0,
+        'Scenario 4 (expired bubbles): expected 0 steady-state DOM writes',
+      );
+    } finally {
+      performance.now = origNow;
+    }
+  });
+});
+
+test('createCharacterSystem remove() and clear() clean up DOM nodes, hide empty batches, and preserve shared resources', () => {
+  withMockDom(({ namesContainer, appended }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    const sharedResources = [
+      headGeo,
+      boxGeo,
+      torsoGeo,
+      boneMat,
+      cheekMat,
+      pantsMat,
+      eyeMat,
+      shoeMat,
+    ];
+    const origDisposes = sharedResources.map((r) => r.dispose.bind(r));
+    let sharedDisposed = false;
+    sharedResources.forEach((r, idx) => {
+      r.dispose = () => {
+        sharedDisposed = true;
+        origDisposes[idx]();
+      };
+    });
+
+    try {
+      sys.add(makeVisitor(0, { id: 'p0' }));
+      sys.add(makeVisitor(1, { id: 'p1' }));
+      sys.showBubble('p0', 'Hello!');
+      sys.showBubble('p1', 'Hi there!');
+
+      const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+      camera.position.set(0, 1.64, 5);
+      camera.lookAt(0, 1.2, -10);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      sys.animate(camera, 1280, 720, 1 / 60);
+
+      assert.equal(appended.length, 4, 'expected 2 labels + 2 bubbles');
+
+      // Remove p0 -> its label and bubble are removed
+      sys.remove('p0');
+      assert.equal(sys.size, 1);
+      assert.equal(appended[0].removed, true);
+      assert.equal(appended[2].removed, true);
+      assert.equal(appended[1].removed, false);
+      assert.equal(appended[3].removed, false);
+
+      // Clear -> remaining DOM nodes removed and all batches reset to count = 0, visible = false
+      sys.clear();
+      assert.equal(sys.size, 0);
+      assert.equal(appended[1].removed, true);
+      assert.equal(appended[3].removed, true);
+
+      const batches = [];
+      scene.traverse((obj) => {
+        if (obj.isInstancedMesh) batches.push(obj);
+      });
+      assert.equal(batches.length, 11);
+      assert.ok(
+        batches.every((im) => im.count === 0 && !im.visible),
+        'clear() must hide all empty batches',
+      );
+      assert.equal(sharedDisposed, false, 'shared geometries and materials must never be disposed');
+    } finally {
+      sharedResources.forEach((r, idx) => {
+        r.dispose = origDisposes[idx];
+      });
+    }
+  });
+});
+
+test('createCharacterSystem initializes and updates voice dataset attributes via setVoice()', () => {
+  withMockDom(({ namesContainer, appended }) => {
+    const scene = new Scene();
+    const sys = createCharacterSystem(scene, namesContainer);
+
+    sys.add(makeVisitor(0, { id: 'speaker-1', mic: true, speaking: true, muted: false }));
+    const label = appended[0];
+    assert.equal(label.dataset.visitorId, 'speaker-1');
+    assert.equal(label.dataset.mic, 'true');
+    assert.equal(label.dataset.muted, 'false');
+    assert.equal(label.dataset.speaking, 'true');
+
+    sys.setVoice('speaker-1', { mic: true, speaking: true, muted: true });
+    assert.equal(label.dataset.mic, 'true');
+    assert.equal(label.dataset.muted, 'true');
+    assert.equal(label.dataset.speaking, 'false');
+
+    sys.setVoice('speaker-1', { mic: false, speaking: true, muted: false });
+    assert.equal(label.dataset.mic, 'false');
+    assert.equal(label.dataset.muted, 'false');
+    assert.equal(label.dataset.speaking, 'false');
+
+    // Unknown id is a safe no-op
+    assert.doesNotThrow(() =>
+      sys.setVoice('missing-id', { mic: true, speaking: true, muted: false }),
+    );
   });
 });

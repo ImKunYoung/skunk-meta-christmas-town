@@ -16,23 +16,20 @@ export let doorwayCount = 0;
 
 const navigation = createNavigation();
 
-export const {
-  moveFloor,
-  regionAt,
-} = navigation;
+export const { allTransitPlatforms, moveFloor, regionAt } = navigation;
 
 let loadPromise = null;
 
 export function loadDistrict() {
   if (!loadPromise) {
     loadPromise = fetch(districtUrl)
-      .then(response => {
+      .then((response) => {
         if (!response.ok) {
           throw new Error(`Failed to fetch district data (${response.status})`);
         }
         return response.json();
       })
-      .then(district => {
+      .then((district) => {
         walks = district.walks ?? [];
         quads = district.quads ?? [];
         benches = district.benches ?? [];
@@ -46,7 +43,7 @@ export function loadDistrict() {
         navigation.setDistrict(district);
         return district;
       })
-      .catch(error => {
+      .catch((error) => {
         loadPromise = null;
         throw error;
       });

@@ -1,4 +1,11 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry } from 'three';
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  SphereGeometry,
+} from 'three';
 import { positionNameplate } from './nameplate.js';
 
 export const headGeo = new SphereGeometry(1, 12, 9);
@@ -67,8 +74,8 @@ export function projectNameplate(label, x, y, z, camera, frameW, frameH, maxDist
   scratchVec.set(x, y, z);
   if (scratchVec.distanceToSquared(camera.position) >= maxDistSq) {
     if (!label.hidden) label.hidden = true;
-    return;
+    return false;
   }
   scratchVec.project(camera);
-  positionNameplate(label, scratchVec, frameW, frameH);
+  return positionNameplate(label, scratchVec, frameW, frameH);
 }

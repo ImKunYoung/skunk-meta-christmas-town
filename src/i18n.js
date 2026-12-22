@@ -21,7 +21,8 @@ export const MESSAGES = {
     'world.ariaLabel': 'The three-dimensional Land of the Dead',
     'arrival.titleHtml': 'Land of<br />the <em>Dead</em>',
     'arrival.tagline': 'Follow the marigolds.',
-    'arrival.copy': 'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
+    'arrival.copy':
+      'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
     'arrival.nameLabel': 'YOUR VISITOR NAME',
     'arrival.namePlaceholder': 'e.g. Marisol',
     'arrival.joinButton': 'Cross the bridge',
@@ -33,7 +34,8 @@ export const MESSAGES = {
     'status.connectionLost': 'Connection lost. Cross again to rejoin.',
     'status.unreachable': 'The local district could not be reached. Try again.',
     'status.left': 'You left the district. Cross again any time.',
-    'status.webglError': 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    'status.webglError':
+      'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
     'hud.brandTitle': 'Land of the Dead',
     'hud.rosterAria': 'Visitors in the district',
     'hud.visitorSingular': 'visitor',
@@ -41,6 +43,8 @@ export const MESSAGES = {
     'hud.youSuffix': ' (you)',
     'hud.musicOn': 'Music on',
     'hud.musicOff': 'Music off',
+    'hud.voiceOn': 'Voice on',
+    'hud.voiceOff': 'Voice off',
     'hud.micOn': 'Mic on',
     'hud.micOff': 'Mic off',
     'hud.micPending': 'Mic…',
@@ -64,12 +68,15 @@ export const MESSAGES = {
     'chat.sendAria': 'Send message',
     'chat.rateLimited': 'Please wait a moment before sending another message.',
     'map.ariaLabel': 'District map',
+    'map.openAria': 'Open District Map (J)',
     'map.caption': 'DISTRICT MAP',
     'controls.ariaLabel': 'Movement controls',
     'controls.walk': 'walk',
     'controls.arrows': 'Arrows',
     'controls.run': 'run',
     'controls.interact': 'interact',
+    'controls.mute': 'mute',
+    'controls.map': 'map',
     'controls.chat': 'chat',
     'controls.clickToLook': 'Click to look',
     'controls.clickOrDragToLook': 'Click or drag to look',
@@ -80,6 +87,11 @@ export const MESSAGES = {
     'voice.disconnected': 'Microphone disconnected.',
     'voice.denied': 'Microphone permission denied.',
     'voice.failed': 'Could not start the microphone.',
+    'voice.rangeHint': 'Voice carries {full}–{silent} m',
+    'voice.micOnRange': 'Mic on · Voice carries {full}–{silent} m',
+    'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
+    'voice.speaking': 'Speaking',
+    'voice.micOn': 'Microphone on',
     'transit.trolleyName': 'Trolley',
     'transit.cableCarName': 'Cable Car',
     'transit.ridingTrolley': 'Tranvía · Riding the Trolley',
@@ -122,7 +134,8 @@ export const MESSAGES = {
     'world.ariaLabel': '3차원 죽은 자들의 땅',
     'arrival.titleHtml': '죽은 자들의<br /><em>땅</em>',
     'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
-    'arrival.copy': '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
+    'arrival.copy':
+      '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
     'arrival.nameLabel': '방문자 이름',
     'arrival.namePlaceholder': '예: Marisol',
     'arrival.joinButton': '다리 건너기',
@@ -134,7 +147,8 @@ export const MESSAGES = {
     'status.connectionLost': '연결이 끊겼습니다. 다시 다리를 건너 입장해 주세요.',
     'status.unreachable': '도시에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
     'status.left': '도시를 떠났습니다. 언제든 다시 다리를 건너오세요.',
-    'status.webglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
+    'status.webglError':
+      '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
     'hud.brandTitle': '죽은 자들의 땅',
     'hud.rosterAria': '도시의 방문자 목록',
     'hud.visitorSingular': '명 접속',
@@ -142,6 +156,8 @@ export const MESSAGES = {
     'hud.youSuffix': ' (나)',
     'hud.musicOn': '음악 켜짐',
     'hud.musicOff': '음악 꺼짐',
+    'hud.voiceOn': '음성 켜짐',
+    'hud.voiceOff': '음성 꺼짐',
     'hud.micOn': '마이크 켜짐',
     'hud.micOff': '마이크 꺼짐',
     'hud.micPending': '마이크…',
@@ -165,12 +181,15 @@ export const MESSAGES = {
     'chat.sendAria': '메시지 보내기',
     'chat.rateLimited': '잠시 후에 다시 메시지를 보내 주세요.',
     'map.ariaLabel': '도시 지도',
+    'map.openAria': '도시 지도 열기 (J)',
     'map.caption': '도시 지도',
     'controls.ariaLabel': '이동 조작 안내',
     'controls.walk': '걷기',
     'controls.arrows': '방향키',
     'controls.run': '달리기',
     'controls.interact': '상호작용',
+    'controls.mute': '음소거',
+    'controls.map': '지도',
     'controls.chat': '채팅',
     'controls.clickToLook': '클릭하여 시점 회전',
     'controls.clickOrDragToLook': '클릭 또는 드래그로 둘러보기',
@@ -181,6 +200,11 @@ export const MESSAGES = {
     'voice.disconnected': '마이크 연결이 끊겼습니다.',
     'voice.denied': '마이크 권한이 거부되었습니다.',
     'voice.failed': '마이크를 시작할 수 없습니다.',
+    'voice.rangeHint': '음성 전달 범위 {full}–{silent} m',
+    'voice.micOnRange': '마이크 켜짐 · 음성 전달 범위 {full}–{silent} m',
+    'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
+    'voice.speaking': '말하는 중',
+    'voice.micOn': '마이크 켜짐',
     'transit.trolleyName': '트램',
     'transit.cableCarName': '케이블카',
     'transit.ridingTrolley': '코코 트램 탑승 중',
@@ -292,7 +316,10 @@ export function t(key, vars = null, locale = currentLocale) {
 
 function stripKoreanSuffix(text) {
   if (!text) return '';
-  return text.replace(/\s*·\s*[^·]*[가-힣][^·]*/g, '').replace(/\s*\([^)]*[가-힣][^)]*\)/g, '').trim();
+  return text
+    .replace(/\s*·\s*[^·]*[가-힣][^·]*/g, '')
+    .replace(/\s*\([^)]*[가-힣][^)]*\)/g, '')
+    .trim();
 }
 
 export function localizeRegion(area, locale = currentLocale) {
@@ -330,9 +357,10 @@ export function localizeEvent(ev, locale = currentLocale) {
   }
   // Remove mixed "Spanish · Korean" concatenation in Korean locale by keeping the Korean title.
   const parts = ev.title.split(' · ');
-  const koTitle = parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
-    ? parts[parts.length - 1].trim()
-    : ev.title;
+  const koTitle =
+    parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
+      ? parts[parts.length - 1].trim()
+      : ev.title;
   return { title: koTitle, detail: ev.detail };
 }
 
@@ -396,7 +424,7 @@ export function localizeStation(stationOrId, locale = currentLocale) {
   if (id && STATION_LABELS[id]) {
     return STATION_LABELS[id][locale] ?? STATION_LABELS[id].en;
   }
-  if (id && id.includes(':')) {
+  if (id?.includes(':')) {
     const [lineId, endKey] = id.split(':');
     const line = CABLECAR_LABELS[lineId];
     if (line?.[endKey]) return line[endKey][locale] ?? line[endKey].en;

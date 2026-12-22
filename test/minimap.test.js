@@ -34,7 +34,12 @@ test('buildPromptRenderKey dirty-checks visibility, label, segments, and locale'
 
   assert.notEqual(
     buildPromptRenderKey(actionA, 0, 1, baseOpts),
-    buildPromptRenderKey({ ...actionA, segments: [{ text: 'Héctor', lang: 'es' }] }, 0, 1, baseOpts),
+    buildPromptRenderKey(
+      { ...actionA, segments: [{ text: 'Héctor', lang: 'es' }] },
+      0,
+      1,
+      baseOpts,
+    ),
     'segments change must invalidate render key',
   );
 
@@ -70,8 +75,8 @@ test('remote pin coalescer batches move bursts into at most one transform write 
   const metadataWrites = [];
 
   const coalescer = createRemotePinCoalescer({
-    getPlayer: id => players.get(id),
-    getPin: id => pins.get(id),
+    getPlayer: (id) => players.get(id),
+    getPin: (id) => pins.get(id),
     applyTransform: (entry, value) => transformWrites.push({ entry, value }),
     applyMetadata: (entry, kind, value) => metadataWrites.push({ entry, kind, value }),
   });
@@ -113,7 +118,11 @@ test('remote pin coalescer batches move bursts into at most one transform write 
 
 test('buildMinimapData deduplicates district polygons and matches SVG viewBox and alignment math', () => {
   const data = buildMinimapData(district.walks, district.quads, district.transit);
-  assert.equal(data.street.length + data.raised.length, 1649, 'expected 1,649 deduplicated polygons');
+  assert.equal(
+    data.street.length + data.raised.length,
+    1649,
+    'expected 1,649 deduplicated polygons',
+  );
   assert.equal(data.street.length, 371);
   assert.equal(data.raised.length, 1278);
   assert.ok(data.trolley.length > 0, 'expected trolley loop points');
@@ -124,7 +133,11 @@ test('buildMinimapData deduplicates district polygons and matches SVG viewBox an
   );
 
   // Verify preserveAspectRatio="xMidYMid meet" + scale(1 -1) projection at compact, expanded, and mobile sizes
-  for (const [cssW, cssH] of [[139, 144], [688, 540], [81, 126]]) {
+  for (const [cssW, cssH] of [
+    [139, 144],
+    [688, 540],
+    [81, 126],
+  ]) {
     const xf = computeMapTransform(data.viewBox, cssW, cssH);
     const minPx = xf.projectX(data.viewBox.x);
     const maxPx = xf.projectX(data.viewBox.x + data.viewBox.width);
@@ -151,9 +164,13 @@ test('renderMinimapCanvas scales backing store by DPR and draws exact street, ra
     moveTo: () => {},
     lineTo: () => {},
     closePath: () => {},
-    setLineDash: dash => calls.push(['setLineDash', [...dash]]),
-    fill: function () { calls.push(['fill', this.fillStyle]); },
-    stroke: function () { calls.push(['stroke', this.strokeStyle, this.lineWidth]); },
+    setLineDash: (dash) => calls.push(['setLineDash', [...dash]]),
+    fill: function () {
+      calls.push(['fill', this.fillStyle]);
+    },
+    stroke: function () {
+      calls.push(['stroke', this.strokeStyle, this.lineWidth]);
+    },
   };
   const fakeCanvas = {
     width: 0,
@@ -165,9 +182,9 @@ test('renderMinimapCanvas scales backing store by DPR and draws exact street, ra
   assert.equal(fakeCanvas.width, 278);
   assert.equal(fakeCanvas.height, 288);
 
-  const fills = calls.filter(c => c[0] === 'fill').map(c => c[1]);
-  const strokes = calls.filter(c => c[0] === 'stroke').map(c => [c[1], c[2]]);
-  const dashes = calls.filter(c => c[0] === 'setLineDash').map(c => c[1]);
+  const fills = calls.filter((c) => c[0] === 'fill').map((c) => c[1]);
+  const strokes = calls.filter((c) => c[0] === 'stroke').map((c) => [c[1], c[2]]);
+  const dashes = calls.filter((c) => c[0] === 'setLineDash').map((c) => c[1]);
 
   assert.deepEqual(fills, [MAP_STYLES.streetFill, MAP_STYLES.raisedFill]);
   assert.deepEqual(strokes.slice(0, 3), [
@@ -178,6 +195,12 @@ test('renderMinimapCanvas scales backing store by DPR and draws exact street, ra
   for (const cableStroke of strokes.slice(3)) {
     assert.deepEqual(cableStroke, [MAP_STYLES.cableStroke, MAP_STYLES.cableLineWidth]);
   }
-  assert.ok(dashes.some(d => d[0] === 4 && d[1] === 3), 'expected trolley dash [4, 3]');
-  assert.ok(dashes.some(d => d[0] === 2 && d[1] === 2), 'expected cable dash [2, 2]');
+  assert.ok(
+    dashes.some((d) => d[0] === 4 && d[1] === 3),
+    'expected trolley dash [4, 3]',
+  );
+  assert.ok(
+    dashes.some((d) => d[0] === 2 && d[1] === 2),
+    'expected cable dash [2, 2]',
+  );
 });

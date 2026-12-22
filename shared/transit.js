@@ -1,16 +1,37 @@
 import { transit } from './navigation.js';
 
 export const TROLLEY_SPEED = 12.0; // metres/sec along the scenic viaduct loop
-export const STATION_DWELL = 6.0;  // seconds paused at each station
-export const CABLE_CYCLE = 52.0;   // seconds one-way + dwell
+export const STATION_DWELL = 6.0; // seconds paused at each station
+export const CABLE_CYCLE = 52.0; // seconds one-way + dwell
 
 export const TROLLEY_DECK_OFFSET_Y = 0.85;
 export const CABLE_CABIN_OFFSET_Y = -4.05;
 
 export const TROLLEY_SPECS = [
-  { id: 'trolley-red', name: 'Tranvía Rojo (빨간 전망 트램)', body: 0xb8293d, trim: 0xf0ad55, stripe: 0xffc645, offset: 0.0 },
-  { id: 'trolley-pink', name: 'Tranvía Rosa (분홍 축제 트램)', body: 0xd93ca6, trim: 0xffd166, stripe: 0x55fff4, offset: 0.333 },
-  { id: 'trolley-gold', name: 'Tranvía Dorado (황금 마리골드 트램)', body: 0xe68a2e, trim: 0x9b2d5e, stripe: 0xff62ec, offset: 0.667 },
+  {
+    id: 'trolley-red',
+    name: 'Tranvía Rojo (빨간 전망 트램)',
+    body: 0xb8293d,
+    trim: 0xf0ad55,
+    stripe: 0xffc645,
+    offset: 0.0,
+  },
+  {
+    id: 'trolley-pink',
+    name: 'Tranvía Rosa (분홍 축제 트램)',
+    body: 0xd93ca6,
+    trim: 0xffd166,
+    stripe: 0x55fff4,
+    offset: 0.333,
+  },
+  {
+    id: 'trolley-gold',
+    name: 'Tranvía Dorado (황금 마리골드 트램)',
+    body: 0xe68a2e,
+    trim: 0x9b2d5e,
+    stripe: 0xff62ec,
+    offset: 0.667,
+  },
 ];
 
 const ARC_DIVISIONS = 200;
@@ -72,9 +93,9 @@ function createRouteSampler(rawPoints, closed) {
       p3 = [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
     }
 
-    let dt0 = Math.pow(distSq3(p0, p1), 0.25);
-    let dt1 = Math.pow(distSq3(p1, p2), 0.25);
-    let dt2 = Math.pow(distSq3(p2, p3), 0.25);
+    let dt0 = distSq3(p0, p1) ** 0.25;
+    let dt1 = distSq3(p1, p2) ** 0.25;
+    let dt2 = distSq3(p2, p3) ** 0.25;
     if (dt1 < 1e-4) dt1 = 1.0;
     if (dt0 < 1e-4) dt0 = dt1;
     if (dt2 < 1e-4) dt2 = dt1;
@@ -154,7 +175,8 @@ function createRouteSampler(rawPoints, closed) {
       const abn = b[1] - a[1];
       const abf = bf - af;
       const lenSq = abx * abx + abn * abn + abf * abf;
-      let s = lenSq > 0 ? ((x - a[0]) * abx + (north - a[1]) * abn + (floor - af) * abf) / lenSq : 0;
+      let s =
+        lenSq > 0 ? ((x - a[0]) * abx + (north - a[1]) * abn + (floor - af) * abf) / lenSq : 0;
       if (s < 0) s = 0;
       else if (s > 1) s = 1;
       const dx = x - (a[0] + abx * s);
@@ -188,7 +210,7 @@ function ensureVehicles() {
 
   if (transit.trolley?.points?.length >= 4) {
     const sampler = createRouteSampler(transit.trolley.points, true);
-    const platforms = (transit.trolley.stations ?? []).map(st => ({
+    const platforms = (transit.trolley.stations ?? []).map((st) => ({
       id: `trolley:${st.id}`,
       name: st.name,
       x: st.platform[0],
@@ -266,7 +288,14 @@ function getVehiclePlatforms(idOrVehicle) {
   return vehicle ? vehicle.platforms : [];
 }
 
-export function findVehiclePlatform(idOrVehicle, x, north, floor, maxDist = 16, maxFloorDelta = 4.5) {
+export function findVehiclePlatform(
+  idOrVehicle,
+  x,
+  north,
+  floor,
+  maxDist = 16,
+  maxFloorDelta = 4.5,
+) {
   const platforms = getVehiclePlatforms(idOrVehicle);
   let best = null;
   let bestD = Infinity;
@@ -283,6 +312,11 @@ export function findVehiclePlatform(idOrVehicle, x, north, floor, maxDist = 16, 
 export function isPositionOnVehicleRoute(idOrVehicle, x, north, floor) {
   const vehicle = typeof idOrVehicle === 'string' ? getTransitVehicle(idOrVehicle) : idOrVehicle;
   if (!vehicle) return false;
-  const { horizontal, vertical } = vehicle.sampler.distanceToRoute(x, north, floor, vehicle.floorOffset);
+  const { horizontal, vertical } = vehicle.sampler.distanceToRoute(
+    x,
+    north,
+    floor,
+    vehicle.floorOffset,
+  );
   return horizontal <= vehicle.horizontalTolerance && vertical <= vehicle.verticalTolerance;
 }

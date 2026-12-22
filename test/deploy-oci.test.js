@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readlink, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -27,7 +39,10 @@ async function createReleaseArchive(homeDir, sha) {
     await writeFile(path.join(stageDir, 'package.json'), '{"name":"coco-stub"}\n', 'utf8');
     const archivePath = path.join(homeDir, `.coco-${sha}.tgz`);
     await execFileAsync('tar', ['-czf', archivePath, '-C', stageDir, 'package.json']);
-    return archivePath;
+    const sha256 = createHash('sha256')
+      .update(await readFile(archivePath))
+      .digest('hex');
+    return { archivePath, sha256 };
   } finally {
     await rm(stageDir, { recursive: true, force: true });
   }
@@ -64,15 +79,17 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
     binDir,
     releasesDir,
     currentLink: path.join(homeDir, 'coco', 'current'),
-    async run(sha, envOverrides = {}) {
+    async run(sha, expectedSha256, envOverrides = {}) {
       const env = {
         ...process.env,
         HOME: homeDir,
         PATH: `${binDir}:${process.env.PATH}`,
         ...envOverrides,
       };
+      const args =
+        expectedSha256 === undefined ? [deployScript, sha] : [deployScript, sha, expectedSha256];
       try {
-        const { stdout, stderr } = await execFileAsync('bash', [deployScript, sha], { env });
+        const { stdout, stderr } = await execFileAsync('bash', args, { env });
         return { code: 0, stdout, stderr };
       } catch (err) {
         return {
@@ -106,10 +123,10 @@ test('prunes old releases after health check, retaining current plus KEEP_RELEAS
     await symlink(path.join(harness.releasesDir, oldReleases[4]), harness.currentLink);
 
     const newSha = makeSha('a');
-    await createReleaseArchive(harness.homeDir, newSha);
+    const { sha256: newDigest } = await createReleaseArchive(harness.homeDir, newSha);
 
     // Default KEEP_RELEASES=3: keeps new active release + 3 newest previous releases (3, 4, 5)
-    const res1 = await harness.run(newSha);
+    const res1 = await harness.run(newSha, newDigest);
     assert.equal(res1.code, 0, res1.stderr);
     assert.match(res1.stdout, new RegExp(`Deployed ${newSha}`));
 
@@ -117,24 +134,18 @@ test('prunes old releases after health check, retaining current plus KEEP_RELEAS
     assert.match(active1, new RegExp(`^${newSha}\\..{6}$`));
 
     const entries1 = (await readdir(harness.releasesDir)).sort();
-    assert.deepEqual(
-      entries1,
-      [oldReleases[2], oldReleases[3], oldReleases[4], active1].sort(),
-    );
+    assert.deepEqual(entries1, [oldReleases[2], oldReleases[3], oldReleases[4], active1].sort());
 
     // Custom KEEP_RELEASES=2: keeps new active release + 2 newest previous releases (active1, 5)
     const nextSha = makeSha('b');
-    await createReleaseArchive(harness.homeDir, nextSha);
-    const res2 = await harness.run(nextSha, { KEEP_RELEASES: '2' });
+    const { sha256: nextDigest } = await createReleaseArchive(harness.homeDir, nextSha);
+    const res2 = await harness.run(nextSha, nextDigest, { KEEP_RELEASES: '2' });
     assert.equal(res2.code, 0, res2.stderr);
     assert.match(res2.stdout, new RegExp(`Deployed ${nextSha}`));
 
     const active2 = path.basename(await readlink(harness.currentLink));
     const entries2 = (await readdir(harness.releasesDir)).sort();
-    assert.deepEqual(
-      entries2,
-      [oldReleases[4], active1, active2].sort(),
-    );
+    assert.deepEqual(entries2, [oldReleases[4], active1, active2].sort());
   } finally {
     await harness.cleanup();
   }
@@ -158,9 +169,9 @@ test('preserves active current release even when its modification time is older 
     }
 
     const newSha = makeSha('c');
-    await createReleaseArchive(harness.homeDir, newSha);
+    const { sha256: newDigest } = await createReleaseArchive(harness.homeDir, newSha);
 
-    const res = await harness.run(newSha, { KEEP_RELEASES: '1' });
+    const res = await harness.run(newSha, newDigest, { KEEP_RELEASES: '1' });
     assert.equal(res.code, 0, res.stderr);
 
     const active = path.basename(await readlink(harness.currentLink));
@@ -192,9 +203,9 @@ test('skips pruning and rolls back when the health check fails', async () => {
     await symlink(previousTarget, harness.currentLink);
 
     const newSha = makeSha('d');
-    await createReleaseArchive(harness.homeDir, newSha);
+    const { sha256: newDigest } = await createReleaseArchive(harness.homeDir, newSha);
 
-    const res = await harness.run(newSha, { KEEP_RELEASES: '1' });
+    const res = await harness.run(newSha, newDigest, { KEEP_RELEASES: '1' });
     assert.notEqual(res.code, 0);
 
     // Current symlink must be rolled back and all pre-existing releases preserved
@@ -210,10 +221,10 @@ test('fails fast with exit status 2 on invalid KEEP_RELEASES without modifying h
   const harness = await createHarness();
   try {
     const sha = makeSha('e');
-    await createReleaseArchive(harness.homeDir, sha);
+    const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
 
     for (const invalid of ['0', '-1', 'abc', '1.5', '03', ' 2']) {
-      const res = await harness.run(sha, { KEEP_RELEASES: invalid });
+      const res = await harness.run(sha, digest, { KEEP_RELEASES: invalid });
       assert.equal(res.code, 2, `expected exit 2 for KEEP_RELEASES=${JSON.stringify(invalid)}`);
     }
 
@@ -231,10 +242,7 @@ test('leaves unrelated files and directories in releases/ untouched', async () =
   try {
     await mkdir(harness.releasesDir, { recursive: true });
     const baseTime = 1_700_000_000;
-    const oldReleases = [
-      `${makeSha('1')}.dddd01`,
-      `${makeSha('2')}.dddd02`,
-    ];
+    const oldReleases = [`${makeSha('1')}.dddd01`, `${makeSha('2')}.dddd02`];
     for (let i = 0; i < oldReleases.length; i++) {
       await seedRelease(harness.releasesDir, oldReleases[i], baseTime + i * 100);
     }
@@ -248,9 +256,9 @@ test('leaves unrelated files and directories in releases/ untouched', async () =
     await utimes(path.join(harness.releasesDir, releaseLikeFile), baseTime - 600, baseTime - 600);
 
     const newSha = makeSha('f');
-    await createReleaseArchive(harness.homeDir, newSha);
+    const { sha256: newDigest } = await createReleaseArchive(harness.homeDir, newSha);
 
-    const res = await harness.run(newSha, { KEEP_RELEASES: '1' });
+    const res = await harness.run(newSha, newDigest, { KEEP_RELEASES: '1' });
     assert.equal(res.code, 0, res.stderr);
 
     const active = path.basename(await readlink(harness.currentLink));
@@ -287,20 +295,16 @@ exec /bin/rm "$@"`,
   try {
     await mkdir(harness.releasesDir, { recursive: true });
     const baseTime = 1_700_000_000;
-    const oldReleases = [
-      failingOld,
-      `${makeSha('2')}.eeee02`,
-      `${makeSha('3')}.eeee03`,
-    ];
+    const oldReleases = [failingOld, `${makeSha('2')}.eeee02`, `${makeSha('3')}.eeee03`];
     for (let i = 0; i < oldReleases.length; i++) {
       await seedRelease(harness.releasesDir, oldReleases[i], baseTime + i * 100);
     }
     await symlink(path.join(harness.releasesDir, oldReleases[2]), harness.currentLink);
 
     const newSha = makeSha('7');
-    await createReleaseArchive(harness.homeDir, newSha);
+    const { sha256: newDigest } = await createReleaseArchive(harness.homeDir, newSha);
 
-    const res = await harness.run(newSha, { KEEP_RELEASES: '1' });
+    const res = await harness.run(newSha, newDigest, { KEEP_RELEASES: '1' });
     assert.equal(res.code, 0, `expected non-fatal pruning failure, got stderr: ${res.stderr}`);
     assert.match(res.stdout, new RegExp(`Deployed ${newSha}`));
     assert.match(res.stderr, /Warning: failed to remove old release/);
@@ -310,6 +314,59 @@ exec /bin/rm "$@"`,
     assert.match(active, new RegExp(`^${newSha}\\..{6}$`));
     const entries = (await readdir(harness.releasesDir)).sort();
     assert.deepEqual(entries, [failingOld, oldReleases[2], active].sort());
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails fast on missing or invalid SHA-256 digest without modifying host', async () => {
+  const harness = await createHarness();
+  try {
+    const sha = makeSha('6');
+    await createReleaseArchive(harness.homeDir, sha);
+
+    for (const missing of [undefined, '']) {
+      const missingRes = await harness.run(sha, missing);
+      assert.notEqual(
+        missingRes.code,
+        0,
+        `expected non-zero exit for digest=${JSON.stringify(missing)}`,
+      );
+    }
+
+    for (const invalid of ['deadbeef', 'A'.repeat(64), 'z'.repeat(64), `${'a'.repeat(63)} `]) {
+      const res = await harness.run(sha, invalid);
+      assert.equal(res.code, 2, `expected exit 2 for digest=${JSON.stringify(invalid)}`);
+    }
+
+    const homeEntries = await readdir(harness.homeDir);
+    assert.equal(homeEntries.includes('coco'), false);
+    assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), true);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('aborts before extraction and cleans up when archive SHA-256 does not match', async () => {
+  const harness = await createHarness();
+  try {
+    await mkdir(harness.releasesDir, { recursive: true });
+    const previousRelease = `${makeSha('1')}.ffff01`;
+    const previousTarget = await seedRelease(harness.releasesDir, previousRelease, 1_700_000_000);
+    await symlink(previousTarget, harness.currentLink);
+
+    const newSha = makeSha('5');
+    const { sha256 } = await createReleaseArchive(harness.homeDir, newSha);
+    const wrongDigest = `${sha256.startsWith('0') ? '1' : '0'}${sha256.slice(1)}`;
+
+    const res = await harness.run(newSha, wrongDigest);
+    assert.notEqual(res.code, 0);
+
+    // Current symlink must remain untouched, temp release dir and archive must be cleaned up
+    assert.equal(await readlink(harness.currentLink), previousTarget);
+    assert.deepEqual(await readdir(harness.releasesDir), [previousRelease]);
+    const homeEntries = await readdir(harness.homeDir);
+    assert.equal(homeEntries.includes(`.coco-${newSha}.tgz`), false);
   } finally {
     await harness.cleanup();
   }
