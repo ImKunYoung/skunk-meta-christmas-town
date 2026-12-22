@@ -327,6 +327,7 @@ function applyLocale() {
     routeName.textContent = start.caption;
   }
   world?.refreshLocale?.();
+  districtMap.refreshLocale?.();
 }
 
 for (const btn of localeButtons) {
@@ -984,6 +985,11 @@ function drawMap() {
   districtMap.initDistrict(mapGeometry);
 }
 
+function requestTeleport(payload) {
+  if (!self || socket?.readyState !== WebSocket.OPEN) return;
+  socket.send(JSON.stringify({ type: 'teleport', ...payload }));
+}
+
 const districtMap = createDistrictMap({
   getSelf: () => self,
   getOthers: () => others,
@@ -996,6 +1002,7 @@ const districtMap = createDistrictMap({
   onWaypointReached: (target) => {
     showToast('Waypoint reached', target.title);
   },
+  onTeleport: requestTeleport,
 });
 
 routeCard.addEventListener('click', () => districtMap.open({ opener: routeCard }));
@@ -1126,6 +1133,7 @@ function visitorRow(player, own) {
 
   let muteButton = null;
   let locateBtn = null;
+  let jumpBtn = null;
   if (!own) {
     muteButton = document.createElement('button');
     muteButton.type = 'button';
@@ -1138,12 +1146,22 @@ function visitorRow(player, own) {
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
-    locateBtn.textContent = 'Locate';
-    locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
+    locateBtn.textContent = t('hud.locate');
+    locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
-    item.append(muteButton, locateBtn);
+
+    jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'roster-jump';
+    jumpBtn.textContent = t('teleport.jumpTo');
+    jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+    jumpBtn.addEventListener('click', () => {
+      if (roster.closest('details')) roster.closest('details').open = false;
+      requestTeleport({ targetType: 'player', playerId: player.id });
+    });
+    item.append(muteButton, locateBtn, jumpBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn, jumpBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1212,6 +1230,14 @@ function updatePresence() {
       roster.append(row.item);
     } else {
       row.nameEl.textContent = player.name;
+      if (row.locateBtn) {
+        row.locateBtn.textContent = t('hud.locate');
+        row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+      }
+      if (row.jumpBtn) {
+        row.jumpBtn.textContent = t('teleport.jumpTo');
+        row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+      }
       updateRosterRowArea(player, false);
       updateRosterRowVoice(row, player);
     }
@@ -1763,6 +1789,65 @@ function connectRoom(name, { isReconnect = false } = {}) {
         self.floor = packet.floor;
         updatePlace();
         break;
+      case 'teleport': {
+        if (!self) break;
+        riding = null;
+        lastRideMoveHintAt = -Infinity;
+        sitting = false;
+        world.setSitting(false);
+        navInput.pendingWalk = null;
+        dirty = false;
+        lastMove = performance.now();
+        self.x = packet.x;
+        self.north = packet.north;
+        self.floor = packet.floor;
+        if (
+          Number.isFinite(packet.targetX) &&
+          Number.isFinite(packet.targetNorth) &&
+          Math.hypot(packet.targetX - self.x, packet.targetNorth - self.north) > 1e-4
+        ) {
+          self.angle = world.faceToward(self.x, self.north, packet.targetX, packet.targetNorth);
+        } else if (Number.isFinite(packet.angle)) {
+          self.angle = world.faceToward(
+            self.x,
+            self.north,
+            self.x + Math.sin(packet.angle),
+            self.north + Math.cos(packet.angle),
+          );
+        }
+        updatePlace();
+        districtMap.close();
+        world.celebrate('petal_whirl', self.x, self.north, self.floor);
+        if (packet.targetType === 'spot') {
+          const spot = packet.spotId ? spots.find((s) => s.id === packet.spotId) : null;
+          const spotName = spot ? localizeSpot(spot).name : packet.label;
+          showToast(
+            t('teleport.arrivedSpotTitle', { name: spotName }),
+            t('teleport.arrivedSpotDetail'),
+          );
+        } else {
+          showToast(
+            t('teleport.arrivedPlayerTitle', { name: packet.label }),
+            t('teleport.arrivedPlayerDetail'),
+          );
+        }
+        break;
+      }
+      case 'teleport_rejected': {
+        let detail;
+        if (packet.reason === 'cooldown') {
+          const seconds = Math.max(1, Math.ceil((packet.retryAfterMs ?? 1000) / 1000));
+          detail = t('teleport.cooldownDetail', { seconds });
+        } else if (packet.reason === 'player_not_found') {
+          detail = t('teleport.playerUnavailableDetail');
+        } else if (packet.reason === 'target_in_transit') {
+          detail = t('teleport.targetInTransitDetail');
+        } else {
+          detail = t('teleport.unavailableDetail');
+        }
+        showToast(t('teleport.rejectedTitle'), detail);
+        break;
+      }
       case 'chat':
         say(packet);
         break;
