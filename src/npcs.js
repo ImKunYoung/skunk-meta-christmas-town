@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
+import { createAdditivePoints } from './particles.js';
 
 // Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const headGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -212,19 +213,7 @@ export function createNpcSystem(scene, namesContainer) {
     sparkCol[i * 3 + 2] = c.b * 1.7;
     sparkPos[i * 3 + 1] = -9999;
   }
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
-  const sparkMat = new THREE.PointsMaterial({
-    size: 0.24,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const musicSparks = new THREE.Points(sparkGeo, sparkMat);
-  musicSparks.frustumCulled = false;
+  const musicSparks = createAdditivePoints(sparkPos, sparkCol, { size: 0.24, opacity: 0.88 });
   scene.add(musicSparks);
 
   function update(time, dt, camera, frameW, frameH) {
@@ -329,7 +318,7 @@ export function createNpcSystem(scene, namesContainer) {
         sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
       }
     }
-    sparkGeo.attributes.position.needsUpdate = true;
+    musicSparks.geometry.attributes.position.needsUpdate = true;
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
