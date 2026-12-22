@@ -17,6 +17,7 @@ from coco_geom import (
     aqueduct,
     arch,
     build_fountain,
+    build_hollow_room_shell,
     build_pergola,
     build_planter,
     bunting,
@@ -25,6 +26,7 @@ from coco_geom import (
     cypress,
     deck,
     deck_rails,
+    facing_yaw,
     fairy_strip,
     flowers,
     frame,
@@ -94,25 +96,15 @@ def arrival(mesh, collection, inst_col, materials, archetypes):
         door_w, door_h = 1.64, 2.38
         story = 3.05
 
-        # Register enterable checkpoint room (open south doorway at y=40.39, solid side/back walls!)
-        mesh.layout.add_enterable_room(
-            'Arrival Checkpoint', x, cy, 0.0, w, d, h, 0.0,
-            wall_t=wall_t, door_w=door_w, door_front=True, door_back=False, extra_thresh=0.95,
+        # Hollow ground-floor checkpoint room + collision registration (open south doorway at y=40.39)
+        build_hollow_room_shell(
+            mesh, x, cy, 0.0, w, d, story,
+            wall_t=wall_t, door_w=door_w, door_h=door_h,
+            wall_mat='teal', floor_mat='marble-w', ceiling_mat='wood-dark',
+            side_lining_mat='interior-wall', back_lining_mat='interior-wall', front_lining_mat='interior-wall',
+            ceiling_t=0.16, lining_inset=0.4, lining_h_inset=0.2, front_lining_inset=0.16,
+            room_name='Arrival Checkpoint', collision_h=h, extra_thresh=0.95,
         )
-
-        # Hollow ground floor exterior & warm interior
-        mesh.box(x, cy, 0.02, w - 0.1, d - 0.1, 0.05, 'marble-w')
-        mesh.box(x, cy, story - 0.08, w - 0.1, d - 0.1, 0.16, 'wood-dark')
-        seg = (w - door_w) / 2
-        for s2 in (-1, 1):
-            u = x + s2 * (door_w / 2 + seg / 2)
-            mesh.box(u, cy - d / 2 + wall_t / 2, story / 2, seg, wall_t, story, 'teal')
-            mesh.box(u, cy - d / 2 + wall_t + 0.02, story / 2, seg - 0.16, 0.04, story - 0.2, 'interior-wall')
-            mesh.box(x + s2 * (w / 2 - wall_t / 2), cy, story / 2, wall_t, d, story, 'teal')
-            mesh.box(x + s2 * (w / 2 - wall_t - 0.02), cy, story / 2, 0.04, d - 0.4, story - 0.2, 'interior-wall')
-        mesh.box(x, cy + d / 2 - wall_t / 2, story / 2, w, wall_t, story, 'teal')
-        mesh.box(x, cy + d / 2 - wall_t - 0.02, story / 2, w - 0.4, 0.04, story - 0.2, 'interior-wall')
-        mesh.box(x, cy - d / 2 + wall_t / 2, door_h + (story - door_h) / 2, door_w + 0.04, wall_t, story - door_h, 'teal')
         # Doorway ornate frame
         for s2 in (-1, 1):
             mesh.box(x + s2 * (door_w / 2 + 0.09), cy - d / 2 - 0.05, door_h / 2, 0.18, 0.18, door_h + 0.15, 'sand')
@@ -483,23 +475,17 @@ def district(mesh, collection, inst_col, materials, archetypes):
     # GRAND ENTERABLE PALACIO DE LOS RECUERDOS (Belfry Court Main Hall, x=0, y=104.95, z=2.7)
     px, py, pz = 0.0, 104.95, 2.7
     pw, pd, ph = 12.5, 6.15, 5.4
-    mesh.layout.add_enterable_room(
-        'Palacio de los Recuerdos', px, py, pz, pw, pd, ph, 0.0,
-        wall_t=0.34, door_w=2.40, door_front=True, door_back=False, extra_thresh=1.1,
-    )
     # Hollow grand interior floor, ceiling, walls, glowing chandeliers & indoor mural!
-    mesh.box(px, py, pz + 0.02, pw - 0.12, pd - 0.12, 0.05, 'marble-w')
+    build_hollow_room_shell(
+        mesh, px, py, pz, pw, pd, ph,
+        wall_t=0.34, door_w=2.40, door_h=3.2,
+        wall_mat='wine', floor_mat='marble-w', ceiling_mat='wood-dark',
+        side_lining_mat='interior-wall', back_lining_mat='interior-rose',
+        floor_inset=0.12, ceiling_z=4.95, ceiling_t=0.25,
+        header_pad=0.10, lining_inset=0.5, lining_h_inset=0.5,
+        room_name='Palacio de los Recuerdos', extra_thresh=1.1,
+    )
     mesh.box(px, py, pz + 0.055, pw - 3.2, pd - 2.4, 0.02, 'carpet')
-    mesh.box(px, py, pz + 4.95, pw - 0.12, pd - 0.12, 0.25, 'wood-dark')
-    # Front wall split around wide grand central arch (2.4m wide × 3.2m tall)
-    fseg = (pw - 2.4) / 2
-    for s in (-1, 1):
-        mesh.box(px + s * (1.2 + fseg / 2), py - pd / 2 + 0.17, pz + 2.7, fseg, 0.34, 5.4, 'wine')
-        mesh.box(px + s * (pw / 2 - 0.17), py, pz + 2.7, 0.34, pd, 5.4, 'wine')
-        mesh.box(px + s * (pw / 2 - 0.36), py, pz + 2.7, 0.04, pd - 0.5, 4.9, 'interior-wall')
-    mesh.box(px, py - pd / 2 + 0.17, pz + 4.3, 2.5, 0.34, 2.2, 'wine')
-    mesh.box(px, py + pd / 2 - 0.17, pz + 2.7, pw, 0.34, 5.4, 'wine')
-    mesh.box(px, py + pd / 2 - 0.36, pz + 2.7, pw - 0.5, 0.04, 4.9, 'interior-rose')
     # Grand open portal frame & glowing chandeliers inside
     for s in (-1, 1):
         mesh.box(px + s * 1.32, py - pd / 2 - 0.06, pz + 1.65, 0.24, 0.22, 3.3, 'gold')
@@ -606,19 +592,13 @@ def upper_district(mesh, collection, inst_col, materials, archetypes):
         a = s * 7.62
         tc_y = 152.02
         tw, td, th = 3.3, 2.5, 4.5
-        mesh.layout.add_enterable_room(
-            'Crown Tower', a, tc_y, crest, tw, td, th, pi,
-            wall_t=0.25, door_w=1.45, door_front=True, door_back=False, extra_thresh=0.95,
+        build_hollow_room_shell(
+            mesh, a, tc_y, crest, tw, td, 2.9, angle=pi,
+            wall_t=0.25, door_w=1.45, door_h=2.3,
+            wall_mat='indigo', floor_mat='wood-floor', ceiling_mat='wood-dark',
+            ceiling_z=2.85, ceiling_t=0.15, header_pad=0.05,
+            room_name='Crown Tower', collision_h=th, extra_thresh=0.95,
         )
-        # Hollow ground room of Crown Tower
-        mesh.box(a, tc_y, crest + 0.02, tw - 0.1, td - 0.1, 0.05, 'wood-floor')
-        mesh.box(a, tc_y, crest + 2.85, tw - 0.1, td - 0.1, 0.15, 'wood-dark')
-        tseg = (tw - 1.45) / 2
-        for s2 in (-1, 1):
-            mesh.box(a + s2 * (0.725 + tseg / 2), tc_y + td / 2 - 0.125, crest + 1.45, tseg, 0.25, 2.9, 'indigo')
-            mesh.box(a + s2 * (tw / 2 - 0.125), tc_y, crest + 1.45, 0.25, td, 2.9, 'indigo')
-        mesh.box(a, tc_y - td / 2 + 0.125, crest + 1.45, tw, 0.25, 2.9, 'indigo')
-        mesh.box(a, tc_y + td / 2 - 0.125, crest + 2.6, 1.5, 0.25, 0.6, 'indigo')
         mesh.drum(a, tc_y, crest + 2.35, 0.20, 0.20, 0.24, 'aqua', 6)
         # Upper tower body & dome
         mesh.box(a, tc_y, crest + 3.7, 3.17, 2.30, 1.60, 'indigo')
@@ -873,28 +853,20 @@ def supermarket(mesh, collection, inst_col, materials, archetypes, spot_id, labe
     """
     w, d, h = 18.0, 14.0, 5.2
     pt = frame(cx, cy, angle)
-    mesh.layout.add_enterable_room(
-        label, cx, cy, z, w, d, h, angle,
-        wall_t=0.32, door_w=3.4, door_front=True, door_back=False, extra_thresh=1.4, add_default_interior=False,
+    build_hollow_room_shell(
+        mesh, cx, cy, z, w, d, h, angle=angle,
+        wall_t=0.32, door_w=3.4, door_h=2.7,
+        wall_mat='ochre', front_wall_mat='teal', floor_mat='marble-w', ceiling_mat='ivory',
+        side_lining_mat='interior-wall', back_lining_mat='interior-wall',
+        ceiling_t=0.24, header_pad=0.20, lining_inset=0.5, lining_h_inset=0.3,
+        room_name=label, extra_thresh=1.4, add_default_interior=False,
     )
-    # Bright tiled interior floor & glowing ceiling
-    mesh.box(*pt(0, 0, z + 0.02), w - 0.1, d - 0.1, 0.05, 'marble-w', angle)
-    mesh.box(*pt(0, 0, z + h - 0.12), w - 0.1, d - 0.1, 0.24, 'ivory', angle)
     # Ceiling LED/lantern light bars inside supermarket
     for lu in (-4.8, 0.0, 4.8):
         mesh.box(*pt(lu, 0.0, z + h - 0.28), 0.45, d - 2.8, 0.12, 'cream', angle)
-
-    # Outer walls with wide open 3.4m double glass doorway
-    seg = (w - 3.4) / 2
+    # Wide storefront display windows
     for side in (-1, 1):
-        mesh.box(*pt(side * (1.7 + seg / 2), -d / 2 + 0.16, z + h / 2), seg, 0.32, h, 'teal', angle)
-        # Wide storefront display windows
         mesh.box(*pt(side * 5.2, -d / 2 - 0.04, z + 1.8), 4.6, 0.12, 2.2, 'glass-aqua', angle)
-        mesh.box(*pt(side * (w / 2 - 0.16), 0, z + h / 2), 0.32, d, h, 'ochre', angle)
-        mesh.box(*pt(side * (w / 2 - 0.34), 0, z + h / 2), 0.04, d - 0.5, h - 0.3, 'interior-wall', angle)
-    mesh.box(*pt(0, -d / 2 + 0.16, z + 3.95), 3.6, 0.32, 2.5, 'teal', angle)
-    mesh.box(*pt(0, d / 2 - 0.16, z + h / 2), w, 0.32, h, 'ochre', angle)
-    mesh.box(*pt(0, d / 2 - 0.34, z + h / 2), w - 0.5, 0.04, h - 0.3, 'interior-wall', angle)
     # Festive striped awning & glowing neon roofline + SUPERMERCADO marquee!
     mesh.box(*pt(0, -d / 2 - 0.75, z + 3.15), w - 0.6, 1.5, 0.18, 'coral', angle)
     mesh.box(*pt(0, -d / 2 - 0.18, z + h + 0.35), w + 0.5, 0.45, 0.85, 'basalt', angle)
@@ -959,27 +931,19 @@ def meeting_center(mesh, collection, materials, spot_id, label, cx, cy, z,
     d = 13.5 if big else 10.5
     h = 5.0
     pt = frame(cx, cy, angle)
-    mesh.layout.add_enterable_room(
-        label, cx, cy, z, w, d, h, angle,
-        wall_t=0.32, door_w=3.0, door_front=True, door_back=False, extra_thresh=1.35, add_default_interior=False,
+    build_hollow_room_shell(
+        mesh, cx, cy, z, w, d, h, angle=angle,
+        wall_t=0.32, door_w=3.0, door_h=2.7,
+        wall_mat='indigo', floor_mat='wood-floor', ceiling_mat='wood-dark',
+        side_lining_mat='interior-wall', back_lining_mat='interior-wall',
+        ceiling_t=0.24, header_pad=0.20, lining_inset=0.5, lining_h_inset=0.3,
+        room_name=label, extra_thresh=1.35, add_default_interior=False,
     )
-    # Warm polished wood floor + plush carpet + chandelier ceiling
-    mesh.box(*pt(0, 0, z + 0.02), w - 0.1, d - 0.1, 0.05, 'wood-floor', angle)
+    # Plush carpet & tall glowing arched glass windows
     mesh.box(*pt(0, 0.4, z + 0.055), w - 3.6, d - 3.4, 0.02, 'carpet', angle)
-    mesh.box(*pt(0, 0, z + h - 0.12), w - 0.1, d - 0.1, 0.24, 'wood-dark', angle)
-
-    # Exterior & interior walls with wide panoramic arched windows
-    seg = (w - 3.0) / 2
     for side in (-1, 1):
-        mesh.box(*pt(side * (1.5 + seg / 2), -d / 2 + 0.16, z + h / 2), seg, 0.32, h, 'indigo', angle)
-        mesh.box(*pt(side * (w / 2 - 0.16), 0, z + h / 2), 0.32, d, h, 'indigo', angle)
-        mesh.box(*pt(side * (w / 2 - 0.34), 0, z + h / 2), 0.04, d - 0.5, h - 0.3, 'interior-wall', angle)
-        # Tall glowing arched glass windows
         mesh.box(*pt(side * (w / 2 + 0.04), 0, z + 2.5), 0.10, d * 0.58, 2.6, 'glass-violet', angle)
         mesh.box(*pt(side * (w / 2 - 0.36), 0, z + 2.5), 0.06, d * 0.56, 2.5, 'glass-aqua', angle)
-    mesh.box(*pt(0, -d / 2 + 0.16, z + 3.85), 3.2, 0.32, 2.3, 'indigo', angle)
-    mesh.box(*pt(0, d / 2 - 0.16, z + h / 2), w, 0.32, h, 'indigo', angle)
-    mesh.box(*pt(0, d / 2 - 0.34, z + h / 2), w - 0.5, 0.04, h - 0.3, 'interior-wall', angle)
 
     # Roof cornice, dome & glowing Coco fairy lights + SALA DE REUNIONES marquee!
     mesh.box(*pt(0, 0, z + h + 0.18), w + 0.6, d + 0.6, 0.34, 'wine', angle)
@@ -1016,10 +980,9 @@ def meeting_center(mesh, collection, materials, spot_id, label, cx, cy, z,
             mesh.box(ch_x, ch_y, z + 0.22, 0.12, 0.12, 0.44, 'iron', angle)
             # Register sit-able conference seat facing the table & presentation screen!
             look_angle = angle if side_v > 0 else angle + pi
-            dx, dy = sin(look_angle), -cos(look_angle)
             mesh.layout.add_bench(
                 f'{spot_id}-seat-{ci}-{1 if side_v > 0 else 0}',
-                f'{label} Seat', ch_x, ch_y, z, atan2(dx, dy), 'Sit at Conference Table',
+                f'{label} Seat', ch_x, ch_y, z, facing_yaw(look_angle), 'Sit at Conference Table',
             )
 
     # Giant Glowing Presentation Screen on back wall (interactive in Three.js!)
@@ -1047,21 +1010,16 @@ def bespoke_cafe(mesh, collection, inst_col, materials, archetypes, spot_id, lab
     """
     w, d, h = 9.2, 7.6, 4.4
     pt = frame(cx, cy, angle)
-    mesh.layout.add_enterable_room(
-        label, cx, cy, z, w, d, h, angle,
-        wall_t=0.28, door_w=2.3, door_front=True, door_back=False, extra_thresh=1.25,
+    build_hollow_room_shell(
+        mesh, cx, cy, z, w, d, h, angle=angle,
+        wall_t=0.28, door_w=2.3, door_h=2.5,
+        wall_mat=accent, floor_mat='wood-floor', ceiling_mat='wood-dark',
+        side_lining_mat='interior-warm', back_lining_mat='interior-warm',
+        ceiling_z=h - 0.12, ceiling_t=0.22, header_pad=0.20, lining_inset=0.4, lining_h_inset=0.3,
+        room_name=label, extra_thresh=1.25,
     )
-    mesh.box(*pt(0, 0, z + 0.02), w - 0.1, d - 0.1, 0.05, 'wood-floor', angle)
-    mesh.box(*pt(0, 0, z + h - 0.12), w - 0.1, d - 0.1, 0.22, 'wood-dark', angle)
-    seg = (w - 2.3) / 2
     for side in (-1, 1):
-        mesh.box(*pt(side * (1.15 + seg / 2), -d / 2 + 0.14, z + h / 2), seg, 0.28, h, accent, angle)
         mesh.box(*pt(side * 2.8, -d / 2 - 0.04, z + 1.7), 1.9, 0.10, 1.8, 'amber', angle)
-        mesh.box(*pt(side * (w / 2 - 0.14), 0, z + h / 2), 0.28, d, h, accent, angle)
-        mesh.box(*pt(side * (w / 2 - 0.30), 0, z + h / 2), 0.04, d - 0.4, h - 0.3, 'interior-warm', angle)
-    mesh.box(*pt(0, -d / 2 + 0.14, z + 3.45), 2.5, 0.28, 1.9, accent, angle)
-    mesh.box(*pt(0, d / 2 - 0.14, z + h / 2), w, 0.28, h, accent, angle)
-    mesh.box(*pt(0, d / 2 - 0.30, z + h / 2), w - 0.4, 0.04, h - 0.3, 'interior-warm', angle)
     # Festive striped awning & fairy-light roof
     mesh.box(*pt(0, -d / 2 - 0.85, z + 2.85), w - 0.4, 1.7, 0.14, 'ochre', angle)
     mesh.box(*pt(0, 0, z + h + 0.15), w + 0.5, d + 0.5, 0.30, 'wine', angle)
@@ -1147,23 +1105,19 @@ def candlelit_panteon(mesh, collection, inst_col, materials, archetypes, cx=0.0,
     # Grand ENTERABLE Baroque Mausoleum Cathedral (Image 0 centerpiece!)
     mx, my, mz = cx, cy + 7.5, z
     mw, md, mh = 12.0, 10.5, 9.5
-    mesh.layout.add_enterable_room(
-        'Mausoleo de las Velas', mx, my, mz, mw, md, mh, 0.0,
-        wall_t=0.45, door_w=2.8, door_front=True, door_back=False, extra_thresh=1.5,
+    build_hollow_room_shell(
+        mesh, mx, my, mz, mw, md, 6.8,
+        wall_t=0.45, door_w=2.8, door_h=3.6,
+        wall_mat='plaster', floor_mat='marble-w', ceiling_mat='stone',
+        floor_t=0.06, floor_inset=0.2, ceiling_z=6.4, ceiling_t=0.28, header_pad=0.20,
+        room_name='Mausoleo de las Velas', collision_h=mh, extra_thresh=1.5,
     )
-    mesh.box(mx, my, mz + 0.02, mw - 0.2, md - 0.2, 0.06, 'marble-w')
-    mesh.box(mx, my, mz + 6.4, mw - 0.2, md - 0.2, 0.28, 'stone')
-    fseg = (mw - 2.8) / 2
+    # Flanking Baroque columns & glowing arched candle niches (Image 0!)
     for side in (-1, 1):
-        mesh.box(mx + side * (1.4 + fseg / 2), my - md / 2 + 0.225, mz + 3.4, fseg, 0.45, 6.8, 'plaster')
-        mesh.box(mx + side * (mw / 2 - 0.225), my, mz + 3.4, 0.45, md, 6.8, 'plaster')
-        # Flanking Baroque columns & glowing arched candle niches (Image 0!)
         for col_u in (2.2, 4.6):
             mesh.drum(mx + side * col_u, my - md / 2 - 0.25, mz + 3.1, 0.38, 0.38, 6.2, 'ivory', 8)
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 2.2, 1.1, 0.18, 1.7, 'amber')
             mesh.box(mx + side * 3.4, my - md / 2 - 0.08, mz + 4.8, 1.1, 0.18, 1.5, 'amber')
-    mesh.box(mx, my - md / 2 + 0.225, mz + 5.2, 3.0, 0.45, 3.2, 'plaster')
-    mesh.box(mx, my + md / 2 - 0.225, mz + 3.4, mw, 0.45, 6.8, 'plaster')
     # Ornate arched entrance & grand glowing Baroque crown dome!
     arch(mesh, frame(mx, my - md / 2 - 0.12, 0), 0, mz + 2.4, 1.55, 1.55, 0.36, 0.42, 'neon-gold', segs=12)
     mesh.box(mx, my, mz + 7.2, mw + 0.8, md + 0.8, 0.65, 'gold')

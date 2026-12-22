@@ -235,29 +235,23 @@ class Layout:
             wx, wy, _ = pt(side * (w / 2 - wall_t / 2), 0, z)
             self.block_obb(wx, wy, wall_t / 2, d / 2, angle, z, z + h)
 
-        # Front wall (split around doorway if door_front)
+        def _block_end_wall(v, has_door):
+            if has_door:
+                seg = max(0.22, (w - door_w) / 2)
+                for side in (-1, 1):
+                    u = side * (door_w / 2 + seg / 2)
+                    wx, wy, _ = pt(u, v, z)
+                    self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
+            else:
+                wx, wy, _ = pt(0, v, z)
+                self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+
+        # Front and back walls (split around doorway when open)
+        _block_end_wall(-d / 2 + wall_t / 2, door_front)
         if door_front:
-            seg = max(0.22, (w - door_w) / 2)
-            for side in (-1, 1):
-                u = side * (door_w / 2 + seg / 2)
-                wx, wy, _ = pt(u, -d / 2 + wall_t / 2, z)
-                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
             ex, ey, _ = pt(0, -d / 2 - 0.78, z)
             self.entrances.append((ex, ey, z))
-        else:
-            wx, wy, _ = pt(0, -d / 2 + wall_t / 2, z)
-            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
-
-        # Back wall (split if door_back else solid)
-        if door_back:
-            seg = max(0.22, (w - door_w) / 2)
-            for side in (-1, 1):
-                u = side * (door_w / 2 + seg / 2)
-                wx, wy, _ = pt(u, d / 2 - wall_t / 2, z)
-                self.block_obb(wx, wy, seg / 2, wall_t / 2, angle, z, z + h)
-        else:
-            wx, wy, _ = pt(0, d / 2 - wall_t / 2, z)
-            self.block_obb(wx, wy, w / 2, wall_t / 2, angle, z, z + h)
+        _block_end_wall(d / 2 - wall_t / 2, door_back)
 
         # Interior reachable verification point slightly inside center
         if add_default_interior:
@@ -429,20 +423,38 @@ class Mesh:
                 faces.append((a + i, a + j, a + j + sides, a + i + sides))
         self.add(points, faces, shade)
 
+    def quad_tube(self, verts, shade):
+        faces = [(0, 1, 2, 3)]
+        for i in range(0, len(verts) - 4, 4):
+            for j in range(4):
+                k = (j + 1) % 4
+                faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
+        last = len(verts) - 4
+        faces.append((last + 3, last + 2, last + 1, last))
+        self.add(verts, faces, shade)
+
+    def sloped_beam(self, a, b, half_w, z_bot, height, shade, lateral_offset=0.0):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        hl = max(1e-4, sqrt(dx * dx + dy * dy))
+        nx, ny = -dy / hl, dx / hl
+        lo_off = lateral_offset - half_w
+        hi_off = lateral_offset + half_w
+        lo = [
+            (a[0] + nx * hi_off, a[1] + ny * hi_off, a[2] + z_bot),
+            (a[0] + nx * lo_off, a[1] + ny * lo_off, a[2] + z_bot),
+            (b[0] + nx * lo_off, b[1] + ny * lo_off, b[2] + z_bot),
+            (b[0] + nx * hi_off, b[1] + ny * hi_off, b[2] + z_bot),
+        ]
+        hi = [(p[0], p[1], p[2] + height) for p in lo]
+        self.prism(lo, hi, shade)
+
     def strip(self, point, bottom, top, depth, shade):
         points = [
             point(x, side * depth / 2, z)
             for (x, z), (_, high) in zip(bottom, top)
             for side, z in [(-1, z), (-1, high), (1, high), (1, z)]
         ]
-        faces = [(0, 1, 2, 3)]
-        for i in range(0, len(points) - 4, 4):
-            for j in range(4):
-                k = (j + 1) % 4
-                faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
-        last = len(points) - 4
-        faces.append((last + 3, last + 2, last + 1, last))
-        self.add(points, faces, shade)
+        self.quad_tube(points, shade)
 
     def to_datablock(self, materials):
         data = bpy.data.meshes.new(self.name)
@@ -610,14 +622,7 @@ def polyline_rail(mesh, pts, lamp_color='aqua', sparse=False):
                 (x + mx * hw, y + my * hw, z + height + hw),
                 (x + mx * hw, y + my * hw, z + height - hw),
             ])
-        faces = [(0, 1, 2, 3)]
-        for i in range(0, len(verts) - 4, 4):
-            for j in range(4):
-                k = (j + 1) % 4
-                faces.append((i + j, i + 4 + j, i + 4 + k, i + k))
-        last = len(verts) - 4
-        faces.append((last + 3, last + 2, last + 1, last))
-        mesh.add(verts, faces, shade)
+        mesh.quad_tube(verts, shade)
 
     # Evenly spaced vertical posts along arc length (no double posts at joints!)
     step = 2.6 if sparse else 1.95
@@ -766,15 +771,19 @@ def lantern(mesh, x, y, z, color='amber', scale=1.0):
     drum(0.53, 0.21, 0.15, 'bronze', 0.56)
 
 
-def lamp(mesh, x, y, floor, color='amber', collide=True):
-    if collide and mesh.layout is not None:
-        mesh.layout.circles.append((x, y, 0.26, floor, floor + 2.91))
+def _add_street_lamp_parts(mesh, x, y, floor, color='amber', lantern_scale=1.0):
     mesh.drum(x, y, floor + 0.16, 0.28, 0.28, 0.32, 'basalt', 8, 0.82)
     mesh.hoop(x, y, floor + 0.33, 0.25, 0.05, 0.05, 'gold', 8)
     mesh.drum(x, y, floor + 0.48, 0.12, 0.12, 0.56, 'iron', 8, 0.64)
     mesh.drum(x, y, floor + 1.78, 0.058, 0.058, 2.40, 'verdigris', 8, 0.75)
     mesh.drum(x, y, floor + 2.89, 0.14, 0.14, 0.12, 'gold', 8)
-    lantern(mesh, x, y, floor + 2.94, color)
+    lantern(mesh, x, y, floor + 2.94, color, lantern_scale)
+
+
+def lamp(mesh, x, y, floor, color='amber', collide=True):
+    if collide and mesh.layout is not None:
+        mesh.layout.circles.append((x, y, 0.26, floor, floor + 2.91))
+    _add_street_lamp_parts(mesh, x, y, floor, color)
 
 
 def paving(mesh, x0, x1, y0, y1, height, tile=2.1):
@@ -944,6 +953,108 @@ def sign(collection, materials, words, x, y, z, size, shade='bone', rot_z=0.0):
     return obj
 
 
+def build_hollow_room_shell(
+    mesh,
+    cx,
+    cy,
+    z,
+    w,
+    d,
+    wall_h,
+    angle=0.0,
+    wall_t=0.28,
+    door_w=1.64,
+    door_h=2.38,
+    wall_mat='teal',
+    floor_mat='wood-floor',
+    ceiling_mat='wood-dark',
+    front_wall_mat=None,
+    side_wall_mat=None,
+    back_wall_mat=None,
+    side_lining_mat=None,
+    back_lining_mat=None,
+    front_lining_mat=None,
+    floor_z=0.02,
+    floor_t=0.05,
+    floor_inset=0.10,
+    ceiling_z=None,
+    ceiling_t=0.22,
+    ceiling_inset=None,
+    header_pad=0.04,
+    lining_inset=0.40,
+    lining_h_inset=0.30,
+    front_lining_inset=0.16,
+    register_room=True,
+    room_name=None,
+    collision_h=None,
+    door_front=True,
+    door_back=False,
+    extra_thresh=0.95,
+    add_default_interior=True,
+):
+    """Builds a hollow 4-wall room shell with open front doorway and optional collision registration."""
+    if register_room and mesh.layout is not None:
+        mesh.layout.add_enterable_room(
+            room_name or mesh.name,
+            cx, cy, z, w, d,
+            wall_h if collision_h is None else collision_h,
+            angle,
+            wall_t=wall_t,
+            door_w=door_w,
+            door_front=door_front,
+            door_back=door_back,
+            extra_thresh=extra_thresh,
+            add_default_interior=add_default_interior,
+        )
+
+    pt = frame(cx, cy, angle)
+    front_mat = wall_mat if front_wall_mat is None else front_wall_mat
+    side_mat = wall_mat if side_wall_mat is None else side_wall_mat
+    back_mat = wall_mat if back_wall_mat is None else back_wall_mat
+    c_inset = floor_inset if ceiling_inset is None else ceiling_inset
+    c_z = (wall_h - ceiling_t / 2) if ceiling_z is None else ceiling_z
+
+    # Floor and ceiling
+    mesh.box(*pt(0, 0, z + floor_z), w - floor_inset, d - floor_inset, floor_t, floor_mat, angle)
+    mesh.box(*pt(0, 0, z + c_z), w - c_inset, d - c_inset, ceiling_t, ceiling_mat, angle)
+
+    # Front wall split around doorway + optional front interior lining
+    seg = (w - door_w) / 2
+    for side in (-1, 1):
+        u = side * (door_w / 2 + seg / 2)
+        mesh.box(*pt(u, -d / 2 + wall_t / 2, z + wall_h / 2), seg, wall_t, wall_h, front_mat, angle)
+        if front_lining_mat is not None:
+            mesh.box(
+                *pt(u, -d / 2 + wall_t + 0.02, z + wall_h / 2),
+                seg - front_lining_inset, 0.04, wall_h - lining_h_inset, front_lining_mat, angle,
+            )
+
+    # Header above open doorway
+    head_h = wall_h - door_h
+    if head_h > 0:
+        mesh.box(
+            *pt(0, -d / 2 + wall_t / 2, z + door_h + head_h / 2),
+            door_w + header_pad, wall_t, head_h, front_mat, angle,
+        )
+
+    # Side walls + optional side interior lining
+    for side in (-1, 1):
+        mesh.box(*pt(side * (w / 2 - wall_t / 2), 0, z + wall_h / 2), wall_t, d, wall_h, side_mat, angle)
+        if side_lining_mat is not None:
+            mesh.box(
+                *pt(side * (w / 2 - wall_t - 0.02), 0, z + wall_h / 2),
+                0.04, d - lining_inset, wall_h - lining_h_inset, side_lining_mat, angle,
+            )
+
+    # Back wall + optional back interior lining
+    mesh.box(*pt(0, d / 2 - wall_t / 2, z + wall_h / 2), w, wall_t, wall_h, back_mat, angle)
+    if back_lining_mat is not None:
+        mesh.box(
+            *pt(0, d / 2 - wall_t - 0.02, z + wall_h / 2),
+            w - lining_inset, 0.04, wall_h - lining_h_inset, back_lining_mat, angle,
+        )
+
+
 # ==============================================================================
 # INSTANCED ARCHETYPES (Enterable Houses, Benches, Lamps, Dense Coco Towers)
 # ==============================================================================
@@ -1027,12 +1138,7 @@ def build_gazebo_bench_datablock(materials):
 
 def build_street_lamp_datablock(materials, glow='amber'):
     m = Mesh(f'Archetype | Lamp_{glow}')
-    m.drum(0, 0, 0.16, 0.26, 0.26, 0.32, 'basalt', 8, 0.8)
-    m.hoop(0, 0, 0.33, 0.23, 0.05, 0.05, 'gold', 8)
-    m.drum(0, 0, 0.48, 0.12, 0.12, 0.56, 'iron', 8, 0.65)
-    m.drum(0, 0, 1.80, 0.058, 0.058, 2.44, 'verdigris', 8, 0.74)
-    m.drum(0, 0, 2.95, 0.14, 0.14, 0.12, 'gold', 8)
-    lantern(m, 0, 0, 3.0, glow, 1.05)
+    _add_street_lamp_parts(m, 0, 0, 0, glow)
     return m.to_datablock(materials)
 
 
@@ -1059,32 +1165,27 @@ def build_enterable_house_archetype(materials, spec):
 
     m = Mesh(f'Archetype | House_{name}')
 
-    # Ground interior floor & ceiling (hollow room, cleanly raised above +0.024m deck paving!)
-    m.box(0, 0, 0.024, w - 0.10, d - 0.10, 0.04, 'wood-floor')
-    m.box(0, 0, story - 0.10, w - 0.10, d - 0.10, 0.18, 'wood-dark')
+    # Ground-floor hollow room shell (cleanly raised above +0.024m deck paving; collision registered per instance)
+    build_hollow_room_shell(
+        m, 0, 0, 0, w, d, story,
+        wall_t=wall_t, door_w=door_w, door_h=door_h,
+        wall_mat=paint, floor_mat='wood-floor', ceiling_mat='wood-dark',
+        side_lining_mat=interior_wall, back_lining_mat=interior_wall, front_lining_mat=interior_wall,
+        floor_z=0.024, floor_t=0.04, floor_inset=0.10,
+        ceiling_z=story - 0.10, ceiling_t=0.18,
+        lining_inset=0.45, lining_h_inset=0.2, front_lining_inset=0.18,
+        register_room=False,
+    )
     # Plinth base outside (split around doorway)
     seg = (w - door_w) / 2
     for side in (-1, 1):
         u = side * (door_w / 2 + seg / 2)
-        m.box(u, -d / 2 + wall_t / 2, story / 2, seg, wall_t, story, paint)
-        m.box(u, -d / 2 + wall_t + 0.02, story / 2, seg - 0.18, 0.04, story - 0.2, interior_wall)
-        # Exterior plinth
         m.box(u, -d / 2 - 0.04, 0.18, seg + 0.06, 0.14, 0.36, 'basalt')
-    # Header above open doorway
-    head_h = story - door_h
-    m.box(0, -d / 2 + wall_t / 2, door_h + head_h / 2, door_w + 0.04, wall_t, head_h, paint)
     # Ornate arched doorway jambs & glowing porch lantern
     for side in (-1, 1):
         m.box(side * (door_w / 2 + 0.09), -d / 2 - 0.05, door_h / 2, 0.18, 0.18, door_h + 0.16, trim)
     m.box(0, -d / 2 - 0.05, door_h + 0.10, door_w + 0.36, 0.20, 0.22, trim)
     m.box(0, -d / 2 - 0.14, door_h + 0.24, door_w + 0.18, 0.08, 0.09, fairy)
-    # Side walls (ground floor: exterior + interior lining)
-    for side in (-1, 1):
-        m.box(side * (w / 2 - wall_t / 2), 0, story / 2, wall_t, d, story, paint)
-        m.box(side * (w / 2 - wall_t - 0.02), 0, story / 2, 0.04, d - 0.45, story - 0.2, interior_wall)
-    # Back wall (ground floor: exterior + interior lining)
-    m.box(0, d / 2 - wall_t / 2, story / 2, w, wall_t, story, paint)
-    m.box(0, d / 2 - wall_t - 0.02, story / 2, w - 0.45, 0.04, story - 0.2, interior_wall)
 
     # Interior warm glowing pendant chandelier hanging from ceiling
     m.box(0, 0.0, story - 0.35, 0.06, 0.06, 0.42, 'iron')
@@ -1225,32 +1326,46 @@ HOUSE_SPECS = [
     {'name': 'Wide_Jade', 'w': 5.6, 'd': 4.8, 'floors': 3, 'paint': 'jade', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm', 'dome': 'coral'},
 ]
 
+_HOUSE_SPECS_BY_NAME = {spec['name']: spec for spec in HOUSE_SPECS}
+
+
+def _derive_house_specs(prefix, base_names, overrides=None, per_spec=None):
+    overrides = overrides or {}
+    per_spec = per_spec or {}
+    derived = []
+    for base_name in base_names:
+        base = _HOUSE_SPECS_BY_NAME[base_name]
+        spec = {k: v for k, v in base.items() if k not in ('dome', 'penthouse')}
+        spec['name'] = f'{prefix}_{base_name.split("_", 1)[1]}'
+        spec.update(overrides)
+        if base_name in per_spec:
+            spec.update(per_spec[base_name])
+        derived.append(spec)
+    return derived
+
+
 # Single-story tall terrace houses (total roof height 4.53m < 4.88m underside of upper hillside slab — ZERO vertical clipping!)
-TERRACE_HOUSE_SPECS = [
-    {'name': 'Terrace_Rose', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'rose', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'ofrenda', 'inwall': 'interior-wall'},
-    {'name': 'Terrace_Ochre', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'ochre', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
-    {'name': 'Terrace_Coral', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'coral', 'trim': 'sand', 'roof': 'indigo', 'fairy': 'peach', 'interior': 'bakery', 'inwall': 'interior-wall'},
-    {'name': 'Terrace_Teal', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'teal', 'trim': 'gold', 'roof': 'wine', 'fairy': 'aqua', 'interior': 'guitar', 'inwall': 'interior-teal'},
-    {'name': 'Terrace_Magenta', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'magenta', 'trim': 'plaster', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'florist', 'inwall': 'interior-rose'},
-    {'name': 'Terrace_Indigo', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'indigo', 'trim': 'lilac', 'roof': 'bronze', 'fairy': 'orchid', 'interior': 'bookshop', 'inwall': 'interior-wall'},
-    {'name': 'Terrace_Jade', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'jade', 'trim': 'sand', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'cantina', 'inwall': 'interior-warm'},
-    {'name': 'Terrace_Blue', 'w': 4.6, 'd': 4.2, 'floors': 1, 'story': 4.25, 'paint': 'blue', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'aqua', 'interior': 'ofrenda', 'inwall': 'interior-teal'},
-]
+TERRACE_HOUSE_SPECS = _derive_house_specs(
+    'Terrace',
+    ('Ofrenda_Rose', 'Cafe_Ochre', 'Bakery_Coral', 'Guitar_Teal',
+     'Florist_Magenta', 'Books_Indigo', 'Cantina_Jade', 'Villa_Blue'),
+    overrides={'floors': 1, 'story': 4.25},
+)
 
 # 2-story flat-cornice houses (total height 6.38m < 7.58m underside of z+8.1m Lantern/Gallery Balconies!)
-UNDER_BALCONY_SPECS = [
-    {'name': 'Under_Rose', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'rose', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'fuchsia', 'interior': 'ofrenda', 'inwall': 'interior-wall'},
-    {'name': 'Under_Ochre', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'ochre', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
-    {'name': 'Under_Coral', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'coral', 'trim': 'sand', 'roof': 'indigo', 'fairy': 'peach', 'interior': 'bakery', 'inwall': 'interior-wall'},
-    {'name': 'Under_Teal', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'teal', 'trim': 'gold', 'roof': 'wine', 'fairy': 'aqua', 'interior': 'guitar', 'inwall': 'interior-teal'},
-    {'name': 'Under_Indigo', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'indigo', 'trim': 'lilac', 'roof': 'bronze', 'fairy': 'orchid', 'interior': 'bookshop', 'inwall': 'interior-wall'},
-    {'name': 'Under_Blue', 'w': 4.6, 'd': 4.2, 'floors': 2, 'paint': 'blue', 'trim': 'ivory', 'roof': 'basalt', 'fairy': 'aqua', 'interior': 'cantina', 'inwall': 'interior-teal'},
-]
+UNDER_BALCONY_SPECS = _derive_house_specs(
+    'Under',
+    ('Ofrenda_Rose', 'Cafe_Ochre', 'Bakery_Coral', 'Guitar_Teal',
+     'Books_Indigo', 'Villa_Blue'),
+    overrides={'floors': 2},
+    per_spec={'Villa_Blue': {'interior': 'cantina'}},
+)
 
-WIDE_UNDER_SPECS = [
-    {'name': 'WideUnder_Rose', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'rose', 'trim': 'gold', 'roof': 'indigo', 'fairy': 'fuchsia', 'interior': 'guitar', 'inwall': 'interior-wall'},
-    {'name': 'WideUnder_Jade', 'w': 5.6, 'd': 4.8, 'floors': 2, 'paint': 'jade', 'trim': 'plaster', 'roof': 'wine', 'fairy': 'neon-gold', 'interior': 'cafe', 'inwall': 'interior-warm'},
-]
+WIDE_UNDER_SPECS = _derive_house_specs(
+    'WideUnder',
+    ('Wide_Rose', 'Wide_Jade'),
+    overrides={'floors': 2},
+)
 
 
 def build_skyline_tower_archetypes(materials, count=10):
@@ -1419,21 +1534,25 @@ def place_enterable_house(collection, layout, archetypes, x, y, z, angle=0.0, wi
     return spec
 
 
+def facing_yaw(angle):
+    """Converts a Blender Z rotation (local -Y forward) into Three.js facing yaw."""
+    return atan2(sin(angle), -cos(angle))
+
+
+def _place_seat(collection, layout, datablock, obj_name, seat_id, name, x, y, z, angle, seat_label):
+    spawn_instance(collection, datablock, obj_name, (x, y, z), angle)
+    layout.add_bench(seat_id, name, x, y, z, facing_yaw(angle), seat_label)
+
+
 def place_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit & Rest'):
     """Places an ornate sit-able bench; local bench faces -Y so seated player looks along angle + pi."""
-    spawn_instance(collection, archetypes.bench, f'Bench_{bench_id}', (x, y, z), angle)
-    dx, dy = sin(angle), -cos(angle)
-    three_yaw = atan2(dx, dy)
-    layout.add_bench(bench_id, name, x, y, z, three_yaw, seat_label)
+    _place_seat(collection, layout, archetypes.bench, f'Bench_{bench_id}', bench_id, name, x, y, z, angle, seat_label)
     layout.block_obb(x, y, 0.86, 0.22, angle, z, z + 0.95)
 
 
 def place_bistro_seat(collection, layout, archetypes, seat_id, name, x, y, z, angle=0.0, seat_label='Sit at Café Bistro'):
     """Places a cozy Café Bistro Table & Chair set; player can sit with warm coffee & candle."""
-    spawn_instance(collection, archetypes.bistro, f'Bistro_{seat_id}', (x, y, z), angle)
-    dx, dy = sin(angle), -cos(angle)
-    three_yaw = atan2(dx, dy)
-    layout.add_bench(seat_id, name, x, y, z, three_yaw, seat_label)
+    _place_seat(collection, layout, archetypes.bistro, f'Bistro_{seat_id}', seat_id, name, x, y, z, angle, seat_label)
     # Compact collision just on the round bistro table pedestal so player never walks through the table
     pt = frame(x, y, angle)
     tx, ty, _ = pt(0.0, -0.66, z)
@@ -1442,8 +1561,5 @@ def place_bistro_seat(collection, layout, archetypes, seat_id, name, x, y, z, an
 
 def place_gazebo_bench(collection, layout, archetypes, bench_id, name, x, y, z, angle=0.0, seat_label='Sit in Flower Gazebo'):
     """Places an enchanted marigold flower-arch gazebo bench for dreamy wonderland resting!"""
-    spawn_instance(collection, archetypes.gazebo_bench, f'Gazebo_{bench_id}', (x, y, z), angle)
-    dx, dy = sin(angle), -cos(angle)
-    three_yaw = atan2(dx, dy)
-    layout.add_bench(bench_id, name, x, y, z, three_yaw, seat_label)
+    _place_seat(collection, layout, archetypes.gazebo_bench, f'Gazebo_{bench_id}', bench_id, name, x, y, z, angle, seat_label)
     layout.block_obb(x, y, 1.05, 0.24, angle, z, z + 0.95)

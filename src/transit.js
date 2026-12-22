@@ -176,8 +176,6 @@ export function createTransitSystem(scene) {
         dwell: 0,
         lastStationIdx: -1,
         pos: new THREE.Vector3(),
-        tangent: new THREE.Vector3(0, 0, -1),
-        heading: 0,
         stoppedAt: null,
       });
     }
@@ -203,7 +201,6 @@ export function createTransitSystem(scene) {
         phase: k * Math.PI,
         u: k,
         pos: new THREE.Vector3(),
-        heading: 0,
       });
     }
   }
@@ -240,12 +237,10 @@ export function createTransitSystem(scene) {
       tmpPos.set(px, pf, -pn);
       tmpTan.set(tx, tf, -tn);
       tr.pos.copy(tmpPos);
-      tr.tangent.copy(tmpTan);
       tr.mesh.position.copy(tmpPos);
       // Orient trolley smoothly along 3D tangent (nose facing +Z)
       const lookTarget = tmpPos.clone().add(tmpTan);
       tr.mesh.lookAt(lookTarget);
-      tr.heading = Math.atan2(tmpTan.x, -tmpTan.z);
     }
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
@@ -268,7 +263,6 @@ export function createTransitSystem(scene) {
         yaw,
         Math.cos(time * 1.15 + cc.phase) * 0.032,
       );
-      cc.heading = Math.atan2(tmpTan.x, -tmpTan.z);
     }
   }
 
@@ -334,7 +328,6 @@ export function createTransitSystem(scene) {
         x: deckWorld.x,
         north: -deckWorld.z,
         floor: deckWorld.y,
-        heading: tr.heading,
         nearStation,
       };
     }
@@ -349,7 +342,6 @@ export function createTransitSystem(scene) {
       x: cabinFloor.x,
       north: -cabinFloor.z,
       floor: cabinFloor.y,
-      heading: cc.heading,
       nearStation,
     };
   }
@@ -379,15 +371,10 @@ export function createTransitSystem(scene) {
     return { x: term.platform[0], north: term.platform[1], floor: term.platform[2], name: term.name };
   }
 
-  function getLightTargets() {
-    return trolleys.map(t => ({ x: t.pos.x, y: t.pos.y + 2.0, z: t.pos.z, color: 0xffc857 }));
-  }
-
   return {
     update,
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
-    getLightTargets,
   };
 }

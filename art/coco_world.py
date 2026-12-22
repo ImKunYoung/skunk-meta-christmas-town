@@ -1401,7 +1401,6 @@ def build_transit_network(mesh):
         if seg_len < 0.1:
             continue
         ang = atan2(dy, dx)
-        nx, ny = -dy / seg_len, dx / seg_len
         mx, my, mz = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5
 
         # Skip building heavy viaduct girder inside Grand Central Station track bed (already has rails!)
@@ -1409,28 +1408,14 @@ def build_transit_network(mesh):
         if not in_central:
             # Smooth sloped 3D girder prism from a to b (zero stair-stepping on climbs!)
             hw = 2.15
-            lo = [
-                (a[0] + nx * hw, a[1] + ny * hw, a[2] - 0.60),
-                (a[0] - nx * hw, a[1] - ny * hw, a[2] - 0.60),
-                (b[0] - nx * hw, b[1] - ny * hw, b[2] - 0.60),
-                (b[0] + nx * hw, b[1] + ny * hw, b[2] - 0.60),
-            ]
-            hi = [(p[0], p[1], p[2] + 0.52) for p in lo]
-            mesh.prism(lo, hi, 'iron')
+            mesh.sloped_beam(a, b, hw, -0.60, 0.52, 'iron')
             # Twin sloped steel/gold tram rails & trackside fairy-light ribbons!
             for side in (-1, 1):
                 for off, rw, rh, zoff, col in (
                     (0.85, 0.08, 0.12, -0.08, 'gold'),
                     (hw, 0.07, 0.14, -0.18, 'neon-gold' if i % 2 == 0 else 'fuchsia'),
                 ):
-                    rlo = [
-                        (a[0] + nx * (side * off + rw), a[1] + ny * (side * off + rw), a[2] + zoff),
-                        (a[0] + nx * (side * off - rw), a[1] + ny * (side * off - rw), a[2] + zoff),
-                        (b[0] + nx * (side * off - rw), b[1] + ny * (side * off - rw), b[2] + zoff),
-                        (b[0] + nx * (side * off + rw), b[1] + ny * (side * off + rw), b[2] + zoff),
-                    ]
-                    rhi = [(p[0], p[1], p[2] + rh) for p in rlo]
-                    mesh.prism(rlo, rhi, col)
+                    mesh.sloped_beam(a, b, rw, zoff, rh, col, lateral_offset=side * off)
             # Grounded iron piers every 5 segments — ONLY when completely clear of ALL walkable plazas, alleys & cafés!
             over_marigold = (abs(mx) < 18.0 and -15.0 < my < 55.0)
             if i % 5 == 0 and mz > 3.5 and not over_marigold and _is_clear(pier_clear_rects, mx, my, 2.8):
@@ -1531,18 +1516,8 @@ def build_transit_network(mesh):
         # Build smooth sloped 3D overhead cable prisms (ZERO stair-stepping!)
         c_smooth = resample_polyline(catmull_rom(line['cable_pts'], samples_per_seg=8, closed=False), spacing=12.0)
         for a, b in zip(c_smooth, c_smooth[1:]):
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            hl = max(1e-4, sqrt(dx * dx + dy * dy))
-            nx, ny = -dy / hl, dx / hl
             r = 0.085
-            lo = [
-                (a[0] + nx * r, a[1] + ny * r, a[2] - r),
-                (a[0] - nx * r, a[1] - ny * r, a[2] - r),
-                (b[0] - nx * r, b[1] - ny * r, b[2] - r),
-                (b[0] + nx * r, b[1] + ny * r, b[2] - r),
-            ]
-            hi = [(p[0], p[1], p[2] + r * 2) for p in lo]
-            mesh.prism(lo, hi, 'gold')
+            mesh.sloped_beam(a, b, r, -r, r * 2, 'gold')
             mx, my, mz = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5
             mesh.box(mx, my, mz + 0.22, 0.20, 0.20, 0.20, line['color'])
         mesh.layout.transit['cablecars'].append({
