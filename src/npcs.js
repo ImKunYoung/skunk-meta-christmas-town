@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
 import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
 import { localizeNpc } from './i18n.js';
+import { positionNameplate } from './nameplate.js';
 import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
@@ -491,11 +492,8 @@ export function createNpcSystem(scene, namesContainer) {
       let nextHidden = true;
       if (labelDistSq < LABEL_DIST_SQ) {
         projected.project(camera);
-        const onScreen = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
-        if (onScreen) {
-          nextHidden = false;
-          a.label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameW}px,${(0.5 - projected.y * 0.5) * frameH}px,0) translate(-50%,-100%)`;
-        }
+        positionNameplate(a.label, projected, frameW, frameH);
+        nextHidden = a.label.hidden;
       }
       if (nextHidden !== a.labelHidden) {
         a.label.hidden = nextHidden;

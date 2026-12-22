@@ -371,9 +371,11 @@ function playBell() {
 
 function updateAudioButton() {
   const on = cocoAudio.active;
+  const label = on ? t('hud.musicOn') : t('hud.musicOff');
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
-  audioLabel.textContent = on ? t('hud.musicOn') : t('hud.musicOff');
+  audioButton.title = label;
+  audioLabel.textContent = label;
 }
 cocoAudio.onStateChange(updateAudioButton);
 updateAudioButton();
@@ -456,7 +458,7 @@ function setPrompt(action) {
   const segments = action.segments ?? segmentText(action.label);
   const label = document.createElement('span');
   label.append(...buildLangNodes(segments));
-  if (characterShortcutsEnabled) {
+  if (characterShortcutsEnabled && !coarsePointer.matches) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'E';
     spotAction.append(kbd);
@@ -464,6 +466,10 @@ function setPrompt(action) {
   spotAction.append(label);
   spotAction.hidden = false;
 }
+
+coarsePointer.addEventListener?.('change', () => {
+  if (activeAction) setPrompt(activeAction);
+});
 
 function checkInteractions() {
   if (!self) return;
@@ -1256,9 +1262,11 @@ function arrive(packet) {
 function showMic(state, message = '') {
   micState = state;
   micStatusText = message;
+  const label = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micLabel.textContent = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+  micButton.title = label;
+  micLabel.textContent = label;
   micStatus.textContent = message;
   if (state === 'on') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
