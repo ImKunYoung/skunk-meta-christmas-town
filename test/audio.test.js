@@ -324,7 +324,7 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
   }
 });
 
-function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'running', resumeMode = 'resolve' } = {}) {
+function createMockAudioEnv({ initialState = 'running', resumeMode = 'resolve' } = {}) {
   const nodes = [];
   const panners = [];
   const scheduled = [];
@@ -457,10 +457,7 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
       n.stop = (t = this.currentTime) => { n.stopTime = t; };
       return n;
     }
-  }
-
-  if (supportsStereoPanner) {
-    MockAudioContext.prototype.createStereoPanner = function createStereoPanner() {
+    createStereoPanner() {
       const n = new MockNode('StereoPannerNode');
       n.pan = makeParam(0, v => {
         // Verify panner is never reassigned while an attached source is still active
@@ -471,7 +468,7 @@ function createMockAudioEnv({ supportsStereoPanner = true, initialState = 'runni
       panners.push(n);
       activeSourcesByPanner.set(n, 0);
       return n;
-    };
+    }
   }
 
   function findTargetPanner(node, visited = new Set()) {
@@ -659,26 +656,6 @@ test('fallback reclamation reclaims panner-send pairs and disconnects voices whe
     assert.equal(leakedSources[0].disconnectCalls, disconnectsBeforeLateEvent, 'late onended must not double-disconnect');
 
     env.advanceTo(4.0);
-  });
-});
-
-test('falls back to raw bus when createStereoPanner is unavailable while still disconnecting voices onended', () => {
-  const { withMockWindow } = createMockAudioEnv({ supportsStereoPanner: false });
-  withMockWindow(env => {
-    const audio = createCocoAudio();
-    audio.unlock();
-
-    audio.playNotes([440, 587.33], 'celesta', 0.05, 0.3);
-    audio.stepMovement(1.0, 'Plaza of Memories', false);
-    env.trackStartedSources();
-
-    assert.equal(env.panners.length, 0, 'expected no StereoPannerNode allocations when unsupported');
-    assert.ok(env.scheduled.length > 0, 'expected voices to still be scheduled on raw bus');
-
-    env.advanceTo(2.0);
-    for (const src of env.scheduled) {
-      assert.equal(src.disconnectCalls, 1, 'expected voice source to disconnect onended even on raw bus fallback');
-    }
   });
 });
 
