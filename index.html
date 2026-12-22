@@ -98,12 +98,19 @@
         <p class="eyebrow entry-eyebrow" lang="es"><span></span> DÍA DE MUERTOS <span></span></p>
         <h1 id="entry-title" data-i18n-html="arrival.titleHtml">Land of<br />the <em>Dead</em></h1>
         <p class="entry-tagline" data-i18n="arrival.tagline">Follow the marigolds.</p>
-        <p class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <div id="invite-preview" class="entry-invite" hidden>
+          <div class="entry-invite-head">
+            <svg aria-hidden="true"><use href="#icon-spark"/></svg>
+            <span class="eyebrow" data-i18n="arrival.inviteBadge">INVITED DESTINATION</span>
+          </div>
+          <strong id="invite-destination" class="entry-invite-destination"></strong>
+        </div>
+        <p id="entry-copy" class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
         <form id="join-form" autocomplete="off">
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
             <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" data-i18n-placeholder="arrival.namePlaceholder" maxlength="24" required />
-            <button id="join-button" type="submit" disabled><span data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+            <button id="join-button" type="submit" disabled><span id="join-button-label" data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
         </form>
         <div class="entry-loading" id="entry-loading">
@@ -254,10 +261,10 @@
           </div>
         </div>
 
-        <aside id="route-card" class="route plaque" role="button" tabindex="0" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
+        <aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
           <div class="route-header">
             <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" title="Open District Map (J)">
+            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" title="Open District Map (J)" aria-haspopup="dialog" aria-controls="district-map-modal">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
             </button>
           </div>
@@ -338,7 +345,7 @@
               </div>
 
               <div id="district-map-stage" class="map-stage">
-                <svg id="district-map-svg" class="map-canvas-svg" role="img" aria-label="Interactive map of the Land of the Dead">
+                <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead">
                   <defs>
                     <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
                       <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
@@ -371,7 +378,7 @@
                 </div>
 
                 <div id="map-detail-card" class="map-detail-card" hidden>
-                  <div class="map-detail-text">
+                  <div class="map-detail-text" aria-live="polite" aria-atomic="true">
                     <div class="map-detail-top">
                       <strong id="map-detail-title"></strong>
                       <button id="map-detail-close" type="button" class="map-detail-dismiss" aria-label="Dismiss selection">

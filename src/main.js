@@ -1,7 +1,15 @@
 import './style.css';
 import {
+  buildInviteUrl,
+  findNearestSpot,
+  parseInviteSearch,
+  stripInviteParams,
+} from '../shared/invite.js';
+import {
   benches,
+  canStand,
   events,
+  floorAt,
   loadDistrict,
   moveFloor,
   RUN_SPEED,
@@ -22,6 +30,8 @@ import {
   localizeSpot,
   localizeStation,
   localizeTrolley,
+  SPOT_EN,
+  SPOT_KO,
   subscribe as subscribeLocale,
   t,
   toggleLocale,
@@ -32,6 +42,11 @@ import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { createReconnectController } from './reconnect.js';
+import {
+  canToggleMapShortcut,
+  canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
+  hasShortcutModifier,
+} from './shortcuts.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
 
@@ -47,12 +62,17 @@ const entryProgressBar = get('entry-progress-bar');
 const entryProgressMeta = get('entry-progress-meta');
 const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
+const joinButtonLabel = get('join-button-label');
+const entryCopy = get('entry-copy');
+const invitePreview = get('invite-preview');
+const inviteDestination = get('invite-destination');
 const visitorName = get('visitor-name');
 const roster = get('roster');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
+const districtMapModal = get('district-map-modal');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
@@ -238,7 +258,9 @@ let rafId = null;
 let renderActive = false;
 let renderPaused = false;
 let worldLoaded = false;
+let districtLoaded = false;
 let loadingDistrict = false;
+let pendingInvite = parseInviteSearch(window.location.search);
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
 
@@ -328,6 +350,87 @@ function applyLocale() {
   }
   world?.refreshLocale?.();
   districtMap.refreshLocale?.();
+  updateInvitePreview();
+}
+
+function hasStandableNear(x, north, nearFloor) {
+  const centerFloor = floorAt(x, north, nearFloor);
+  if (
+    centerFloor !== undefined &&
+    Math.abs(centerFloor - nearFloor) <= 1.5 &&
+    canStand(x, north, centerFloor)
+  ) {
+    return centerFloor;
+  }
+  for (const r of [0.9, 1.85, 3.0]) {
+    for (let i = 0; i < 8; i++) {
+      const theta = (i * Math.PI * 2) / 8;
+      const cx = x + Math.sin(theta) * r;
+      const cn = north + Math.cos(theta) * r;
+      const cf = floorAt(cx, cn, nearFloor);
+      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
+        return cf;
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveInvitePreview(invite) {
+  if (!invite) return null;
+  if (invite.spotId) {
+    const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
+    if (spot) {
+      return { kind: 'place', label: localizeSpot(spot).name };
+    }
+    if (SPOT_EN[invite.spotId] || SPOT_KO[invite.spotId]) {
+      return {
+        kind: 'place',
+        label: localizeSpot({ id: invite.spotId, name: invite.spotId }).name,
+      };
+    }
+  }
+  if (
+    districtLoaded &&
+    Number.isFinite(invite.x) &&
+    Number.isFinite(invite.north) &&
+    Number.isFinite(invite.floor)
+  ) {
+    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    if (validFloor !== undefined) {
+      const area = regionAt(invite.x, invite.north, validFloor)?.[0];
+      if (area) {
+        const loc = localizeRegion(area);
+        const label = loc.location || loc.caption;
+        if (label) return { kind: 'place', label };
+      }
+    }
+  }
+  if (invite.hostId) {
+    return { kind: 'host', label: t('arrival.inviteHostDest') };
+  }
+  return null;
+}
+
+function updateInvitePreview() {
+  const preview = resolveInvitePreview(pendingInvite);
+  if (!preview) {
+    invitePreview.hidden = true;
+    inviteDestination.textContent = '';
+    entryCopy.textContent = t('arrival.copy');
+    joinButtonLabel.textContent = t('arrival.joinButton');
+    return;
+  }
+  invitePreview.hidden = false;
+  if (preview.kind === 'place') {
+    renderTextWithLang(inviteDestination, preview.label);
+    entryCopy.textContent = t('arrival.inviteSpotCopy', { place: preview.label });
+    joinButtonLabel.textContent = t('arrival.inviteJoinSpot', { place: preview.label });
+  } else {
+    inviteDestination.textContent = preview.label;
+    entryCopy.textContent = t('arrival.inviteHostCopy');
+    joinButtonLabel.textContent = t('arrival.inviteJoinHost');
+  }
 }
 
 for (const btn of localeButtons) {
@@ -339,19 +442,11 @@ for (const btn of localeButtons) {
 subscribeLocale(applyLocale);
 
 function loadCharacterShortcutsPref() {
-  try {
-    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
-  } catch {
-    return true;
-  }
+  return readStorage(SHORTCUTS_STORAGE_KEY) !== 'off';
 }
 
 function saveCharacterShortcutsPref(enabled) {
-  try {
-    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
-  } catch {
-    // Ignore storage errors in restricted browsing modes.
-  }
+  writeStorage(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
 }
 
 let characterShortcutsEnabled = loadCharacterShortcutsPref();
@@ -365,19 +460,28 @@ function isEditableTarget(target) {
   );
 }
 
-function hasShortcutModifier(event) {
-  return event.ctrlKey || event.altKey || event.metaKey;
+function canUseCharacterShortcuts(event) {
+  return canUseCharacterShortcutsForContext(event, {
+    enabled: characterShortcutsEnabled,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
-function canUseCharacterShortcuts(event) {
-  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
-  const active = document.activeElement;
-  return (
-    active === canvas ||
-    document.pointerLockElement === canvas ||
-    active === document.body ||
-    active === hudTitle
-  );
+function canToggleMap(event) {
+  return canToggleMapShortcut(event, {
+    enabled: characterShortcutsEnabled,
+    mapOpen: districtMap.isOpen(),
+    mapContainer: districtMapModal,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
 function updateShortcutsUI() {
@@ -501,6 +605,8 @@ function updateMotionButton() {
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
   motionLabel.textContent = label;
+  document.documentElement.dataset.motion = paused ? 'paused' : 'running';
+  if (riding && self) checkInteractions();
 }
 
 const motion = createMotionController({ onChange: updateMotionButton });
@@ -581,7 +687,7 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 }
 
 function cycleAction(delta = 1) {
-  if (!self || riding || actionCandidates.length < 2) return;
+  if (!self || actionCandidates.length < 2) return;
   const count = actionCandidates.length;
   const current = Math.max(activeActionIndex, 0);
   const nextIdx = (((current + delta) % count) + count) % count;
@@ -601,11 +707,54 @@ function checkInteractions() {
 
   // 1. If currently riding a Trolley or Cable Car!
   if (riding) {
-    actionCandidates = [];
-    manualSelectionId = null;
     manualSelectionOrigin = null;
     setTransitEta('');
     const pose = world.transit.getRiderPose(riding);
+    if (motion.paused) {
+      const ridingCandidates = [];
+      const nearAction = pose.nearStation
+        ? {
+            id: 'disembark',
+            type: 'disembark',
+            label: t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) }),
+          }
+        : null;
+      const nextAction =
+        pose.nextStation && pose.nextStation.id !== pose.nearStation?.id
+          ? {
+              id: 'disembark-next',
+              type: 'disembark-next',
+              label: t('prompt.teleportToStation', { station: localizeStation(pose.nextStation) }),
+            }
+          : null;
+      if (nearAction && nextAction) {
+        if (riding.boardedStationId === pose.nearStation.id) {
+          ridingCandidates.push(nextAction, nearAction);
+        } else {
+          ridingCandidates.push(nearAction, nextAction);
+        }
+      } else if (nearAction) {
+        ridingCandidates.push(nearAction);
+      } else if (nextAction) {
+        ridingCandidates.push(nextAction);
+      } else {
+        ridingCandidates.push({
+          id: 'disembark',
+          type: 'disembark',
+          label: t('prompt.teleportToStation', { station: 'Next Station' }),
+        });
+      }
+      const resolved = resolveSelectedAction(ridingCandidates, manualSelectionId);
+      if (manualSelectionId && resolved.active?.id !== manualSelectionId) {
+        manualSelectionId = null;
+      }
+      actionCandidates = resolved.candidates;
+      setPrompt(resolved.active, resolved.index, resolved.candidates.length);
+      world.setMood('outdoor');
+      return;
+    }
+    actionCandidates = [];
+    manualSelectionId = null;
     let label;
     if (pose.nearStation) {
       label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
@@ -703,7 +852,6 @@ function checkInteractions() {
       label: t('prompt.standUp'),
       x,
       north,
-      maxDist: 1.0,
     });
   }
 
@@ -718,7 +866,6 @@ function checkInteractions() {
         label: match.label,
         x: match.x,
         north: match.north,
-        maxDist: match.maxDist,
       });
     } else {
       waitingLabels.push(match.label);
@@ -739,7 +886,6 @@ function checkInteractions() {
           label: `${locBench.label} · ${locBench.name}`,
           x: b.x,
           north: b.north,
-          maxDist: 2.45,
         });
       }
     }
@@ -756,7 +902,6 @@ function checkInteractions() {
       label: t('prompt.talkTo', { name: locNpc.name, role: locNpc.role }),
       x: npc.x,
       north: npc.north,
-      maxDist: 3.6,
     });
   }
 
@@ -777,7 +922,6 @@ function checkInteractions() {
       label,
       x: spot.x,
       north: spot.north,
-      maxDist: spot.radius,
     });
   }
 
@@ -793,6 +937,8 @@ function checkInteractions() {
 
 function disembarkRider(dest) {
   riding = null;
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
   lastRideMoveHintAt = -Infinity;
   self.x = dest.x;
   self.north = dest.north;
@@ -833,7 +979,12 @@ function triggerInteraction() {
     manualSelectionId = null;
     manualSelectionOrigin = null;
     lastRideMoveHintAt = -Infinity;
-    riding = { kind: b.kind, vehicle: b.vehicle, stopRequested: false };
+    riding = {
+      kind: b.kind,
+      vehicle: b.vehicle,
+      stopRequested: false,
+      boardedStationId: b.station?.id ?? null,
+    };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -845,14 +996,24 @@ function triggerInteraction() {
       b.kind === 'trolley'
         ? t('toast.boardTrolleyTitle', { vehicle: vehicleName })
         : t('toast.boardCableCarTitle', { vehicle: vehicleName }),
-      t('toast.boardDetail'),
+      motion.paused ? t('toast.boardReducedMotionDetail') : t('toast.boardDetail'),
     );
     checkInteractions();
     return;
   }
 
+  if (act.type === 'disembark-next' && riding) {
+    const dest =
+      world.transit.getNextStationPlatform(riding) ??
+      world.transit.getDisembarkPlatform(riding, { allowFallback: true });
+    if (dest) {
+      disembarkRider(dest);
+      return;
+    }
+  }
+
   if (act.type === 'disembark' && riding) {
-    const dest = world.transit.getDisembarkPlatform(riding);
+    const dest = world.transit.getDisembarkPlatform(riding, { allowFallback: motion.paused });
     if (dest) {
       disembarkRider(dest);
       return;
@@ -1005,13 +1166,7 @@ const districtMap = createDistrictMap({
   onTeleport: requestTeleport,
 });
 
-routeCard.addEventListener('click', () => districtMap.open({ opener: routeCard }));
-routeCard.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    districtMap.open({ opener: routeCard });
-  }
-});
+routeCard.addEventListener('click', () => districtMap.open({ opener: mapToggle }));
 
 function voiceBadgeIcon(symbolId, className) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -1118,7 +1273,7 @@ function visitorRow(player, own) {
     districtMap.open({
       focusVisitorId: own ? null : player.id,
       tab: 'visitors',
-      opener: routeCard,
+      opener: mapToggle,
     });
   });
 
@@ -1246,7 +1401,19 @@ function updatePresence() {
 }
 
 async function copyInviteLink() {
-  const url = window.location.href;
+  const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;
+  const url = self
+    ? buildInviteUrl({
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        hostId: self.id,
+        x: self.x,
+        north: self.north,
+        floor: self.floor,
+        angle: self.angle,
+        spotId: nearestSpot?.id,
+      })
+    : window.location.href;
   let copied = false;
   if (navigator.clipboard?.writeText) {
     try {
@@ -1271,9 +1438,9 @@ async function copyInviteLink() {
     probe.remove();
   }
   if (copied) {
-    showToast('Invite link copied', 'Share this room URL so friends can join the district.');
+    showToast(t('toast.inviteCopiedTitle'), t('toast.inviteCopiedDetail'));
   } else {
-    showToast('Copy room URL', url);
+    showToast(t('toast.inviteCopyFallbackTitle'), url);
   }
 }
 
@@ -1521,6 +1688,16 @@ function arrive(packet, isReconnect = false) {
   updatePlace();
   districtMap.syncProgress();
   if (!isReconnect) {
+    world.setYaw(self.angle);
+    if (pendingInvite) {
+      pendingInvite = null;
+      updateInvitePreview();
+      try {
+        window.history.replaceState(null, '', stripInviteParams(window.location.href));
+      } catch {
+        // Ignore history errors in restricted browsing contexts.
+      }
+    }
     setChatOpen(!coarsePointer.matches);
     audioButton.before(motionButton);
     arrival.hidden = true;
@@ -1714,7 +1891,11 @@ function connectRoom(name, { isReconnect = false } = {}) {
       connection.close();
       return;
     }
-    const payload = resumeToken ? { type: 'join', name, resumeToken } : { type: 'join', name };
+    const payload = resumeToken
+      ? { type: 'join', name, resumeToken }
+      : pendingInvite
+        ? { type: 'join', name, invite: pendingInvite }
+        : { type: 'join', name };
     connection.send(JSON.stringify(payload));
   });
 
@@ -2011,7 +2192,7 @@ mapToggle.addEventListener('click', (event) => {
 window.addEventListener(
   'wheel',
   (event) => {
-    if (!self || riding || actionCandidates.length < 2) return;
+    if (!self || actionCandidates.length < 2) return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
     const now = performance.now();
     if (now - lastWheelCycle < 120) return;
@@ -2038,25 +2219,31 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (isEditableTarget(event.target)) return;
-  if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    districtMap.toggle();
+  if (event.code === 'KeyJ') {
+    if (!event.repeat && canToggleMap(event)) {
+      event.preventDefault();
+      districtMap.toggle();
+    }
     return;
   }
   if (districtMap.isOpen()) return;
-  if (event.code === 'Tab' && !riding && actionCandidates.length >= 2) {
+  if (event.code === 'Tab' && actionCandidates.length >= 2) {
     event.preventDefault();
     cycleAction(event.shiftKey ? -1 : 1);
     return;
   }
-  if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
-    event.preventDefault();
-    sendEmote(EMOTE_KEYS[event.code]);
+  if (EMOTE_KEYS[event.code]) {
+    if (canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      sendEmote(EMOTE_KEYS[event.code]);
+    }
     return;
   }
-  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    void voice?.toggle();
+  if (event.code === 'KeyM') {
+    if (!event.repeat && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      void voice?.toggle();
+    }
     return;
   }
   if (event.code === 'KeyE') {
@@ -2350,7 +2537,14 @@ function walk(dt, time) {
       Number(keys.has('KeyA') || keys.has('ArrowLeft'));
     if ((rideForward || rideRight || stick?.speed > 0) && time - lastRideMoveHintAt >= 3500) {
       lastRideMoveHintAt = time;
-      if (pose.nearStation) {
+      if (motion.paused) {
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : pose.nearStation
+            ? localizeStation(pose.nearStation)
+            : 'the next station';
+        showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
+      } else if (pose.nearStation) {
         showToast(
           'At platform · 승강장 정차 중',
           `Press [E] to disembark at ${pose.nearStation.name}.`,
@@ -2469,7 +2663,7 @@ function tick(time) {
   if (renderPaused) return;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
-  const { ambientTime, ambientDt } = motion.step(dt);
+  const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
@@ -2478,7 +2672,7 @@ function tick(time) {
       checkInteractions();
     }
   }
-  world.frame(ambientTime, ambientDt, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
   if (self) {
     cocoAudio.update(
       dt,
@@ -2517,31 +2711,26 @@ function formatMegabytes(bytes) {
 function updateLoadProgress(progress) {
   entryStatus.classList.remove('is-error');
   retryLoadButton.hidden = true;
+  const showProgress = (pct, detail, metaText = `${pct}%`) => {
+    setEntryStatus('status.loading', detail);
+    entryProgressMeta.textContent = metaText;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  };
   if (progress.stage === 'download') {
     const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
     const pct = Math.round(ratio * 90);
-    setEntryStatus('status.loading', 'Downloading city…');
-    entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(
+      pct,
+      'Downloading city…',
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+    );
   } else if (progress.stage === 'optimize') {
-    const pct = 92;
-    setEntryStatus('status.loading', 'Optimizing instances…');
-    entryProgressMeta.textContent = `${pct}%`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(92, 'Optimizing instances…');
   } else if (progress.stage === 'compile') {
-    const pct = 97;
-    setEntryStatus('status.loading', 'Compiling shaders…');
-    entryProgressMeta.textContent = `${pct}%`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(97, 'Compiling shaders…');
   } else if (progress.stage === 'ready') {
     entryProgress.setAttribute('aria-valuenow', '100');
     entryProgressBar.style.width = '100%';
@@ -2631,6 +2820,8 @@ async function openDistrict() {
     }
     phase = 'load';
     const districtReady = districtPromise.then(() => {
+      districtLoaded = true;
+      updateInvitePreview();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
       for (const id of saved.spots) discoveredSpots.add(id);
       for (const id of saved.events) triggeredEvents.add(id);
