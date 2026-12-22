@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#170f29" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/assets/ciudad.glb?v=20261220-coco-wonderland" as="fetch" crossorigin="anonymous" />
     <title>Coco · Land of the Dead</title>
     <script type="module" src="/src/main.js"></script>
   </head>
@@ -37,13 +38,20 @@
         <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
         <path d="M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
       </symbol>
+      <symbol id="icon-sliders" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="9" cy="6" r="2" fill="currentColor"/>
+        <circle cx="15" cy="12" r="2" fill="currentColor"/>
+        <circle cx="11" cy="18" r="2" fill="currentColor"/>
+      </symbol>
     </svg>
 
-    <canvas id="world" tabindex="0" aria-label="The three-dimensional Land of the Dead"></canvas>
-    <div id="names" aria-hidden="true"></div>
+    <main id="app">
+      <canvas id="world" tabindex="0" aria-label="The three-dimensional Land of the Dead"></canvas>
+      <div id="names" aria-hidden="true"></div>
 
-    <main id="arrival" class="arrival">
-      <section class="entry" aria-labelledby="entry-title">
+      <section id="arrival" class="arrival" aria-labelledby="entry-title">
+      <section class="entry">
         <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
         <p class="eyebrow entry-eyebrow"><span></span> DÍA DE MUERTOS <span></span></p>
         <h1 id="entry-title">Land of<br />the <em>Dead</em></h1>
@@ -59,13 +67,13 @@
         <div class="entry-status" role="status" id="entry-status">Lighting the city…</div>
       </section>
       <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span>COCO <b>·</b> A FAN-MADE WORLD</span></footer>
-    </main>
+      </section>
 
-    <section id="hud" aria-label="Visitor controls" hidden>
+      <section id="hud" aria-labelledby="hud-title" hidden>
       <header class="top-bar">
         <div class="brand plaque">
           <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+          <div><h1 id="hud-title" class="brand-title" tabindex="-1">Land of the Dead</h1><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
         </div>
         <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
         <div class="presence">
@@ -73,18 +81,47 @@
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
             <ul id="roster" aria-label="Visitors in the district"></ul>
           </details>
-          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Music and sound" aria-pressed="true">
+          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="audio-label">Music on</span>
           </button>
-          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-label="Microphone" aria-pressed="false">
+          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="mic-label">Mic off</span>
           </button>
-          <button id="shortcuts-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Character key shortcuts" aria-pressed="true">
+          <button id="shortcuts-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="shortcuts-label">Keys on</span>
           </button>
+          <details id="audio-settings" class="plaque audio-settings">
+            <summary aria-label="Audio settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+              <span class="audio-settings-label">Mixer</span>
+              <span class="chevron">⌄</span>
+            </summary>
+            <div class="audio-popover" role="group" aria-label="Audio mixer">
+              <div class="audio-field">
+                <label for="mic-device">Microphone</label>
+                <select id="mic-device" name="mic-device">
+                  <option value="">Default microphone</option>
+                </select>
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="music-volume">Park music</label>
+                  <output id="music-volume-value" for="music-volume">100%</output>
+                </div>
+                <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="voice-volume">Voice chat</label>
+                  <output id="voice-volume-value" for="voice-volume">100%</output>
+                </div>
+                <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+            </div>
+          </details>
           <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
         </div>
         <p id="mic-status" class="plaque" role="status"></p>
@@ -122,11 +159,12 @@
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span> <b>·</b> <kbd>Shift</kbd> run <span id="interact-hint"><b>·</b> <kbd>E</kbd> interact</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
+      <div class="controls plaque" role="group" aria-label="Movement controls"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span> <b>·</b> <kbd>Shift</kbd> run <span id="interact-hint"><b>·</b> <kbd>E</kbd> interact <b>·</b> <kbd>M</kbd> mute</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
       </div>
-    </section>
+      </section>
+    </main>
   </body>
 </html>

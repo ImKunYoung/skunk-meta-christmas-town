@@ -31,7 +31,6 @@ const THEMES = {
     meter: 3, // 3/4 waltz (24 eighth-note steps = 4 bars)
     steps: 24,
     leadVoice: 'celesta',
-    counterVoice: 'trumpet',
     padVoice: 'accordion',
     bass:   [50, 0, 0, 57, 0, 0, 54, 0, 0, 57, 0, 0, 55, 0, 0, 59, 0, 0, 57, 0, 0, 52, 0, 0],
     chords: [
@@ -54,7 +53,6 @@ const THEMES = {
     meter: 3,
     steps: 24,
     leadVoice: 'trumpet',
-    counterVoice: 'marimba',
     padVoice: 'accordion',
     bass:   [43, 0, 0, 50, 0, 0, 50, 0, 0, 45, 0, 0, 48, 0, 0, 52, 0, 0, 50, 0, 0, 43, 0, 0],
     chords: [
@@ -77,7 +75,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'marimba',
-    counterVoice: 'celesta',
     padVoice: null,
     bass:   [53, 0, 0, 48, 50, 0, 0, 45, 55, 0, 0, 50, 48, 0, 52, 0],
     chords: [
@@ -99,7 +96,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'accordion',
-    counterVoice: 'trumpet',
     padVoice: 'celesta',
     bass:   [48, 0, 55, 0, 50, 0, 55, 0, 45, 0, 52, 0, 53, 0, 55, 0],
     chords: [
@@ -121,7 +117,6 @@ const THEMES = {
     meter: 3,
     steps: 24,
     leadVoice: 'celesta',
-    counterVoice: 'accordion',
     padVoice: 'accordion',
     bass:   [45, 0, 0, 52, 0, 0, 52, 0, 0, 47, 0, 0, 54, 0, 0, 49, 0, 0, 50, 0, 0, 52, 0, 0],
     chords: [
@@ -144,7 +139,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'trumpet',
-    counterVoice: 'celesta',
     padVoice: 'accordion',
     bass:   [50, 0, 0, 0, 47, 0, 0, 0, 55, 0, 0, 0, 45, 0, 52, 0],
     chords: [
@@ -166,7 +160,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'celesta',
-    counterVoice: 'marimba',
     padVoice: null,
     bass:   [50, 0, 0, 0, 52, 0, 0, 0, 55, 0, 0, 0, 57, 0, 0, 0],
     chords: [
@@ -188,7 +181,6 @@ const THEMES = {
     meter: 4,
     steps: 16,
     leadVoice: 'marimba',
-    counterVoice: 'trumpet',
     padVoice: 'accordion',
     bass:   [50, 0, 57, 0, 45, 0, 52, 0, 55, 0, 50, 0, 57, 0, 50, 0],
     chords: [
@@ -270,22 +262,14 @@ function classifySurface(placeName = '') {
   return 'stone';
 }
 
-export const DEFAULT_SPEAKER_RADIUS = 7.0;
-export const DEFAULT_SPEAKER_REF_DIST = 1.5;
-export const SPEAKER_VERTICAL_WEIGHT = 2.0;
+const DEFAULT_SPEAKER_RADIUS = 7.0;
+const DEFAULT_SPEAKER_REF_DIST = 1.5;
+const SPEAKER_VERTICAL_WEIGHT = 2.0;
 export const NPC_AUDIO_MAX_DIST = 4.5;
 export const NPC_AUDIO_REF_DIST = 0.8;
-export const NPC_VERTICAL_WEIGHT = 2.0;
+const NPC_VERTICAL_WEIGHT = 2.0;
 
-export function speakerAttenuation(distance, radius = DEFAULT_SPEAKER_RADIUS, refDist = DEFAULT_SPEAKER_REF_DIST) {
-  if (distance >= radius) return 0;
-  if (distance <= refDist) return 1;
-  const span = Math.max(0.001, radius - refDist);
-  const u = 1 - (distance - refDist) / span;
-  return Math.pow(u, 2.2);
-}
-
-export function npcAttenuation(distance, maxDist = NPC_AUDIO_MAX_DIST, refDist = NPC_AUDIO_REF_DIST) {
+function powerAttenuation(distance, maxDist, refDist) {
   if (distance >= maxDist) return 0;
   if (distance <= refDist) return 1;
   const span = Math.max(0.001, maxDist - refDist);
@@ -293,11 +277,34 @@ export function npcAttenuation(distance, maxDist = NPC_AUDIO_MAX_DIST, refDist =
   return Math.pow(u, 2.2);
 }
 
+function listenerRightVector(yaw = 0) {
+  const angle = yaw ?? 0;
+  return {
+    rightX: Math.cos(angle),
+    rightN: -Math.sin(angle),
+  };
+}
+
+function projectSpatialSource(listener, source, verticalWeight, basis) {
+  const dx = source.x - listener.x;
+  const dn = source.north - listener.north;
+  const df = (source.floor - listener.floor) * verticalWeight;
+  const distance = Math.hypot(dx, dn, df);
+  const horiz = Math.max(0.01, Math.hypot(dx, dn));
+  const panRatio = (dx * basis.rightX + dn * basis.rightN) / horiz;
+  return { distance, panRatio };
+}
+
+export function speakerAttenuation(distance, radius = DEFAULT_SPEAKER_RADIUS, refDist = DEFAULT_SPEAKER_REF_DIST) {
+  return powerAttenuation(distance, radius, refDist);
+}
+
+export function npcAttenuation(distance, maxDist = NPC_AUDIO_MAX_DIST, refDist = NPC_AUDIO_REF_DIST) {
+  return powerAttenuation(distance, maxDist, refDist);
+}
+
 export function evaluateSpeakers(listener, speakers = speakerDefs) {
-  const forwardX = Math.sin(listener.yaw ?? 0);
-  const forwardN = Math.cos(listener.yaw ?? 0);
-  const rightX = forwardN;
-  const rightN = -forwardX;
+  const basis = listenerRightVector(listener.yaw);
 
   const themeWeight = {};
   const themePanSum = {};
@@ -305,10 +312,7 @@ export function evaluateSpeakers(listener, speakers = speakerDefs) {
   let nearestSpk = null;
 
   for (const spk of speakers) {
-    const dx = spk.x - listener.x;
-    const dn = spk.north - listener.north;
-    const df = (spk.floor - listener.floor) * SPEAKER_VERTICAL_WEIGHT;
-    const d = Math.hypot(dx, dn, df);
+    const { distance: d, panRatio } = projectSpatialSource(listener, spk, SPEAKER_VERTICAL_WEIGHT, basis);
     const radius = spk.radius ?? DEFAULT_SPEAKER_RADIUS;
     const refDist = spk.refDist ?? DEFAULT_SPEAKER_REF_DIST;
     const atten = speakerAttenuation(d, radius, refDist);
@@ -320,8 +324,7 @@ export function evaluateSpeakers(listener, speakers = speakerDefs) {
     }
 
     const w = atten * (spk.volume ?? 1.0);
-    const horiz = Math.max(0.01, Math.hypot(dx, dn));
-    const pan = ((dx * rightX + dn * rightN) / horiz) * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
+    const pan = panRatio * Math.min(0.65, (d / Math.max(0.5, refDist * 1.6)) * 0.65);
     themeWeight[spk.theme] = (themeWeight[spk.theme] ?? 0) + w;
     themePanSum[spk.theme] = (themePanSum[spk.theme] ?? 0) + pan * w;
   }
@@ -350,7 +353,12 @@ export function createCocoAudio() {
   let reverbSend = null;
   let noiseBuffer = null;
   let muted = false;
-  let unlocked = false;
+  let musicVolume = 1;
+
+  function clampVolume(level) {
+    const num = Number(level);
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : musicVolume;
+  }
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
   const themeState = {};
@@ -372,13 +380,70 @@ export function createCocoAudio() {
   let activeSpeakerName = '';
   let activeThemeName = '';
 
+  // Bounded per-bus pool of reusable (StereoPannerNode, reverb-send GainNode) pairs
+  const MAX_POOL_PER_BUS = 10;
+  const FALLBACK_GRACE_SEC = 0.25;
+  const freePools = new Map();
+  const activeLeases = new Set();
+  const destLeases = new WeakMap();
+
+  function safeDisconnect(node) {
+    if (!node || typeof node.disconnect !== 'function') return;
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore already-disconnected errors in strict/mocked AudioContexts
+    }
+  }
+
+  function releaseLease(lease) {
+    if (!lease || !activeLeases.has(lease)) return;
+    activeLeases.delete(lease);
+    lease.generation += 1;
+    lease.activeSources = 0;
+    lease.sealed = false;
+    lease.maxEndTime = 0;
+    lease.cleanups.clear();
+
+    let pool = freePools.get(lease.bus);
+    if (!pool) {
+      pool = [];
+      freePools.set(lease.bus, pool);
+    }
+    if (pool.length < MAX_POOL_PER_BUS) {
+      pool.push(lease);
+    } else {
+      safeDisconnect(lease.panner);
+      safeDisconnect(lease.send);
+      lease.connected = false;
+      destLeases.delete(lease.panner);
+    }
+  }
+
+  function reclaimStaleLeases(now) {
+    if (activeLeases.size === 0) return;
+    for (const lease of Array.from(activeLeases)) {
+      if (!lease.sealed) continue;
+      if (lease.activeSources <= 0) {
+        releaseLease(lease);
+      } else if (now > lease.maxEndTime + FALLBACK_GRACE_SEC) {
+        for (const cleanup of Array.from(lease.cleanups)) {
+          cleanup();
+        }
+        if (activeLeases.has(lease)) {
+          releaseLease(lease);
+        }
+      }
+    }
+  }
+
   function ensureContext() {
     if (ctx) {
       if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
       return ctx;
     }
     try {
-      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      const AudioCtor = window.AudioContext;
       if (!AudioCtor) return null;
       ctx = new AudioCtor();
 
@@ -390,7 +455,7 @@ export function createCocoAudio() {
       comp.release.value = 0.18;
 
       master = ctx.createGain();
-      master.gain.value = muted ? 0.0 : 0.85;
+      master.gain.value = muted ? 0.0 : 0.85 * musicVolume;
       master.connect(comp).connect(ctx.destination);
 
       bgmBus = ctx.createGain();
@@ -415,7 +480,6 @@ export function createCocoAudio() {
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
       for (const st of Object.values(themeState)) st.nextTime = now;
-      unlocked = true;
       return ctx;
     } catch {
       return null;
@@ -424,33 +488,131 @@ export function createCocoAudio() {
 
   function makePannedDest(bus, pan = 0, reverbAmt = 0.25) {
     if (!ctx) return null;
-    let node;
-    if (typeof ctx.createStereoPanner === 'function') {
-      const p = ctx.createStereoPanner();
-      p.pan.value = Math.max(-0.85, Math.min(0.85, pan));
-      p.connect(bus);
-      if (reverbAmt > 0 && reverbSend) {
-        const send = ctx.createGain();
-        send.gain.value = reverbAmt;
-        p.connect(send).connect(reverbSend);
-      }
-      node = p;
-    } else {
-      node = bus;
+    reclaimStaleLeases(ctx.currentTime);
+    if (typeof ctx.createStereoPanner !== 'function') {
+      return bus;
     }
-    return node;
+
+    const pool = freePools.get(bus);
+    let lease = pool && pool.length > 0 ? pool.pop() : null;
+    if (!lease) {
+      const panner = ctx.createStereoPanner();
+      const send = reverbSend ? ctx.createGain() : null;
+      lease = {
+        bus,
+        panner,
+        send,
+        connected: false,
+        activeSources: 0,
+        sealed: false,
+        maxEndTime: 0,
+        generation: 0,
+        cleanups: new Set(),
+      };
+      destLeases.set(panner, lease);
+    }
+
+    lease.panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+    if (lease.send) {
+      lease.send.gain.value = reverbAmt > 0 ? reverbAmt : 0;
+    }
+    if (!lease.connected) {
+      lease.panner.connect(bus);
+      if (lease.send && reverbSend) {
+        lease.panner.connect(lease.send).connect(reverbSend);
+      }
+      lease.connected = true;
+    }
+
+    lease.activeSources = 0;
+    lease.sealed = false;
+    lease.maxEndTime = ctx.currentTime;
+    lease.cleanups.clear();
+    activeLeases.add(lease);
+    return lease.panner;
+  }
+
+  function finishPannedDest(dest) {
+    if (!dest) return;
+    const lease = destLeases.get(dest);
+    if (!lease || !activeLeases.has(lease)) return;
+    lease.sealed = true;
+    if (lease.activeSources <= 0) {
+      releaseLease(lease);
+    }
+  }
+
+  function registerVoice(dest, sources, extraNodes, endTime) {
+    const lease = dest ? destLeases.get(dest) : null;
+    const trackedLease = lease && activeLeases.has(lease) ? lease : null;
+    const capturedGen = trackedLease ? trackedLease.generation : -1;
+    let remaining = sources.length;
+
+    for (const src of sources) {
+      let done = false;
+      const cleanup = () => {
+        if (done) return;
+        done = true;
+        src.onended = null;
+        safeDisconnect(src);
+        remaining -= 1;
+        if (remaining === 0) {
+          for (const node of extraNodes) {
+            safeDisconnect(node);
+          }
+        }
+        if (trackedLease && trackedLease.generation === capturedGen) {
+          trackedLease.cleanups.delete(cleanup);
+          trackedLease.activeSources -= 1;
+          if (trackedLease.sealed && trackedLease.activeSources <= 0) {
+            releaseLease(trackedLease);
+          }
+        }
+      };
+
+      src.onended = cleanup;
+      if (trackedLease) {
+        trackedLease.activeSources += 1;
+        if (endTime > trackedLease.maxEndTime) {
+          trackedLease.maxEndTime = endTime;
+        }
+        trackedLease.cleanups.add(cleanup);
+      }
+    }
   }
 
   // --------------------------------------------------------------------------
   // INSTRUMENT SYNTHESIS (Warm Pixar *Coco* Acoustic + Theme-Park Wonderland!)
   // --------------------------------------------------------------------------
 
+  function attachVibrato(param, rateHz, depthHz, startTime, stopTime) {
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.frequency.setValueAtTime(rateHz, startTime);
+    lfoGain.gain.setValueAtTime(depthHz, startTime);
+    lfo.connect(lfoGain).connect(param);
+    lfo.start(startTime);
+    lfo.stop(stopTime);
+    return { lfo, lfoGain };
+  }
+
+  function createGainEnvelope(startTime, peakGain, attackDur, endDur, sustainLevel, sustainOffset) {
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + attackDur);
+    if (sustainLevel !== undefined && sustainOffset !== undefined) {
+      gain.gain.setValueAtTime(sustainLevel, startTime + sustainOffset);
+    }
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + endDur);
+    return gain;
+  }
+
   function playNylonGuitar(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, 0.012, dur);
 
     osc1.type = 'triangle';
     osc2.type = 'sawtooth';
@@ -465,25 +627,23 @@ export function createCocoAudio() {
     filter.frequency.exponentialRampToValueAtTime(Math.max(380, freq * 1.7), time + dur * 0.65);
     filter.Q.value = 1.4;
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     osc1.connect(filter);
     osc2.connect(osc2Gain).connect(filter);
     filter.connect(gain).connect(dest);
 
+    const endTime = time + dur + 0.04;
+    registerVoice(dest, [osc1, osc2], [osc2Gain, filter, gain], endTime);
     osc1.start(time);
     osc2.start(time);
-    osc1.stop(time + dur + 0.04);
-    osc2.stop(time + dur + 0.04);
+    osc1.stop(endTime);
+    osc2.stop(endTime);
   }
 
   function playGuitarron(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, 0.018, dur);
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq * 1.015, time);
     osc.frequency.exponentialRampToValueAtTime(freq, time + 0.045);
@@ -492,31 +652,26 @@ export function createCocoAudio() {
     filter.frequency.setValueAtTime(420, time);
     filter.frequency.exponentialRampToValueAtTime(160, time + dur);
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.018);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     osc.connect(filter).connect(gain).connect(dest);
+    const endTime = time + dur + 0.04;
+    registerVoice(dest, [osc], [filter, gain], endTime);
     osc.start(time);
-    osc.stop(time + dur + 0.04);
+    osc.stop(endTime);
   }
 
   function playTrumpet(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, 0.045, dur, vol * 0.85, Math.max(0.06, dur * 0.72));
+    const endTime = time + dur + 0.04;
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq * 0.992, time);
     osc.frequency.linearRampToValueAtTime(freq, time + 0.04);
 
     // Warm mariachi trumpet vibrato
-    lfo.frequency.setValueAtTime(5.4, time);
-    lfoGain.gain.setValueAtTime(freq * 0.007, time);
-    lfo.connect(lfoGain).connect(osc.frequency);
+    const { lfo, lfoGain } = attachVibrato(osc.frequency, 5.4, freq * 0.007, time, endTime);
 
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(650, time);
@@ -524,32 +679,23 @@ export function createCocoAudio() {
     filter.frequency.exponentialRampToValueAtTime(1250, time + dur);
     filter.Q.value = 1.9;
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.045);
-    gain.gain.setValueAtTime(vol * 0.85, time + Math.max(0.06, dur * 0.72));
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     osc.connect(filter).connect(gain).connect(dest);
+    registerVoice(dest, [osc, lfo], [lfoGain, filter, gain], endTime);
     osc.start(time);
-    lfo.start(time);
-    osc.stop(time + dur + 0.04);
-    lfo.stop(time + dur + 0.04);
+    osc.stop(endTime);
   }
 
   function playViolin(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
     const bp = ctx.createBiquadFilter();
     const lp = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, Math.min(0.11, dur * 0.35), dur, vol * 0.9, dur * 0.72);
+    const endTime = time + dur + 0.05;
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq, time);
-    lfo.frequency.setValueAtTime(5.8, time);
-    lfoGain.gain.setValueAtTime(freq * 0.009, time);
-    lfo.connect(lfoGain).connect(osc.frequency);
+    const { lfo, lfoGain } = attachVibrato(osc.frequency, 5.8, freq * 0.009, time, endTime);
 
     bp.type = 'peaking';
     bp.frequency.value = 1450;
@@ -559,71 +705,57 @@ export function createCocoAudio() {
     lp.type = 'lowpass';
     lp.frequency.value = 3400;
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + Math.min(0.11, dur * 0.35));
-    gain.gain.setValueAtTime(vol * 0.9, time + dur * 0.72);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     osc.connect(bp).connect(lp).connect(gain).connect(dest);
+    registerVoice(dest, [osc, lfo], [lfoGain, bp, lp, gain], endTime);
     osc.start(time);
-    lfo.start(time);
-    osc.stop(time + dur + 0.05);
-    lfo.stop(time + dur + 0.05);
+    osc.stop(endTime);
   }
 
   function playCelesta(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
-    const g1 = ctx.createGain();
-    const g2 = ctx.createGain();
+    const g1 = createGainEnvelope(time, vol, 0.007, dur);
+    const g2 = createGainEnvelope(time, vol * 0.22, 0.004, dur * 0.32);
 
     osc1.type = 'sine';
     osc2.type = 'sine';
     osc1.frequency.setValueAtTime(freq, time);
     osc2.frequency.setValueAtTime(freq * 3.0, time);
 
-    g1.gain.setValueAtTime(0.0001, time);
-    g1.gain.linearRampToValueAtTime(vol, time + 0.007);
-    g1.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
-    g2.gain.setValueAtTime(0.0001, time);
-    g2.gain.linearRampToValueAtTime(vol * 0.22, time + 0.004);
-    g2.gain.exponentialRampToValueAtTime(0.0001, time + dur * 0.32);
-
     osc1.connect(g1).connect(dest);
     osc2.connect(g2).connect(dest);
+    const end1 = time + dur + 0.04;
+    const end2 = time + dur * 0.36 + 0.02;
+    registerVoice(dest, [osc1], [g1], end1);
+    registerVoice(dest, [osc2], [g2], end2);
     osc1.start(time);
     osc2.start(time);
-    osc1.stop(time + dur + 0.04);
-    osc2.stop(time + dur * 0.36 + 0.02);
+    osc1.stop(end1);
+    osc2.stop(end2);
   }
 
   function playMarimba(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
-    const g1 = ctx.createGain();
-    const g2 = ctx.createGain();
+    const g1 = createGainEnvelope(time, vol, 0.006, dur);
+    const g2 = createGainEnvelope(time, vol * 0.16, 0.004, 0.065);
     osc1.type = 'sine';
     osc2.type = 'triangle';
     osc1.frequency.setValueAtTime(freq, time);
     osc2.frequency.setValueAtTime(freq * 3.98, time);
 
-    g1.gain.setValueAtTime(0.0001, time);
-    g1.gain.linearRampToValueAtTime(vol, time + 0.006);
-    g1.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
-    g2.gain.setValueAtTime(0.0001, time);
-    g2.gain.linearRampToValueAtTime(vol * 0.16, time + 0.004);
-    g2.gain.exponentialRampToValueAtTime(0.0001, time + 0.065);
-
     osc1.connect(g1).connect(dest);
     osc2.connect(g2).connect(dest);
+    const end1 = time + dur + 0.03;
+    const end2 = time + 0.09;
+    registerVoice(dest, [osc1], [g1], end1);
+    registerVoice(dest, [osc2], [g2], end2);
     osc1.start(time);
     osc2.start(time);
-    osc1.stop(time + dur + 0.03);
-    osc2.stop(time + 0.09);
+    osc1.stop(end1);
+    osc2.stop(end2);
   }
 
   function playAccordion(freq, time, dur, vol, dest) {
@@ -631,7 +763,7 @@ export function createCocoAudio() {
     const o1 = ctx.createOscillator();
     const o2 = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, 0.055, dur, vol * 0.82, Math.max(0.07, dur * 0.75));
 
     o1.type = 'sawtooth';
     o2.type = 'triangle';
@@ -642,34 +774,28 @@ export function createCocoAudio() {
     lp.frequency.value = 1350;
     lp.Q.value = 1.2;
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.055);
-    gain.gain.setValueAtTime(vol * 0.82, time + Math.max(0.07, dur * 0.75));
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     o1.connect(lp);
     o2.connect(lp);
     lp.connect(gain).connect(dest);
+    const endTime = time + dur + 0.04;
+    registerVoice(dest, [o1, o2], [lp, gain], endTime);
     o1.start(time);
     o2.start(time);
-    o1.stop(time + dur + 0.04);
-    o2.stop(time + dur + 0.04);
+    o1.stop(endTime);
+    o2.stop(endTime);
   }
 
   function playSingerVoice(freq, time, dur, vol, dest) {
     if (!ctx || vol < 0.001) return;
     const osc = ctx.createOscillator();
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
     const f1 = ctx.createBiquadFilter();
     const f2 = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const gain = createGainEnvelope(time, vol, 0.08, dur, vol * 0.86, dur * 0.7);
+    const endTime = time + dur + 0.05;
 
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq, time);
-    lfo.frequency.setValueAtTime(5.2, time);
-    lfoGain.gain.setValueAtTime(freq * 0.011, time);
-    lfo.connect(lfoGain).connect(osc.frequency);
+    const { lfo, lfoGain } = attachVibrato(osc.frequency, 5.2, freq * 0.011, time, endTime);
 
     // Warm "ah / oo" vowel formants
     f1.type = 'bandpass';
@@ -679,18 +805,12 @@ export function createCocoAudio() {
     f2.frequency.value = 1320;
     f2.Q.value = 4.0;
 
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.08);
-    gain.gain.setValueAtTime(vol * 0.86, time + dur * 0.7);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-
     osc.connect(f1).connect(gain);
     osc.connect(f2).connect(gain);
     gain.connect(dest);
+    registerVoice(dest, [osc, lfo], [lfoGain, f1, f2, gain], endTime);
     osc.start(time);
-    lfo.start(time);
-    osc.stop(time + dur + 0.05);
-    lfo.stop(time + dur + 0.05);
+    osc.stop(endTime);
   }
 
   function playShaker(time, vol, dest, bright = 4600) {
@@ -701,11 +821,9 @@ export function createCocoAudio() {
     bp.type = 'bandpass';
     bp.frequency.value = bright;
     bp.Q.value = 2.2;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(vol, time + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.065);
+    const gain = createGainEnvelope(time, vol, 0.008, 0.065);
     src.connect(bp).connect(gain).connect(dest);
+    registerVoice(dest, [src], [bp, gain], time + 0.09);
     src.start(time, Math.random() * 0.5, 0.09);
   }
 
@@ -714,8 +832,6 @@ export function createCocoAudio() {
     else if (name === 'celesta') playCelesta(freq, time, dur * 1.45, vol * 0.92, dest);
     else if (name === 'marimba') playMarimba(freq, time, dur * 0.95, vol * 1.05, dest);
     else if (name === 'accordion') playAccordion(freq, time, dur, vol * 0.62, dest);
-    else if (name === 'violin') playViolin(freq, time, dur, vol * 0.75, dest);
-    else playNylonGuitar(freq, time, dur, vol, dest);
   }
 
   // --------------------------------------------------------------------------
@@ -763,6 +879,7 @@ export function createCocoAudio() {
     if (t.shaker[idx]) {
       playShaker(time, 0.032 * g, dest, 5200);
     }
+    finishPannedDest(dest);
   }
 
   // --------------------------------------------------------------------------
@@ -791,146 +908,142 @@ export function createCocoAudio() {
     const st = npcTimers.get(agent.def.id);
     const step = st.cursor++;
 
-    if (soundKind === 'guitar') {
-      const riff = NPC_RIFFS.guitar[step % NPC_RIFFS.guitar.length];
-      // Lively Mexican acoustic guitar arpeggio + warm strum
-      const n0 = riff[step % riff.length];
-      const n1 = riff[(step + 2) % riff.length];
-      playNylonGuitar(midi(n0), now, 0.58, 0.24 * gainAmt, dest);
-      playNylonGuitar(midi(n1), now + 0.14, 0.50, 0.16 * gainAmt, dest);
-      if (step % 4 === 0) {
-        playNylonGuitar(midi(n0 - 12), now + 0.01, 0.72, 0.18 * gainAmt, dest);
+    try {
+      if (soundKind === 'guitar') {
+        const riff = NPC_RIFFS.guitar[step % NPC_RIFFS.guitar.length];
+        // Lively Mexican acoustic guitar arpeggio + warm strum
+        const n0 = riff[step % riff.length];
+        const n1 = riff[(step + 2) % riff.length];
+        playNylonGuitar(midi(n0), now, 0.58, 0.24 * gainAmt, dest);
+        playNylonGuitar(midi(n1), now + 0.14, 0.50, 0.16 * gainAmt, dest);
+        if (step % 4 === 0) {
+          playNylonGuitar(midi(n0 - 12), now + 0.01, 0.72, 0.18 * gainAmt, dest);
+        }
+        return 0.42;
       }
-      return 0.42;
-    }
 
-    if (soundKind === 'violin') {
-      const riff = NPC_RIFFS.violin[(Math.floor(step / 8)) % NPC_RIFFS.violin.length];
-      const note = riff[step % riff.length];
-      playViolin(midi(note), now, 0.56, 0.20 * gainAmt, dest);
-      return 0.48;
-    }
-
-    if (soundKind === 'trumpet') {
-      const riff = NPC_RIFFS.trumpet[(Math.floor(step / 8)) % NPC_RIFFS.trumpet.length];
-      const note = riff[step % riff.length];
-      if (note) {
-        playTrumpet(midi(note), now, 0.48, 0.18 * gainAmt, dest);
-        playTrumpet(midi(note - 4), now + 0.01, 0.45, 0.09 * gainAmt, dest);
+      if (soundKind === 'violin') {
+        const riff = NPC_RIFFS.violin[(Math.floor(step / 8)) % NPC_RIFFS.violin.length];
+        const note = riff[step % riff.length];
+        playViolin(midi(note), now, 0.56, 0.20 * gainAmt, dest);
+        return 0.48;
       }
-      return 0.46;
-    }
 
-    if (soundKind === 'accordion') {
-      const riff = NPC_RIFFS.accordion[(Math.floor(step / 8)) % NPC_RIFFS.accordion.length];
-      const note = riff[step % riff.length];
-      playAccordion(midi(note), now, 0.46, 0.18 * gainAmt, dest);
-      if (step % 2 === 0) playAccordion(midi(note + 4), now + 0.02, 0.42, 0.11 * gainAmt, dest);
-      return 0.44;
-    }
-
-    if (soundKind === 'singer') {
-      const riff = NPC_RIFFS.singer[(Math.floor(step / 8)) % NPC_RIFFS.singer.length];
-      const note = riff[step % riff.length];
-      if (note) playSingerVoice(midi(note), now, 0.62, 0.20 * gainAmt, dest);
-      return 0.55;
-    }
-
-    if (soundKind === 'maracas') {
-      playShaker(now, 0.15 * gainAmt, dest, 5600);
-      playShaker(now + 0.16, 0.10 * gainAmt, dest, 6400);
-      if (step % 4 === 0) playCelesta(midi(86), now + 0.06, 0.45, 0.07 * gainAmt, dest);
-      return 0.42;
-    }
-
-    if (soundKind === 'coffee') {
-      // Cozy café sound: gentle espresso steam puff + delicate ceramic cup clink!
-      if (step % 2 === 0 && noiseBuffer) {
-        const src = ctx.createBufferSource();
-        src.buffer = noiseBuffer;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(2800, now);
-        bp.frequency.linearRampToValueAtTime(1900, now + 0.55);
-        bp.Q.value = 1.8;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(0.075 * gainAmt, now + 0.12);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
-        src.connect(bp).connect(g).connect(dest);
-        src.start(now, Math.random() * 0.4, 0.68);
-      } else {
-        // Warm porcelain cup & spoon clink
-        playCelesta(2680, now, 0.16, 0.09 * gainAmt, dest);
-        playCelesta(3420, now + 0.08, 0.14, 0.06 * gainAmt, dest);
+      if (soundKind === 'trumpet') {
+        const riff = NPC_RIFFS.trumpet[(Math.floor(step / 8)) % NPC_RIFFS.trumpet.length];
+        const note = riff[step % riff.length];
+        if (note) {
+          playTrumpet(midi(note), now, 0.48, 0.18 * gainAmt, dest);
+          playTrumpet(midi(note - 4), now + 0.01, 0.45, 0.09 * gainAmt, dest);
+        }
+        return 0.46;
       }
-      return 1.85 + Math.random() * 0.8;
-    }
 
-    if (soundKind === 'conductor') {
-      // Gentle vintage brass station bell / soft trolley chime
-      if (step % 2 === 0) {
-        playCelesta(midi(83), now, 0.65, 0.13 * gainAmt, dest);
-        playCelesta(midi(88), now + 0.16, 0.72, 0.12 * gainAmt, dest);
-      } else {
-        playAccordion(midi(74), now, 0.42, 0.08 * gainAmt, dest);
-        playAccordion(midi(78), now, 0.42, 0.07 * gainAmt, dest);
+      if (soundKind === 'accordion') {
+        const riff = NPC_RIFFS.accordion[(Math.floor(step / 8)) % NPC_RIFFS.accordion.length];
+        const note = riff[step % riff.length];
+        playAccordion(midi(note), now, 0.46, 0.18 * gainAmt, dest);
+        if (step % 2 === 0) playAccordion(midi(note + 4), now + 0.02, 0.42, 0.11 * gainAmt, dest);
+        return 0.44;
       }
-      return 2.6 + Math.random() * 1.1;
-    }
 
-    if (soundKind === 'market') {
-      // Friendly vintage supermarket register ding!
-      playCelesta(midi(84), now, 0.25, 0.11 * gainAmt, dest);
-      playCelesta(midi(91), now + 0.10, 0.45, 0.12 * gainAmt, dest);
-      return 2.4 + Math.random() * 1.0;
-    }
+      if (soundKind === 'singer') {
+        const riff = NPC_RIFFS.singer[(Math.floor(step / 8)) % NPC_RIFFS.singer.length];
+        const note = riff[step % riff.length];
+        if (note) playSingerVoice(midi(note), now, 0.62, 0.20 * gainAmt, dest);
+        return 0.55;
+      }
 
-    if (soundKind === 'crystal' || soundKind === 'lantern') {
-      const notes = [78, 81, 85, 88, 90];
-      const n = notes[step % notes.length];
-      playCelesta(midi(n), now, 1.15, 0.10 * gainAmt, dest);
-      return 1.35 + Math.random() * 0.6;
-    }
+      if (soundKind === 'maracas') {
+        playShaker(now, 0.15 * gainAmt, dest, 5600);
+        playShaker(now + 0.16, 0.10 * gainAmt, dest, 6400);
+        if (step % 4 === 0) playCelesta(midi(86), now + 0.06, 0.45, 0.07 * gainAmt, dest);
+        return 0.42;
+      }
 
-    if (soundKind === 'coach') {
-      // Upbeat rhythmic claps / gentle whistle
-      playShaker(now, 0.09 * gainAmt, dest, 3200);
-      if (step % 3 === 0) playCelesta(midi(86), now + 0.05, 0.18, 0.09 * gainAmt, dest);
-      return 0.95;
-    }
+      if (soundKind === 'coffee') {
+        // Cozy café sound: gentle espresso steam puff + delicate ceramic cup clink!
+        if (step % 2 === 0 && noiseBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = noiseBuffer;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2800, now);
+          bp.frequency.linearRampToValueAtTime(1900, now + 0.55);
+          bp.Q.value = 1.8;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.075 * gainAmt, now + 0.12);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+          src.connect(bp).connect(g).connect(dest);
+          registerVoice(dest, [src], [bp, g], now + 0.68);
+          src.start(now, Math.random() * 0.4, 0.68);
+        } else {
+          // Warm porcelain cup & spoon clink
+          playCelesta(2680, now, 0.16, 0.09 * gainAmt, dest);
+          playCelesta(3420, now + 0.08, 0.14, 0.06 * gainAmt, dest);
+        }
+        return 1.85 + Math.random() * 0.8;
+      }
 
-    // Soft meeting/paper ambience chime
-    playMarimba(midi(74 + (step % 3) * 2), now, 0.35, 0.065 * gainAmt, dest);
-    return 2.2;
+      if (soundKind === 'conductor') {
+        // Gentle vintage brass station bell / soft trolley chime
+        if (step % 2 === 0) {
+          playCelesta(midi(83), now, 0.65, 0.13 * gainAmt, dest);
+          playCelesta(midi(88), now + 0.16, 0.72, 0.12 * gainAmt, dest);
+        } else {
+          playAccordion(midi(74), now, 0.42, 0.08 * gainAmt, dest);
+          playAccordion(midi(78), now, 0.42, 0.07 * gainAmt, dest);
+        }
+        return 2.6 + Math.random() * 1.1;
+      }
+
+      if (soundKind === 'market') {
+        // Friendly vintage supermarket register ding!
+        playCelesta(midi(84), now, 0.25, 0.11 * gainAmt, dest);
+        playCelesta(midi(91), now + 0.10, 0.45, 0.12 * gainAmt, dest);
+        return 2.4 + Math.random() * 1.0;
+      }
+
+      if (soundKind === 'crystal' || soundKind === 'lantern') {
+        const notes = [78, 81, 85, 88, 90];
+        const n = notes[step % notes.length];
+        playCelesta(midi(n), now, 1.15, 0.10 * gainAmt, dest);
+        return 1.35 + Math.random() * 0.6;
+      }
+
+      if (soundKind === 'coach') {
+        // Upbeat rhythmic claps / gentle whistle
+        playShaker(now, 0.09 * gainAmt, dest, 3200);
+        if (step % 3 === 0) playCelesta(midi(86), now + 0.05, 0.18, 0.09 * gainAmt, dest);
+        return 0.95;
+      }
+
+      // Soft meeting/paper ambience chime
+      playMarimba(midi(74 + (step % 3) * 2), now, 0.35, 0.065 * gainAmt, dest);
+      return 2.2;
+    } finally {
+      finishPannedDest(dest);
+    }
   }
 
   function updateNpcs(listener, agents, now) {
     if (!agents?.length) return;
-    const forwardX = Math.sin(listener.yaw);
-    const forwardN = Math.cos(listener.yaw);
-    const rightX = forwardN;
-    const rightN = -forwardX;
+    const basis = listenerRightVector(listener.yaw);
 
     // Rank nearby NPCs within a very tight 4.5m proximity bubble
     const near = [];
     for (const a of agents) {
-      const dx = a.x - listener.x;
-      const dn = a.north - listener.north;
-      const df = (a.floor - listener.floor) * NPC_VERTICAL_WEIGHT;
-      const d = Math.hypot(dx, dn, df);
+      const { distance: d, panRatio } = projectSpatialSource(listener, a, NPC_VERTICAL_WEIGHT, basis);
       const atten = npcAttenuation(d);
       if (atten >= 0.03) {
-        const horiz = Math.max(0.01, Math.hypot(dx, dn));
-        const pan = ((dx * rightX + dn * rightN) / horiz) * 0.78;
-        near.push({ a, d, pan, atten });
+        near.push({ a, d, pan: panRatio * 0.78, atten });
       }
     }
     near.sort((u, v) => u.d - v.d);
 
     for (let i = 0; i < Math.min(3, near.length); i++) {
       const { a, pan, atten } = near[i];
-      if (atten < 0.03) continue;
       let st = npcTimers.get(a.def.id);
       if (!st) {
         st = { next: now + Math.random() * 0.35, cursor: Math.floor(Math.random() * 8) };
@@ -996,6 +1109,7 @@ export function createCocoAudio() {
     const pan = footLeft ? -0.09 : 0.09;
     const dest = makePannedDest(sfxBus, pan, surf === 'cave' ? 0.42 : 0.08);
     src.connect(filt).connect(g).connect(dest);
+    registerVoice(dest, [src], [filt, g], now + 0.12);
     src.start(now, Math.random() * 0.6, 0.12);
 
     // 2. Subtle quiet woody/stony heel body thump
@@ -1009,8 +1123,10 @@ export function createCocoAudio() {
     tg.gain.linearRampToValueAtTime(vol * 0.65, now + 0.005);
     tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.052);
     thump.connect(tg).connect(dest);
+    registerVoice(dest, [thump], [tg], now + 0.065);
     thump.start(now);
     thump.stop(now + 0.065);
+    finishPannedDest(dest);
   }
 
   function stepMovement(distanceMoved, placeName, running) {
@@ -1029,6 +1145,7 @@ export function createCocoAudio() {
   function update(dt, listener, agents) {
     if (!ctx || ctx.state !== 'running' || muted || !listener) return;
     const now = ctx.currentTime;
+    reclaimStaleLeases(now);
 
     // 1. Evaluate all 36 INVISIBLE spatial speakers with tight local range (silent outside!)
     const {
@@ -1084,6 +1201,7 @@ export function createCocoAudio() {
       if (wave === 'celesta' || wave === 'sine') playCelesta(freq, now + i * step, dur, 0.14, dest);
       else playNylonGuitar(freq, now + i * step, dur, 0.16, dest);
     });
+    finishPannedDest(dest);
   }
 
   function playBell() {
@@ -1093,30 +1211,55 @@ export function createCocoAudio() {
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
     if (master && ctx) {
-      master.gain.setTargetAtTime(muted ? 0.0 : 0.85, ctx.currentTime, 0.05);
+      master.gain.setTargetAtTime(muted ? 0.0 : 0.85 * musicVolume, ctx.currentTime, 0.05);
     }
     return muted;
+  }
+
+  function setMusicVolume(level) {
+    musicVolume = clampVolume(level);
+    if (master && ctx && !muted) {
+      master.gain.setTargetAtTime(0.85 * musicVolume, ctx.currentTime, 0.05);
+    }
+    return musicVolume;
   }
 
   function toggleMute() {
     ensureContext();
     return setMuted(!muted);
   }
-
   function unlock() {
     ensureContext();
   }
 
+  function suspend() {
+    for (const st of Object.values(themeState)) {
+      st.gain = 0;
+      st.targetGain = 0;
+      st.pan = 0;
+      st.targetPan = 0;
+    }
+    npcTimers.clear();
+    footstepDist = 0;
+    activeSpeakerName = '';
+    activeThemeName = '';
+    if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
+      void ctx.suspend().catch(() => {});
+    }
+  }
+
   return {
     unlock,
+    suspend,
     update,
     stepMovement,
     playNotes,
     playBell,
     setMuted,
+    setMusicVolume,
     toggleMute,
     get muted() { return muted; },
-    get unlocked() { return unlocked; },
+    get musicVolume() { return musicVolume; },
     get activeSpeaker() { return activeSpeakerName; },
     get activeTheme() { return activeThemeName; },
     get speakerCount() { return speakerDefs.length; },
