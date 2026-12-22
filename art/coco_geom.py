@@ -158,7 +158,6 @@ def make_materials():
         mat = bpy.data.materials.get('Coco | ' + name) or bpy.data.materials.new('Coco | ' + name)
         col = rgb(hex_color)
         mat.diffuse_color = col
-        mat.use_nodes = True
         shader = next(node for node in mat.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
         shader.inputs['Base Color'].default_value = col
         shader.inputs['Roughness'].default_value = roughness
