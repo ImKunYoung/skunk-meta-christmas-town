@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createCharacter } from './character.js';
 import { createNpcSystem } from './npcs.js';
+import { createAdditivePoints } from './particles.js';
 import { createTransitSystem } from './transit.js';
 import { fountains as fountainDefs } from '../shared/navigation.js';
 
@@ -342,12 +343,16 @@ function createPresentationScreens(scene) {
   };
 }
 
+function makePrng(seed) {
+  let state = seed;
+  return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
+}
+
 function driftingPetals() {
   const size = 1800;
   const points = new Float32Array(size * 3);
   const seeds = new Float32Array(size);
-  let state = 92173;
-  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const random = makePrng(92173);
   for (let i = 0; i < size; i++) {
     const tide = i < 720;
     points[i * 3] = tide ? (i % 2 ? -1 : 1) * (4.04 + random() * 0.85) : (random() - 0.5) * 440;
@@ -403,8 +408,7 @@ function createSkyLanterns() {
     new THREE.Color('#ffbe55'), new THREE.Color('#ffe08c'),
     new THREE.Color('#ff7b54'), new THREE.Color('#ff5ae8'), new THREE.Color('#4cf5ff'),
   ];
-  let seed = 41731;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const rnd = makePrng(41731);
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (rnd() - 0.5) * 480;
     positions[i * 3 + 1] = 3 + rnd() * 92;
@@ -416,19 +420,7 @@ function createSkyLanterns() {
     speeds[i] = 0.72 + rnd() * 1.05;
     phases[i] = rnd() * Math.PI * 2;
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 0.92,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.94,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createAdditivePoints(positions, colors, { size: 0.92, opacity: 0.94 });
   let burstCursor = 0;
   return {
     points,
@@ -440,7 +432,7 @@ function createSkyLanterns() {
         positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
         speeds[i] = 1.65 + Math.random() * 1.1;
       }
-      geo.attributes.position.needsUpdate = true;
+      points.geometry.attributes.position.needsUpdate = true;
     },
     update(time, dt) {
       for (let i = 0; i < count; i++) {
@@ -451,7 +443,7 @@ function createSkyLanterns() {
           speeds[i] = 0.72 + (i % 5) * 0.2;
         }
       }
-      geo.attributes.position.needsUpdate = true;
+      points.geometry.attributes.position.needsUpdate = true;
     },
   };
 }
@@ -466,19 +458,7 @@ function createFireworks() {
   const ages = new Float32Array(maxBursts).fill(99);
   const durations = new Float32Array(maxBursts).fill(2.5);
   positions.fill(-9999);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 1.25,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.96,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createAdditivePoints(positions, colors, { size: 1.25, opacity: 0.96 });
   let slot = 0;
   let ambientTimer = 1.8;
 
@@ -512,8 +492,8 @@ function createFireworks() {
       colors[idx * 3 + 1] = c.g * 1.85;
       colors[idx * 3 + 2] = c.b * 1.85;
     }
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
+    points.geometry.attributes.position.needsUpdate = true;
+    points.geometry.attributes.color.needsUpdate = true;
   }
 
   return {
@@ -550,8 +530,8 @@ function createFireworks() {
         }
       }
       if (active) {
-        geo.attributes.position.needsUpdate = true;
-        geo.attributes.color.needsUpdate = true;
+        points.geometry.attributes.position.needsUpdate = true;
+        points.geometry.attributes.color.needsUpdate = true;
       }
     },
   };
@@ -581,19 +561,7 @@ function createFountainSparkles() {
       colors[idx * 3 + 2] = c.b * 1.65;
     }
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 0.24,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createAdditivePoints(positions, colors, { size: 0.24, opacity: 0.9 });
 
   return {
     points,
@@ -613,7 +581,7 @@ function createFountainSparkles() {
           positions[idx * 3 + 2] = -ft.north + Math.sin(ang) * rad;
         }
       }
-      geo.attributes.position.needsUpdate = true;
+      points.geometry.attributes.position.needsUpdate = true;
     },
   };
 }
@@ -634,8 +602,7 @@ function createWonderlandFireflies() {
     new THREE.Color('#c2ff6b'),
     new THREE.Color('#b696ff'),
   ];
-  let seed = 88217;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const rnd = makePrng(88217);
   for (let i = 0; i < count; i++) {
     const core = i < 240;
     positions[i * 3] = core ? (rnd() - 0.5) * 95 : (rnd() - 0.5) * 440;
@@ -647,19 +614,7 @@ function createWonderlandFireflies() {
     colors[i * 3 + 2] = c.b * 1.5;
     phases[i] = rnd() * Math.PI * 2;
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 0.34,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.85,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createAdditivePoints(positions, colors, { size: 0.34, opacity: 0.85 });
 
   return {
     points,
@@ -670,7 +625,7 @@ function createWonderlandFireflies() {
         positions[i * 3 + 1] += Math.cos(time * 0.95 + ph * 1.3) * 0.24 * dt;
         positions[i * 3 + 2] += Math.cos(time * 0.65 + ph * 0.8) * 0.35 * dt;
       }
-      geo.attributes.position.needsUpdate = true;
+      points.geometry.attributes.position.needsUpdate = true;
     },
   };
 }
