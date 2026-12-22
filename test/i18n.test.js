@@ -6,6 +6,7 @@ import {
   BENCH_LABEL_KO,
   BENCH_NAME_EN,
   CABLECAR_LABELS,
+  detectLocale,
   EVENT_EN,
   getLocale,
   localizeBench,
@@ -196,4 +197,27 @@ test('3D presentation slides use live district.json counts and contain zero Hang
   assert.ok(worldSrc.includes('eventDefs.length'), 'Event count must be derived dynamically');
   assert.ok(worldSrc.includes('benchDefs.length'), 'Bench count must be derived dynamically');
   assert.ok(worldSrc.includes('doorwayCount'), 'Entrance count must be derived dynamically via doorwayCount');
+});
+
+test('detectLocale prefers stored locale, auto-detects ko browser locale without writing storage, and handles blocked storage', () => {
+  let writes = 0;
+  const emptyStorage = {
+    getItem: () => null,
+    setItem: () => { writes += 1; },
+  };
+  assert.equal(detectLocale({ storage: emptyStorage, navigator: { language: 'ko-KR' } }), 'ko');
+  assert.equal(detectLocale({ storage: emptyStorage, navigator: { languages: ['ko'] } }), 'ko');
+  assert.equal(detectLocale({ storage: emptyStorage, navigator: { language: 'en-US' } }), 'en');
+  assert.equal(detectLocale({ storage: emptyStorage, navigator: { language: 'fr-FR' } }), 'en');
+  assert.equal(detectLocale({ storage: emptyStorage, navigator: null }), 'en');
+  assert.equal(writes, 0, 'detectLocale must not write to localStorage on initial load');
+
+  const storedEn = { getItem: k => (k === STORAGE_KEY ? 'en' : null) };
+  assert.equal(detectLocale({ storage: storedEn, navigator: { language: 'ko-KR' } }), 'en');
+
+  const blockedStorage = {
+    getItem() { throw new Error('SecurityError'); },
+  };
+  assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'ko-KR' } }), 'ko');
+  assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'en-US' } }), 'en');
 });

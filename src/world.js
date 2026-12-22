@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createCharacter } from './character.js';
 import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
-import { createAdditivePoints } from './particles.js';
+import { createAdditivePoints, createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
 import { createTransitSystem } from './transit.js';
 import {
   benches as benchDefs,
@@ -18,6 +18,8 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+
+export { createSkyLanterns, createFountainSparkles, createWonderlandFireflies };
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -63,7 +65,7 @@ export function preloadCity() {
  * marigold-plum horizon mist, animated cosmic nebula clouds, delicate cyan-violet aurora ribbons,
  * multi-colored twinkling starfield, Milky Way stardust band, and luminous pearlescent moon!
  */
-function firmament() {
+export function firmament() {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       elapsed: { value: 0 },
@@ -77,7 +79,9 @@ function firmament() {
       lunar: { value: new THREE.Color('#ffefc2') },
     },
     vertexShader: `varying vec3 sky; void main() {
-      sky = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      sky = position;
+      vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      gl_Position = pos.xyww;
     }`,
     fragmentShader: `
       uniform float elapsed;
@@ -128,28 +132,34 @@ function firmament() {
         col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
 
         // Subtle shimmering fantasy aurora ribbons high across the violet dome
-        float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
-        float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
-        vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
-        col += aurCol * aur * 0.24;
+        if (h > 0.12) {
+          float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
+          float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
+          vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
+          col += aurCol * aur * 0.24;
+        }
 
         // Diagonal Milky Way stardust veil
-        float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
-        float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
-        col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+        if (h > 0.05) {
+          float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
+          float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
+          col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
+        }
 
         // Multi-scale twinkling colorful stars
-        for (int layer = 0; layer < 2; layer++) {
-          float scale = layer == 0 ? 190.0 : 340.0;
-          vec2 cell = uv * vec2(scale, scale * 1.15);
-          vec2 id = floor(cell);
-          float rnd = hash(id + float(layer) * 19.3);
-          vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
-          float dist = length(fract(cell) - 0.5 - off * 0.62);
-          float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
-          float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
-          vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
-          col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+        if (h > 0.02) {
+          for (int layer = 0; layer < 2; layer++) {
+            float scale = layer == 0 ? 190.0 : 340.0;
+            vec2 cell = uv * vec2(scale, scale * 1.15);
+            vec2 id = floor(cell);
+            float rnd = hash(id + float(layer) * 19.3);
+            vec2 off = vec2(hash(id + 3.1), hash(id + 7.4)) - 0.5;
+            float dist = length(fract(cell) - 0.5 - off * 0.62);
+            float twinkle = 0.65 + 0.35 * sin(elapsed * (1.8 + rnd * 3.5) + rnd * 62.8);
+            float star = (1.0 - smoothstep(0.02, 0.16, dist)) * step(layer == 0 ? 0.968 : 0.982, rnd);
+            vec3 sCol = mix(vec3(1.0, 0.88, 0.68), mix(vec3(0.68, 0.92, 1.0), vec3(1.0, 0.70, 0.95), fract(rnd * 17.3)), fract(rnd * 31.7));
+            col += sCol * star * twinkle * smoothstep(0.02, 0.28, h) * (layer == 0 ? 1.05 : 0.72);
+          }
         }
 
         // Luminous pearlescent Full Moon with warm golden-violet corona halo
@@ -165,10 +175,16 @@ function firmament() {
       }
     `,
     side: THREE.BackSide,
+    transparent: false,
+    depthTest: true,
     depthWrite: false,
+    depthFunc: THREE.LessEqualDepth,
     toneMapped: false,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20), material);
+  mesh.renderOrder = 1000;
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 /**
@@ -506,55 +522,6 @@ function driftingPetals() {
   return group;
 }
 
-function createSkyLanterns() {
-  const count = 240;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const speeds = new Float32Array(count);
-  const phases = new Float32Array(count);
-  const palette = [
-    new THREE.Color('#ffbe55'), new THREE.Color('#ffe08c'),
-    new THREE.Color('#ff7b54'), new THREE.Color('#ff5ae8'), new THREE.Color('#4cf5ff'),
-  ];
-  const rnd = makePrng(41731);
-  for (let i = 0; i < count; i++) {
-    positions[i * 3] = (rnd() - 0.5) * 480;
-    positions[i * 3 + 1] = 3 + rnd() * 92;
-    positions[i * 3 + 2] = 10 - rnd() * 500;
-    const c = palette[i % palette.length];
-    colors[i * 3] = c.r * 1.55;
-    colors[i * 3 + 1] = c.g * 1.55;
-    colors[i * 3 + 2] = c.b * 1.55;
-    speeds[i] = 0.72 + rnd() * 1.05;
-    phases[i] = rnd() * Math.PI * 2;
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.92, opacity: 0.94 });
-  let burstCursor = 0;
-  return {
-    points,
-    release(x, north, floor, amount = 22) {
-      for (let k = 0; k < amount; k++) {
-        const i = (burstCursor++) % count;
-        positions[i * 3] = x + (Math.random() - 0.5) * 10;
-        positions[i * 3 + 1] = floor + 1.4 + Math.random() * 2.8;
-        positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
-        speeds[i] = 1.65 + Math.random() * 1.1;
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-    update(time, dt) {
-      for (let i = 0; i < count; i++) {
-        positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.45 * dt;
-        positions[i * 3 + 1] += speeds[i] * dt;
-        if (positions[i * 3 + 1] > 115) {
-          positions[i * 3 + 1] = 2 + (i % 9);
-          speeds[i] = 0.72 + (i % 5) * 0.2;
-        }
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
 
 function createFireworks() {
   const perBurst = 56;
@@ -608,6 +575,7 @@ function createFireworks() {
     points,
     spawn,
     update(dt) {
+      if (!dt) return;
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
         ambientTimer = 3.2 + Math.random() * 3.0;
@@ -645,98 +613,6 @@ function createFireworks() {
   };
 }
 
-/**
- * Shimmering glowing water-jet droplet arcs dancing above all 9 Coco plaza fountains!
- */
-function createFountainSparkles() {
-  const perFountain = 28;
-  const total = Math.max(1, fountainDefs.length * perFountain);
-  const positions = new Float32Array(total * 3);
-  const colors = new Float32Array(total * 3);
-  const palette = {
-    aqua: new THREE.Color('#45fff4'),
-    fuchsia: new THREE.Color('#ff5ae8'),
-    amber: new THREE.Color('#ffd452'),
-  };
-  for (let f = 0; f < fountainDefs.length; f++) {
-    const base = palette[fountainDefs[f].color] ?? palette.aqua;
-    const gold = palette.amber;
-    for (let k = 0; k < perFountain; k++) {
-      const idx = f * perFountain + k;
-      const c = k % 3 === 0 ? gold : base;
-      colors[idx * 3] = c.r * 1.65;
-      colors[idx * 3 + 1] = c.g * 1.65;
-      colors[idx * 3 + 2] = c.b * 1.65;
-    }
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.24, opacity: 0.9 });
-
-  return {
-    points,
-    update(time) {
-      if (!fountainDefs.length) return;
-      for (let f = 0; f < fountainDefs.length; f++) {
-        const ft = fountainDefs[f];
-        const rMax = (ft.radius ?? 2.0) * 0.72;
-        for (let k = 0; k < perFountain; k++) {
-          const idx = f * perFountain + k;
-          const phase = (time * 0.95 + f * 0.37 + k / perFountain) % 1;
-          const ang = (k / perFountain) * Math.PI * 2 + time * 0.4;
-          const rad = phase * rMax;
-          const arcY = 2.65 + (1 - (2 * phase - 1) ** 2) * 1.15 - phase * 2.15;
-          positions[idx * 3] = ft.x + Math.cos(ang) * rad;
-          positions[idx * 3 + 1] = ft.floor + Math.max(0.55, arcY);
-          positions[idx * 3 + 2] = -ft.north + Math.sin(ang) * rad;
-        }
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
-
-/**
- * 640 Enchanted Bioluminescent Wonderland Fireflies & Fairy-Dust Motes gently drifting
- * across plazas, cafés, gardens, and promenades!
- */
-function createWonderlandFireflies() {
-  const count = 640;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  const phases = new Float32Array(count);
-  const palette = [
-    new THREE.Color('#ffd86b'),
-    new THREE.Color('#5ef7f2'),
-    new THREE.Color('#ff6ee8'),
-    new THREE.Color('#c2ff6b'),
-    new THREE.Color('#b696ff'),
-  ];
-  const rnd = makePrng(88217);
-  for (let i = 0; i < count; i++) {
-    const core = i < 240;
-    positions[i * 3] = core ? (rnd() - 0.5) * 95 : (rnd() - 0.5) * 440;
-    positions[i * 3 + 1] = core ? 1.0 + rnd() * 14.0 : -2.0 + rnd() * 28.0;
-    positions[i * 3 + 2] = core ? -15 - rnd() * 155 : -10 - rnd() * 475;
-    const c = palette[i % palette.length];
-    colors[i * 3] = c.r * 1.5;
-    colors[i * 3 + 1] = c.g * 1.5;
-    colors[i * 3 + 2] = c.b * 1.5;
-    phases[i] = rnd() * Math.PI * 2;
-  }
-  const points = createAdditivePoints(positions, colors, { size: 0.34, opacity: 0.85 });
-
-  return {
-    points,
-    update(time, dt) {
-      for (let i = 0; i < count; i++) {
-        const ph = phases[i];
-        positions[i * 3] += Math.sin(time * 0.72 + ph) * 0.35 * dt;
-        positions[i * 3 + 1] += Math.cos(time * 0.95 + ph * 1.3) * 0.24 * dt;
-        positions[i * 3 + 2] += Math.cos(time * 0.65 + ph * 0.8) * 0.35 * dt;
-      }
-      points.geometry.attributes.position.needsUpdate = true;
-    },
-  };
-}
 
 export function createWorld(canvas, names, options = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -787,6 +663,7 @@ export function createWorld(canvas, names, options = {}) {
   let targetMood = 'outdoor';
   let sitting = false;
   let eyeHeight = EYE_HEIGHT;
+  let hadPlayer = false;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
   const post = new EffectComposer(renderer);
@@ -813,6 +690,11 @@ export function createWorld(canvas, names, options = {}) {
     post.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    const pointScale = height * renderer.getPixelRatio() * 0.5;
+    lanterns.points.material.uniforms.uScale.value = pointScale;
+    if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+    fireflies.points.material.uniforms.uScale.value = pointScale;
+    npcSystem?.setScale(pointScale);
   }
 
   resize();
@@ -852,10 +734,13 @@ export function createWorld(canvas, names, options = {}) {
     initDistrict() {
       if (districtInitialized) return;
       districtInitialized = true;
+      const pointScale = height * renderer.getPixelRatio() * 0.5;
       fountainSparkles = createFountainSparkles();
+      fountainSparkles.points.material.uniforms.uScale.value = pointScale;
       scene.add(fountainSparkles.points);
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
+      npcSystem.setScale(pointScale);
       screens.refreshLocale();
     },
     onStationChime(cb) { stationChimeCb = cb; },
@@ -940,15 +825,22 @@ export function createWorld(canvas, names, options = {}) {
       yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
     },
-    frame(time, dt, player) {
+    faceToward(fromX, fromNorth, targetX, targetNorth) {
+      const dx = targetX - fromX;
+      const dn = targetNorth - fromNorth;
+      if (Math.hypot(dx, dn) < 1e-4) return yaw;
+      yaw = Math.atan2(dx, dn);
+      return yaw;
+    },
+    frame(ambientTime, ambientDt, dt, player) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(time, dt, stationChimeCb);
-      alebrijes.update(time);
+      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
+      alebrijes.update(ambientTime);
 
       if (player) {
         const { x, north, floor } = player;
@@ -960,10 +852,17 @@ export function createWorld(canvas, names, options = {}) {
         camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
         personalLight.position.set(x, eye + 0.6, -north);
         // Move colorful bounce accent light smoothly near player's forward sightline
-        accentLight.position.lerp(new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7), Math.min(1, dt * 3));
+        const accentGoal = new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7);
+        if (!hadPlayer) {
+          accentLight.position.copy(accentGoal);
+          hadPlayer = true;
+        } else {
+          accentLight.position.lerp(accentGoal, Math.min(1, dt * 3));
+        }
       } else {
+        hadPlayer = false;
         // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
-        const p = time * 0.065;
+        const p = ambientTime * 0.065;
         camera.position.set(-13.4 + Math.sin(p) * 1.4, 8.2 + Math.cos(p) * 0.7, 21.5 + Math.sin(p) * 0.9);
         camera.lookAt(2.5, 11.4, -56);
         personalLight.position.set(0, 6, -15);
@@ -977,13 +876,13 @@ export function createWorld(canvas, names, options = {}) {
       camera.updateMatrixWorld();
 
       sky.position.copy(camera.position);
-      sky.material.uniforms.elapsed.value = time;
-      petals.material.uniforms.elapsed.value = time;
-      lanterns.update(time, dt);
-      fireworks.update(dt);
-      fountainSparkles?.update(time);
-      fireflies.update(time, dt);
-      npcSystem?.update(time, dt, camera, width, height);
+      sky.material.uniforms.elapsed.value = ambientTime;
+      petals.material.uniforms.elapsed.value = ambientTime;
+      lanterns.update(ambientTime, ambientDt);
+      fireworks.update(ambientDt);
+      fountainSparkles?.update(ambientTime);
+      fireflies.update(ambientTime, ambientDt);
+      npcSystem?.update(ambientTime, ambientDt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },
