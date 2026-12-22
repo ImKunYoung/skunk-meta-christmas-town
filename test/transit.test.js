@@ -265,3 +265,156 @@ test('getRiderPose, nearestBoardable, and getDisembarkPlatform preserve exact co
     trolleyMatch.station.platform,
   );
 });
+
+test('transit vehicles and ETAs advance with simTime while decorative gondola sway stays frozen on ambientTime', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  const frozenAmbientTime = 1.25;
+
+  // Initial update at simTime = 0 with frozen ambientTime
+  sys.update(0, 0.016, null, frozenAmbientTime);
+  scene.updateMatrixWorld(true);
+
+  const cableGroups = scene.children.filter((obj) => obj.isGroup).slice(3);
+  const trolleyGroups = scene.children.filter((obj) => obj.isGroup).slice(0, 3);
+  const initialTrolleyPos = trolleyGroups[0].position.clone();
+  const initialCablePos = cableGroups[0].position.clone();
+  const initialSwayX = cableGroups[0].rotation.x;
+  const initialSwayZ = cableGroups[0].rotation.z;
+
+  // Check initial waiting ETA at a non-docked trolley station
+  const waitingStation = transit.trolley.stations.find(
+    (st) =>
+      sys
+        .nearestBoardable(st.platform[0], st.platform[1], st.platform[2])
+        .find((m) => m.kind === 'trolley' && !m.boardable) != null,
+  );
+  assert.ok(waitingStation, 'expected at least one trolley station with a waiting ETA');
+  const initialEta = sys
+    .nearestBoardable(
+      waitingStation.platform[0],
+      waitingStation.platform[1],
+      waitingStation.platform[2],
+    )
+    .find((m) => m.kind === 'trolley').etaSeconds;
+
+  // Advance simulation clock for 2 seconds while ambientTime remains frozen and verify ETA counts down
+  let simTime = 0;
+  for (let i = 0; i < 40; i++) {
+    simTime += 0.05;
+    sys.update(simTime, 0.05, null, frozenAmbientTime);
+  }
+  const midMatch = sys
+    .nearestBoardable(
+      waitingStation.platform[0],
+      waitingStation.platform[1],
+      waitingStation.platform[2],
+    )
+    .find((m) => m.kind === 'trolley');
+  assert.ok(
+    midMatch.boardable || midMatch.etaSeconds < initialEta,
+    'trolley station ETA must decrease or dock while ambientTime is frozen',
+  );
+
+  // Advance simulation clock further to 15 seconds (past cable car terminal dwell) while ambientTime stays frozen
+  for (let i = 0; i < 260; i++) {
+    simTime += 0.05;
+    sys.update(simTime, 0.05, null, frozenAmbientTime);
+  }
+  scene.updateMatrixWorld(true);
+
+  assert.ok(
+    trolleyGroups[0].position.distanceTo(initialTrolleyPos) > 1,
+    'trolley must advance along track while ambientTime is frozen',
+  );
+  assert.ok(
+    cableGroups[0].position.distanceTo(initialCablePos) > 1,
+    'cable car must advance along cable while ambientTime is frozen',
+  );
+  assert.equal(
+    cableGroups[0].rotation.x,
+    initialSwayX,
+    'decorative gondola pitch sway must remain frozen when ambientTime is paused',
+  );
+  assert.equal(
+    cableGroups[0].rotation.z,
+    initialSwayZ,
+    'decorative gondola roll sway must remain frozen when ambientTime is paused',
+  );
+});
+
+test('reduced-motion fallback disembark and next-station teleport always land on validated station platforms', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  const validPlatforms = new Set([
+    ...transit.trolley.stations.map((st) => st.platform.join(',')),
+    ...transit.cablecars.flatMap((line) => [
+      line.start.platform.join(','),
+      line.end.platform.join(','),
+    ]),
+  ]);
+
+  // Cable car docked at Crown Hub start at t = 0
+  sys.update(0, 0.016, null, 0);
+  scene.updateMatrixWorld(true);
+  const cableMatch = sys
+    .nearestBoardable(-24, 158, 8.1)
+    .find((m) => m.lineId === 'teleferico-norte' && m.boardable);
+  assert.ok(cableMatch);
+  const cableRide = { kind: 'cablecar', vehicle: cableMatch.vehicle };
+
+  // When docked at start, nextStation must be the opposite terminal (end), not start
+  const nextCable = sys.getNextStationPlatform(cableRide);
+  assert.ok(nextCable);
+  assert.equal(nextCable.id, 'teleferico-norte:end');
+  assert.ok(validPlatforms.has([nextCable.x, nextCable.north, nextCable.floor].join(',')));
+
+  // Mid-route cable car: default disembark is null, fallback disembark lands on validated next terminal
+  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  scene.updateMatrixWorld(true);
+  assert.equal(sys.getDisembarkPlatform(cableRide), null);
+  const fallbackCable = sys.getDisembarkPlatform(cableRide, { allowFallback: true });
+  assert.ok(fallbackCable, 'fallback disembark must return a valid terminal mid-route');
+  assert.ok(
+    validPlatforms.has([fallbackCable.x, fallbackCable.north, fallbackCable.floor].join(',')),
+  );
+
+  // Trolley docked vs mid-route
+  let trolleyMatch = null;
+  let simTime = 0;
+  for (let step = 0; step < 600 && !trolleyMatch; step++) {
+    simTime += 0.25;
+    sys.update(simTime, 0.25, null, 0);
+    for (const st of transit.trolley.stations) {
+      const m = sys
+        .nearestBoardable(st.platform[0], st.platform[1], st.platform[2])
+        .find((x) => x.kind === 'trolley' && x.boardable);
+      if (m) {
+        trolleyMatch = m;
+        break;
+      }
+    }
+  }
+  assert.ok(trolleyMatch);
+  const trolleyRide = { kind: 'trolley', vehicle: trolleyMatch.vehicle };
+
+  // When docked, next-station teleport must target a different validated station platform
+  const nextTrolley = sys.getNextStationPlatform(trolleyRide);
+  assert.ok(nextTrolley);
+  assert.notEqual(nextTrolley.id, trolleyMatch.station.id);
+  assert.ok(validPlatforms.has([nextTrolley.x, nextTrolley.north, nextTrolley.floor].join(',')));
+
+  // Advance past dwell so trolley is mid-route
+  for (let step = 0; step < 40; step++) {
+    simTime += 0.25;
+    sys.update(simTime, 0.25, null, 0);
+  }
+  scene.updateMatrixWorld(true);
+  assert.equal(sys.getDisembarkPlatform(trolleyRide), null);
+  const fallbackTrolley = sys.getDisembarkPlatform(trolleyRide, { allowFallback: true });
+  assert.ok(fallbackTrolley, 'fallback disembark must return a valid trolley station mid-route');
+  assert.ok(
+    validPlatforms.has([fallbackTrolley.x, fallbackTrolley.north, fallbackTrolley.floor].join(',')),
+  );
+});

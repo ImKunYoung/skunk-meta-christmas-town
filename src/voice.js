@@ -382,9 +382,6 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     setVolume,
     listInputDevices,
     setInputDevice,
-    get volume() {
-      return volume;
-    },
     get inputDeviceId() {
       return selectedDeviceId;
     },

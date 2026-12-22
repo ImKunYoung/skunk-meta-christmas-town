@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
-import { moveFloor } from '../shared/navigation.js';
+import { canStand, moveFloor, spawns, spots } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   getTransitVehicle,
@@ -54,7 +54,7 @@ async function expectRejectedJoin(wire, name, expectedCode) {
   return errorPacket;
 }
 
-async function connect(origin, name, headers, resumeToken) {
+async function connect(origin, name, headers, resumeToken, invite) {
   const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...headers });
   const inbox = [];
   const voiceFrames = [];
@@ -72,7 +72,10 @@ async function connect(origin, name, headers, resumeToken) {
       await once(wire, 'message', { signal });
     }
   }
-  send(resumeToken ? { type: 'join', name, resumeToken } : { type: 'join', name });
+  const joinPacket = { type: 'join', name };
+  if (resumeToken) joinPacket.resumeToken = resumeToken;
+  if (invite) joinPacket.invite = invite;
+  send(joinPacket);
   return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
 }
 
@@ -1392,4 +1395,506 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
   );
   assert.equal(rider.inbox.filter((m) => m.type === 'position').length, 3);
   assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+});
+
+test('landmark teleport validates spotId, resolves standable offsets, ignores client coordinates, and broadcasts move', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  // Invalid targetType and unknown spotId are rejected
+  a.send({ type: 'teleport', targetType: 'coords', x: 10, north: 20, floor: 5 });
+  assert.equal((await a.take('teleport_rejected')).reason, 'invalid_target');
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'non-existent-spot' });
+  assert.equal((await a.take('teleport_rejected')).reason, 'unknown_spot');
+
+  // Teleport to a landmark whose exact center fails canStand (cafe-plaza-terrace) while passing spoofed coords
+  const terrace = spots.find((s) => s.id === 'cafe-plaza-terrace');
+  assert.ok(terrace);
+  assert.equal(canStand(terrace.x, terrace.north, terrace.floor), false);
+
+  a.send({
+    type: 'teleport',
+    targetType: 'spot',
+    spotId: terrace.id,
+    x: 999,
+    north: 999,
+    floor: 99,
+  });
+  const arrival = await a.take('teleport');
+  assert.equal(arrival.targetType, 'spot');
+  assert.equal(arrival.spotId, terrace.id);
+  assert.equal(canStand(arrival.x, arrival.north, arrival.floor), true);
+  assert.ok(Math.hypot(arrival.x - terrace.x, arrival.north - terrace.north) <= 3.01);
+  assert.notEqual(arrival.x, 999);
+
+  const moved = await b.take('move');
+  assert.equal(moved.id, a.welcome.self.id);
+  assert.equal(moved.x, arrival.x);
+  assert.equal(moved.north, arrival.north);
+  assert.equal(moved.floor, arrival.floor);
+
+  // Rapid second teleport within cooldown is rejected and leaves coordinates unchanged
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const blocked = await a.take('teleport_rejected');
+  assert.equal(blocked.reason, 'cooldown');
+  assert.ok(blocked.retryAfterMs > 0);
+
+  // After cooldown elapses, another landmark teleport succeeds
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const second = await a.take('teleport');
+  assert.equal(second.spotId, 'guitar-bazaar');
+  assert.equal(canStand(second.x, second.north, second.floor), true);
+});
+
+test('friend teleport lands within 3m for full proximity voice and rejects self or disconnected peers', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
+  const a = await connect(origin, 'Sol');
+  const b = await connect(origin, 'Luna');
+  await a.take('join');
+
+  // Self-teleport is rejected
+  a.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  assert.equal((await a.take('teleport_rejected')).reason, 'self_target');
+
+  // Move Luna far away to a distant landmark so Sol and Luna are out of voice range (>12m)
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-cantina-musica' });
+  const lunaArrival = await b.take('teleport');
+  await a.take('move');
+  assert.ok(
+    Math.hypot(lunaArrival.x - a.welcome.self.x, lunaArrival.north - a.welcome.self.north) >
+      SILENT_METRES,
+  );
+
+  // Sol teleports to Luna
+  a.send({ type: 'teleport', targetType: 'player', playerId: b.welcome.self.id });
+  const solArrival = await a.take('teleport');
+  assert.equal(solArrival.targetType, 'player');
+  assert.equal(solArrival.playerId, b.welcome.self.id);
+  assert.equal(canStand(solArrival.x, solArrival.north, solArrival.floor), true);
+  const dist = Math.hypot(solArrival.x - lunaArrival.x, solArrival.north - lunaArrival.north);
+  assert.ok(
+    dist <= FULL_VOLUME_METRES + 1e-4,
+    `expected landing within ${FULL_VOLUME_METRES}m, got ${dist}`,
+  );
+  assert.equal(
+    voiceVolume(solArrival, lunaArrival, solArrival.floor - lunaArrival.floor),
+    255,
+    'arriving visitor must be at full proximity voice volume',
+  );
+
+  // Confirm live binary voice relay immediately reaches Luna at full volume
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x77);
+  a.send({ type: 'mic', enabled: true });
+  a.wire.send(frame);
+  a.send({ type: 'chat', text: 'voice-sync' });
+  await b.take('chat');
+  assert.equal(b.voiceFrames.length, 1);
+  assert.equal(b.voiceFrames[0][VOICE_ID_BYTES], 255);
+
+  // Once Luna leaves, teleporting to Luna is rejected
+  const lunaLeft = once(b.wire, 'close');
+  b.send({ type: 'leave' });
+  await a.take('leave');
+  await lunaLeft;
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'player', playerId: b.welcome.self.id });
+  assert.equal((await a.take('teleport_rejected')).reason, 'player_not_found');
+});
+
+test('teleporting while riding transit clears riding state cleanly and teleporting to a transit rider lands on a standable platform', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 100 });
+  const rider = await connect(origin, 'Miguel');
+  const friend = await connect(origin, 'Hector');
+  await rider.take('join');
+
+  let boardableVehicle = null;
+  let boardableSpot = null;
+  for (const vId of ['trolley-red', 'teleferico-norte-0']) {
+    const v = getTransitVehicle(vId);
+    if (!v) continue;
+    for (const s of spots) {
+      if (
+        v.platforms.some(
+          (p) => Math.hypot(s.x - p.x, s.north - p.north) <= 14 && Math.abs(s.floor - p.floor) <= 4,
+        )
+      ) {
+        boardableVehicle = v;
+        boardableSpot = s;
+        break;
+      }
+    }
+    if (boardableVehicle) break;
+  }
+  assert.ok(boardableVehicle && boardableSpot, 'expected a landmark spot near a transit platform');
+
+  rider.send({ type: 'teleport', targetType: 'spot', spotId: boardableSpot.id });
+  await rider.take('teleport');
+  await friend.take('move');
+
+  // Board the transit vehicle and send a valid ride update near the boarded platform
+  rider.send({ type: 'transit', mode: 'board', vehicle: boardableVehicle.id });
+  let bestPoint = boardableVehicle.sampler.getPointAt(0);
+  let bestDist = Infinity;
+  for (let i = 0; i <= 100; i++) {
+    const pt = boardableVehicle.sampler.getPointAt(i / 100);
+    const d = Math.hypot(pt[0] - boardableSpot.x, pt[1] - boardableSpot.north);
+    if (d < bestDist) {
+      bestDist = d;
+      bestPoint = pt;
+    }
+  }
+  const [vStartX, vStartN, vStartF] = bestPoint;
+  const vStartFloor = vStartF + (boardableVehicle.floorOffset ?? 0);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: vStartX,
+    north: vStartN,
+    floor: vStartFloor,
+    angle: 0.2,
+  });
+  await friend.take('move');
+
+  // Friend teleports to the riding player -> must land on a standable platform of that vehicle
+  friend.send({ type: 'teleport', targetType: 'player', playerId: rider.welcome.self.id });
+  const friendArrival = await friend.take('teleport');
+  assert.equal(canStand(friendArrival.x, friendArrival.north, friendArrival.floor), true);
+  assert.ok(
+    boardableVehicle.platforms.some(
+      (p) =>
+        Math.abs(p.x - friendArrival.x) < 1e-4 &&
+        Math.abs(p.north - friendArrival.north) < 1e-4 &&
+        Math.abs(p.floor - friendArrival.floor) < 1e-4,
+    ),
+    'teleporting to a riding visitor must land on a standable transit platform',
+  );
+
+  // Now the riding player teleports to a landmark -> riding is cleared and normal move works without position snap-back
+  await delay(120);
+  rider.inbox.length = 0;
+  rider.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-plaza-terrace' });
+  const riderArrival = await rider.take('teleport');
+  assert.equal(canStand(riderArrival.x, riderArrival.north, riderArrival.floor), true);
+  const teleportMove = await friend.take('move');
+  assert.equal(teleportMove.x, riderArrival.x);
+
+  // Wait a beat and send a small valid walk step; confirm friend receives move and rider gets no position snap-back
+  await delay(60);
+  const stepX = riderArrival.x + 0.1;
+  const stepN = riderArrival.north;
+  const nextFloor = moveFloor(riderArrival.x, riderArrival.north, stepX, stepN, riderArrival.floor);
+  if (nextFloor !== undefined) {
+    rider.send({ type: 'move', x: stepX, north: stepN, angle: 0.5 });
+    const walked = await friend.take('move');
+    assert.equal(walked.id, rider.welcome.self.id);
+    assert.equal(walked.x, stepX);
+    assert.equal(
+      rider.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'must not trigger a position snap-back after teleporting off transit',
+    );
+  }
+});
+
+test('chat history ring buffer stores latest 30 public messages with server timestamps and delivers them in welcome', async (t) => {
+  let fakeNow = 100_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const sender = await connect(origin, 'Alma');
+  assert.deepEqual(sender.welcome.history, []);
+
+  const beforeSend = Date.now();
+  for (let i = 1; i <= 35; i++) {
+    fakeNow += 500;
+    sender.send({ type: 'chat', text: `Public message #${i}` });
+    const packet = await sender.take('chat');
+    assert.equal(packet.text, `Public message #${i}`);
+    assert.equal(packet.id, sender.welcome.self.id);
+    assert.equal(packet.name, 'Alma');
+    assert.equal(typeof packet.ts, 'number');
+    assert.ok(packet.ts >= beforeSend, 'server ts must be a valid epoch timestamp');
+  }
+  const afterSend = Date.now();
+
+  const lateJoiner = await connect(origin, 'Beto');
+  assert.equal(lateJoiner.welcome.history.length, 30, 'history must be capped at 30 messages');
+  assert.equal(lateJoiner.welcome.history[0].text, 'Public message #6');
+  assert.equal(lateJoiner.welcome.history[29].text, 'Public message #35');
+  for (const entry of lateJoiner.welcome.history) {
+    assert.equal(entry.id, sender.welcome.self.id);
+    assert.equal(entry.name, 'Alma');
+    assert.equal(entry.color, sender.welcome.self.color);
+    assert.equal(typeof entry.ts, 'number');
+    assert.ok(entry.ts >= beforeSend && entry.ts <= afterSend);
+    assert.equal('dm' in entry, false);
+  }
+});
+
+test('direct messages route only to sender and recipient, stay out of history, and share the chat rate limit', async (t) => {
+  let fakeNow = 200_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const alma = await connect(origin, 'Alma');
+  const beto = await connect(origin, 'Beto');
+  const carla = await connect(origin, 'Carla');
+  await alma.take('join');
+  await alma.take('join');
+  await beto.take('join');
+
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Secret meetup at the plaza', to: beto.welcome.self.id });
+
+  const dmAtSender = await alma.take('chat');
+  const dmAtRecipient = await beto.take('chat');
+  for (const dm of [dmAtSender, dmAtRecipient]) {
+    assert.equal(dm.id, alma.welcome.self.id);
+    assert.equal(dm.name, 'Alma');
+    assert.equal(dm.color, alma.welcome.self.color);
+    assert.equal(dm.text, 'Secret meetup at the plaza');
+    assert.equal(dm.dm, true);
+    assert.equal(dm.to, beto.welcome.self.id);
+    assert.equal(dm.toName, 'Beto');
+    assert.equal(typeof dm.ts, 'number');
+  }
+
+  // Shared 420ms rate limit applies immediately after a DM.
+  alma.send({ type: 'chat', text: 'Too fast right after DM' });
+  const rateLimited = await alma.take('chat_rate_limited');
+  assert.ok(rateLimited.retryAfterMs > 0);
+
+  // Send a public barrier so Carla processes everything in order, then assert Carla never saw the DM.
+  fakeNow += 500;
+  beto.send({ type: 'chat', text: 'Public hello everyone' });
+  const carlaChat = await carla.take('chat');
+  assert.equal(carlaChat.text, 'Public hello everyone');
+  assert.equal(
+    carla.inbox.filter((p) => p.type === 'chat').length,
+    0,
+    'third visitor must never receive a private DM',
+  );
+
+  // A new visitor joining afterwards must see only the public message in welcome.history.
+  const dante = await connect(origin, 'Dante');
+  assert.equal(dante.welcome.history.length, 1);
+  assert.equal(dante.welcome.history[0].text, 'Public hello everyone');
+});
+
+test('direct messages to offline, unknown, or self recipients return recipient_offline without broadcasting', async (t) => {
+  let fakeNow = 300_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const alma = await connect(origin, 'Alma');
+  const beto = await connect(origin, 'Beto');
+  const carla = await connect(origin, 'Carla');
+  await alma.take('join');
+  await alma.take('join');
+  await beto.take('join');
+
+  // Beto leaves the room.
+  const betoClosed = once(beto.wire, 'close');
+  beto.send({ type: 'leave' });
+  await betoClosed;
+  await alma.take('leave');
+  await carla.take('leave');
+
+  // 1. DM to departed visitor -> recipient_offline error.
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Are you still there?', to: beto.welcome.self.id });
+  const errOffline = await alma.take('chat_error');
+  assert.equal(errOffline.code, 'recipient_offline');
+  assert.equal(typeof errOffline.message, 'string');
+
+  // 2. DM to unknown ID -> recipient_offline error.
+  alma.send({ type: 'chat', text: 'Ghost?', to: 'nonexistent-id' });
+  const errUnknown = await alma.take('chat_error');
+  assert.equal(errUnknown.code, 'recipient_offline');
+
+  // 3. DM to self -> recipient_offline error.
+  alma.send({ type: 'chat', text: 'Talking to myself', to: alma.welcome.self.id });
+  const errSelf = await alma.take('chat_error');
+  assert.equal(errSelf.code, 'recipient_offline');
+
+  // Sync barrier: verify Carla received none of the failed DMs and history remained empty.
+  alma.send({ type: 'chat', text: 'Public check' });
+  const publicMsg = await carla.take('chat');
+  assert.equal(publicMsg.text, 'Public check');
+  assert.equal(carla.inbox.filter((p) => p.type === 'chat').length, 0);
+
+  const late = await connect(origin, 'Dante');
+  assert.equal(late.welcome.history.length, 1);
+  assert.equal(late.welcome.history[0].text, 'Public check');
+});
+
+test('invite deep links spawn guests beside live hosts, at nearest transit platform, or at fallback coordinates', async (t) => {
+  let fakeNow = 90_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 12, maxPlayersPerIp: 12 });
+  const host = await connect(origin, 'Host', undefined, undefined, { spotId: 'starlight-summit' });
+  const hostPose = host.welcome.self;
+  assert.ok(canStand(hostPose.x, hostPose.north, hostPose.floor));
+  assert.ok(hostPose.north > 460, 'host should spawn at starlight-summit');
+
+  // 1. Live host invite spawns guest beside host (0.9–3.5 m), facing host, without overlap.
+  const guest1 = await connect(origin, 'Guest1', undefined, undefined, { hostId: hostPose.id });
+  const g1 = guest1.welcome.self;
+  assert.ok(canStand(g1.x, g1.north, g1.floor), 'guest1 pose must be standable');
+  const dist1 = Math.hypot(g1.x - hostPose.x, g1.north - hostPose.north);
+  assert.ok(dist1 > 0.85 && dist1 <= 3.6, `expected guest1 beside host, got ${dist1} m`);
+  const expectedAngle = Math.atan2(hostPose.x - g1.x, hostPose.north - g1.north);
+  const angleDiff = Math.abs(
+    Math.atan2(Math.sin(g1.angle - expectedAngle), Math.cos(g1.angle - expectedAngle)),
+  );
+  assert.ok(angleDiff < 1e-3, 'guest1 should face the live host');
+
+  // Second guest joining same host must not overlap host or guest1.
+  const guest2 = await connect(origin, 'Guest2', undefined, undefined, { hostId: hostPose.id });
+  const g2 = guest2.welcome.self;
+  assert.ok(canStand(g2.x, g2.north, g2.floor));
+  assert.ok(Math.hypot(g2.x - hostPose.x, g2.north - hostPose.north) > 0.85);
+  assert.ok(Math.hypot(g2.x - g1.x, g2.north - g1.north) > 0.85);
+
+  // 2. Host disconnects; guest using stale hostId + coordinates falls back to validated coordinates + heading.
+  const hostClosed = once(host.wire, 'close');
+  host.send({ type: 'leave' });
+  await hostClosed;
+
+  const coordGuest = await connect(origin, 'CoordGuest', undefined, undefined, {
+    hostId: hostPose.id,
+    x: hostPose.x,
+    north: hostPose.north,
+    floor: Math.round(hostPose.floor * 100) / 100,
+    angle: 1.25,
+  });
+  const cg = coordGuest.welcome.self;
+  assert.ok(canStand(cg.x, cg.north, cg.floor));
+  assert.ok(
+    Math.hypot(cg.x - hostPose.x, cg.north - hostPose.north) <= 3.6,
+    'coordinate fallback should spawn near encoded coordinates',
+  );
+  assert.ok(Math.abs(cg.angle - 1.25) < 1e-3, 'coordinate fallback should preserve invite heading');
+
+  // 3. Host riding transit: invited guest spawns at nearest standable transit platform.
+  const rider = await connect(origin, 'TransitHost');
+  const observer = await connect(origin, 'TransitObserver');
+  await rider.take('join');
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+  advanceClock(500);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  const [rx, rn, rf] = cable.sampler.getPointAt(0.05);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: rx,
+    north: rn,
+    floor: rf + CABLE_CABIN_OFFSET_Y,
+    angle: 0.2,
+  });
+  await observer.take('move');
+
+  const transitGuest = await connect(origin, 'TransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const tg = transitGuest.welcome.self;
+  assert.ok(canStand(tg.x, tg.north, tg.floor), 'transit guest pose must be standable');
+  const minPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(tg.x - p.x, tg.north - p.north)),
+  );
+  assert.ok(
+    minPlatDist <= 3.6,
+    `expected transit guest near nearest platform, got ${minPlatDist} m`,
+  );
+});
+
+test('all 27 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 40, maxPlayersPerIp: 40 });
+  const centerBlockedIds = new Set([
+    'cafe-plaza-terrace',
+    'cafe-gallery-west',
+    'cafe-gallery-east',
+    'rest-garden-west',
+    'guitar-bazaar',
+    'cafe-cantina-musica',
+  ]);
+  assert.equal(spots.length, 27);
+
+  for (const spot of spots) {
+    const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
+    const p = client.welcome.self;
+    assert.ok(
+      canStand(p.x, p.north, p.floor),
+      `spot ${spot.id} resolved non-standable pose (${p.x}, ${p.north}, ${p.floor})`,
+    );
+    const dist = Math.hypot(p.x - spot.x, p.north - spot.north);
+    assert.ok(dist <= 3.6, `spot ${spot.id} spawned too far from center: ${dist} m`);
+    assert.ok(
+      Math.abs(p.floor - spot.floor) <= 1.5,
+      `spot ${spot.id} spawned on wrong elevation: ${p.floor} vs ${spot.floor}`,
+    );
+    if (centerBlockedIds.has(spot.id)) {
+      assert.ok(dist >= 0.89 || canStand(spot.x, spot.north, p.floor));
+    }
+    const closed = once(client.wire, 'close');
+    client.send({ type: 'leave' });
+    await closed;
+  }
+});
+
+test('invalid invite links fall back to Marigold Bridge and resumeToken always takes precedence over invite', async (t) => {
+  let fakeNow = 120_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 10, maxPlayersPerIp: 10 });
+
+  const invalidCases = [
+    { spotId: 'nonexistent-landmark' },
+    { x: 9999, north: 9999, floor: 0, angle: 0 },
+    { x: Number.NaN, north: 50, floor: 0 },
+    { x: 0, north: 0, floor: 50 }, // far above bridge, no standable surface
+  ];
+  const isBridgeSpawn = (pose) =>
+    spawns.some(([sx, sn]) => Math.hypot(pose.x - sx, pose.north - sn) < 1e-4);
+
+  for (const badInvite of invalidCases) {
+    const guest = await connect(origin, 'FallbackGuest', undefined, undefined, badInvite);
+    assert.ok(
+      isBridgeSpawn(guest.welcome.self),
+      `expected Marigold Bridge fallback for ${JSON.stringify(badInvite)}, got (${guest.welcome.self.x}, ${guest.welcome.self.north})`,
+    );
+    const closed = once(guest.wire, 'close');
+    guest.send({ type: 'leave' });
+    await closed;
+  }
+
+  // Resume precedence: visitor walks on bridge, disconnects unexpectedly, and reconnects with BOTH resumeToken and an invite.
+  const visitor = await connect(origin, 'Resumer');
+  const observer = await connect(origin, 'Watcher');
+  await visitor.take('join');
+  const moved = await walkWaypoints(visitor, observer, [[1, 4]], advanceClock);
+  const token = visitor.welcome.resumeToken;
+
+  visitor.wire.terminate();
+  await observer.take('leave');
+
+  const resumed = await connect(origin, 'Resumer', undefined, token, {
+    spotId: 'starlight-summit',
+  });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.x, moved.x);
+  assert.equal(resumed.welcome.self.north, moved.north);
+  assert.equal(resumed.welcome.self.floor, moved.floor);
 });

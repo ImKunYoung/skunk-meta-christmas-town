@@ -16,7 +16,7 @@ export let doorwayCount = 0;
 
 const navigation = createNavigation();
 
-export const { allTransitPlatforms, moveFloor, regionAt } = navigation;
+export const { allTransitPlatforms, canStand, floorAt, moveFloor, regionAt } = navigation;
 
 let loadPromise = null;
 

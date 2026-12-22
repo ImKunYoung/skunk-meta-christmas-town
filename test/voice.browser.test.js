@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { chromium } from 'playwright-core';
 import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
+import { joinVisitor, launchBrowser, startCityServer } from './helpers/browser.js';
 
 async function until(check) {
   const expires = performance.now() + 8_000;
@@ -18,21 +17,9 @@ async function until(check) {
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
   timeout: 30_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ fakeMediaDevice: true });
   t.after(() => browser.close());
 
   async function visit(name, viewport, hasTouch = false) {
@@ -74,11 +61,15 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
           probe.audibleChunks++;
       };
     });
-    await page.goto(origin);
-    await page.getByLabel('Your visitor name').fill(name);
-    await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 12_000 });
     const mic = page.getByRole('button', { name: /^Mic/ });
-    await mic.waitFor({ timeout: 6_000 });
+    await joinVisitor(page, {
+      origin,
+      name,
+      clickTimeout: 12_000,
+      readyLocator: mic,
+      readyState: undefined,
+      readyTimeout: 6_000,
+    });
     await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
     await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
@@ -153,21 +144,11 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
 test('incoming voice mute, speaking indicators, range cues, and autoplay recovery work end to end', {
   timeout: 90_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--use-fake-ui-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
   });
   t.after(() => browser.close());
 
@@ -244,12 +225,14 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     };
   });
 
-  await page.goto(origin, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => !document.getElementById('join-button').disabled, null, {
-    timeout: 25_000,
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
   });
-  await page.locator('#visitor-name').fill('Elena');
-  await page.evaluate(() => document.getElementById('join-button').click());
   await page.waitForFunction(
     () =>
       !document.getElementById('hud').hidden &&
@@ -409,21 +392,9 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
 test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/KeyM toggle mic, and KeyB push-to-talk gates frames', {
   timeout: 150_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ fakeMediaDevice: true });
   t.after(() => browser.close());
 
   const context = await browser.newContext({
@@ -496,14 +467,16 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/
     ];
   });
 
-  await page.goto(origin);
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
-    timeout: 28_000,
-  });
-  await page.getByLabel('Your visitor name').fill('Elena');
-  await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
   const mic = page.getByRole('button', { name: /^Mic/ });
-  await mic.waitFor({ timeout: 25_000 });
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    joinReadyTimeout: 28_000,
+    clickTimeout: 60_000,
+    readyLocator: mic,
+    readyState: undefined,
+    readyTimeout: 25_000,
+  });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
   // Modifier, repeat, and input-focused KeyV presses must be ignored.
