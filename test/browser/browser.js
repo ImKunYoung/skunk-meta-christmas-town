@@ -1,33 +1,50 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RUN_SPEED, WALK_SPEED } from '../../shared/navigation.js';
 import {
   joinVisitor,
   launchBrowser,
   startCityServer,
   waitForJoinReady,
-} from './helpers/browser.js';
+} from '../helpers/browser.js';
 
 const require = createRequire(import.meta.url);
 const axeSource = await readFile(require.resolve('axe-core'), 'utf8');
 
-const evidence = new URL('../evidence/', import.meta.url);
-await mkdir(evidence, { recursive: true });
-const path = (name) => new URL(name + '.jpg', evidence);
+const saveEvidence = process.argv.includes('--save-evidence');
+const customEvidenceDir = process.env.EVIDENCE_DIR;
+let screenshotDir;
+let cleanupScreenshotDir = false;
+if (customEvidenceDir) {
+  screenshotDir = customEvidenceDir;
+  await mkdir(screenshotDir, { recursive: true });
+} else if (saveEvidence) {
+  screenshotDir = fileURLToPath(new URL('../../evidence/', import.meta.url));
+  await mkdir(screenshotDir, { recursive: true });
+} else {
+  screenshotDir = await mkdtemp(joinPath(tmpdir(), 'coco-browser-evidence-'));
+  cleanupScreenshotDir = true;
+}
+const screenshotPath = (name) => joinPath(screenshotDir, `${name}.jpg`);
 const timeout = 28_000;
 const errors = [];
 let server;
 let browser;
 
 async function visit(width = 1440, height = 900, touch = false, initScript = null) {
+  const deviceScaleFactor = saveEvidence ? 1 : 0.25;
   const context = await browser.newContext({
     viewport: { width, height },
-    deviceScaleFactor: 1,
+    deviceScaleFactor,
     hasTouch: touch,
     isMobile: touch,
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
   if (initScript) await page.addInitScript({ content: initScript });
   await page.addInitScript(() => {
     const contexts = [];
@@ -79,7 +96,7 @@ async function shot(page, name) {
   );
   // The screenshot comes from the rendered page, not from the Blender viewport.
   const bytes = await page.screenshot({ type: 'jpeg', quality: 91 });
-  await writeFile(path(name), bytes);
+  await writeFile(screenshotPath(name), bytes);
 }
 
 async function runTo(page, key, attr, target, { decreasing = false, sprint = true } = {}) {
@@ -996,4 +1013,5 @@ try {
 } finally {
   if (browser) await browser.close();
   if (server) await server.stop();
+  if (cleanupScreenshotDir) await rm(screenshotDir, { recursive: true, force: true });
 }
