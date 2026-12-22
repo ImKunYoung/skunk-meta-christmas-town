@@ -51,8 +51,8 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
 .eyebrow { font-size: 0.625rem; letter-spacing: .21em; font-weight: 760; color: var(--gold); }
 .entry-eyebrow { display: flex; align-items: center; gap: 10px; margin: 24px 0 13px; }
 .entry-eyebrow span { width: 23px; height: 1px; background: #eab7848c; }
-h1 { margin: 0; font: 500 clamp(2.75rem, 3.1rem + 4.375vw, 7.8125rem)/.9 Georgia, serif; letter-spacing: -.074em; color: var(--cream); overflow-wrap: break-word; }
-h1 em { font-weight: 500; color: #f3a66d; }
+#entry-title { margin: 0; font: 500 clamp(2.75rem, 3.1rem + 4.375vw, 7.8125rem)/.9 Georgia, serif; letter-spacing: -.074em; color: var(--cream); overflow-wrap: break-word; }
+#entry-title em { font-weight: 500; color: #f3a66d; }
 .entry-tagline { margin: 27px 0 8px; font: italic 1.5rem/1.25 Georgia, serif; color: #ffca9c; }
 .entry-copy { color: #d6c4d8; font-size: 0.875rem; line-height: 1.68; margin: 0 0 24px; max-width: 18.125rem; }
 .entry form label { display: block; margin-bottom: 9px; }
@@ -89,7 +89,8 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 8px 14px 9px 8px; justify-self: start; }
 .brand-icon { border: 1px solid #f3b57652; border-radius: 50%; color: var(--gold); padding: 4px; }
 .brand-icon svg { width: 29px; height: 29px; }
-.brand-title { font: 19px/1.14 Georgia, serif; color: var(--cream); white-space: nowrap; }
+.brand-title { margin: 0; font: 19px/1.14 Georgia, serif; color: var(--cream); white-space: nowrap; }
+#hud-title:focus:not(:focus-visible) { outline: none; }
 .world-label { font-size: 8px; letter-spacing: .16em; margin-top: 3px; }
 .location {
   color: #ffda9e; align-self: start; justify-self: center; min-width: 0; max-width: 100%;
@@ -243,7 +244,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .touch-hint { text-align: center; color: var(--cream); font-size: 10px; text-shadow: 0 1px 3px var(--ink); }
 }
 @media (max-height: 560px) {
-  h1 { font-size: clamp(2.75rem, 2.5rem + 3vw, 4.25rem); }
+  #entry-title { font-size: clamp(2.75rem, 2.5rem + 3vw, 4.25rem); }
   .entry-seal { display: none; }
   .entry-eyebrow { margin-top: 0; }
   .entry-copy { margin-bottom: 13px; }
