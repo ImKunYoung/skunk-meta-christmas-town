@@ -26,6 +26,9 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
   const scheduled = new Map();
   let volume = 1;
   let selectedDeviceId = '';
+  let mode = 'toggle';
+  let transmitting = false;
+  let pttActive = false;
   let capture;
   let worklet;
   let muted = false;
@@ -139,7 +142,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     } else if (!speakingTimer) {
       speakingTimer = setTimeout(() => {
         speakingTimer = undefined;
-        if (capture?.input) sendSpeakingNow(speaking);
+        if (capture?.input && transmitting) sendSpeakingNow(speaking);
       }, SPEAKING_THROTTLE_MS - elapsed);
     }
   }
@@ -155,20 +158,27 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     return muted;
   }
 
-  function stop(message = '') {
-    const attempt = capture;
-    capture = undefined;
+  function clearSpeaking() {
     clearTimeout(speakingTimer);
     speakingTimer = undefined;
     if (speaking) {
       speaking = false;
       onSpeaking?.(false);
     }
+  }
+
+  function stop(message = '') {
+    const attempt = capture;
+    capture = undefined;
+    pttActive = false;
+    const wasTransmitting = transmitting;
+    transmitting = false;
+    clearSpeaking();
     if (attempt?.input) {
       attempt.input.disconnect();
       attempt.node.disconnect();
       attempt.node.port.close();
-      sendMic(false);
+      if (wasTransmitting) sendMic(false);
     }
     if (attempt?.stream) stopTracks(attempt.stream);
     showMic('off', message);
@@ -221,7 +231,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       const input = context.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
-        if (capture !== attempt) return;
+        if (capture !== attempt || !transmitting) return;
         const frame = data instanceof ArrayBuffer ? data : data?.frame;
         if (
           frame &&
@@ -234,8 +244,14 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       };
       input.connect(node).connect(context.destination); // The processor writes silence, not a local mic monitor.
       Object.assign(attempt, { input, node });
-      sendMic(true);
-      showMic('on');
+      if (mode === 'ptt' && !pttActive) {
+        transmitting = false;
+        showMic('standby');
+      } else {
+        transmitting = true;
+        sendMic(true);
+        showMic('on');
+      }
     } catch (error) {
       if (capture === attempt)
         stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
@@ -260,6 +276,52 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       return;
     }
     await startCapture();
+  }
+
+  function setMode(nextMode) {
+    const normalized = nextMode === 'ptt' ? 'ptt' : 'toggle';
+    if (mode === normalized) return mode;
+    mode = normalized;
+    pttActive = false;
+    if (mode === 'toggle') {
+      if (capture) stop();
+      return mode;
+    }
+    if (capture?.input) {
+      if (transmitting) {
+        transmitting = false;
+        clearSpeaking();
+        sendMic(false);
+      }
+      showMic('standby');
+    }
+    return mode;
+  }
+
+  function setPushToTalk(active) {
+    const nextActive = Boolean(active);
+    if (!nextActive) {
+      pttActive = false;
+      if (mode !== 'ptt' || !capture?.input) return;
+      if (transmitting) {
+        transmitting = false;
+        clearSpeaking();
+        sendMic(false);
+      }
+      showMic('standby');
+      return;
+    }
+    if (mode !== 'ptt') return;
+    pttActive = true;
+    if (!capture) {
+      void startCapture();
+      return;
+    }
+    if (capture.input && !transmitting) {
+      transmitting = true;
+      sendMic(true);
+      showMic('on');
+    }
   }
 
   async function setInputDevice(deviceId) {
@@ -309,6 +371,11 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     togglePeerMuted,
     unlock: resume,
     toggle,
+    setMode,
+    setPushToTalk,
+    get mode() {
+      return mode;
+    },
     receive,
     disconnect,
     rebind,

@@ -92,10 +92,12 @@ const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
 const interactHint = get('interact-hint');
+const micHint = get('mic-hint');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
+const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
@@ -170,6 +172,7 @@ const AUDIO_STORAGE_KEYS = {
   musicVolume: 'coco.musicVolume',
   voiceVolume: 'coco.voiceVolume',
   micDeviceId: 'coco.micDeviceId',
+  micMode: 'coco.micMode',
 };
 
 function readStorage(key) {
@@ -193,9 +196,14 @@ function parseSavedVolume(raw) {
   const num = Number(raw);
   return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
 }
+
+function parseSavedMicMode(raw) {
+  return raw === 'ptt' ? 'ptt' : 'toggle';
+}
 const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
+let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let world;
 let socket;
 let voice;
@@ -314,6 +322,7 @@ function applyLocale() {
     silent: SILENT_METRES,
   });
   showMic(micState, micMessage);
+  updateMicHint();
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   lastPromptKey = null;
@@ -439,6 +448,28 @@ function syncVolumeControls() {
   const voicePct = Math.round(voiceVolume * 100);
   voiceVolumeInput.value = String(voicePct);
   voiceVolumeValue.textContent = `${voicePct}%`;
+  micModeSelect.value = savedMicMode;
+}
+
+function updateMicHint() {
+  if (!micHint) return;
+  micHint.replaceChildren();
+  if (savedMicMode === 'ptt') {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'B';
+    micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
+    return;
+  }
+  const kbdV = document.createElement('kbd');
+  kbdV.textContent = 'V';
+  const kbdM = document.createElement('kbd');
+  kbdM.textContent = 'M';
+  micHint.append(
+    kbdV,
+    document.createTextNode('/'),
+    kbdM,
+    document.createTextNode(` ${t('controls.mic')}`),
+  );
 }
 
 async function refreshMicDevices() {
@@ -462,6 +493,7 @@ async function refreshMicDevices() {
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+updateMicHint();
 
 function updateVoiceButton() {
   const on = !(voice?.muted ?? false);
@@ -487,6 +519,11 @@ function renderMicStatus() {
       full: FULL_VOLUME_METRES,
       silent: SILENT_METRES,
     });
+    return;
+  }
+  if (micState === 'standby') {
+    micStatus.dataset.tone = 'standby';
+    micStatus.textContent = t('voice.pttStandby');
     return;
   }
   delete micStatus.dataset.tone;
@@ -1143,7 +1180,7 @@ function visitorRow(player, own) {
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
     item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1520,7 +1557,13 @@ function showMic(state, message = '') {
   micState = state;
   micMessage = message;
   const label =
-    state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+    state === 'pending'
+      ? t('hud.micPending')
+      : state === 'on'
+        ? t('hud.micOn')
+        : state === 'standby'
+          ? t('hud.micStandby')
+          : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micButton.title = label;
@@ -1535,7 +1578,7 @@ function showMic(state, message = '') {
     }
   }
   renderMicStatus();
-  if (state === 'on') {
+  if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
       writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
@@ -1678,6 +1721,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
       },
     });
     voice.setVolume(voiceVolume);
+    voice.setMode(savedMicMode);
     if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
     void refreshMicDevices();
   }
@@ -1834,6 +1878,12 @@ voiceVolumeInput.addEventListener('input', () => {
   voiceVolumeValue.textContent = `${pct}%`;
   writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
 });
+micModeSelect.addEventListener('change', () => {
+  savedMicMode = parseSavedMicMode(micModeSelect.value);
+  writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  voice?.setMode(savedMicMode);
+  updateMicHint();
+});
 micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
@@ -1940,6 +1990,7 @@ window.addEventListener(
 window.addEventListener('keydown', (event) => {
   if (!self) return;
   if (event.key === 'Escape') {
+    voice?.setPushToTalk(false);
     if (districtMap.isOpen()) {
       event.preventDefault();
       districtMap.close();
@@ -1956,6 +2007,7 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
     districtMap.toggle();
+    if (districtMap.isOpen()) voice?.setPushToTalk(false);
     return;
   }
   if (districtMap.isOpen()) return;
@@ -1969,9 +2021,27 @@ window.addEventListener('keydown', (event) => {
     sendEmote(EMOTE_KEYS[event.code]);
     return;
   }
-  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (
+    (event.code === 'KeyV' || event.code === 'KeyM') &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
     event.preventDefault();
     void voice?.toggle();
+    return;
+  }
+  if (
+    event.code === 'KeyB' &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    savedMicMode === 'ptt'
+  ) {
+    event.preventDefault();
+    voice?.setPushToTalk(true);
     return;
   }
   if (event.code === 'KeyE') {
@@ -2016,7 +2086,10 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
   keys.add(event.code);
 });
-window.addEventListener('keyup', (event) => keys.delete(event.code));
+window.addEventListener('keyup', (event) => {
+  keys.delete(event.code);
+  if (event.code === 'KeyB') voice?.setPushToTalk(false);
+});
 window.addEventListener('blur', clearInput);
 canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
@@ -2121,6 +2194,7 @@ function clearInput() {
   releasePadHolds();
   releaseStick();
   releaseLook();
+  voice?.setPushToTalk(false);
 }
 
 function moveStick(event) {
