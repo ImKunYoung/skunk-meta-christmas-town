@@ -102,7 +102,7 @@ def build():
     collection.children.link(sky_col)
 
     stages = [
-        ('01 | The Marigold Crossing', lambda m: crossing(m, inst_col, archetypes)),
+        ('01 | The Marigold Crossing', lambda m: crossing(m)),
         ('02 | Arrival terraces and checkpoint', lambda m: arrival(m, collection, inst_col, materials, archetypes)),
         ('03 | Plaza, markets and Belfry Walk', lambda m: district(m, collection, inst_col, materials, archetypes)),
         ('04 | Lower City causeways', lambda m: lower_city_and_hills(m, collection, inst_col, materials, archetypes)),
@@ -110,7 +110,7 @@ def build():
         ('07 | 4x Expanded Districts, Cafes, Markets & Meeting Halls',
          lambda m: build_4x_expanded_districts(m, collection, inst_col, materials, archetypes)),
         ('08 | Elevated Trolley Viaducts & Cable Car Network',
-         lambda m: build_transit_network(m, collection, materials)),
+         lambda m: build_transit_network(m)),
         ('10 | High Sky-Bridges', lambda m: build_dense_coco_skyline(m, sky_col, archetypes)),
     ]
     for name, generate in stages:

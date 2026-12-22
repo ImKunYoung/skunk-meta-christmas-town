@@ -1,5 +1,4 @@
 """Core geometry primitives, Coco material palette, layout registry, and instanced archetypes."""
-import math
 import random
 from math import atan2, cos, pi, sin, sqrt
 
