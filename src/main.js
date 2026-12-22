@@ -537,6 +537,8 @@ function arrive(packet) {
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
+  document.body.classList.add('in-world');
+  window.scrollTo(0, 0);
 }
 
 function showMic(state, message = '') {
@@ -575,6 +577,7 @@ function returnToLanding(message) {
   world.clear();
   hud.hidden = true;
   arrival.hidden = false;
+  document.body.classList.remove('in-world');
   entryButton.disabled = false;
   entryStatus.textContent = message;
   visitorName.focus({ preventScroll: true });
