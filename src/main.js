@@ -73,12 +73,23 @@ const emoteBar = get('emote-bar');
 const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
+const touchControls = get('touch-controls');
+const touchModeToggle = get('touch-mode-toggle');
+const navPad = get('nav-pad');
+const navPadToggle = get('nav-pad-toggle');
+const navPadClose = get('nav-pad-close');
+const navRunToggle = get('nav-run-toggle');
+const navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
 const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const shortcutsButton = get('shortcuts-toggle');
+const shortcutsLabel = get('shortcuts-label');
+const walkHint = get('walk-hint');
+const interactHint = get('interact-hint');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
@@ -95,6 +106,7 @@ const spotCycle = get('spot-cycle');
 const transitEta = get('transit-eta');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
 
+const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
 const remotePins = new Map();
@@ -102,10 +114,29 @@ const rosterRows = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
-const walkKeys = new Set([
-  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
+const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const navigationKeys = new Set([
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
 ]);
+const lookKeys = new Set([
+  'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home',
+]);
+const PAD_TAP_YAW = Math.PI / 12;
+const PAD_TAP_PITCH = Math.PI / 18;
+const PAD_TAP_STEP = 1.2;
+const KEY_TAP_YAW = Math.PI / 36;
+const KEY_TAP_PITCH = Math.PI / 45;
+const HOLD_YAW_SPEED = 1.65;
+const HOLD_PITCH_SPEED = 1.2;
+const HOLD_DELAY_MS = 180;
+const navInput = {
+  held: new Set(),
+  holds: new Map(),
+  padRun: false,
+  pendingWalk: null,
+  suppressClickButton: null,
+  touchMode: 'joystick',
+};
 const EMOTE_KEYS = {
   Digit1: 'wave',
   Digit2: 'clap',
@@ -254,6 +285,7 @@ function applyLocale() {
   lookHint.textContent = t(lookHintKey);
   updateAudioButton();
   showMic(micState, micStatusText);
+  updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   if (self) {
     updatePresence();
@@ -275,6 +307,73 @@ for (const btn of localeButtons) {
 }
 subscribeLocale(applyLocale);
 
+function loadCharacterShortcutsPref() {
+  try {
+    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function saveCharacterShortcutsPref(enabled) {
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
+
+let characterShortcutsEnabled = loadCharacterShortcutsPref();
+
+function isEditableTarget(target) {
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable);
+}
+
+function hasShortcutModifier(event) {
+  return event.ctrlKey || event.altKey || event.metaKey;
+}
+
+function canUseCharacterShortcuts(event) {
+  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
+  const active = document.activeElement;
+  return active === canvas
+    || document.pointerLockElement === canvas
+    || active === document.body
+    || active === hudTitle;
+}
+
+function updateShortcutsUI() {
+  const on = characterShortcutsEnabled;
+  shortcutsButton.dataset.state = on ? 'on' : 'off';
+  shortcutsButton.setAttribute('aria-pressed', String(on));
+  shortcutsLabel.textContent = on ? t('hud.shortcutsOn') : t('hud.shortcutsOff');
+  walkHint.replaceChildren();
+  if (on) {
+    for (const key of ['W', 'A', 'S', 'D']) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      walkHint.append(kbd);
+    }
+    walkHint.append(document.createTextNode(` ${t('controls.walk')}`));
+  } else {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = t('controls.arrows');
+    walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
+  }
+  interactHint.hidden = !on;
+  if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
+}
+
+function setCharacterShortcuts(enabled, { persist = false } = {}) {
+  characterShortcutsEnabled = enabled;
+  if (persist) saveCharacterShortcutsPref(enabled);
+  if (!enabled) clearInput();
+  updateShortcutsUI();
+}
+
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
 }
@@ -285,9 +384,11 @@ function playBell() {
 
 function updateAudioButton() {
   const on = cocoAudio.active;
+  const label = on ? t('hud.musicOn') : t('hud.musicOff');
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
-  audioLabel.textContent = on ? t('hud.musicOn') : t('hud.musicOff');
+  audioButton.title = label;
+  audioLabel.textContent = label;
 }
 cocoAudio.onStateChange(updateAudioButton);
 updateAudioButton();
@@ -375,23 +476,27 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
   activeActionIndex = action ? index : -1;
   const isTouch = coarsePointer.matches;
-  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}` : '';
+  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}` : '';
   if (key === lastPromptKey) return;
   lastPromptKey = key;
 
   if (!action) {
     promptBar.hidden = true;
     spotAction.hidden = true;
+    spotAction.replaceChildren();
     spotCycle.hidden = true;
     return;
   }
   spotAction.replaceChildren();
-  const kbd = document.createElement('kbd');
-  kbd.textContent = 'E';
   const segments = action.segments ?? segmentText(action.label);
   const label = document.createElement('span');
   label.append(...buildLangNodes(segments));
-  spotAction.append(kbd, label);
+  if (characterShortcutsEnabled && !coarsePointer.matches) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    spotAction.append(kbd);
+  }
+  spotAction.append(label);
   spotAction.hidden = false;
 
   if (total > 1) {
@@ -420,6 +525,10 @@ function cycleAction(delta = 1) {
   manualSelectionOrigin = { x: self.x, north: self.north };
   setPrompt(next, nextIdx, count);
 }
+
+coarsePointer.addEventListener?.('change', () => {
+  if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
+});
 
 function checkInteractions() {
   if (!self) return;
@@ -1222,6 +1331,34 @@ function setChatOpen(open) {
   if (open) resetUnread();
 }
 
+function setPadRun(enabled) {
+  navInput.padRun = Boolean(enabled);
+  navRunToggle.setAttribute('aria-pressed', String(navInput.padRun));
+}
+
+function setNavPadOpen(open) {
+  const show = Boolean(open);
+  navPad.hidden = !show;
+  navPadToggle.setAttribute('aria-expanded', String(show));
+  if (!show) releasePadHolds();
+}
+
+function setTouchMode(mode) {
+  const next = mode === 'pad' ? 'pad' : 'joystick';
+  navInput.touchMode = next;
+  touchControls.dataset.mode = next;
+  hud.dataset.touchMode = next;
+  const usingPad = next === 'pad';
+  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
+  touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
+  if (usingPad) {
+    releaseStick();
+    setNavPadOpen(true);
+  } else {
+    setNavPadOpen(false);
+  }
+}
+
 function say({ id, name, color, text }) {
   const line = document.createElement('li');
   const author = document.createElement('strong');
@@ -1249,6 +1386,10 @@ function arrive(packet) {
     world.add(player);
     upsertRemotePin(player);
   }
+  hud.dataset.pitch = world.pitch.toFixed(3);
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
   updatePresence();
   updatePlace();
   setChatOpen(!coarsePointer.matches);
@@ -1264,9 +1405,11 @@ function arrive(packet) {
 function showMic(state, message = '') {
   micState = state;
   micStatusText = message;
+  const label = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micLabel.textContent = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+  micButton.title = label;
+  micLabel.textContent = label;
   micStatus.textContent = message;
   if (state === 'on') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
@@ -1280,6 +1423,9 @@ function showMic(state, message = '') {
 function returnToLanding(statusKey, rawMessage = null) {
   clearInput();
   releaseLook();
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
@@ -1427,6 +1573,11 @@ audioButton.addEventListener('click', event => {
   updateAudioButton();
   releaseHudFocus(event);
 });
+shortcutsButton.addEventListener('click', event => {
+  setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
+  releaseHudFocus(event);
+});
+updateShortcutsUI();
 window.addEventListener('pointerdown', () => {
   if (!self) return;
   cocoAudio.unlock();
@@ -1501,6 +1652,23 @@ spotCycle.addEventListener('click', event => {
   cycleAction(1);
   releaseHudFocus(event);
 });
+navPadToggle.addEventListener('click', event => {
+  setNavPadOpen(navPad.hidden);
+  releaseHudFocus(event);
+});
+navPadClose.addEventListener('click', event => {
+  if (coarsePointer.matches && navInput.touchMode === 'pad') setTouchMode('joystick');
+  else setNavPadOpen(false);
+  releaseHudFocus(event);
+});
+touchModeToggle.addEventListener('click', event => {
+  setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
+  releaseHudFocus(event);
+});
+navRunToggle.addEventListener('click', event => {
+  setPadRun(!navInput.padRun);
+  releaseHudFocus(event);
+});
 inviteCopy.addEventListener('click', event => {
   void copyInviteLink();
   releaseHudFocus(event);
@@ -1532,11 +1700,7 @@ window.addEventListener('keydown', event => {
     releaseLook();
     return;
   }
-  if (
-    event.target instanceof HTMLInputElement
-    || event.target instanceof HTMLSelectElement
-    || event.target instanceof HTMLTextAreaElement
-  ) return;
+  if (isEditableTarget(event.target)) return;
   if (event.code === 'Tab' && !riding && actionCandidates.length >= 2) {
     event.preventDefault();
     cycleAction(event.shiftKey ? -1 : 1);
@@ -1552,28 +1716,144 @@ window.addEventListener('keydown', event => {
     setMapExpanded(!mapExpanded);
     return;
   }
-  if (event.code === 'KeyE' && activeAction) {
-    event.preventDefault();
-    triggerInteraction();
+  if (event.code === 'KeyE') {
+    if (activeAction && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      triggerInteraction();
+    }
     return;
   }
   if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
+    return;
   }
-  if (!walkKeys.has(event.code)) return;
+  if (lookKeys.has(event.code)) {
+    if (hasShortcutModifier(event)) return;
+    event.preventDefault();
+    if (event.code === 'Home') {
+      if (!event.repeat) resetCameraPitch();
+      return;
+    }
+    if (!event.repeat && !keys.has(event.code)) {
+      if (event.code === 'ArrowLeft') applyTurn(-KEY_TAP_YAW, 0);
+      else if (event.code === 'ArrowRight') applyTurn(KEY_TAP_YAW, 0);
+      else if (event.code === 'PageUp') applyTurn(0, KEY_TAP_PITCH);
+      else if (event.code === 'PageDown') applyTurn(0, -KEY_TAP_PITCH);
+    }
+    keys.add(event.code);
+    return;
+  }
+  if (characterWalkKeys.has(event.code)) {
+    if (!canUseCharacterShortcuts(event)) return;
+    event.preventDefault();
+    keys.add(event.code);
+    return;
+  }
+  if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return;
   event.preventDefault();
   keys.add(event.code);
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
+canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
 
+function releasePadHold(pointerId) {
+  const hold = navInput.holds.get(pointerId);
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  navInput.holds.delete(pointerId);
+  navInput.held.delete(hold.action);
+  delete hold.button.dataset.active;
+  if (hold.continuous) {
+    navInput.suppressClickButton = hold.button;
+  }
+  try {
+    if (hold.button.hasPointerCapture?.(pointerId)) hold.button.releasePointerCapture(pointerId);
+  } catch {}
+}
+
+function releasePadHolds() {
+  for (const pointerId of Array.from(navInput.holds.keys())) releasePadHold(pointerId);
+  navInput.held.clear();
+  navInput.pendingWalk = null;
+  navInput.suppressClickButton = null;
+  for (const btn of navPadButtons) delete btn.dataset.active;
+}
+
+function runPadStep(action) {
+  if (!self) return;
+  switch (action) {
+    case 'turn-left':
+      applyTurn(-PAD_TAP_YAW, 0);
+      break;
+    case 'turn-right':
+      applyTurn(PAD_TAP_YAW, 0);
+      break;
+    case 'look-up':
+      applyTurn(0, PAD_TAP_PITCH);
+      break;
+    case 'look-down':
+      applyTurn(0, -PAD_TAP_PITCH);
+      break;
+    case 'level-view':
+      resetCameraPitch();
+      break;
+    case 'move-forward':
+      navInput.pendingWalk = { forward: 1, right: 0, remaining: PAD_TAP_STEP };
+      break;
+    case 'move-back':
+      navInput.pendingWalk = { forward: -1, right: 0, remaining: PAD_TAP_STEP };
+      break;
+    case 'strafe-left':
+      navInput.pendingWalk = { forward: 0, right: -1, remaining: PAD_TAP_STEP };
+      break;
+    case 'strafe-right':
+      navInput.pendingWalk = { forward: 0, right: 1, remaining: PAD_TAP_STEP };
+      break;
+  }
+}
+
+for (const btn of navPadButtons) {
+  const action = btn.dataset.navAction;
+  btn.addEventListener('pointerdown', event => {
+    if (!self || event.button !== 0 || action === 'level-view') return;
+    navInput.suppressClickButton = null;
+    if (document.activeElement === chatInput) chatInput.blur();
+    try { btn.setPointerCapture?.(event.pointerId); } catch {}
+    const hold = {
+      button: btn,
+      action,
+      continuous: false,
+      timer: setTimeout(() => {
+        if (!navInput.holds.has(event.pointerId)) return;
+        hold.continuous = true;
+        navInput.pendingWalk = null;
+        navInput.held.add(action);
+        btn.dataset.active = 'true';
+      }, HOLD_DELAY_MS),
+    };
+    navInput.holds.set(event.pointerId, hold);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    btn.addEventListener(type, event => releasePadHold(event.pointerId));
+  }
+  btn.addEventListener('click', () => {
+    if (navInput.suppressClickButton === btn) {
+      navInput.suppressClickButton = null;
+      return;
+    }
+    runPadStep(action);
+  });
+}
+
 function clearInput() {
   keys.clear();
+  releasePadHolds();
   releaseStick();
   releaseLook();
 }
@@ -1627,20 +1907,41 @@ function releaseLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
-function aim(dx, dy) {
-  world.look(dx, dy);
+function syncLook(updateMap = false) {
+  if (!self) return;
+  hud.dataset.pitch = world.pitch.toFixed(3);
   if (self.angle !== world.yaw) {
     self.angle = world.yaw;
     dirty = true;
+    if (updateMap) updatePlace();
     checkInteractions();
   }
 }
 
+function applyTurn(dYaw, dPitch = 0) {
+  if (!self) return;
+  world.turnBy(dYaw, dPitch);
+  syncLook(true);
+}
+
+function resetCameraPitch() {
+  if (!self) return;
+  world.resetPitch();
+  hud.dataset.pitch = world.pitch.toFixed(3);
+}
+
+function aim(dx, dy) {
+  world.look(dx, dy);
+  syncLook(true);
+}
+
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
+  if (document.activeElement === chatInput) chatInput.blur();
   if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
     document.activeElement.blur();
   }
+  canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {
@@ -1716,17 +2017,31 @@ function walk(dt, time) {
     return;
   }
 
-  const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
-  const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
-  if (dt && (forward || right || stick?.speed)) {
+  const forward = Number(keys.has('KeyW') || keys.has('ArrowUp') || navInput.held.has('move-forward'))
+    - Number(keys.has('KeyS') || keys.has('ArrowDown') || navInput.held.has('move-back'));
+  const right = Number(keys.has('KeyD') || navInput.held.has('strafe-right'))
+    - Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
+  const hasManualMove = Boolean(forward || right || stick?.speed);
+  if (hasManualMove) navInput.pendingWalk = null;
+  if (dt && (hasManualMove || navInput.pendingWalk)) {
     if (sitting) {
       sitting = false;
       world.setSitting(false);
     }
     const usingStick = stick?.speed > 0;
-    const angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
-    const speed = usingStick ? stick.speed : keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
-    const distance = dt * speed;
+    const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || navInput.padRun;
+    let angle;
+    let speed;
+    let distance;
+    if (hasManualMove) {
+      angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
+      speed = usingStick ? stick.speed : running ? RUN_SPEED : WALK_SPEED;
+      distance = dt * speed;
+    } else {
+      angle = world.yaw + Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
+      speed = running ? RUN_SPEED : WALK_SPEED;
+      distance = Math.min(dt * speed, navInput.pendingWalk.remaining);
+    }
     const { x, north, floor } = self;
     let x1 = x + Math.sin(angle) * distance;
     let n1 = north + Math.cos(angle) * distance;
@@ -1747,6 +2062,12 @@ function walk(dt, time) {
       self.floor = nextFloor;
       dirty = true;
       cocoAudio.stepMovement(moved, place, isRunning);
+      if (!hasManualMove && navInput.pendingWalk) {
+        navInput.pendingWalk.remaining -= distance;
+        if (navInput.pendingWalk.remaining <= 1e-4) navInput.pendingWalk = null;
+      }
+    } else if (!hasManualMove) {
+      navInput.pendingWalk = null;
     }
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
@@ -1758,12 +2079,24 @@ function walk(dt, time) {
   }
 }
 
+function applyContinuousLook(dt) {
+  if (!dt) return;
+  const yawDir = Number(keys.has('ArrowRight') || navInput.held.has('turn-right'))
+    - Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
+  const pitchDir = Number(keys.has('PageUp') || navInput.held.has('look-up'))
+    - Number(keys.has('PageDown') || navInput.held.has('look-down'));
+  if (yawDir || pitchDir) {
+    applyTurn(yawDir * HOLD_YAW_SPEED * dt, pitchDir * HOLD_PITCH_SPEED * dt);
+  }
+}
+
 let previous;
 function tick(time) {
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
   const { ambientTime, ambientDt } = motion.step(dt);
   if (self) {
+    applyContinuousLook(dt);
     walk(dt, time);
     if (time - lastInteractionCheck >= 150) {
       lastInteractionCheck = time;
