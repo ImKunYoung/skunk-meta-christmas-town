@@ -24,6 +24,20 @@ async function serve(port = 0) {
 async function visit(width = 1440, height = 900, touch = false) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    const contexts = [];
+    window.__audioContexts = contexts;
+    const NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!NativeAudioContext) return;
+    class TrackedAudioContext extends NativeAudioContext {
+      constructor(...args) {
+        super(...args);
+        contexts.push(this);
+      }
+    }
+    window.AudioContext = TrackedAudioContext;
+    if (window.webkitAudioContext) window.webkitAudioContext = TrackedAudioContext;
+  });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await Promise.all([
@@ -391,8 +405,78 @@ async function noStorage({ page, context }) {
 async function districtTour() {
   const port = service.http.address().port;
   const a = await visit();
+  const staticLangs = await a.page.evaluate(() => {
+    const eyebrow = document.querySelector('.entry-eyebrow');
+    const rules = [...eyebrow.querySelectorAll('span')].map(el => Math.round(el.getBoundingClientRect().width));
+    return {
+      eyebrowLang: eyebrow.getAttribute('lang'),
+      eyebrowRules: rules,
+      footerEs: document.querySelector('.entry-footer span[lang="es"]')?.textContent,
+      worldLabelLang: document.querySelector('.world-label')?.getAttribute('lang'),
+      initialRouteLang: document.querySelector('#route-name')?.getAttribute('lang'),
+      initialRouteText: document.querySelector('#route-name')?.textContent,
+    };
+  });
+  assert.equal(staticLangs.eyebrowLang, 'es');
+  assert.equal(staticLangs.eyebrowRules.length, 2);
+  assert.ok(staticLangs.eyebrowRules.every(w => w >= 20), `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`);
+  assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
+  assert.equal(staticLangs.worldLabelLang, 'es');
+  assert.equal(staticLangs.initialRouteLang, 'es');
+  assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music off');
   await shot(a.page, '01-arrival-vista');
+  assert.equal(await a.page.locator('#audio-toggle').isVisible(), false, 'Audio toggle stays hidden on arrival');
+  const nameBox = await a.page.getByLabel('Your visitor name').boundingBox();
+  await a.page.mouse.click(nameBox.x + nameBox.width / 2, nameBox.y + nameBox.height / 2);
+  await a.page.keyboard.type('Sol');
+  await a.page.keyboard.press('ArrowUp');
+  await a.page.mouse.click(24, 24);
+  await a.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await a.page.evaluate(() => window.__audioContexts.length), 0, 'Arrival input must not unlock audio before join');
   await join(a.page, 'Sol');
+  const bridgeRoute = await a.page.evaluate(() => ({
+    parentLang: document.querySelector('#route-name').getAttribute('lang'),
+    text: document.querySelector('#route-name').textContent,
+    es: document.querySelector('#route-name span[lang="es"]')?.textContent,
+    ko: document.querySelector('#route-name span[lang="ko"]')?.textContent,
+  }));
+  assert.equal(bridgeRoute.parentLang, null);
+  assert.equal(bridgeRoute.text, 'Puente de Flores');
+  assert.equal(bridgeRoute.es, 'Puente de Flores');
+  assert.equal(bridgeRoute.ko, undefined);
+  assert.equal(await a.page.locator('#audio-toggle').isVisible(), true, 'Audio toggle is visible after join');
+  await a.page.waitForFunction(() => window.__audioContexts.length > 0 && window.__audioContexts[0].state === 'running', null, { timeout });
+  console.log('Arrival audio gate: pointer/key interactions kept AudioContext locked until explicit join.');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'hud-title', 'joining should focus #hud-title');
+  await a.page.waitForFunction(() => document.querySelector('#audio-toggle').dataset.state === 'on', null, { timeout });
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music on');
+
+  // Clicking HUD buttons should return focus to #world so Enter reliably opens chat.
+  await a.page.locator('#audio-toggle').click();
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.locator('#audio-toggle').click();
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'on');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.locator('#chat-toggle').click();
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.keyboard.press('Enter');
+  await a.page.waitForFunction(() => document.activeElement === document.querySelector('#chat-input'), null, { timeout });
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+
+  // Keyboard-focused HUD controls should blur on Escape so Enter opens chat.
+  await a.page.locator('#audio-toggle').focus();
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  await a.page.keyboard.press('Enter');
+  await a.page.waitForFunction(() => document.activeElement === document.querySelector('#chat-input'), null, { timeout });
+  await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
   await join(b.page, 'Luna');
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
@@ -425,6 +509,16 @@ async function districtTour() {
   await send(a.page, literal);
   await b.page.locator('#chat-log').getByText(literal, { exact: false }).waitFor({ timeout });
   assert.equal(await b.page.locator('#chat-log b').count(), 0);
+
+  // Rapid second send within 430 ms should display inline cooldown notice and preserve draft text.
+  await send(a.page, 'Draft during cooldown');
+  assert.equal(await a.page.getByRole('textbox', { name: 'Message' }).inputValue(), 'Draft during cooldown');
+  await a.page.waitForFunction(() => document.querySelector('#chat-status').textContent.trim().length > 0, null, { timeout });
+  await a.page.waitForTimeout(460);
+  await a.page.getByRole('button', { name: 'Send message' }).click();
+  await b.page.locator('#chat-log').getByText('Draft during cooldown', { exact: false }).waitFor({ timeout });
+  assert.equal(await a.page.locator('#chat-status').textContent(), '');
+
   await send(b.page, 'Meet me at the ofrenda.');
   await a.page.locator('#chat-log').getByText('Meet me at the ofrenda.', { exact: false }).waitFor({ timeout });
   await noStorage(a);
@@ -436,10 +530,12 @@ async function districtTour() {
   console.log('Two Chrome contexts saw each other from first person and saw remote movement; two-way text chat and no browser storage.');
 
   await b.page.getByRole('button', { name: 'Leave' }).click();
+  await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'suspended', null, { timeout });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await join(b.page, 'Luna');
+  await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, { timeout });
   await query(a.page, '#presence-count', '2');
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await b.context.close();
@@ -456,17 +552,45 @@ async function districtTour() {
   await a.page.bringToFront();
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
+  const gateLangs = await a.page.evaluate(() => {
+    const route = document.querySelector('#route-name');
+    const span = route.querySelector('span[lang]');
+    return {
+      routeLang: route.getAttribute('lang'),
+      routeText: route.textContent,
+      routeSpanLang: span?.getAttribute('lang'),
+      routeSpanText: span?.textContent,
+      toastHidden: document.querySelector('#event-toast').hidden,
+    };
+  });
+  assert.equal(gateLangs.routeLang, null);
+  assert.ok(['es', 'ko'].includes(gateLangs.routeSpanLang), `expected a lang-tagged route span, got ${gateLangs.routeSpanLang}`);
+  assert.equal(gateLangs.routeSpanText, gateLangs.routeText);
+  assert.equal(gateLangs.toastHidden, false);
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
+  await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  const npcPrompt = await a.page.waitForFunction(() => {
+    const el = document.querySelector('#spot-action');
+    const span = el && !el.hidden && el.querySelector('span[lang]');
+    return span ? { text: el.textContent, lang: span.getAttribute('lang'), spanText: span.textContent } : null;
+  }, null, { timeout }).then(handle => handle.jsonValue());
+  assert.ok(['es', 'ko'].includes(npcPrompt.lang), `expected a lang-tagged NPC role in #spot-action, got ${npcPrompt.text}`);
+  await a.page.keyboard.press('KeyE');
+  await a.page.waitForFunction(() => {
+    const toast = document.querySelector('#event-toast');
+    return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
+  }, null, { timeout });
+  console.log(`Multilingual lang tags verified: static lang="es", #route-name, #spot-action (${npcPrompt.spanText}), and #event-toast.`);
   await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
   await a.page.getByRole('button', { name: 'Hide chat' }).click();
   await shot(a.page, '03-plaza-street-level');
   await runTo(a.page, 'ArrowUp', 'cy', 75.25, { sprint: false });
-  await runTo(a.page, 'ArrowRight', 'cx', 9.15, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 9.15, { sprint: false });
   await runTo(a.page, 'ArrowUp', 'cy', 80.15, { sprint: false });
   await shot(a.page, '07-plaza-alebrije');
-  await runTo(a.page, 'ArrowRight', 'cx', 27.69, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 27.69, { sprint: false });
   await query(a.page, '#location', 'East Lookout');
   await runTo(a.page, 'ArrowUp', 'cy', 86.12);
   await query(a.page, '#location', 'Belfry Walk');
@@ -475,7 +599,7 @@ async function districtTour() {
   await query(a.page, '#location', 'Terrace Stair');
   await runTo(a.page, 'ArrowUp', 'cy', 112.6);
   await query(a.page, '#location', 'Lantern Quarter');
-  await runTo(a.page, 'ArrowLeft', 'cx', 0.33, { decreasing: true });
+  await runTo(a.page, 'KeyA', 'cx', 0.33, { decreasing: true });
   await runTo(a.page, 'ArrowUp', 'cy', 117.7);
   await shot(a.page, '05-lantern-quarter');
   await runTo(a.page, 'ArrowUp', 'cy', 145.2);

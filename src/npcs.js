@@ -1,20 +1,15 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
-import { createAdditivePoints } from './particles.js';
+import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
+import { localizeNpc } from './i18n.js';
 import { positionNameplate } from './nameplate.js';
+import { createParticleShaderMaterial } from './particles.js';
 
-// Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
-const headGeo = new THREE.SphereGeometry(1, 10, 8);
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const cylGeo = new THREE.CylinderGeometry(0.23, 0.17, 0.54, 8);
+// Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
 const crownGeo = new THREE.TorusGeometry(0.20, 0.055, 6, 12);
 
-const boneMat = new THREE.MeshStandardMaterial({ color: 0xfff0cc, roughness: 0.78 });
-const eyeMat = new THREE.MeshStandardMaterial({ color: 0x22142d, roughness: 0.9 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x271e3f, roughness: 0.82 });
-const shoeMat = new THREE.MeshStandardMaterial({ color: 0x191426, roughness: 0.75 });
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.45, roughness: 0.38 });
 const brassMat = new THREE.MeshStandardMaterial({ color: 0xffd268, emissive: 0xffa724, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.4 });
 const petalMat = new THREE.MeshStandardMaterial({ color: 0xff9d24, emissive: 0xff7b14, emissiveIntensity: 0.95, roughness: 0.4 });
@@ -23,164 +18,170 @@ const aquaMat = new THREE.MeshStandardMaterial({ color: 0x45fff4, emissive: 0x22
 const lanternGlow = new THREE.MeshStandardMaterial({ color: 0xffe094, emissive: 0xffba42, emissiveIntensity: 2.2, roughness: 0.25 });
 const woodMat = new THREE.MeshStandardMaterial({ color: 0x8c4b2b, roughness: 0.65 });
 const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5eadc, roughness: 0.7 });
+// Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
+const coatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
 
 const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
 
-const coatCache = new Map();
-function coatMaterial(hex) {
-  let mat = coatCache.get(hex);
-  if (!mat) {
-    mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.72 });
-    coatCache.set(hex, mat);
+const CULL_DIST_SQ = 180 * 180;
+const LABEL_DIST_SQ = 15 * 15;
+const NPC_BOUND_RADIUS = 2.2;
+
+// Transform slot indices per NPC
+const SLOT_BODY = 0;
+const SLOT_LEG_L = 1;
+const SLOT_LEG_R = 2;
+const SLOT_ARM_L = 3;
+const SLOT_ARM_R = 4;
+const SLOT_ACCORDION = 5;
+
+function makePieceMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  const p = new THREE.Vector3(x, y, z);
+  const s = new THREE.Vector3(sx, sy, sz);
+  return m.compose(p, q, s);
+}
+
+function buildNpcDescriptors(def, getBucketIndex) {
+  const pieces = [];
+  let hasAccordion = false;
+
+  function addPiece(slot, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, parentMat = null, rx = 0, ry = 0, rz = 0) {
+    const localMatrix = makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz);
+    if (parentMat) localMatrix.premultiply(parentMat);
+    const bucketIndex = getBucketIndex(geo, mat);
+    pieces.push({ bucketIndex, slot, localMatrix });
   }
-  return mat;
-}
-
-function addPiece(parent, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.scale.set(sx, sy, sz);
-  parent.add(m);
-  return m;
-}
-
-function buildSkeletonNpc(def) {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
-  const coat = coatMaterial(def.color);
-
   // Calavera torso, waist, neck & festive skull head
-  addPiece(body, cylGeo, coat, 0, 1.02, 0, 1, 1, 0.74);
-  addPiece(body, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
-  addPiece(body, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
-  addPiece(body, headGeo, boneMat, 0, 1.54, 0, 0.20, 0.22, 0.16);
-  addPiece(body, headGeo, boneMat, 0, 1.41, -0.025, 0.13, 0.10, 0.12);
+  addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74);
+  addPiece(SLOT_BODY, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
+  addPiece(SLOT_BODY, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
+  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.54, 0, 0.20, 0.22, 0.16);
+  addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.41, -0.025, 0.13, 0.10, 0.12);
   for (const s of [-1, 1]) {
-    addPiece(body, headGeo, eyeMat, s * 0.088, 1.55, -0.142, 0.062, 0.072, 0.032);
-    addPiece(body, headGeo, goldMat, s * 0.125, 1.47, -0.126, 0.036, 0.032, 0.018);
+    addPiece(SLOT_BODY, headGeo, eyeMat, s * 0.088, 1.55, -0.142, 0.062, 0.072, 0.032);
+    addPiece(SLOT_BODY, headGeo, goldMat, s * 0.125, 1.47, -0.126, 0.036, 0.032, 0.018);
   }
-  addPiece(body, headGeo, eyeMat, 0, 1.49, -0.156, 0.026, 0.032, 0.018);
+  addPiece(SLOT_BODY, headGeo, eyeMat, 0, 1.49, -0.156, 0.026, 0.032, 0.018);
 
   // Distinctive Coco Hat / Headpiece
   if (def.hat === 'sombrero') {
-    addPiece(body, brimGeo, goldMat, 0, 1.72, 0, 1.05, 1, 1.05);
-    addPiece(body, cylGeo, coat, 0, 1.84, 0, 0.85, 0.42, 0.85);
+    addPiece(SLOT_BODY, brimGeo, goldMat, 0, 1.72, 0, 1.05, 1, 1.05);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.84, 0, 0.85, 0.42, 0.85);
   } else if (def.hat === 'crown') {
-    const cr = new THREE.Mesh(crownGeo, petalMat);
-    cr.rotation.x = Math.PI / 2;
-    cr.position.set(0, 1.73, 0);
-    body.add(cr);
+    addPiece(SLOT_BODY, crownGeo, petalMat, 0, 1.73, 0, 1, 1, 1, null, Math.PI / 2, 0, 0);
   } else if (def.hat === 'tophat') {
-    addPiece(body, brimGeo, pantsMat, 0, 1.72, 0, 0.65, 1, 0.65);
-    addPiece(body, cylGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
-    addPiece(body, cylGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
+    addPiece(SLOT_BODY, brimGeo, pantsMat, 0, 1.72, 0, 0.65, 1, 0.65);
+    addPiece(SLOT_BODY, torsoGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
+    addPiece(SLOT_BODY, torsoGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
   } else if (def.hat === 'cap') {
-    addPiece(body, cylGeo, coat, 0, 1.74, 0, 0.82, 0.25, 0.82);
-    addPiece(body, boxGeo, goldMat, 0, 1.70, -0.18, 0.26, 0.04, 0.18);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.74, 0, 0.82, 0.25, 0.82);
+    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 1.70, -0.18, 0.26, 0.04, 0.18);
   } else if (def.hat === 'fedora') {
-    addPiece(body, brimGeo, coat, 0, 1.72, 0, 0.74, 1, 0.74);
-    addPiece(body, cylGeo, coat, 0, 1.82, 0, 0.72, 0.35, 0.72);
+    addPiece(SLOT_BODY, brimGeo, coatMat, 0, 1.72, 0, 0.74, 1, 0.74);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.82, 0, 0.72, 0.35, 0.72);
   }
 
   // Animated legs & arms
-  const limbs = [];
   for (const s of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.position.set(s * 0.105, 0.74, 0);
-    addPiece(leg, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
-    addPiece(leg, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.10, 0.26);
-    body.add(leg);
+    const legSlot = s < 0 ? SLOT_LEG_L : SLOT_LEG_R;
+    addPiece(legSlot, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
+    addPiece(legSlot, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.10, 0.26);
 
-    const arm = new THREE.Group();
-    arm.position.set(s * 0.23, 1.22, 0);
-    arm.rotation.z = s * 0.12;
-    addPiece(arm, boxGeo, coat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
-    addPiece(arm, headGeo, boneMat, s * 0.02, -0.50, 0, 0.068, 0.095, 0.060);
-    body.add(arm);
-    limbs.push([leg, arm, s]);
+    const armSlot = s < 0 ? SLOT_ARM_L : SLOT_ARM_R;
+    addPiece(armSlot, boxGeo, coatMat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
+    addPiece(armSlot, headGeo, boneMat, s * 0.02, -0.50, 0, 0.068, 0.095, 0.060);
   }
 
   // Distinctive Coco Musical Instruments & Props!
-  let accordionMesh = null;
   if (def.prop === 'guitar') {
-    const g = new THREE.Group();
-    g.position.set(0.05, 0.96, -0.24);
-    g.rotation.z = 0.48;
-    addPiece(g, headGeo, woodMat, 0, 0, 0, 0.20, 0.25, 0.07);
-    addPiece(g, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04);
-    body.add(g);
+    const gMat = makePieceMatrix(0.05, 0.96, -0.24, 1, 1, 1, 0, 0, 0.48);
+    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.20, 0.25, 0.07, gMat);
+    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.35, 0, 0.06, 0.42, 0.04, gMat);
   } else if (def.prop === 'violin') {
-    const v = new THREE.Group();
-    v.position.set(-0.14, 1.28, -0.24);
-    v.rotation.set(0.32, 0.38, 0.42);
-    addPiece(v, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045);
-    addPiece(v, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025);
-    body.add(v);
+    const vMat = makePieceMatrix(-0.14, 1.28, -0.24, 1, 1, 1, 0.32, 0.38, 0.42);
+    addPiece(SLOT_BODY, headGeo, woodMat, 0, 0, 0, 0.11, 0.18, 0.045, vMat);
+    addPiece(SLOT_BODY, boxGeo, goldMat, 0, 0.24, 0, 0.035, 0.24, 0.025, vMat);
     // Violin bow in right hand!
-    addPiece(limbs[1][1], boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
+    addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
   } else if (def.prop === 'trumpet') {
-    const tr = new THREE.Group();
-    tr.position.set(0.0, 1.40, -0.34);
-    tr.rotation.x = Math.PI / 2 - 0.18;
-    addPiece(tr, cylGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14);
-    const bell = new THREE.Mesh(coneGeo, brassMat);
-    bell.position.set(0, -0.26, 0);
-    tr.add(bell);
-    body.add(tr);
+    const trMat = makePieceMatrix(0.0, 1.40, -0.34, 1, 1, 1, Math.PI / 2 - 0.18, 0, 0);
+    addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
+    addPiece(SLOT_BODY, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1, trMat);
   } else if (def.prop === 'accordion') {
-    const acc = new THREE.Group();
-    acc.position.set(0, 1.04, -0.26);
-    addPiece(acc, boxGeo, paperMat, 0, 0, 0, 0.34, 0.30, 0.16);
-    addPiece(acc, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
-    addPiece(acc, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
-    body.add(acc);
-    accordionMesh = acc;
+    hasAccordion = true;
+    addPiece(SLOT_ACCORDION, boxGeo, paperMat, 0, 0, 0, 0.34, 0.30, 0.16);
+    addPiece(SLOT_ACCORDION, boxGeo, fuchsiaMat, -0.19, 0, 0, 0.08, 0.34, 0.19);
+    addPiece(SLOT_ACCORDION, boxGeo, aquaMat, 0.19, 0, 0, 0.08, 0.34, 0.19);
   } else if (def.prop === 'maracas') {
-    addPiece(limbs[0][1], headGeo, fuchsiaMat, -0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
-    addPiece(limbs[1][1], headGeo, aquaMat, 0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_L, headGeo, fuchsiaMat, -0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
+    addPiece(SLOT_ARM_R, headGeo, aquaMat, 0.02, -0.58, -0.10, 0.09, 0.11, 0.09);
   } else if (def.prop === 'lantern') {
-    addPiece(limbs[1][1], boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16);
+    addPiece(SLOT_ARM_R, boxGeo, lanternGlow, 0.04, -0.66, -0.06, 0.16, 0.24, 0.16);
   } else if (def.prop === 'marigold') {
-    addPiece(limbs[1][1], headGeo, petalMat, 0.03, -0.56, -0.10, 0.14, 0.14, 0.14);
+    addPiece(SLOT_ARM_R, headGeo, petalMat, 0.03, -0.56, -0.10, 0.14, 0.14, 0.14);
   } else if (def.prop === 'coffee') {
-    addPiece(limbs[1][1], cylGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
+    addPiece(SLOT_ARM_R, torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
   } else if (def.prop === 'briefcase') {
-    addPiece(limbs[1][1], boxGeo, woodMat, 0.06, -0.64, 0, 0.10, 0.28, 0.38);
+    addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.06, -0.64, 0, 0.10, 0.28, 0.38);
   } else if (def.prop === 'clipboard') {
-    addPiece(limbs[1][1], boxGeo, paperMat, 0.04, -0.52, -0.10, 0.22, 0.28, 0.03);
+    addPiece(SLOT_ARM_R, boxGeo, paperMat, 0.04, -0.52, -0.10, 0.22, 0.28, 0.03);
   }
 
-  return { root, body, limbs, accordionMesh };
+  return { pieces, hasAccordion };
 }
 
 export function createNpcSystem(scene, namesContainer) {
   const agents = [];
   const musicalAgents = [];
-  const projected = new THREE.Vector3();
+
+  const bucketMap = new Map();
+  const buckets = [];
+
+  function getBucketIndex(geo, mat) {
+    const key = `${geo.uuid}|${mat.uuid}`;
+    let idx = bucketMap.get(key);
+    if (idx === undefined) {
+      idx = buckets.length;
+      bucketMap.set(key, idx);
+      buckets.push({
+        geo,
+        mat,
+        usesColor: mat === coatMat,
+        capacity: 0,
+        mesh: null,
+        activeCount: 0,
+        prevCount: -1,
+        matrixChanged: false,
+        colorChanged: false,
+      });
+    }
+    buckets[idx].capacity += 1;
+    return idx;
+  }
 
   for (let i = 0; i < npcDefs.length; i++) {
     const def = npcDefs[i];
-    const { root, body, limbs, accordionMesh } = buildSkeletonNpc(def);
+    const { pieces, hasAccordion } = buildNpcDescriptors(def, getBucketIndex);
     const start = def.path[0] ?? [0, 0, def.floor];
-    root.position.set(start[0], start[2], -start[1]);
-    scene.add(root);
 
     const label = document.createElement('span');
     label.className = 'npc-tag';
     const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
-    label.textContent = `${isMusical ? '♪ ' : ''}${def.name} · ${def.role}`;
+    const loc = localizeNpc(def);
+    label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
     label.style.setProperty('--avatar-color', def.color);
     label.hidden = true;
     namesContainer.append(label);
 
     const agent = {
       def,
-      root,
-      body,
-      limbs,
-      accordionMesh,
+      pieces,
+      hasAccordion,
+      coatColor: new THREE.Color(def.color),
       label,
+      labelHidden: true,
       isMusical,
       seg: 0,
       segT: 0,
@@ -190,36 +191,143 @@ export function createNpcSystem(scene, namesContainer) {
       x: start[0],
       north: start[1],
       floor: start[2],
+      yaw: 0,
     };
     agents.push(agent);
     if (isMusical) musicalAgents.push(agent);
   }
 
+  // Partition musical NPCs so stationary musicians occupy indices 0..43 (static, never re-uploaded)
+  // and moving musicians occupy indices 44..99 (uploaded via a single 672-byte subrange).
+  const stationaryMusical = [];
+  const movingMusical = [];
+  for (const a of musicalAgents) {
+    if (a.def.path.length >= 2 && a.def.speed > 0.05) movingMusical.push(a);
+    else stationaryMusical.push(a);
+  }
+  const orderedMusical = [...stationaryMusical, ...movingMusical];
+
+  // Allocate one InstancedMesh per (geometry, material) bucket
+  for (let b = 0; b < buckets.length; b++) {
+    const bucket = buckets[b];
+    const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, bucket.capacity);
+    im.frustumCulled = false;
+    if (bucket.usesColor) {
+      // Pre-allocate full-capacity instanceColor buffer before culling shrinks im.count
+      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(bucket.capacity * 3), 3);
+    }
+    im.count = 0;
+    bucket.mesh = im;
+    scene.add(im);
+  }
+
   // Floating glowing musical-sparkle particles rising softly above active musician NPCs!
   const sparksPerMusician = 4;
-  const sparkCount = Math.max(1, musicalAgents.length * sparksPerMusician);
+  const sparkCount = Math.max(1, orderedMusical.length * sparksPerMusician);
   const sparkPos = new Float32Array(sparkCount * 3);
   const sparkCol = new Float32Array(sparkCount * 3);
+  // aSpark: x = phaseOffset, y = angleOffset
+  const sparkParams = new Float32Array(sparkCount * 2);
   const sparkPalette = [
     new THREE.Color('#ffd452'),
     new THREE.Color('#ff5ae8'),
     new THREE.Color('#45fff4'),
     new THREE.Color('#ff9d42'),
   ];
-  for (let i = 0; i < sparkCount; i++) {
-    const c = sparkPalette[i % sparkPalette.length];
-    sparkCol[i * 3] = c.r * 1.7;
-    sparkCol[i * 3 + 1] = c.g * 1.7;
-    sparkCol[i * 3 + 2] = c.b * 1.7;
-    sparkPos[i * 3 + 1] = -9999;
+  if (!orderedMusical.length) {
+    sparkPos[1] = -9999;
   }
-  const musicSparks = createAdditivePoints(sparkPos, sparkCol, { size: 0.24, opacity: 0.88 });
+  for (let m = 0; m < orderedMusical.length; m++) {
+    const a = orderedMusical[m];
+    for (let k = 0; k < sparksPerMusician; k++) {
+      const idx = m * sparksPerMusician + k;
+      sparkPos[idx * 3] = a.x;
+      sparkPos[idx * 3 + 1] = a.floor;
+      sparkPos[idx * 3 + 2] = -a.north;
+      const c = sparkPalette[idx % sparkPalette.length];
+      sparkCol[idx * 3] = c.r * 1.7;
+      sparkCol[idx * 3 + 1] = c.g * 1.7;
+      sparkCol[idx * 3 + 2] = c.b * 1.7;
+      sparkParams[idx * 2] = m * 0.43 + k / sparksPerMusician;
+      sparkParams[idx * 2 + 1] = k * 1.7;
+    }
+  }
+  const sparkGeo = new THREE.BufferGeometry();
+  const sparkPosAttr = new THREE.BufferAttribute(sparkPos, 3);
+  sparkGeo.setAttribute('position', sparkPosAttr);
+  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+  sparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(sparkParams, 2));
+  const sparkMat = createParticleShaderMaterial({
+    size: 0.24,
+    opacity: 0.88,
+    vertexShader: /* glsl */`
+      uniform float uTime;
+      uniform float uSize;
+      uniform float uScale;
+      attribute vec3 color;
+      attribute vec2 aSpark;
+      varying vec3 vColor;
+      #include <fog_pars_vertex>
+
+      void main() {
+        float phase = fract(uTime * 0.65 + aSpark.x);
+        float angle = phase * 10.995574287564276 + aSpark.y;
+        float rad = 0.25 + phase * 0.42;
+
+        vec3 p = position + vec3(cos(angle) * rad, 1.45 + phase * 1.35, sin(angle) * rad);
+
+        vColor = color;
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
+        #include <fog_vertex>
+      }
+    `,
+  });
+  const musicSparks = new THREE.Points(sparkGeo, sparkMat);
+  musicSparks.frustumCulled = false;
+  musicSparks.visible = orderedMusical.length > 0;
   scene.add(musicSparks);
 
+  const movingStartVertex = stationaryMusical.length * sparksPerMusician;
+  const movingStartFloat = movingStartVertex * 3;
+  const movingFloatCount = movingMusical.length * sparksPerMusician * 3;
+
+  // Reusable scratch objects (zero per-frame heap allocations inside update)
+  const projected = new THREE.Vector3();
+  const frustum = new THREE.Frustum();
+  const projScreenMatrix = new THREE.Matrix4();
+  const cullSphere = new THREE.Sphere(new THREE.Vector3(), NPC_BOUND_RADIUS);
+  const tmpLocalMat = new THREE.Matrix4();
+  const tmpPieceMat = new THREE.Matrix4();
+  const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const slotMats = [
+    new THREE.Matrix4(), // SLOT_BODY
+    new THREE.Matrix4(), // SLOT_LEG_L
+    new THREE.Matrix4(), // SLOT_LEG_R
+    new THREE.Matrix4(), // SLOT_ARM_L
+    new THREE.Matrix4(), // SLOT_ARM_R
+    new THREE.Matrix4(), // SLOT_ACCORDION
+  ];
+
   function update(time, dt, camera, frameW, frameH) {
-    for (const a of agents) {
+    const camPos = camera.position;
+    projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projScreenMatrix);
+
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      bucket.activeCount = 0;
+      bucket.matrixChanged = false;
+      bucket.colorChanged = false;
+    }
+
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
       const path = a.def.path;
       let moving = 0;
+
+      // Always advance moving NPCs so nearestNpc() and cocoAudio.update() read accurate positions
       if (path.length >= 2 && a.def.speed > 0.05) {
         const p0 = path[a.seg % path.length];
         const p1 = path[(a.seg + 1) % path.length];
@@ -234,86 +342,202 @@ export function createNpcSystem(scene, namesContainer) {
         a.x = q0[0] + (q1[0] - q0[0]) * a.segT;
         a.north = q0[1] + (q1[1] - q0[1]) * a.segT;
         a.floor = q0[2] + (q1[2] - q0[2]) * a.segT;
-        a.root.position.set(a.x, a.floor, -a.north);
         const goalYaw = -Math.atan2(q1[0] - q0[0], q1[1] - q0[1]);
-        const da = goalYaw - a.root.rotation.y;
-        a.root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
+        const da = goalYaw - a.yaw;
+        a.yaw += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
         moving = 1;
-      } else {
-        // Stationary lively musician / barista / host sways warmly to the music!
-        a.root.rotation.y = Math.sin(time * 0.9 + a.stride) * 0.24;
       }
 
       if (a.waveTimer > 0) a.waveTimer = Math.max(0, a.waveTimer - dt);
-      a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
-      a.body.position.y = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.020 : 0.012);
 
-      if (a.accordionMesh) {
-        a.accordionMesh.scale.x = 1.0 + Math.sin(time * 5.6 + a.stride) * 0.24;
+      // Squared-distance (180m) + frustum culling
+      const dx = a.x - camPos.x;
+      const dy = (a.floor + 1.05) - camPos.y;
+      const dz = -a.north - camPos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      let visible = distSq <= CULL_DIST_SQ;
+      if (visible) {
+        cullSphere.center.set(a.x, a.floor + 1.05, -a.north);
+        visible = frustum.intersectsSphere(cullSphere);
       }
 
-      for (const [leg, arm, side] of a.limbs) {
+      if (!visible) {
+        if (!a.labelHidden) {
+          a.label.hidden = true;
+          a.labelHidden = true;
+        }
+        continue;
+      }
+
+      if (!moving) {
+        // Stationary lively musician / barista / host sways warmly to the music!
+        a.yaw = Math.sin(time * 0.9 + a.stride) * 0.24;
+      }
+
+      a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
+      const bodyY = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.020 : 0.012);
+
+      // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
+      const bodyMat = slotMats[SLOT_BODY];
+      bodyMat.makeRotationY(a.yaw);
+      bodyMat.setPosition(a.x, a.floor + bodyY, -a.north);
+
+      // Optional accordion transform
+      if (a.hasAccordion) {
+        const accScaleX = 1.0 + Math.sin(time * 5.6 + a.stride) * 0.24;
+        tmpLocalMat.makeScale(accScaleX, 1, 1);
+        tmpLocalMat.setPosition(0, 1.04, -0.26);
+        slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
+      }
+
+      // Compose 4 limb world matrices (side = -1 left, +1 right)
+      const prop = a.def.prop;
+      for (let li = 0; li < 2; li++) {
+        const side = li === 0 ? -1 : 1;
+        let legRx = 0;
+        let armRx = 0;
+        let armRz = side * 0.12;
+
         if (moving) {
           const sw = Math.sin(a.stride) * side;
-          leg.rotation.x = sw * 0.55;
-          if (a.def.prop === 'maracas') {
-            arm.rotation.x = -1.15 + Math.sin(time * 12 + side) * 0.35;
-          } else if (a.def.prop === 'trumpet') {
-            arm.rotation.x = -1.45;
-          } else if (a.def.prop === 'violin' && side > 0) {
-            arm.rotation.x = -1.2 + Math.sin(time * 8 + a.stride) * 0.32;
+          legRx = sw * 0.55;
+          if (prop === 'maracas') {
+            armRx = -1.15 + Math.sin(time * 12 + side) * 0.35;
+          } else if (prop === 'trumpet') {
+            armRx = -1.45;
+          } else if (prop === 'violin' && side > 0) {
+            armRx = -1.2 + Math.sin(time * 8 + a.stride) * 0.32;
           } else {
-            arm.rotation.x = -sw * 0.42;
+            armRx = -sw * 0.42;
           }
         } else {
-          leg.rotation.x = 0;
-          if (a.def.prop === 'guitar' && side > 0) {
-            arm.rotation.x = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
-          } else if (a.def.prop === 'violin') {
-            arm.rotation.x = side > 0
+          legRx = 0;
+          if (prop === 'guitar' && side > 0) {
+            armRx = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
+          } else if (prop === 'violin') {
+            armRx = side > 0
               ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36
               : -1.15;
-          } else if (a.def.prop === 'trumpet') {
-            arm.rotation.x = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
-          } else if (a.def.prop === 'accordion') {
-            arm.rotation.x = -0.82;
-            arm.rotation.z = side * (0.20 + Math.sin(time * 5.6 + a.stride) * 0.12);
-          } else if (a.def.prop === 'maracas') {
-            arm.rotation.x = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
+          } else if (prop === 'trumpet') {
+            armRx = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
+          } else if (prop === 'accordion') {
+            armRx = -0.82;
+            armRz = side * (0.20 + Math.sin(time * 5.6 + a.stride) * 0.12);
+          } else if (prop === 'maracas') {
+            armRx = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
           } else {
-            arm.rotation.x = Math.sin(time * 2.2 + a.stride) * 0.08;
+            armRx = Math.sin(time * 2.2 + a.stride) * 0.08;
           }
         }
         if (a.waveTimer > 0 && side > 0) {
-          arm.rotation.x = -2.35 + Math.sin(time * 14) * 0.35;
+          armRx = -2.35 + Math.sin(time * 14) * 0.35;
+        }
+
+        // Leg world matrix
+        tmpLocalMat.makeRotationX(legRx);
+        tmpLocalMat.setPosition(side * 0.105, 0.74, 0);
+        slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
+
+        // Arm world matrix
+        tmpEuler.set(armRx, 0, armRz, 'XYZ');
+        tmpLocalMat.makeRotationFromEuler(tmpEuler);
+        tmpLocalMat.setPosition(side * 0.23, 1.22, 0);
+        slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+      }
+
+      // Pack active pieces contiguously into each bucket
+      const pieces = a.pieces;
+      const coatColor = a.coatColor;
+      for (let p = 0; p < pieces.length; p++) {
+        const piece = pieces[p];
+        const bucket = buckets[piece.bucketIndex];
+        const idx = bucket.activeCount;
+        bucket.activeCount = idx + 1;
+
+        tmpPieceMat.multiplyMatrices(slotMats[piece.slot], piece.localMatrix);
+
+        const im = bucket.mesh;
+        const matArr = im.instanceMatrix.array;
+        const el = tmpPieceMat.elements;
+        const mOff = idx * 16;
+        if (!bucket.matrixChanged) {
+          for (let k = 0; k < 16; k++) {
+            if (matArr[mOff + k] !== el[k]) {
+              bucket.matrixChanged = true;
+              break;
+            }
+          }
+        }
+        if (bucket.matrixChanged) {
+          for (let k = 0; k < 16; k++) matArr[mOff + k] = el[k];
+        }
+
+        if (bucket.usesColor) {
+          const colArr = im.instanceColor.array;
+          const cOff = idx * 3;
+          if (
+            colArr[cOff] !== coatColor.r ||
+            colArr[cOff + 1] !== coatColor.g ||
+            colArr[cOff + 2] !== coatColor.b
+          ) {
+            im.setColorAt(idx, coatColor);
+            bucket.colorChanged = true;
+          }
         }
       }
 
-      // Project floating NPC nameplate when player is within 15 metres
+      // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
       projected.set(a.x, a.floor + 1.98, -a.north);
-      const distSq = projected.distanceToSquared(camera.position);
-      if (distSq < 15 ** 2) {
+      const labelDistSq = projected.distanceToSquared(camPos);
+      let nextHidden = true;
+      if (labelDistSq < LABEL_DIST_SQ) {
         projected.project(camera);
         positionNameplate(a.label, projected, frameW, frameH);
-      } else {
-        a.label.hidden = true;
+        nextHidden = a.label.hidden;
+      }
+      if (nextHidden !== a.labelHidden) {
+        a.label.hidden = nextHidden;
+        a.labelHidden = nextHidden;
       }
     }
 
-    // Animate rising glowing musical sparkle motes above every musical NPC!
-    for (let m = 0; m < musicalAgents.length; m++) {
-      const a = musicalAgents[m];
-      for (let k = 0; k < sparksPerMusician; k++) {
-        const idx = m * sparksPerMusician + k;
-        const phase = (time * 0.65 + m * 0.43 + k / sparksPerMusician) % 1;
-        const angle = phase * Math.PI * 3.5 + k * 1.7;
-        const rad = 0.25 + phase * 0.42;
-        sparkPos[idx * 3] = a.x + Math.cos(angle) * rad;
-        sparkPos[idx * 3 + 1] = a.floor + 1.45 + phase * 1.35;
-        sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
+    // Finalize bucket counts and GPU dirty flags
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      const im = bucket.mesh;
+      const count = bucket.activeCount;
+      const countChanged = count !== bucket.prevCount;
+      im.count = count;
+      im.visible = count > 0;
+      if (count > 0 && (countChanged || bucket.matrixChanged)) {
+        im.instanceMatrix.needsUpdate = true;
       }
+      if (bucket.usesColor && count > 0 && (countChanged || bucket.colorChanged)) {
+        im.instanceColor.needsUpdate = true;
+      }
+      bucket.prevCount = count;
     }
-    musicSparks.geometry.attributes.position.needsUpdate = true;
+
+    // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
+    sparkMat.uniforms.uTime.value = time;
+    if (movingFloatCount > 0) {
+      for (let m = 0; m < movingMusical.length; m++) {
+        const a = movingMusical[m];
+        const base = movingStartFloat + m * sparksPerMusician * 3;
+        const ax = a.x;
+        const ay = a.floor;
+        const az = -a.north;
+        for (let k = 0; k < sparksPerMusician; k++) {
+          const off = base + k * 3;
+          sparkPos[off] = ax;
+          sparkPos[off + 1] = ay;
+          sparkPos[off + 2] = az;
+        }
+      }
+      sparkPosAttr.clearUpdateRanges();
+      sparkPosAttr.addUpdateRange(movingStartFloat, movingFloatCount);
+      sparkPosAttr.needsUpdate = true;
+    }
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
@@ -331,16 +555,28 @@ export function createNpcSystem(scene, namesContainer) {
 
   function talk(agent, playerX, playerNorth) {
     agent.waveTimer = 2.6;
-    agent.root.rotation.y = -Math.atan2(playerX - agent.x, playerNorth - agent.north);
-    const lines = agent.def.lines;
+    agent.yaw = -Math.atan2(playerX - agent.x, playerNorth - agent.north);
+    const loc = localizeNpc(agent.def);
+    const lines = loc.lines;
     const text = lines[agent.lineCursor % lines.length];
     agent.lineCursor += 1;
-    return { name: agent.def.name, role: agent.def.role, text, prop: agent.def.prop, sound: agent.def.sound };
+    return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
+  }
+
+  function refreshLocale() {
+    for (const a of agents) {
+      const loc = localizeNpc(a.def);
+      a.label.textContent = `${a.isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+    }
   }
 
   function getAgents() {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents };
+  function setScale(scale) {
+    sparkMat.uniforms.uScale.value = scale;
+  }
+
+  return { update, nearestNpc, talk, refreshLocale, getAgents, count: agents.length, setScale, musicSparks };
 }

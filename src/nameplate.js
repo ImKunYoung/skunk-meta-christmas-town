@@ -5,7 +5,8 @@ const FALLBACK_HEIGHT = 24;
 export function positionNameplate(label, projected, frameW, frameH, margin = EDGE_MARGIN) {
   const onScreen = projected.z >= -1 && projected.z <= 1
     && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
-  label.hidden = !onScreen;
+  const hidden = !onScreen;
+  if (label.hidden !== hidden) label.hidden = hidden;
   if (!onScreen) return false;
 
   const width = label.offsetWidth || FALLBACK_WIDTH;
