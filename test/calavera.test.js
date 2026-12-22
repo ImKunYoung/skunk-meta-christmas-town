@@ -219,17 +219,14 @@ test('createNpcSystem reuses shared geometries and projects nameplates within 15
     assert.equal(appended.length, agents.length);
     assert.equal(appended[0].className, 'npc-tag');
 
-    // Verify all NPCs share headGeo, boxGeo, torsoGeo
+    // Verify NPC instanced batches reuse shared headGeo, boxGeo, torsoGeo
     const foundGeos = new Set();
-    let hasAccordion = false;
-    for (const agent of agents) {
-      if (agent.accordionMesh) hasAccordion = true;
-      agent.root.traverse((obj) => {
-        if (obj.isMesh && (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)) {
-          foundGeos.add(obj.geometry);
-        }
-      });
-    }
+    scene.traverse((obj) => {
+      if (obj.isMesh && (obj.geometry === headGeo || obj.geometry === boxGeo || obj.geometry === torsoGeo)) {
+        foundGeos.add(obj.geometry);
+      }
+    });
+    const hasAccordion = agents.some((agent) => agent.hasAccordion);
     assert.equal(foundGeos.size, 3);
     assert.equal(hasAccordion, true);
 
