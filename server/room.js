@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { allTransitPlatforms, canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
@@ -13,6 +14,11 @@ const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
+const MAX_CONNECTIONS = 48;
+const MAX_CONNECTIONS_PER_IP = 6;
+const MAX_PLAYERS_PER_IP = 4;
+const PRE_JOIN_TIMEOUT_MS = 5_000;
+const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const TRANSIT_PLATFORMS = allTransitPlatforms();
 
@@ -40,6 +46,42 @@ function text(value, max) {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
 }
 
+function normalizeIp(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+  return isIP(unmapped) ? unmapped : '';
+}
+
+function isLoopback(ip) {
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
+function resolveClientIp(req, proxied, forwardedIpHeader) {
+  const remote = normalizeIp(req.socket?.remoteAddress) || 'unknown';
+  if (!proxied || !isLoopback(remote) || !forwardedIpHeader) return remote;
+  const raw = req.headers[forwardedIpHeader];
+  const header = Array.isArray(raw) ? raw.join(',') : raw;
+  if (typeof header !== 'string' || !header.trim()) return remote;
+  const parts = header.split(',');
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const candidate = normalizeIp(parts[i]);
+    if (candidate) return candidate;
+  }
+  return remote;
+}
+
+function increment(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function decrement(map, key) {
+  const next = (map.get(key) ?? 0) - 1;
+  if (next > 0) map.set(key, next);
+  else map.delete(key);
+}
+
 function nearPlatform(x, north, floor, maxDist = 14) {
   let best = null;
   let bestD = Infinity;
@@ -53,9 +95,18 @@ function nearPlatform(x, north, floor, maxDist = 14) {
   return best;
 }
 
-export function attachRoom(http, publicOrigin) {
+export function attachRoom(http, publicOrigin, options = {}) {
+  const maxConnections = options.maxConnections ?? MAX_CONNECTIONS;
+  const maxConnectionsPerIp = options.maxConnectionsPerIp ?? MAX_CONNECTIONS_PER_IP;
+  const maxPlayersPerIp = options.maxPlayersPerIp ?? MAX_PLAYERS_PER_IP;
+  const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
+  const forwardedIpHeader = (options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER).toLowerCase();
+
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const players = new Map();
+  const connectionsByIp = new Map();
+  const playersByIp = new Map();
+  const preJoinTimers = new Map();
   const awaitingPong = new WeakSet();
 
   function send(socket, data) {
@@ -73,31 +124,51 @@ export function attachRoom(http, publicOrigin) {
     }
   }
 
+  function clearPreJoinTimer(socket) {
+    const timer = preJoinTimers.get(socket);
+    if (!timer) return;
+    clearTimeout(timer);
+    preJoinTimers.delete(socket);
+  }
+
+  function rejectJoin(socket, code, message) {
+    clearPreJoinTimer(socket);
+    send(socket, JSON.stringify({ type: 'error', message }));
+    if (socket.readyState === WebSocket.OPEN) socket.close(code, message);
+  }
+
   function remove(socket) {
     const peer = players.get(socket);
     if (!peer) return;
     players.delete(socket);
+    decrement(playersByIp, peer.ip);
     broadcast({ type: 'leave', id: peer.player.id });
   }
 
-  function join(socket, name) {
+  function join(socket, name, ip) {
     const existing = [...players.values()].map(peer => peer.player);
     if (!name) {
-      send(socket, JSON.stringify({ type: 'error', message: 'Enter a name from 1 to 24 characters.' }));
+      rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
       return;
     }
     if (existing.length >= spawns.length) {
-      send(socket, JSON.stringify({ type: 'error', message: 'The district is full. Try again shortly.' }));
+      rejectJoin(socket, 1013, 'The district is full. Try again shortly.');
       return;
     }
+    if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
+      rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
+      return;
+    }
+    clearPreJoinTimer(socket);
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
     const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
     const now = performance.now();
     players.set(socket, {
-      player, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
+      player, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
+    increment(playersByIp, ip);
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
     broadcast({ type: 'join', player }, socket);
   }
@@ -213,11 +284,30 @@ export function attachRoom(http, publicOrigin) {
     }
   }
 
-  room.on('connection', socket => {
+  room.on('connection', (socket, ip = 'unknown') => {
+    increment(connectionsByIp, ip);
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      clearPreJoinTimer(socket);
+      decrement(connectionsByIp, ip);
+      remove(socket);
+    }
+
+    const preJoinTimer = setTimeout(() => {
+      preJoinTimers.delete(socket);
+      if (!players.has(socket) && socket.readyState === WebSocket.OPEN) {
+        socket.close(1008, 'Join timeout.');
+      }
+    }, preJoinTimeoutMs);
+    preJoinTimers.set(socket, preJoinTimer);
+
     socket.on('pong', () => awaitingPong.delete(socket));
     socket.on('error', () => socket.terminate());
-    socket.on('close', () => remove(socket));
+    socket.on('close', release);
     socket.on('message', (data, binary) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
       const peer = players.get(socket);
       if (binary) {
         relayVoice(socket, peer, data);
@@ -227,7 +317,7 @@ export function attachRoom(http, publicOrigin) {
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== 'object') return;
       if (!peer) {
-        if (message.type === 'join') join(socket, text(message.name, 24));
+        if (message.type === 'join') join(socket, text(message.name, 24), ip);
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
@@ -265,11 +355,22 @@ export function attachRoom(http, publicOrigin) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    room.handleUpgrade(req, socket, head, connection => room.emit('connection', connection));
+    if (room.clients.size >= maxConnections) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const ip = resolveClientIp(req, proxied, forwardedIpHeader);
+    if ((connectionsByIp.get(ip) ?? 0) >= maxConnectionsPerIp) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    room.handleUpgrade(req, socket, head, connection => room.emit('connection', connection, ip));
   });
 
   return () => {
     clearInterval(heartbeat);
+    for (const timer of preJoinTimers.values()) clearTimeout(timer);
+    preJoinTimers.clear();
     for (const socket of room.clients) socket.terminate();
     room.close();
   };

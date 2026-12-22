@@ -39,7 +39,6 @@ from coco_world import (
 def _setup_coco_blender_world(scene):
     """Rich twilight purple-indigo night world & cinematic Blender lighting for look() previews."""
     world = bpy.data.worlds.get('Coco | Fantasy Twilight') or bpy.data.worlds.new('Coco | Fantasy Twilight')
-    world.use_nodes = True
     nt = world.node_tree
     nt.nodes.clear()
     out = nt.nodes.new('ShaderNodeOutputWorld')
