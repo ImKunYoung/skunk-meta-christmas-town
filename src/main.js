@@ -985,13 +985,7 @@ const districtMap = createDistrictMap({
   },
 });
 
-routeCard.addEventListener('click', () => districtMap.open({ opener: routeCard }));
-routeCard.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    districtMap.open({ opener: routeCard });
-  }
-});
+routeCard.addEventListener('click', () => districtMap.open({ opener: mapToggle }));
 
 function voiceBadgeIcon(symbolId, className) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -1098,7 +1092,7 @@ function visitorRow(player, own) {
     districtMap.open({
       focusVisitorId: own ? null : player.id,
       tab: 'visitors',
-      opener: routeCard,
+      opener: mapToggle,
     });
   });
 
