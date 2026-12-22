@@ -225,34 +225,35 @@
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
           <p id="mic-status" class="plaque" role="status"></p>
           <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
-          <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span> <b>·</b> <span id="mic-hint"><kbd>V</kbd><kbd>/</kbd><kbd>M</kbd> <span data-i18n="controls.mic">mic</span></span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+          <div id="connection-banner" class="connection-banner plaque" role="status" aria-live="polite" hidden>
+            <span id="connection-message" class="connection-message"></span>
+            <div id="connection-actions" class="connection-actions">
+              <button id="retry-connect" type="button" class="connection-retry" data-i18n="connection.retryNow">Retry now</button>
+              <button id="return-arrival" type="button" class="button-quiet connection-return" data-i18n="connection.returnArrival">Return to arrival</button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div id="prompt-stack" class="prompt-stack">
-        <div id="transit-eta" class="transit-eta plaque" role="status" aria-live="polite" hidden></div>
-        <div id="prompt-bar" class="prompt-bar" hidden>
-          <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-          <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
+      <div class="hud-bottom-center">
+        <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
+        <div id="prompt-stack" class="prompt-stack">
+          <div id="transit-eta" class="transit-eta plaque" role="status" aria-live="polite" hidden></div>
+          <div id="prompt-bar" class="prompt-bar" hidden>
+            <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
+            <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
+          </div>
         </div>
-      </div>
-
-      <div id="connection-banner" class="connection-banner plaque" role="status" aria-live="polite" hidden>
-        <span id="connection-message" class="connection-message"></span>
-        <div id="connection-actions" class="connection-actions">
-          <button id="retry-connect" type="button" class="connection-retry" data-i18n="connection.retryNow">Retry now</button>
-          <button id="return-arrival" type="button" class="button-quiet connection-return" data-i18n="connection.returnArrival">Return to arrival</button>
-        </div>
-      </div>
-
-      <div class="side-panels">
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
           <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
           <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
           <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
           <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
         </div>
+        <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span> <b>·</b> <span id="mic-hint"><kbd>V</kbd><kbd>/</kbd><kbd>M</kbd> <span data-i18n="controls.mic">mic</span></span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+      </div>
 
+      <div class="side-panels">
         <div class="chat plaque">
           <header>
             <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" aria-live="polite" hidden>0</span></h2>
@@ -295,7 +296,6 @@
       </div>
 
       <span class="reticle" aria-hidden="true"></span>
-      <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
       <section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" data-i18n-aria-label="navPad.ariaLabel" hidden>
         <header class="nav-pad-header">
           <span class="eyebrow" data-i18n="navPad.title">NAVIGATION PAD</span>
