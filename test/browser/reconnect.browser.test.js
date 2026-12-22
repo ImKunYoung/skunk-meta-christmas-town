@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
-import { joinVisitor, launchBrowser, startCityServer } from './helpers/browser.js';
+import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
 async function connectWsVisitor(origin, name) {
   const ws = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin });

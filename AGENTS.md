@@ -15,24 +15,44 @@ Run every command enforced by the `verify` job in `.github/workflows/coco.yml` b
 ```sh
 npm run lint
 npm run format:check
-shellcheck ops/deploy-oci.sh
+shellcheck ops/deploy-oci.sh ops/check-github-protection.sh
 actionlint .github/workflows/coco.yml
-npm test
 npm run build
+npm test
 ```
 
 - `npm run lint`: Runs Biome linter in strict mode (`biome lint --error-on-warnings`) across JavaScript and JSON files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`.
 - `npm run format:check`: Runs Biome formatter check in strict mode (`biome format --error-on-warnings`). Use `npm run format` to apply formatting fixes.
-- `shellcheck ops/deploy-oci.sh`: Runs ShellCheck static analysis on the OCI deployment script.
+- `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh`: Runs ShellCheck static analysis on the OCI deployment and protection-check scripts.
 - `actionlint .github/workflows/coco.yml`: Validates the GitHub Actions workflow and embedded shell scripts.
-- `npm test`: Runs the full Node unit and integration test suite.
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
+- `npm test`: Runs the unit and integration suite via `node --test 'test/*.test.js'`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.
+- `test/preload.test.js` validates `dist/index.html` when present and fails if `CI` is set while `dist/index.html` is missing. Always run `npm run build` before `npm test` to match CI.
+
+## Browser Verification Suites
+
+Browser and voice suites live under `test/browser/` so they stay separate from fast unit test discovery:
+
+```sh
+npm run test:browser
+npm run test:voice
+```
+
+- `npm run test:browser` builds `dist/` and runs `node test/browser/browser.js` (first-person navigation, multiplayer chat, mobile touch controls, responsive HUD, locale contrast, and server restart).
+- `npm run test:voice` builds `dist/` and runs `node --test test/browser/voice.browser.test.js` (proximity voice audio, distance attenuation, and audio mixer controls).
+- Additional browser reconnect tests can be run after building with `node --test test/browser/reconnect.browser.test.js`.
+
+In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg) and the `browser-tests` job runs the browser and voice suites in parallel against that artifact, uploading failure screenshots when a suite fails.
+
+### Browser Selection & Screenshots
+
+- `test/helpers/browser.js` launches Chrome locally (`channel: 'chrome'`) and Playwright's bundled Chromium in CI. Override with `BROWSER_CHANNEL=msedge` (Edge) or `BROWSER_CHANNEL=` (bundled Chromium, installed via `npx playwright-core install --with-deps chromium`).
+- By default, `test/browser/browser.js` writes screenshots to a temporary directory and cleans it up on exit so tracked `evidence/*.jpg` files stay untouched.
+- To intentionally regenerate tracked screenshots under `evidence/`, pass `--save-evidence` (`node test/browser/browser.js --save-evidence`), or set `EVIDENCE_DIR=/path/to/dir` to save screenshots to a custom directory. Do not commit unintentional modifications to `evidence/*.jpg`.
 
 ## Additional Local Checks
 
 - `npm run format`: Auto-formats JavaScript and JSON files with Biome.
-- `npm run test:browser`: Runs end-to-end browser tests in headless Chrome (requires `npm run build`).
-- `npm run test:voice`: Runs end-to-end voice relay browser tests (requires `npm run build`).
 
 ## Pre-commit Hooks
 

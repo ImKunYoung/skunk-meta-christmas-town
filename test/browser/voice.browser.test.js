@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
-import { joinVisitor, launchBrowser, startCityServer } from './helpers/browser.js';
+import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../../shared/voice.js';
+import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
 async function until(check) {
   const expires = performance.now() + 8_000;
