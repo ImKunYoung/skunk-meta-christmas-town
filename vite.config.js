@@ -81,6 +81,51 @@ function districtClientPlugin() {
   };
 }
 
+const DRACO_LOADER_SUFFIX = '/three/examples/jsm/loaders/DRACOLoader.js';
+const NON_GLTF_DRACO_URL_PATTERNS = [
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_decoder\.wasm['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_wasm_wrapper\.js['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_decoder\.js['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+];
+
+function stripUnusedDracoDecodersPlugin() {
+  return {
+    name: 'strip-unused-draco-decoders',
+    enforce: 'pre',
+    apply: 'build',
+    transform(code, id) {
+      const cleanId = id.split('?', 1)[0].replaceAll('\\', '/');
+      if (!cleanId.endsWith(DRACO_LOADER_SUFFIX)) {
+        return null;
+      }
+
+      let transformed = code;
+      let replacedCount = 0;
+      for (const pattern of NON_GLTF_DRACO_URL_PATTERNS) {
+        let patternMatches = 0;
+        transformed = transformed.replace(pattern, () => {
+          patternMatches += 1;
+          return 'null';
+        });
+        if (patternMatches !== 1) {
+          throw new Error(
+            `strip-unused-draco-decoders: expected 1 match for ${pattern} in ${cleanId}, found ${patternMatches}`,
+          );
+        }
+        replacedCount += patternMatches;
+      }
+
+      if (replacedCount !== NON_GLTF_DRACO_URL_PATTERNS.length) {
+        throw new Error(
+          `strip-unused-draco-decoders: expected ${NON_GLTF_DRACO_URL_PATTERNS.length} replacements in ${cleanId}, got ${replacedCount}`,
+        );
+      }
+
+      return { code: transformed, map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [districtClientPlugin()],
+  plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin()],
 });
