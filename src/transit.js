@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { transit } from '../shared/navigation.js';
+import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -349,7 +350,10 @@ export function createTransitSystem(scene) {
             north: -dockedTr.pos.z,
             floor: st.platform[2],
             maxDist: 12.0,
-            label: `Board ${dockedTr.name} · ${st.name}`,
+            label: t('prompt.boardTrolley', {
+              vehicle: localizeTrolley(dockedTr),
+              station: localizeStation(st),
+            }),
           });
         } else {
           const routeLength = trolleys[0]?.sampler.length ?? 0;
@@ -366,7 +370,7 @@ export function createTransitSystem(scene) {
             north: st.track[1],
             floor: st.platform[2],
             maxDist: 12.0,
-            label: `${st.name} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+            label: `${localizeStation(st)} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
           });
         }
       }
@@ -396,7 +400,10 @@ export function createTransitSystem(scene) {
               north: -bestCar.pos.z,
               floor: term.platform[2],
               maxDist: 10.5,
-              label: `Ride ${line.name} · ${term.name}`,
+              label: t('prompt.rideCableCar', {
+                line: localizeCableCar(line),
+                terminal: localizeTerminal(line.id, endKey, term.name),
+              }),
             });
           } else {
             const etaSeconds = computeCableCarEta(lineCars, endKey);
@@ -412,7 +419,7 @@ export function createTransitSystem(scene) {
               north: term.platform[1],
               floor: term.platform[2],
               maxDist: 10.5,
-              label: `${line.name} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+              label: `${localizeCableCar(line)} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
             });
           }
         }
@@ -457,14 +464,14 @@ export function createTransitSystem(scene) {
     const cc = ride.vehicle;
     const cabinFloor = new THREE.Vector3(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(cc.mesh.matrixWorld);
     const nearStation = isCableCarDocked(cc, 'start')
-      ? { name: cc.start.name, platform: cc.start.platform }
+      ? { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
       : isCableCarDocked(cc, 'end')
-        ? { name: cc.end.name, platform: cc.end.platform }
+        ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
     const cycle = ((cc.cycle ?? 0) % 2 + 2) % 2;
     const nextStation = cycle < 1
-      ? { name: cc.end.name, platform: cc.end.platform }
-      : { name: cc.start.name, platform: cc.start.platform };
+      ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
+      : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform };
     return {
       x: cabinFloor.x,
       north: -cabinFloor.z,
@@ -481,7 +488,8 @@ export function createTransitSystem(scene) {
       x: pose.nearStation.platform[0],
       north: pose.nearStation.platform[1],
       floor: pose.nearStation.platform[2],
-      name: pose.nearStation.name,
+      id: pose.nearStation.id,
+      name: localizeStation(pose.nearStation),
     };
   }
 

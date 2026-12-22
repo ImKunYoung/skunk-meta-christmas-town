@@ -1,4 +1,5 @@
 import captureUrl from './voice-capture.js?worker&url';
+import { t } from './i18n.js';
 import { decodeSample, VOICE_BACKLOG, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
 
 const decoder = new TextDecoder();
@@ -88,7 +89,7 @@ export function createVoice(connection, showMic) {
 
   async function startCapture() {
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
-      showMic('off', 'Microphone needs a supported browser on HTTPS or loopback.');
+      showMic('off', t('voice.unsupported'), 'voice.unsupported');
       return;
     }
     resume();
@@ -103,7 +104,7 @@ export function createVoice(connection, showMic) {
       }
       attempt.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => {
-        if (capture === attempt) stop('Microphone disconnected.');
+        if (capture === attempt) stop(t('voice.disconnected'));
       });
       worklet ??= context.audioWorklet.addModule(captureUrl).catch(error => {
         worklet = undefined;
@@ -123,7 +124,7 @@ export function createVoice(connection, showMic) {
       sendMic(true);
       showMic('on');
     } catch (error) {
-      if (capture === attempt) stop(error.name === 'NotAllowedError' ? 'Microphone permission denied.' : 'Could not start the microphone.');
+      if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
     }
   }
 
