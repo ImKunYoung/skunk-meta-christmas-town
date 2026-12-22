@@ -24,6 +24,7 @@ import {
 } from './i18n.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
+import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import {
   benches,
   events,
@@ -93,6 +94,9 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const voiceButton = get('voice-toggle');
+const voiceLabel = get('voice-label');
+const voiceRangeHint = get('voice-range-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
@@ -118,6 +122,8 @@ const returnArrivalButton = get('return-arrival');
 const spotCycle = get('spot-cycle');
 const transitEta = get('transit-eta');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
+
+voiceRangeHint.textContent = t('voice.rangeHint', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
 
 const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
@@ -198,6 +204,9 @@ let world;
 let socket;
 let voice;
 let self;
+let micState = 'off';
+let micMessage = '';
+let voiceBlocked = false;
 let dirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
@@ -243,8 +252,6 @@ const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
 let entryStatusRaw = null;
 let lookHintKey = 'controls.clickToLook';
-let micState = 'off';
-let micStatusText = '';
 let chatStatusTimer;
 
 function focusWorld() {
@@ -305,7 +312,9 @@ function applyLocale() {
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
   updateAudioButton();
-  showMic(micState, micStatusText);
+  updateVoiceButton();
+  voiceRangeHint.textContent = t('voice.rangeHint', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
+  showMic(micState, micMessage);
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   if (self) {
@@ -444,6 +453,33 @@ async function refreshMicDevices() {
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+
+function updateVoiceButton() {
+  const on = !(voice?.muted ?? false);
+  voiceButton.dataset.state = on ? 'on' : 'off';
+  voiceButton.setAttribute('aria-pressed', String(on));
+  voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
+}
+
+function renderMicStatus() {
+  if (voiceBlocked) {
+    micStatus.dataset.tone = 'warning';
+    micStatus.textContent = t('voice.playbackBlocked');
+    return;
+  }
+  if (micMessage) {
+    micStatus.dataset.tone = 'error';
+    micStatus.textContent = micMessage;
+    return;
+  }
+  if (micState === 'on') {
+    micStatus.dataset.tone = 'active';
+    micStatus.textContent = t('voice.micOnRange', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
+    return;
+  }
+  delete micStatus.dataset.tone;
+  micStatus.textContent = '';
+}
 
 function updateMotionButton() {
   const paused = motion.paused;
@@ -987,6 +1023,17 @@ function drawMap() {
   get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
 }
 
+function voiceBadgeIcon(symbolId, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `voice-icon ${className}`);
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${symbolId}`);
+  svg.append(use);
+  return svg;
+}
+
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
   const resolved = regionAt(player.x, player.north, player.floor)?.[0];
@@ -1131,9 +1178,50 @@ function locateVisitor(id) {
   showToast(`Locating ${target.name}`, summary);
 }
 
+function updateRosterRowVoice(row, player) {
+  const micOn = Boolean(player.mic);
+  const own = Boolean(self && self.id === player.id);
+  const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
+  const speaking = Boolean(micOn && player.speaking && !muted);
+  row.item.dataset.mic = String(micOn);
+  row.item.dataset.speaking = String(speaking);
+  row.item.dataset.muted = String(muted);
+  if (muted) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', 'Muted locally');
+  } else if (speaking) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
+  } else if (micOn) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', t('voice.micOn'));
+  } else {
+    row.voiceBadge.removeAttribute('aria-label');
+    row.voiceBadge.setAttribute('aria-hidden', 'true');
+  }
+  if (row.muteButton) {
+    const label = `${muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    row.muteButton.setAttribute('aria-pressed', String(muted));
+    row.muteButton.setAttribute('aria-label', label);
+    row.muteButton.title = label;
+    row.muteButton.textContent = muted ? 'Unmute' : 'Mute';
+  }
+}
+
+function syncVisitorMute(id) {
+  const peer = others.get(id);
+  if (!peer) return;
+  const muted = Boolean(voice?.isPeerMuted?.(id));
+  world.setVoice(id, { mic: Boolean(peer.mic), speaking: Boolean(peer.speaking), muted });
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
+}
+
 function visitorRow(player, own) {
   const item = document.createElement('li');
+  item.dataset.id = player.id;
   item.dataset.playerId = player.id;
+  if (own) item.dataset.own = 'true';
 
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
@@ -1150,19 +1238,38 @@ function visitorRow(player, own) {
   areaEl.textContent = areaFor(player, own);
 
   info.append(name, areaEl);
-  item.append(dot, info);
 
+  const voiceBadge = document.createElement('span');
+  voiceBadge.className = 'roster-voice';
+  voiceBadge.append(
+    voiceBadgeIcon('icon-mic', 'voice-icon-mic'),
+    voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
+  );
+
+  item.append(dot, info, voiceBadge);
+
+  let muteButton = null;
   let locateBtn = null;
   if (!own) {
+    muteButton = document.createElement('button');
+    muteButton.type = 'button';
+    muteButton.className = 'roster-mute';
+    muteButton.addEventListener('click', () => {
+      voice?.togglePeerMuted?.(player.id);
+      syncVisitorMute(player.id);
+    });
+
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
     locateBtn.textContent = 'Locate';
     locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
-    item.append(locateBtn);
+    item.append(muteButton, locateBtn);
   }
-  return { item, areaEl, locateBtn };
+  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  updateRosterRowVoice(row, player);
+  return row;
 }
 
 function updateRosterRowArea(player, own = false) {
@@ -1222,7 +1329,9 @@ function updatePresence() {
     rosterRows.set(self.id, selfRow);
     roster.prepend(selfRow.item);
   } else {
+    selfRow.nameEl.textContent = `${self.name}${t('hud.youSuffix')}`;
     updateRosterRowArea(self, true);
+    updateRosterRowVoice(selfRow, self);
   }
 
   for (const player of others.values()) {
@@ -1232,7 +1341,9 @@ function updatePresence() {
       rosterRows.set(player.id, row);
       roster.append(row.item);
     } else {
+      row.nameEl.textContent = player.name;
       updateRosterRowArea(player, false);
+      updateRosterRowVoice(row, player);
     }
   }
 }
@@ -1267,6 +1378,25 @@ async function copyInviteLink() {
   } else {
     showToast('Copy room URL', url);
   }
+}
+
+function applyVoiceState(id, mic, speaking) {
+  const nextMic = Boolean(mic);
+  const nextSpeaking = Boolean(nextMic && speaking);
+  if (self && self.id === id) {
+    if (self.mic === nextMic && self.speaking === nextSpeaking) return;
+    self.mic = nextMic;
+    self.speaking = nextSpeaking;
+    updatePresence();
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
+  peer.mic = nextMic;
+  peer.speaking = nextSpeaking;
+  world.setVoice(id, { mic: peer.mic, speaking: peer.speaking, muted: Boolean(voice?.isPeerMuted?.(id)) });
+  updatePresence();
 }
 
 function updatePlace() {
@@ -1480,13 +1610,22 @@ function arrive(packet, isReconnect = false) {
 
 function showMic(state, message = '') {
   micState = state;
-  micStatusText = message;
+  micMessage = message;
   const label = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micButton.title = label;
   micLabel.textContent = label;
-  micStatus.textContent = message;
+  if (self) {
+    const nextMic = state === 'on';
+    const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
+    if (self.mic !== nextMic || self.speaking !== nextSpeaking) {
+      self.mic = nextMic;
+      self.speaking = nextSpeaking;
+      updatePresence();
+    }
+  }
+  renderMicStatus();
   if (state === 'on') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
@@ -1553,6 +1692,9 @@ function returnToLanding(statusKey, rawMessage = null) {
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
+  voiceBlocked = false;
+  updateVoiceButton();
+  renderMicStatus();
   sessionName = '';
   self = undefined;
   place = undefined;
@@ -1590,7 +1732,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   others.clear();
   rosterRows.clear();
   roster.replaceChildren();
-  roster.parentElement.open = false;
+  roster.closest('details').open = false;
   audioSettings.open = false;
   chatInput.value = '';
   clearChatStatus();
@@ -1614,11 +1756,20 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (voice) {
     voice.rebind(connection);
   } else {
-    voice = createVoice(connection, showMic);
+    voice = createVoice(connection, showMic, {
+      onPlaybackBlocked(blocked) {
+        voiceBlocked = blocked;
+        renderMicStatus();
+      },
+      onSpeaking(speaking) {
+        if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+    });
     voice.setVolume(voiceVolume);
     if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
     void refreshMicDevices();
   }
+  updateVoiceButton();
 
   connection.addEventListener('open', () => {
     if (connection !== socket) {
@@ -1687,6 +1838,9 @@ function connectRoom(name, { isReconnect = false } = {}) {
         world.update(packet);
         break;
       }
+      case 'voice':
+        applyVoiceState(packet.id, packet.mic, packet.speaking);
+        break;
       case 'leave':
         voice?.forget(packet.id);
         others.delete(packet.id);
@@ -1739,19 +1893,22 @@ audioButton.addEventListener('click', event => {
   updateAudioButton();
   releaseHudFocus(event);
 });
+voiceButton.addEventListener('click', event => {
+  voice?.toggleMute();
+  updateVoiceButton();
+  releaseHudFocus(event);
+});
 shortcutsButton.addEventListener('click', event => {
   setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
   releaseHudFocus(event);
 });
 updateShortcutsUI();
-window.addEventListener('pointerdown', () => {
-  if (!self) return;
-  cocoAudio.unlock();
-}, { passive: true });
-window.addEventListener('keydown', () => {
-  if (!self) return;
-  cocoAudio.unlock();
-}, { passive: true });
+function unlockAudio() {
+  if (self) cocoAudio.unlock();
+  voice?.unlock();
+}
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('keydown', unlockAudio, { passive: true });
 audioSettings.addEventListener('toggle', () => {
   if (audioSettings.open) void refreshMicDevices();
 });

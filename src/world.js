@@ -800,6 +800,9 @@ export function createWorld(canvas, names, options = {}) {
     update(player) {
       actors.get(player.id)?.update(player);
     },
+    setVoice(id, state) {
+      actors.get(id)?.setVoice(state);
+    },
     showBubble(id, text, kind = 'chat') {
       actors.get(id)?.showBubble(text, kind);
     },
