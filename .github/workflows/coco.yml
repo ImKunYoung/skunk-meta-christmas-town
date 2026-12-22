@@ -2,6 +2,7 @@ name: Coco CI and release
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -12,9 +13,16 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    concurrency:
+      group: ${{ github.workflow }}-verify-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -22,14 +30,24 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Package the prebuilt server
-        if: github.event_name != 'pull_request'
-        run: tar -czf coco-release.tgz dist server shared package.json package-lock.json
-      - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        run: |
+          tar -czf coco-release.tgz dist server shared package.json package-lock.json
+          sha256sum coco-release.tgz > coco-release.tgz.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         with:
           name: coco-release-${{ github.sha }}
-          path: coco-release.tgz
+          path: |
+            coco-release.tgz
+            coco-release.tgz.sha256
+          retention-days: 14
           if-no-files-found: error
+      - name: Attest build provenance
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: coco-release.tgz
 
   deploy-oci:
     needs: verify
@@ -39,13 +57,15 @@ jobs:
       vars.OCI_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     environment: oci-production
     concurrency:
       group: coco-oci-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coco-release-${{ github.sha }}
       - name: Install verified release on OCI
@@ -59,6 +79,10 @@ jobs:
           set -euo pipefail
           [[ $OCI_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_USER =~ ^[a-z_][a-z_0-9-]*$ ]]
           : "${OCI_SSH_KEY:?missing deployment key}" "${OCI_KNOWN_HOSTS:?missing pinned host key}"
+          sha256sum -c --strict coco-release.tgz.sha256
+          [[ $(wc -l < coco-release.tgz.sha256) -eq 1 ]]
+          read -r expected_sha256 checksum_file < coco-release.tgz.sha256
+          [[ $expected_sha256 =~ ^[0-9a-f]{64}$ && $checksum_file == 'coco-release.tgz' ]]
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT
@@ -67,4 +91,4 @@ jobs:
           target="$OCI_USER@$OCI_HOST"
           ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
           ssh "${ssh_opts[@]}" "$target" "umask 077; cat > \"\$HOME/.coco-$GITHUB_SHA.tgz\"" < coco-release.tgz
-          ssh "${ssh_opts[@]}" "$target" "bash -s -- $GITHUB_SHA" < ops/deploy-oci.sh
+          ssh "${ssh_opts[@]}" "$target" "bash -s -- $GITHUB_SHA $expected_sha256" < ops/deploy-oci.sh

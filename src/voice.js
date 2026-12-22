@@ -12,7 +12,8 @@ function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking } = {}) {
+export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onSpeaking } = {}) {
+  let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const voiceGain = context ? context.createGain() : null;
   const scheduled = new Map();
@@ -83,7 +84,7 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
   }
 
   function sendMic(enabled) {
-    if (connection.readyState === WebSocket.OPEN) {
+    if (connection?.readyState === WebSocket.OPEN) {
       connection.send(JSON.stringify({ type: 'mic', enabled }));
     }
   }
@@ -92,7 +93,7 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
     clearTimeout(speakingTimer);
     speakingTimer = undefined;
     lastSpeakingSentAt = performance.now();
-    if (connection.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+    if (connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
       connection.send(JSON.stringify({ type: 'speaking', speaking: next }));
     }
   }
@@ -158,6 +159,10 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
   }
 
   async function startCapture() {
+    if (!connection || connection.readyState !== WebSocket.OPEN) {
+      showMic('off', 'Microphone unavailable while reconnecting.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
       showMic('off', t('voice.unsupported'), 'voice.unsupported');
       return;
@@ -187,7 +192,7 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
       node.port.onmessage = ({ data }) => {
         if (capture !== attempt) return;
         const frame = data instanceof ArrayBuffer ? data : data?.frame;
-        if (frame && connection.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+        if (frame && connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
           connection.send(frame);
         }
         if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
@@ -199,6 +204,18 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
     } catch (error) {
       if (capture === attempt) stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
     }
+  }
+
+  function disconnect(message = '') {
+    const wasCapturing = Boolean(capture);
+    connection = null;
+    scheduled.clear();
+    if (wasCapturing) stop(message);
+  }
+
+  function rebind(nextConnection) {
+    connection = nextConnection;
+    scheduled.clear();
   }
 
   async function toggle() {
@@ -250,6 +267,8 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
     unlock: resume,
     toggle,
     receive,
+    disconnect,
+    rebind,
     setVolume,
     listInputDevices,
     setInputDevice,
@@ -257,8 +276,10 @@ export function createVoice(connection, showMic, { onPlaybackBlocked, onSpeaking
     get inputDeviceId() { return selectedDeviceId; },
     forget: id => scheduled.delete(id),
     close() {
+      connection = null;
       stop();
       setBlocked(false);
+      scheduled.clear();
       if (context) void context.close();
     },
   };

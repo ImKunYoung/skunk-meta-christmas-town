@@ -1,5 +1,7 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { createReconnectController } from './reconnect.js';
+import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import {
   buildLangNodes,
   renderTextWithLang,
@@ -44,6 +46,10 @@ const arrival = get('arrival');
 const hud = get('hud');
 const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
+const entryProgress = get('entry-progress');
+const entryProgressBar = get('entry-progress-bar');
+const entryProgressMeta = get('entry-progress-meta');
+const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
 const roster = get('roster');
@@ -64,7 +70,9 @@ const routeName = get('route-name');
 const inviteCopy = get('invite-copy');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
+const chatForm = get('chat-form');
 const chatInput = get('chat-input');
+const chatSubmit = chatForm.querySelector('button[type="submit"]');
 const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
@@ -73,6 +81,13 @@ const emoteBar = get('emote-bar');
 const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
+const touchControls = get('touch-controls');
+const touchModeToggle = get('touch-mode-toggle');
+const navPad = get('nav-pad');
+const navPadToggle = get('nav-pad-toggle');
+const navPadClose = get('nav-pad-close');
+const navRunToggle = get('nav-run-toggle');
+const navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
 const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
@@ -96,7 +111,16 @@ const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
 const eventToast = get('event-toast');
+const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
+const webglNotice = get('webgl-notice');
+const connectionBanner = get('connection-banner');
+const connectionMessage = get('connection-message');
+const connectionActions = get('connection-actions');
+const retryConnectButton = get('retry-connect');
+const returnArrivalButton = get('return-arrival');
+const spotCycle = get('spot-cycle');
+const transitEta = get('transit-eta');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
 
 voiceRangeHint.textContent = t('voice.rangeHint', { full: FULL_VOLUME_METRES, silent: SILENT_METRES });
@@ -113,6 +137,25 @@ const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 const navigationKeys = new Set([
   'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
 ]);
+const lookKeys = new Set([
+  'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home',
+]);
+const PAD_TAP_YAW = Math.PI / 12;
+const PAD_TAP_PITCH = Math.PI / 18;
+const PAD_TAP_STEP = 1.2;
+const KEY_TAP_YAW = Math.PI / 36;
+const KEY_TAP_PITCH = Math.PI / 45;
+const HOLD_YAW_SPEED = 1.65;
+const HOLD_PITCH_SPEED = 1.2;
+const HOLD_DELAY_MS = 180;
+const navInput = {
+  held: new Set(),
+  holds: new Map(),
+  padRun: false,
+  pendingWalk: null,
+  suppressClickButton: null,
+  touchMode: 'joystick',
+};
 const EMOTE_KEYS = {
   Digit1: 'wave',
   Digit2: 'clap',
@@ -174,12 +217,29 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
+let actionCandidates = [];
+let activeActionIndex = -1;
+let manualSelectionId = null;
+let manualSelectionOrigin = null;
+let lastPromptKey = '';
+let lastEtaText = '';
+let lastInteractionCheck = 0;
+let lastWheelCycle = 0;
+let lastRideMoveHintAt = -Infinity;
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let bannerTimer;
+let sessionName = '';
+let resumeToken = null;
+let rafId = null;
+let renderActive = false;
+let renderPaused = false;
+let worldLoaded = false;
+let loadingDistrict = false;
 let mapExpanded = false;
 let locatedVisitorId = null;
 let locateTimer;
@@ -334,7 +394,7 @@ function updateShortcutsUI() {
     walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
   }
   interactHint.hidden = !on;
-  if (activeAction) setPrompt(activeAction);
+  if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 }
 
 function setCharacterShortcuts(enabled, { persist = false } = {}) {
@@ -354,9 +414,11 @@ function playBell() {
 
 function updateAudioButton() {
   const on = cocoAudio.active;
+  const label = on ? t('hud.musicOn') : t('hud.musicOff');
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
-  audioLabel.textContent = on ? t('hud.musicOn') : t('hud.musicOff');
+  audioButton.title = label;
+  audioLabel.textContent = label;
 }
 cocoAudio.onStateChange(updateAudioButton);
 updateAudioButton();
@@ -431,23 +493,13 @@ function updateMotionButton() {
 const motion = createMotionController({ onChange: updateMotionButton });
 updateMotionButton();
 
-function showToast(title, detail, options = {}) {
+function showToast(title, detail) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  const titleSegments = Array.isArray(title)
-    ? title
-    : options.titleLang
-      ? [{ text: title, lang: options.titleLang }]
-      : segmentText(title);
-  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  strong.append('✦ ', ...buildLangNodes(segmentText(title)));
   const detailNodes = [];
   if (detail) {
-    const detailSegments = Array.isArray(detail)
-      ? detail
-      : options.detailLang
-        ? [{ text: detail, lang: options.detailLang }]
-        : segmentText(detail);
-    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+    detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
   }
   eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
@@ -455,25 +507,74 @@ function showToast(title, detail, options = {}) {
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
 }
 
-function setPrompt(action) {
+function setTransitEta(text) {
+  if (text === lastEtaText) return;
+  lastEtaText = text;
+  if (!text) {
+    transitEta.hidden = true;
+    transitEta.textContent = '';
+    return;
+  }
+  transitEta.textContent = text;
+  transitEta.hidden = false;
+}
+
+function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
+  activeActionIndex = action ? index : -1;
+  const isTouch = coarsePointer.matches;
+  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}` : '';
+  if (key === lastPromptKey) return;
+  lastPromptKey = key;
+
   if (!action) {
+    promptBar.hidden = true;
     spotAction.hidden = true;
     spotAction.replaceChildren();
+    spotCycle.hidden = true;
     return;
   }
   spotAction.replaceChildren();
-  const segments = action.segments ?? segmentText(action.label);
   const label = document.createElement('span');
-  label.append(...buildLangNodes(segments));
-  if (characterShortcutsEnabled) {
+  label.append(...buildLangNodes(segmentText(action.label)));
+  if (characterShortcutsEnabled && !coarsePointer.matches) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'E';
     spotAction.append(kbd);
   }
   spotAction.append(label);
   spotAction.hidden = false;
+
+  if (total > 1) {
+    spotCycle.replaceChildren();
+    if (!isTouch) {
+      const tabKbd = document.createElement('kbd');
+      tabKbd.textContent = 'Tab';
+      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    } else {
+      spotCycle.textContent = `Next ${index + 1}/${total} ⟳`;
+    }
+    spotCycle.hidden = false;
+  } else {
+    spotCycle.hidden = true;
+  }
+  promptBar.hidden = false;
 }
+
+function cycleAction(delta = 1) {
+  if (!self || riding || actionCandidates.length < 2) return;
+  const count = actionCandidates.length;
+  const current = activeActionIndex >= 0 ? activeActionIndex : 0;
+  const nextIdx = ((current + delta) % count + count) % count;
+  const next = actionCandidates[nextIdx];
+  manualSelectionId = next.id;
+  manualSelectionOrigin = { x: self.x, north: self.north };
+  setPrompt(next, nextIdx, count);
+}
+
+coarsePointer.addEventListener?.('change', () => {
+  if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
+});
 
 function checkInteractions() {
   if (!self) return;
@@ -481,13 +582,21 @@ function checkInteractions() {
 
   // 1. If currently riding a Trolley or Cable Car!
   if (riding) {
+    actionCandidates = [];
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    setTransitEta('');
     const pose = world.transit.getRiderPose(riding);
-    const label = pose.nearStation
-      ? t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) })
-      : t('prompt.exitVehicle', {
-        vehicle: riding.kind === 'trolley' ? t('transit.trolleyName') : t('transit.cableCarName'),
-      });
-    setPrompt({ type: 'disembark', label });
+    let label;
+    if (pose.nearStation) {
+      label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
+    } else {
+      const nextName = pose.nextStation ? localizeStation(pose.nextStation) : 'Next Station';
+      label = riding.stopRequested
+        ? `Stop requested · ${nextName} (Cancel)`
+        : `Request stop · Next: ${nextName}`;
+    }
+    setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
     world.setMood('outdoor');
     return;
   }
@@ -516,14 +625,18 @@ function checkInteractions() {
     }
   }
 
-  // 3. Check first-time Landmark Spot discovery
+  // 3. Collect all in-range Landmark Spots (and trigger first-time discovery for nearest)
+  const nearSpots = [];
   let nearestSpot = null;
   let spotDist = Infinity;
   for (const s of spots) {
     const d = Math.hypot(x - s.x, north - s.north);
-    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4 && d < spotDist) {
-      spotDist = d;
-      nearestSpot = s;
+    if (d <= s.radius && Math.abs(floor - s.floor) <= 2.4) {
+      nearSpots.push(s);
+      if (d < spotDist) {
+        spotDist = d;
+        nearestSpot = s;
+      }
     }
   }
   if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
@@ -542,54 +655,126 @@ function checkInteractions() {
       : 'outdoor';
   world.setMood(mood);
 
-  // 4. Priority for [E] Prompt: Sit Stand-Up -> Transit Boarding -> Bench Seat -> Talk to NPC -> Spot Action!
+  // Clear manual cycle pin if the visitor walked away from where they cycled
+  if (manualSelectionOrigin && Math.hypot(x - manualSelectionOrigin.x, north - manualSelectionOrigin.north) > 3.0) {
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+  }
+
+  // 4. Collect all in-range interaction candidates (stand, docked board, bench, npc, spot)
+  const candidates = [];
+
   if (sitting) {
-    setPrompt({ type: 'stand', label: t('prompt.standUp') });
-    return;
+    candidates.push({
+      id: 'stand',
+      type: 'stand',
+      label: t('prompt.standUp'),
+      x,
+      north,
+      maxDist: 1.0,
+    });
   }
 
-  const boardable = world.transit.nearestBoardable(x, north, floor);
-  if (boardable) {
-    setPrompt({ type: 'board', boardable, label: boardable.label });
-    return;
-  }
-
-  // Nearest Sit-able Bench or Conference Table Chair (all benches & café seats city-wide!)
-  let nearBench = null;
-  let benchDist = 2.45;
-  for (const b of benches) {
-    const d = Math.hypot(x - b.x, north - b.north);
-    if (d <= benchDist && Math.abs(floor - b.floor) <= 1.4) {
-      benchDist = d;
-      nearBench = b;
+  const platformMatches = world.transit.nearestBoardable(x, north, floor) ?? [];
+  const waitingLabels = [];
+  for (const match of platformMatches) {
+    if (match.boardable) {
+      candidates.push({
+        id: match.id,
+        type: 'board',
+        boardable: match,
+        label: match.label,
+        x: match.x,
+        north: match.north,
+        maxDist: match.maxDist,
+      });
+    } else {
+      waitingLabels.push(match.label);
     }
   }
-  if (nearBench) {
-    const locBench = localizeBench(nearBench);
-    setPrompt({ type: 'bench', bench: nearBench, label: `${locBench.label} · ${locBench.name}` });
-    return;
+  setTransitEta(waitingLabels.join(' · '));
+
+  // In-range Benches or Conference Table Chairs (only when not already seated)
+  if (!sitting) {
+    for (const b of benches) {
+      const d = Math.hypot(x - b.x, north - b.north);
+      if (d <= 2.45 && Math.abs(floor - b.floor) <= 1.4) {
+        const locBench = localizeBench(b);
+        candidates.push({
+          id: `bench:${b.id}`,
+          type: 'bench',
+          bench: b,
+          label: `${locBench.label} · ${locBench.name}`,
+          x: b.x,
+          north: b.north,
+          maxDist: 2.45,
+        });
+      }
+    }
   }
 
-  // Nearest Coco Skeleton NPC
-  const npc = world.npcs.nearestNpc(x, north, floor, 3.6);
-  if (npc) {
+  // In-range Coco Skeleton NPCs
+  const nearNpcs = world.npcs.nearbyNpcs(x, north, floor, 3.6);
+  for (const npc of nearNpcs) {
     const locNpc = localizeNpc(npc.def);
-    setPrompt({ type: 'npc', npc, label: t('prompt.talkTo', { name: locNpc.name, role: locNpc.role }) });
-    return;
+    candidates.push({
+      id: `npc:${npc.def.id}`,
+      type: 'npc',
+      npc,
+      label: t('prompt.talkTo', { name: locNpc.name, role: locNpc.role }),
+      x: npc.x,
+      north: npc.north,
+      maxDist: 3.6,
+    });
   }
 
-  // Nearest Interactive Spot Action
-  if (nearestSpot) {
-    const locSpot = localizeSpot(nearestSpot);
+  // In-range Interactive Spot Actions
+  for (const spot of nearSpots) {
+    const locSpot = localizeSpot(spot);
     let label = locSpot.action;
-    if (nearestSpot.kind === 'fitness' && gymReps > 0) label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
-    else if (nearestSpot.kind === 'shrine' && candlesLit > 0) label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
-    else if (nearestSpot.kind === 'supermarket' && marketSamples > 0) label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
-    setPrompt({ type: 'spot', spot: nearestSpot, label });
-    return;
+    if (spot.kind === 'fitness' && gymReps > 0) label = t('prompt.fitnessReps', { action: locSpot.action, count: gymReps });
+    else if (spot.kind === 'shrine' && candlesLit > 0) label = t('prompt.candlesLit', { action: locSpot.action, count: candlesLit });
+    else if (spot.kind === 'supermarket' && marketSamples > 0) label = t('prompt.marketSamples', { action: locSpot.action, count: marketSamples });
+    candidates.push({
+      id: `spot:${spot.id}`,
+      type: 'spot',
+      spot,
+      label,
+      x: spot.x,
+      north: spot.north,
+      maxDist: spot.radius,
+    });
   }
 
-  setPrompt(null);
+  const ranked = rankCandidates(candidates, self, world.yaw, activeAction?.id ?? null);
+  const resolved = resolveSelectedAction(ranked, manualSelectionId);
+  if (manualSelectionId && resolved.active?.id !== manualSelectionId) {
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+  }
+  actionCandidates = resolved.candidates;
+  setPrompt(resolved.active, resolved.index, resolved.candidates.length);
+}
+
+function disembarkRider(dest) {
+  riding = null;
+  lastRideMoveHintAt = -Infinity;
+  self.x = dest.x;
+  self.north = dest.north;
+  self.floor = dest.floor;
+  playBell();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({
+      type: 'transit',
+      mode: 'disembark',
+      x: dest.x,
+      north: dest.north,
+      floor: dest.floor,
+      angle: self.angle,
+    }));
+  }
+  showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
+  updatePlace();
 }
 
 function triggerInteraction() {
@@ -608,7 +793,10 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle };
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    lastRideMoveHintAt = -Infinity;
+    riding = { kind: b.kind, vehicle: b.vehicle, stopRequested: false };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -627,23 +815,20 @@ function triggerInteraction() {
 
   if (act.type === 'disembark' && riding) {
     const dest = world.transit.getDisembarkPlatform(riding);
-    riding = null;
-    self.x = dest.x;
-    self.north = dest.north;
-    self.floor = dest.floor;
-    playBell();
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'transit',
-        mode: 'disembark',
-        x: dest.x,
-        north: dest.north,
-        floor: dest.floor,
-        angle: self.angle,
-      }));
+    if (dest) {
+      disembarkRider(dest);
+      return;
     }
-    showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
-    updatePlace();
+    riding.stopRequested = !riding.stopRequested;
+    const pose = world.transit.getRiderPose(riding);
+    const nextName = pose.nextStation ? localizeStation(pose.nextStation) : '다음 승강장';
+    if (riding.stopRequested) {
+      playBell();
+      showToast('Stop requested · 하차 예약됨', `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`);
+    } else {
+      showToast('Stop request canceled · 하차 예약 취소', '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.');
+    }
+    checkInteractions();
     return;
   }
 
@@ -1255,6 +1440,34 @@ function setChatOpen(open) {
   if (open) resetUnread();
 }
 
+function setPadRun(enabled) {
+  navInput.padRun = Boolean(enabled);
+  navRunToggle.setAttribute('aria-pressed', String(navInput.padRun));
+}
+
+function setNavPadOpen(open) {
+  const show = Boolean(open);
+  navPad.hidden = !show;
+  navPadToggle.setAttribute('aria-expanded', String(show));
+  if (!show) releasePadHolds();
+}
+
+function setTouchMode(mode) {
+  const next = mode === 'pad' ? 'pad' : 'joystick';
+  navInput.touchMode = next;
+  touchControls.dataset.mode = next;
+  hud.dataset.touchMode = next;
+  const usingPad = next === 'pad';
+  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
+  touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
+  if (usingPad) {
+    releaseStick();
+    setNavPadOpen(true);
+  } else {
+    setNavPadOpen(false);
+  }
+}
+
 function say({ id, name, color, text }) {
   const line = document.createElement('li');
   const author = document.createElement('strong');
@@ -1274,7 +1487,64 @@ function say({ id, name, color, text }) {
   }
 }
 
-function arrive(packet) {
+function setChatEnabled(enabled) {
+  chatSubmit.disabled = !enabled;
+}
+
+function hideConnectionBanner() {
+  clearTimeout(bannerTimer);
+  bannerTimer = undefined;
+  connectionBanner.hidden = true;
+  connectionBanner.removeAttribute('data-state');
+  connectionMessage.textContent = '';
+  connectionActions.hidden = false;
+  retryConnectButton.disabled = false;
+}
+
+function showConnectionBanner(state, message, { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {}) {
+  clearTimeout(bannerTimer);
+  bannerTimer = undefined;
+  connectionBanner.dataset.state = state;
+  connectionMessage.textContent = message;
+  connectionActions.hidden = !showActions;
+  retryConnectButton.disabled = retryDisabled;
+  connectionBanner.hidden = false;
+  if (autoDismissMs > 0) {
+    bannerTimer = setTimeout(() => {
+      bannerTimer = undefined;
+      connectionBanner.hidden = true;
+    }, autoDismissMs);
+  }
+}
+
+function arrive(packet, isReconnect = false) {
+  resumeToken = packet.resumeToken ?? null;
+  setChatEnabled(true);
+  if (isReconnect) {
+    others.clear();
+    world.clear();
+    riding = null;
+    sitting = false;
+    activeAction = null;
+    activeActionIndex = -1;
+    lastPromptKey = '';
+    actionCandidates = [];
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    promptBar.hidden = true;
+    spotCycle.hidden = true;
+    transitEta.hidden = true;
+    dirty = false;
+    lastMove = 0;
+    place = undefined;
+    spotAction.hidden = true;
+    if (
+      micStatus.textContent === 'Microphone paused while reconnecting.'
+      || micStatus.textContent === 'Microphone unavailable while reconnecting.'
+    ) {
+      showMic('off', '');
+    }
+  }
   self = packet.self;
   clearRemotePins();
   for (const player of packet.players) {
@@ -1282,24 +1552,39 @@ function arrive(packet) {
     world.add(player);
     upsertRemotePin(player);
   }
+  hud.dataset.pitch = world.pitch.toFixed(3);
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
   updatePresence();
   updatePlace();
-  setChatOpen(!coarsePointer.matches);
-  audioButton.before(motionButton);
-  arrival.hidden = true;
-  hud.hidden = false;
-  document.body.classList.add('in-world');
-  window.scrollTo(0, 0);
-  updateAudioButton();
-  hudTitle.focus({ preventScroll: true });
+  if (!isReconnect) {
+    setChatOpen(!coarsePointer.matches);
+    audioButton.before(motionButton);
+    arrival.hidden = true;
+    hud.hidden = false;
+    document.body.classList.add('in-world');
+    window.scrollTo(0, 0);
+    updateAudioButton();
+    hideConnectionBanner();
+    hudTitle.focus({ preventScroll: true });
+  } else {
+    showConnectionBanner(
+      'reconnected',
+      packet.resumed ? 'Reconnected at Marigold Bridge · Restored your place.' : 'Reconnected at Marigold Bridge.',
+      { showActions: false, autoDismissMs: 4500 },
+    );
+  }
 }
 
 function showMic(state, message = '') {
   micState = state;
   micMessage = message;
+  const label = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micLabel.textContent = state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
+  micButton.title = label;
+  micLabel.textContent = label;
   if (self) {
     const nextMic = state === 'on';
     const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
@@ -1319,19 +1604,77 @@ function showMic(state, message = '') {
   }
 }
 
+function disconnectSocket(sendLeave = false) {
+  const current = socket;
+  socket = undefined;
+  if (!current) return;
+  if (sendLeave && current.readyState === WebSocket.OPEN) {
+    current.send(JSON.stringify({ type: 'leave' }));
+  }
+  if (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING) {
+    current.close(1000);
+  }
+}
+
+const reconnect = createReconnectController({
+  onAttempt() {
+    if (!self || !sessionName) return;
+    connectRoom(sessionName, { isReconnect: true });
+  },
+  onStateChange({ state, attempt, maxAttempts, errorMessage }) {
+    setChatEnabled(state === 'idle');
+    if (state === 'waiting') {
+      showConnectionBanner(
+        'reconnecting',
+        `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+        { showActions: true, retryDisabled: false },
+      );
+    } else if (state === 'connecting') {
+      showConnectionBanner(
+        'reconnecting',
+        `Reconnecting (attempt ${attempt} of ${maxAttempts})…`,
+        { showActions: true, retryDisabled: true },
+      );
+    } else if (state === 'offline') {
+      showConnectionBanner(
+        'offline',
+        'Unable to reconnect to the district. Check your connection and try again.',
+        { showActions: true, retryDisabled: false },
+      );
+    } else if (state === 'error') {
+      showConnectionBanner('offline', errorMessage, { showActions: true, retryDisabled: false });
+    }
+  },
+});
+
 function returnToLanding(statusKey, rawMessage = null) {
+  reconnect.cancel();
+  hideConnectionBanner();
   clearInput();
   releaseLook();
+  disconnectSocket(false);
+  setPadRun(false);
+  setTouchMode('joystick');
+  setNavPadOpen(false);
+  resumeToken = null;
+  setChatEnabled(true);
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
   updateVoiceButton();
   renderMicStatus();
-  socket = undefined;
+  sessionName = '';
   self = undefined;
   place = undefined;
   activeAction = null;
+  actionCandidates = [];
+  activeActionIndex = -1;
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  lastPromptKey = '';
+  lastEtaText = '';
+  lastRideMoveHintAt = -Infinity;
   riding = null;
   sitting = false;
   discoveredSpots.clear();
@@ -1345,8 +1688,11 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearRemotePins();
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
+  promptBar.hidden = true;
   emoteSelfBadge.hidden = true;
   spotAction.hidden = true;
+  spotCycle.hidden = true;
+  transitEta.hidden = true;
   dirty = false;
   lastMessage = -Infinity;
   lastEmote = -Infinity;
@@ -1366,52 +1712,81 @@ function returnToLanding(statusKey, rawMessage = null) {
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
-  entryButton.disabled = false;
+  entryButton.disabled = !worldLoaded;
+  entryStatus.classList.remove('is-error');
   setEntryStatus(statusKey, rawMessage);
   visitorName.focus({ preventScroll: true });
 }
 
-get('join-form').addEventListener('submit', event => {
-  event.preventDefault();
-  const name = visitorName.value.trim();
-  if (!name || socket || entryButton.disabled) return;
-  cocoAudio.unlock();
-  entryButton.disabled = true;
-  setEntryStatus('status.openingGate');
+function connectRoom(name, { isReconnect = false } = {}) {
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
-  voice = createVoice(connection, showMic, {
-    onPlaybackBlocked(blocked) {
-      voiceBlocked = blocked;
-      renderMicStatus();
-    },
-    onSpeaking(speaking) {
-      if (self) applyVoiceState(self.id, self.mic, speaking);
-    },
-  });
-  voice.setVolume(voiceVolume);
-  if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
-  void refreshMicDevices();
+  if (voice) {
+    voice.rebind(connection);
+  } else {
+    voice = createVoice(connection, showMic, {
+      onPlaybackBlocked(blocked) {
+        voiceBlocked = blocked;
+        renderMicStatus();
+      },
+      onSpeaking(speaking) {
+        if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+    });
+    voice.setVolume(voiceVolume);
+    if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
+    void refreshMicDevices();
+  }
   updateVoiceButton();
-  connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
-  connection.addEventListener('close', () => {
-    if (connection === socket) returnToLanding(self ? 'status.connectionLost' : 'status.unreachable');
+
+  connection.addEventListener('open', () => {
+    if (connection !== socket) {
+      connection.close();
+      return;
+    }
+    const payload = resumeToken
+      ? { type: 'join', name, resumeToken }
+      : { type: 'join', name };
+    connection.send(JSON.stringify(payload));
   });
+
+  connection.addEventListener('close', () => {
+    if (connection !== socket) return;
+    socket = undefined;
+    if (!self) {
+      returnToLanding('status.unreachable');
+      return;
+    }
+    voice?.disconnect('Microphone paused while reconnecting.');
+    reconnect.handleDisconnect();
+  });
+
   connection.addEventListener('message', event => {
     if (connection !== socket) return;
     if (event.data instanceof ArrayBuffer) {
-      voice.receive(event.data);
+      voice?.receive(event.data);
       return;
     }
     const packet = JSON.parse(event.data);
     switch (packet.type) {
-      case 'welcome':
-        arrive(packet);
+      case 'welcome': {
+        resumeToken = packet.resumeToken ?? null;
+        setChatEnabled(true);
+        const reconnecting = isReconnect || Boolean(self);
+        reconnect.markConnected();
+        arrive(packet, reconnecting);
         break;
+      }
       case 'error':
+        socket = undefined;
         connection.close();
-        returnToLanding('status.unreachable', packet.message);
+        if (!self) {
+          returnToLanding('status.unreachable', packet.message);
+        } else {
+          voice?.disconnect();
+          reconnect.fail(packet.message);
+        }
         break;
       case 'join':
         others.set(packet.player.id, packet.player);
@@ -1436,13 +1811,14 @@ get('join-form').addEventListener('submit', event => {
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
       case 'leave':
-        voice.forget(packet.id);
+        voice?.forget(packet.id);
         others.delete(packet.id);
         removeRemotePin(packet.id);
         world.remove(packet.id);
         updatePresence();
         break;
       case 'position':
+        if (!self) break;
         self.x = packet.x;
         self.north = packet.north;
         self.floor = packet.floor;
@@ -1463,6 +1839,18 @@ get('join-form').addEventListener('submit', event => {
         break;
     }
   });
+}
+
+get('join-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = visitorName.value.trim();
+  if (!name || socket || entryButton.disabled) return;
+  cocoAudio.unlock();
+  sessionName = name;
+  resumeToken = null;
+  entryButton.disabled = true;
+  setEntryStatus('status.openingGate');
+  connectRoom(name, { isReconnect: false });
 });
 
 micButton.addEventListener('click', event => {
@@ -1519,13 +1907,28 @@ motionButton.addEventListener('click', () => {
   motion.toggle();
 });
 
+window.addEventListener('online', () => {
+  if (self && sessionName) reconnect.handleOnline();
+});
+
+retryConnectButton.addEventListener('click', () => {
+  if (self && sessionName) reconnect.retryNow();
+});
+
+returnArrivalButton.addEventListener('click', () => {
+  reconnect.cancel();
+  disconnectSocket(false);
+  returnToLanding('status.connectionLost');
+});
+
 get('leave').addEventListener('click', () => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
-  socket?.close(1000);
+  reconnect.cancel();
+  disconnectSocket(true);
   returnToLanding('status.left');
 });
 
-get('chat-form').addEventListener('submit', event => {
+
+chatForm.addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
@@ -1552,6 +1955,27 @@ spotAction.addEventListener('click', event => {
   triggerInteraction();
   releaseHudFocus(event);
 });
+spotCycle.addEventListener('click', event => {
+  cycleAction(1);
+  releaseHudFocus(event);
+});
+navPadToggle.addEventListener('click', event => {
+  setNavPadOpen(navPad.hidden);
+  releaseHudFocus(event);
+});
+navPadClose.addEventListener('click', event => {
+  if (coarsePointer.matches && navInput.touchMode === 'pad') setTouchMode('joystick');
+  else setNavPadOpen(false);
+  releaseHudFocus(event);
+});
+touchModeToggle.addEventListener('click', event => {
+  setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
+  releaseHudFocus(event);
+});
+navRunToggle.addEventListener('click', event => {
+  setPadRun(!navInput.padRun);
+  releaseHudFocus(event);
+});
 inviteCopy.addEventListener('click', event => {
   void copyInviteLink();
   releaseHudFocus(event);
@@ -1561,6 +1985,16 @@ mapToggle.addEventListener('click', event => {
   releaseHudFocus(event);
 });
 mapBackdrop.addEventListener('click', () => setMapExpanded(false));
+
+window.addEventListener('wheel', event => {
+  if (!self || riding || actionCandidates.length < 2) return;
+  if (event.target instanceof Node && chatLog.contains(event.target)) return;
+  const now = performance.now();
+  if (now - lastWheelCycle < 120) return;
+  if (Math.abs(event.deltaY) < 4) return;
+  lastWheelCycle = now;
+  cycleAction(event.deltaY > 0 ? 1 : -1);
+}, { passive: true });
 
 window.addEventListener('keydown', event => {
   if (!self) return;
@@ -1574,6 +2008,11 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (isEditableTarget(event.target)) return;
+  if (event.code === 'Tab' && !riding && actionCandidates.length >= 2) {
+    event.preventDefault();
+    cycleAction(event.shiftKey ? -1 : 1);
+    return;
+  }
   if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
     event.preventDefault();
     sendEmote(EMOTE_KEYS[event.code]);
@@ -1597,6 +2036,22 @@ window.addEventListener('keydown', event => {
     chatInput.focus();
     return;
   }
+  if (lookKeys.has(event.code)) {
+    if (hasShortcutModifier(event)) return;
+    event.preventDefault();
+    if (event.code === 'Home') {
+      if (!event.repeat) resetCameraPitch();
+      return;
+    }
+    if (!event.repeat && !keys.has(event.code)) {
+      if (event.code === 'ArrowLeft') applyTurn(-KEY_TAP_YAW, 0);
+      else if (event.code === 'ArrowRight') applyTurn(KEY_TAP_YAW, 0);
+      else if (event.code === 'PageUp') applyTurn(0, KEY_TAP_PITCH);
+      else if (event.code === 'PageDown') applyTurn(0, -KEY_TAP_PITCH);
+    }
+    keys.add(event.code);
+    return;
+  }
   if (characterWalkKeys.has(event.code)) {
     if (!canUseCharacterShortcuts(event)) return;
     event.preventDefault();
@@ -1614,8 +2069,98 @@ window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
 
+function releasePadHold(pointerId) {
+  const hold = navInput.holds.get(pointerId);
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  navInput.holds.delete(pointerId);
+  navInput.held.delete(hold.action);
+  delete hold.button.dataset.active;
+  if (hold.continuous) {
+    navInput.suppressClickButton = hold.button;
+  }
+  try {
+    if (hold.button.hasPointerCapture?.(pointerId)) hold.button.releasePointerCapture(pointerId);
+  } catch {}
+}
+
+function releasePadHolds() {
+  for (const pointerId of Array.from(navInput.holds.keys())) releasePadHold(pointerId);
+  navInput.held.clear();
+  navInput.pendingWalk = null;
+  navInput.suppressClickButton = null;
+  for (const btn of navPadButtons) delete btn.dataset.active;
+}
+
+function runPadStep(action) {
+  if (!self) return;
+  switch (action) {
+    case 'turn-left':
+      applyTurn(-PAD_TAP_YAW, 0);
+      break;
+    case 'turn-right':
+      applyTurn(PAD_TAP_YAW, 0);
+      break;
+    case 'look-up':
+      applyTurn(0, PAD_TAP_PITCH);
+      break;
+    case 'look-down':
+      applyTurn(0, -PAD_TAP_PITCH);
+      break;
+    case 'level-view':
+      resetCameraPitch();
+      break;
+    case 'move-forward':
+      navInput.pendingWalk = { forward: 1, right: 0, remaining: PAD_TAP_STEP };
+      break;
+    case 'move-back':
+      navInput.pendingWalk = { forward: -1, right: 0, remaining: PAD_TAP_STEP };
+      break;
+    case 'strafe-left':
+      navInput.pendingWalk = { forward: 0, right: -1, remaining: PAD_TAP_STEP };
+      break;
+    case 'strafe-right':
+      navInput.pendingWalk = { forward: 0, right: 1, remaining: PAD_TAP_STEP };
+      break;
+  }
+}
+
+for (const btn of navPadButtons) {
+  const action = btn.dataset.navAction;
+  btn.addEventListener('pointerdown', event => {
+    if (!self || event.button !== 0 || action === 'level-view') return;
+    navInput.suppressClickButton = null;
+    if (document.activeElement === chatInput) chatInput.blur();
+    try { btn.setPointerCapture?.(event.pointerId); } catch {}
+    const hold = {
+      button: btn,
+      action,
+      continuous: false,
+      timer: setTimeout(() => {
+        if (!navInput.holds.has(event.pointerId)) return;
+        hold.continuous = true;
+        navInput.pendingWalk = null;
+        navInput.held.add(action);
+        btn.dataset.active = 'true';
+      }, HOLD_DELAY_MS),
+    };
+    navInput.holds.set(event.pointerId, hold);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    btn.addEventListener(type, event => releasePadHold(event.pointerId));
+  }
+  btn.addEventListener('click', () => {
+    if (navInput.suppressClickButton === btn) {
+      navInput.suppressClickButton = null;
+      return;
+    }
+    runPadStep(action);
+  });
+}
+
 function clearInput() {
   keys.clear();
+  releasePadHolds();
   releaseStick();
   releaseLook();
 }
@@ -1669,12 +2214,32 @@ function releaseLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
-function aim(dx, dy) {
-  world.look(dx, dy);
+function syncLook(updateMap = false) {
+  if (!self) return;
+  hud.dataset.pitch = world.pitch.toFixed(3);
   if (self.angle !== world.yaw) {
     self.angle = world.yaw;
     dirty = true;
+    if (updateMap) updatePlace();
+    checkInteractions();
   }
+}
+
+function applyTurn(dYaw, dPitch = 0) {
+  if (!self) return;
+  world.turnBy(dYaw, dPitch);
+  syncLook(true);
+}
+
+function resetCameraPitch() {
+  if (!self) return;
+  world.resetPitch();
+  hud.dataset.pitch = world.pitch.toFixed(3);
+}
+
+function aim(dx, dy) {
+  world.look(dx, dy);
+  syncLook(true);
 }
 
 canvas.addEventListener('pointerdown', event => {
@@ -1716,6 +2281,32 @@ function walk(dt, time) {
     self.x = pose.x;
     self.north = pose.north;
     self.floor = pose.floor;
+
+    // Automatic disembark when a stop was requested and the vehicle docks
+    if (riding.stopRequested) {
+      const dest = world.transit.getDisembarkPlatform(riding);
+      if (dest) {
+        disembarkRider(dest);
+        return;
+      }
+    }
+
+    // Detect WASD, arrow keys, or touch joystick input while riding and show a rate-limited exit hint
+    const rideForward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
+    const rideRight = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    if ((rideForward || rideRight || stick?.speed > 0) && time - lastRideMoveHintAt >= 3500) {
+      lastRideMoveHintAt = time;
+      if (pose.nearStation) {
+        showToast('At platform · 승강장 정차 중', `Press [E] to disembark at ${pose.nearStation.name}.`);
+      } else if (riding.stopRequested) {
+        const nextName = pose.nextStation?.name ?? 'the next station';
+        showToast('Stop requested · 하차 예약됨', `You will disembark automatically at ${nextName}.`);
+      } else {
+        const nextName = pose.nextStation?.name ?? 'the next station';
+        showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
+      }
+    }
+
     if (time - lastMove >= 75) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({
@@ -1733,17 +2324,31 @@ function walk(dt, time) {
     return;
   }
 
-  const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
-  const right = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
-  if (dt && (forward || right || stick?.speed)) {
+  const forward = Number(keys.has('KeyW') || keys.has('ArrowUp') || navInput.held.has('move-forward'))
+    - Number(keys.has('KeyS') || keys.has('ArrowDown') || navInput.held.has('move-back'));
+  const right = Number(keys.has('KeyD') || navInput.held.has('strafe-right'))
+    - Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
+  const hasManualMove = Boolean(forward || right || stick?.speed);
+  if (hasManualMove) navInput.pendingWalk = null;
+  if (dt && (hasManualMove || navInput.pendingWalk)) {
     if (sitting) {
       sitting = false;
       world.setSitting(false);
     }
     const usingStick = stick?.speed > 0;
-    const angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
-    const speed = usingStick ? stick.speed : keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
-    const distance = dt * speed;
+    const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || navInput.padRun;
+    let angle;
+    let speed;
+    let distance;
+    if (hasManualMove) {
+      angle = world.yaw + (usingStick ? stick.angle : Math.atan2(right, forward));
+      speed = usingStick ? stick.speed : running ? RUN_SPEED : WALK_SPEED;
+      distance = dt * speed;
+    } else {
+      angle = world.yaw + Math.atan2(navInput.pendingWalk.right, navInput.pendingWalk.forward);
+      speed = running ? RUN_SPEED : WALK_SPEED;
+      distance = Math.min(dt * speed, navInput.pendingWalk.remaining);
+    }
     const { x, north, floor } = self;
     let x1 = x + Math.sin(angle) * distance;
     let n1 = north + Math.cos(angle) * distance;
@@ -1764,6 +2369,12 @@ function walk(dt, time) {
       self.floor = nextFloor;
       dirty = true;
       cocoAudio.stepMovement(moved, place, isRunning);
+      if (!hasManualMove && navInput.pendingWalk) {
+        navInput.pendingWalk.remaining -= distance;
+        if (navInput.pendingWalk.remaining <= 1e-4) navInput.pendingWalk = null;
+      }
+    } else if (!hasManualMove) {
+      navInput.pendingWalk = null;
     }
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
@@ -1775,56 +2386,206 @@ function walk(dt, time) {
   }
 }
 
+function applyContinuousLook(dt) {
+  if (!dt) return;
+  const yawDir = Number(keys.has('ArrowRight') || navInput.held.has('turn-right'))
+    - Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
+  const pitchDir = Number(keys.has('PageUp') || navInput.held.has('look-up'))
+    - Number(keys.has('PageDown') || navInput.held.has('look-down'));
+  if (yawDir || pitchDir) {
+    applyTurn(yawDir * HOLD_YAW_SPEED * dt, pitchDir * HOLD_PITCH_SPEED * dt);
+  }
+}
+
 let previous;
 function tick(time) {
+  rafId = null;
+  if (renderPaused) return;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
   const { ambientTime, ambientDt } = motion.step(dt);
-  if (self) walk(dt, time);
+  if (self) {
+    applyContinuousLook(dt);
+    walk(dt, time);
+    if (time - lastInteractionCheck >= 150) {
+      lastInteractionCheck = time;
+      checkInteractions();
+    }
+  }
   world.frame(ambientTime, ambientDt, dt, self);
   if (self) {
     cocoAudio.update(
       dt,
       { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
-      world.npcs.getAgents(),
+      world.npcs?.getAgents() ?? [],
     );
   }
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
+}
+
+function startRenderLoop() {
+  if (!renderActive || renderPaused || rafId !== null) return;
+  previous = undefined;
+  rafId = requestAnimationFrame(tick);
+}
+
+function pauseRenderLoop() {
+  renderPaused = true;
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  webglNotice.hidden = false;
+}
+
+function resumeRenderLoop() {
+  renderPaused = false;
+  webglNotice.hidden = true;
+  startRenderLoop();
+}
+
+function formatMegabytes(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function updateLoadProgress(progress) {
+  entryStatus.classList.remove('is-error');
+  retryLoadButton.hidden = true;
+  if (progress.stage === 'download') {
+    const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
+    const pct = Math.round(ratio * 90);
+    setEntryStatus('status.loading', 'Downloading city…');
+    entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'optimize') {
+    const pct = 92;
+    setEntryStatus('status.loading', 'Optimizing instances…');
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'compile') {
+    const pct = 97;
+    setEntryStatus('status.loading', 'Compiling shaders…');
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'ready') {
+    entryProgress.setAttribute('aria-valuenow', '100');
+    entryProgressBar.style.width = '100%';
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    setEntryStatus('status.ready');
+  }
+}
+
+function classifyStartupError(error, phase) {
+  if (phase === 'webgl') {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
+  if (detail.includes('webgl')) {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  if (detail.includes('draco') || detail.includes('wasm') || detail.includes('webassembly') || detail.includes('decode')) {
+    return {
+      retryable: true,
+      message: 'Could not decode the city model. Check your connection and try again.',
+    };
+  }
+  if (
+    error instanceof TypeError
+    || error instanceof ProgressEvent
+    || detail.includes('fetch')
+    || detail.includes('network')
+    || detail.includes('http')
+    || detail.includes('status')
+    || detail.includes('load')
+    || detail.includes('abort')
+    || detail.includes('timeout')
+  ) {
+    return {
+      retryable: true,
+      message: 'Could not download the city over the network. Check your connection and try again.',
+    };
+  }
+  return {
+    retryable: true,
+    message: 'Could not load the city right now. Try again in a moment.',
+  };
 }
 
 async function openDistrict() {
+  if (loadingDistrict || worldLoaded) return;
+  loadingDistrict = true;
   applyLocale();
   let pendingCity;
+  let phase = 'webgl';
+  retryLoadButton.hidden = true;
+  entryButton.disabled = true;
+  entryStatus.classList.remove('is-error');
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
     districtPromise.catch(() => {});
-    world = createWorld(canvas, names);
-    world.onStationChime((tr, st) => {
-      if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
-        playBell();
-        if (riding?.vehicle === tr) {
-          showToast(
-            t('toast.stationArrivedTitle', { station: localizeStation(st) }),
-            t('toast.stationArrivedDetail'),
-          );
+    if (!world) {
+      world = createWorld(canvas, names);
+      world.setContextHandlers({
+        onContextLost: pauseRenderLoop,
+        onContextRestored: resumeRenderLoop,
+      });
+      world.onStationChime((tr, st) => {
+        if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
+          playBell();
+          if (riding?.vehicle === tr && !riding.stopRequested) {
+            showToast(
+              t('toast.stationArrivedTitle', { station: localizeStation(st) }),
+              t('toast.stationArrivedDetail'),
+            );
+          }
         }
-      }
-    });
+      });
+    }
+    phase = 'load';
     const districtReady = districtPromise.then(() => {
       drawMap();
       world.initDistrict();
     });
     districtReady.catch(() => {});
-    await world.load(pendingCity);
+    await world.load(pendingCity, updateLoadProgress);
     await districtReady;
-    requestAnimationFrame(tick);
+    worldLoaded = true;
+    renderActive = true;
+    startRenderLoop();
     entryButton.disabled = false;
-    setEntryStatus('status.ready');
   } catch (error) {
     pendingCity?.dispose();
     console.error('Could not load the city:', error);
-    setEntryStatus('status.webglError');
+    const classified = classifyStartupError(error, phase);
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    entryStatus.classList.add('is-error');
+    setEntryStatus(classified.retryable ? 'status.unreachable' : 'status.webglError', classified.retryable ? classified.message : null);
+    retryLoadButton.hidden = !classified.retryable;
+  } finally {
+    loadingDistrict = false;
   }
 }
+
+retryLoadButton.addEventListener('click', () => {
+  void openDistrict();
+});
+
 void openDistrict();

@@ -23,6 +23,9 @@ const MAX_CONNECTIONS = 48;
 const MAX_CONNECTIONS_PER_IP = 6;
 const MAX_PLAYERS_PER_IP = 4;
 const PRE_JOIN_TIMEOUT_MS = 5_000;
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const MAX_MISSED_PONGS = 2;
+const RESUME_TTL_MS = 60_000;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 
@@ -99,6 +102,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? MAX_CONNECTIONS_PER_IP;
   const maxPlayersPerIp = options.maxPlayersPerIp ?? MAX_PLAYERS_PER_IP;
   const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
+  const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const forwardedIpHeader = (options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER).toLowerCase();
 
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
@@ -106,7 +111,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const connectionsByIp = new Map();
   const playersByIp = new Map();
   const preJoinTimers = new Map();
-  const awaitingPong = new WeakSet();
+  const resumeSessions = new Map();
+  const missedPongs = new WeakMap();
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -136,15 +142,85 @@ export function attachRoom(http, publicOrigin, options = {}) {
     if (socket.readyState === WebSocket.OPEN) socket.close(code, message);
   }
 
-  function remove(socket) {
+  function findNearestStandablePlatform(vehicle, x, north) {
+    let nearestPlat = null;
+    let bestD = Infinity;
+    for (const p of vehicle.platforms) {
+      const d = Math.hypot(x - p.x, north - p.north);
+      if (d < bestD && canStand(p.x, p.north, p.floor)) {
+        bestD = d;
+        nearestPlat = p;
+      }
+    }
+    return nearestPlat;
+  }
+
+  function pickSpawnPose(existing) {
+    const [x, north] = spawns.find(([sx, sn]) => existing.every(p => Math.hypot(sx - p.x, sn - p.north) > 0.85)) ?? spawns[0];
+    return { x, north, floor: floorAt(x, north), angle: 0 };
+  }
+
+  function resolveResumePose(record, existing) {
+    const angle = Number.isFinite(record.angle) ? normalizeAngle(record.angle) : 0;
+    if (record.ridingVehicleId) {
+      const vehicle = getTransitVehicle(record.ridingVehicleId);
+      if (vehicle) {
+        const plat = findNearestStandablePlatform(vehicle, record.x, record.north);
+        if (plat) return { x: plat.x, north: plat.north, floor: plat.floor, angle };
+      }
+    }
+    if (
+      Number.isFinite(record.x)
+      && Number.isFinite(record.north)
+      && Number.isFinite(record.floor)
+      && canStand(record.x, record.north, record.floor)
+    ) {
+      return { x: record.x, north: record.north, floor: record.floor, angle };
+    }
+    return pickSpawnPose(existing);
+  }
+
+  function storeResumeSession(peer) {
+    const token = peer.resumeToken;
+    if (!token) return;
+    const prev = resumeSessions.get(token);
+    if (prev) clearTimeout(prev.timer);
+    const timer = setTimeout(() => {
+      resumeSessions.delete(token);
+    }, resumeTtlMs);
+    timer.unref?.();
+    resumeSessions.set(token, {
+      id: peer.player.id,
+      name: peer.player.name,
+      color: peer.player.color,
+      x: peer.player.x,
+      north: peer.player.north,
+      floor: peer.player.floor,
+      angle: peer.player.angle,
+      ridingVehicleId: peer.riding?.vehicle?.id ?? null,
+      timer,
+    });
+  }
+
+  function clearResumeSession(token) {
+    if (!token) return;
+    const record = resumeSessions.get(token);
+    if (!record) return;
+    clearTimeout(record.timer);
+    resumeSessions.delete(token);
+  }
+
+  function remove(socket, { explicitLeave = false } = {}) {
     const peer = players.get(socket);
     if (!peer) return;
     players.delete(socket);
     decrement(playersByIp, peer.ip);
+    if (explicitLeave) clearResumeSession(peer.resumeToken);
+    else storeResumeSession(peer);
     broadcast({ type: 'leave', id: peer.player.id });
   }
 
-  function join(socket, name, ip) {
+  function join(socket, name, ip, resumeToken) {
     const existing = [...players.values()].map(peer => peer.player);
     if (!name) {
       rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
@@ -159,17 +235,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return;
     }
     clearPreJoinTimer(socket);
-    const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
-    const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
-    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0, mic: false, speaking: false };
+    const record = typeof resumeToken === 'string' && resumeToken ? resumeSessions.get(resumeToken) : null;
+    let resumed = false;
+    let pose;
+    let id;
+    let color;
+    if (record) {
+      clearResumeSession(resumeToken);
+      resumed = true;
+      pose = resolveResumePose(record, existing);
+      id = existing.every(p => p.id !== record.id) ? record.id : randomUUID();
+      color = record.color || (COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length]);
+    } else {
+      pose = pickSpawnPose(existing);
+      id = randomUUID();
+      color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
+    }
+    const player = { id, name, color, x: pose.x, north: pose.north, floor: pose.floor, angle: pose.angle, mic: false, speaking: false };
     const idBytes = Buffer.from(player.id, 'ascii');
+    const nextResumeToken = randomUUID();
     const now = performance.now();
     players.set(socket, {
-      player, idBytes, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity, emoteAt: -Infinity,
-      speakingRateAt: now, speakingTokens: SPEAKING_BURST, voiceAt: -Infinity, voiceCredit: 0, riding: null,
+      player, idBytes, ip, resumeToken: nextResumeToken, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity, emoteAt: -Infinity,
+      speakingRateAt: now, speakingTokens: SPEAKING_BURST, mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     increment(playersByIp, ip);
-    send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
+    send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing, resumeToken: nextResumeToken, resumed }));
     broadcast({ type: 'join', player }, socket);
   }
 
@@ -352,7 +443,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }, preJoinTimeoutMs);
     preJoinTimers.set(socket, preJoinTimer);
 
-    socket.on('pong', () => awaitingPong.delete(socket));
+    socket.on('pong', () => missedPongs.set(socket, 0));
     socket.on('error', () => socket.terminate());
     socket.on('close', release);
     socket.on('message', (data, binary) => {
@@ -366,7 +457,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== 'object') return;
       if (!peer) {
-        if (message.type === 'join') join(socket, text(message.name, 24), ip);
+        if (message.type === 'join') {
+          const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
+          join(socket, text(message.name, 24), ip, token);
+        }
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
@@ -388,7 +482,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'leave') {
-        remove(socket);
+        remove(socket, { explicitLeave: true });
         socket.close(1000, 'Left the district');
       }
       if (message.type === 'chat') {
@@ -419,13 +513,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   const heartbeat = setInterval(() => {
     for (const socket of room.clients) {
-      if (awaitingPong.has(socket)) socket.terminate();
-      else if (socket.readyState === WebSocket.OPEN) {
-        awaitingPong.add(socket);
-        socket.ping();
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      const missed = missedPongs.get(socket) ?? 0;
+      if (missed >= MAX_MISSED_PONGS) {
+        socket.terminate();
+        continue;
       }
+      missedPongs.set(socket, missed + 1);
+      socket.ping();
     }
-  }, 15_000).unref();
+  }, heartbeatIntervalMs).unref();
 
   http.on('upgrade', (req, socket, head) => {
     const { host, origin } = req.headers;
@@ -451,6 +548,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     clearInterval(heartbeat);
     for (const timer of preJoinTimers.values()) clearTimeout(timer);
     preJoinTimers.clear();
+    for (const record of resumeSessions.values()) clearTimeout(record.timer);
+    resumeSessions.clear();
     for (const socket of room.clients) socket.terminate();
     room.close();
   };
