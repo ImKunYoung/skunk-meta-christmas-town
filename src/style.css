@@ -48,6 +48,9 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
 .voice-icon { width: 14px; height: 14px; display: none; flex: none; }
 .avatar-name[data-mic="true"][data-speaking="false"] .voice-icon-mic { display: block; color: #ffc174; }
 .avatar-name[data-speaking="true"] .voice-icon-speaking { display: block; color: #45dfa4; }
+.avatar-name[data-muted="true"] { border-color: #e66559aa; opacity: .85; }
+.avatar-name[data-muted="true"] .voice-icon-speaking { display: none; }
+.avatar-name[data-muted="true"] .voice-icon-mic { display: block; color: #f28b82; }
 .npc-tag {
   font-size: 11px; padding: 3px 8px; background: #1c1130d9; color: #ffe7bf;
   border-style: dashed; opacity: 0.92;
@@ -193,6 +196,17 @@ input::placeholder { color: #a993aa; opacity: 1; }
 #roster li[data-mic="true"][data-speaking="false"] .voice-icon-mic { display: block; color: var(--dim); }
 #roster li[data-own="true"][data-mic="true"][data-speaking="false"] .voice-icon-mic { color: #9de0bd; }
 #roster li[data-speaking="true"] .voice-icon-speaking { display: block; color: #45dfa4; }
+#roster li[data-muted="true"] { background: #e6655914; }
+#roster li[data-muted="true"] .voice-icon-speaking { display: none; }
+#roster li[data-muted="true"] .voice-icon-mic { display: block; color: #f28b82; }
+.roster-mute {
+  flex: none; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600;
+  color: var(--dim); background: #261b39; border: 1px solid #e9b28638;
+}
+.roster-mute:hover { color: var(--cream); border-color: #f6ba7075; }
+.roster-mute[aria-pressed="true"] {
+  color: #ffb8b2; background: #4a1e28; border-color: #e6655988;
+}
 .roster-locate {
   flex: none; padding: 3px 8px; border-radius: 999px; border: 1px solid #f6ba7066; background: #f6ba701a;
   color: #ffdc9e; font-size: 10px; font-weight: 700; letter-spacing: .04em;

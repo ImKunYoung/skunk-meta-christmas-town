@@ -143,6 +143,32 @@ test('the room relays only valid microphone frames while enabled, never back to 
   assert.equal(b.voiceFrames.length, 1);
 });
 
+test('the room includes mic state in welcome and join payloads and broadcasts mic toggles', async t => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Sol');
+  assert.equal(a.welcome.self.mic, false);
+
+  const b = await connect(origin, 'Luna');
+  assert.equal(b.welcome.self.mic, false);
+  assert.equal(b.welcome.players[0].mic, false);
+  const bJoined = await a.take('join');
+  assert.equal(bJoined.player.mic, false);
+
+  a.send({ type: 'mic', enabled: true });
+  const micOn = await b.take('voice');
+  assert.deepEqual(micOn, { type: 'voice', id: a.welcome.self.id, mic: true, speaking: false });
+
+  const c = await connect(origin, 'Dante');
+  const solInWelcome = c.welcome.players.find(p => p.id === a.welcome.self.id);
+  const lunaInWelcome = c.welcome.players.find(p => p.id === b.welcome.self.id);
+  assert.equal(solInWelcome.mic, true);
+  assert.equal(lunaInWelcome.mic, false);
+
+  a.send({ type: 'mic', enabled: false });
+  assert.deepEqual(await b.take('voice'), { type: 'voice', id: a.welcome.self.id, mic: false, speaking: false });
+  assert.deepEqual(await c.take('voice'), { type: 'voice', id: a.welcome.self.id, mic: false, speaking: false });
+});
+
 test('voice fades in three dimensions and is silent starting at 12 metres', () => {
   const a = { x: 0, north: 0 };
   assert.equal(voiceVolume(a, { x: 0, north: 3 }, 0), 255);

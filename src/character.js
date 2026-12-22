@@ -47,6 +47,7 @@ export function createCharacter(scene, names, player) {
 
   const label = document.createElement('span');
   label.className = 'avatar-name';
+  if (label.dataset) label.dataset.visitorId = player.id;
   label.style.setProperty('--avatar-color', player.color);
   if (typeof label.append === 'function' && typeof document.createElementNS === 'function') {
     const nameText = document.createElement('span');
@@ -60,10 +61,11 @@ export function createCharacter(scene, names, player) {
   } else {
     label.textContent = player.name;
   }
-  function setVoice({ mic = false, speaking = false } = {}) {
+  function setVoice({ mic = false, speaking = false, muted = false } = {}) {
     if (!label.dataset) return;
     label.dataset.mic = String(Boolean(mic));
-    label.dataset.speaking = String(Boolean(mic && speaking));
+    label.dataset.muted = String(Boolean(muted));
+    label.dataset.speaking = String(Boolean(mic && speaking && !muted));
   }
   setVoice(player);
   label.hidden = true;

@@ -26,6 +26,25 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  const mutedPeers = new Set();
+
+  function isPeerMuted(id) {
+    return mutedPeers.has(id);
+  }
+
+  function setPeerMuted(id, nextMuted) {
+    if (nextMuted) {
+      mutedPeers.add(id);
+      scheduled.delete(id);
+    } else {
+      mutedPeers.delete(id);
+    }
+    return mutedPeers.has(id);
+  }
+
+  function togglePeerMuted(id) {
+    return setPeerMuted(id, !mutedPeers.has(id));
+  }
 
   function setBlocked(next) {
     if (blocked === next) return;
@@ -245,6 +264,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     if (blocked) setBlocked(false);
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
+    if (mutedPeers.has(id)) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
     if (next - now > MAX_QUEUE) return;
@@ -264,6 +284,9 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     get muted() { return muted; },
     setMuted,
     toggleMute,
+    isPeerMuted,
+    setPeerMuted,
+    togglePeerMuted,
     unlock: resume,
     toggle,
     receive,
@@ -274,12 +297,16 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     setInputDevice,
     get volume() { return volume; },
     get inputDeviceId() { return selectedDeviceId; },
-    forget: id => scheduled.delete(id),
+    forget(id) {
+      scheduled.delete(id);
+      mutedPeers.delete(id);
+    },
     close() {
       connection = null;
       stop();
       setBlocked(false);
       scheduled.clear();
+      mutedPeers.clear();
       if (context) void context.close();
     },
   };

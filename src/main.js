@@ -1180,10 +1180,16 @@ function locateVisitor(id) {
 
 function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
-  const speaking = Boolean(micOn && player.speaking);
+  const own = Boolean(self && self.id === player.id);
+  const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
+  const speaking = Boolean(micOn && player.speaking && !muted);
   row.item.dataset.mic = String(micOn);
   row.item.dataset.speaking = String(speaking);
-  if (speaking) {
+  row.item.dataset.muted = String(muted);
+  if (muted) {
+    row.voiceBadge.removeAttribute('aria-hidden');
+    row.voiceBadge.setAttribute('aria-label', 'Muted locally');
+  } else if (speaking) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
   } else if (micOn) {
@@ -1193,6 +1199,22 @@ function updateRosterRowVoice(row, player) {
     row.voiceBadge.removeAttribute('aria-label');
     row.voiceBadge.setAttribute('aria-hidden', 'true');
   }
+  if (row.muteButton) {
+    const label = `${muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    row.muteButton.setAttribute('aria-pressed', String(muted));
+    row.muteButton.setAttribute('aria-label', label);
+    row.muteButton.title = label;
+    row.muteButton.textContent = muted ? 'Unmute' : 'Mute';
+  }
+}
+
+function syncVisitorMute(id) {
+  const peer = others.get(id);
+  if (!peer) return;
+  const muted = Boolean(voice?.isPeerMuted?.(id));
+  world.setVoice(id, { mic: Boolean(peer.mic), speaking: Boolean(peer.speaking), muted });
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
 }
 
 function visitorRow(player, own) {
@@ -1226,17 +1248,26 @@ function visitorRow(player, own) {
 
   item.append(dot, info, voiceBadge);
 
+  let muteButton = null;
   let locateBtn = null;
   if (!own) {
+    muteButton = document.createElement('button');
+    muteButton.type = 'button';
+    muteButton.className = 'roster-mute';
+    muteButton.addEventListener('click', () => {
+      voice?.togglePeerMuted?.(player.id);
+      syncVisitorMute(player.id);
+    });
+
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
     locateBtn.textContent = 'Locate';
     locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
-    item.append(locateBtn);
+    item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, locateBtn };
+  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1364,7 +1395,7 @@ function applyVoiceState(id, mic, speaking) {
   if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
   peer.mic = nextMic;
   peer.speaking = nextSpeaking;
-  world.setVoice(id, peer);
+  world.setVoice(id, { mic: peer.mic, speaking: peer.speaking, muted: Boolean(voice?.isPeerMuted?.(id)) });
   updatePresence();
 }
 
