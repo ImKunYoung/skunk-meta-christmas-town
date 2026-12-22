@@ -299,6 +299,44 @@ test('the configured HTTPS origin can join and chat through the proxy, but the H
   assert.match(error.message, /403/);
 });
 
+test('chat broadcasts include sender id and emotes validate allowed IDs with a 1000 ms cooldown', async t => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  a.send({ type: 'chat', text: 'Hola plaza!' });
+  const chatA = await a.take('chat');
+  const chatB = await b.take('chat');
+  assert.equal(chatA.id, a.welcome.self.id);
+  assert.equal(chatB.id, a.welcome.self.id);
+  assert.equal(chatB.text, 'Hola plaza!');
+
+  // Unknown or non-string emotes are ignored.
+  a.send({ type: 'emote', emote: 'backflip' });
+  a.send({ type: 'emote', emote: 42 });
+  a.send({ type: 'emote', emote: 'wave' });
+  const emoteA = await a.take('emote');
+  const emoteB = await b.take('emote');
+  assert.deepEqual(emoteA, { type: 'emote', id: a.welcome.self.id, emote: 'wave' });
+  assert.deepEqual(emoteB, { type: 'emote', id: a.welcome.self.id, emote: 'wave' });
+
+  // Rapid spam within 1000 ms is throttled, while another peer can emote immediately.
+  a.send({ type: 'emote', emote: 'clap' });
+  b.send({ type: 'emote', emote: 'heart' });
+  const peerEmoteA = await a.take('emote');
+  const peerEmoteB = await b.take('emote');
+  assert.deepEqual(peerEmoteA, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
+  assert.deepEqual(peerEmoteB, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
+  assert.equal(b.inbox.filter(p => p.type === 'emote').length, 0, 'throttled emote must not be broadcast');
+
+  // After 1000 ms cooldown, the original peer can send another valid emote.
+  await delay(1050);
+  a.send({ type: 'emote', emote: 'cheer' });
+  const cheerB = await b.take('emote');
+  assert.deepEqual(cheerB, { type: 'emote', id: a.welcome.self.id, emote: 'cheer' });
+});
+
 const CROWN_HUB_WAYPOINTS = [
   [0, 30], [0, 48], [0, 54], [0, 64], [0, 74],
   [10, 77], [16, 80], [21, 80], [28, 80], [28, 95], [28, 98],
@@ -679,4 +717,36 @@ test('room-full join delivers an error packet and closes the rejected socket', a
   assert.match(fullError.message, /full/i);
 
   for (const p of joined) p.wire.terminate();
+});
+
+test('rapid chat messages send chat_rate_limited to the sender without closing the socket or broadcasting', async t => {
+  let fakeNow = 50_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const sender = await connect(origin, 'Sol');
+  const observer = await connect(origin, 'Luna');
+  await sender.take('join');
+
+  sender.send({ type: 'chat', text: 'First greeting' });
+  assert.equal((await sender.take('chat')).text, 'First greeting');
+  assert.equal((await observer.take('chat')).text, 'First greeting');
+
+  // Send a second message only 100 ms later (within the 420 ms CHAT_INTERVAL).
+  fakeNow += 100;
+  sender.send({ type: 'chat', text: 'Too fast!' });
+  const limited = await sender.take('chat_rate_limited');
+  assert.equal(limited.type, 'chat_rate_limited');
+  assert.ok(limited.retryAfterMs > 0 && limited.retryAfterMs <= 320, `expected retryAfterMs in (0, 320], got ${limited.retryAfterMs}`);
+  assert.equal(typeof limited.message, 'string');
+  assert.ok(limited.message.length > 0);
+  assert.equal(sender.wire.readyState, WebSocket.OPEN, 'rate-limited sender socket must remain open');
+
+  // After the cooldown passes, another chat message succeeds and only the allowed messages reach the observer.
+  fakeNow += 350;
+  sender.send({ type: 'chat', text: 'After cooldown' });
+  assert.equal((await sender.take('chat')).text, 'After cooldown');
+  assert.equal((await observer.take('chat')).text, 'After cooldown');
+  assert.equal(observer.inbox.filter(m => m.type === 'chat_rate_limited').length, 0);
+  assert.equal(observer.inbox.filter(m => m.type === 'chat').length, 0);
 });

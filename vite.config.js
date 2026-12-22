@@ -15,9 +15,11 @@ const DEV_DISTRICT_PATH = '/assets/district-client.json';
 
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
+  const doorwayCount = Array.isArray(data.entrances) ? data.entrances.length : 0;
   delete data.entrances;
   delete data.interiors;
   delete data.spawns;
+  data.doorwayCount = doorwayCount;
   const source = JSON.stringify(data);
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 8);
   const fileName = `assets/district-client-${hash}.json`;
