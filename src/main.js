@@ -1,7 +1,7 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
-import { createWorld } from './world.js';
+import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
@@ -20,6 +20,7 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 const hud = get('hud');
+const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
@@ -45,6 +46,12 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const audioSettings = get('audio-settings');
+const micDeviceSelect = get('mic-device');
+const musicVolumeInput = get('music-volume');
+const musicVolumeValue = get('music-volume-value');
+const voiceVolumeInput = get('voice-volume');
+const voiceVolumeValue = get('voice-volume-value');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 
@@ -103,7 +110,37 @@ const captions = {
   'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
 };
 
+const AUDIO_STORAGE_KEYS = {
+  musicVolume: 'coco.musicVolume',
+  voiceVolume: 'coco.voiceVolume',
+  micDeviceId: 'coco.micDeviceId',
+};
+
+function readStorage(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore unavailable or quota-limited storage.
+  }
+}
+
+function parseSavedVolume(raw) {
+  if (raw === null) return 1;
+  const num = Number(raw);
+  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+}
+
 const cocoAudio = createCocoAudio();
+let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
+let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let world;
 let socket;
 let voice;
@@ -160,6 +197,37 @@ function updateAudioButton() {
 }
 cocoAudio.onStateChange(updateAudioButton);
 updateAudioButton();
+
+function syncVolumeControls() {
+  const musicPct = Math.round(cocoAudio.musicVolume * 100);
+  musicVolumeInput.value = String(musicPct);
+  musicVolumeValue.textContent = `${musicPct}%`;
+  const voicePct = Math.round(voiceVolume * 100);
+  voiceVolumeInput.value = String(voicePct);
+  voiceVolumeValue.textContent = `${voicePct}%`;
+}
+
+async function refreshMicDevices() {
+  if (!voice) return;
+  const devices = await voice.listInputDevices();
+  const options = [new Option('Default microphone', '')];
+  const seen = new Set(['', 'default']);
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    options.push(new Option(device.label, device.deviceId));
+  }
+  micDeviceSelect.replaceChildren(...options);
+  const activeId = voice.inputDeviceId || savedMicDeviceId;
+  if (activeId && seen.has(activeId)) {
+    micDeviceSelect.value = activeId;
+  } else {
+    micDeviceSelect.value = '';
+  }
+}
+
+cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
+syncVolumeControls();
 
 function showToast(title, detail) {
   eventToast.replaceChildren();
@@ -565,7 +633,7 @@ function arrive(packet) {
   document.body.classList.add('in-world');
   window.scrollTo(0, 0);
   updateAudioButton();
-  focusWorld();
+  hudTitle.focus({ preventScroll: true });
 }
 
 function showMic(state, message = '') {
@@ -573,11 +641,19 @@ function showMic(state, message = '') {
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
   micStatus.textContent = message;
+  if (state === 'on') {
+    if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+      savedMicDeviceId = '';
+      writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+    }
+    void refreshMicDevices();
+  }
 }
 
 function returnToLanding(message) {
   clearInput();
   releaseLook();
+  cocoAudio.suspend();
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -598,6 +674,7 @@ function returnToLanding(message) {
   others.clear();
   roster.replaceChildren();
   roster.parentElement.open = false;
+  audioSettings.open = false;
   chatInput.value = '';
   clearChatStatus();
   chatLog.replaceChildren();
@@ -622,6 +699,9 @@ get('join-form').addEventListener('submit', event => {
   connection.binaryType = 'arraybuffer';
   socket = connection;
   voice = createVoice(connection, showMic);
+  voice.setVolume(voiceVolume);
+  if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
+  void refreshMicDevices();
   connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
   connection.addEventListener('close', () => {
     if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
@@ -688,6 +768,31 @@ window.addEventListener('keydown', () => {
   if (!self) return;
   cocoAudio.unlock();
 }, { passive: true });
+audioSettings.addEventListener('toggle', () => {
+  if (audioSettings.open) void refreshMicDevices();
+});
+musicVolumeInput.addEventListener('input', () => {
+  const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
+  const pct = Math.round(level * 100);
+  musicVolumeValue.textContent = `${pct}%`;
+  writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
+});
+voiceVolumeInput.addEventListener('input', () => {
+  const num = Number(voiceVolumeInput.value) / 100;
+  voiceVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : voiceVolume;
+  voice?.setVolume(voiceVolume);
+  const pct = Math.round(voiceVolume * 100);
+  voiceVolumeValue.textContent = `${pct}%`;
+  writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
+});
+micDeviceSelect.addEventListener('change', () => {
+  savedMicDeviceId = micDeviceSelect.value;
+  writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
+  void voice?.setInputDevice(savedMicDeviceId);
+});
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  void refreshMicDevices();
+});
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
@@ -724,16 +829,26 @@ window.addEventListener('keydown', event => {
     if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
       document.activeElement.blur();
     }
+    audioSettings.open = false;
     releaseLook();
     return;
   }
-  if (event.target instanceof HTMLInputElement) return;
+  if (
+    event.target instanceof HTMLInputElement
+    || event.target instanceof HTMLSelectElement
+    || event.target instanceof HTMLTextAreaElement
+  ) return;
+  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    void voice?.toggle();
+    return;
+  }
   if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
     triggerInteraction();
     return;
   }
-  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
+  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
@@ -925,7 +1040,9 @@ function tick(time) {
 }
 
 async function openDistrict() {
+  let pendingCity;
   try {
+    pendingCity = preloadCity();
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -935,11 +1052,12 @@ async function openDistrict() {
         }
       }
     });
-    await world.load();
+    await world.load(pendingCity);
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
+    pendingCity?.dispose();
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
   }

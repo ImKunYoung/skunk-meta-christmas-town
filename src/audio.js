@@ -355,6 +355,7 @@ export function createCocoAudio() {
   let muted = false;
   let lastActive = false;
   const stateListeners = new Set();
+  let musicVolume = 1;
 
   function isActive() {
     return !muted && ctx?.state === 'running';
@@ -371,6 +372,11 @@ export function createCocoAudio() {
     if (typeof listener !== 'function') return () => {};
     stateListeners.add(listener);
     return () => stateListeners.delete(listener);
+  }
+
+  function clampVolume(level) {
+    const num = Number(level);
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : musicVolume;
   }
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
@@ -479,7 +485,7 @@ export function createCocoAudio() {
       comp.release.value = 0.18;
 
       master = ctx.createGain();
-      master.gain.value = muted ? 0.0 : 0.85;
+      master.gain.value = muted ? 0.0 : 0.85 * musicVolume;
       master.connect(comp).connect(ctx.destination);
 
       bgmBus = ctx.createGain();
@@ -1234,35 +1240,66 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
-  function toggleMute() {
-    const wasRunning = ctx?.state === 'running';
-    if (!wasRunning) {
-      muted = false;
-      ensureContext();
-    } else {
-      muted = !muted;
-    }
+  function setMuted(nextMuted) {
+    muted = Boolean(nextMuted);
     if (master && ctx) {
-      master.gain.setTargetAtTime(muted ? 0.0 : 0.85, ctx.currentTime, 0.05);
+      master.gain.setTargetAtTime(muted ? 0.0 : 0.85 * musicVolume, ctx.currentTime, 0.05);
     }
     notifyStateChange();
     return muted;
   }
 
+  function setMusicVolume(level) {
+    musicVolume = clampVolume(level);
+    if (master && ctx && !muted) {
+      master.gain.setTargetAtTime(0.85 * musicVolume, ctx.currentTime, 0.05);
+    }
+    return musicVolume;
+  }
+
+  function toggleMute() {
+    const wasRunning = ctx?.state === 'running';
+    if (!wasRunning) {
+      ensureContext();
+      return setMuted(false);
+    }
+    return setMuted(!muted);
+  }
   function unlock() {
     ensureContext();
   }
 
+  function suspend() {
+    for (const st of Object.values(themeState)) {
+      st.gain = 0;
+      st.targetGain = 0;
+      st.pan = 0;
+      st.targetPan = 0;
+    }
+    npcTimers.clear();
+    footstepDist = 0;
+    activeSpeakerName = '';
+    activeThemeName = '';
+    if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
+      void ctx.suspend().then(notifyStateChange, notifyStateChange);
+    }
+    notifyStateChange();
+  }
+
   return {
     unlock,
+    suspend,
     update,
     stepMovement,
     playNotes,
     playBell,
+    setMuted,
+    setMusicVolume,
     toggleMute,
     onStateChange,
     get active() { return isActive(); },
     get muted() { return muted; },
+    get musicVolume() { return musicVolume; },
     get activeSpeaker() { return activeSpeakerName; },
     get activeTheme() { return activeThemeName; },
     get speakerCount() { return speakerDefs.length; },
