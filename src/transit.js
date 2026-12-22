@@ -464,7 +464,10 @@ export function createTransitSystem(scene) {
             x: st.track[0],
             north: st.track[1],
             floor: st.platform[2],
-            label: `${localizeStation(st)} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+            label: t('transit.nextTrolleyEta', {
+              station: localizeStation(st),
+              seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
+            }),
           });
         }
       }
@@ -513,7 +516,10 @@ export function createTransitSystem(scene) {
               x: term.platform[0],
               north: term.platform[1],
               floor: term.platform[2],
-              label: `${localizeCableCar(line)} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+              label: t('transit.cableCarEta', {
+                line: localizeCableCar(line),
+                seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
+              }),
             });
           }
         }

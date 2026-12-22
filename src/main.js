@@ -233,6 +233,7 @@ let voice;
 let self;
 let micState = 'off';
 let micMessage = '';
+let micMessageKey = null;
 let voiceBlocked = false;
 let dirty = false;
 let lastMove = 0;
@@ -244,6 +245,7 @@ const renderedChatKeys = new Set();
 const chatTimeFormatters = new Map();
 let selfEmoteTimer;
 let activeSelfEmote = null;
+let connectionBannerState = null;
 let place;
 let drag;
 let stick;
@@ -405,7 +407,7 @@ function applyLocale() {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
   for (const el of document.querySelectorAll('[data-i18n-title]')) {
-    el.setAttribute('title', t(el.dataset.i18nTitle));
+    el.title = t(el.dataset.i18nTitle);
   }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -413,15 +415,15 @@ function applyLocale() {
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
+  updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
-  updateMotionButton();
   updateTouchModeButton();
   voiceRangeHint.textContent = t('voice.rangeHint', {
     full: FULL_VOLUME_METRES,
     silent: SILENT_METRES,
   });
-  showMic(micState, micMessage);
+  showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
@@ -429,7 +431,9 @@ function applyLocale() {
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
     emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
   }
-  lastPromptKey = null;
+  renderConnectionBanner();
+  lastPromptKey = '';
+  lastEtaText = '';
   if (self) {
     updatePresence();
     place = undefined;
@@ -441,7 +445,7 @@ function applyLocale() {
   }
   districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
-  districtMap.refreshLocale?.();
+  districtMap?.refreshLocale?.();
   updateInvitePreview();
 }
 
@@ -696,9 +700,10 @@ function renderMicStatus() {
     micStatus.textContent = t('voice.playbackBlocked');
     return;
   }
-  if (micMessage) {
+  const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
+  if (activeMicMessage) {
     micStatus.dataset.tone = 'error';
-    micStatus.textContent = micMessage;
+    micStatus.textContent = activeMicMessage;
     return;
   }
   if (micState === 'on') {
@@ -879,10 +884,12 @@ function checkInteractions() {
     if (pose.nearStation) {
       label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
     } else {
-      const nextName = pose.nextStation ? localizeStation(pose.nextStation) : 'Next Station';
+      const nextName = pose.nextStation
+        ? localizeStation(pose.nextStation)
+        : t('transit.nextStationFallback');
       label = riding.stopRequested
-        ? `Stop requested · ${nextName} (Cancel)`
-        : `Request stop · Next: ${nextName}`;
+        ? t('prompt.stopRequested', { station: nextName })
+        : t('prompt.requestStop', { station: nextName });
     }
     setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
     world.setMood('outdoor');
@@ -1140,18 +1147,17 @@ function triggerInteraction() {
     }
     riding.stopRequested = !riding.stopRequested;
     const pose = world.transit.getRiderPose(riding);
-    const nextName = pose.nextStation ? localizeStation(pose.nextStation) : '다음 승강장';
+    const nextName = pose.nextStation
+      ? localizeStation(pose.nextStation)
+      : t('transit.nextStationFallback');
     if (riding.stopRequested) {
       playBell();
       showToast(
-        'Stop requested · 하차 예약됨',
-        `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`,
+        t('toast.stopRequestedTitle'),
+        t('toast.stopRequestedDetail', { station: nextName }),
       );
     } else {
-      showToast(
-        'Stop request canceled · 하차 예약 취소',
-        '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.',
-      );
+      showToast(t('toast.stopCanceledTitle'), t('toast.stopCanceledDetail'));
     }
     checkInteractions();
     return;
@@ -1281,7 +1287,7 @@ const districtMap = createDistrictMap({
     if (roster.closest('details')) roster.closest('details').open = false;
   },
   onWaypointReached: (target) => {
-    showToast(t('toast.waypointReached'), target.title);
+    showToast(t('toast.waypointReachedTitle'), target.title);
   },
   onTeleport: requestTeleport,
 });
@@ -1302,7 +1308,9 @@ function voiceBadgeIcon(symbolId, className) {
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
   const area = districtOf(player.x, player.north, player.floor);
-  return area === 'Land of the Dead' ? t('hud.brandTitle') : localizeRegion(area).location;
+  return area === 'Land of the Dead'
+    ? t('hud.brandTitle')
+    : localizeRegion(area).location || t('hud.exploringDistrict');
 }
 
 function locateVisitor(id) {
@@ -1317,8 +1325,8 @@ function locateVisitor(id) {
     Math.abs(deltaFloor) < 0.8
       ? t('locate.sameLevel')
       : deltaFloor > 0
-        ? t('locate.above', { delta: Math.abs(deltaFloor).toFixed(1) })
-        : t('locate.below', { delta: Math.abs(deltaFloor).toFixed(1) });
+        ? t('locate.above', { meters: Math.abs(deltaFloor).toFixed(1) })
+        : t('locate.below', { meters: Math.abs(deltaFloor).toFixed(1) });
   const area = areaFor(target, false);
 
   const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
@@ -1328,8 +1336,8 @@ function locateVisitor(id) {
   }
   updatePlace();
   showToast(
-    t('locate.title', { name: target.name }),
-    t('locate.detail', { area, distance, elevation }),
+    t('toast.locatingTitle', { name: target.name }),
+    t('toast.locatingDetail', { area, distance, elevation }),
   );
 }
 
@@ -1356,16 +1364,16 @@ function updateRosterRowVoice(row, player) {
   }
   if (row.muteButton) {
     const label = muted
-      ? t('roster.unmuteAria', { name: player.name })
-      : t('roster.muteAria', { name: player.name });
+      ? t('hud.unmutePeerAria', { name: player.name })
+      : t('hud.mutePeerAria', { name: player.name });
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? t('roster.unmute') : t('roster.mute');
+    row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
   }
   if (row.locateBtn) {
-    row.locateBtn.textContent = t('roster.locate');
-    row.locateBtn.setAttribute('aria-label', t('roster.locateAria', { name: player.name }));
+    row.locateBtn.textContent = t('hud.locate');
+    row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
   }
 }
 
@@ -1434,8 +1442,8 @@ function visitorRow(player, own) {
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
-    locateBtn.textContent = t('roster.locate');
-    locateBtn.setAttribute('aria-label', t('roster.locateAria', { name: player.name }));
+    locateBtn.textContent = t('hud.locate');
+    locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
 
     jumpBtn = document.createElement('button');
@@ -1637,11 +1645,8 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
-    resolvedArea = area
-      ? localizeRegion(area).location
-      : place
-        ? localizeRegion(place).location
-        : t('hud.exploringDistrict');
+    const activeArea = area ?? place;
+    resolvedArea = activeArea ? localizeRegion(activeArea).location : t('hud.exploringDistrict');
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
@@ -1797,9 +1802,17 @@ function setChatEnabled(enabled) {
   chatSubmit.disabled = !enabled;
 }
 
+function renderConnectionBanner() {
+  if (!connectionBannerState || connectionBanner.hidden) return;
+  connectionMessage.textContent =
+    connectionBannerState.rawMessage ??
+    t(connectionBannerState.key, connectionBannerState.vars ?? null);
+}
+
 function hideConnectionBanner() {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = null;
   connectionBanner.hidden = true;
   connectionBanner.removeAttribute('data-state');
   connectionMessage.textContent = '';
@@ -1809,19 +1822,21 @@ function hideConnectionBanner() {
 
 function showConnectionBanner(
   state,
-  message,
+  { key = null, vars = null, rawMessage = null } = {},
   { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
 ) {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = { state, key, vars, rawMessage };
   connectionBanner.dataset.state = state;
-  connectionMessage.textContent = message;
+  connectionBanner.hidden = false;
+  renderConnectionBanner();
   connectionActions.hidden = !showActions;
   retryConnectButton.disabled = retryDisabled;
-  connectionBanner.hidden = false;
   if (autoDismissMs > 0) {
     bannerTimer = setTimeout(() => {
       bannerTimer = undefined;
+      connectionBannerState = null;
       connectionBanner.hidden = true;
     }, autoDismissMs);
   }
@@ -1855,10 +1870,10 @@ function arrive(packet, isReconnect = false) {
   if (isReconnect) {
     resetSessionState();
     if (
-      micStatus.textContent === 'Microphone paused while reconnecting.' ||
-      micStatus.textContent === 'Microphone unavailable while reconnecting.'
+      micMessageKey === 'voice.pausedReconnecting' ||
+      micMessageKey === 'voice.unavailableReconnecting'
     ) {
-      showMic('off', '');
+      showMic('off', '', null);
     }
   } else {
     setPadRun(false);
@@ -1907,18 +1922,17 @@ function arrive(packet, isReconnect = false) {
   } else {
     showConnectionBanner(
       'reconnected',
-      packet.resumed
-        ? 'Reconnected at Marigold Bridge · Restored your place.'
-        : 'Reconnected at Marigold Bridge.',
+      { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
       { showActions: false, autoDismissMs: 4500 },
     );
     districtMap.syncVisitors();
   }
 }
 
-function showMic(state, message = '') {
+function showMic(state, message = '', messageKey = null) {
   micState = state;
   micMessage = message;
+  micMessageKey = messageKey;
   const label =
     state === 'pending'
       ? t('hud.micPending')
@@ -1972,22 +1986,27 @@ const reconnect = createReconnectController({
     if (state === 'waiting') {
       showConnectionBanner(
         'reconnecting',
-        `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+        { key: 'connection.waiting', vars: { attempt: attempt + 1, maxAttempts } },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'connecting') {
-      showConnectionBanner('reconnecting', `Reconnecting (attempt ${attempt} of ${maxAttempts})…`, {
-        showActions: true,
-        retryDisabled: true,
-      });
+      showConnectionBanner(
+        'reconnecting',
+        { key: 'connection.connecting', vars: { attempt, maxAttempts } },
+        { showActions: true, retryDisabled: true },
+      );
     } else if (state === 'offline') {
       showConnectionBanner(
         'offline',
-        'Unable to reconnect to the district. Check your connection and try again.',
+        { key: 'connection.offline' },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'error') {
-      showConnectionBanner('offline', errorMessage, { showActions: true, retryDisabled: false });
+      showConnectionBanner(
+        'offline',
+        { rawMessage: errorMessage },
+        { showActions: true, retryDisabled: false },
+      );
     }
   },
 });
@@ -2088,7 +2107,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
       returnToLanding('status.unreachable');
       return;
     }
-    voice?.disconnect('Microphone paused while reconnecting.');
+    voice?.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
     reconnect.handleDisconnect();
   });
 
@@ -2773,18 +2792,25 @@ function walk(dt, time) {
         showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
       } else if (pose.nearStation) {
         showToast(
-          'At platform · 승강장 정차 중',
-          `Press [E] to disembark at ${pose.nearStation.name}.`,
+          t('toast.rideAtPlatformTitle'),
+          t('toast.rideAtPlatformDetail', { station: localizeStation(pose.nearStation) }),
         );
       } else if (riding.stopRequested) {
-        const nextName = pose.nextStation?.name ?? 'the next station';
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
         showToast(
-          'Stop requested · 하차 예약됨',
-          `You will disembark automatically at ${nextName}.`,
+          t('toast.stopRequestedTitle'),
+          t('toast.rideStopRequestedDetail', { station: nextName }),
         );
       } else {
-        const nextName = pose.nextStation?.name ?? 'the next station';
-        showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
+        showToast(
+          t('toast.ridingTransitTitle'),
+          t('toast.ridingTransitDetail', { station: nextName }),
+        );
       }
     }
 
@@ -2971,14 +2997,14 @@ function classifyStartupError(error, phase) {
   if (phase === 'webgl') {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
   if (detail.includes('webgl')) {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   if (
@@ -2989,7 +3015,7 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not decode the city model. Check your connection and try again.',
+      statusKey: 'status.decodeError',
     };
   }
   if (
@@ -3005,12 +3031,12 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not download the city over the network. Check your connection and try again.',
+      statusKey: 'status.networkError',
     };
   }
   return {
     retryable: true,
-    message: 'Could not load the city right now. Try again in a moment.',
+    statusKey: 'status.loadError',
   };
 }
 
@@ -3069,10 +3095,7 @@ async function openDistrict() {
     entryProgress.hidden = true;
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
-    setEntryStatus(
-      classified.retryable ? 'status.unreachable' : 'status.webglError',
-      classified.retryable ? classified.message : null,
-    );
+    setEntryStatus(classified.statusKey);
     retryLoadButton.hidden = !classified.retryable;
   } finally {
     loadingDistrict = false;
