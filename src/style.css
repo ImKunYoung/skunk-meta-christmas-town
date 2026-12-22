@@ -23,6 +23,7 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
 #world, #names { position: fixed; inset: 0; width: 100%; height: 100%; }
 #world { touch-action: none; cursor: grab; }
 #world:active { cursor: grabbing; }
+#world:focus-visible { outline: 3px solid #ffcf87; outline-offset: -3px; }
 #names { pointer-events: none; overflow: hidden; }
 .avatar-name, .npc-tag {
   position: absolute; inset: 0 auto auto 0; max-width: 190px; overflow: hidden; text-overflow: ellipsis;
@@ -105,11 +106,12 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .button-quiet { color: var(--dim); padding: 8px 10px; display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .button-quiet:hover, .collapse:hover { color: var(--cream); }
 .button-quiet svg { width: 15px; height: 15px; }
-#mic-toggle, #audio-toggle { white-space: nowrap; }
-#mic-toggle[aria-pressed="true"], #audio-toggle[aria-pressed="true"] { color: #ffda98; border-color: #f6ba7080; }
+#mic-toggle, #audio-toggle, #shortcuts-toggle { white-space: nowrap; }
+#mic-toggle[aria-pressed="true"], #audio-toggle[aria-pressed="true"], #shortcuts-toggle[aria-pressed="true"] { color: #ffda98; border-color: #f6ba7080; }
 #mic-toggle[aria-pressed="true"] { color: #9de0bd; border-color: #9de0bd80; }
 #mic-toggle:not([data-state="off"]) .mic-slash { display: none; }
 #audio-toggle[data-state="on"] .audio-slash { display: none; }
+#shortcuts-toggle[data-state="on"] .shortcuts-slash { display: none; }
 #mic-status { grid-column: 1 / -1; justify-self: end; margin: 0; }
 #mic-status:empty { padding: 0; border: 0; }
 #mic-status:not(:empty) { padding: 7px 10px; color: var(--cream); font-size: 12px; }
@@ -132,6 +134,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   position: absolute; left: 50%; bottom: 22px; translate: -50% 0; display: flex; gap: 5px; align-items: center;
   padding: 7px 10px; font-size: 10px; white-space: nowrap; color: #dbccdc;
 }
+#walk-hint, #interact-hint { display: inline-flex; gap: 5px; align-items: center; }
 .controls kbd { border: 1px solid #cfa4795e; border-radius: 3px; padding: 1px 4px; color: #f2c593; background: #9f716c2d; }
 .controls b { color: #c38a72; margin: 0 3px; }
 .event-toast {
@@ -184,7 +187,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .route-caption svg { display: none; }
   #route-name { font-size: 8px; }
   .controls { top: 92px; font-size: 9px; padding: 5px; }
-  #audio-label, #mic-label { display: none; }
+  #audio-label, #mic-label, #shortcuts-label { display: none; }
   .presence { gap: 5px; }
   .presence .button-quiet { padding: 8px 9px; }
 }
@@ -197,7 +200,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .presence { gap: 4px; }
   .presence-card summary { padding-inline: 7px; gap: 4px; }
   .presence .button-quiet { padding-inline: 7px; }
-  #mic-label, #audio-label, #leave svg, .presence .chevron { display: none; }
+  #mic-label, #audio-label, #shortcuts-label, #leave svg, .presence .chevron { display: none; }
 }
 @media (pointer: coarse) {
   #hud {

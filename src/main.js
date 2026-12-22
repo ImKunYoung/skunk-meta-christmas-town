@@ -44,17 +44,22 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const shortcutsButton = get('shortcuts-toggle');
+const shortcutsLabel = get('shortcuts-label');
+const walkHint = get('walk-hint');
+const interactHint = get('interact-hint');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 
+const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
-const walkKeys = new Set([
-  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
+const characterWalkKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const navigationKeys = new Set([
+  'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight',
 ]);
 
 const captions = {
@@ -121,6 +126,69 @@ let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
 
+function loadCharacterShortcutsPref() {
+  try {
+    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function saveCharacterShortcutsPref(enabled) {
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
+
+let characterShortcutsEnabled = loadCharacterShortcutsPref();
+
+function isEditableTarget(target) {
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    || (target instanceof HTMLElement && target.isContentEditable);
+}
+
+function hasShortcutModifier(event) {
+  return event.ctrlKey || event.altKey || event.metaKey;
+}
+
+function canUseCharacterShortcuts(event) {
+  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
+  return document.activeElement === canvas || document.pointerLockElement === canvas;
+}
+
+function updateShortcutsUI() {
+  const on = characterShortcutsEnabled;
+  shortcutsButton.dataset.state = on ? 'on' : 'off';
+  shortcutsButton.setAttribute('aria-pressed', String(on));
+  shortcutsLabel.textContent = on ? 'Keys on' : 'Keys off';
+  walkHint.replaceChildren();
+  if (on) {
+    for (const key of ['W', 'A', 'S', 'D']) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      walkHint.append(kbd);
+    }
+    walkHint.append(document.createTextNode(' walk'));
+  } else {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'Arrows';
+    walkHint.append(kbd, document.createTextNode(' walk'));
+  }
+  interactHint.hidden = !on;
+  if (activeAction) setPrompt(activeAction);
+}
+
+function setCharacterShortcuts(enabled, { persist = false } = {}) {
+  characterShortcutsEnabled = enabled;
+  if (persist) saveCharacterShortcutsPref(enabled);
+  if (!enabled) clearInput();
+  updateShortcutsUI();
+}
+
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
 }
@@ -150,12 +218,16 @@ function setPrompt(action) {
   activeAction = action;
   if (!action) {
     spotAction.hidden = true;
+    spotAction.replaceChildren();
     return;
   }
   spotAction.replaceChildren();
-  const kbd = document.createElement('kbd');
-  kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  if (characterShortcutsEnabled) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = 'E';
+    spotAction.append(kbd);
+  }
+  spotAction.append(document.createTextNode(action.label));
   spotAction.hidden = false;
 }
 
@@ -537,6 +609,7 @@ function arrive(packet) {
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
+  canvas.focus({ preventScroll: true });
 }
 
 function showMic(state, message = '') {
@@ -642,6 +715,10 @@ audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
   updateAudioButton();
 });
+shortcutsButton.addEventListener('click', () => {
+  setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
+});
+updateShortcutsUI();
 window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
 window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 
@@ -670,23 +747,33 @@ window.addEventListener('keydown', event => {
     releaseLook();
     return;
   }
-  if (event.target instanceof HTMLInputElement) return;
-  if (event.code === 'KeyE' && activeAction) {
-    event.preventDefault();
-    triggerInteraction();
+  if (isEditableTarget(event.target)) return;
+  if (event.code === 'KeyE') {
+    if (activeAction && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      triggerInteraction();
+    }
     return;
   }
   if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
+    return;
   }
-  if (!walkKeys.has(event.code)) return;
+  if (characterWalkKeys.has(event.code)) {
+    if (!canUseCharacterShortcuts(event)) return;
+    event.preventDefault();
+    keys.add(event.code);
+    return;
+  }
+  if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return;
   event.preventDefault();
   keys.add(event.code);
 });
 window.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', clearInput);
+canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
@@ -757,6 +844,7 @@ function aim(dx, dy) {
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
   if (document.activeElement === chatInput) chatInput.blur();
+  canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {

@@ -33,9 +33,13 @@
       <symbol id="icon-compass" viewBox="0 0 24 24">
         <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-keys" viewBox="0 0 24 24">
+        <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M6.5 9.5h1m3 0h1m3 0h1m3 0h1M6.5 12.5h1m3 0h1m3 0h1m3 0h1M8 15.5h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </symbol>
     </svg>
 
-    <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
+    <canvas id="world" tabindex="0" aria-label="The three-dimensional Land of the Dead"></canvas>
     <div id="names" aria-hidden="true"></div>
 
     <main id="arrival" class="arrival">
@@ -77,6 +81,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="mic-label">Mic off</span>
           </button>
+          <button id="shortcuts-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Character key shortcuts" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span id="shortcuts-label">Keys on</span>
+          </button>
           <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
         </div>
         <p id="mic-status" class="plaque" role="status"></p>
@@ -114,7 +122,7 @@
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
+      <div class="controls plaque" aria-label="Movement controls"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span> <b>·</b> <kbd>Shift</kbd> run <span id="interact-hint"><b>·</b> <kbd>E</kbd> interact</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
