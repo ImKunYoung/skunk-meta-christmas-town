@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
-import { CABLE_CABIN_OFFSET_Y, getTransitVehicle } from '../shared/transit.js';
+import { moveFloor } from '../shared/navigation.js';
+import { CABLE_CABIN_OFFSET_Y, getTransitVehicle, isPositionOnVehicleRoute } from '../shared/transit.js';
 import { FULL_VOLUME_METRES, SILENT_METRES, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 
 async function start(t, port = 0, publicOrigin, options) {
@@ -950,4 +951,173 @@ test('rapid chat messages send chat_rate_limited to the sender without closing t
   assert.equal((await observer.take('chat')).text, 'After cooldown');
   assert.equal(observer.inbox.filter(m => m.type === 'chat_rate_limited').length, 0);
   assert.equal(observer.inbox.filter(m => m.type === 'chat').length, 0);
+});
+
+test('move floods skip moveFloor on duplicate poses, rate limits, credit violations, and exhausted correction tokens', async t => {
+  let fakeNow = 60_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = ms => { fakeNow += ms; };
+
+  let moveFloorCalls = 0;
+  const { origin } = await start(t, 0, null, {
+    moveFloor: (...args) => {
+      moveFloorCalls += 1;
+      return moveFloor(...args);
+    },
+  });
+  const sender = await connect(origin, 'Sender');
+  const observer = await connect(origin, 'Observer');
+  await sender.take('join');
+
+  // Walk to (3, 3, 0), adjacent to a wall at (4, 3).
+  const pos = await walkWaypoints(sender, observer, [[3, 3]], advanceClock);
+  assert.equal(pos.x, 3);
+  assert.equal(pos.north, 3);
+
+  async function syncBarrier(label) {
+    sender.send({ type: 'chat', text: label });
+    await observer.take('chat');
+    advanceClock(500);
+  }
+
+  // 1. 200 duplicate poses must not call moveFloor or broadcast.
+  advanceClock(500);
+  moveFloorCalls = 0;
+  observer.inbox.length = 0;
+  sender.inbox.length = 0;
+  for (let i = 0; i < 200; i++) {
+    sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0 });
+  }
+  await syncBarrier('dup-move-barrier');
+  assert.equal(moveFloorCalls, 0, 'duplicate poses must return before moveFloor');
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 0);
+  assert.equal(sender.inbox.filter(m => m.type === 'position').length, 0);
+
+  // 2. 50 rapid distinct valid moves at a fixed timestamp only run moveFloor for the MOVE_BURST (3) allowance.
+  moveFloorCalls = 0;
+  observer.inbox.length = 0;
+  for (let i = 1; i <= 50; i++) {
+    sender.send({ type: 'move', x: pos.x, north: pos.north, angle: i * 0.05 });
+  }
+  await syncBarrier('rate-limited-move-barrier');
+  assert.equal(moveFloorCalls, 3, 'rate-limited moves must skip moveFloor after burst exhaustion');
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 3);
+
+  // 3. Credit-violating moves (> MAX_CREDIT) reject before moveFloor and cap position corrections to MOVE_BURST (3).
+  moveFloorCalls = 0;
+  sender.inbox.length = 0;
+  for (let i = 0; i < 20; i++) {
+    sender.send({ type: 'move', x: pos.x, north: pos.north + 5, angle: 0 });
+  }
+  await syncBarrier('credit-violation-barrier');
+  assert.equal(moveFloorCalls, 0, 'credit violations must return before moveFloor');
+  assert.equal(sender.inbox.filter(m => m.type === 'position').length, 3, 'position corrections must be capped to MOVE_BURST');
+
+  // 4. Invalid wall moves (within MAX_CREDIT) gate moveFloor and position replies once correctionTokens are exhausted,
+  //    without draining moveTokens.
+  moveFloorCalls = 0;
+  sender.inbox.length = 0;
+  observer.inbox.length = 0;
+  for (let i = 0; i < 20; i++) {
+    sender.send({ type: 'move', x: pos.x + 1, north: pos.north, angle: 0 });
+  }
+  // Advance only 40ms (1 correction token refilled), then verify all 3 moveTokens are still available via 1 valid move.
+  await syncBarrier('wall-flood-barrier');
+  assert.equal(moveFloorCalls, 3, 'invalid wall flood must gate moveFloor after correctionTokens are exhausted');
+  assert.equal(sender.inbox.filter(m => m.type === 'position').length, 3, 'invalid wall flood must emit at most MOVE_BURST corrections');
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 0);
+
+  // Verify 2 rejected wall moves at a fixed timestamp still preserve all 3 moveTokens for immediate valid moves.
+  moveFloorCalls = 0;
+  sender.inbox.length = 0;
+  observer.inbox.length = 0;
+  sender.send({ type: 'move', x: pos.x + 1, north: pos.north, angle: 0 });
+  sender.send({ type: 'move', x: pos.x + 1, north: pos.north, angle: 0 });
+  sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0.2 });
+  sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0.4 });
+  sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0.6 });
+  await syncBarrier('preserved-tokens-barrier');
+  assert.equal(sender.inbox.filter(m => m.type === 'position').length, 2);
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 3, 'rejected moves must not drain moveTokens');
+  assert.equal(moveFloorCalls, 5);
+});
+
+test('transit ride floods skip route validation on duplicate poses, rate limits, speed-credit violations, and exhausted correction tokens', async t => {
+  let fakeNow = 70_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = ms => { fakeNow += ms; };
+
+  let routeChecks = 0;
+  const { origin } = await start(t, 0, null, {
+    isPositionOnVehicleRoute: (...args) => {
+      routeChecks += 1;
+      return isPositionOnVehicleRoute(...args);
+    },
+  });
+  const rider = await connect(origin, 'Rider');
+  const observer = await connect(origin, 'Observer');
+  await rider.take('join');
+
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+
+  async function syncBarrier(label) {
+    rider.send({ type: 'chat', text: label });
+    await observer.take('chat');
+    advanceClock(500);
+  }
+
+  // Board and move onto the cable route.
+  advanceClock(500);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  const [startX, startN, startF] = cable.sampler.getPointAt(0.001);
+  const startFloor = startF + CABLE_CABIN_OFFSET_Y;
+  rider.send({ type: 'transit', mode: 'ride', x: startX, north: startN, floor: startFloor, angle: 0.1 });
+  await observer.take('move');
+  await syncBarrier('boarded-barrier');
+
+  // 1. 100 duplicate ride frames must not call isPositionOnVehicleRoute.
+  routeChecks = 0;
+  observer.inbox.length = 0;
+  rider.inbox.length = 0;
+  for (let i = 0; i < 100; i++) {
+    rider.send({ type: 'transit', mode: 'ride', x: startX, north: startN, floor: startFloor, angle: 0.1 });
+  }
+  await syncBarrier('dup-ride-barrier');
+  assert.equal(routeChecks, 0, 'duplicate ride frames must return before isPositionOnVehicleRoute');
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 0);
+
+  // 2. 50 rapid distinct on-route ride frames at fixed timestamp only validate MOVE_BURST (3) frames.
+  routeChecks = 0;
+  observer.inbox.length = 0;
+  for (let i = 1; i <= 50; i++) {
+    const [rx, rn, rf] = cable.sampler.getPointAt(0.001 + i * 0.0002);
+    rider.send({ type: 'transit', mode: 'ride', x: rx, north: rn, floor: rf + CABLE_CABIN_OFFSET_Y, angle: 0.1 });
+  }
+  await syncBarrier('rate-limited-ride-barrier');
+  assert.equal(routeChecks, 3, 'rate-limited ride flood must skip isPositionOnVehicleRoute after burst exhaustion');
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 3);
+
+  // 3. Speed-credit-violating teleport ride frames reject before isPositionOnVehicleRoute and cap corrections to MOVE_BURST (3).
+  routeChecks = 0;
+  rider.inbox.length = 0;
+  const [endX, endN, endF] = cable.sampler.getPointAt(1);
+  for (let i = 0; i < 20; i++) {
+    rider.send({ type: 'transit', mode: 'ride', x: endX, north: endN, floor: endF + CABLE_CABIN_OFFSET_Y, angle: 0.1 });
+  }
+  await syncBarrier('ride-credit-barrier');
+  assert.equal(routeChecks, 0, 'speed-credit violations must return before isPositionOnVehicleRoute');
+  assert.equal(rider.inbox.filter(m => m.type === 'position').length, 3);
+
+  // 4. Short off-route ride frames (within speed credit) gate isPositionOnVehicleRoute after MOVE_BURST (3) corrections.
+  routeChecks = 0;
+  rider.inbox.length = 0;
+  observer.inbox.length = 0;
+  for (let i = 0; i < 20; i++) {
+    rider.send({ type: 'transit', mode: 'ride', x: startX + 3, north: startN, floor: startFloor, angle: 0.1 });
+  }
+  await syncBarrier('off-route-ride-barrier');
+  assert.equal(routeChecks, 3, 'off-route ride flood must gate isPositionOnVehicleRoute after correctionTokens are exhausted');
+  assert.equal(rider.inbox.filter(m => m.type === 'position').length, 3);
+  assert.equal(observer.inbox.filter(m => m.type === 'move').length, 0);
 });
