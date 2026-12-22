@@ -1,0 +1,296 @@
+import { transit } from './navigation.js';
+
+export const TROLLEY_SPEED = 12.0; // metres/sec along the scenic viaduct loop
+export const STATION_DWELL = 6.0;  // seconds paused at each station
+export const CABLE_CYCLE = 52.0;   // seconds one-way + dwell
+
+export const TROLLEY_DECK_OFFSET_Y = 0.85;
+export const CABLE_CABIN_OFFSET_Y = -4.05;
+
+export const TROLLEY_SPECS = [
+  { id: 'trolley-red', name: 'Tranvía Rojo (빨간 전망 트램)', body: 0xb8293d, trim: 0xf0ad55, stripe: 0xffc645, offset: 0.0 },
+  { id: 'trolley-pink', name: 'Tranvía Rosa (분홍 축제 트램)', body: 0xd93ca6, trim: 0xffd166, stripe: 0x55fff4, offset: 0.333 },
+  { id: 'trolley-gold', name: 'Tranvía Dorado (황금 마리골드 트램)', body: 0xe68a2e, trim: 0x9b2d5e, stripe: 0xff62ec, offset: 0.667 },
+];
+
+const ARC_DIVISIONS = 200;
+
+function distSq3(a, b) {
+  const dx = a[0] - b[0];
+  const dy = a[1] - b[1];
+  const dz = a[2] - b[2];
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
+  let t1 = (x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1;
+  let t2 = (x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2;
+  t1 *= dt1;
+  t2 *= dt1;
+  const c0 = x1;
+  const c1 = t1;
+  const c2 = -3 * x1 + 3 * x2 - 2 * t1 - t2;
+  const c3 = 2 * x1 - 2 * x2 + t1 + t2;
+  const tSq = t * t;
+  return c0 + c1 * t + c2 * tSq + c3 * tSq * t;
+}
+
+export function createRouteSampler(rawPoints, closed) {
+  const n = rawPoints.length;
+  const segCount = closed ? n : n - 1;
+
+  function getPoint(t) {
+    const p = segCount * t;
+    let intPoint = Math.floor(p);
+    let weight = p - intPoint;
+
+    if (closed) {
+      intPoint += intPoint > 0 ? 0 : (Math.floor(Math.abs(intPoint) / n) + 1) * n;
+    } else if (weight === 0 && intPoint === n - 1) {
+      intPoint = n - 2;
+      weight = 1;
+    }
+
+    let p0;
+    let p3;
+    if (closed || intPoint > 0) {
+      p0 = rawPoints[(intPoint - 1) % n];
+    } else {
+      const a = rawPoints[0];
+      const b = rawPoints[1];
+      p0 = [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
+    }
+
+    const p1 = rawPoints[intPoint % n];
+    const p2 = rawPoints[(intPoint + 1) % n];
+
+    if (closed || intPoint + 2 < n) {
+      p3 = rawPoints[(intPoint + 2) % n];
+    } else {
+      const a = rawPoints[n - 1];
+      const b = rawPoints[n - 2];
+      p3 = [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
+    }
+
+    let dt0 = Math.pow(distSq3(p0, p1), 0.25);
+    let dt1 = Math.pow(distSq3(p1, p2), 0.25);
+    let dt2 = Math.pow(distSq3(p2, p3), 0.25);
+    if (dt1 < 1e-4) dt1 = 1.0;
+    if (dt0 < 1e-4) dt0 = dt1;
+    if (dt2 < 1e-4) dt2 = dt1;
+
+    return [
+      evalCatmullRomAxis(p0[0], p1[0], p2[0], p3[0], dt0, dt1, dt2, weight),
+      evalCatmullRomAxis(p0[1], p1[1], p2[1], p3[1], dt0, dt1, dt2, weight),
+      evalCatmullRomAxis(p0[2], p1[2], p2[2], p3[2], dt0, dt1, dt2, weight),
+    ];
+  }
+
+  // Arc-length parameterization table (matches Three.js Curve.getLengths / getUtoTmapping).
+  const arcLengths = [0];
+  let last = getPoint(0);
+  let sum = 0;
+  for (let i = 1; i <= ARC_DIVISIONS; i++) {
+    const current = getPoint(i / ARC_DIVISIONS);
+    sum += Math.hypot(current[0] - last[0], current[1] - last[1], current[2] - last[2]);
+    arcLengths.push(sum);
+    last = current;
+  }
+  const length = sum;
+
+  function uToT(u) {
+    const target = u * length;
+    let low = 0;
+    let high = ARC_DIVISIONS;
+    while (low <= high) {
+      const mid = (low + high) >>> 1;
+      const diff = arcLengths[mid] - target;
+      if (diff < 0) low = mid + 1;
+      else if (diff > 0) high = mid - 1;
+      else return mid / ARC_DIVISIONS;
+    }
+    const i = Math.max(0, Math.min(ARC_DIVISIONS - 1, high));
+    const lenBefore = arcLengths[i];
+    const segLen = arcLengths[i + 1] - lenBefore;
+    const frac = segLen > 0 ? (target - lenBefore) / segLen : 0;
+    return (i + frac) / ARC_DIVISIONS;
+  }
+
+  function getPointAt(u) {
+    return getPoint(uToT(u));
+  }
+
+  function getTangentAt(u) {
+    const t = uToT(u);
+    const delta = 0.0001;
+    const t1 = Math.max(0, t - delta);
+    const t2 = Math.min(1, t + delta);
+    const a = getPoint(t1);
+    const b = getPoint(t2);
+    const dx = b[0] - a[0];
+    const dn = b[1] - a[1];
+    const df = b[2] - a[2];
+    const len = Math.hypot(dx, dn, df) || 1;
+    return [dx / len, dn / len, df / len];
+  }
+
+  // Pre-sample dense polyline (~1.3m per segment) for fast point-to-route distance checks.
+  const sampleCount = Math.max(64, Math.ceil(length / 1.5));
+  const samplePoints = [];
+  for (let i = 0; i <= sampleCount; i++) {
+    samplePoints.push(getPointAt(i / sampleCount));
+  }
+
+  function distanceToRoute(x, north, floor, floorOffset = 0) {
+    let bestSq = Infinity;
+    let bestH = Infinity;
+    let bestV = Infinity;
+    for (let i = 0; i < samplePoints.length - 1; i++) {
+      const a = samplePoints[i];
+      const b = samplePoints[i + 1];
+      const af = a[2] + floorOffset;
+      const bf = b[2] + floorOffset;
+      const abx = b[0] - a[0];
+      const abn = b[1] - a[1];
+      const abf = bf - af;
+      const lenSq = abx * abx + abn * abn + abf * abf;
+      let s = lenSq > 0 ? ((x - a[0]) * abx + (north - a[1]) * abn + (floor - af) * abf) / lenSq : 0;
+      if (s < 0) s = 0;
+      else if (s > 1) s = 1;
+      const dx = x - (a[0] + abx * s);
+      const dn = north - (a[1] + abn * s);
+      const df = floor - (af + abf * s);
+      const dSq = dx * dx + dn * dn + df * df;
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestH = Math.hypot(dx, dn);
+        bestV = Math.abs(df);
+      }
+    }
+    return { distance: Math.sqrt(bestSq), horizontal: bestH, vertical: bestV };
+  }
+
+  return {
+    length,
+    samplePoints,
+    getPoint,
+    getPointAt,
+    getTangentAt,
+    distanceToRoute,
+  };
+}
+
+const vehicles = new Map();
+let builtForTransit = null;
+
+function ensureVehicles() {
+  if (builtForTransit === transit) return vehicles;
+  builtForTransit = transit;
+  vehicles.clear();
+
+  if (transit.trolley?.points?.length >= 4) {
+    const sampler = createRouteSampler(transit.trolley.points, true);
+    const platforms = (transit.trolley.stations ?? []).map(st => ({
+      id: `trolley:${st.id}`,
+      name: st.name,
+      x: st.platform[0],
+      north: st.platform[1],
+      floor: st.platform[2],
+    }));
+    for (const spec of TROLLEY_SPECS) {
+      vehicles.set(spec.id, {
+        id: spec.id,
+        kind: 'trolley',
+        lineId: 'trolley',
+        name: spec.name,
+        sampler,
+        platforms,
+        maxSpeed: TROLLEY_SPEED,
+        floorOffset: TROLLEY_DECK_OFFSET_Y,
+        horizontalTolerance: 1.6,
+        verticalTolerance: 0.85,
+        boardCredit: 24,
+      });
+    }
+  }
+
+  for (const line of transit.cablecars ?? []) {
+    if (!line.points || line.points.length < 2) continue;
+    const sampler = createRouteSampler(line.points, false);
+    // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
+    const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
+    const platforms = [
+      {
+        id: `${line.id}:start`,
+        name: line.start.name,
+        x: line.start.platform[0],
+        north: line.start.platform[1],
+        floor: line.start.platform[2],
+      },
+      {
+        id: `${line.id}:end`,
+        name: line.end.name,
+        x: line.end.platform[0],
+        north: line.end.platform[1],
+        floor: line.end.platform[2],
+      },
+    ];
+    for (let k = 0; k < 2; k++) {
+      const id = `${line.id}-${k}`;
+      vehicles.set(id, {
+        id,
+        kind: 'cablecar',
+        lineId: line.id,
+        name: line.name,
+        sampler,
+        platforms,
+        maxSpeed,
+        floorOffset: CABLE_CABIN_OFFSET_Y,
+        horizontalTolerance: 1.0,
+        verticalTolerance: 0.75,
+        boardCredit: 18,
+      });
+    }
+  }
+
+  return vehicles;
+}
+
+ensureVehicles();
+
+export const transitVehicles = vehicles;
+
+export function getTransitVehicle(id) {
+  if (typeof id !== 'string') return undefined;
+  return ensureVehicles().get(id);
+}
+
+export function isValidTransitVehicle(id) {
+  return getTransitVehicle(id) !== undefined;
+}
+
+export function getVehiclePlatforms(idOrVehicle) {
+  const vehicle = typeof idOrVehicle === 'string' ? getTransitVehicle(idOrVehicle) : idOrVehicle;
+  return vehicle ? vehicle.platforms : [];
+}
+
+export function findVehiclePlatform(idOrVehicle, x, north, floor, maxDist = 16, maxFloorDelta = 4.5) {
+  const platforms = getVehiclePlatforms(idOrVehicle);
+  let best = null;
+  let bestD = Infinity;
+  for (const p of platforms) {
+    const d = Math.hypot(x - p.x, north - p.north);
+    if (d <= maxDist && Math.abs(floor - p.floor) <= maxFloorDelta && d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+export function isPositionOnVehicleRoute(idOrVehicle, x, north, floor) {
+  const vehicle = typeof idOrVehicle === 'string' ? getTransitVehicle(idOrVehicle) : idOrVehicle;
+  if (!vehicle) return false;
+  const { horizontal, vertical } = vehicle.sampler.distanceToRoute(x, north, floor, vehicle.floorOffset);
+  return horizontal <= vehicle.horizontalTolerance && vertical <= vehicle.verticalTolerance;
+}
