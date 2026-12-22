@@ -1,12 +1,21 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
-import {
-  districtOf,
-  formatElevation,
-  groupByDistrict,
-  nearestTransitPlatform,
-  spotCategory,
-  spotCategoryLabel,
-} from './journal.js';
+import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
+import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
+
+function formatLocalizedElevation(floor) {
+  const num = Number.isFinite(floor) ? floor : 0;
+  const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
+  const sign = rounded > 0 ? '+' : '';
+  return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
+}
+
+function localizedDistrict(rawDistrict) {
+  return localizeRegion(rawDistrict).location || t('hud.brandTitle');
+}
+
+function localizedCategoryLabel(category) {
+  return t(`map.category.${category}`);
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 1;
@@ -190,7 +199,6 @@ export function createDistrictMap({
     enrichedSpots = spots.map((s) => ({
       ...s,
       category: spotCategory(s.kind),
-      categoryLabel: spotCategoryLabel(s.kind),
       district: districtOf(s.x, s.north, s.floor),
       vx: s.x,
       vy: -s.north,
@@ -212,18 +220,18 @@ export function createDistrictMap({
   function populateDistrictOptions() {
     const items = journalView === 'landmarks' ? enrichedSpots : enrichedEvents;
     const districts = Array.from(new Set(items.map((i) => i.district))).sort((a, b) =>
-      a.localeCompare(b),
+      localizedDistrict(a).localeCompare(localizedDistrict(b)),
     );
     const prev = selectedDistrictFilter;
     journalDistrictSelect.replaceChildren();
     const allOpt = document.createElement('option');
     allOpt.value = 'all';
-    allOpt.textContent = `All districts (${districts.length})`;
+    allOpt.textContent = t('map.allDistricts', { count: districts.length });
     journalDistrictSelect.append(allOpt);
     for (const d of districts) {
       const opt = document.createElement('option');
       opt.value = d;
-      opt.textContent = d;
+      opt.textContent = localizedDistrict(d);
       journalDistrictSelect.append(opt);
     }
     selectedDistrictFilter = districts.includes(prev) ? prev : 'all';
@@ -264,6 +272,8 @@ export function createDistrictMap({
     modalTransitLayer.replaceChildren();
     transitPinEls.clear();
     for (const p of platforms) {
+      const locName = localizeStation(p);
+      const locDistrict = localizedDistrict(p.district);
       const g = svgEl('g', {
         class: `map-pin transit-pin ${p.isCable ? 'cable-pin' : 'trolley-pin'}`,
         transform: `translate(${p.vx.toFixed(2)} ${p.vy.toFixed(2)})`,
@@ -271,7 +281,7 @@ export function createDistrictMap({
         'data-pin-id': p.id,
         role: 'button',
         tabindex: '0',
-        'aria-label': `${p.name}, ${p.district}`,
+        'aria-label': `${locName}, ${locDistrict}`,
       });
       const inner = svgEl('g', { class: 'pin-scale-group' });
       inner.append(
@@ -280,23 +290,13 @@ export function createDistrictMap({
       );
       if (p.showLabel) {
         const label = svgEl('text', { class: 'pin-label', x: '9', y: '3.5' });
-        label.textContent = p.name.split(' (')[0];
+        label.textContent = locName;
         inner.append(label);
       }
       g.append(inner);
       const activate = (e) => {
         e.stopPropagation();
-        selectPin({
-          kind: 'transit',
-          id: p.id,
-          title: p.name,
-          district: p.district,
-          floor: p.floor,
-          x: p.x,
-          north: p.north,
-          status: p.isCable ? 'Cable Car Terminal' : 'Trolley Station',
-          statusTone: 'transit',
-        });
+        selectTransitPlatform(p);
       };
       g.addEventListener('click', activate);
       g.addEventListener('keydown', (e) => {
@@ -312,6 +312,8 @@ export function createDistrictMap({
     modalLandmarksLayer.replaceChildren();
     spotPinEls.clear();
     for (const s of enrichedSpots) {
+      const locSpot = localizeSpot(s);
+      const locDistrict = localizedDistrict(s.district);
       const g = svgEl('g', {
         class: 'map-pin landmark-pin',
         transform: `translate(${s.vx.toFixed(2)} ${s.vy.toFixed(2)})`,
@@ -319,7 +321,7 @@ export function createDistrictMap({
         'data-pin-id': s.id,
         role: 'button',
         tabindex: '0',
-        'aria-label': `${s.name}, ${s.district}`,
+        'aria-label': `${locSpot.name}, ${locDistrict}`,
       });
       const inner = svgEl('g', { class: 'pin-scale-group' });
       inner.append(
@@ -328,7 +330,7 @@ export function createDistrictMap({
         svgEl('circle', { class: 'pin-dot', r: '5', cx: '0', cy: '0' }),
       );
       const label = svgEl('text', { class: 'pin-label', x: '8', y: '3' });
-      label.textContent = s.name.split(' · ')[0];
+      label.textContent = locSpot.name;
       inner.append(label);
       g.append(inner);
       const activate = (e) => {
@@ -370,6 +372,23 @@ export function createDistrictMap({
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
   }
 
+  function selectTransitPlatform(p, { center = false } = {}) {
+    selectPin(
+      {
+        kind: 'transit',
+        id: p.id,
+        title: localizeStation(p),
+        district: localizedDistrict(p.district),
+        floor: p.floor,
+        x: p.x,
+        north: p.north,
+        status: p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation'),
+        statusTone: 'transit',
+      },
+      { center },
+    );
+  }
+
   function renderDetailCard() {
     if (!selectedPin) {
       detailCard.hidden = true;
@@ -379,7 +398,7 @@ export function createDistrictMap({
     detailTitle.textContent = selectedPin.title;
     detailMeta.replaceChildren();
     const districtSpan = document.createElement('span');
-    districtSpan.textContent = `${selectedPin.district} · ${formatElevation(selectedPin.floor)} · `;
+    districtSpan.textContent = `${selectedPin.district} · ${formatLocalizedElevation(selectedPin.floor)} · `;
     const statusSpan = document.createElement('span');
     statusSpan.className = `detail-status detail-status-${selectedPin.statusTone || 'muted'}`;
     statusSpan.textContent = selectedPin.status;
@@ -395,7 +414,9 @@ export function createDistrictMap({
 
     const isCurrentWaypoint =
       waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
-    detailWaypointBtn.textContent = isCurrentWaypoint ? 'Clear Waypoint' : 'Set Waypoint';
+    detailWaypointBtn.textContent = isCurrentWaypoint
+      ? t('map.clearWaypoint')
+      : t('map.setWaypoint');
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
   }
 
@@ -409,20 +430,21 @@ export function createDistrictMap({
   function selectSpot(spot, { center = true, setAsWaypoint = false } = {}) {
     const discovered = discoveredSpots.has(spot.id);
     const near = nearestTransitPlatform(spot.x, spot.north, spot.floor, platforms);
+    const locSpot = localizeSpot(spot);
     selectPin(
       {
         kind: 'spot',
         id: spot.id,
-        title: spot.name,
-        district: spot.district,
+        title: locSpot.name,
+        district: localizedDistrict(spot.district),
         floor: spot.floor,
         x: spot.x,
         north: spot.north,
-        status: discovered ? 'Discovered' : 'Undiscovered',
+        status: discovered ? t('map.discovered') : t('map.undiscovered'),
         statusTone: discovered ? 'discovered' : 'undiscovered',
         extra: near
-          ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)`
-          : spot.categoryLabel,
+          ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
+          : localizedCategoryLabel(spot.category),
       },
       { center },
     );
@@ -430,7 +452,7 @@ export function createDistrictMap({
       setWaypoint({
         kind: 'spot',
         id: spot.id,
-        title: spot.name,
+        title: locSpot.name,
         x: spot.x,
         north: spot.north,
         floor: spot.floor,
@@ -440,18 +462,19 @@ export function createDistrictMap({
 
   function selectEvent(ev, { center = true, setAsWaypoint = false } = {}) {
     const triggered = triggeredEvents.has(ev.id);
+    const locEv = localizeEvent(ev);
     selectPin(
       {
         kind: 'event',
         id: ev.id,
-        title: ev.title,
-        district: ev.district,
+        title: locEv.title,
+        district: localizedDistrict(ev.district),
         floor: ev.floor,
         x: ev.x,
         north: ev.north,
-        status: triggered ? 'Discovered' : 'Undiscovered',
+        status: triggered ? t('map.discovered') : t('map.undiscovered'),
         statusTone: triggered ? 'discovered' : 'undiscovered',
-        extra: ev.detail,
+        extra: locEv.detail,
       },
       { center },
     );
@@ -459,7 +482,7 @@ export function createDistrictMap({
       setWaypoint({
         kind: 'event',
         id: ev.id,
-        title: ev.title,
+        title: locEv.title,
         x: ev.x,
         north: ev.north,
         floor: ev.floor,
@@ -468,7 +491,7 @@ export function createDistrictMap({
   }
 
   function selectVisitor(player, { center = true } = {}) {
-    const dist = districtOf(player.x, player.north, player.floor);
+    const dist = localizedDistrict(districtOf(player.x, player.north, player.floor));
     const near = nearestTransitPlatform(player.x, player.north, player.floor, platforms);
     selectPin(
       {
@@ -479,9 +502,11 @@ export function createDistrictMap({
         floor: player.floor,
         x: player.x,
         north: player.north,
-        status: 'Online · Visitor',
+        status: t('map.onlineVisitor'),
         statusTone: 'visitor',
-        extra: near ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)` : '',
+        extra: near
+          ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
+          : '',
       },
       { center },
     );
@@ -596,10 +621,12 @@ export function createDistrictMap({
         selectedPin.x = tracked.x;
         selectedPin.north = tracked.north;
         selectedPin.floor = tracked.floor;
-        selectedPin.district = districtOf(tracked.x, tracked.north, tracked.floor);
+        selectedPin.district = localizedDistrict(
+          districtOf(tracked.x, tracked.north, tracked.floor),
+        );
         const near = nearestTransitPlatform(tracked.x, tracked.north, tracked.floor, platforms);
         selectedPin.extra = near
-          ? `Nearest transit: ${near.name.split(' (')[0]} (${near.distance}m)`
+          ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
           : '';
         renderDetailCard();
       } else {
@@ -632,7 +659,7 @@ export function createDistrictMap({
         'data-visitor-id': player.id,
         role: 'button',
         tabindex: '0',
-        'aria-label': `${player.name}, ${districtOf(player.x, player.north, player.floor)}`,
+        'aria-label': `${player.name}, ${localizedDistrict(districtOf(player.x, player.north, player.floor))}`,
       });
       if (selectedPin?.kind === 'visitor' && selectedPin.id === player.id) {
         g.classList.add('is-selected');
@@ -667,7 +694,7 @@ export function createDistrictMap({
 
     // Update Visitors tab count and grouped list
     const totalVisitors = (self ? 1 : 0) + others.size;
-    tabVisitorsBtn.textContent = `Visitors (${totalVisitors})`;
+    tabVisitorsBtn.textContent = t('map.tabVisitors', { count: totalVisitors });
     if (!modal.hidden) renderVisitorsSidebar();
   }
 
@@ -696,7 +723,7 @@ export function createDistrictMap({
       section.className = 'sidebar-group';
       const heading = document.createElement('h3');
       heading.className = 'sidebar-group-title';
-      heading.textContent = group.district;
+      heading.textContent = localizedDistrict(group.district);
       section.append(heading);
       const ul = document.createElement('ul');
       ul.className = 'sidebar-items';
@@ -714,15 +741,15 @@ export function createDistrictMap({
         info.className = 'visitor-card-info';
         const nameEl = document.createElement('span');
         nameEl.className = 'visitor-card-name';
-        nameEl.textContent = `${player.name}${player.own ? ' (you)' : ''}`;
+        nameEl.textContent = `${player.name}${player.own ? t('hud.youSuffix') : ''}`;
         const elevEl = document.createElement('span');
         elevEl.className = 'visitor-card-sub';
-        elevEl.textContent = formatElevation(player.floor);
+        elevEl.textContent = formatLocalizedElevation(player.floor);
         info.append(nameEl, elevEl);
         left.append(dot, info);
         const status = document.createElement('span');
         status.className = 'visitor-card-status';
-        status.textContent = player.own ? 'Here' : 'Locate';
+        status.textContent = player.own ? t('map.here') : t('hud.locate');
         btn.append(left, status);
         btn.addEventListener('click', () => {
           if (player.own) {
@@ -752,6 +779,8 @@ export function createDistrictMap({
     eventBarEl.style.width = `${totalEvents ? Math.round((foundEvents / totalEvents) * 100) : 0}%`;
 
     const isLandmarks = journalView === 'landmarks';
+    journalViewLandmarksBtn.textContent = t('map.journalLandmarksCount', { count: totalSpots });
+    journalViewEventsBtn.textContent = t('map.journalEventsCount', { count: totalEvents });
     journalViewLandmarksBtn.classList.toggle('is-active', isLandmarks);
     journalViewLandmarksBtn.setAttribute('aria-pressed', String(isLandmarks));
     journalViewEventsBtn.classList.toggle('is-active', !isLandmarks);
@@ -773,8 +802,8 @@ export function createDistrictMap({
       const empty = document.createElement('p');
       empty.className = 'journal-empty';
       empty.textContent = undiscoveredOnly
-        ? 'Every item in this filter has been discovered!'
-        : 'No entries match this filter.';
+        ? t('map.journalAllDiscovered')
+        : t('map.journalNoMatches');
       journalList.append(empty);
       return;
     }
@@ -785,7 +814,7 @@ export function createDistrictMap({
       section.className = 'sidebar-group';
       const heading = document.createElement('h3');
       heading.className = 'sidebar-group-title';
-      heading.textContent = group.district;
+      heading.textContent = localizedDistrict(group.district);
       section.append(heading);
 
       const ul = document.createElement('ul');
@@ -800,7 +829,7 @@ export function createDistrictMap({
 
         const titleSpan = document.createElement('span');
         titleSpan.className = 'journal-item-title';
-        titleSpan.textContent = isLandmarks ? item.name : item.title;
+        titleSpan.textContent = isLandmarks ? localizeSpot(item).name : localizeEvent(item).title;
 
         const iconSvg = svgEl('svg', { class: 'journal-item-icon', 'aria-hidden': 'true' });
         iconSvg.append(svgEl('use', { href: found ? '#icon-check' : '#icon-circle' }));
@@ -827,16 +856,55 @@ export function createDistrictMap({
     updatePinStates();
     if (selectedPin?.kind === 'spot') {
       const discovered = discoveredSpots.has(selectedPin.id);
-      selectedPin.status = discovered ? 'Discovered' : 'Undiscovered';
+      selectedPin.status = discovered ? t('map.discovered') : t('map.undiscovered');
       selectedPin.statusTone = discovered ? 'discovered' : 'undiscovered';
       renderDetailCard();
     } else if (selectedPin?.kind === 'event') {
       const triggered = triggeredEvents.has(selectedPin.id);
-      selectedPin.status = triggered ? 'Discovered' : 'Undiscovered';
+      selectedPin.status = triggered ? t('map.discovered') : t('map.undiscovered');
       selectedPin.statusTone = triggered ? 'discovered' : 'undiscovered';
       renderDetailCard();
     }
     if (!modal.hidden) renderJournalSidebar();
+  }
+
+  function refreshLocale() {
+    if (platforms.length > 0 || enrichedSpots.length > 0) {
+      renderStaticPins();
+      populateDistrictOptions();
+    }
+    if (waypoint) {
+      if (waypoint.kind === 'spot') {
+        const spot = enrichedSpots.find((s) => s.id === waypoint.id);
+        if (spot) waypoint.title = localizeSpot(spot).name;
+      } else if (waypoint.kind === 'event') {
+        const ev = enrichedEvents.find((e) => e.id === waypoint.id);
+        if (ev) waypoint.title = localizeEvent(ev).title;
+      } else if (waypoint.kind === 'transit') {
+        const p = platforms.find((item) => item.id === waypoint.id);
+        if (p) waypoint.title = localizeStation(p);
+      }
+      renderWaypoint();
+    }
+    if (selectedPin) {
+      if (selectedPin.kind === 'spot') {
+        const spot = enrichedSpots.find((s) => s.id === selectedPin.id);
+        if (spot) selectSpot(spot, { center: false });
+      } else if (selectedPin.kind === 'event') {
+        const ev = enrichedEvents.find((e) => e.id === selectedPin.id);
+        if (ev) selectEvent(ev, { center: false });
+      } else if (selectedPin.kind === 'transit') {
+        const p = platforms.find((item) => item.id === selectedPin.id);
+        if (p) selectTransitPlatform(p, { center: false });
+      } else if (selectedPin.kind === 'visitor') {
+        const live = getOthers().get(selectedPin.id);
+        if (live) selectVisitor(live, { center: false });
+      }
+    }
+    updatePinStates();
+    syncVisitors();
+    renderJournalSidebar();
+    renderDetailCard();
   }
 
   function setFilter(filterId) {
@@ -1049,6 +1117,7 @@ export function createDistrictMap({
     syncSelf,
     syncVisitors,
     syncProgress,
+    refreshLocale,
     clearWaypoint,
     getWaypoint: () => waypoint,
     checkWaypointReached,

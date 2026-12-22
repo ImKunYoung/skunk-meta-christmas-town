@@ -158,11 +158,11 @@ const EMOTE_KEYS = {
   Digit3: 'cheer',
   Digit4: 'heart',
 };
-const EMOTE_LABELS = {
-  wave: '👋 Wave',
-  clap: '👏 Clap',
-  cheer: '🎉 Cheer',
-  heart: '❤️ Heart',
+const EMOTE_LABEL_KEYS = {
+  wave: 'emote.waveBadge',
+  clap: 'emote.clapBadge',
+  cheer: 'emote.cheerBadge',
+  heart: 'emote.heartBadge',
 };
 const EMOTE_COOLDOWN = 1000;
 
@@ -202,6 +202,7 @@ let voice;
 let self;
 let micState = 'off';
 let micMessage = '';
+let micMessageKey = null;
 let voiceBlocked = false;
 let dirty = false;
 let lastMove = 0;
@@ -209,6 +210,8 @@ let lastMessage = -Infinity;
 let lastEmote = -Infinity;
 let unreadCount = 0;
 let selfEmoteTimer;
+let activeSelfEmote = null;
+let connectionBannerState = null;
 let place;
 let drag;
 let stick;
@@ -301,22 +304,33 @@ function applyLocale() {
   for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    el.title = t(el.dataset.i18nTitle);
+  }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
+  updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
   voiceRangeHint.textContent = t('voice.rangeHint', {
     full: FULL_VOLUME_METRES,
     silent: SILENT_METRES,
   });
-  showMic(micState, micMessage);
+  showMic(micState, micMessage, micMessageKey);
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
-  lastPromptKey = null;
+  touchModeToggle.textContent =
+    navInput.touchMode === 'pad' ? t('touch.modeJoystick') : t('touch.modePad');
+  if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
+    emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+  }
+  renderConnectionBanner();
+  lastPromptKey = '';
+  lastEtaText = '';
   if (self) {
     updatePresence();
     place = undefined;
@@ -326,6 +340,7 @@ function applyLocale() {
     locationLabel.textContent = start.location;
     routeName.textContent = start.caption;
   }
+  districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
 }
 
@@ -476,9 +491,10 @@ function renderMicStatus() {
     micStatus.textContent = t('voice.playbackBlocked');
     return;
   }
-  if (micMessage) {
+  const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
+  if (activeMicMessage) {
     micStatus.dataset.tone = 'error';
-    micStatus.textContent = micMessage;
+    micStatus.textContent = activeMicMessage;
     return;
   }
   if (micState === 'on') {
@@ -495,7 +511,7 @@ function renderMicStatus() {
 
 function updateMotionButton() {
   const paused = motion.paused;
-  const label = paused ? 'Resume motion' : 'Pause motion';
+  const label = paused ? t('hud.motionResume') : t('hud.motionPause');
   motionButton.dataset.state = paused ? 'paused' : 'running';
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
@@ -570,7 +586,7 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
       tabKbd.textContent = 'Tab';
       spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
     } else {
-      spotCycle.textContent = `Next ${index + 1}/${total} ⟳`;
+      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
     }
     spotCycle.hidden = false;
   } else {
@@ -609,10 +625,12 @@ function checkInteractions() {
     if (pose.nearStation) {
       label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
     } else {
-      const nextName = pose.nextStation ? localizeStation(pose.nextStation) : 'Next Station';
+      const nextName = pose.nextStation
+        ? localizeStation(pose.nextStation)
+        : t('transit.nextStationFallback');
       label = riding.stopRequested
-        ? `Stop requested · ${nextName} (Cancel)`
-        : `Request stop · Next: ${nextName}`;
+        ? t('prompt.stopRequested', { station: nextName })
+        : t('prompt.requestStop', { station: nextName });
     }
     setPrompt({ id: 'disembark', type: 'disembark', label }, 0, 1);
     world.setMood('outdoor');
@@ -858,18 +876,17 @@ function triggerInteraction() {
     }
     riding.stopRequested = !riding.stopRequested;
     const pose = world.transit.getRiderPose(riding);
-    const nextName = pose.nextStation ? localizeStation(pose.nextStation) : '다음 승강장';
+    const nextName = pose.nextStation
+      ? localizeStation(pose.nextStation)
+      : t('transit.nextStationFallback');
     if (riding.stopRequested) {
       playBell();
       showToast(
-        'Stop requested · 하차 예약됨',
-        `${nextName}에 도착하면 자동으로 내립니다. 취소하려면 [E] 키를 누르세요.`,
+        t('toast.stopRequestedTitle'),
+        t('toast.stopRequestedDetail', { station: nextName }),
       );
     } else {
-      showToast(
-        'Stop request canceled · 하차 예약 취소',
-        '계속 탑승합니다. 다음 역에서 내리려면 [E] 키를 누르세요.',
-      );
+      showToast(t('toast.stopCanceledTitle'), t('toast.stopCanceledDetail'));
     }
     checkInteractions();
     return;
@@ -994,7 +1011,7 @@ const districtMap = createDistrictMap({
     if (roster.closest('details')) roster.closest('details').open = false;
   },
   onWaypointReached: (target) => {
-    showToast('Waypoint reached', target.title);
+    showToast(t('toast.waypointReachedTitle'), target.title);
   },
 });
 
@@ -1019,7 +1036,8 @@ function voiceBadgeIcon(symbolId, className) {
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
-  return districtOf(player.x, player.north, player.floor);
+  const raw = districtOf(player.x, player.north, player.floor);
+  return localizeRegion(raw).location || t('hud.exploringDistrict');
 }
 
 function locateVisitor(id) {
@@ -1032,8 +1050,10 @@ function locateVisitor(id) {
   const deltaFloor = target.floor - self.floor;
   const elevation =
     Math.abs(deltaFloor) < 0.8
-      ? 'same level'
-      : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+      ? t('locate.sameLevel')
+      : deltaFloor > 0
+        ? t('locate.above', { meters: Math.abs(deltaFloor).toFixed(1) })
+        : t('locate.below', { meters: Math.abs(deltaFloor).toFixed(1) });
   const area = areaFor(target, false);
 
   const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
@@ -1042,7 +1062,10 @@ function locateVisitor(id) {
     dirty = true;
   }
   updatePlace();
-  showToast(`Locating ${target.name}`, `${area} · ${distance}m away (${elevation})`);
+  showToast(
+    t('toast.locatingTitle', { name: target.name }),
+    t('toast.locatingDetail', { area, distance, elevation }),
+  );
 }
 
 function updateRosterRowVoice(row, player) {
@@ -1055,7 +1078,7 @@ function updateRosterRowVoice(row, player) {
   row.item.dataset.muted = String(muted);
   if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', 'Muted locally');
+    row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
@@ -1067,11 +1090,13 @@ function updateRosterRowVoice(row, player) {
     row.voiceBadge.setAttribute('aria-hidden', 'true');
   }
   if (row.muteButton) {
-    const label = `${muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    const label = muted
+      ? t('hud.unmutePeerAria', { name: player.name })
+      : t('hud.mutePeerAria', { name: player.name });
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? 'Unmute' : 'Mute';
+    row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
   }
 }
 
@@ -1138,12 +1163,12 @@ function visitorRow(player, own) {
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
-    locateBtn.textContent = 'Locate';
-    locateBtn.setAttribute('aria-label', `Locate ${player.name}`);
+    locateBtn.textContent = t('hud.locate');
+    locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
     item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1212,6 +1237,10 @@ function updatePresence() {
       roster.append(row.item);
     } else {
       row.nameEl.textContent = player.name;
+      if (row.locateBtn) {
+        row.locateBtn.textContent = t('hud.locate');
+        row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+      }
       updateRosterRowArea(player, false);
       updateRosterRowVoice(row, player);
     }
@@ -1245,9 +1274,9 @@ async function copyInviteLink() {
     probe.remove();
   }
   if (copied) {
-    showToast('Invite link copied', 'Share this room URL so friends can join the district.');
+    showToast(t('toast.inviteCopiedTitle'), t('toast.inviteCopiedDetail'));
   } else {
-    showToast('Copy room URL', url);
+    showToast(t('toast.inviteFallbackTitle'), url);
   }
 }
 
@@ -1299,7 +1328,8 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
-    resolvedArea = area ?? place ?? 'Exploring district';
+    const activeArea = area ?? place;
+    resolvedArea = activeArea ? localizeRegion(activeArea).location : t('hud.exploringDistrict');
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
@@ -1337,9 +1367,10 @@ function resetUnread() {
 }
 
 function showSelfEmote(emote) {
-  const label = EMOTE_LABELS[emote];
-  if (!label) return;
-  emoteSelfBadge.textContent = label;
+  const key = EMOTE_LABEL_KEYS[emote];
+  if (!key) return;
+  activeSelfEmote = emote;
+  emoteSelfBadge.textContent = t(key);
   emoteSelfBadge.hidden = false;
   const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
   if (activeBtn) {
@@ -1351,11 +1382,12 @@ function showSelfEmote(emote) {
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
     emoteSelfBadge.hidden = true;
+    activeSelfEmote = null;
   }, 1800);
 }
 
 function sendEmote(emote) {
-  if (!self || !EMOTE_LABELS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+  if (!self || !EMOTE_LABEL_KEYS[emote] || socket?.readyState !== WebSocket.OPEN) return;
   const now = performance.now();
   if (now - lastEmote < EMOTE_COOLDOWN) return;
   lastEmote = now;
@@ -1389,7 +1421,7 @@ function setTouchMode(mode) {
   hud.dataset.touchMode = next;
   const usingPad = next === 'pad';
   touchModeToggle.setAttribute('aria-pressed', String(usingPad));
-  touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
+  touchModeToggle.textContent = usingPad ? t('touch.modeJoystick') : t('touch.modePad');
   if (usingPad) {
     releaseStick();
     setNavPadOpen(true);
@@ -1421,9 +1453,17 @@ function setChatEnabled(enabled) {
   chatSubmit.disabled = !enabled;
 }
 
+function renderConnectionBanner() {
+  if (!connectionBannerState || connectionBanner.hidden) return;
+  connectionMessage.textContent =
+    connectionBannerState.rawMessage ??
+    t(connectionBannerState.key, connectionBannerState.vars ?? null);
+}
+
 function hideConnectionBanner() {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = null;
   connectionBanner.hidden = true;
   connectionBanner.removeAttribute('data-state');
   connectionMessage.textContent = '';
@@ -1433,19 +1473,21 @@ function hideConnectionBanner() {
 
 function showConnectionBanner(
   state,
-  message,
+  { key = null, vars = null, rawMessage = null } = {},
   { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
 ) {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
+  connectionBannerState = { state, key, vars, rawMessage };
   connectionBanner.dataset.state = state;
-  connectionMessage.textContent = message;
+  connectionBanner.hidden = false;
+  renderConnectionBanner();
   connectionActions.hidden = !showActions;
   retryConnectButton.disabled = retryDisabled;
-  connectionBanner.hidden = false;
   if (autoDismissMs > 0) {
     bannerTimer = setTimeout(() => {
       bannerTimer = undefined;
+      connectionBannerState = null;
       connectionBanner.hidden = true;
     }, autoDismissMs);
   }
@@ -1476,10 +1518,10 @@ function arrive(packet, isReconnect = false) {
     place = undefined;
     spotAction.hidden = true;
     if (
-      micStatus.textContent === 'Microphone paused while reconnecting.' ||
-      micStatus.textContent === 'Microphone unavailable while reconnecting.'
+      micMessageKey === 'voice.pausedReconnecting' ||
+      micMessageKey === 'voice.unavailableReconnecting'
     ) {
-      showMic('off', '');
+      showMic('off', '', null);
     }
   }
   self = packet.self;
@@ -1507,18 +1549,17 @@ function arrive(packet, isReconnect = false) {
   } else {
     showConnectionBanner(
       'reconnected',
-      packet.resumed
-        ? 'Reconnected at Marigold Bridge · Restored your place.'
-        : 'Reconnected at Marigold Bridge.',
+      { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
       { showActions: false, autoDismissMs: 4500 },
     );
     districtMap.syncVisitors();
   }
 }
 
-function showMic(state, message = '') {
+function showMic(state, message = '', messageKey = null) {
   micState = state;
   micMessage = message;
+  micMessageKey = messageKey;
   const label =
     state === 'pending' ? t('hud.micPending') : state === 'on' ? t('hud.micOn') : t('hud.micOff');
   micButton.dataset.state = state;
@@ -1566,22 +1607,27 @@ const reconnect = createReconnectController({
     if (state === 'waiting') {
       showConnectionBanner(
         'reconnecting',
-        `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+        { key: 'connection.waiting', vars: { attempt: attempt + 1, maxAttempts } },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'connecting') {
-      showConnectionBanner('reconnecting', `Reconnecting (attempt ${attempt} of ${maxAttempts})…`, {
-        showActions: true,
-        retryDisabled: true,
-      });
+      showConnectionBanner(
+        'reconnecting',
+        { key: 'connection.connecting', vars: { attempt, maxAttempts } },
+        { showActions: true, retryDisabled: true },
+      );
     } else if (state === 'offline') {
       showConnectionBanner(
         'offline',
-        'Unable to reconnect to the district. Check your connection and try again.',
+        { key: 'connection.offline' },
         { showActions: true, retryDisabled: false },
       );
     } else if (state === 'error') {
-      showConnectionBanner('offline', errorMessage, { showActions: true, retryDisabled: false });
+      showConnectionBanner(
+        'offline',
+        { rawMessage: errorMessage },
+        { showActions: true, retryDisabled: false },
+      );
     }
   },
 });
@@ -1699,7 +1745,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
       returnToLanding('status.unreachable');
       return;
     }
-    voice?.disconnect('Microphone paused while reconnecting.');
+    voice?.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
     reconnect.handleDisconnect();
   });
 
@@ -2267,18 +2313,25 @@ function walk(dt, time) {
       lastRideMoveHintAt = time;
       if (pose.nearStation) {
         showToast(
-          'At platform · 승강장 정차 중',
-          `Press [E] to disembark at ${pose.nearStation.name}.`,
+          t('toast.rideAtPlatformTitle'),
+          t('toast.rideAtPlatformDetail', { station: localizeStation(pose.nearStation) }),
         );
       } else if (riding.stopRequested) {
-        const nextName = pose.nextStation?.name ?? 'the next station';
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
         showToast(
-          'Stop requested · 하차 예약됨',
-          `You will disembark automatically at ${nextName}.`,
+          t('toast.stopRequestedTitle'),
+          t('toast.rideStopRequestedDetail', { station: nextName }),
         );
       } else {
-        const nextName = pose.nextStation?.name ?? 'the next station';
-        showToast('Riding transit · 탑승 중', `Press [E] to request a stop at ${nextName}.`);
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : t('transit.nextStationFallback');
+        showToast(
+          t('toast.ridingTransitTitle'),
+          t('toast.ridingTransitDetail', { station: nextName }),
+        );
       }
     }
 
@@ -2435,7 +2488,7 @@ function updateLoadProgress(progress) {
   if (progress.stage === 'download') {
     const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
     const pct = Math.round(ratio * 90);
-    setEntryStatus('status.loading', 'Downloading city…');
+    setEntryStatus('status.downloading');
     entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
     entryProgressMeta.hidden = false;
     entryProgress.hidden = false;
@@ -2443,7 +2496,7 @@ function updateLoadProgress(progress) {
     entryProgressBar.style.width = `${pct}%`;
   } else if (progress.stage === 'optimize') {
     const pct = 92;
-    setEntryStatus('status.loading', 'Optimizing instances…');
+    setEntryStatus('status.optimizing');
     entryProgressMeta.textContent = `${pct}%`;
     entryProgressMeta.hidden = false;
     entryProgress.hidden = false;
@@ -2451,7 +2504,7 @@ function updateLoadProgress(progress) {
     entryProgressBar.style.width = `${pct}%`;
   } else if (progress.stage === 'compile') {
     const pct = 97;
-    setEntryStatus('status.loading', 'Compiling shaders…');
+    setEntryStatus('status.compiling');
     entryProgressMeta.textContent = `${pct}%`;
     entryProgressMeta.hidden = false;
     entryProgress.hidden = false;
@@ -2470,14 +2523,14 @@ function classifyStartupError(error, phase) {
   if (phase === 'webgl') {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
   if (detail.includes('webgl')) {
     return {
       retryable: false,
-      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+      statusKey: 'status.webglError',
     };
   }
   if (
@@ -2488,7 +2541,7 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not decode the city model. Check your connection and try again.',
+      statusKey: 'status.decodeError',
     };
   }
   if (
@@ -2504,12 +2557,12 @@ function classifyStartupError(error, phase) {
   ) {
     return {
       retryable: true,
-      message: 'Could not download the city over the network. Check your connection and try again.',
+      statusKey: 'status.networkError',
     };
   }
   return {
     retryable: true,
-    message: 'Could not load the city right now. Try again in a moment.',
+    statusKey: 'status.loadError',
   };
 }
 
@@ -2566,10 +2619,7 @@ async function openDistrict() {
     entryProgress.hidden = true;
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
-    setEntryStatus(
-      classified.retryable ? 'status.unreachable' : 'status.webglError',
-      classified.retryable ? classified.message : null,
-    );
+    setEntryStatus(classified.statusKey);
     retryLoadButton.hidden = !classified.retryable;
   } finally {
     loadingDistrict = false;

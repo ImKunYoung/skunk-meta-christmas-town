@@ -107,7 +107,9 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
           deviceId: device.deviceId,
           label:
             device.label ||
-            (device.deviceId === 'default' ? 'Default microphone' : `Microphone ${index + 1}`),
+            (device.deviceId === 'default'
+              ? t('hud.defaultMic')
+              : t('hud.micNumbered', { index: index + 1 })),
         }));
     } catch {
       return [];
@@ -155,7 +157,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     return muted;
   }
 
-  function stop(message = '') {
+  function stop(message = '', messageKey = null) {
     const attempt = capture;
     capture = undefined;
     clearTimeout(speakingTimer);
@@ -171,7 +173,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       sendMic(false);
     }
     if (attempt?.stream) stopTracks(attempt.stream);
-    showMic('off', message);
+    showMic('off', message, messageKey);
   }
 
   async function openStream() {
@@ -191,7 +193,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
 
   async function startCapture() {
     if (!connection || connection.readyState !== WebSocket.OPEN) {
-      showMic('off', 'Microphone unavailable while reconnecting.');
+      showMic('off', t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
@@ -210,7 +212,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       }
       attempt.stream = stream;
       stream.getAudioTracks()[0].addEventListener('ended', () => {
-        if (capture === attempt) stop(t('voice.disconnected'));
+        if (capture === attempt) stop(t('voice.disconnected'), 'voice.disconnected');
       });
       worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
         worklet = undefined;
@@ -237,16 +239,18 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       sendMic(true);
       showMic('on');
     } catch (error) {
-      if (capture === attempt)
-        stop(error.name === 'NotAllowedError' ? t('voice.denied') : t('voice.failed'));
+      if (capture === attempt) {
+        const key = error.name === 'NotAllowedError' ? 'voice.denied' : 'voice.failed';
+        stop(t(key), key);
+      }
     }
   }
 
-  function disconnect(message = '') {
+  function disconnect(message = '', messageKey = null) {
     const wasCapturing = Boolean(capture);
     connection = null;
     scheduled.clear();
-    if (wasCapturing) stop(message);
+    if (wasCapturing) stop(message, messageKey);
   }
 
   function rebind(nextConnection) {
