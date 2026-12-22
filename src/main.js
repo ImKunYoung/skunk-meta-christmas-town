@@ -1,5 +1,10 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import {
+  buildLangNodes,
+  renderTextWithLang,
+  segmentText,
+} from './lang.js';
 import { createMotionController } from './motion.js';
 import {
   getLocale,
@@ -317,11 +322,25 @@ function updateMotionButton() {
 const motion = createMotionController({ onChange: updateMotionButton });
 updateMotionButton();
 
-function showToast(title, detail) {
+function showToast(title, detail, options = {}) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  strong.textContent = `✦ ${title}`;
-  eventToast.append(strong, detail ? ` — ${detail}` : '');
+  const titleSegments = Array.isArray(title)
+    ? title
+    : options.titleLang
+      ? [{ text: title, lang: options.titleLang }]
+      : segmentText(title);
+  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  const detailNodes = [];
+  if (detail) {
+    const detailSegments = Array.isArray(detail)
+      ? detail
+      : options.detailLang
+        ? [{ text: detail, lang: options.detailLang }]
+        : segmentText(detail);
+    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+  }
+  eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
@@ -336,7 +355,10 @@ function setPrompt(action) {
   spotAction.replaceChildren();
   const kbd = document.createElement('kbd');
   kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  const segments = action.segments ?? segmentText(action.label);
+  const label = document.createElement('span');
+  label.append(...buildLangNodes(segments));
+  spotAction.append(kbd, label);
   spotAction.hidden = false;
 }
 
@@ -991,16 +1013,16 @@ function updatePlace() {
     const label = riding.kind === 'trolley' ? localizeTrolley(riding.vehicle) : localizeCableCar(riding.vehicle);
     if (place !== label) {
       place = label;
-      locationLabel.textContent = label;
-      routeName.textContent = riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar');
+      renderTextWithLang(locationLabel, label);
+      renderTextWithLang(routeName, riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'));
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
       place = area;
       const loc = localizeRegion(area);
-      locationLabel.textContent = loc.location;
-      routeName.textContent = loc.caption;
+      renderTextWithLang(locationLabel, loc.location);
+      renderTextWithLang(routeName, loc.caption);
     }
   }
   const easting = x.toFixed(2);
