@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { transit } from '../shared/navigation.js';
+import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
@@ -285,7 +286,10 @@ export function createTransitSystem(scene) {
           kind: 'trolley',
           vehicle: bestTr,
           station: st,
-          label: `Board ${bestTr.name} · ${st.name}`,
+          label: t('prompt.boardTrolley', {
+            vehicle: localizeTrolley(bestTr),
+            station: localizeStation(st),
+          }),
         };
       }
     }
@@ -302,7 +306,10 @@ export function createTransitSystem(scene) {
             kind: 'cablecar',
             vehicle: bestCar,
             station: { id: `${line.id}:${endKey}`, name: term.name, platform: term.platform },
-            label: `Ride ${line.name} · ${term.name}`,
+            label: t('prompt.rideCableCar', {
+              line: localizeCableCar(line),
+              terminal: localizeTerminal(line.id, endKey, term.name),
+            }),
           };
         }
       }
@@ -334,9 +341,9 @@ export function createTransitSystem(scene) {
     const cc = ride.vehicle;
     const cabinFloor = new THREE.Vector3(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(cc.mesh.matrixWorld);
     const nearStation = cc.u < 0.14
-      ? { name: cc.start.name, platform: cc.start.platform }
+      ? { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
       : cc.u > 0.86
-        ? { name: cc.end.name, platform: cc.end.platform }
+        ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
     return {
       x: cabinFloor.x,
@@ -353,7 +360,8 @@ export function createTransitSystem(scene) {
         x: pose.nearStation.platform[0],
         north: pose.nearStation.platform[1],
         floor: pose.nearStation.platform[2],
-        name: pose.nearStation.name,
+        id: pose.nearStation.id,
+        name: localizeStation(pose.nearStation),
       };
     }
     if (ride.kind === 'trolley') {
@@ -364,11 +372,18 @@ export function createTransitSystem(scene) {
         const d = Math.hypot(pose.x - st.platform[0], pose.north - st.platform[1]);
         if (d < bestD) { bestD = d; best = st; }
       }
-      return { x: best.platform[0], north: best.platform[1], floor: best.platform[2], name: best.name };
+      return { x: best.platform[0], north: best.platform[1], floor: best.platform[2], id: best.id, name: localizeStation(best) };
     }
     const cc = ride.vehicle;
-    const term = cc.u < 0.5 ? cc.start : cc.end;
-    return { x: term.platform[0], north: term.platform[1], floor: term.platform[2], name: term.name };
+    const endKey = cc.u < 0.5 ? 'start' : 'end';
+    const term = cc[endKey];
+    return {
+      x: term.platform[0],
+      north: term.platform[1],
+      floor: term.platform[2],
+      id: `${cc.lineId}:${endKey}`,
+      name: localizeTerminal(cc.lineId, endKey, term.name),
+    };
   }
 
   return {
