@@ -44,6 +44,9 @@ async function createFixtureServer(t) {
     'favicon.svg': Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${'<circle cx="10" cy="10" r="5"/>'.repeat(20)}</svg>`),
     'assets/index-CiOP5aQ1.css': Buffer.from(`body { color: #ffbe55; }\n`.repeat(80)),
     'assets/index-z-xezBay.js': Buffer.from(`export const city = "${'marigold '.repeat(120)}";\n`),
+    'assets/district-client-34900999.json': Buffer.from(JSON.stringify({
+      zones: Array.from({ length: 40 }, (_, i) => ({ id: `plaza-${i}`, name: 'Santa Cecilia', walkable: true })),
+    })),
     'assets/draco_decoder-Z1_iN-Ht.wasm': Buffer.concat([Buffer.from([0x00, 0x61, 0x73, 0x6d]), Buffer.alloc(1024, 0x42)]),
     'assets/ciudad.glb': Buffer.concat([Buffer.from('glTF'), Buffer.alloc(2048, 0x2a)]),
     'assets/tiny-AbCd1234.js': Buffer.from('1;'),
@@ -71,6 +74,7 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'favicon.svg',
     'assets/index-CiOP5aQ1.css',
     'assets/index-z-xezBay.js',
+    'assets/district-client-34900999.json',
     'assets/draco_decoder-Z1_iN-Ht.wasm',
     'assets/ciudad.glb',
   ]) {
@@ -90,6 +94,7 @@ test('negotiates br, gzip, and identity with original Content-Type and Vary: Acc
     { url: '/favicon.svg', key: 'favicon.svg', type: /^image\/svg\+xml\b/ },
     { url: '/assets/index-CiOP5aQ1.css', key: 'assets/index-CiOP5aQ1.css', type: /^text\/css\b/ },
     { url: '/assets/index-z-xezBay.js', key: 'assets/index-z-xezBay.js', type: /^text\/javascript\b/ },
+    { url: '/assets/district-client-34900999.json', key: 'assets/district-client-34900999.json', type: /^application\/json\b/ },
     { url: '/assets/draco_decoder-Z1_iN-Ht.wasm', key: 'assets/draco_decoder-Z1_iN-Ht.wasm', type: /^application\/wasm\b/ },
     { url: '/assets/ciudad.glb?v=20261220-coco-wonderland', key: 'assets/ciudad.glb', type: /^model\/gltf-binary\b/ },
   ];
@@ -141,6 +146,7 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
     ['/index.html', 'no-cache'],
     ['/assets/index-CiOP5aQ1.css', 'public, max-age=31536000, immutable'],
     ['/assets/index-z-xezBay.js', 'public, max-age=31536000, immutable'],
+    ['/assets/district-client-34900999.json', 'public, max-age=31536000, immutable'],
     ['/assets/draco_decoder-Z1_iN-Ht.wasm', 'public, max-age=31536000, immutable'],
     ['/assets/ciudad.glb?v=20261220-coco-wonderland', 'public, max-age=31536000, immutable'],
     ['/assets/ciudad.glb', 'no-cache'],
@@ -158,7 +164,14 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
 test('blocks direct .br/.gz requests and preserves security headers, HEAD, and Range behavior', async t => {
   const { port, fixtures } = await createFixtureServer(t);
 
-  for (const blocked of ['/index.html.br', '/index.html.gz', '/assets/ciudad.glb.br', '/assets/ciudad.glb.GZ']) {
+  for (const blocked of [
+    '/index.html.br',
+    '/index.html.gz',
+    '/assets/district-client-34900999.json.br',
+    '/assets/district-client-34900999.json.gz',
+    '/assets/ciudad.glb.br',
+    '/assets/ciudad.glb.GZ',
+  ]) {
     const res = await request(port, blocked);
     assert.equal(res.status, 404, `${blocked} must not be served directly`);
   }
