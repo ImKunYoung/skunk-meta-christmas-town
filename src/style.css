@@ -36,6 +36,17 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
   font-size: 11px; padding: 3px 8px; background: #1c1130d9; color: #ffe7bf;
   border-style: dashed; opacity: 0.92;
 }
+.avatar-bubble {
+  position: absolute; inset: 0 auto auto 0; max-width: 240px; padding: 6px 10px;
+  font-size: 12px; line-height: 1.35; color: #fff6e5; border-radius: 12px;
+  background: #1a1129f0; border: 1px solid var(--avatar-color, #f6ba70);
+  box-shadow: 0 4px 14px #0c071cb8; word-wrap: break-word; overflow-wrap: anywhere;
+  text-align: center; will-change: transform, opacity;
+}
+.avatar-bubble[data-kind="emote"] {
+  padding: 4px 10px; font-size: 20px; line-height: 1.15; border-radius: 999px;
+  background: #231538f2; border-color: #ffcf82; box-shadow: 0 4px 16px #ffba6244;
+}
 .arrival {
   position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh;
   display: flex; flex-direction: column; gap: 1rem;
@@ -84,7 +95,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 }
 .entry-footer b { color: var(--gold); margin: 0 5px; }
 #hud { position: absolute; inset: 0; pointer-events: none; }
-#hud button, #hud input, #hud select, #hud details, #hud .chat { pointer-events: auto; }
+#hud button, #hud input, #hud select, #hud details, #hud .chat, #hud .emote-bar { pointer-events: auto; }
 .plaque { background: var(--glass); border: 1px solid var(--edge); box-shadow: 0 5px 22px #0b082437; border-radius: 10px; }
 .top-bar {
   position: absolute; top: 22px; left: 22px; right: 22px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
@@ -161,6 +172,12 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .chat header { display: flex; align-items: center; justify-content: space-between; padding: 8px 0 7px; min-height: 36px; }
 .chat h2 { margin: 0; padding-left: 3px; font-size: 12px; display: flex; gap: 7px; align-items: center; }
 .chat h2 svg { color: var(--gold); width: 15px; height: 15px; }
+.chat-unread {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px;
+  padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 800; line-height: 1;
+  background: #f6ba70; color: #24122d; border: 1px solid #ffe4b0;
+  box-shadow: 0 0 10px #ffba6299;
+}
 .collapse { background: none; border: 0; color: var(--dim); line-height: 1; padding: 3px 7px; border-radius: 3px; }
 #chat-body { position: relative; }
 #chat-empty { position: absolute; inset: 0 auto auto 3px; margin: 4px 0; color: #b9a1be; font: italic 13px Georgia, serif; }
@@ -187,9 +204,33 @@ input::placeholder { color: #a993aa; opacity: 1; }
 }
 .event-toast strong { color: #ffcf82; font-weight: 700; }
 .spot-action {
-  position: absolute; left: 50%; bottom: 60px; translate: -50% 0; display: flex; align-items: center; gap: 8px;
+  position: absolute; left: 50%; bottom: 108px; translate: -50% 0; display: flex; align-items: center; gap: 8px;
   padding: 9px 15px; font-size: 12px; font-weight: 700; color: #2b1530; background: #f2b472f2;
   border: 1px solid #ffe0a8; border-radius: 999px; box-shadow: 0 6px 20px #0b071fb0; white-space: nowrap;
+}
+.emote-bar {
+  position: absolute; left: 50%; bottom: 58px; translate: -50% 0;
+  display: flex; align-items: center; gap: 5px; padding: 4px 6px;
+}
+.emote-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 36px; height: 32px; padding: 0 7px; border-radius: 7px;
+  border: 1px solid #e9b28640; background: #26183cb8; color: var(--cream);
+  font-size: 15px; line-height: 1; transition: background .15s, border-color .15s, transform .12s;
+}
+.emote-btn:hover { background: #382355e0; border-color: #f6ba7099; }
+.emote-btn:active, .emote-btn[data-active="true"] {
+  background: #f6ba7038; border-color: #ffcf87; transform: scale(0.95);
+}
+.emote-btn kbd {
+  font-size: 10px; padding: 1px 4px; border-radius: 3px;
+  border: 1px solid #cfa4795e; color: #f2c593; background: #9f716c2d;
+}
+.emote-self-badge {
+  position: absolute; left: 50%; bottom: 152px; translate: -50% 0;
+  padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
+  color: var(--cream); border-color: #ffcf82; box-shadow: 0 6px 20px #ffba6244;
+  pointer-events: none; white-space: nowrap;
 }
 .spot-action:hover { background: #ffce8c; }
 .spot-action kbd {
@@ -212,6 +253,8 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .touch-controls { display: none; }
 @media (max-width: 980px) {
   .controls { bottom: auto; top: 72px; }
+  .emote-bar { bottom: 22px; }
+  .spot-action { bottom: 72px; }
 }
 @media (max-width: 650px) {
   .entry { padding-bottom: 1.5rem; }
@@ -230,6 +273,9 @@ input::placeholder { color: #a993aa; opacity: 1; }
   .route-caption svg { display: none; }
   #route-name { font-size: 8px; }
   .controls { top: 92px; font-size: 9px; padding: 5px; }
+  .emote-bar { bottom: auto; top: 124px; }
+  .emote-btn { min-width: 32px; height: 28px; padding: 0 5px; font-size: 14px; }
+  .emote-self-badge { bottom: 112px; }
   #audio-label, #mic-label, .audio-settings-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
@@ -264,7 +310,11 @@ input::placeholder { color: #a993aa; opacity: 1; }
     max-width: calc(100% - var(--joystick-size) - var(--touch-inset));
     overflow-y: auto; scrollbar-width: thin; pointer-events: auto;
   }
-  .side-panels .chat, .side-panels .route { position: static; max-width: 100%; flex: none; }
+  .side-panels .chat, .side-panels .route, .side-panels .emote-bar { position: static; max-width: 100%; flex: none; }
+  .side-panels .emote-bar { translate: none; inset: auto; padding: 4px 5px; gap: 4px; }
+  .side-panels .emote-btn { flex: 1 1 0; min-width: 32px; height: 34px; padding: 0 6px; font-size: 16px; }
+  .side-panels .emote-btn kbd { display: none; }
+  .emote-self-badge { bottom: auto; top: 82px; }
   .touch-controls {
     position: absolute; left: var(--touch-inset); bottom: var(--touch-inset); display: grid; gap: 5px;
     -webkit-user-select: none; user-select: none; touch-action: none;

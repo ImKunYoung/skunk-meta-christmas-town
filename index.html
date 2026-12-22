@@ -128,9 +128,16 @@
       </header>
 
       <div class="side-panels">
+        <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes">
+          <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave (1)" title="Wave (1)"><span class="emote-icon" aria-hidden="true">👋</span><kbd>1</kbd></button>
+          <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap (2)" title="Clap (2)"><span class="emote-icon" aria-hidden="true">👏</span><kbd>2</kbd></button>
+          <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer (3)" title="Cheer (3)"><span class="emote-icon" aria-hidden="true">🎉</span><kbd>3</kbd></button>
+          <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart (4)" title="Heart (4)"><span class="emote-icon" aria-hidden="true">❤️</span><kbd>4</kbd></button>
+        </div>
+
         <div class="chat plaque">
           <header>
-            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span></h2>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" aria-live="polite" hidden>0</span></h2>
             <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
           </header>
           <div id="chat-body">
@@ -159,8 +166,9 @@
 
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
+      <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span> <b>·</b> <kbd>M</kbd> <span data-i18n="controls.mute">mute</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+      <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> <span data-i18n="controls.mute">mute</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
       <div class="touch-controls" role="group" aria-label="Movement joystick" data-i18n-aria-label="touch.ariaLabel">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>

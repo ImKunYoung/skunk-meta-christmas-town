@@ -859,6 +859,12 @@ export function createWorld(canvas, names) {
     update(player) {
       actors.get(player.id)?.update(player);
     },
+    showBubble(id, text, kind = 'chat') {
+      actors.get(id)?.showBubble(text, kind);
+    },
+    triggerEmote(id, emote) {
+      actors.get(id)?.triggerEmote(emote);
+    },
     remove(id) {
       actors.get(id)?.dispose();
       actors.delete(id);
