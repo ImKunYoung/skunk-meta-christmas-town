@@ -1,18 +1,13 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
+import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
+import { createAdditivePoints } from './particles.js';
 
-// Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
-const headGeo = new THREE.SphereGeometry(1, 10, 8);
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const cylGeo = new THREE.CylinderGeometry(0.23, 0.17, 0.54, 8);
+// Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
 const crownGeo = new THREE.TorusGeometry(0.20, 0.055, 6, 12);
 
-const boneMat = new THREE.MeshStandardMaterial({ color: 0xfff0cc, roughness: 0.78 });
-const eyeMat = new THREE.MeshStandardMaterial({ color: 0x22142d, roughness: 0.9 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x271e3f, roughness: 0.82 });
-const shoeMat = new THREE.MeshStandardMaterial({ color: 0x191426, roughness: 0.75 });
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.45, roughness: 0.38 });
 const brassMat = new THREE.MeshStandardMaterial({ color: 0xffd268, emissive: 0xffa724, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.4 });
 const petalMat = new THREE.MeshStandardMaterial({ color: 0xff9d24, emissive: 0xff7b14, emissiveIntensity: 0.95, roughness: 0.4 });
@@ -56,9 +51,8 @@ function buildNpcDescriptors(def, getBucketIndex) {
     const bucketIndex = getBucketIndex(geo, mat);
     pieces.push({ bucketIndex, slot, localMatrix });
   }
-
   // Calavera torso, waist, neck & festive skull head
-  addPiece(SLOT_BODY, cylGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74);
+  addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.02, 0, 1, 1, 0.74);
   addPiece(SLOT_BODY, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
   addPiece(SLOT_BODY, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
   addPiece(SLOT_BODY, headGeo, boneMat, 0, 1.54, 0, 0.20, 0.22, 0.16);
@@ -72,19 +66,19 @@ function buildNpcDescriptors(def, getBucketIndex) {
   // Distinctive Coco Hat / Headpiece
   if (def.hat === 'sombrero') {
     addPiece(SLOT_BODY, brimGeo, goldMat, 0, 1.72, 0, 1.05, 1, 1.05);
-    addPiece(SLOT_BODY, cylGeo, coatMat, 0, 1.84, 0, 0.85, 0.42, 0.85);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.84, 0, 0.85, 0.42, 0.85);
   } else if (def.hat === 'crown') {
     addPiece(SLOT_BODY, crownGeo, petalMat, 0, 1.73, 0, 1, 1, 1, null, Math.PI / 2, 0, 0);
   } else if (def.hat === 'tophat') {
     addPiece(SLOT_BODY, brimGeo, pantsMat, 0, 1.72, 0, 0.65, 1, 0.65);
-    addPiece(SLOT_BODY, cylGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
-    addPiece(SLOT_BODY, cylGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
+    addPiece(SLOT_BODY, torsoGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
+    addPiece(SLOT_BODY, torsoGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
   } else if (def.hat === 'cap') {
-    addPiece(SLOT_BODY, cylGeo, coatMat, 0, 1.74, 0, 0.82, 0.25, 0.82);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.74, 0, 0.82, 0.25, 0.82);
     addPiece(SLOT_BODY, boxGeo, goldMat, 0, 1.70, -0.18, 0.26, 0.04, 0.18);
   } else if (def.hat === 'fedora') {
     addPiece(SLOT_BODY, brimGeo, coatMat, 0, 1.72, 0, 0.74, 1, 0.74);
-    addPiece(SLOT_BODY, cylGeo, coatMat, 0, 1.82, 0, 0.72, 0.35, 0.72);
+    addPiece(SLOT_BODY, torsoGeo, coatMat, 0, 1.82, 0, 0.72, 0.35, 0.72);
   }
 
   // Animated legs & arms
@@ -111,7 +105,7 @@ function buildNpcDescriptors(def, getBucketIndex) {
     addPiece(SLOT_ARM_R, boxGeo, paperMat, -0.14, -0.46, -0.14, 0.48, 0.018, 0.018);
   } else if (def.prop === 'trumpet') {
     const trMat = makePieceMatrix(0.0, 1.40, -0.34, 1, 1, 1, Math.PI / 2 - 0.18, 0, 0);
-    addPiece(SLOT_BODY, cylGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
+    addPiece(SLOT_BODY, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14, trMat);
     addPiece(SLOT_BODY, coneGeo, brassMat, 0, -0.26, 0, 1, 1, 1, trMat);
   } else if (def.prop === 'accordion') {
     hasAccordion = true;
@@ -126,7 +120,7 @@ function buildNpcDescriptors(def, getBucketIndex) {
   } else if (def.prop === 'marigold') {
     addPiece(SLOT_ARM_R, headGeo, petalMat, 0.03, -0.56, -0.10, 0.14, 0.14, 0.14);
   } else if (def.prop === 'coffee') {
-    addPiece(SLOT_ARM_R, cylGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
+    addPiece(SLOT_ARM_R, torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
   } else if (def.prop === 'briefcase') {
     addPiece(SLOT_ARM_R, boxGeo, woodMat, 0.06, -0.64, 0, 0.10, 0.28, 0.38);
   } else if (def.prop === 'clipboard') {
@@ -232,19 +226,7 @@ export function createNpcSystem(scene, namesContainer) {
     sparkCol[i * 3 + 2] = c.b * 1.7;
     sparkPos[i * 3 + 1] = -9999;
   }
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
-  const sparkMat = new THREE.PointsMaterial({
-    size: 0.24,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const musicSparks = new THREE.Points(sparkGeo, sparkMat);
-  musicSparks.frustumCulled = false;
+  const musicSparks = createAdditivePoints(sparkPos, sparkCol, { size: 0.24, opacity: 0.88 });
   scene.add(musicSparks);
 
   // Reusable scratch objects (zero per-frame heap allocations inside update)
@@ -488,7 +470,7 @@ export function createNpcSystem(scene, namesContainer) {
         sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
       }
     }
-    sparkGeo.attributes.position.needsUpdate = true;
+    musicSparks.geometry.attributes.position.needsUpdate = true;
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
