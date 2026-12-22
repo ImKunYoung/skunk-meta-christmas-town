@@ -246,8 +246,39 @@ async function noStorage({ page, context }) {
 async function districtTour() {
   const port = service.http.address().port;
   const a = await visit();
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music off');
   await shot(a.page, '01-arrival-vista');
   await join(a.page, 'Sol');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world', 'joining should focus #world');
+  await a.page.waitForFunction(() => document.querySelector('#audio-toggle').dataset.state === 'on', null, { timeout });
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music on');
+
+  // Clicking HUD buttons should return focus to #world so Enter reliably opens chat.
+  await a.page.locator('#audio-toggle').click();
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.locator('#audio-toggle').click();
+  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'on');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.locator('#chat-toggle').click();
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
+  await a.page.keyboard.press('Enter');
+  await a.page.waitForFunction(() => document.activeElement === document.querySelector('#chat-input'), null, { timeout });
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+
+  // Keyboard-focused HUD controls should blur on Escape so Enter opens chat.
+  await a.page.locator('#audio-toggle').focus();
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  await a.page.keyboard.press('Enter');
+  await a.page.waitForFunction(() => document.activeElement === document.querySelector('#chat-input'), null, { timeout });
+  await a.page.keyboard.press('Escape');
+
   const b = await visit(1040, 720);
   await join(b.page, 'Luna');
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
@@ -280,6 +311,16 @@ async function districtTour() {
   await send(a.page, literal);
   await b.page.locator('#chat-log').getByText(literal, { exact: false }).waitFor({ timeout });
   assert.equal(await b.page.locator('#chat-log b').count(), 0);
+
+  // Rapid second send within 430 ms should display inline cooldown notice and preserve draft text.
+  await send(a.page, 'Draft during cooldown');
+  assert.equal(await a.page.getByRole('textbox', { name: 'Message' }).inputValue(), 'Draft during cooldown');
+  await a.page.waitForFunction(() => document.querySelector('#chat-status').textContent.trim().length > 0, null, { timeout });
+  await a.page.waitForTimeout(460);
+  await a.page.getByRole('button', { name: 'Send message' }).click();
+  await b.page.locator('#chat-log').getByText('Draft during cooldown', { exact: false }).waitFor({ timeout });
+  assert.equal(await a.page.locator('#chat-status').textContent(), '');
+
   await send(b.page, 'Meet me at the ofrenda.');
   await a.page.locator('#chat-log').getByText('Meet me at the ofrenda.', { exact: false }).waitFor({ timeout });
   await noStorage(a);

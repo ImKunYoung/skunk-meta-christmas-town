@@ -353,6 +353,25 @@ export function createCocoAudio() {
   let reverbSend = null;
   let noiseBuffer = null;
   let muted = false;
+  let lastActive = false;
+  const stateListeners = new Set();
+
+  function isActive() {
+    return !muted && ctx?.state === 'running';
+  }
+
+  function notifyStateChange() {
+    const next = isActive();
+    if (next === lastActive) return;
+    lastActive = next;
+    for (const listener of stateListeners) listener(next);
+  }
+
+  function onStateChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+  }
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
   const themeState = {};
@@ -431,15 +450,26 @@ export function createCocoAudio() {
     }
   }
 
+  function resumeContext() {
+    if (!ctx || ctx.state !== 'suspended' || typeof ctx.resume !== 'function') return;
+    try {
+      Promise.resolve(ctx.resume()).then(notifyStateChange, notifyStateChange);
+    } catch {
+      notifyStateChange();
+    }
+  }
+
   function ensureContext() {
     if (ctx) {
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      resumeContext();
+      notifyStateChange();
       return ctx;
     }
     try {
       const AudioCtor = window.AudioContext;
       if (!AudioCtor) return null;
       ctx = new AudioCtor();
+      ctx.addEventListener?.('statechange', notifyStateChange);
 
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
@@ -474,6 +504,8 @@ export function createCocoAudio() {
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
       for (const st of Object.values(themeState)) st.nextTime = now;
+      resumeContext();
+      notifyStateChange();
       return ctx;
     } catch {
       return null;
@@ -1203,11 +1235,17 @@ export function createCocoAudio() {
   }
 
   function toggleMute() {
-    ensureContext();
-    muted = !muted;
+    const wasRunning = ctx?.state === 'running';
+    if (!wasRunning) {
+      muted = false;
+      ensureContext();
+    } else {
+      muted = !muted;
+    }
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0.0 : 0.85, ctx.currentTime, 0.05);
     }
+    notifyStateChange();
     return muted;
   }
 
@@ -1222,6 +1260,8 @@ export function createCocoAudio() {
     playNotes,
     playBell,
     toggleMute,
+    onStateChange,
+    get active() { return isActive(); },
     get muted() { return muted; },
     get activeSpeaker() { return activeSpeakerName; },
     get activeTheme() { return activeThemeName; },

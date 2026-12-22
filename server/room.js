@@ -366,8 +366,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'chat') {
         const line = text(message.text, 280);
+        if (!line) return;
         const now = performance.now();
-        if (!line || now - peer.chatAt < CHAT_INTERVAL) return;
+        const remaining = CHAT_INTERVAL - (now - peer.chatAt);
+        if (remaining > 0) {
+          send(socket, JSON.stringify({
+            type: 'chat_rate_limited',
+            retryAfterMs: Math.ceil(remaining),
+            message: 'Please wait a moment before sending another message.',
+          }));
+          return;
+        }
         peer.chatAt = now;
         broadcast({ type: 'chat', name: peer.player.name, color: peer.player.color, text: line });
       }
