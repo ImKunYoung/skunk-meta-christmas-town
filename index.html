@@ -235,15 +235,18 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><use id="map-toggle-icon" href="#icon-expand"/></svg>
             </button>
           </div>
-          <svg id="district-plan" class="route-map" role="img" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
-            <g transform="scale(1 -1)">
-              <g id="map-regions"></g>
-              <g id="map-spots"></g>
-              <g id="map-others"></g>
-              <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
-              <circle id="map-marker" r="3.2"/>
-            </g>
-          </svg>
+          <div id="route-stage" class="route-stage">
+            <canvas id="district-base" class="route-base" aria-hidden="true"></canvas>
+            <svg id="district-plan" class="route-map" role="img" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
+              <g transform="scale(1 -1)">
+                <g id="map-regions"></g>
+                <g id="map-spots"></g>
+                <g id="map-others"></g>
+                <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
+                <circle id="map-marker" r="3.2"/>
+              </g>
+            </svg>
+          </div>
           <div class="route-footer">
             <span id="route-name" lang="es">Puente de Flores</span>
             <span id="map-inspect" class="map-inspect" aria-live="polite">Hover or focus a pin · Press M or Esc to close</span>

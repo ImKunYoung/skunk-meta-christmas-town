@@ -9,6 +9,12 @@ import {
 } from './lang.js';
 import { createMotionController } from './motion.js';
 import {
+  buildMinimapData,
+  buildPromptRenderKey,
+  createRemotePinCoalescer,
+  renderMinimapCanvas,
+} from './minimap.js';
+import {
   getLocale,
   localizeBench,
   localizeCableCar,
@@ -56,6 +62,9 @@ const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const districtMap = get('district-map');
+const routeStage = get('route-stage');
+const districtBase = get('district-base');
+const districtPlan = get('district-plan');
 const mapToggle = get('map-toggle');
 const mapToggleIcon = get('map-toggle-icon');
 const mapBackdrop = get('map-backdrop');
@@ -214,6 +223,15 @@ let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
 let lastEtaText = '';
+let lastMarkerCx = '';
+let lastMarkerCy = '';
+let lastAimTransform = '';
+let minimapData = null;
+let lastBaseWidth = 0;
+let lastBaseHeight = 0;
+let lastBaseDpr = 0;
+let mapResizeObserver = null;
+let mapResizeBound = false;
 let lastInteractionCheck = 0;
 let lastWheelCycle = 0;
 let lastRideMoveHintAt = -Infinity;
@@ -308,6 +326,7 @@ function applyLocale() {
   showMic(micState, micStatusText);
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
+  lastPromptKey = null;
   if (self) {
     updatePresence();
     place = undefined;
@@ -487,7 +506,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
   activeActionIndex = action ? index : -1;
   const isTouch = coarsePointer.matches;
-  const key = action ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}` : '';
+  const key = buildPromptRenderKey(action, index, total, {
+    isTouch,
+    shortcutsEnabled: characterShortcutsEnabled,
+    locale: getLocale(),
+  });
   if (key === lastPromptKey) return;
   lastPromptKey = key;
 
@@ -500,8 +523,8 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   }
   spotAction.replaceChildren();
   const label = document.createElement('span');
-  label.append(...buildLangNodes(segmentText(action.label)));
-  if (characterShortcutsEnabled && !coarsePointer.matches) {
+  label.append(...buildLangNodes(action.segments ?? segmentText(action.label)));
+  if (characterShortcutsEnabled && !isTouch) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'E';
     spotAction.append(kbd);
@@ -892,58 +915,25 @@ function triggerInteraction() {
   }
 }
 
+function renderMapBase(force = false) {
+  if (!minimapData || !districtBase || !routeStage) return;
+  const rect = routeStage.getBoundingClientRect();
+  const cssWidth = rect.width;
+  const cssHeight = rect.height;
+  if (cssWidth <= 0 || cssHeight <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (!force && cssWidth === lastBaseWidth && cssHeight === lastBaseHeight && dpr === lastBaseDpr) return;
+  lastBaseWidth = cssWidth;
+  lastBaseHeight = cssHeight;
+  lastBaseDpr = dpr;
+  renderMinimapCanvas(districtBase, minimapData, cssWidth, cssHeight, dpr);
+}
+
 function drawMap() {
-  let west = Infinity;
-  let east = -Infinity;
-  let south = Infinity;
-  let north = -Infinity;
-  const footprints = new Map();
-  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
-    west = Math.min(west, x0);
-    east = Math.max(east, x1);
-    south = Math.min(south, n0);
-    north = Math.max(north, n1);
-    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
-    const raised = Math.max(floor, end) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of quads) {
-    west = Math.min(west, ax, bx, cx, dx);
-    east = Math.max(east, ax, bx, cx, dx);
-    south = Math.min(south, ay, by, cy, dy);
-    north = Math.max(north, ay, by, cy, dy);
-    const outline = `M${ax},${ay}L${bx},${by}L${cx},${cy}L${dx},${dy}Z`;
-    const raised = Math.max(h0, h1) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  const street = [];
-  const raised = [];
-  for (const [outline, high] of footprints) (high ? raised : street).push(outline);
+  minimapData = buildMinimapData(walks, quads, transit);
   const regions = get('map-regions');
   regions.replaceChildren();
-  for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', outlines.join(''));
-    path.setAttribute('class', classes);
-    regions.append(path);
-  }
-  // Draw golden Trolley Loop & glowing Cable Car routes right on the minimap!
-  if (transit.trolley?.points?.length) {
-    const pts = transit.trolley.points;
-    const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('') + 'Z';
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', d);
-    path.setAttribute('class', 'transit-route');
-    regions.append(path);
-  }
-  for (const line of transit.cablecars ?? []) {
-    if (!line.points?.length) continue;
-    const d = line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', d);
-    path.setAttribute('class', 'cable-route');
-    regions.append(path);
-  }
+  mapSpots.replaceChildren();
   // Draw landmark pins from spots for the expanded map overlay
   for (const spot of spots) {
     const group = document.createElementNS(SVG_NS, 'g');
@@ -984,7 +974,16 @@ function drawMap() {
     group.append(title, hit, dot, label);
     mapSpots.append(group);
   }
-  get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
+  districtPlan.setAttribute('viewBox', minimapData.viewBoxAttr);
+  if (!mapResizeObserver && typeof ResizeObserver === 'function' && routeStage) {
+    mapResizeObserver = new ResizeObserver(() => renderMapBase());
+    mapResizeObserver.observe(routeStage);
+  }
+  if (!mapResizeBound) {
+    mapResizeBound = true;
+    window.addEventListener('resize', () => renderMapBase());
+  }
+  renderMapBase(true);
 }
 
 function areaFor(player, own = false) {
@@ -1009,6 +1008,7 @@ function setMapExpanded(expanded) {
     releaseLook();
     mapInspect.textContent = DEFAULT_MAP_INSPECT;
   }
+  renderMapBase();
 }
 
 function clearLocatedPin() {
@@ -1020,11 +1020,22 @@ function clearLocatedPin() {
   }
 }
 
-function upsertRemotePin(player) {
+const remotePinCoalescer = createRemotePinCoalescer({
+  getPlayer: id => others.get(id),
+  getPin: id => remotePins.get(id),
+  onMissingPin: player => upsertRemotePin(player),
+  applyTransform: (entry, transform) => {
+    entry.group.setAttribute('transform', transform);
+  },
+  applyMetadata: (entry, kind, value) => {
+    if (kind === 'aria-label') entry.group.setAttribute('aria-label', value);
+    else if (kind === 'title') entry.title.textContent = value;
+  },
+});
+
+function upsertRemotePin(player, resolvedArea = undefined) {
   let entry = remotePins.get(player.id);
-  const area = areaFor(player, false);
-  const x = player.x.toFixed(2);
-  const north = player.north.toFixed(2);
+  const area = resolvedArea ?? areaFor(player, false);
   if (!entry) {
     const group = document.createElementNS(SVG_NS, 'g');
     group.setAttribute('class', 'map-other');
@@ -1075,15 +1086,15 @@ function upsertRemotePin(player) {
 
     group.append(title, hit, pulse, dot, label);
     mapOthers.append(group);
-    entry = { group, title, dot, label };
+    entry = { group, title, dot, label, lastTransform: '', lastAriaLabel: '', lastTitle: '' };
     remotePins.set(player.id, entry);
   }
-  entry.group.setAttribute('transform', `translate(${x} ${north})`);
-  entry.group.setAttribute('aria-label', `${player.name}, ${area}. Activate to locate.`);
-  entry.title.textContent = `${player.name} — ${area}`;
+  remotePinCoalescer.updateTransform(player, entry);
+  remotePinCoalescer.updateMetadata(player, area, entry);
 }
 
 function removeRemotePin(id) {
+  remotePinCoalescer.remove(id);
   if (locatedVisitorId === id) clearLocatedPin();
   const entry = remotePins.get(id);
   if (!entry) return;
@@ -1092,6 +1103,7 @@ function removeRemotePin(id) {
 }
 
 function clearRemotePins() {
+  remotePinCoalescer.clear();
   clearLocatedPin();
   for (const entry of remotePins.values()) entry.group.remove();
   remotePins.clear();
@@ -1165,10 +1177,10 @@ function visitorRow(player, own) {
   return { item, areaEl, locateBtn };
 }
 
-function updateRosterRowArea(player, own = false) {
+function updateRosterRowArea(player, own = false, resolvedArea = undefined) {
   const row = rosterRows.get(player.id);
   if (!row) return;
-  const nextArea = areaFor(player, own);
+  const nextArea = resolvedArea ?? areaFor(player, own);
   if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
 }
 
@@ -1177,13 +1189,9 @@ function refreshRosterAreas() {
   lastRosterRefresh = performance.now();
   if (self) updateRosterRowArea(self, true);
   for (const player of others.values()) {
-    updateRosterRowArea(player, false);
-    const pin = remotePins.get(player.id);
-    if (pin) {
-      const area = areaFor(player, false);
-      pin.group.setAttribute('aria-label', `${player.name}, ${area}. Activate to locate.`);
-      pin.title.textContent = `${player.name} — ${area}`;
-    }
+    const area = areaFor(player, false);
+    updateRosterRowArea(player, false, area);
+    remotePinCoalescer.updateMetadata(player, area);
   }
 }
 
@@ -1271,6 +1279,7 @@ async function copyInviteLink() {
 
 function updatePlace() {
   const { x, north, floor } = self;
+  let resolvedArea;
   if (riding) {
     const label = riding.kind === 'trolley' ? localizeTrolley(riding.vehicle) : localizeCableCar(riding.vehicle);
     if (place !== label) {
@@ -1278,6 +1287,7 @@ function updatePlace() {
       renderTextWithLang(locationLabel, label);
       renderTextWithLang(routeName, riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'));
     }
+    resolvedArea = place;
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
@@ -1286,13 +1296,24 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
+    resolvedArea = area ?? place ?? 'Exploring district';
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
-  mapMarker.setAttribute('cx', easting);
-  mapMarker.setAttribute('cy', northing);
-  mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
-  updateRosterRowArea(self, true);
+  if (easting !== lastMarkerCx) {
+    lastMarkerCx = easting;
+    mapMarker.setAttribute('cx', easting);
+  }
+  if (northing !== lastMarkerCy) {
+    lastMarkerCy = northing;
+    mapMarker.setAttribute('cy', northing);
+  }
+  const aimTransform = `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`;
+  if (aimTransform !== lastAimTransform) {
+    lastAimTransform = aimTransform;
+    mapAim.setAttribute('transform', aimTransform);
+  }
+  updateRosterRowArea(self, true, resolvedArea);
   checkInteractions();
 }
 
@@ -1428,7 +1449,10 @@ function arrive(packet, isReconnect = false) {
     sitting = false;
     activeAction = null;
     activeActionIndex = -1;
-    lastPromptKey = '';
+    lastPromptKey = null;
+    lastMarkerCx = '';
+    lastMarkerCy = '';
+    lastAimTransform = '';
     actionCandidates = [];
     manualSelectionId = null;
     manualSelectionOrigin = null;
@@ -1465,6 +1489,7 @@ function arrive(packet, isReconnect = false) {
     arrival.hidden = true;
     hud.hidden = false;
     document.body.classList.add('in-world');
+    renderMapBase();
     window.scrollTo(0, 0);
     updateAudioButton();
     hideConnectionBanner();
@@ -1561,8 +1586,11 @@ function returnToLanding(statusKey, rawMessage = null) {
   activeActionIndex = -1;
   manualSelectionId = null;
   manualSelectionOrigin = null;
-  lastPromptKey = '';
+  lastPromptKey = null;
   lastEtaText = '';
+  lastMarkerCx = '';
+  lastMarkerCy = '';
+  lastAimTransform = '';
   lastRideMoveHintAt = -Infinity;
   riding = null;
   sitting = false;
@@ -1681,7 +1709,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
           remote.north = packet.north;
           remote.floor = packet.floor;
           remote.angle = packet.angle;
-          upsertRemotePin(remote);
+          remotePinCoalescer.markDirty(packet.id);
           scheduleRosterRefresh();
         }
         world.update(packet);
@@ -2095,7 +2123,7 @@ function syncLook(updateMap = false) {
     self.angle = world.yaw;
     dirty = true;
     if (updateMap) updatePlace();
-    checkInteractions();
+    else checkInteractions();
   }
 }
 
@@ -2286,6 +2314,7 @@ function tick(time) {
       checkInteractions();
     }
   }
+  remotePinCoalescer.flush();
   world.frame(ambientTime, ambientDt, dt, self);
   if (self) {
     cocoAudio.update(
