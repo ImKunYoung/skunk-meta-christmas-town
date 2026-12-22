@@ -804,6 +804,13 @@ export function createWorld(canvas, names) {
       yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
     },
+    faceToward(fromX, fromNorth, targetX, targetNorth) {
+      const dx = targetX - fromX;
+      const dn = targetNorth - fromNorth;
+      if (Math.hypot(dx, dn) < 1e-4) return yaw;
+      yaw = Math.atan2(dx, dn);
+      return yaw;
+    },
     frame(time, dt, player) {
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {

@@ -33,6 +33,15 @@
       <symbol id="icon-compass" viewBox="0 0 24 24">
         <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-link" viewBox="0 0 24 24">
+        <path d="M10 14a4.5 4.5 0 0 0 6.36 0l2.83-2.83a4.5 4.5 0 0 0-6.36-6.36L11.2 6.44M14 10a4.5 4.5 0 0 0-6.36 0l-2.83 2.83a4.5 4.5 0 0 0 6.36 6.36l1.63-1.63" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-expand" viewBox="0 0 24 24">
+        <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
     </svg>
 
     <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
@@ -69,6 +78,10 @@
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
             <ul id="roster" aria-label="Visitors in the district"></ul>
           </details>
+          <button id="invite-copy" type="button" class="plaque button-quiet" aria-label="Copy invite link">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
+            <span id="invite-label">Copy invite</span>
+          </button>
           <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Music and sound" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="audio-label">Music on</span>
@@ -98,23 +111,41 @@
           </div>
         </div>
 
-        <aside class="route plaque" aria-label="District map">
-          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
-          <svg id="district-plan" class="route-map" aria-hidden="true">
+        <aside id="district-map" class="route plaque" aria-label="District map">
+          <div class="route-header">
+            <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
+            <button id="map-toggle" type="button" class="map-toggle" aria-expanded="false" aria-label="Expand district map" title="Expand map (M)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use id="map-toggle-icon" href="#icon-expand"/></svg>
+            </button>
+          </div>
+          <svg id="district-plan" class="route-map" role="img" aria-label="District map">
             <g transform="scale(1 -1)">
               <g id="map-regions"></g>
+              <g id="map-spots"></g>
+              <g id="map-others"></g>
               <path id="map-aim" d="M -2.5 3.9 L 0 7.1 L 2.5 3.9"/>
               <circle id="map-marker" r="3.2"/>
             </g>
           </svg>
-          <span id="route-name">Puente de Flores</span>
+          <div class="route-footer">
+            <span id="route-name">Puente de Flores</span>
+            <span id="map-inspect" class="map-inspect" aria-live="polite">Hover or focus a pin · Press M or Esc to close</span>
+          </div>
+          <div class="map-legend" aria-hidden="true">
+            <span><i class="legend-dot legend-self"></i>You</span>
+            <span><i class="legend-dot legend-other"></i>Visitor</span>
+            <span><i class="legend-dot legend-spot"></i>Landmark</span>
+            <span><i class="legend-line legend-trolley"></i>Trolley</span>
+            <span><i class="legend-line legend-cable"></i>Cable car</span>
+          </div>
         </aside>
       </div>
 
+      <div id="map-backdrop" class="map-backdrop" hidden></div>
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
+      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <kbd>M</kbd> map <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
