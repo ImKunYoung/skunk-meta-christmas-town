@@ -104,6 +104,10 @@
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
             <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
           </details>
+          <button id="nav-pad-toggle" type="button" class="plaque button-quiet" aria-controls="nav-pad" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
+            <span id="nav-pad-label">Nav pad</span>
+          </button>
           <button id="invite-copy" type="button" class="plaque button-quiet" aria-label="Copy invite link">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
             <span id="invite-label">Copy invite</span>
@@ -216,10 +220,39 @@
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> map <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
-      <div class="touch-controls" role="group" aria-label="Movement joystick" data-i18n-aria-label="touch.ariaLabel">
+      <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> turn <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> tilt <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> emote <b>·</b> <kbd>M</kbd> map <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+      <section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" hidden>
+        <header class="nav-pad-header">
+          <span class="eyebrow">NAVIGATION PAD</span>
+          <button id="nav-pad-close" type="button" class="button-quiet nav-pad-close" aria-label="Close navigation pad">×</button>
+        </header>
+        <div class="nav-pad-groups">
+          <div class="nav-group" role="group" aria-label="Look controls">
+            <span class="nav-group-label">Look</span>
+            <div class="nav-grid">
+              <button type="button" class="button-quiet nav-btn nav-up" data-nav-action="look-up" aria-label="Look up" title="Look up (PageUp)">▲</button>
+              <button type="button" class="button-quiet nav-btn nav-left" data-nav-action="turn-left" aria-label="Turn left" title="Turn left (ArrowLeft)">↺</button>
+              <button type="button" class="button-quiet nav-btn nav-center" data-nav-action="level-view" aria-label="Level view" title="Level view (Home)">◎</button>
+              <button type="button" class="button-quiet nav-btn nav-right" data-nav-action="turn-right" aria-label="Turn right" title="Turn right (ArrowRight)">↻</button>
+              <button type="button" class="button-quiet nav-btn nav-down" data-nav-action="look-down" aria-label="Look down" title="Look down (PageDown)">▼</button>
+            </div>
+          </div>
+          <div class="nav-group" role="group" aria-label="Movement controls">
+            <span class="nav-group-label">Move</span>
+            <div class="nav-grid">
+              <button type="button" class="button-quiet nav-btn nav-up" data-nav-action="move-forward" aria-label="Move forward" title="Move forward (W / Up)">▲</button>
+              <button type="button" class="button-quiet nav-btn nav-left" data-nav-action="strafe-left" aria-label="Strafe left" title="Strafe left (A)">◀</button>
+              <button id="nav-run-toggle" type="button" class="button-quiet nav-btn nav-center nav-run" aria-pressed="false" aria-label="Toggle run speed" title="Toggle run speed">Run</button>
+              <button type="button" class="button-quiet nav-btn nav-right" data-nav-action="strafe-right" aria-label="Strafe right" title="Strafe right (D)">▶</button>
+              <button type="button" class="button-quiet nav-btn nav-down" data-nav-action="move-back" aria-label="Move back" title="Move back (S / Down)">▼</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">
+        <button id="touch-mode-toggle" type="button" class="plaque button-quiet touch-mode-toggle" aria-pressed="false">Tap pad</button>
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
-        <span class="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
+        <span class="touch-hint" id="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
       </div>
       </section>
     </main>

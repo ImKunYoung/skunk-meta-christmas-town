@@ -680,6 +680,7 @@ export function createWorld(canvas, names) {
 
   return {
     get yaw() { return yaw; },
+    get pitch() { return pitch; },
     get transit() { return transitSystem; },
     get npcs() { return npcSystem; },
     initDistrict() {
@@ -763,9 +764,15 @@ export function createWorld(canvas, names) {
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
     },
+    turnBy(dYaw, dPitch = 0) {
+      yaw = (yaw + dYaw) % (Math.PI * 2);
+      pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
+    },
+    resetPitch() {
+      pitch = START_PITCH;
+    },
     look(dx, dy) {
-      yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
-      pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
+      this.turnBy(dx * 0.0045, -dy * 0.004);
     },
     faceToward(fromX, fromNorth, targetX, targetNorth) {
       const dx = targetX - fromX;

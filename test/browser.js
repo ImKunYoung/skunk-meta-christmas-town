@@ -442,10 +442,10 @@ async function districtTour() {
   await a.page.getByRole('button', { name: 'Hide chat' }).click();
   await shot(a.page, '03-plaza-street-level');
   await runTo(a.page, 'ArrowUp', 'cy', 75.25, { sprint: false });
-  await runTo(a.page, 'ArrowRight', 'cx', 9.15, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 9.15, { sprint: false });
   await runTo(a.page, 'ArrowUp', 'cy', 80.15, { sprint: false });
   await shot(a.page, '07-plaza-alebrije');
-  await runTo(a.page, 'ArrowRight', 'cx', 27.69, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 27.69, { sprint: false });
   await query(a.page, '#location', 'East Lookout');
   await runTo(a.page, 'ArrowUp', 'cy', 86.12);
   await query(a.page, '#location', 'Belfry Walk');
@@ -454,7 +454,7 @@ async function districtTour() {
   await query(a.page, '#location', 'Terrace Stair');
   await runTo(a.page, 'ArrowUp', 'cy', 112.6);
   await query(a.page, '#location', 'Lantern Quarter');
-  await runTo(a.page, 'ArrowLeft', 'cx', 0.33, { decreasing: true });
+  await runTo(a.page, 'KeyA', 'cx', 0.33, { decreasing: true });
   await runTo(a.page, 'ArrowUp', 'cy', 117.7);
   await shot(a.page, '05-lantern-quarter');
   await runTo(a.page, 'ArrowUp', 'cy', 145.2);
