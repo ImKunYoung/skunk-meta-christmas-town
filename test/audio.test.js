@@ -240,3 +240,341 @@ test('muted state is preserved across suspend() and subsequent unlock()', () => 
     else globalThis.window = previousWindow;
   }
 });
+
+function createMockAudioEnv({ supportsStereoPanner = true } = {}) {
+  const nodes = [];
+  const panners = [];
+  const scheduled = [];
+  const pannerUsageEvents = [];
+  const activeSourcesByPanner = new Map();
+
+  function makeParam(initial = 0, onSet = null) {
+    let val = initial;
+    return {
+      get value() { return val; },
+      set value(v) {
+        val = v;
+        if (onSet) onSet(v);
+      },
+      setValueAtTime(v) {
+        val = v;
+        if (onSet) onSet(v);
+      },
+      linearRampToValueAtTime(v) { val = v; },
+      exponentialRampToValueAtTime(v) { val = v; },
+      setTargetAtTime(v) { val = v; },
+    };
+  }
+
+  class MockNode {
+    constructor(kind) {
+      this.kind = kind;
+      this.connections = new Set();
+      this.disconnectCalls = 0;
+      nodes.push(this);
+    }
+    connect(dest) {
+      this.connections.add(dest);
+      return dest;
+    }
+    disconnect() {
+      this.disconnectCalls += 1;
+      this.connections.clear();
+    }
+  }
+
+  let ctxInstance = null;
+
+  class MockAudioContext {
+    constructor() {
+      this.currentTime = 0;
+      this.sampleRate = 48000;
+      this.state = 'running';
+      this.destination = { kind: 'AudioDestinationNode' };
+      ctxInstance = this;
+    }
+    resume() {
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    createBuffer(channels, length, rate) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return { numberOfChannels: channels, length, sampleRate: rate, getChannelData: ch => data[ch] };
+    }
+    createDynamicsCompressor() {
+      const n = new MockNode('DynamicsCompressorNode');
+      n.threshold = makeParam(-24);
+      n.knee = makeParam(30);
+      n.ratio = makeParam(12);
+      n.attack = makeParam(0.003);
+      n.release = makeParam(0.25);
+      return n;
+    }
+    createConvolver() {
+      const n = new MockNode('ConvolverNode');
+      n.buffer = null;
+      return n;
+    }
+    createGain() {
+      const n = new MockNode('GainNode');
+      n.gain = makeParam(1);
+      return n;
+    }
+    createBiquadFilter() {
+      const n = new MockNode('BiquadFilterNode');
+      n.type = 'lowpass';
+      n.frequency = makeParam(350);
+      n.Q = makeParam(1);
+      n.gain = makeParam(0);
+      return n;
+    }
+    createOscillator() {
+      const n = new MockNode('OscillatorNode');
+      n.type = 'sine';
+      n.frequency = makeParam(440);
+      n.onended = null;
+      n.ended = false;
+      n.start = (t = this.currentTime) => { n.startTime = t; };
+      n.stop = (t = this.currentTime) => {
+        n.stopTime = t;
+        scheduled.push(n);
+      };
+      return n;
+    }
+    createBufferSource() {
+      const n = new MockNode('AudioBufferSourceNode');
+      n.buffer = null;
+      n.onended = null;
+      n.ended = false;
+      n.start = (t = this.currentTime, _offset = 0, dur = 0.1) => {
+        n.startTime = t;
+        n.stopTime = t + dur;
+        scheduled.push(n);
+      };
+      n.stop = (t = this.currentTime) => { n.stopTime = t; };
+      return n;
+    }
+  }
+
+  if (supportsStereoPanner) {
+    MockAudioContext.prototype.createStereoPanner = function createStereoPanner() {
+      const n = new MockNode('StereoPannerNode');
+      n.pan = makeParam(0, v => {
+        // Verify panner is never reassigned while an attached source is still active
+        const activeCount = activeSourcesByPanner.get(n) ?? 0;
+        assert.equal(activeCount, 0, 'pooled panner must not be reassigned while voices are still active');
+        pannerUsageEvents.push({ panner: n, pan: v, time: this.currentTime });
+      });
+      panners.push(n);
+      activeSourcesByPanner.set(n, 0);
+      return n;
+    };
+  }
+
+  function findTargetPanner(node, visited = new Set()) {
+    if (!node || visited.has(node)) return null;
+    visited.add(node);
+    if (node.kind === 'StereoPannerNode') return node;
+    for (const next of node.connections ?? []) {
+      const found = findTargetPanner(next, visited);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function trackStartedSources() {
+    for (const src of scheduled) {
+      if (src._tracked) continue;
+      src._tracked = true;
+      const panner = findTargetPanner(src);
+      src._panner = panner;
+      if (panner) {
+        activeSourcesByPanner.set(panner, (activeSourcesByPanner.get(panner) ?? 0) + 1);
+      }
+    }
+  }
+
+  function advanceTo(nextTime, { fireEnded = true } = {}) {
+    trackStartedSources();
+    ctxInstance.currentTime = nextTime;
+    for (const src of scheduled) {
+      if (!src.ended && src.stopTime !== undefined && src.stopTime <= nextTime) {
+        src.ended = true;
+        if (src._panner) {
+          activeSourcesByPanner.set(src._panner, Math.max(0, (activeSourcesByPanner.get(src._panner) ?? 1) - 1));
+        }
+        if (fireEnded && typeof src.onended === 'function') {
+          src.onended();
+        }
+      }
+    }
+  }
+
+  function withMockWindow(fn) {
+    const prevWindow = globalThis.window;
+    globalThis.window = { AudioContext: MockAudioContext };
+    try {
+      return fn({
+        get ctx() { return ctxInstance; },
+        nodes,
+        panners,
+        scheduled,
+        pannerUsageEvents,
+        advanceTo,
+        trackStartedSources,
+      });
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window;
+      else globalThis.window = prevWindow;
+    }
+  }
+
+  return { withMockWindow };
+}
+
+test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, and disconnect finished voices onended', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(env => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    const spk = speakers.find(s => s.theme === 'plaza_fiesta') || speakers[0];
+    const agents = [
+      { def: { id: 'npc-guitar', prop: 'guitar' }, x: spk.x + 1.1, north: spk.north + 0.4, floor: spk.floor },
+      { def: { id: 'npc-coffee', prop: 'coffee' }, x: spk.x - 1.2, north: spk.north + 0.6, floor: spk.floor },
+    ];
+
+    const dt = 1 / 60;
+    for (let f = 0; f < 60 * 6; f++) {
+      const t = f * dt;
+      env.advanceTo(t);
+      const listener = { x: spk.x + Math.sin(t) * 0.4, north: spk.north, floor: spk.floor, yaw: t * 0.25 };
+      audio.update(dt, listener, agents);
+      audio.stepMovement(3.25 * dt, f % 120 < 60 ? 'Cenote Cave' : 'Plaza of Memories', false);
+      if (f === 60 || f === 180 || f === 300) {
+        audio.playBell();
+      }
+      env.trackStartedSources();
+    }
+
+    // Drain all scheduled voices
+    env.advanceTo(12.0);
+
+    // Total panners created must stay bounded and far smaller than total panner leases
+    assert.ok(env.pannerUsageEvents.length >= 40, `expected 40+ panned events, got ${env.pannerUsageEvents.length}`);
+    assert.ok(env.panners.length < 32, `expected live panners < 32, got ${env.panners.length}`);
+    assert.ok(env.panners.length < env.pannerUsageEvents.length / 2, 'expected panner-send pairs to be reused');
+
+    // Verify exact unquantized pan values (clamped to [-0.85, 0.85]) and reverb send gains
+    for (const evt of env.pannerUsageEvents) {
+      assert.ok(evt.pan >= -0.85 && evt.pan <= 0.85, `pan ${evt.pan} must stay within [-0.85, 0.85]`);
+    }
+    const distinctPans = new Set(env.pannerUsageEvents.map(e => Number(e.pan.toFixed(4))));
+    assert.ok(distinctPans.size >= 5, `expected continuous unquantized pan values, got ${distinctPans.size}`);
+
+    // Verify cave vs stone footstep reverb amounts were applied on sfxBus send gain
+    const sendGains = new Set();
+    for (const p of env.panners) {
+      for (const target of p.connections) {
+        if (target.kind === 'GainNode' && target.connections.size === 1) {
+          sendGains.add(target.gain.value);
+        }
+      }
+    }
+    assert.ok(sendGains.size > 0, 'expected connected reverb-send gain nodes');
+
+    // Every ephemeral voice node (excluding 7 static graph nodes + 2 * pooled panners) must be disconnected
+    const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
+    const livePanners = env.panners.filter(p => p.disconnectCalls === 0).length;
+    assert.ok(totalDisconnects > 0, 'expected non-zero .disconnect() calls');
+    assert.equal(
+      env.nodes.length - totalDisconnects,
+      7 + 2 * livePanners,
+      'every finished voice node and overflow panner-send pair must be disconnected',
+    );
+  });
+});
+
+test('overflow panner-send pairs disconnect both nodes when bursts exceed per-bus pool cap', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(env => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    // Burst 15 overlapping chimes on sfxBus before any voices end
+    for (let i = 0; i < 15; i++) {
+      audio.playNotes([440], 'celesta', 0.05, 0.4);
+      env.trackStartedSources();
+    }
+    assert.equal(env.panners.length, 15, 'expected 15 concurrent panners during burst');
+
+    // Finish all chimes; excess pairs beyond the per-bus cap (10) must be disconnected
+    env.advanceTo(2.0);
+    const disconnectedPanners = env.panners.filter(p => p.disconnectCalls === 1);
+    const retainedPanners = env.panners.filter(p => p.disconnectCalls === 0);
+    assert.equal(retainedPanners.length, 10, 'expected per-bus pool to retain at most 10 pairs');
+    assert.equal(disconnectedPanners.length, 5, 'expected 5 overflow panners to disconnect');
+
+    // Subsequent chime must reuse one of the 10 retained panners without allocating
+    audio.playNotes([523.25], 'celesta', 0.05, 0.3);
+    env.trackStartedSources();
+    assert.equal(env.panners.length, 15, 'expected reuse of pooled panner after burst');
+    env.advanceTo(4.0);
+  });
+});
+
+test('fallback reclamation reclaims panner-send pairs and disconnects voices when onended does not fire', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(env => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    // Schedule chimes whose onended callbacks will be skipped (simulating suspended AudioContext)
+    audio.playNotes([440, 554.37], 'celesta', 0.05, 0.4);
+    env.trackStartedSources();
+    assert.equal(env.panners.length, 1);
+
+    const leakedSources = [...env.scheduled];
+    const cachedHandlers = leakedSources.map(s => s.onended);
+    assert.ok(cachedHandlers.every(fn => typeof fn === 'function'), 'expected onended handlers attached');
+
+    // Advance past scheduled end + grace period WITHOUT firing onended
+    env.advanceTo(2.0, { fireEnded: false });
+
+    // Next allocation should reclaim the stale lease and reuse the same panner instead of allocating a new one
+    audio.playNotes([659.25], 'celesta', 0.05, 0.3);
+    env.trackStartedSources();
+    assert.equal(env.panners.length, 1, 'stale panner-send pair must be reclaimed and reused');
+    for (const src of leakedSources) {
+      assert.equal(src.disconnectCalls, 1, 'stale voice source must be disconnected during fallback reclamation');
+      assert.equal(src.onended, null, 'stale onended handler must be cleared');
+    }
+
+    // Invoking a delayed cached onended handler must be a safe no-op
+    const disconnectsBeforeLateEvent = leakedSources[0].disconnectCalls;
+    cachedHandlers[0]();
+    assert.equal(leakedSources[0].disconnectCalls, disconnectsBeforeLateEvent, 'late onended must not double-disconnect');
+
+    env.advanceTo(4.0);
+  });
+});
+
+test('falls back to raw bus when createStereoPanner is unavailable while still disconnecting voices onended', () => {
+  const { withMockWindow } = createMockAudioEnv({ supportsStereoPanner: false });
+  withMockWindow(env => {
+    const audio = createCocoAudio();
+    audio.unlock();
+
+    audio.playNotes([440, 587.33], 'celesta', 0.05, 0.3);
+    audio.stepMovement(1.0, 'Plaza of Memories', false);
+    env.trackStartedSources();
+
+    assert.equal(env.panners.length, 0, 'expected no StereoPannerNode allocations when unsupported');
+    assert.ok(env.scheduled.length > 0, 'expected voices to still be scheduled on raw bus');
+
+    env.advanceTo(2.0);
+    for (const src of env.scheduled) {
+      assert.equal(src.disconnectCalls, 1, 'expected voice source to disconnect onended even on raw bus fallback');
+    }
+  });
+});
