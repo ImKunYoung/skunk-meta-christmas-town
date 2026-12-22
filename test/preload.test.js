@@ -77,8 +77,18 @@ function assertBuiltHtmlPreloads(html, indexJs, assetFiles, label, base = '/') {
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
 
-  assert.ok(nonGltfDracoFiles.length >= 2, `expected non-glTF Draco files in assets dir to verify exclusion, got ${nonGltfDracoFiles.join(', ')}`);
+  assert.equal(
+    nonGltfDracoFiles.length,
+    0,
+    `expected unused non-glTF Draco files to be stripped from assets dir, got ${nonGltfDracoFiles.join(', ')}`,
+  );
   const preloadTags = getPreloadLinks(html);
+  const dracoPreloadTags = preloadTags.filter(tag => /draco_/i.test(tag));
+  assert.equal(
+    dracoPreloadTags.length,
+    2,
+    `${label} must preload only the 2 glTF Draco assets, got ${dracoPreloadTags.length}`,
+  );
   for (const excluded of nonGltfDracoFiles) {
     assert.equal(
       preloadTags.some(tag => tag.includes(excluded)),
