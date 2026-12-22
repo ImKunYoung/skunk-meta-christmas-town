@@ -32,6 +32,11 @@ import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { createReconnectController } from './reconnect.js';
+import {
+  canToggleMapShortcut,
+  canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
+  hasShortcutModifier,
+} from './shortcuts.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
 
@@ -53,6 +58,7 @@ const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
+const districtMapModal = get('district-map-modal');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
@@ -356,19 +362,28 @@ function isEditableTarget(target) {
   );
 }
 
-function hasShortcutModifier(event) {
-  return event.ctrlKey || event.altKey || event.metaKey;
+function canUseCharacterShortcuts(event) {
+  return canUseCharacterShortcutsForContext(event, {
+    enabled: characterShortcutsEnabled,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
-function canUseCharacterShortcuts(event) {
-  if (!characterShortcutsEnabled || hasShortcutModifier(event)) return false;
-  const active = document.activeElement;
-  return (
-    active === canvas ||
-    document.pointerLockElement === canvas ||
-    active === document.body ||
-    active === hudTitle
-  );
+function canToggleMap(event) {
+  return canToggleMapShortcut(event, {
+    enabled: characterShortcutsEnabled,
+    mapOpen: districtMap.isOpen(),
+    mapContainer: districtMapModal,
+    activeElement: document.activeElement,
+    pointerLockElement: document.pointerLockElement,
+    canvas,
+    body: document.body,
+    hudTitle,
+  });
 }
 
 function updateShortcutsUI() {
@@ -492,6 +507,8 @@ function updateMotionButton() {
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
   motionLabel.textContent = label;
+  document.documentElement.dataset.motion = paused ? 'paused' : 'running';
+  if (riding && self) checkInteractions();
 }
 
 const motion = createMotionController({ onChange: updateMotionButton });
@@ -572,7 +589,7 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 }
 
 function cycleAction(delta = 1) {
-  if (!self || riding || actionCandidates.length < 2) return;
+  if (!self || actionCandidates.length < 2) return;
   const count = actionCandidates.length;
   const current = Math.max(activeActionIndex, 0);
   const nextIdx = (((current + delta) % count) + count) % count;
@@ -592,11 +609,54 @@ function checkInteractions() {
 
   // 1. If currently riding a Trolley or Cable Car!
   if (riding) {
-    actionCandidates = [];
-    manualSelectionId = null;
     manualSelectionOrigin = null;
     setTransitEta('');
     const pose = world.transit.getRiderPose(riding);
+    if (motion.paused) {
+      const ridingCandidates = [];
+      const nearAction = pose.nearStation
+        ? {
+            id: 'disembark',
+            type: 'disembark',
+            label: t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) }),
+          }
+        : null;
+      const nextAction =
+        pose.nextStation && pose.nextStation.id !== pose.nearStation?.id
+          ? {
+              id: 'disembark-next',
+              type: 'disembark-next',
+              label: t('prompt.teleportToStation', { station: localizeStation(pose.nextStation) }),
+            }
+          : null;
+      if (nearAction && nextAction) {
+        if (riding.boardedStationId === pose.nearStation.id) {
+          ridingCandidates.push(nextAction, nearAction);
+        } else {
+          ridingCandidates.push(nearAction, nextAction);
+        }
+      } else if (nearAction) {
+        ridingCandidates.push(nearAction);
+      } else if (nextAction) {
+        ridingCandidates.push(nextAction);
+      } else {
+        ridingCandidates.push({
+          id: 'disembark',
+          type: 'disembark',
+          label: t('prompt.teleportToStation', { station: 'Next Station' }),
+        });
+      }
+      const resolved = resolveSelectedAction(ridingCandidates, manualSelectionId);
+      if (manualSelectionId && resolved.active?.id !== manualSelectionId) {
+        manualSelectionId = null;
+      }
+      actionCandidates = resolved.candidates;
+      setPrompt(resolved.active, resolved.index, resolved.candidates.length);
+      world.setMood('outdoor');
+      return;
+    }
+    actionCandidates = [];
+    manualSelectionId = null;
     let label;
     if (pose.nearStation) {
       label = t('prompt.disembarkAt', { station: localizeStation(pose.nearStation) });
@@ -779,6 +839,8 @@ function checkInteractions() {
 
 function disembarkRider(dest) {
   riding = null;
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
   lastRideMoveHintAt = -Infinity;
   self.x = dest.x;
   self.north = dest.north;
@@ -819,7 +881,12 @@ function triggerInteraction() {
     manualSelectionId = null;
     manualSelectionOrigin = null;
     lastRideMoveHintAt = -Infinity;
-    riding = { kind: b.kind, vehicle: b.vehicle, stopRequested: false };
+    riding = {
+      kind: b.kind,
+      vehicle: b.vehicle,
+      stopRequested: false,
+      boardedStationId: b.station?.id ?? null,
+    };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -831,14 +898,24 @@ function triggerInteraction() {
       b.kind === 'trolley'
         ? t('toast.boardTrolleyTitle', { vehicle: vehicleName })
         : t('toast.boardCableCarTitle', { vehicle: vehicleName }),
-      t('toast.boardDetail'),
+      motion.paused ? t('toast.boardReducedMotionDetail') : t('toast.boardDetail'),
     );
     checkInteractions();
     return;
   }
 
+  if (act.type === 'disembark-next' && riding) {
+    const dest =
+      world.transit.getNextStationPlatform(riding) ??
+      world.transit.getDisembarkPlatform(riding, { allowFallback: true });
+    if (dest) {
+      disembarkRider(dest);
+      return;
+    }
+  }
+
   if (act.type === 'disembark' && riding) {
-    const dest = world.transit.getDisembarkPlatform(riding);
+    const dest = world.transit.getDisembarkPlatform(riding, { allowFallback: motion.paused });
     if (dest) {
       disembarkRider(dest);
       return;
@@ -1907,7 +1984,7 @@ mapToggle.addEventListener('click', (event) => {
 window.addEventListener(
   'wheel',
   (event) => {
-    if (!self || riding || actionCandidates.length < 2) return;
+    if (!self || actionCandidates.length < 2) return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
     const now = performance.now();
     if (now - lastWheelCycle < 120) return;
@@ -1934,25 +2011,31 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (isEditableTarget(event.target)) return;
-  if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    districtMap.toggle();
+  if (event.code === 'KeyJ') {
+    if (!event.repeat && canToggleMap(event)) {
+      event.preventDefault();
+      districtMap.toggle();
+    }
     return;
   }
   if (districtMap.isOpen()) return;
-  if (event.code === 'Tab' && !riding && actionCandidates.length >= 2) {
+  if (event.code === 'Tab' && actionCandidates.length >= 2) {
     event.preventDefault();
     cycleAction(event.shiftKey ? -1 : 1);
     return;
   }
-  if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
-    event.preventDefault();
-    sendEmote(EMOTE_KEYS[event.code]);
+  if (EMOTE_KEYS[event.code]) {
+    if (canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      sendEmote(EMOTE_KEYS[event.code]);
+    }
     return;
   }
-  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    event.preventDefault();
-    void voice?.toggle();
+  if (event.code === 'KeyM') {
+    if (!event.repeat && canUseCharacterShortcuts(event)) {
+      event.preventDefault();
+      void voice?.toggle();
+    }
     return;
   }
   if (event.code === 'KeyE') {
@@ -2246,7 +2329,14 @@ function walk(dt, time) {
       Number(keys.has('KeyA') || keys.has('ArrowLeft'));
     if ((rideForward || rideRight || stick?.speed > 0) && time - lastRideMoveHintAt >= 3500) {
       lastRideMoveHintAt = time;
-      if (pose.nearStation) {
+      if (motion.paused) {
+        const nextName = pose.nextStation
+          ? localizeStation(pose.nextStation)
+          : pose.nearStation
+            ? localizeStation(pose.nearStation)
+            : 'the next station';
+        showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
+      } else if (pose.nearStation) {
         showToast(
           'At platform · 승강장 정차 중',
           `Press [E] to disembark at ${pose.nearStation.name}.`,
@@ -2365,7 +2455,7 @@ function tick(time) {
   if (renderPaused) return;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
-  const { ambientTime, ambientDt } = motion.step(dt);
+  const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
@@ -2374,7 +2464,7 @@ function tick(time) {
       checkInteractions();
     }
   }
-  world.frame(ambientTime, ambientDt, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
   if (self) {
     cocoAudio.update(
       dt,

@@ -10,12 +10,14 @@ export function createMotionController({
   let motionPaused = Boolean(mediaQuery?.matches);
   let userOverride = false;
   let ambientTime = 0;
+  let simTime = 0;
 
   function notify() {
     onChange?.({
       paused: motionPaused,
       userOverride,
       ambientTime,
+      simTime,
     });
   }
 
@@ -41,6 +43,9 @@ export function createMotionController({
     get ambientTime() {
       return ambientTime;
     },
+    get simTime() {
+      return simTime;
+    },
     setPaused(paused) {
       userOverride = true;
       const next = Boolean(paused);
@@ -54,12 +59,13 @@ export function createMotionController({
       return this.setPaused(!motionPaused);
     },
     step(dt) {
-      if (motionPaused) {
-        return { ambientTime, ambientDt: 0 };
-      }
       const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      simTime += delta;
+      if (motionPaused) {
+        return { ambientTime, ambientDt: 0, simTime, simDt: delta };
+      }
       ambientTime += delta;
-      return { ambientTime, ambientDt: delta };
+      return { ambientTime, ambientDt: delta, simTime, simDt: delta };
     },
     dispose() {
       if (!mediaQuery) return;
