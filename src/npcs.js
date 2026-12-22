@@ -1,18 +1,13 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
+import { addPiece, boxGeo, buildCalaveraRig, headGeo, pantsMat, projectNameplate, torsoGeo } from './calavera.js';
+import { createAdditivePoints } from './particles.js';
 
-// Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
-const headGeo = new THREE.SphereGeometry(1, 10, 8);
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const cylGeo = new THREE.CylinderGeometry(0.23, 0.17, 0.54, 8);
+// Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
 const brimGeo = new THREE.CylinderGeometry(0.46, 0.48, 0.055, 12);
 const crownGeo = new THREE.TorusGeometry(0.20, 0.055, 6, 12);
 
-const boneMat = new THREE.MeshStandardMaterial({ color: 0xfff0cc, roughness: 0.78 });
-const eyeMat = new THREE.MeshStandardMaterial({ color: 0x22142d, roughness: 0.9 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x271e3f, roughness: 0.82 });
-const shoeMat = new THREE.MeshStandardMaterial({ color: 0x191426, roughness: 0.75 });
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b252, emissive: 0xd98e38, emissiveIntensity: 0.45, roughness: 0.38 });
 const brassMat = new THREE.MeshStandardMaterial({ color: 0xffd268, emissive: 0xffa724, emissiveIntensity: 0.65, roughness: 0.28, metalness: 0.4 });
 const petalMat = new THREE.MeshStandardMaterial({ color: 0xff9d24, emissive: 0xff7b14, emissiveIntensity: 0.95, roughness: 0.4 });
@@ -34,36 +29,14 @@ function coatMaterial(hex) {
   return mat;
 }
 
-function addPiece(parent, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.scale.set(sx, sy, sz);
-  parent.add(m);
-  return m;
-}
-
 function buildSkeletonNpc(def) {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
   const coat = coatMaterial(def.color);
-
-  // Calavera torso, waist, neck & festive skull head
-  addPiece(body, cylGeo, coat, 0, 1.02, 0, 1, 1, 0.74);
-  addPiece(body, boxGeo, pantsMat, 0, 0.78, 0, 0.34, 0.17, 0.24);
-  addPiece(body, boxGeo, boneMat, 0, 1.32, 0, 0.09, 0.15, 0.08);
-  addPiece(body, headGeo, boneMat, 0, 1.54, 0, 0.20, 0.22, 0.16);
-  addPiece(body, headGeo, boneMat, 0, 1.41, -0.025, 0.13, 0.10, 0.12);
-  for (const s of [-1, 1]) {
-    addPiece(body, headGeo, eyeMat, s * 0.088, 1.55, -0.142, 0.062, 0.072, 0.032);
-    addPiece(body, headGeo, goldMat, s * 0.125, 1.47, -0.126, 0.036, 0.032, 0.018);
-  }
-  addPiece(body, headGeo, eyeMat, 0, 1.49, -0.156, 0.026, 0.032, 0.018);
+  const { root, body, limbs } = buildCalaveraRig(coat, { cheek: goldMat });
 
   // Distinctive Coco Hat / Headpiece
   if (def.hat === 'sombrero') {
     addPiece(body, brimGeo, goldMat, 0, 1.72, 0, 1.05, 1, 1.05);
-    addPiece(body, cylGeo, coat, 0, 1.84, 0, 0.85, 0.42, 0.85);
+    addPiece(body, torsoGeo, coat, 0, 1.84, 0, 0.85, 0.42, 0.85);
   } else if (def.hat === 'crown') {
     const cr = new THREE.Mesh(crownGeo, petalMat);
     cr.rotation.x = Math.PI / 2;
@@ -71,32 +44,14 @@ function buildSkeletonNpc(def) {
     body.add(cr);
   } else if (def.hat === 'tophat') {
     addPiece(body, brimGeo, pantsMat, 0, 1.72, 0, 0.65, 1, 0.65);
-    addPiece(body, cylGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
-    addPiece(body, cylGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
+    addPiece(body, torsoGeo, pantsMat, 0, 1.90, 0, 0.72, 0.65, 0.72);
+    addPiece(body, torsoGeo, goldMat, 0, 1.78, 0, 0.75, 0.12, 0.75);
   } else if (def.hat === 'cap') {
-    addPiece(body, cylGeo, coat, 0, 1.74, 0, 0.82, 0.25, 0.82);
+    addPiece(body, torsoGeo, coat, 0, 1.74, 0, 0.82, 0.25, 0.82);
     addPiece(body, boxGeo, goldMat, 0, 1.70, -0.18, 0.26, 0.04, 0.18);
   } else if (def.hat === 'fedora') {
     addPiece(body, brimGeo, coat, 0, 1.72, 0, 0.74, 1, 0.74);
-    addPiece(body, cylGeo, coat, 0, 1.82, 0, 0.72, 0.35, 0.72);
-  }
-
-  // Animated legs & arms
-  const limbs = [];
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.position.set(s * 0.105, 0.74, 0);
-    addPiece(leg, boxGeo, pantsMat, 0, -0.31, 0, 0.145, 0.62, 0.155);
-    addPiece(leg, boxGeo, shoeMat, 0, -0.68, -0.055, 0.175, 0.10, 0.26);
-    body.add(leg);
-
-    const arm = new THREE.Group();
-    arm.position.set(s * 0.23, 1.22, 0);
-    arm.rotation.z = s * 0.12;
-    addPiece(arm, boxGeo, coat, s * 0.02, -0.22, 0, 0.12, 0.48, 0.135);
-    addPiece(arm, headGeo, boneMat, s * 0.02, -0.50, 0, 0.068, 0.095, 0.060);
-    body.add(arm);
-    limbs.push([leg, arm, s]);
+    addPiece(body, torsoGeo, coat, 0, 1.82, 0, 0.72, 0.35, 0.72);
   }
 
   // Distinctive Coco Musical Instruments & Props!
@@ -121,7 +76,7 @@ function buildSkeletonNpc(def) {
     const tr = new THREE.Group();
     tr.position.set(0.0, 1.40, -0.34);
     tr.rotation.x = Math.PI / 2 - 0.18;
-    addPiece(tr, cylGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14);
+    addPiece(tr, torsoGeo, brassMat, 0, 0, 0, 0.14, 0.72, 0.14);
     const bell = new THREE.Mesh(coneGeo, brassMat);
     bell.position.set(0, -0.26, 0);
     tr.add(bell);
@@ -142,7 +97,7 @@ function buildSkeletonNpc(def) {
   } else if (def.prop === 'marigold') {
     addPiece(limbs[1][1], headGeo, petalMat, 0.03, -0.56, -0.10, 0.14, 0.14, 0.14);
   } else if (def.prop === 'coffee') {
-    addPiece(limbs[1][1], cylGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
+    addPiece(limbs[1][1], torsoGeo, paperMat, 0.03, -0.54, -0.08, 0.32, 0.28, 0.32);
   } else if (def.prop === 'briefcase') {
     addPiece(limbs[1][1], boxGeo, woodMat, 0.06, -0.64, 0, 0.10, 0.28, 0.38);
   } else if (def.prop === 'clipboard') {
@@ -188,7 +143,6 @@ export function createNpcSystem(scene, namesContainer) {
       x: start[0],
       north: start[1],
       floor: start[2],
-      yaw: 0,
     };
     agents.push(agent);
     if (isMusical) musicalAgents.push(agent);
@@ -212,19 +166,7 @@ export function createNpcSystem(scene, namesContainer) {
     sparkCol[i * 3 + 2] = c.b * 1.7;
     sparkPos[i * 3 + 1] = -9999;
   }
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
-  const sparkMat = new THREE.PointsMaterial({
-    size: 0.24,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const musicSparks = new THREE.Points(sparkGeo, sparkMat);
-  musicSparks.frustumCulled = false;
+  const musicSparks = createAdditivePoints(sparkPos, sparkCol, { size: 0.24, opacity: 0.88 });
   scene.add(musicSparks);
 
   function update(time, dt, camera, frameW, frameH) {
@@ -301,19 +243,7 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       // Project floating NPC nameplate when player is within 15 metres
-      projected.set(a.x, a.floor + 1.98, -a.north);
-      const distSq = projected.distanceToSquared(camera.position);
-      const near = distSq < 15 ** 2;
-      if (near) {
-        projected.project(camera);
-        const onScreen = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
-        a.label.hidden = !onScreen;
-        if (onScreen) {
-          a.label.style.transform = `translate3d(${(projected.x * 0.5 + 0.5) * frameW}px,${(0.5 - projected.y * 0.5) * frameH}px,0) translate(-50%,-100%)`;
-        }
-      } else {
-        a.label.hidden = true;
-      }
+      projectNameplate(a.label, a.x, a.floor + 1.98, -a.north, camera, frameW, frameH, 15 ** 2, projected);
     }
 
     // Animate rising glowing musical sparkle motes above every musical NPC!
@@ -329,7 +259,7 @@ export function createNpcSystem(scene, namesContainer) {
         sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
       }
     }
-    sparkGeo.attributes.position.needsUpdate = true;
+    musicSparks.geometry.attributes.position.needsUpdate = true;
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
@@ -358,5 +288,5 @@ export function createNpcSystem(scene, namesContainer) {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents, count: agents.length };
+  return { update, nearestNpc, talk, getAgents };
 }

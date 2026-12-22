@@ -59,8 +59,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page.goto(origin);
     await page.getByLabel('Your visitor name').fill(name);
     await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 12_000 });
-    const mic = page.getByRole('button', { name: 'Microphone' });
+    const mic = page.getByRole('button', { name: /^Mic/ });
     await mic.waitFor({ timeout: 6_000 });
+    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
+    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -80,7 +82,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.click();
-  await a.page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 6_000 });
+  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   assert.deepEqual(await trackStates(b.page), []);
@@ -111,7 +113,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.click();
-  await b.page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 6_000 });
+  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   await b.page.getByRole('button', { name: 'Leave' }).click();
   assert.deepEqual(await trackStates(b.page), ['ended']);

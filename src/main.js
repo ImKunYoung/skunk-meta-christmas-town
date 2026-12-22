@@ -1,7 +1,7 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
-import { createWorld } from './world.js';
+import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
@@ -21,6 +21,7 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 const hud = get('hud');
+const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
@@ -115,7 +116,7 @@ let place;
 let drag;
 let stick;
 let activeAction = null;
-let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, station }
+let riding = null; // { kind: 'trolley' | 'cablecar', vehicle }
 let sitting = false;
 let gymReps = 0;
 let candlesLit = 0;
@@ -286,7 +287,7 @@ function triggerInteraction() {
     const b = act.boardable;
     sitting = false;
     world.setSitting(false);
-    riding = { kind: b.kind, vehicle: b.vehicle, station: b.station };
+    riding = { kind: b.kind, vehicle: b.vehicle };
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -486,7 +487,7 @@ function updatePresence() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    const label = riding.vehicle.name;
     if (place !== label) {
       place = label;
       locationLabel.textContent = label;
@@ -538,6 +539,9 @@ function arrive(packet) {
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
+  document.body.classList.add('in-world');
+  window.scrollTo(0, 0);
+  hudTitle.focus({ preventScroll: true });
 }
 
 function showMic(state, message = '') {
@@ -550,6 +554,7 @@ function showMic(state, message = '') {
 function returnToLanding(message) {
   clearInput();
   releaseLook();
+  cocoAudio.suspend();
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -576,6 +581,7 @@ function returnToLanding(message) {
   world.clear();
   hud.hidden = true;
   arrival.hidden = false;
+  document.body.classList.remove('in-world');
   entryButton.disabled = false;
   entryStatus.textContent = message;
   visitorName.focus({ preventScroll: true });
@@ -583,9 +589,9 @@ function returnToLanding(message) {
 
 get('join-form').addEventListener('submit', event => {
   event.preventDefault();
-  cocoAudio.unlock();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  cocoAudio.unlock();
   entryButton.disabled = true;
   entryStatus.textContent = 'Opening the arrival gate…';
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
@@ -643,8 +649,6 @@ audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
   updateAudioButton();
 });
-window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
-window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
@@ -677,7 +681,7 @@ window.addEventListener('keydown', event => {
     triggerInteraction();
     return;
   }
-  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas)) {
+  if (event.key === 'Enter' && (event.target === document.body || event.target === canvas || event.target === hudTitle)) {
     event.preventDefault();
     setChatOpen(true);
     chatInput.focus();
@@ -856,16 +860,22 @@ function tick(time) {
   previous = time;
   if (self) walk(dt, time);
   world.frame((time - started) / 1_000, dt, self);
-  cocoAudio.update(
-    dt,
-    self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },
-    world.npcs.getAgents(),
-  );
+  if (self) {
+    cocoAudio.update(
+      dt,
+      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
+      world.npcs.getAgents(),
+    );
+  }
   requestAnimationFrame(tick);
 }
 
 async function openDistrict() {
+  let pendingCity;
   try {
+    pendingCity = preloadCity();
+    const districtPromise = loadDistrict();
+    districtPromise.catch(() => {});
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -875,17 +885,18 @@ async function openDistrict() {
         }
       }
     });
-    await Promise.all([
-      loadDistrict().then(() => {
-        drawMap();
-        world.initDistrict();
-      }),
-      world.load(),
-    ]);
+    const districtReady = districtPromise.then(() => {
+      drawMap();
+      world.initDistrict();
+    });
+    districtReady.catch(() => {});
+    await world.load(pendingCity);
+    await districtReady;
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
+    pendingCity?.dispose();
     console.error('Could not load the city:', error);
     entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
   }

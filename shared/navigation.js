@@ -1,11 +1,8 @@
 import district from './district.json' with { type: 'json' };
-import { createNavigation, PLAYER_RADIUS, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
+import { createNavigation, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
 
 export const { spawns, walks } = district;
 export const quads = district.quads ?? [];
-export const obbs = district.obbs ?? [];
-export const entrances = district.entrances ?? [];
-export const interiors = district.interiors ?? [];
 export const benches = district.benches ?? [];
 export const spots = district.spots ?? [];
 export const events = district.events ?? [];
@@ -14,7 +11,7 @@ export const speakers = district.speakers ?? [];
 export const fountains = district.fountains ?? [];
 export const transit = district.transit ?? { trolley: null, cablecars: [] };
 
-export { PLAYER_RADIUS, RUN_SPEED, WALK_SPEED };
+export { RUN_SPEED, WALK_SPEED };
 
 const navigation = createNavigation(district);
 
