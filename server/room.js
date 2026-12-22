@@ -201,6 +201,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return { x, north, floor: floorAt(x, north), angle: 0 };
   }
 
+  function pickVisitorColor(existing) {
+    return (
+      COLORS.find((value) => existing.every((p) => p.color !== value)) ??
+      COLORS[existing.length % COLORS.length]
+    );
+  }
+
   function resolveResumePose(record, existing) {
     const angle = Number.isFinite(record.angle) ? normalizeAngle(record.angle) : 0;
     if (record.ridingVehicleId) {
@@ -287,16 +294,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       resumed = true;
       pose = resolveResumePose(record, existing);
       id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
-      color =
-        record.color ||
-        (COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-          COLORS[existing.length % COLORS.length]);
+      color = record.color || pickVisitorColor(existing);
     } else {
       pose = pickSpawnPose(existing);
       id = randomUUID();
-      color =
-        COLORS.find((value) => existing.every((p) => p.color !== value)) ??
-        COLORS[existing.length % COLORS.length];
+      color = pickVisitorColor(existing);
     }
     const player = {
       id,
@@ -398,9 +400,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function handleTransit(socket, peer, msg) {
     const { player } = peer;
     const mode = msg.mode;
-    const correctPosition = () => {
-      sendPosition(socket, player);
-    };
 
     if (mode === 'board') {
       if (peer.riding) return;
@@ -452,7 +451,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!hasCorrectionToken(peer, now)) return;
       if (!checkVehicleRoute(vehicle, x, north, floor)) {
         peer.correctionTokens -= 1;
-        correctPosition();
+        sendPosition(socket, player);
         return;
       }
       peer.moveTokens -= 1;
@@ -477,15 +476,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       peer.riding = null;
       peer.moveAt = now;
       peer.credit = MAX_CREDIT;
-      let nearestPlat = null;
-      let bestD = Infinity;
-      for (const p of vehicle.platforms) {
-        const d = Math.hypot(player.x - p.x, player.north - p.north);
-        if (d < bestD && canStand(p.x, p.north, p.floor)) {
-          bestD = d;
-          nearestPlat = p;
-        }
-      }
+      const nearestPlat = findNearestStandablePlatform(vehicle, player.x, player.north);
       const { x, north, floor, angle = player.angle } = msg;
       let dest = null;
       if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
@@ -504,7 +495,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = dest.north;
         player.floor = dest.floor;
         player.angle = nextAngle;
-        correctPosition();
+        sendPosition(socket, player);
         if (changed) {
           broadcast(
             {
