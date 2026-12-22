@@ -688,6 +688,21 @@ export function createCharacter(scene, names, player) {
   let pace = 0;
   let activeEmote = null;
   let emoteStartAt = 0;
+  let meshVisible = true;
+  let nameplateEnabled = true;
+
+  function setVisible(visible, { showNameplate = true } = {}) {
+    meshVisible = Boolean(visible);
+    nameplateEnabled = Boolean(showNameplate);
+    root.visible = meshVisible;
+    if (!meshVisible || !nameplateEnabled) {
+      if (!label.hidden) label.hidden = true;
+    }
+    if (!meshVisible && bubbleState.bubble && !bubbleState.bubbleHidden) {
+      bubbleState.bubbleHidden = true;
+      bubbleState.bubble.hidden = true;
+    }
+  }
 
   function showBubble(text, kind = 'chat') {
     createBubbleDisplay(bubbleState, names, player.color, text, kind);
@@ -706,6 +721,7 @@ export function createCharacter(scene, names, player) {
       target.set(x, floor, -north);
       angle = heading;
     },
+    setVisible,
     setVoice,
     showBubble,
     triggerEmote,
@@ -780,18 +796,43 @@ export function createCharacter(scene, names, player) {
         arm.rotation.x = armX;
         arm.rotation.z = armZ;
       }
-      const labelVisible = projectNameplate(
-        label,
-        root.position.x,
-        root.position.y + 1.91,
-        root.position.z,
-        camera,
-        frameWidth,
-        frameHeight,
-        LABEL_DIST_SQ,
-        projected,
-      );
-      updateBubbleState(bubbleState, labelVisible, now, frameWidth, frameHeight, projected);
+
+      if (!meshVisible) {
+        if (!label.hidden) label.hidden = true;
+        updateBubbleState(bubbleState, false, now, frameWidth, frameHeight, projected);
+        return;
+      }
+
+      let bubbleAnchorVisible;
+      if (nameplateEnabled) {
+        bubbleAnchorVisible = projectNameplate(
+          label,
+          root.position.x,
+          root.position.y + 1.91,
+          root.position.z,
+          camera,
+          frameWidth,
+          frameHeight,
+          LABEL_DIST_SQ,
+          projected,
+        );
+      } else {
+        if (!label.hidden) label.hidden = true;
+        const cdx = root.position.x - camera.position.x;
+        const cdy = root.position.y + 1.91 - camera.position.y;
+        const cdz = root.position.z - camera.position.z;
+        if (cdx * cdx + cdy * cdy + cdz * cdz <= LABEL_DIST_SQ) {
+          projected.set(root.position.x, root.position.y + 1.91, root.position.z).project(camera);
+          bubbleAnchorVisible =
+            projected.z >= -1 &&
+            projected.z <= 1 &&
+            Math.abs(projected.x) <= 1.05 &&
+            Math.abs(projected.y) <= 1.05;
+        } else {
+          bubbleAnchorVisible = false;
+        }
+      }
+      updateBubbleState(bubbleState, bubbleAnchorVisible, now, frameWidth, frameHeight, projected);
     },
     dispose() {
       scene.remove(root);

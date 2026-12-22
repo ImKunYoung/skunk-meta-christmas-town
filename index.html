@@ -75,6 +75,19 @@
         <circle cx="15" cy="12" r="2" fill="currentColor"/>
         <circle cx="11" cy="18" r="2" fill="currentColor"/>
       </symbol>
+      <symbol id="icon-camera-view" viewBox="0 0 24 24">
+        <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </symbol>
+      <symbol id="icon-photo" viewBox="0 0 24 24">
+        <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.4-2h5.2L16 6h1.5A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </symbol>
+      <symbol id="icon-orbit" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -154,6 +167,14 @@
                 <p id="voice-range-hint" class="roster-footer"></p>
               </div>
             </details>
+            <button id="camera-toggle" type="button" class="plaque button-quiet" data-mode="first-person" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+              <span id="camera-label" data-i18n="hud.cameraFirst">1st Person</span>
+            </button>
+            <button id="photo-toggle" type="button" class="plaque button-quiet" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
+              <span id="photo-label" data-i18n="hud.photoMode">Photo</span>
+            </button>
             <button id="nav-pad-toggle" type="button" class="plaque button-quiet" aria-controls="nav-pad" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
               <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
@@ -250,7 +271,7 @@
           <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
           <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
         </div>
-        <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span> <b>·</b> <span id="mic-hint"><kbd>V</kbd><kbd>/</kbd><kbd>M</kbd> <span data-i18n="controls.mic">mic</span></span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+        <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span> <b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span> <b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span> <b>·</b> <span id="mic-hint"><kbd>M</kbd> <span data-i18n="controls.mic">mic</span></span> <b>·</b> <kbd>J</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
       </div>
 
       <div class="side-panels">
@@ -470,6 +491,26 @@
         </div>
       </div>
       </section>
+
+      <div id="photo-bar" class="photo-bar plaque" role="toolbar" aria-label="Photo mode controls" data-i18n-aria-label="photo.toolbarAria" hidden>
+        <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter" aria-label="Take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
+          <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
+        </button>
+        <button id="photo-view-toggle" type="button" class="photo-btn" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+          <span id="photo-view-label" data-i18n="hud.cameraFirst">1st Person</span>
+        </button>
+        <button id="photo-selfie-toggle" type="button" class="photo-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orbit"/></svg>
+          <span id="photo-selfie-label" data-i18n="photo.selfieOrbit">Selfie Orbit</span>
+        </button>
+        <button id="photo-exit" type="button" class="photo-btn" aria-label="Exit photo mode (Esc)" data-i18n-aria-label="photo.exitAria">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+          <span id="photo-exit-label" data-i18n="photo.exit">Exit</span>
+        </button>
+      </div>
+      <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>
 
       <div id="webgl-notice" class="webgl-notice plaque" role="status" aria-live="assertive" data-i18n="status.webglPaused" hidden>
         Graphics paused while WebGL resets. Rendering will resume automatically…
