@@ -252,8 +252,9 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .button-quiet:hover, .collapse:hover { color: var(--cream); }
 .button-quiet svg { width: 15px; height: 15px; }
 .locale-toggle { gap: 4px; font-size: 11px; letter-spacing: .06em; font-weight: 600; white-space: nowrap; }
-.locale-opt { opacity: .62; }
-.locale-opt.active { color: var(--gold); opacity: 1; font-weight: 800; }
+.locale-opt { color: var(--dim); }
+.locale-toggle:hover .locale-opt:not(.active) { color: var(--cream); }
+.locale-opt.active { color: var(--gold); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .locale-sep { opacity: .4; }
 #invite-copy, #mic-toggle, #audio-toggle, #voice-toggle, #motion-toggle, #shortcuts-toggle, #nav-pad-toggle { position: relative; white-space: nowrap; }
 #mic-toggle[aria-pressed="true"], #audio-toggle[aria-pressed="true"], #voice-toggle[aria-pressed="true"], #motion-toggle[aria-pressed="true"], #shortcuts-toggle[aria-pressed="true"], #nav-pad-toggle[aria-expanded="true"] { color: #ffda98; border-color: #f6ba7080; }

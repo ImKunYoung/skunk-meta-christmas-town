@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright-core';
 import { createCityServer } from '../server/index.js';
 import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+
+const require = createRequire(import.meta.url);
+const axeSource = await readFile(require.resolve('axe-core'), 'utf8');
 
 const evidence = new URL('../evidence/', import.meta.url);
 await mkdir(evidence, { recursive: true });
@@ -21,7 +25,7 @@ async function serve(port = 0) {
   origin = `http://127.0.0.1:${service.http.address().port}`;
 }
 
-async function visit(width = 1440, height = 900, touch = false) {
+async function visit(width = 1440, height = 900, touch = false, initScript = null) {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 1,
@@ -29,6 +33,7 @@ async function visit(width = 1440, height = 900, touch = false) {
     isMobile: touch,
   });
   const page = await context.newPage();
+  if (initScript) await page.addInitScript({ content: initScript });
   await page.addInitScript(() => {
     const contexts = [];
     window.__audioContexts = contexts;
@@ -264,6 +269,115 @@ async function maybeCapture(page, name) {
   if (!dir) return;
   await mkdir(dir, { recursive: true });
   await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+async function assertLocaleOptionContrast(page, selector, expectedLocale, label) {
+  await page.waitForFunction(
+    ([sel, locale]) => document.querySelector(sel)?.dataset.locale === locale,
+    [selector, expectedLocale],
+    { timeout },
+  );
+  const options = await page.locator(`${selector} .locale-opt`).evaluateAll((els) =>
+    els.map((el) => {
+      const style = getComputedStyle(el);
+      return {
+        lang: el.dataset.lang,
+        active: el.classList.contains('active'),
+        color: style.color,
+        opacity: style.opacity,
+        textDecorationLine: style.textDecorationLine,
+      };
+    }),
+  );
+  assert.equal(options.length, 2, `Expected 2 .locale-opt elements in ${selector} (${label})`);
+  for (const opt of options) {
+    assert.equal(
+      opt.opacity,
+      '1',
+      `Expected full opacity on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.opacity}`,
+    );
+    const shouldBeActive = opt.lang === expectedLocale;
+    assert.equal(
+      opt.active,
+      shouldBeActive,
+      `Expected active=${shouldBeActive} on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale})`,
+    );
+    assert.equal(
+      opt.color,
+      shouldBeActive ? 'rgb(246, 186, 112)' : 'rgb(192, 172, 190)',
+      `Expected accessible foreground color on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.color}`,
+    );
+    assert.equal(
+      opt.textDecorationLine.includes('underline'),
+      shouldBeActive,
+      `Expected underline=${shouldBeActive} on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.textDecorationLine}`,
+    );
+  }
+  const contrast = await page.evaluate(async (sel) => {
+    const results = await window.axe.run(sel, {
+      runOnly: { type: 'rule', values: ['color-contrast'] },
+    });
+    return {
+      violations: results.violations.map((v) => ({
+        id: v.id,
+        nodes: v.nodes.map((n) => ({ target: n.target, failureSummary: n.failureSummary })),
+      })),
+      passes: results.passes.reduce((count, p) => count + p.nodes.length, 0),
+    };
+  }, selector);
+  assert.deepEqual(
+    contrast.violations,
+    [],
+    `Expected zero axe-core color-contrast violations on ${selector} (${label}, locale=${expectedLocale}): ${JSON.stringify(contrast.violations)}`,
+  );
+  if (selector === '#hud-locale-toggle') {
+    assert.ok(
+      contrast.passes >= 2,
+      `Expected axe-core color-contrast to pass both .locale-opt nodes in ${selector} (${label}, locale=${expectedLocale}), got ${contrast.passes} passes`,
+    );
+  }
+}
+
+async function localeOptionContrast() {
+  const session = await visit(390, 844, false, axeSource);
+  try {
+    const { page } = session;
+    for (const [width, height, tag] of [
+      [390, 844, 'mobile-390x844'],
+      [1280, 800, 'desktop-1280x800'],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'en', tag);
+      await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'ko', tag);
+      await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'en', tag);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      document.querySelector('#visitor-name').value = 'Sol';
+      document.querySelector('#join-button').click();
+    });
+    await page.locator('#hud').waitFor({ state: 'visible', timeout });
+
+    for (const [width, height, tag] of [
+      [390, 844, 'mobile-390x844'],
+      [1280, 800, 'desktop-1280x800'],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
+      await page.locator('#hud-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'ko', tag);
+      await page.locator('#hud-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
+    }
+  } finally {
+    await session.context.close();
+  }
+  console.log(
+    'Locale option contrast: verified opacity=1, active underline, and axe-core color-contrast passes for #arrival-locale-toggle and #hud-locale-toggle in en/ko at 1280x800 and 390x844.',
+  );
 }
 
 async function responsiveHud(mode = 'all') {
@@ -860,6 +974,7 @@ async function districtTour() {
 
   await mobileControls(true);
   await responsiveHud();
+  await localeOptionContrast();
 
   await service.stop();
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
@@ -891,6 +1006,9 @@ try {
   );
   if (process.argv.includes('--touch')) {
     await mobileControls();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--contrast')) {
+    await localeOptionContrast();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');

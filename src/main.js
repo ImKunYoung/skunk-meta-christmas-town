@@ -1143,7 +1143,7 @@ function visitorRow(player, own) {
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
     item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
