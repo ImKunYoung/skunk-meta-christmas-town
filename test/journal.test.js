@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import {
+  districtOf,
+  formatElevation,
+  groupByDistrict,
+  loadProgress,
+  nearestTransitPlatform,
+  saveProgress,
+  spotCategory,
+  STORAGE_KEY,
+} from '../src/journal.js';
+
+function createMemoryStorage() {
+  const store = new Map();
+  return {
+    get length() { return store.size; },
+    getItem(key) { return store.has(key) ? store.get(key) : null; },
+    setItem(key, value) { store.set(key, String(value)); },
+    removeItem(key) { store.delete(key); },
+    clear() { store.clear(); },
+  };
+}
+
+test('loadProgress and saveProgress persist only valid landmark and event IDs', () => {
+  const storage = createMemoryStorage();
+  const validSpots = new Set(spots.map(s => s.id));
+  const validEvents = new Set(events.map(e => e.id));
+
+  // Empty sets should not write to storage
+  saveProgress(new Set(), new Set(), storage);
+  assert.equal(storage.length, 0);
+
+  const sampleSpot = spots[0].id;
+  const sampleEvent = events[0].id;
+  saveProgress(new Set([sampleSpot]), new Set([sampleEvent]), storage);
+  assert.equal(storage.length, 1);
+
+  const stored = JSON.parse(storage.getItem(STORAGE_KEY));
+  assert.deepEqual(stored, { spots: [sampleSpot], events: [sampleEvent] });
+
+  // Inject an unknown ID and verify loadProgress filters it out
+  storage.setItem(STORAGE_KEY, JSON.stringify({
+    spots: [sampleSpot, 'nonexistent-spot'],
+    events: [sampleEvent, 'nonexistent-event'],
+  }));
+  const loaded = loadProgress(validSpots, validEvents, storage);
+  assert.deepEqual([...loaded.spots], [sampleSpot]);
+  assert.deepEqual([...loaded.events], [sampleEvent]);
+});
+
+test('loadProgress handles corrupt JSON gracefully', () => {
+  const storage = createMemoryStorage();
+  storage.setItem(STORAGE_KEY, '{not valid json');
+  const loaded = loadProgress(new Set(['a']), new Set(['b']), storage);
+  assert.equal(loaded.spots.size, 0);
+  assert.equal(loaded.events.size, 0);
+});
+
+test('spotCategory maps every district landmark kind to a valid filter category', () => {
+  const allowed = new Set(['transit', 'cafes', 'shrines', 'shops']);
+  assert.equal(spots.length, 27);
+  for (const spot of spots) {
+    const cat = spotCategory(spot.kind);
+    assert.ok(allowed.has(cat), `Unexpected category ${cat} for spot kind ${spot.kind}`);
+  }
+  assert.equal(spotCategory('cafe'), 'cafes');
+  assert.equal(spotCategory('shop'), 'shops');
+  assert.equal(spotCategory('supermarket'), 'shops');
+  assert.equal(spotCategory('station'), 'transit');
+  assert.equal(spotCategory('shrine'), 'shrines');
+});
+
+test('districtOf, formatElevation, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
+  const platforms = allTransitPlatforms();
+  assert.equal(platforms.length, 8);
+
+  const cafeMarigold = spots.find(s => s.id === 'cafe-marigold');
+  assert.ok(cafeMarigold);
+  assert.equal(districtOf(cafeMarigold.x, cafeMarigold.north, cafeMarigold.floor), 'Café Marigold');
+  assert.equal(formatElevation(cafeMarigold.floor), 'Elev. +2.7m');
+  assert.equal(formatElevation(-3.6), 'Elev. -3.6m');
+  assert.equal(formatElevation(0), 'Elev. 0.0m');
+
+  const near = nearestTransitPlatform(cafeMarigold.x, cafeMarigold.north, cafeMarigold.floor, platforms);
+  assert.ok(near && typeof near.name === 'string' && near.distance >= 0);
+
+  const grouped = groupByDistrict(spots, s => districtOf(s.x, s.north, s.floor));
+  const total = grouped.reduce((sum, g) => sum + g.entries.length, 0);
+  assert.equal(total, 27);
+});

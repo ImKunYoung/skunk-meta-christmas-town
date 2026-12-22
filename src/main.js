@@ -1,17 +1,16 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
   benches,
   events,
   moveFloor,
-  quads,
   regionAt,
   RUN_SPEED,
   spots,
-  transit,
-  walks,
   WALK_SPEED,
 } from '../shared/navigation.js';
 
@@ -29,6 +28,7 @@ const presenceLabel = get('presence-label');
 const locationLabel = get('location');
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
+const routeCard = get('route-card');
 const lookHint = get('look-hint');
 const routeName = get('route-name');
 const chatLog = get('chat-log');
@@ -49,9 +49,15 @@ const spotAction = get('spot-action');
 
 const keys = new Set();
 const others = new Map();
-const discoveredSpots = new Set();
-const triggeredEvents = new Set();
+const validSpotIds = new Set(spots.map(s => s.id));
+const validEventIds = new Set(events.map(e => e.id));
+const initialProgress = loadProgress(validSpotIds, validEventIds);
+const discoveredSpots = initialProgress.spots;
+const triggeredEvents = initialProgress.events;
 const eventCooldowns = new Map();
+const rosterDistricts = new Map();
+let rosterRefreshTimer = null;
+let lastRosterRefresh = 0;
 const walkKeys = new Set([
   'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
@@ -182,6 +188,8 @@ function checkInteractions() {
       const lastAt = eventCooldowns.get(ev.id) ?? -Infinity;
       if (firstTime) {
         triggeredEvents.add(ev.id);
+        saveProgress(discoveredSpots, triggeredEvents);
+        districtMap.syncProgress();
         eventCooldowns.set(ev.id, nowMs);
         world.celebrate(ev.effect, x, north, floor);
         if (ev.notes) playNotes(ev.notes);
@@ -209,6 +217,8 @@ function checkInteractions() {
   }
   if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
     discoveredSpots.add(nearestSpot.id);
+    saveProgress(discoveredSpots, triggeredEvents);
+    districtMap.syncProgress();
     world.celebrate(nearestSpot.event, x, north, floor);
     if (nearestSpot.kind === 'shop' || nearestSpot.kind === 'shrine' || nearestSpot.kind === 'concert') playNotes();
     showToast(`${nearestSpot.name} (${discoveredSpots.size}/${spots.length})`, nearestSpot.subtitle);
@@ -412,74 +422,100 @@ function triggerInteraction() {
   }
 }
 
+const mapGeometry = buildMapGeometry();
 function drawMap() {
-  let west = Infinity;
-  let east = -Infinity;
-  let south = Infinity;
-  let north = -Infinity;
-  const footprints = new Map();
-  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
-    west = Math.min(west, x0);
-    east = Math.max(east, x1);
-    south = Math.min(south, n0);
-    north = Math.max(north, n1);
-    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
-    const raised = Math.max(floor, end) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of quads) {
-    west = Math.min(west, ax, bx, cx, dx);
-    east = Math.max(east, ax, bx, cx, dx);
-    south = Math.min(south, ay, by, cy, dy);
-    north = Math.max(north, ay, by, cy, dy);
-    const outline = `M${ax},${ay}L${bx},${by}L${cx},${cy}L${dx},${dy}Z`;
-    const raised = Math.max(h0, h1) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  const street = [];
-  const raised = [];
-  for (const [outline, high] of footprints) (high ? raised : street).push(outline);
-  const regions = get('map-regions');
-  for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', outlines.join(''));
-    path.setAttribute('class', classes);
-    regions.append(path);
-  }
-  // Draw golden Trolley Loop & glowing Cable Car routes right on the minimap!
-  if (transit.trolley?.points?.length) {
-    const pts = transit.trolley.points;
-    const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('') + 'Z';
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', d);
-    path.setAttribute('class', 'transit-route');
-    regions.append(path);
-  }
-  for (const line of transit.cablecars ?? []) {
-    if (!line.points?.length) continue;
-    const d = line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', d);
-    path.setAttribute('class', 'cable-route');
-    regions.append(path);
-  }
-  get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
+  renderBaseMapPaths(get('map-regions'), mapGeometry);
+  const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
+  get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
 }
 drawMap();
 
+const districtMap = createDistrictMap({
+  geometry: mapGeometry,
+  getSelf: () => self,
+  getOthers: () => others,
+  discoveredSpots,
+  triggeredEvents,
+  onOpen: () => {
+    clearInput();
+    if (roster.parentElement) roster.parentElement.open = false;
+  },
+  onWaypointReached: target => {
+    showToast('Waypoint reached', target.title);
+  },
+});
+
+routeCard.addEventListener('click', () => districtMap.open({ opener: routeCard }));
+routeCard.addEventListener('keydown', event => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    districtMap.open({ opener: routeCard });
+  }
+});
+
 function visitorRow(player, own) {
   const item = document.createElement('li');
+  const district = districtOf(player.x, player.north, player.floor);
+  rosterDistricts.set(player.id, district);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'roster-btn';
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
   dot.style.setProperty('--avatar-color', player.color);
-  item.append(dot, `${player.name}${own ? ' (you)' : ''}`);
+  const info = document.createElement('span');
+  info.className = 'roster-info';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'roster-name';
+  nameEl.textContent = `${player.name}${own ? ' (you)' : ''}`;
+  const districtEl = document.createElement('span');
+  districtEl.className = 'roster-district';
+  districtEl.textContent = district;
+  info.append(nameEl, districtEl);
+  btn.append(dot, info);
+  btn.addEventListener('click', () => {
+    if (roster.parentElement) roster.parentElement.open = false;
+    districtMap.open({ focusVisitorId: own ? null : player.id, tab: 'visitors', opener: routeCard });
+  });
+  item.append(btn);
   return item;
 }
 
 function updatePresence() {
+  if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? 'visitors' : 'visitor';
+  rosterDistricts.clear();
   roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
+  lastRosterRefresh = performance.now();
+  districtMap.syncVisitors();
+}
+
+function scheduleRosterDistrictRefresh() {
+  if (!self) return;
+  let changed = false;
+  const selfDistrict = districtOf(self.x, self.north, self.floor);
+  if (rosterDistricts.get(self.id) !== selfDistrict) changed = true;
+  if (!changed) {
+    for (const p of others.values()) {
+      if (rosterDistricts.get(p.id) !== districtOf(p.x, p.north, p.floor)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  const elapsed = performance.now() - lastRosterRefresh;
+  if (elapsed >= 500) {
+    clearTimeout(rosterRefreshTimer);
+    rosterRefreshTimer = null;
+    updatePresence();
+  } else if (!rosterRefreshTimer) {
+    rosterRefreshTimer = setTimeout(() => {
+      rosterRefreshTimer = null;
+      if (self) updatePresence();
+    }, 500 - elapsed);
+  }
 }
 
 function updatePlace() {
@@ -504,6 +540,8 @@ function updatePlace() {
   mapMarker.setAttribute('cx', easting);
   mapMarker.setAttribute('cy', northing);
   mapAim.setAttribute('transform', `translate(${easting} ${northing}) rotate(${(-self.angle * 180 / Math.PI).toFixed(1)})`);
+  districtMap.syncSelf();
+  scheduleRosterDistrictRefresh();
   checkInteractions();
 }
 
@@ -534,6 +572,7 @@ function arrive(packet) {
   }
   updatePresence();
   updatePlace();
+  districtMap.syncProgress();
   setChatOpen(!coarsePointer.matches);
   arrival.hidden = true;
   hud.hidden = false;
@@ -549,8 +588,13 @@ function showMic(state, message = '') {
 }
 
 function returnToLanding(message) {
+  districtMap.close();
+  districtMap.clearWaypoint();
   clearInput();
   releaseLook();
+  clearTimeout(rosterRefreshTimer);
+  rosterRefreshTimer = null;
+  rosterDistricts.clear();
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -559,8 +603,6 @@ function returnToLanding(message) {
   activeAction = null;
   riding = null;
   sitting = false;
-  discoveredSpots.clear();
-  triggeredEvents.clear();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
   eventToast.hidden = true;
@@ -569,6 +611,7 @@ function returnToLanding(message) {
   lastMessage = -Infinity;
   lastMove = 0;
   others.clear();
+  districtMap.syncVisitors();
   roster.replaceChildren();
   roster.parentElement.open = false;
   chatInput.value = '';
@@ -618,9 +661,19 @@ get('join-form').addEventListener('submit', event => {
         world.add(packet.player);
         updatePresence();
         break;
-      case 'move':
+      case 'move': {
+        const peer = others.get(packet.id);
+        if (peer) {
+          peer.x = packet.x;
+          peer.north = packet.north;
+          peer.floor = packet.floor;
+          peer.angle = packet.angle;
+        }
         world.update(packet);
+        districtMap.syncVisitors();
+        scheduleRosterDistrictRefresh();
         break;
+      }
       case 'leave':
         voice.forget(packet.id);
         others.delete(packet.id);
@@ -669,11 +722,22 @@ spotAction.addEventListener('click', triggerInteraction);
 window.addEventListener('keydown', event => {
   if (!self) return;
   if (event.key === 'Escape') {
+    if (districtMap.isOpen()) {
+      event.preventDefault();
+      districtMap.close();
+      return;
+    }
     if (document.activeElement === chatInput) chatInput.blur();
     releaseLook();
     return;
   }
-  if (event.target instanceof HTMLInputElement) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return;
+  if (event.code === 'KeyM' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    districtMap.toggle();
+    return;
+  }
+  if (districtMap.isOpen()) return;
   if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
     triggerInteraction();
