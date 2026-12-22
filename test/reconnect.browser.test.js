@@ -1,28 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { chromium } from 'playwright-core';
 import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
-
-async function startServer(port = 0) {
-  const service = createCityServer();
-  service.http.listen(port, '127.0.0.1');
-  await once(service.http, 'listening');
-  const boundPort = service.http.address().port;
-  return {
-    service,
-    port: boundPort,
-    origin: `http://127.0.0.1:${boundPort}`,
-  };
-}
-
-async function stopServer(server) {
-  if (!server?.service?.http.listening) return;
-  const closing = server.service.stop();
-  server.service.http.closeAllConnections();
-  await closing;
-}
+import { joinVisitor, launchBrowser, startCityServer } from './helpers/browser.js';
 
 async function connectWsVisitor(origin, name) {
   const ws = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin });
@@ -49,36 +29,22 @@ async function clickFast(locator) {
   await locator.dispatchEvent('click');
 }
 
-async function joinVisitor(page, origin, name) {
+async function throttleAnimationFrames(page) {
   await page.addInitScript(() => {
     const origRAF = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (cb) => window.setTimeout(() => origRAF(cb), 350);
   });
-  await page.goto(origin, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
-    timeout: 30_000,
-  });
-  await page.getByLabel('Your visitor name').fill(name);
-  await clickFast(page.getByRole('button', { name: 'Cross the bridge' }));
-  await page.locator('#hud').waitFor({ state: 'visible', timeout: 20_000 });
 }
 
 test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/rebind, offline retry, and Leave teardown', {
   timeout: 180_000,
 }, async (t) => {
-  let server = await startServer(0);
-  t.after(() => stopServer(server));
+  let server = await startCityServer();
+  t.after(() => server.stop());
 
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--no-sandbox',
-      '--use-fake-device-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
+  const browser = await launchBrowser({
+    noSandbox: true,
+    fakeMediaDevice: true,
   });
   t.after(() => browser.close());
 
@@ -91,7 +57,16 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   const errorsA = [];
   pageA.on('pageerror', (err) => errorsA.push(err.message));
 
-  await joinVisitor(pageA, server.origin, 'Sol');
+  await throttleAnimationFrames(pageA);
+  await joinVisitor(pageA, {
+    origin: server.origin,
+    name: 'Sol',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
   const luna = await connectWsVisitor(server.origin, 'Luna');
   await pageA.waitForFunction(
     () => document.querySelector('#presence-count').textContent === '2',
@@ -117,7 +92,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 
   // Simulate unexpected disconnect
   const port = server.port;
-  await stopServer(server);
+  await server.stop();
 
   const bannerA = pageA.locator('#connection-banner');
   await bannerA.waitFor({ state: 'visible', timeout: 10_000 });
@@ -147,7 +122,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   );
 
   // Restart server -> automatic reconnect succeeds
-  server = await startServer(port);
+  server = await startCityServer(port);
   const mateo = await connectWsVisitor(server.origin, 'Mateo');
   t.after(() => mateo.ws.close());
 
@@ -196,7 +171,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 
   // Exhaust retries -> offline state -> manual Retry now succeeds
   mateo.ws.close();
-  await stopServer(server);
+  await server.stop();
   await bannerA.waitFor({ state: 'visible', timeout: 15_000 });
   const retryBtn = pageA.getByRole('button', { name: 'Retry now' });
   for (let i = 0; i < 6; i++) {
@@ -223,7 +198,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   }
 
   // Bring server back and click Retry now
-  server = await startServer(port);
+  server = await startCityServer(port);
   await clickFast(retryBtn);
   await pageA.waitForFunction(
     () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
@@ -243,19 +218,10 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 test('mobile auto-reconnect keeps banner readable, preserves chat visibility, and Return to arrival resets cleanly', {
   timeout: 90_000,
 }, async (t) => {
-  let server = await startServer(0);
-  t.after(() => stopServer(server));
+  let server = await startCityServer();
+  t.after(() => server.stop());
 
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--no-sandbox',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ noSandbox: true });
   t.after(() => browser.close());
 
   const contextMobile = await browser.newContext({
@@ -267,13 +233,22 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   const errorsMobile = [];
   pageMobile.on('pageerror', (err) => errorsMobile.push(err.message));
 
-  await joinVisitor(pageMobile, server.origin, 'Mar');
+  await throttleAnimationFrames(pageMobile);
+  await joinVisitor(pageMobile, {
+    origin: server.origin,
+    name: 'Mar',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
   // Open chat explicitly to confirm visibility is preserved across reconnect
   await clickFast(pageMobile.getByRole('button', { name: 'Show chat' }));
   assert.equal(await pageMobile.locator('#chat-body').isVisible(), true);
 
   const port = server.port;
-  await stopServer(server);
+  await server.stop();
   const bannerMobile = pageMobile.locator('#connection-banner');
   await bannerMobile.waitFor({ state: 'visible', timeout: 10_000 });
 
@@ -284,7 +259,7 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
     await pageMobile.screenshot({ path: '/tmp/reconnect-mobile-reconnecting.png' });
   }
 
-  server = await startServer(port);
+  server = await startCityServer(port);
   await pageMobile.waitForFunction(
     () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
     null,
@@ -297,7 +272,7 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   );
 
   // Stop server again and test Return to arrival button
-  await stopServer(server);
+  await server.stop();
   await bannerMobile.waitFor({ state: 'visible', timeout: 15_000 });
   await clickFast(pageMobile.getByRole('button', { name: 'Return to arrival' }));
   await pageMobile.locator('#arrival').waitFor({ state: 'visible', timeout: 10_000 });
