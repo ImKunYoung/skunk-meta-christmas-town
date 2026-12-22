@@ -693,6 +693,11 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
 
 .visitor-pin .visitor-dot { stroke: #120b1a; stroke-width: 1.6; }
 .visitor-pin.is-selected .visitor-dot { stroke: #ffffff; stroke-width: 2.4; }
+.map-pin:focus-visible { outline: none; }
+.transit-pin:focus-visible .pin-shape { stroke: #ffcf87; stroke-width: 2.6; }
+.landmark-pin:focus-visible .pin-halo { opacity: 0.42; }
+.landmark-pin:focus-visible .pin-dot { stroke: #ffcf87; stroke-width: 2.6; }
+.visitor-pin:focus-visible .visitor-dot { stroke: #ffcf87; stroke-width: 2.6; }
 .visitor-tag-text {
   font-size: 9.5px; font-weight: 600; pointer-events: none;
   paint-order: stroke; stroke: #120b1af0; stroke-width: 3.2px; stroke-linejoin: round;
@@ -853,6 +858,15 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
   .map-legend-hint { display: none; }
   .map-sidebar { width: 100%; flex: 1; min-height: 260px; }
   .map-sidebar-panel { padding: 12px; }
+}
+html[data-motion="paused"] { scroll-behavior: auto; }
+html[data-motion="paused"] *,
+html[data-motion="paused"] *::before,
+html[data-motion="paused"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

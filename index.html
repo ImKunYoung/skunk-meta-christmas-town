@@ -261,10 +261,10 @@
           </div>
         </div>
 
-        <aside id="route-card" class="route plaque" role="button" tabindex="0" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
+        <aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
           <div class="route-header">
             <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" title="Open District Map (J)">
+            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (J)" data-i18n-aria-label="map.openAria" title="Open District Map (J)" aria-haspopup="dialog" aria-controls="district-map-modal">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
             </button>
           </div>
@@ -345,7 +345,7 @@
               </div>
 
               <div id="district-map-stage" class="map-stage">
-                <svg id="district-map-svg" class="map-canvas-svg" role="img" aria-label="Interactive map of the Land of the Dead">
+                <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead">
                   <defs>
                     <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
                       <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
@@ -378,7 +378,7 @@
                 </div>
 
                 <div id="map-detail-card" class="map-detail-card" hidden>
-                  <div class="map-detail-text">
+                  <div class="map-detail-text" aria-live="polite" aria-atomic="true">
                     <div class="map-detail-top">
                       <strong id="map-detail-title"></strong>
                       <button id="map-detail-close" type="button" class="map-detail-dismiss" aria-label="Dismiss selection">

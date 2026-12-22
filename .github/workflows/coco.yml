@@ -31,7 +31,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
-      - run: shellcheck ops/deploy-oci.sh
+      - run: shellcheck ops/deploy-oci.sh ops/check-github-protection.sh
       - name: Run actionlint
         shell: bash
         run: |
