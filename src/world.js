@@ -189,39 +189,157 @@ export function firmament() {
   return mesh;
 }
 
+const IDENTITY_MATRIX = new THREE.Matrix4();
+
+function geometryAttributeSignature(geometry) {
+  const pos = geometry.getAttribute('position');
+  if (!pos || pos.count === 0) return null;
+  const names = Object.keys(geometry.attributes).sort();
+  const parts = new Array(names.length);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const attr = geometry.getAttribute(name);
+    const ctor = attr.array?.constructor?.name ?? 'unknown';
+    parts[i] = `${name}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${ctor}`;
+  }
+  return `${geometry.getIndex() !== null ? 'idx' : 'nonidx'}|${parts.join(',')}`;
+}
+
+function collectStaticMeshes(node, out) {
+  if (!node.visible) return;
+  if (node.isMesh) {
+    if (
+      !node.isInstancedMesh &&
+      !node.isBatchedMesh &&
+      !node.isSkinnedMesh &&
+      !node.morphTargetInfluences &&
+      node.geometry &&
+      node.material &&
+      !Array.isArray(node.material)
+    ) {
+      out.push(node);
+    }
+  }
+  const { children } = node;
+  for (let i = 0; i < children.length; i++) {
+    collectStaticMeshes(children[i], out);
+  }
+}
+
 /**
- * Automatically batches repeated static GLTF meshes sharing (geometry, material)
- * into THREE.InstancedMesh so the 4x city + 500+ enterable buildings + 450+ Coco spires
- * render in ~100-150 draw calls at 60 FPS!
+ * Groups static GLTF meshes by material and compatible vertex-attribute layout into
+ * THREE.BatchedMesh batches (one draw call per material), detaches replaced meshes,
+ * and prunes empty ancestor container nodes from the static city scene graph.
  */
-function optimizeInstancing(root) {
+export function optimizeInstancing(root) {
   root.updateMatrixWorld(true);
+  const meshes = [];
+  collectStaticMeshes(root, meshes);
+  if (meshes.length === 0) return;
+
   const buckets = new Map();
-  root.traverse((obj) => {
-    if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry || !obj.material) return;
-    const key = `${obj.geometry.uuid}|${obj.material.uuid}`;
+  for (let i = 0; i < meshes.length; i++) {
+    const mesh = meshes[i];
+    const sig = geometryAttributeSignature(mesh.geometry);
+    if (!sig) continue;
+    const key = `${mesh.material.uuid}|${sig}`;
     let list = buckets.get(key);
     if (!list) {
       list = [];
       buckets.set(key, list);
     }
-    list.push(obj);
-  });
-  const instancedGroup = new THREE.Group();
-  instancedGroup.name = 'Coco_Instanced_Batches';
-  for (const list of buckets.values()) {
-    if (list.length < 4) continue;
-    const { geometry, material } = list[0];
-    const im = new THREE.InstancedMesh(geometry, material, list.length);
-    im.frustumCulled = false;
-    for (let i = 0; i < list.length; i++) {
-      im.setMatrixAt(i, list[i].matrixWorld);
-      list[i].visible = false;
-    }
-    im.instanceMatrix.needsUpdate = true;
-    instancedGroup.add(im);
+    list.push(mesh);
   }
-  root.add(instancedGroup);
+
+  const rootIsIdentity = root.matrixWorld.equals(IDENTITY_MATRIX);
+  const invRootMatrix = rootIsIdentity ? null : root.matrixWorld.clone().invert();
+  const tempMatrix = invRootMatrix ? new THREE.Matrix4() : null;
+  const replaced = [];
+
+  for (const list of buckets.values()) {
+    const { material } = list[0];
+    const uniqueGeos = new Map();
+    let maxVertexCount = 0;
+    let maxIndexCount = 0;
+
+    for (let i = 0; i < list.length; i++) {
+      const geo = list[i].geometry;
+      if (!uniqueGeos.has(geo.uuid)) {
+        uniqueGeos.set(geo.uuid, geo);
+        maxVertexCount += geo.getAttribute('position').count;
+        const index = geo.getIndex();
+        if (index) maxIndexCount += index.count;
+      }
+    }
+
+    const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
+    batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
+    batch.frustumCulled = true;
+    batch.perObjectFrustumCulled = true;
+    batch.sortObjects = Boolean(material.transparent);
+
+    const geoIds = new Map();
+    for (const [uuid, geo] of uniqueGeos) {
+      try {
+        geoIds.set(uuid, batch.addGeometry(geo));
+      } catch {
+        // Incompatible geometry stays attached as a standard fallback mesh.
+      }
+    }
+
+    let addedInstances = 0;
+    for (let i = 0; i < list.length; i++) {
+      const mesh = list[i];
+      const geoId = geoIds.get(mesh.geometry.uuid);
+      if (geoId === undefined) continue;
+      const instanceId = batch.addInstance(geoId);
+      if (rootIsIdentity) {
+        batch.setMatrixAt(instanceId, mesh.matrixWorld);
+      } else {
+        tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
+        batch.setMatrixAt(instanceId, tempMatrix);
+      }
+      replaced.push(mesh);
+      addedInstances++;
+    }
+
+    if (addedInstances > 0) {
+      batch.computeBoundingSphere();
+      root.add(batch);
+    } else {
+      batch.dispose();
+    }
+  }
+
+  for (let i = 0; i < replaced.length; i++) {
+    let node = replaced[i];
+    const parent = node.parent;
+    if (parent) parent.remove(node);
+    node = parent;
+    while (
+      node &&
+      node !== root &&
+      node.children.length === 0 &&
+      !node.isMesh &&
+      !node.isLight &&
+      !node.isCamera
+    ) {
+      const next = node.parent;
+      if (next) next.remove(node);
+      node = next;
+    }
+  }
+}
+
+/**
+ * Computes world matrices once for a static subtree and disables per-frame
+ * matrixAutoUpdate on the root and every static descendant.
+ */
+export function freezeStaticMatrices(root) {
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    obj.matrixAutoUpdate = false;
+  });
 }
 
 /**
@@ -651,9 +769,17 @@ export function createWorld(canvas, names, options = {}) {
     antialias: true,
     powerPreference: 'high-performance',
   });
+  renderer.info.autoReset = false;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
+  let cityStats = { batches: 0, nodes: 0 };
+  canvas.__renderInfo = () => ({
+    calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+    cityBatches: cityStats.batches,
+    cityNodes: cityStats.nodes,
+  });
 
   const scene = new THREE.Scene();
   // Rich deep Pixar Coco violet twilight mist tuned for 4x city depth (500m+ visibility!)
@@ -811,6 +937,14 @@ export function createWorld(canvas, names, options = {}) {
         report({ stage: 'optimize', ratio: 0.92 });
         await nextPaint();
         optimizeInstancing(city);
+        freezeStaticMatrices(city);
+        let batches = 0;
+        let nodes = 0;
+        city.traverse((obj) => {
+          nodes++;
+          if (obj.isMesh && obj.visible) batches++;
+        });
+        cityStats = { batches, nodes };
         scene.add(city);
         report({ stage: 'compile', ratio: 0.97 });
         await nextPaint();
@@ -960,6 +1094,7 @@ export function createWorld(canvas, names, options = {}) {
       fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
       actors.animate(camera, width, height, dt);
+      renderer.info.reset();
       post.render(dt);
     },
   };

@@ -542,6 +542,30 @@ async function districtTour() {
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await a.page.locator('#audio-label').textContent(), 'Music off');
   await shot(a.page, '01-arrival-vista');
+  const arrivalRender = await a.page.evaluate(() =>
+    document.querySelector('#world')?.__renderInfo?.(),
+  );
+  assert.ok(
+    arrivalRender && arrivalRender.calls > 0,
+    `expected positive WebGL draw calls, got ${JSON.stringify(arrivalRender)}`,
+  );
+  assert.ok(
+    arrivalRender.calls <= 400,
+    `expected total draw calls <= 400 after BatchedMesh optimization (was 1,600+), got ${arrivalRender.calls}`,
+  );
+  assert.equal(
+    arrivalRender.cityBatches,
+    73,
+    `expected 73 static city BatchedMesh draw-call objects, got ${arrivalRender.cityBatches}`,
+  );
+  assert.equal(
+    arrivalRender.cityNodes,
+    74,
+    `expected 74 static city scene-graph nodes, got ${arrivalRender.cityNodes}`,
+  );
+  console.log(
+    `Arrival vista WebGL draw calls: ${arrivalRender.calls} (${arrivalRender.cityBatches} static city batches, ${arrivalRender.cityNodes} static nodes, ${arrivalRender.triangles} triangles).`,
+  );
   assert.equal(
     await a.page.locator('#audio-toggle').isVisible(),
     false,
