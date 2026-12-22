@@ -166,3 +166,41 @@ test('the configured HTTPS origin can join and chat through the proxy, but the H
   const [error] = await once(outsider, 'error');
   assert.match(error.message, /403/);
 });
+
+test('chat broadcasts include sender id and emotes validate allowed IDs with a 1000 ms cooldown', async t => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  a.send({ type: 'chat', text: 'Hola plaza!' });
+  const chatA = await a.take('chat');
+  const chatB = await b.take('chat');
+  assert.equal(chatA.id, a.welcome.self.id);
+  assert.equal(chatB.id, a.welcome.self.id);
+  assert.equal(chatB.text, 'Hola plaza!');
+
+  // Unknown or non-string emotes are ignored.
+  a.send({ type: 'emote', emote: 'backflip' });
+  a.send({ type: 'emote', emote: 42 });
+  a.send({ type: 'emote', emote: 'wave' });
+  const emoteA = await a.take('emote');
+  const emoteB = await b.take('emote');
+  assert.deepEqual(emoteA, { type: 'emote', id: a.welcome.self.id, emote: 'wave' });
+  assert.deepEqual(emoteB, { type: 'emote', id: a.welcome.self.id, emote: 'wave' });
+
+  // Rapid spam within 1000 ms is throttled, while another peer can emote immediately.
+  a.send({ type: 'emote', emote: 'clap' });
+  b.send({ type: 'emote', emote: 'heart' });
+  const peerEmoteA = await a.take('emote');
+  const peerEmoteB = await b.take('emote');
+  assert.deepEqual(peerEmoteA, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
+  assert.deepEqual(peerEmoteB, { type: 'emote', id: b.welcome.self.id, emote: 'heart' });
+  assert.equal(b.inbox.filter(p => p.type === 'emote').length, 0, 'throttled emote must not be broadcast');
+
+  // After 1000 ms cooldown, the original peer can send another valid emote.
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  a.send({ type: 'emote', emote: 'cheer' });
+  const cheerB = await b.take('emote');
+  assert.deepEqual(cheerB, { type: 'emote', id: a.welcome.self.id, emote: 'cheer' });
+});

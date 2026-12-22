@@ -36,6 +36,9 @@ const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
+const chatUnread = get('chat-unread');
+const emoteBar = get('emote-bar');
+const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
 const coarsePointer = matchMedia('(pointer: coarse)');
@@ -56,6 +59,19 @@ const walkKeys = new Set([
   'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
 ]);
+const EMOTE_KEYS = {
+  Digit1: 'wave',
+  Digit2: 'clap',
+  Digit3: 'cheer',
+  Digit4: 'heart',
+};
+const EMOTE_LABELS = {
+  wave: '👋 Wave',
+  clap: '👏 Clap',
+  cheer: '🎉 Cheer',
+  heart: '❤️ Heart',
+};
+const EMOTE_COOLDOWN = 1000;
 
 const captions = {
   'Marigold Bridge': 'Puente de Flores · 마리골드 다리',
@@ -110,6 +126,9 @@ let self;
 let dirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
+let lastEmote = -Infinity;
+let unreadCount = 0;
+let selfEmoteTimer;
 let place;
 let drag;
 let stick;
@@ -507,14 +526,52 @@ function updatePlace() {
   checkInteractions();
 }
 
+function updateUnread() {
+  if (unreadCount <= 0) {
+    chatUnread.hidden = true;
+    chatUnread.textContent = '0';
+  } else {
+    chatUnread.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+    chatUnread.hidden = false;
+  }
+}
+
+function resetUnread() {
+  unreadCount = 0;
+  updateUnread();
+}
+
+function showSelfEmote(emote) {
+  const label = EMOTE_LABELS[emote];
+  if (!label) return;
+  emoteSelfBadge.textContent = label;
+  emoteSelfBadge.hidden = false;
+  const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
+  if (activeBtn) {
+    activeBtn.dataset.active = 'true';
+    setTimeout(() => { delete activeBtn.dataset.active; }, 350);
+  }
+  clearTimeout(selfEmoteTimer);
+  selfEmoteTimer = setTimeout(() => { emoteSelfBadge.hidden = true; }, 1800);
+}
+
+function sendEmote(emote) {
+  if (!self || !EMOTE_LABELS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+  const now = performance.now();
+  if (now - lastEmote < EMOTE_COOLDOWN) return;
+  lastEmote = now;
+  socket.send(JSON.stringify({ type: 'emote', emote }));
+}
+
 function setChatOpen(open) {
   chatBody.hidden = !open;
   chatToggle.textContent = open ? '−' : '+';
   chatToggle.setAttribute('aria-expanded', String(open));
   chatToggle.setAttribute('aria-label', open ? 'Hide chat' : 'Show chat');
+  if (open) resetUnread();
 }
 
-function say({ name, color, text }) {
+function say({ id, name, color, text }) {
   const line = document.createElement('li');
   const author = document.createElement('strong');
   author.textContent = name;
@@ -524,6 +581,13 @@ function say({ name, color, text }) {
   if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
   chatEmpty.hidden = true;
   chatLog.scrollTop = chatLog.scrollHeight;
+  if (id && self && id !== self.id) {
+    world.showBubble(id, text, 'chat');
+    if (chatBody.hidden) {
+      unreadCount += 1;
+      updateUnread();
+    }
+  }
 }
 
 function arrive(packet) {
@@ -561,11 +625,15 @@ function returnToLanding(message) {
   triggeredEvents.clear();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
+  clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
+  emoteSelfBadge.hidden = true;
   spotAction.hidden = true;
   dirty = false;
   lastMessage = -Infinity;
+  lastEmote = -Infinity;
   lastMove = 0;
+  resetUnread();
   others.clear();
   roster.replaceChildren();
   roster.parentElement.open = false;
@@ -633,6 +701,13 @@ get('join-form').addEventListener('submit', event => {
       case 'chat':
         say(packet);
         break;
+      case 'emote':
+        if (packet.id && self && packet.id === self.id) {
+          showSelfEmote(packet.emote);
+        } else if (packet.id) {
+          world.triggerEmote(packet.id, packet.emote);
+        }
+        break;
     }
   });
 });
@@ -661,6 +736,10 @@ get('chat-form').addEventListener('submit', event => {
   chatInput.value = '';
 });
 chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
+emoteBar.addEventListener('click', event => {
+  const btn = event.target.closest('[data-emote]');
+  if (btn) sendEmote(btn.dataset.emote);
+});
 spotAction.addEventListener('click', triggerInteraction);
 
 window.addEventListener('keydown', event => {
@@ -671,6 +750,11 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (event.target instanceof HTMLInputElement) return;
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && EMOTE_KEYS[event.code]) {
+    event.preventDefault();
+    sendEmote(EMOTE_KEYS[event.code]);
+    return;
+  }
   if (event.code === 'KeyE' && activeAction) {
     event.preventDefault();
     triggerInteraction();

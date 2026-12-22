@@ -6,6 +6,8 @@ import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOIC
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const EMOTE_INTERVAL = 1000;
+const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
@@ -66,7 +68,7 @@ export function attachRoom(http, publicOrigin) {
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
     const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
     players.set(socket, {
-      player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
+      player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity, emoteAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
@@ -200,7 +202,14 @@ export function attachRoom(http, publicOrigin) {
         const now = performance.now();
         if (!line || now - peer.chatAt < CHAT_INTERVAL) return;
         peer.chatAt = now;
-        broadcast({ type: 'chat', name: peer.player.name, color: peer.player.color, text: line });
+        broadcast({ type: 'chat', id: peer.player.id, name: peer.player.name, color: peer.player.color, text: line });
+      }
+      if (message.type === 'emote') {
+        if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
+        const now = performance.now();
+        if (now - peer.emoteAt < EMOTE_INTERVAL) return;
+        peer.emoteAt = now;
+        broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
       }
     });
   });
