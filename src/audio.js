@@ -351,6 +351,12 @@ export function createCocoAudio() {
   let noiseBuffer = null;
   let muted = false;
   let unlocked = false;
+  let musicVolume = 1;
+
+  function clampVolume(level) {
+    const num = Number(level);
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : musicVolume;
+  }
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
   const themeState = {};
@@ -390,7 +396,7 @@ export function createCocoAudio() {
       comp.release.value = 0.18;
 
       master = ctx.createGain();
-      master.gain.value = muted ? 0.0 : 0.85;
+      master.gain.value = muted ? 0.0 : 0.85 * musicVolume;
       master.connect(comp).connect(ctx.destination);
 
       bgmBus = ctx.createGain();
@@ -1093,9 +1099,17 @@ export function createCocoAudio() {
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
     if (master && ctx) {
-      master.gain.setTargetAtTime(muted ? 0.0 : 0.85, ctx.currentTime, 0.05);
+      master.gain.setTargetAtTime(muted ? 0.0 : 0.85 * musicVolume, ctx.currentTime, 0.05);
     }
     return muted;
+  }
+
+  function setMusicVolume(level) {
+    musicVolume = clampVolume(level);
+    if (master && ctx && !muted) {
+      master.gain.setTargetAtTime(0.85 * musicVolume, ctx.currentTime, 0.05);
+    }
+    return musicVolume;
   }
 
   function toggleMute() {
@@ -1114,8 +1128,10 @@ export function createCocoAudio() {
     playNotes,
     playBell,
     setMuted,
+    setMusicVolume,
     toggleMute,
     get muted() { return muted; },
+    get musicVolume() { return musicVolume; },
     get unlocked() { return unlocked; },
     get activeSpeaker() { return activeSpeakerName; },
     get activeTheme() { return activeThemeName; },

@@ -70,4 +70,91 @@ test('audio engine initializes without forcing a theme active before approaching
   assert.equal(audio.activeSpeaker, '');
   assert.equal(audio.activeTheme, '');
   assert.equal(audio.speakerCount, speakers.length);
+  assert.equal(audio.musicVolume, 1);
+});
+
+test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master gain', t => {
+  const previousWindow = globalThis.window;
+  const gainNodes = [];
+
+  class FakeAudioParam {
+    constructor(initial = 1) {
+      this.value = initial;
+      this.targets = [];
+    }
+    setTargetAtTime(target, time, constant) {
+      this.targets.push({ target, time, constant });
+      this.value = target;
+    }
+  }
+
+  class FakeNode {
+    connect(dest) { return dest; }
+  }
+
+  class FakeGainNode extends FakeNode {
+    constructor() {
+      super();
+      this.gain = new FakeAudioParam(1);
+      gainNodes.push(this);
+    }
+  }
+
+  class FakeAudioContext {
+    constructor() {
+      this.currentTime = 1.5;
+      this.sampleRate = 44100;
+      this.state = 'running';
+      this.destination = new FakeNode();
+    }
+    createDynamicsCompressor() {
+      const node = new FakeNode();
+      node.threshold = new FakeAudioParam();
+      node.knee = new FakeAudioParam();
+      node.ratio = new FakeAudioParam();
+      node.attack = new FakeAudioParam();
+      node.release = new FakeAudioParam();
+      return node;
+    }
+    createGain() { return new FakeGainNode(); }
+    createConvolver() { return new FakeNode(); }
+    createBuffer(channels, length) {
+      const data = new Float32Array(length);
+      return { getChannelData: () => data };
+    }
+    resume() { return Promise.resolve(); }
+  }
+
+  globalThis.window = { AudioContext: FakeAudioContext };
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+
+  const audio = createCocoAudio();
+  assert.equal(audio.musicVolume, 1);
+  assert.equal(audio.setMusicVolume(-0.4), 0);
+  assert.equal(audio.setMusicVolume(1.8), 1);
+  assert.equal(audio.setMusicVolume(0.4), 0.4);
+  assert.equal(audio.setMusicVolume(Number.NaN), 0.4);
+
+  // Unlocking initializes master gain to 0.85 * saved musicVolume.
+  audio.unlock();
+  const master = gainNodes[0];
+  assert.ok(master, 'expected master gain node to be created');
+  assert.ok(Math.abs(master.gain.value - 0.85 * 0.4) < 1e-6);
+
+  // Muting ramps to 0; changing volume while muted keeps gain at 0 until unmuted.
+  audio.setMuted(true);
+  assert.equal(master.gain.targets.at(-1).target, 0);
+  assert.equal(audio.setMusicVolume(0.6), 0.6);
+  assert.equal(master.gain.targets.at(-1).target, 0);
+
+  // Unmuting restores 0.85 * updated musicVolume.
+  audio.setMuted(false);
+  assert.ok(Math.abs(master.gain.targets.at(-1).target - 0.85 * 0.6) < 1e-6);
+
+  // Updating volume while unmuted immediately targets 0.85 * new level.
+  audio.setMusicVolume(0.25);
+  assert.ok(Math.abs(master.gain.targets.at(-1).target - 0.85 * 0.25) < 1e-6);
 });
