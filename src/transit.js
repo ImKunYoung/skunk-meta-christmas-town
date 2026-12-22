@@ -445,7 +445,6 @@ export function createTransitSystem(scene) {
             x: dockedTr.pos.x,
             north: -dockedTr.pos.z,
             floor: st.platform[2],
-            maxDist: 12.0,
             label: t('prompt.boardTrolley', {
               vehicle: localizeTrolley(dockedTr),
               station: localizeStation(st),
@@ -465,7 +464,6 @@ export function createTransitSystem(scene) {
             x: st.track[0],
             north: st.track[1],
             floor: st.platform[2],
-            maxDist: 12.0,
             label: `${localizeStation(st)} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
           });
         }
@@ -497,7 +495,6 @@ export function createTransitSystem(scene) {
               x: bestCar.pos.x,
               north: -bestCar.pos.z,
               floor: term.platform[2],
-              maxDist: 10.5,
               label: t('prompt.rideCableCar', {
                 line: localizeCableCar(line),
                 terminal: localizeTerminal(line.id, endKey, term.name),
@@ -516,7 +513,6 @@ export function createTransitSystem(scene) {
               x: term.platform[0],
               north: term.platform[1],
               floor: term.platform[2],
-              maxDist: 10.5,
               label: `${localizeCableCar(line)} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
             });
           }

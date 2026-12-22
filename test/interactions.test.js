@@ -25,7 +25,6 @@ test('scored selector favors looked-at meeting screen or host over adjacent chai
     type: 'spot',
     x: 154,
     north: 61.2,
-    maxDist: 6.2,
     label: 'Switch Slide',
   };
   const chair = {
@@ -34,7 +33,6 @@ test('scored selector favors looked-at meeting screen or host over adjacent chai
     bench: { name: 'Seat' },
     x: 151.8,
     north: 63.0,
-    maxDist: 2.45,
     label: 'Sit',
   };
   const chair2 = {
@@ -43,7 +41,6 @@ test('scored selector favors looked-at meeting screen or host over adjacent chai
     bench: { name: 'Seat' },
     x: 151.8,
     north: 65.2,
-    maxDist: 2.45,
     label: 'Sit',
   };
   const host = {
@@ -51,7 +48,6 @@ test('scored selector favors looked-at meeting screen or host over adjacent chai
     type: 'npc',
     x: 154.0,
     north: 65.0,
-    maxDist: 3.6,
     label: 'Talk to Arquitecto Luis',
   };
 
@@ -75,8 +71,8 @@ test('scored selector favors looked-at meeting screen or host over adjacent chai
 
 test('scored selector applies stability hysteresis and keeps stand as default while sitting', () => {
   const player = { x: 0, north: 0, floor: 0 };
-  const left = { id: 'npc:left', type: 'npc', x: -2, north: 2, maxDist: 3.6, label: 'Left' };
-  const right = { id: 'npc:right', type: 'npc', x: 2, north: 2, maxDist: 3.6, label: 'Right' };
+  const left = { id: 'npc:left', type: 'npc', x: -2, north: 2, label: 'Left' };
+  const right = { id: 'npc:right', type: 'npc', x: 2, north: 2, label: 'Right' };
 
   // Slight 4-degree jitter toward right should not steal focus from active left
   const slightRightYaw = (4 * Math.PI) / 180;
@@ -84,7 +80,7 @@ test('scored selector applies stability hysteresis and keeps stand as default wh
   assert.equal(ranked[0].id, left.id);
 
   // While sitting, stand always ranks first by default
-  const stand = { id: 'stand', type: 'stand', x: 0, north: 0, maxDist: 1, label: 'Stand up' };
+  const stand = { id: 'stand', type: 'stand', x: 0, north: 0, label: 'Stand up' };
   const seatedRanked = rankCandidates([left, right, stand], player, slightRightYaw, left.id);
   assert.equal(seatedRanked[0].id, 'stand');
   assert.ok(scoreCandidate(stand, player, 0) < scoreCandidate(left, player, 0));
@@ -235,7 +231,6 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
           label: `${b.label} · ${b.name}`,
           x: b.x,
           north: b.north,
-          maxDist: 2.45,
         });
       }
     }
@@ -251,7 +246,6 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
           label: `Talk to ${npc.def.name}`,
           x: npc.x,
           north: npc.north,
-          maxDist: 3.6,
         });
       }
     }
@@ -267,7 +261,6 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
           label: s.action,
           x: s.x,
           north: s.north,
-          maxDist: s.radius,
         });
       }
     }
