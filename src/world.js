@@ -1007,6 +1007,9 @@ export function createWorld(canvas, names) {
       yaw = (yaw + dYaw) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
     },
+    setYaw(nextYaw) {
+      if (Number.isFinite(nextYaw)) yaw = nextYaw;
+    },
     resetPitch() {
       pitch = START_PITCH;
     },
@@ -1020,14 +1023,14 @@ export function createWorld(canvas, names) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
-    frame(ambientTime, ambientDt, dt, player) {
+    frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
       alebrijes.update(ambientTime);
 
       if (player) {

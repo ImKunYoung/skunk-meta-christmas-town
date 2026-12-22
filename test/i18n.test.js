@@ -202,12 +202,19 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'ko');
     assert.equal(globalThis.document.documentElement.lang, 'ko');
     assert.equal(t('hud.leave'), '나가기');
+    assert.equal(t('teleport.jumpTo'), '이동');
+    assert.equal(t('teleport.warpHere'), '여기로 이동');
+    assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
+    assert.ok(t('teleport.cooldownDetail', { seconds: 3 }).includes('3'));
 
     assert.equal(toggleLocale(), 'en');
     assert.equal(getLocale(), 'en');
     assert.equal(store.get(STORAGE_KEY), 'en');
     assert.equal(globalThis.document.documentElement.lang, 'en');
     assert.equal(t('hud.leave'), 'Leave');
+    assert.equal(t('teleport.jumpTo'), 'Jump to');
+    assert.equal(t('teleport.warpHere'), 'Warp here');
+    assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
     assert.deepEqual(seen, ['ko', 'en']);
     unsubscribe();
   } finally {
@@ -257,6 +264,148 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
   };
   assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'ko-KR' } }), 'ko');
   assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'en-US' } }), 'en');
+});
+
+test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
+  const boundKeys = new Set();
+  for (const match of html.matchAll(attrRe)) {
+    boundKeys.add(match[1]);
+  }
+  assert.ok(boundKeys.size > 0, 'Expected data-i18n* bindings in index.html');
+
+  for (const key of boundKeys) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en key referenced by index.html: ${key}`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko key referenced by index.html: ${key}`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en value for ${key}`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko value for ${key}`);
+  }
+
+  // Confirm every target HUD control has an explicit data-i18n* binding
+  const requiredElementPatterns = [
+    {
+      name: '#motion-toggle',
+      re: /<button[^>]*id="motion-toggle"[^>]*data-i18n-aria-label="hud\.motionPause"/,
+    },
+    { name: '#motion-label', re: /<span[^>]*id="motion-label"[^>]*data-i18n="hud\.motionPause"/ },
+    { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
+    {
+      name: '#invite-copy',
+      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.inviteAria"/,
+    },
+    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.inviteCopy"/ },
+    { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
+    {
+      name: '.emote-btn[wave]',
+      re: /<button[^>]*data-emote="wave"[^>]*data-i18n-aria-label="emote\.waveAria"[^>]*data-i18n-title="emote\.waveAria"/,
+    },
+    {
+      name: '.emote-btn[clap]',
+      re: /<button[^>]*data-emote="clap"[^>]*data-i18n-aria-label="emote\.clapAria"[^>]*data-i18n-title="emote\.clapAria"/,
+    },
+    {
+      name: '.emote-btn[cheer]',
+      re: /<button[^>]*data-emote="cheer"[^>]*data-i18n-aria-label="emote\.cheerAria"[^>]*data-i18n-title="emote\.cheerAria"/,
+    },
+    {
+      name: '.emote-btn[heart]',
+      re: /<button[^>]*data-emote="heart"[^>]*data-i18n-aria-label="emote\.heartAria"[^>]*data-i18n-title="emote\.heartAria"/,
+    },
+    {
+      name: '#map-toggle',
+      re: /<button[^>]*id="map-toggle"[^>]*data-i18n-aria-label="map\.openAria"[^>]*data-i18n-title="map\.openAria"/,
+    },
+    {
+      name: '.map-legend',
+      re: /<div[^>]*class="map-legend"[^>]*data-i18n-aria-label="map\.legendAria"/,
+    },
+    {
+      name: '.controls turn/tilt/emote',
+      re: /data-i18n="controls\.turn"[\s\S]*data-i18n="controls\.tilt"[\s\S]*data-i18n="controls\.emote"/,
+    },
+    {
+      name: '#nav-pad',
+      re: /<section[^>]*id="nav-pad"[^>]*data-i18n-aria-label="navPad\.ariaLabel"/,
+    },
+    { name: '#nav-run-toggle', re: /<button[^>]*id="nav-run-toggle"[^>]*data-i18n="navPad\.run"/ },
+    {
+      name: '#touch-mode-toggle',
+      re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
+    },
+  ];
+  for (const { name, re } of requiredElementPatterns) {
+    assert.match(html, re, `Expected i18n binding on ${name} in index.html`);
+  }
+});
+
+test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5.3)', async () => {
+  for (const locale of ['en', 'ko']) {
+    const messages = MESSAGES[locale];
+    const toggleAria = messages['locale.toggleAria'];
+    assert.ok(
+      toggleAria.includes('EN') && toggleAria.includes('KO'),
+      `locale.toggleAria in ${locale} must include both EN and KO: ${toggleAria}`,
+    );
+    assert.ok(
+      toggleAria.startsWith('EN / KO'),
+      `locale.toggleAria in ${locale} should start with visible label "EN / KO": ${toggleAria}`,
+    );
+
+    const mixerLabel = messages['hud.mixer'];
+    const mixerAria = messages['hud.mixerAria'];
+    assert.ok(
+      mixerAria.includes(mixerLabel),
+      `hud.mixerAria in ${locale} must include hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+    );
+    assert.ok(
+      mixerAria.startsWith(mixerLabel),
+      `hud.mixerAria in ${locale} should start with hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+    );
+
+    const emotes = [
+      ['emote.waveAria', '1'],
+      ['emote.clapAria', '2'],
+      ['emote.cheerAria', '3'],
+      ['emote.heartAria', '4'],
+    ];
+    for (const [key, digit] of emotes) {
+      const label = messages[key];
+      assert.ok(label.includes(digit), `${key} in ${locale} must include "${digit}": ${label}`);
+      assert.ok(
+        !label.includes(`(${digit})`),
+        `${key} in ${locale} must not wrap "${digit}" in parentheses: ${label}`,
+      );
+    }
+  }
+
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(
+    html,
+    /id="arrival-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
+  );
+  assert.match(
+    html,
+    /id="hud-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
+  );
+  assert.match(
+    html,
+    /<details id="audio-settings"[^>]*>\s*<summary aria-label="Mixer, audio settings" data-i18n-aria-label="hud\.mixerAria">[\s\S]*?<span class="chevron" aria-hidden="true">⌄<\/span>/,
+  );
+  for (const [emote, label, key, digit] of [
+    ['wave', 'Wave 1', 'emote.waveAria', '1'],
+    ['clap', 'Clap 2', 'emote.clapAria', '2'],
+    ['cheer', 'Cheer 3', 'emote.cheerAria', '3'],
+    ['heart', 'Heart 4', 'emote.heartAria', '4'],
+  ]) {
+    const pattern = new RegExp(
+      `data-emote="${emote}"[^>]*aria-label="${label}"[^>]*data-i18n-aria-label="${key}"[^>]*aria-keyshortcuts="${digit}"[^>]*title="${label}"[\\s\\S]*?<kbd aria-hidden="true">${digit}</kbd>`,
+    );
+    assert.match(html, pattern, `Expected updated markup for emote "${emote}" in index.html`);
+  }
 });
 
 function extractPlaceholders(str) {

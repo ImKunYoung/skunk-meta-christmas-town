@@ -2,19 +2,19 @@ import { allTransitPlatforms, events, quads, spots, transit, walks } from '../sh
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 
-function formatLocalizedElevation(floor) {
-  const num = Number.isFinite(floor) ? floor : 0;
-  const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
-  const sign = rounded > 0 ? '+' : '';
-  return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
-}
-
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
 }
 
 function localizedCategoryLabel(category) {
   return t(`map.category.${category}`);
+}
+
+function formatLocalizedElevation(floor) {
+  const num = Number.isFinite(floor) ? floor : 0;
+  const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
+  const sign = rounded > 0 ? '+' : '';
+  return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -142,6 +142,7 @@ export function createDistrictMap({
   onOpen,
   onClose,
   onWaypointReached,
+  onTeleport,
 }) {
   const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
@@ -163,6 +164,7 @@ export function createDistrictMap({
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
   const detailExtra = get('map-detail-extra');
+  const detailWarpBtn = get('map-detail-warp');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -492,6 +494,26 @@ export function createDistrictMap({
       ? t('map.clearWaypoint')
       : t('map.setWaypoint');
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
+
+    if (detailWarpBtn) {
+      if (selectedPin.kind === 'spot') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.warpHere');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.warpToAria', { name: selectedPin.title }),
+        );
+      } else if (selectedPin.kind === 'visitor') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.jumpTo');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.jumpToAria', { name: selectedPin.title }),
+        );
+      } else {
+        detailWarpBtn.hidden = true;
+      }
+    }
   }
 
   function selectPin(pin, { center = false } = {}) {
@@ -572,7 +594,7 @@ export function createDistrictMap({
         kind: 'visitor',
         id: player.id,
         title: player.name,
-        district: dist,
+        district: localizedDistrict(dist),
         floor: player.floor,
         x: player.x,
         north: player.north,
@@ -836,6 +858,18 @@ export function createDistrictMap({
           }
         });
         li.append(btn);
+        if (!player.own) {
+          li.className = 'visitor-card-row';
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'visitor-card-jump';
+          jumpBtn.textContent = t('teleport.jumpTo');
+          jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+          jumpBtn.addEventListener('click', () => {
+            onTeleport?.({ targetType: 'player', playerId: player.id });
+          });
+          li.append(jumpBtn);
+        }
         ul.append(li);
       }
       section.append(ul);
@@ -947,8 +981,11 @@ export function createDistrictMap({
   function refreshLocale() {
     if (platforms.length > 0 || enrichedSpots.length > 0) {
       renderStaticPins();
+      updatePinStates();
       populateDistrictOptions();
     }
+    syncVisitors();
+    renderJournalSidebar();
     if (waypoint) {
       if (waypoint.kind === 'spot') {
         const spot = enrichedSpots.find((s) => s.id === waypoint.id);
@@ -980,7 +1017,9 @@ export function createDistrictMap({
     updatePinStates();
     syncVisitors();
     renderJournalSidebar();
+    renderWaypoint();
     renderDetailCard();
+    if (!modal.hidden) renderVisitorsSidebar();
   }
 
   function setFilter(filterId) {
@@ -1167,6 +1206,15 @@ export function createDistrictMap({
   };
   mapStage.addEventListener('pointerup', endPan);
   mapStage.addEventListener('pointercancel', endPan);
+
+  detailWarpBtn?.addEventListener('click', () => {
+    if (!selectedPin) return;
+    if (selectedPin.kind === 'spot') {
+      onTeleport?.({ targetType: 'spot', spotId: selectedPin.id });
+    } else if (selectedPin.kind === 'visitor') {
+      onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
+    }
+  });
 
   detailWaypointBtn.addEventListener('click', () => {
     if (!selectedPin) return;

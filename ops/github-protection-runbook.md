@@ -1,0 +1,168 @@
+# GitHub Protection Runbook (`main` Ruleset & `oci-production` Branch Lock)
+
+This runbook configures and audits live GitHub protections for `ImKunYoung/skunk-meta-christmas-town` so that:
+
+1. `main` cannot receive direct pushes, force pushes, branch deletions, or merges without a passing `verify` status check from `.github/workflows/coco.yml`.
+2. The `oci-production` GitHub Actions environment only releases `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY`, and `OCI_KNOWN_HOSTS` to deployments running on `main`.
+
+## Prerequisites
+
+- [GitHub CLI (`gh`)](https://cli.github.com/) authenticated as a repository administrator (`gh auth status`).
+- `jq` installed locally (used by `ops/check-github-protection.sh`).
+
+## 1. Create the `main` branch ruleset
+
+Create an active repository ruleset targeting `refs/heads/main` that blocks branch deletions and force pushes, requires pull requests, and requires the `verify` status check before merging:
+
+```sh
+gh api \
+  --method POST \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/rulesets \
+  --input - <<'EOF'
+{
+  "name": "Protect main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "verify"
+          }
+        ]
+      }
+    }
+  ]
+}
+EOF
+```
+
+> **Important:** The `context` value must match the `verify` job name in `.github/workflows/coco.yml` exactly, otherwise pull requests will stall waiting for a nonexistent status check.
+
+### Optional ruleset hardening and admin bypass
+
+- **Require peer review:** Change `"required_approving_review_count": 0` to `1` (or higher) if multiple maintainers review pull requests. Leaving it at `0` still enforces pull requests and the `verify` check while allowing a solo maintainer to merge after CI passes.
+- **Require up-to-date branch before merge:** Set `"strict_required_status_checks_policy": true` if you want GitHub to require branches to be rebased/merged with `main` before merging.
+- **Optional admin bypass:** `bypass_actors` defaults to `[]` so nobody can accidentally bypass `verify` or push directly to `main`. If you intentionally want repository administrators to have an emergency bypass, add:
+  ```json
+  {
+    "actor_id": 5,
+    "actor_type": "RepositoryRole",
+    "bypass_mode": "always"
+  }
+  ```
+  (`actor_id: 5` is the built-in Repository Admin role; use `"bypass_mode": "pull_request"` to restrict bypasses to pull requests only.)
+
+## 2. Enable custom deployment branch policies on `oci-production`
+
+Update the `oci-production` environment so it uses custom deployment branch policies instead of allowing any branch:
+
+```sh
+gh api \
+  --method PUT \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production \
+  --input - <<'EOF'
+{
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+```
+
+### Optional environment reviewers and admin bypass
+
+To require manual approval before `deploy-oci` runs or to prevent repository admins from bypassing environment protection rules, include `reviewers`, `prevent_self_review`, and `can_admins_bypass` in the `PUT` payload above:
+
+```sh
+# Look up a GitHub user ID:
+gh api /users/<github-username> --jq '.id'
+
+gh api \
+  --method PUT \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production \
+  --input - <<'EOF'
+{
+  "can_admins_bypass": false,
+  "prevent_self_review": false,
+  "reviewers": [
+    {
+      "type": "User",
+      "id": 12345678
+    }
+  ],
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+```
+
+Replace `12345678` with the numeric user ID (or use `"type": "Team"` with a team ID). Note that adding required reviewers pauses automatic deployments on `main` until a reviewer approves each deployment in GitHub Actions.
+
+## 3. Restrict `oci-production` deployments to `main`
+
+Add a deployment branch policy allowing only the `main` branch to deploy to `oci-production`:
+
+```sh
+gh api \
+  --method POST \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies \
+  --input - <<'EOF'
+{
+  "name": "main",
+  "type": "branch"
+}
+EOF
+```
+
+## 4. Verify live settings and audit for drift
+
+Run the read-only drift-check script:
+
+```sh
+./ops/check-github-protection.sh
+```
+
+The script exits `0` when all protections are active and non-zero with a per-check diagnostic message if any rule or branch policy is missing or weakened.
+
+You can also inspect the raw API responses directly:
+
+```sh
+gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/rulesets
+gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production
+gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies
+```
