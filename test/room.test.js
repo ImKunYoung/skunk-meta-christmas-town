@@ -1600,6 +1600,138 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
   }
 });
 
+test('chat history ring buffer stores latest 30 public messages with server timestamps and delivers them in welcome', async (t) => {
+  let fakeNow = 100_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const sender = await connect(origin, 'Alma');
+  assert.deepEqual(sender.welcome.history, []);
+
+  const beforeSend = Date.now();
+  for (let i = 1; i <= 35; i++) {
+    fakeNow += 500;
+    sender.send({ type: 'chat', text: `Public message #${i}` });
+    const packet = await sender.take('chat');
+    assert.equal(packet.text, `Public message #${i}`);
+    assert.equal(packet.id, sender.welcome.self.id);
+    assert.equal(packet.name, 'Alma');
+    assert.equal(typeof packet.ts, 'number');
+    assert.ok(packet.ts >= beforeSend, 'server ts must be a valid epoch timestamp');
+  }
+  const afterSend = Date.now();
+
+  const lateJoiner = await connect(origin, 'Beto');
+  assert.equal(lateJoiner.welcome.history.length, 30, 'history must be capped at 30 messages');
+  assert.equal(lateJoiner.welcome.history[0].text, 'Public message #6');
+  assert.equal(lateJoiner.welcome.history[29].text, 'Public message #35');
+  for (const entry of lateJoiner.welcome.history) {
+    assert.equal(entry.id, sender.welcome.self.id);
+    assert.equal(entry.name, 'Alma');
+    assert.equal(entry.color, sender.welcome.self.color);
+    assert.equal(typeof entry.ts, 'number');
+    assert.ok(entry.ts >= beforeSend && entry.ts <= afterSend);
+    assert.equal('dm' in entry, false);
+  }
+});
+
+test('direct messages route only to sender and recipient, stay out of history, and share the chat rate limit', async (t) => {
+  let fakeNow = 200_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const alma = await connect(origin, 'Alma');
+  const beto = await connect(origin, 'Beto');
+  const carla = await connect(origin, 'Carla');
+  await alma.take('join');
+  await alma.take('join');
+  await beto.take('join');
+
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Secret meetup at the plaza', to: beto.welcome.self.id });
+
+  const dmAtSender = await alma.take('chat');
+  const dmAtRecipient = await beto.take('chat');
+  for (const dm of [dmAtSender, dmAtRecipient]) {
+    assert.equal(dm.id, alma.welcome.self.id);
+    assert.equal(dm.name, 'Alma');
+    assert.equal(dm.color, alma.welcome.self.color);
+    assert.equal(dm.text, 'Secret meetup at the plaza');
+    assert.equal(dm.dm, true);
+    assert.equal(dm.to, beto.welcome.self.id);
+    assert.equal(dm.toName, 'Beto');
+    assert.equal(typeof dm.ts, 'number');
+  }
+
+  // Shared 420ms rate limit applies immediately after a DM.
+  alma.send({ type: 'chat', text: 'Too fast right after DM' });
+  const rateLimited = await alma.take('chat_rate_limited');
+  assert.ok(rateLimited.retryAfterMs > 0);
+
+  // Send a public barrier so Carla processes everything in order, then assert Carla never saw the DM.
+  fakeNow += 500;
+  beto.send({ type: 'chat', text: 'Public hello everyone' });
+  const carlaChat = await carla.take('chat');
+  assert.equal(carlaChat.text, 'Public hello everyone');
+  assert.equal(
+    carla.inbox.filter((p) => p.type === 'chat').length,
+    0,
+    'third visitor must never receive a private DM',
+  );
+
+  // A new visitor joining afterwards must see only the public message in welcome.history.
+  const dante = await connect(origin, 'Dante');
+  assert.equal(dante.welcome.history.length, 1);
+  assert.equal(dante.welcome.history[0].text, 'Public hello everyone');
+});
+
+test('direct messages to offline, unknown, or self recipients return recipient_offline without broadcasting', async (t) => {
+  let fakeNow = 300_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const alma = await connect(origin, 'Alma');
+  const beto = await connect(origin, 'Beto');
+  const carla = await connect(origin, 'Carla');
+  await alma.take('join');
+  await alma.take('join');
+  await beto.take('join');
+
+  // Beto leaves the room.
+  const betoClosed = once(beto.wire, 'close');
+  beto.send({ type: 'leave' });
+  await betoClosed;
+  await alma.take('leave');
+  await carla.take('leave');
+
+  // 1. DM to departed visitor -> recipient_offline error.
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Are you still there?', to: beto.welcome.self.id });
+  const errOffline = await alma.take('chat_error');
+  assert.equal(errOffline.code, 'recipient_offline');
+  assert.equal(typeof errOffline.message, 'string');
+
+  // 2. DM to unknown ID -> recipient_offline error.
+  alma.send({ type: 'chat', text: 'Ghost?', to: 'nonexistent-id' });
+  const errUnknown = await alma.take('chat_error');
+  assert.equal(errUnknown.code, 'recipient_offline');
+
+  // 3. DM to self -> recipient_offline error.
+  alma.send({ type: 'chat', text: 'Talking to myself', to: alma.welcome.self.id });
+  const errSelf = await alma.take('chat_error');
+  assert.equal(errSelf.code, 'recipient_offline');
+
+  // Sync barrier: verify Carla received none of the failed DMs and history remained empty.
+  alma.send({ type: 'chat', text: 'Public check' });
+  const publicMsg = await carla.take('chat');
+  assert.equal(publicMsg.text, 'Public check');
+  assert.equal(carla.inbox.filter((p) => p.type === 'chat').length, 0);
+
+  const late = await connect(origin, 'Dante');
+  assert.equal(late.welcome.history.length, 1);
+  assert.equal(late.welcome.history[0].text, 'Public check');
+});
+
 test('invite deep links spawn guests beside live hosts, at nearest transit platform, or at fallback coordinates', async (t) => {
   let fakeNow = 90_000;
   t.mock.method(performance, 'now', () => fakeNow);

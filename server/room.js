@@ -28,6 +28,7 @@ import {
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const CHAT_HISTORY_LIMIT = 30;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
@@ -165,6 +166,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const players = new Map();
+  const chatHistory = [];
   const connectionsByIp = new Map();
   const playersByIp = new Map();
   const preJoinTimers = new Map();
@@ -481,6 +483,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         type: 'welcome',
         self: player,
         players: existing,
+        history: chatHistory,
         resumeToken: nextResumeToken,
         resumed,
       }),
@@ -922,14 +925,60 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
+        const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasTarget) {
+          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
+          let targetSocket = null;
+          let targetPeer = null;
+          if (targetId && targetId !== peer.player.id) {
+            for (const [candidateSocket, candidatePeer] of players) {
+              if (candidatePeer.player.id === targetId) {
+                targetSocket = candidateSocket;
+                targetPeer = candidatePeer;
+                break;
+              }
+            }
+          }
+          if (!targetSocket || !targetPeer || targetSocket.readyState !== WebSocket.OPEN) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_error',
+                code: 'recipient_offline',
+                message: 'That visitor is no longer in the district.',
+              }),
+            );
+            return;
+          }
+          peer.chatAt = now;
+          const payload = JSON.stringify({
+            type: 'chat',
+            id: peer.player.id,
+            name: peer.player.name,
+            color: peer.player.color,
+            text: line,
+            ts: Date.now(),
+            dm: true,
+            to: targetPeer.player.id,
+            toName: targetPeer.player.name,
+          });
+          send(socket, payload);
+          send(targetSocket, payload);
+          return;
+        }
         peer.chatAt = now;
-        broadcast({
-          type: 'chat',
+        const entry = {
           id: peer.player.id,
           name: peer.player.name,
           color: peer.player.color,
           text: line,
-        });
+          ts: Date.now(),
+        };
+        chatHistory.push(entry);
+        if (chatHistory.length > CHAT_HISTORY_LIMIT) {
+          chatHistory.shift();
+        }
+        broadcast({ type: 'chat', ...entry });
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
