@@ -1,15 +1,13 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import dracoWasm from 'three/addons/libs/draco/gltf/draco_decoder.wasm?url';
-import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { createCharacter } from './character.js';
 import { createNpcSystem } from './npcs.js';
-import { createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
+import { createAdditivePoints, createSkyLanterns, createFountainSparkles, createWonderlandFireflies } from './particles.js';
 import { createTransitSystem } from './transit.js';
 
 export { createSkyLanterns, createFountainSparkles, createWonderlandFireflies };
@@ -19,7 +17,21 @@ const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
-const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+export const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+
+export function preloadCity() {
+  const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
+  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+  promise.catch(() => {});
+  return {
+    draco,
+    promise,
+    dispose() {
+      draco.dispose();
+      promise.finally(() => draco.dispose()).catch(() => {});
+    },
+  };
+}
 
 /**
  * Dreamlike Pixar *Coco* Fantasy Sky Dome:
@@ -332,12 +344,16 @@ function createPresentationScreens(scene) {
   };
 }
 
+function makePrng(seed) {
+  let state = seed;
+  return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
+}
+
 function driftingPetals() {
   const size = 1800;
   const points = new Float32Array(size * 3);
   const seeds = new Float32Array(size);
-  let state = 92173;
-  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x100000000;
+  const random = makePrng(92173);
   for (let i = 0; i < size; i++) {
     const tide = i < 720;
     points[i * 3] = tide ? (i % 2 ? -1 : 1) * (4.04 + random() * 0.85) : (random() - 0.5) * 440;
@@ -393,19 +409,7 @@ function createFireworks() {
   const ages = new Float32Array(maxBursts).fill(99);
   const durations = new Float32Array(maxBursts).fill(2.5);
   positions.fill(-9999);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 1.25,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.96,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
+  const points = createAdditivePoints(positions, colors, { size: 1.25, opacity: 0.96 });
   let slot = 0;
   let ambientTimer = 1.8;
 
@@ -439,8 +443,8 @@ function createFireworks() {
       colors[idx * 3 + 1] = c.g * 1.85;
       colors[idx * 3 + 2] = c.b * 1.85;
     }
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
+    points.geometry.attributes.position.needsUpdate = true;
+    points.geometry.attributes.color.needsUpdate = true;
   }
 
   return {
@@ -477,8 +481,8 @@ function createFireworks() {
         }
       }
       if (active) {
-        geo.attributes.position.needsUpdate = true;
-        geo.attributes.color.needsUpdate = true;
+        points.geometry.attributes.position.needsUpdate = true;
+        points.geometry.attributes.color.needsUpdate = true;
       }
     },
   };
@@ -517,14 +521,15 @@ export function createWorld(canvas, names) {
   const petals = driftingPetals();
   const lanterns = createSkyLanterns();
   const fireworks = createFireworks();
-  const fountainSparkles = createFountainSparkles();
   const fireflies = createWonderlandFireflies();
-  scene.add(sky, petals, lanterns.points, fireworks.points, fountainSparkles.points, fireflies.points);
+  scene.add(sky, petals, lanterns.points, fireworks.points, fireflies.points);
 
   const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
-  const transitSystem = createTransitSystem(scene);
-  const npcSystem = createNpcSystem(scene, names);
+  let fountainSparkles = null;
+  let transitSystem = null;
+  let npcSystem = null;
+  let districtInitialized = false;
 
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
@@ -555,9 +560,9 @@ export function createWorld(canvas, names) {
     camera.updateProjectionMatrix();
     const pointScale = height * renderer.getPixelRatio() * 0.5;
     lanterns.points.material.uniforms.uScale.value = pointScale;
-    fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+    if (fountainSparkles) fountainSparkles.points.material.uniforms.uScale.value = pointScale;
     fireflies.points.material.uniforms.uScale.value = pointScale;
-    npcSystem.setScale(pointScale);
+    npcSystem?.setScale(pointScale);
   }
 
   resize();
@@ -565,14 +570,25 @@ export function createWorld(canvas, names) {
 
   return {
     get yaw() { return yaw; },
-    transit: transitSystem,
-    npcs: npcSystem,
+    get transit() { return transitSystem; },
+    get npcs() { return npcSystem; },
+    initDistrict() {
+      if (districtInitialized) return;
+      districtInitialized = true;
+      const pointScale = height * renderer.getPixelRatio() * 0.5;
+      fountainSparkles = createFountainSparkles();
+      fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+      scene.add(fountainSparkles.points);
+      transitSystem = createTransitSystem(scene);
+      npcSystem = createNpcSystem(scene, names);
+      npcSystem.setScale(pointScale);
+    },
     onStationChime(cb) { stationChimeCb = cb; },
     nextMeetingSlide() { return screens.nextSlide(); },
-    async load() {
-      const draco = new DRACOLoader().setDecoderPath({ js: dracoWrapper, wasm: dracoWasm }).setWorkerLimit(2);
+    async load(pendingCity = preloadCity()) {
+      const { draco, promise } = pendingCity;
       try {
-        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+        const { scene: city } = await promise;
         optimizeInstancing(city);
         scene.add(city);
         renderer.compile(scene, camera);
@@ -636,7 +652,7 @@ export function createWorld(canvas, names) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem.update(time, dt, stationChimeCb);
+      transitSystem?.update(time, dt, stationChimeCb);
       alebrijes.update(time);
 
       if (player) {
@@ -670,9 +686,9 @@ export function createWorld(canvas, names) {
       petals.material.uniforms.elapsed.value = time;
       lanterns.update(time, dt);
       fireworks.update(dt);
-      fountainSparkles.update(time);
+      fountainSparkles?.update(time);
       fireflies.update(time, dt);
-      npcSystem.update(time, dt, camera, width, height);
+      npcSystem?.update(time, dt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },
