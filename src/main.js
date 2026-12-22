@@ -553,6 +553,7 @@ function showMic(state, message = '') {
 function returnToLanding(message) {
   clearInput();
   releaseLook();
+  cocoAudio.suspend();
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -587,9 +588,9 @@ function returnToLanding(message) {
 
 get('join-form').addEventListener('submit', event => {
   event.preventDefault();
-  cocoAudio.unlock();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  cocoAudio.unlock();
   entryButton.disabled = true;
   entryStatus.textContent = 'Opening the arrival gate…';
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
@@ -647,8 +648,6 @@ audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
   updateAudioButton();
 });
-window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
-window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
@@ -860,11 +859,13 @@ function tick(time) {
   previous = time;
   if (self) walk(dt, time);
   world.frame((time - started) / 1_000, dt, self);
-  cocoAudio.update(
-    dt,
-    self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },
-    world.npcs.getAgents(),
-  );
+  if (self) {
+    cocoAudio.update(
+      dt,
+      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
+      world.npcs.getAgents(),
+    );
+  }
   requestAnimationFrame(tick);
 }
 

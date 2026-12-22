@@ -1215,8 +1215,25 @@ export function createCocoAudio() {
     ensureContext();
   }
 
+  function suspend() {
+    for (const st of Object.values(themeState)) {
+      st.gain = 0;
+      st.targetGain = 0;
+      st.pan = 0;
+      st.targetPan = 0;
+    }
+    npcTimers.clear();
+    footstepDist = 0;
+    activeSpeakerName = '';
+    activeThemeName = '';
+    if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
+      void ctx.suspend().catch(() => {});
+    }
+  }
+
   return {
     unlock,
+    suspend,
     update,
     stepMovement,
     playNotes,
