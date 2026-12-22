@@ -27,6 +27,7 @@ from coco_geom import (
     cypress,
     deck,
     deck_rails,
+    facing_yaw,
     fairy_strip,
     flowers,
     frame,
@@ -1018,10 +1019,9 @@ def meeting_center(mesh, collection, inst_col, materials, archetypes, spot_id, l
             mesh.box(ch_x, ch_y, z + 0.22, 0.12, 0.12, 0.44, 'iron', angle)
             # Register sit-able conference seat facing the table & presentation screen!
             look_angle = angle if side_v > 0 else angle + pi
-            dx, dy = sin(look_angle), -cos(look_angle)
             mesh.layout.add_bench(
                 f'{spot_id}-seat-{ci}-{1 if side_v > 0 else 0}',
-                f'{label} Seat', ch_x, ch_y, z, atan2(dx, dy), 'Sit at Conference Table',
+                f'{label} Seat', ch_x, ch_y, z, facing_yaw(look_angle), 'Sit at Conference Table',
             )
 
     # Giant Glowing Presentation Screen on back wall (interactive in Three.js!)
