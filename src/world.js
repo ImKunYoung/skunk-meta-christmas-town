@@ -1,12 +1,10 @@
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import dracoWasm from 'three/addons/libs/draco/gltf/draco_decoder.wasm?url';
-import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { createCharacter } from './character.js';
 import { createNpcSystem } from './npcs.js';
 import { createAdditivePoints } from './particles.js';
@@ -18,7 +16,21 @@ const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
-const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+export const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+
+export function preloadCity() {
+  const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
+  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+  promise.catch(() => {});
+  return {
+    draco,
+    promise,
+    dispose() {
+      draco.dispose();
+      promise.finally(() => draco.dispose()).catch(() => {});
+    },
+  };
+}
 
 /**
  * Dreamlike Pixar *Coco* Fantasy Sky Dome:
@@ -698,10 +710,10 @@ export function createWorld(canvas, names) {
     npcs: npcSystem,
     onStationChime(cb) { stationChimeCb = cb; },
     nextMeetingSlide() { return screens.nextSlide(); },
-    async load() {
-      const draco = new DRACOLoader().setDecoderPath({ js: dracoWrapper, wasm: dracoWasm }).setWorkerLimit(2);
+    async load(pendingCity = preloadCity()) {
+      const { draco, promise } = pendingCity;
       try {
-        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+        const { scene: city } = await promise;
         optimizeInstancing(city);
         scene.add(city);
         renderer.compile(scene, camera);
