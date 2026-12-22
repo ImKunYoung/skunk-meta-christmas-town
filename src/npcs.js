@@ -382,7 +382,7 @@ export function createNpcSystem(scene, namesContainer) {
       const path = a.def.path;
       let moving = 0;
 
-      // Always advance moving NPCs so nearestNpc() and cocoAudio.update() read accurate positions
+      // Always advance moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
       if (path.length >= 2 && a.def.speed > 0.05) {
         const p0 = path[a.seg % path.length];
         const p1 = path[(a.seg + 1) % path.length];
@@ -602,19 +602,6 @@ export function createNpcSystem(scene, namesContainer) {
     return found;
   }
 
-  function nearestNpc(x, north, floor, maxDist = 4.2) {
-    let best = null;
-    let bestD = Infinity;
-    for (const a of agents) {
-      const d = Math.hypot(x - a.x, north - a.north);
-      if (d <= maxDist && Math.abs(floor - a.floor) <= 2.2 && d < bestD) {
-        bestD = d;
-        best = a;
-      }
-    }
-    return best;
-  }
-
   function talk(agent, playerX, playerNorth) {
     agent.waveTimer = 2.6;
     agent.yaw = -Math.atan2(playerX - agent.x, playerNorth - agent.north);
@@ -642,7 +629,6 @@ export function createNpcSystem(scene, namesContainer) {
 
   return {
     update,
-    nearestNpc,
     nearbyNpcs,
     talk,
     refreshLocale,

@@ -680,6 +680,11 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
 
 .visitor-pin .visitor-dot { stroke: #120b1a; stroke-width: 1.6; }
 .visitor-pin.is-selected .visitor-dot { stroke: #ffffff; stroke-width: 2.4; }
+.map-pin:focus-visible { outline: none; }
+.transit-pin:focus-visible .pin-shape { stroke: #ffcf87; stroke-width: 2.6; }
+.landmark-pin:focus-visible .pin-halo { opacity: 0.42; }
+.landmark-pin:focus-visible .pin-dot { stroke: #ffcf87; stroke-width: 2.6; }
+.visitor-pin:focus-visible .visitor-dot { stroke: #ffcf87; stroke-width: 2.6; }
 .visitor-tag-text {
   font-size: 9.5px; font-weight: 600; pointer-events: none;
   paint-order: stroke; stroke: #120b1af0; stroke-width: 3.2px; stroke-linejoin: round;
