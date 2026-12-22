@@ -6,7 +6,7 @@
   "scripts": {
     "start": "npm run build && node server/index.js",
     "build": "vite build && node scripts/compress-dist.js",
-    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/particles.test.js test/static.test.js test/calavera.test.js test/preload.test.js test/bundle.test.js test/npcs.test.js test/i18n.test.js test/motion.test.js test/lang.test.js test/sky.test.js test/interactions.test.js test/reconnect.test.js test/deploy-oci.test.js",
+    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/particles.test.js test/static.test.js test/calavera.test.js test/preload.test.js test/bundle.test.js test/npcs.test.js test/transit.test.js test/i18n.test.js test/motion.test.js test/lang.test.js test/sky.test.js test/interactions.test.js test/reconnect.test.js test/deploy-oci.test.js",
     "test:browser": "npm run build && node test/browser.js",
     "test:voice": "npm run build && node --test test/voice.browser.test.js"
   },
