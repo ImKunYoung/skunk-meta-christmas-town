@@ -4,10 +4,12 @@ import district from '../shared/district.json' with { type: 'json' };
 import {
   allTransitPlatforms,
   canStand,
+  findStandableOffset,
   floorAt,
   moveFloor,
   regionAt,
   spawns,
+  spots,
 } from '../shared/navigation.js';
 import { createNavigation } from '../shared/navigation-core.js';
 
@@ -699,4 +701,41 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
     qf,
     'stationary moveFloor on curved quad matches canStand',
   );
+});
+
+test('findStandableOffset resolves a valid standable pose for all 27 landmark spots', () => {
+  assert.equal(spots.length, 27);
+  const offsetRequired = [];
+  for (const spot of spots) {
+    if (!canStand(spot.x, spot.north, spot.floor)) {
+      offsetRequired.push(spot.id);
+    }
+    const pose = findStandableOffset(spot.x, spot.north, spot.floor);
+    assert.ok(pose, `expected standable offset for spot ${spot.id}`);
+    assert.equal(
+      canStand(pose.x, pose.north, pose.floor),
+      true,
+      `resolved pose for ${spot.id} must satisfy canStand`,
+    );
+    assert.ok(
+      Math.hypot(pose.x - spot.x, pose.north - spot.north) <= 3.01,
+      `resolved pose for ${spot.id} should stay within 3m of the spot`,
+    );
+  }
+  assert.equal(
+    offsetRequired.length,
+    6,
+    'expected the 6 known non-center-standable spots to require an offset',
+  );
+
+  // Friend-style offset prefers non-zero radii within 3m
+  const plaza = findStandableOffset(0, 74, 0.9, { radii: [1.5, 2.2, 3.0] });
+  assert.ok(plaza);
+  assert.equal(canStand(plaza.x, plaza.north, plaza.floor), true);
+  const dist = Math.hypot(plaza.x - 0, plaza.north - 74);
+  assert.ok(dist >= 1.49 && dist <= 3.01, `expected offset between 1.5m and 3m, got ${dist}`);
+
+  // Out-of-bounds and non-finite inputs return null safely
+  assert.equal(findStandableOffset(-1e6, -1e6, 0), null);
+  assert.equal(findStandableOffset(NaN, 0, 0), null);
 });
