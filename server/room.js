@@ -23,6 +23,8 @@ const EMOTE_INTERVAL = 1000;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
+const SPEAKING_INTERVAL = 120;
+const SPEAKING_BURST = 4;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
@@ -51,11 +53,41 @@ function samePose(player, x, north, floor, angle) {
   );
 }
 
-function consumeMoveToken(peer, now = performance.now()) {
+function hasMoveToken(peer, now = performance.now()) {
   peer.moveTokens = Math.min(MOVE_BURST, peer.moveTokens + (now - peer.moveRateAt) / MOVE_INTERVAL);
   peer.moveRateAt = now;
-  if (peer.moveTokens < 1) return false;
+  return peer.moveTokens >= 1;
+}
+
+function consumeMoveToken(peer, now = performance.now()) {
+  if (!hasMoveToken(peer, now)) return false;
   peer.moveTokens -= 1;
+  return true;
+}
+
+function hasCorrectionToken(peer, now = performance.now()) {
+  peer.correctionTokens = Math.min(
+    MOVE_BURST,
+    peer.correctionTokens + (now - peer.correctionRateAt) / MOVE_INTERVAL,
+  );
+  peer.correctionRateAt = now;
+  return peer.correctionTokens >= 1;
+}
+
+function consumeCorrectionToken(peer, now = performance.now()) {
+  if (!hasCorrectionToken(peer, now)) return false;
+  peer.correctionTokens -= 1;
+  return true;
+}
+
+function consumeSpeakingToken(peer, now = performance.now()) {
+  peer.speakingTokens = Math.min(
+    SPEAKING_BURST,
+    peer.speakingTokens + (now - peer.speakingRateAt) / SPEAKING_INTERVAL,
+  );
+  peer.speakingRateAt = now;
+  if (peer.speakingTokens < 1) return false;
+  peer.speakingTokens -= 1;
   return true;
 }
 
@@ -110,6 +142,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
+  const resolveMoveFloor = options.moveFloor ?? moveFloor;
+  const checkVehicleRoute = options.isPositionOnVehicleRoute ?? isPositionOnVehicleRoute;
 
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const players = new Map();
@@ -272,6 +306,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       north: pose.north,
       floor: pose.floor,
       angle: pose.angle,
+      mic: false,
+      speaking: false,
     };
     const idBytes = Buffer.from(player.id, 'ascii');
     const nextResumeToken = randomUUID();
@@ -284,9 +320,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
       moveAt: now,
       moveRateAt: now,
       moveTokens: MOVE_BURST,
+      correctionRateAt: now,
+      correctionTokens: MOVE_BURST,
       credit: MAX_CREDIT,
       chatAt: -Infinity,
       emoteAt: -Infinity,
+      speakingRateAt: now,
+      speakingTokens: SPEAKING_BURST,
       mic: false,
       voiceAt: -Infinity,
       voiceCredit: 0,
@@ -306,31 +346,45 @@ export function attachRoom(http, publicOrigin, options = {}) {
     broadcast({ type: 'join', player }, socket);
   }
 
+  function sendPosition(socket, player) {
+    send(
+      socket,
+      JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
+    );
+  }
+
+  function sendCorrection(socket, peer, now) {
+    if (consumeCorrectionToken(peer, now)) {
+      sendPosition(socket, peer.player);
+    }
+  }
+
   function move(socket, peer, { x, north, angle }) {
     if (peer.riding) return;
+    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
+    const { player } = peer;
+    const nextAngle = normalizeAngle(angle);
+    if (samePose(player, x, north, player.floor, nextAngle)) return;
     const now = performance.now();
+    if (!hasMoveToken(peer, now)) return;
     peer.credit = Math.min(
       MAX_CREDIT,
       peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
     );
     peer.moveAt = now;
-    const { player } = peer;
-    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
     const distance = Math.hypot(x - player.x, north - player.north);
-    const floor =
-      distance <= peer.credit
-        ? moveFloor(player.x, player.north, x, north, player.floor)
-        : undefined;
-    if (floor === undefined) {
-      send(
-        socket,
-        JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
-      );
+    if (distance > peer.credit) {
+      sendCorrection(socket, peer, now);
       return;
     }
-    const nextAngle = normalizeAngle(angle);
-    if (samePose(player, x, north, floor, nextAngle)) return;
-    if (!consumeMoveToken(peer, now)) return;
+    if (!hasCorrectionToken(peer, now)) return;
+    const floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
+    if (floor === undefined) {
+      peer.correctionTokens -= 1;
+      sendPosition(socket, player);
+      return;
+    }
+    peer.moveTokens -= 1;
     peer.credit -= distance;
     player.x = x;
     player.north = north;
@@ -345,10 +399,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const { player } = peer;
     const mode = msg.mode;
     const correctPosition = () => {
-      send(
-        socket,
-        JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
-      );
+      sendPosition(socket, player);
     };
 
     if (mode === 'board') {
@@ -370,7 +421,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
     if (mode === 'ride') {
       if (!peer.riding) {
-        correctPosition();
+        sendCorrection(socket, peer, performance.now());
         return;
       }
       const { x, north, floor, angle } = msg;
@@ -380,15 +431,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         !Number.isFinite(floor) ||
         !Number.isFinite(angle)
       ) {
-        correctPosition();
+        sendCorrection(socket, peer, performance.now());
         return;
       }
-      const { vehicle } = peer.riding;
-      if (!isPositionOnVehicleRoute(vehicle, x, north, floor)) {
-        correctPosition();
-        return;
-      }
+      const nextAngle = normalizeAngle(angle);
+      if (samePose(player, x, north, floor, nextAngle)) return;
       const now = performance.now();
+      if (!hasMoveToken(peer, now)) return;
+      const { vehicle } = peer.riding;
       const dt = Math.max(0, (now - peer.riding.at) / 1000);
       const maxCredit = Math.max(4.0, vehicle.maxSpeed * 0.6);
       const cap = peer.riding.started ? maxCredit : vehicle.boardCredit;
@@ -396,12 +446,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       peer.riding.at = now;
       const distance = Math.hypot(x - player.x, north - player.north, floor - player.floor);
       if (distance > peer.riding.credit) {
+        sendCorrection(socket, peer, now);
+        return;
+      }
+      if (!hasCorrectionToken(peer, now)) return;
+      if (!checkVehicleRoute(vehicle, x, north, floor)) {
+        peer.correctionTokens -= 1;
         correctPosition();
         return;
       }
-      const nextAngle = normalizeAngle(angle);
-      if (samePose(player, x, north, floor, nextAngle)) return;
-      if (!consumeMoveToken(peer, now)) return;
+      peer.moveTokens -= 1;
       peer.riding.credit = peer.riding.started
         ? peer.riding.credit - distance
         : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
@@ -470,7 +524,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function relayVoice(socket, peer, data) {
-    if (!peer?.mic || data.length !== VOICE_SAMPLES) return;
+    if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
     const now = performance.now();
     peer.voiceCredit = Math.min(
       VOICE_BURST,
@@ -557,8 +611,32 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
-      if (message.type === 'mic' && typeof message.enabled === 'boolean')
-        peer.mic = message.enabled;
+      if (message.type === 'mic' && typeof message.enabled === 'boolean') {
+        const nextMic = message.enabled;
+        const nextSpeaking = nextMic ? peer.player.speaking : false;
+        if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
+          peer.player.mic = nextMic;
+          peer.player.speaking = nextSpeaking;
+          broadcast({
+            type: 'voice',
+            id: peer.player.id,
+            mic: peer.player.mic,
+            speaking: peer.player.speaking,
+          });
+        }
+      }
+      if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
+        const nextSpeaking = peer.player.mic && message.speaking;
+        if (peer.player.speaking !== nextSpeaking && consumeSpeakingToken(peer)) {
+          peer.player.speaking = nextSpeaking;
+          broadcast({
+            type: 'voice',
+            id: peer.player.id,
+            mic: peer.player.mic,
+            speaking: peer.player.speaking,
+          });
+        }
+      }
       if (message.type === 'leave') {
         remove(socket, { explicitLeave: true });
         socket.close(1000, 'Left the district');

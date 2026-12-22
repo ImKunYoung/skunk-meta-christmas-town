@@ -50,6 +50,15 @@ async function createFixtureServer(t) {
     ),
     'assets/index-CiOP5aQ1.css': Buffer.from(`body { color: #ffbe55; }\n`.repeat(80)),
     'assets/index-z-xezBay.js': Buffer.from(`export const city = "${'marigold '.repeat(120)}";\n`),
+    'assets/district-client-34900999.json': Buffer.from(
+      JSON.stringify({
+        zones: Array.from({ length: 40 }, (_, i) => ({
+          id: `plaza-${i}`,
+          name: 'Santa Cecilia',
+          walkable: true,
+        })),
+      }),
+    ),
     'assets/draco_decoder-Z1_iN-Ht.wasm': Buffer.concat([
       Buffer.from([0x00, 0x61, 0x73, 0x6d]),
       Buffer.alloc(1024, 0x42),
@@ -82,6 +91,7 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     'favicon.svg',
     'assets/index-CiOP5aQ1.css',
     'assets/index-z-xezBay.js',
+    'assets/district-client-34900999.json',
     'assets/draco_decoder-Z1_iN-Ht.wasm',
     'assets/ciudad.glb',
   ]) {
@@ -112,6 +122,11 @@ test('negotiates br, gzip, and identity with original Content-Type and Vary: Acc
       url: '/assets/index-z-xezBay.js',
       key: 'assets/index-z-xezBay.js',
       type: /^text\/javascript\b/,
+    },
+    {
+      url: '/assets/district-client-34900999.json',
+      key: 'assets/district-client-34900999.json',
+      type: /^application\/json\b/,
     },
     {
       url: '/assets/draco_decoder-Z1_iN-Ht.wasm',
@@ -176,6 +191,7 @@ test('emits immutable, no-cache, and short-lived Cache-Control headers per asset
     ['/index.html', 'no-cache'],
     ['/assets/index-CiOP5aQ1.css', 'public, max-age=31536000, immutable'],
     ['/assets/index-z-xezBay.js', 'public, max-age=31536000, immutable'],
+    ['/assets/district-client-34900999.json', 'public, max-age=31536000, immutable'],
     ['/assets/draco_decoder-Z1_iN-Ht.wasm', 'public, max-age=31536000, immutable'],
     ['/assets/ciudad.glb?v=20261220-coco-wonderland', 'public, max-age=31536000, immutable'],
     ['/assets/ciudad.glb', 'no-cache'],
@@ -200,6 +216,8 @@ test('blocks direct .br/.gz requests and preserves security headers, HEAD, and R
   for (const blocked of [
     '/index.html.br',
     '/index.html.gz',
+    '/assets/district-client-34900999.json.br',
+    '/assets/district-client-34900999.json.gz',
     '/assets/ciudad.glb.br',
     '/assets/ciudad.glb.GZ',
   ]) {

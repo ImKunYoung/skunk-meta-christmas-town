@@ -7,8 +7,16 @@ import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib';
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
-export const COMPRESSIBLE_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg', '.wasm', '.glb']);
-const TEXT_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg']);
+export const COMPRESSIBLE_EXTENSIONS = new Set([
+  '.html',
+  '.js',
+  '.css',
+  '.svg',
+  '.json',
+  '.wasm',
+  '.glb',
+]);
+const TEXT_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg', '.json']);
 
 async function collectFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });

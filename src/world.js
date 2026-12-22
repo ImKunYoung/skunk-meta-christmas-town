@@ -1,20 +1,10 @@
 import * as THREE from 'three';
-import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/addons/loaders/DRACOLoader.js';
+import { DRACO_GLTF_CONFIG, DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createCharacter } from './character.js';
-import { getLocale } from './i18n.js';
-import { createNpcSystem } from './npcs.js';
-import {
-  createAdditivePoints,
-  createSkyLanterns,
-  createFountainSparkles,
-  createWonderlandFireflies,
-} from './particles.js';
-import { createTransitSystem } from './transit.js';
 import {
   benches as benchDefs,
   doorwayCount,
@@ -22,6 +12,16 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+import { createCharacter } from './character.js';
+import { getLocale } from './i18n.js';
+import { createNpcSystem } from './npcs.js';
+import {
+  createAdditivePoints,
+  createFountainSparkles,
+  createSkyLanterns,
+  createWonderlandFireflies,
+} from './particles.js';
+import { createTransitSystem } from './transit.js';
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -857,6 +857,9 @@ export function createWorld(canvas, names, options = {}) {
     },
     update(player) {
       actors.get(player.id)?.update(player);
+    },
+    setVoice(id, state) {
+      actors.get(id)?.setVoice(state);
     },
     showBubble(id, text, kind = 'chat') {
       actors.get(id)?.showBubble(text, kind);

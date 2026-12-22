@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { transit } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
@@ -70,7 +71,122 @@ function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55) {
   });
 }
 
-function buildVintageTrolley(bodyHex, trimHex, stripeHex) {
+function mergeBucket(geometries) {
+  try {
+    const merged = mergeGeometries(geometries, false);
+    if (!merged) {
+      throw new Error('Failed to merge transit vehicle geometries');
+    }
+    return merged;
+  } finally {
+    for (const geom of geometries) {
+      geom.dispose();
+    }
+  }
+}
+
+function buildTrolleyTemplateGeometries() {
+  const buckets = {
+    body: [],
+    trim: [],
+    stripe: [],
+    iron: [],
+    roof: [],
+    winGlow: [],
+    lampGlow: [],
+    ivory: [],
+    wood: [],
+  };
+
+  const addBox = (w, h, d, x, y, z, key) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    buckets[key].push(g);
+  };
+
+  // Undercarriage chassis & bogies
+  addBox(2.25, 0.45, 7.6, 0, 0.45, 0, 'iron');
+  for (const wz of [-2.4, 2.4]) {
+    for (const wx of [-0.88, 0.88]) {
+      const wheel = new THREE.CylinderGeometry(0.32, 0.32, 0.16, 12);
+      wheel.rotateZ(Math.PI / 2);
+      wheel.translate(wx, 0.32, wz);
+      buckets.trim.push(wheel);
+    }
+  }
+  // Open observation floor deck (front & rear balconies like Miguel & Héctor's trolley in Image 4!)
+  addBox(2.42, 0.18, 8.2, 0, 0.72, 0, 'wood');
+  addBox(2.48, 0.1, 8.3, 0, 0.68, 0, 'stripe');
+
+  // Enclosed passenger cabin in middle (z ∈ [-2.3, +2.3])
+  addBox(2.38, 1.05, 4.6, 0, 1.32, 0, 'body');
+  addBox(2.44, 0.14, 4.7, 0, 1.88, 0, 'trim');
+  // Glowing cabin windows along both sides & ends
+  for (const sx of [-1.18, 1.18]) {
+    for (const wz of [-1.5, -0.5, 0.5, 1.5]) {
+      addBox(0.08, 0.96, 0.74, sx, 2.38, wz, 'winGlow');
+      addBox(0.11, 1.04, 0.1, sx, 2.38, wz - 0.44, 'body');
+    }
+  }
+  for (const ez of [-2.3, 2.3]) {
+    addBox(1.9, 1.0, 0.12, 0, 2.38, ez, 'winGlow');
+    addBox(2.38, 0.45, 0.16, 0, 3.05, ez, 'body');
+  }
+  // Upper clerestory arched roof + glowing fairy-light eaves
+  addBox(2.58, 0.24, 8.2, 0, 3.35, 0, 'roof');
+  addBox(1.85, 0.34, 6.4, 0, 3.62, 0, 'body');
+  addBox(1.92, 0.1, 6.5, 0, 3.5, 0, 'winGlow');
+  for (const sx of [-1.31, 1.31]) {
+    addBox(0.09, 0.11, 8.25, sx, 3.32, 0, 'stripe');
+  }
+
+  // Open Front & Rear Observation Balconies (z = ±3.2..±4.05, iron railings & corner posts!)
+  for (const sz of [-1, 1]) {
+    const endZ = sz * 4.02;
+    addBox(2.38, 0.1, 0.1, 0, 1.65, endZ, 'trim');
+    addBox(2.38, 0.62, 0.08, 0, 1.15, endZ, 'iron');
+    for (const sx of [-1.12, 1.12]) {
+      addBox(0.09, 2.55, 0.09, sx, 2.02, endZ, 'iron');
+      addBox(0.09, 0.85, 1.65, sx, 1.22, sz * 3.18, 'iron');
+      addBox(0.11, 0.1, 1.72, sx, 1.66, sz * 3.18, 'trim');
+    }
+    // Glowing brass headlamp & destination sign
+    const lamp = new THREE.SphereGeometry(0.24, 10, 8);
+    lamp.translate(0, 1.45, sz * 4.16);
+    buckets.lampGlow.push(lamp);
+    addBox(1.4, 0.26, 0.12, 0, 3.45, sz * 4.1, 'lampGlow');
+  }
+
+  // Overhead trolley pantograph & glowing roof bell
+  addBox(0.12, 0.95, 0.12, 0, 4.15, 0, 'iron');
+  addBox(1.4, 0.1, 0.12, 0, 4.65, 0, 'trim');
+  const bell = new THREE.CylinderGeometry(0.12, 0.2, 0.24, 8);
+  bell.translate(0, 3.92, 2.6);
+  buckets.trim.push(bell);
+
+  // Charming Skeleton Conductor on front deck!
+  const condHead = new THREE.SphereGeometry(0.19, 8, 7);
+  condHead.translate(-0.55, 2.15, 3.25);
+  buckets.ivory.push(condHead);
+  addBox(0.36, 0.72, 0.24, -0.55, 1.55, 3.25, 'iron');
+  const condHat = new THREE.CylinderGeometry(0.2, 0.23, 0.14, 8);
+  condHat.translate(-0.55, 2.36, 3.25);
+  buckets.trim.push(condHat);
+
+  return {
+    body: mergeBucket(buckets.body),
+    trim: mergeBucket(buckets.trim),
+    stripe: mergeBucket(buckets.stripe),
+    iron: mergeBucket(buckets.iron),
+    roof: mergeBucket(buckets.roof),
+    winGlow: mergeBucket(buckets.winGlow),
+    lampGlow: mergeBucket(buckets.lampGlow),
+    ivory: mergeBucket(buckets.ivory),
+    wood: mergeBucket(buckets.wood),
+  };
+}
+
+function buildVintageTrolley(templates, sharedMats, bodyHex, trimHex, stripeHex) {
   /**
    * Vintage Coco elevated streetcar with open front & rear observation decks,
    * glowing stained interior windows, brass headlamp, roof pantograph & conductor!
@@ -80,132 +196,82 @@ function buildVintageTrolley(bodyHex, trimHex, stripeHex) {
   const bodyMat = makeMat(bodyHex, 0, 0, 0.52);
   const trimMat = makeMat(trimHex, 0, 0, 0.45);
   const stripeMat = makeMat(stripeHex, stripeHex, 0.65, 0.35);
-  const ironMat = makeMat(0x1f2d3d, 0, 0, 0.48);
-  const roofMat = makeMat(0x3a2648, 0, 0, 0.6);
-  const winGlow = makeMat(0xffe19c, 0xffc14d, 2.3, 0.2);
-  const lampGlow = makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2);
-  const ivoryMat = makeMat(0xfff0cc, 0, 0, 0.7);
-  const woodMat = makeMat(0x5d3028, 0, 0, 0.65);
 
-  const addBox = (w, h, d, x, y, z, mat) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    group.add(m);
-    return m;
-  };
-
-  // Undercarriage chassis & bogies
-  addBox(2.25, 0.45, 7.6, 0, 0.45, 0, ironMat);
-  for (const wz of [-2.4, 2.4]) {
-    for (const wx of [-0.88, 0.88]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.16, 12), trimMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(wx, 0.32, wz);
-      group.add(wheel);
-    }
-  }
-  // Open observation floor deck (front & rear balconies like Miguel & Héctor's trolley in Image 4!)
-  addBox(2.42, 0.18, 8.2, 0, 0.72, 0, woodMat);
-  addBox(2.48, 0.1, 8.3, 0, 0.68, 0, stripeMat);
-
-  // Enclosed passenger cabin in middle (z ∈ [-2.3, +2.3])
-  addBox(2.38, 1.05, 4.6, 0, 1.32, 0, bodyMat);
-  addBox(2.44, 0.14, 4.7, 0, 1.88, 0, trimMat);
-  // Glowing cabin windows along both sides & ends
-  for (const sx of [-1.18, 1.18]) {
-    for (const wz of [-1.5, -0.5, 0.5, 1.5]) {
-      addBox(0.08, 0.96, 0.74, sx, 2.38, wz, winGlow);
-      addBox(0.11, 1.04, 0.1, sx, 2.38, wz - 0.44, bodyMat);
-    }
-  }
-  for (const ez of [-2.3, 2.3]) {
-    addBox(1.9, 1.0, 0.12, 0, 2.38, ez, winGlow);
-    addBox(2.38, 0.45, 0.16, 0, 3.05, ez, bodyMat);
-  }
-  // Upper clerestory arched roof + glowing fairy-light eaves
-  addBox(2.58, 0.24, 8.2, 0, 3.35, 0, roofMat);
-  addBox(1.85, 0.34, 6.4, 0, 3.62, 0, bodyMat);
-  addBox(1.92, 0.1, 6.5, 0, 3.5, 0, winGlow);
-  for (const sx of [-1.31, 1.31]) {
-    addBox(0.09, 0.11, 8.25, sx, 3.32, 0, stripeMat);
-  }
-
-  // Open Front & Rear Observation Balconies (z = ±3.2..±4.05, iron railings & corner posts!)
-  for (const sz of [-1, 1]) {
-    const endZ = sz * 4.02;
-    addBox(2.38, 0.1, 0.1, 0, 1.65, endZ, trimMat);
-    addBox(2.38, 0.62, 0.08, 0, 1.15, endZ, ironMat);
-    for (const sx of [-1.12, 1.12]) {
-      addBox(0.09, 2.55, 0.09, sx, 2.02, endZ, ironMat);
-      addBox(0.09, 0.85, 1.65, sx, 1.22, sz * 3.18, ironMat);
-      addBox(0.11, 0.1, 1.72, sx, 1.66, sz * 3.18, trimMat);
-    }
-    // Glowing brass headlamp & destination sign
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), lampGlow);
-    lamp.position.set(0, 1.45, sz * 4.16);
-    group.add(lamp);
-    addBox(1.4, 0.26, 0.12, 0, 3.45, sz * 4.1, lampGlow);
-  }
-
-  // Overhead trolley pantograph & glowing roof bell
-  addBox(0.12, 0.95, 0.12, 0, 4.15, 0, ironMat);
-  addBox(1.4, 0.1, 0.12, 0, 4.65, 0, trimMat);
-  const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.24, 8), trimMat);
-  bell.position.set(0, 3.92, 2.6);
-  group.add(bell);
-
-  // Charming Skeleton Conductor on front deck!
-  const condHead = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 7), ivoryMat);
-  condHead.position.set(-0.55, 2.15, 3.25);
-  const condBody = addBox(0.36, 0.72, 0.24, -0.55, 1.55, 3.25, ironMat);
-  const condHat = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.14, 8), trimMat);
-  condHat.position.set(-0.55, 2.36, 3.25);
-  group.add(condHead, condBody, condHat);
+  group.add(
+    new THREE.Mesh(templates.body, bodyMat),
+    new THREE.Mesh(templates.trim, trimMat),
+    new THREE.Mesh(templates.stripe, stripeMat),
+    new THREE.Mesh(templates.iron, sharedMats.iron),
+    new THREE.Mesh(templates.roof, sharedMats.roof),
+    new THREE.Mesh(templates.winGlow, sharedMats.winGlow),
+    new THREE.Mesh(templates.lampGlow, sharedMats.lampGlow),
+    new THREE.Mesh(templates.ivory, sharedMats.ivory),
+    new THREE.Mesh(templates.wood, sharedMats.wood),
+  );
 
   return group;
 }
 
-function buildGondolaCabin(accentHex) {
+function buildGondolaTemplateGeometries() {
+  const buckets = {
+    iron: [],
+    gold: [],
+    accent: [],
+    cabin: [],
+    glow: [],
+  };
+
+  const addBox = (w, h, d, x, y, z, key) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    buckets[key].push(g);
+  };
+
+  // Overhead cable clamp wheel & suspension hanger arm
+  addBox(0.45, 0.32, 1.15, 0, 0.05, 0, 'gold');
+  addBox(0.14, 1.65, 0.14, 0, -0.82, 0, 'iron');
+  // Ornate cabin roof with glowing fairy lights
+  addBox(2.55, 0.24, 2.75, 0, -1.72, 0, 'cabin');
+  addBox(2.65, 0.11, 2.85, 0, -1.7, 0, 'accent');
+  // Open panoramic window corner posts
+  for (const sx of [-1.15, 1.15]) {
+    for (const sz of [-1.25, 1.25]) {
+      addBox(0.12, 2.35, 0.12, sx, -2.95, sz, 'iron');
+    }
+  }
+  // Waist-high cabin walls & floor (floor at y = -4.12!)
+  addBox(2.42, 0.92, 0.12, 0, -3.65, -1.26, 'cabin');
+  addBox(2.42, 0.92, 0.12, 0, -3.65, 1.26, 'cabin');
+  addBox(0.12, 0.92, 2.52, -1.18, -3.65, 0, 'cabin');
+  addBox(0.12, 0.92, 2.52, 1.18, -3.65, 0, 'cabin');
+  addBox(2.48, 0.18, 2.66, 0, -4.16, 0, 'gold');
+  // Warm interior hanging lantern
+  const lamp = new THREE.SphereGeometry(0.2, 8, 6);
+  lamp.translate(0, -2.1, 0);
+  buckets.glow.push(lamp);
+
+  return {
+    iron: mergeBucket(buckets.iron),
+    gold: mergeBucket(buckets.gold),
+    accent: mergeBucket(buckets.accent),
+    cabin: mergeBucket(buckets.cabin),
+    glow: mergeBucket(buckets.glow),
+  };
+}
+
+function buildGondolaCabin(templates, sharedMats, accentMat) {
   /**
    * Vintage Coco suspended Sky Cable Car (Teleférico) cabin hanging cleanly beneath the cable!
    * Local y = 0 is the cable attachment point; cabin floor hangs at y = -4.2m.
    */
   const group = new THREE.Group();
-  const ironMat = makeMat(0x1f3042, 0, 0, 0.45);
-  const goldMat = makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4);
-  const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
-  const cabinMat = makeMat(0x8e2a5c, 0, 0, 0.55);
-  const glowMat = makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2);
-
-  const addBox = (w, h, d, x, y, z, mat) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    group.add(m);
-  };
-
-  // Overhead cable clamp wheel & suspension hanger arm
-  addBox(0.45, 0.32, 1.15, 0, 0.05, 0, goldMat);
-  addBox(0.14, 1.65, 0.14, 0, -0.82, 0, ironMat);
-  // Ornate cabin roof with glowing fairy lights
-  addBox(2.55, 0.24, 2.75, 0, -1.72, 0, cabinMat);
-  addBox(2.65, 0.11, 2.85, 0, -1.7, 0, accentMat);
-  // Open panoramic window corner posts
-  for (const sx of [-1.15, 1.15]) {
-    for (const sz of [-1.25, 1.25]) {
-      addBox(0.12, 2.35, 0.12, sx, -2.95, sz, ironMat);
-    }
-  }
-  // Waist-high cabin walls & floor (floor at y = -4.12!)
-  addBox(2.42, 0.92, 0.12, 0, -3.65, -1.26, cabinMat);
-  addBox(2.42, 0.92, 0.12, 0, -3.65, 1.26, cabinMat);
-  addBox(0.12, 0.92, 2.52, -1.18, -3.65, 0, cabinMat);
-  addBox(0.12, 0.92, 2.52, 1.18, -3.65, 0, cabinMat);
-  addBox(2.48, 0.18, 2.66, 0, -4.16, 0, goldMat);
-  // Warm interior hanging lantern
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), glowMat);
-  lamp.position.set(0, -2.1, 0);
-  group.add(lamp);
-
+  group.add(
+    new THREE.Mesh(templates.iron, sharedMats.iron),
+    new THREE.Mesh(templates.gold, sharedMats.gold),
+    new THREE.Mesh(templates.accent, accentMat),
+    new THREE.Mesh(templates.cabin, sharedMats.cabin),
+    new THREE.Mesh(templates.glow, sharedMats.glow),
+  );
   return group;
 }
 
@@ -215,10 +281,25 @@ export function createTransitSystem(scene) {
   const trolleyStations = transit.trolley?.stations ?? [];
 
   if (transit.trolley?.points?.length >= 4) {
+    const trolleyTemplates = buildTrolleyTemplateGeometries();
+    const trolleySharedMats = {
+      iron: makeMat(0x1f2d3d, 0, 0, 0.48),
+      roof: makeMat(0x3a2648, 0, 0, 0.6),
+      winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
+      lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
+      ivory: makeMat(0xfff0cc, 0, 0, 0.7),
+      wood: makeMat(0x5d3028, 0, 0, 0.65),
+    };
     for (const s of TROLLEY_SPECS) {
       const meta = getTransitVehicle(s.id);
       if (!meta) continue;
-      const mesh = buildVintageTrolley(s.body, s.trim, s.stripe);
+      const mesh = buildVintageTrolley(
+        trolleyTemplates,
+        trolleySharedMats,
+        s.body,
+        s.trim,
+        s.stripe,
+      );
       scene.add(mesh);
       trolleys.push({
         ...s,
@@ -233,33 +314,47 @@ export function createTransitSystem(scene) {
     }
   }
 
-  for (const line of transit.cablecars ?? []) {
-    if (!line.points || line.points.length < 2) continue;
-    const accent = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
-    for (let k = 0; k < 2; k++) {
-      const id = `${line.id}-${k}`;
-      const meta = getTransitVehicle(id);
-      if (!meta) continue;
-      const mesh = buildGondolaCabin(accent);
-      scene.add(mesh);
-      cablecars.push({
-        id,
-        lineId: line.id,
-        name: line.name,
-        start: line.start,
-        end: line.end,
-        sampler: meta.sampler,
-        mesh,
-        phase: k * Math.PI,
-        cycle: (k * 0.5) % 2,
-        u: k,
-        pos: new THREE.Vector3(),
-      });
+  const cableLines = (transit.cablecars ?? []).filter(
+    (line) => line.points && line.points.length >= 2,
+  );
+  if (cableLines.length > 0) {
+    const gondolaTemplates = buildGondolaTemplateGeometries();
+    const gondolaSharedMats = {
+      iron: makeMat(0x1f3042, 0, 0, 0.45),
+      gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
+      cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
+      glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
+    };
+    for (const line of cableLines) {
+      const accentHex = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
+      const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+      for (let k = 0; k < 2; k++) {
+        const id = `${line.id}-${k}`;
+        const meta = getTransitVehicle(id);
+        if (!meta) continue;
+        const mesh = buildGondolaCabin(gondolaTemplates, gondolaSharedMats, accentMat);
+        scene.add(mesh);
+        cablecars.push({
+          id,
+          lineId: line.id,
+          name: line.name,
+          start: line.start,
+          end: line.end,
+          sampler: meta.sampler,
+          mesh,
+          phase: k * Math.PI,
+          cycle: (k * 0.5) % 2,
+          u: k,
+          pos: new THREE.Vector3(),
+        });
+      }
     }
   }
 
   const tmpPos = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
+  const tmpLookTarget = new THREE.Vector3();
+  const tmpRiderPos = new THREE.Vector3();
 
   function update(time, dt, onStationChime) {
     // Update all 3 circulating Vintage Trolleys
@@ -293,8 +388,8 @@ export function createTransitSystem(scene) {
       tr.pos.copy(tmpPos);
       tr.mesh.position.copy(tmpPos);
       // Orient trolley smoothly along 3D tangent (nose facing +Z)
-      const lookTarget = tmpPos.clone().add(tmpTan);
-      tr.mesh.lookAt(lookTarget);
+      tmpLookTarget.copy(tmpPos).add(tmpTan);
+      tr.mesh.lookAt(tmpLookTarget);
     }
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
@@ -436,9 +531,7 @@ export function createTransitSystem(scene) {
     if (ride.kind === 'trolley') {
       const tr = ride.vehicle;
       // Stand right on the open observation balcony deck (3.1m rear of center, +0.85m above rail)!
-      const deckWorld = new THREE.Vector3(0, TROLLEY_DECK_OFFSET_Y, -3.15).applyMatrix4(
-        tr.mesh.matrixWorld,
-      );
+      tmpRiderPos.set(0, TROLLEY_DECK_OFFSET_Y, -3.15).applyMatrix4(tr.mesh.matrixWorld);
       let nearStation = tr.stoppedAt;
       if (!nearStation) {
         for (const st of trolleyStations) {
@@ -459,17 +552,15 @@ export function createTransitSystem(scene) {
       }
       if (!nextStation && trolleyStations.length > 0) nextStation = trolleyStations[0];
       return {
-        x: deckWorld.x,
-        north: -deckWorld.z,
-        floor: deckWorld.y,
+        x: tmpRiderPos.x,
+        north: -tmpRiderPos.z,
+        floor: tmpRiderPos.y,
         nearStation,
         nextStation,
       };
     }
     const cc = ride.vehicle;
-    const cabinFloor = new THREE.Vector3(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(
-      cc.mesh.matrixWorld,
-    );
+    tmpRiderPos.set(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(cc.mesh.matrixWorld);
     const nearStation = isCableCarDocked(cc, 'start')
       ? { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
       : isCableCarDocked(cc, 'end')
@@ -481,9 +572,9 @@ export function createTransitSystem(scene) {
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform };
     return {
-      x: cabinFloor.x,
-      north: -cabinFloor.z,
-      floor: cabinFloor.y,
+      x: tmpRiderPos.x,
+      north: -tmpRiderPos.z,
+      floor: tmpRiderPos.y,
       nearStation,
       nextStation,
     };

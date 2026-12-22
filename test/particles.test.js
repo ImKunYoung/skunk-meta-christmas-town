@@ -1,14 +1,14 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import * as THREE from 'three';
+import { fountains as fountainDefs } from '../shared/navigation.js';
+import { createNpcSystem } from '../src/npcs.js';
 import {
   createAdditivePoints,
-  createSkyLanterns,
   createFountainSparkles,
+  createSkyLanterns,
   createWonderlandFireflies,
 } from '../src/particles.js';
-import { createNpcSystem } from '../src/npcs.js';
-import { fountains as fountainDefs } from '../shared/navigation.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUpdate during update()', () => {
