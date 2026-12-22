@@ -28,9 +28,9 @@ test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUp
 
   for (let f = 1; f <= 30; f++) {
     const time = f * (1 / 60);
-    fireflies.update(time, 1 / 60);
+    fireflies.update(time);
     fountainSparkles.update(time);
-    lanterns.update(time, 1 / 60);
+    lanterns.update(time);
   }
 
   assert.equal(ffPos.version, ffVersion0, 'fireflies must not upload position VBO on update()');
@@ -49,7 +49,7 @@ test('lanterns.release uploads only modified ring-buffer slots and splits update
   const paramsAttr = lanterns.points.geometry.attributes.aParams;
 
   // Advance clock to t = 12.5
-  lanterns.update(12.5, 1 / 60);
+  lanterns.update(12.5);
   const posVersionBefore = posAttr.version;
   const paramsVersionBefore = paramsAttr.version;
 
@@ -75,12 +75,12 @@ test('lanterns.release uploads only modified ring-buffer slots and splits update
 
   // Subsequent idle update must not trigger another upload
   const posVersionAfterRelease = posAttr.version;
-  lanterns.update(13.0, 1 / 60);
+  lanterns.update(13.0);
   assert.equal(posAttr.version, posVersionAfterRelease);
 
   // Advance cursor to 230 (20 + 210 = 230), then release 22 to wrap past 240 (230..239 and 0..11)
   lanterns.release(0, 0, 0, 210);
-  lanterns.update(25.0, 1 / 60);
+  lanterns.update(25.0);
   lanterns.release(-5, 80, 1.0, 22);
 
   // clearUpdateRanges() must have cleared prior ranges, leaving exactly 2 wrapped ranges

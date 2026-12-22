@@ -14,19 +14,16 @@ import {
   benches as benchDefs,
   doorwayCount,
   events as eventDefs,
-  fountains as fountainDefs,
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-
-export { createSkyLanterns, createFountainSparkles, createWonderlandFireflies };
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
-export const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
 const GLB_BYTES = 6_110_976;
 const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 
@@ -280,7 +277,7 @@ function createSoaringAlebrijes(scene) {
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
-export function buildPresentationSlides(locale = getLocale()) {
+function buildPresentationSlides(locale = getLocale()) {
   const npcCount = npcDefs.length;
   const eventCount = eventDefs.length;
   const benchCount = benchDefs.length;
@@ -885,10 +882,10 @@ export function createWorld(canvas, names, options = {}) {
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
       petals.material.uniforms.elapsed.value = ambientTime;
-      lanterns.update(ambientTime, ambientDt);
+      lanterns.update(ambientTime);
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
-      fireflies.update(ambientTime, ambientDt);
+      fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
