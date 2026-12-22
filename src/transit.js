@@ -356,7 +356,7 @@ export function createTransitSystem(scene) {
   const tmpLookTarget = new THREE.Vector3();
   const tmpRiderPos = new THREE.Vector3();
 
-  function update(time, dt, onStationChime) {
+  function update(time, dt, onStationChime, swayTime = time) {
     // Update all 3 circulating Vintage Trolleys
     for (const tr of trolleys) {
       if (tr.dwell > 0) {
@@ -409,9 +409,9 @@ export function createTransitSystem(scene) {
       cc.mesh.position.copy(tmpPos);
       const yaw = Math.atan2(tmpTan.x, tmpTan.z);
       cc.mesh.rotation.set(
-        Math.sin(time * 1.4 + cc.phase) * 0.025,
+        Math.sin(swayTime * 1.4 + cc.phase) * 0.025,
         yaw,
-        Math.cos(time * 1.15 + cc.phase) * 0.032,
+        Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
       );
     }
   }
@@ -544,13 +544,16 @@ export function createTransitSystem(scene) {
       let nextStation = null;
       let bestDelta = Infinity;
       for (const st of trolleyStations) {
+        if (nearStation && st.id === nearStation.id) continue;
         const delta = (((st.t - tr.t) % 1) + 1) % 1;
         if (delta > 1e-4 && delta < bestDelta) {
           bestDelta = delta;
           nextStation = st;
         }
       }
-      if (!nextStation && trolleyStations.length > 0) nextStation = trolleyStations[0];
+      if (!nextStation && trolleyStations.length > 0) {
+        nextStation = trolleyStations.find((st) => st.id !== nearStation?.id) ?? trolleyStations[0];
+      }
       return {
         x: tmpRiderPos.x,
         north: -tmpRiderPos.z,
@@ -567,8 +570,11 @@ export function createTransitSystem(scene) {
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
     const cycle = (((cc.cycle ?? 0) % 2) + 2) % 2;
-    const nextStation =
-      cycle < 1
+    const nextStation = nearStation
+      ? nearStation.id === `${cc.lineId}:start`
+        ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
+        : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
+      : cycle < 1
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform };
     return {
@@ -580,16 +586,31 @@ export function createTransitSystem(scene) {
     };
   }
 
-  function getDisembarkPlatform(ride) {
-    const pose = getRiderPose(ride);
-    if (!pose.nearStation) return null;
+  function toPlatformDestination(station) {
+    if (!station || !Array.isArray(station.platform) || station.platform.length < 3) return null;
     return {
-      x: pose.nearStation.platform[0],
-      north: pose.nearStation.platform[1],
-      floor: pose.nearStation.platform[2],
-      id: pose.nearStation.id,
-      name: localizeStation(pose.nearStation),
+      x: station.platform[0],
+      north: station.platform[1],
+      floor: station.platform[2],
+      id: station.id,
+      name: localizeStation(station),
     };
+  }
+
+  function getDisembarkPlatform(ride, { allowFallback = false } = {}) {
+    const pose = getRiderPose(ride);
+    if (pose.nearStation) {
+      return toPlatformDestination(pose.nearStation);
+    }
+    if (allowFallback && pose.nextStation) {
+      return toPlatformDestination(pose.nextStation);
+    }
+    return null;
+  }
+
+  function getNextStationPlatform(ride) {
+    const pose = getRiderPose(ride);
+    return toPlatformDestination(pose.nextStation);
   }
 
   return {
@@ -597,5 +618,6 @@ export function createTransitSystem(scene) {
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
+    getNextStationPlatform,
   };
 }

@@ -1029,14 +1029,14 @@ export function createWorld(canvas, names, options = {}) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
-    frame(ambientTime, ambientDt, dt, player) {
+    frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
       alebrijes.update(ambientTime);
 
       if (player) {

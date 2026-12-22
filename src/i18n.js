@@ -99,6 +99,7 @@ export const MESSAGES = {
     'prompt.boardTrolley': 'Board {vehicle} · {station}',
     'prompt.rideCableCar': 'Ride {line} · {terminal}',
     'prompt.disembarkAt': 'Disembark at {station}',
+    'prompt.teleportToStation': 'Go to {station}',
     'prompt.exitVehicle': 'Exit {vehicle} (Nearest Station)',
     'prompt.standUp': 'Stand up',
     'prompt.talkTo': 'Talk to {name} ({role})',
@@ -110,6 +111,8 @@ export const MESSAGES = {
     'toast.boardTrolleyTitle': 'Boarded · {vehicle}',
     'toast.boardCableCarTitle': 'Boarded Cable Car · {vehicle}',
     'toast.boardDetail': 'Look around 360° with the mouse! Press E to disembark.',
+    'toast.boardReducedMotionDetail':
+      'Reduced motion is on. Press E to go directly to the next station.',
     'toast.disembarkTitle': 'Disembarked · {station}',
     'toast.disembarkDetail': 'You stepped safely onto the platform.',
     'toast.benchDetail': 'Resting for a moment beneath the glowing night sky.',
@@ -212,6 +215,7 @@ export const MESSAGES = {
     'prompt.boardTrolley': '{vehicle} 탑승 · {station}',
     'prompt.rideCableCar': '{line} 탑승 · {terminal}',
     'prompt.disembarkAt': '{station}에서 하차',
+    'prompt.teleportToStation': '{station}로 바로 이동',
     'prompt.exitVehicle': '{vehicle} 하차 (가까운 역)',
     'prompt.standUp': '일어나기',
     'prompt.talkTo': '{name} ({role})와 대화하기',
@@ -223,6 +227,8 @@ export const MESSAGES = {
     'toast.boardTrolleyTitle': '탑승 완료 · {vehicle}',
     'toast.boardCableCarTitle': '케이블카 탑승 · {vehicle}',
     'toast.boardDetail': '마우스로 360° 야경을 둘러보세요! 내리려면 E 키를 누르세요.',
+    'toast.boardReducedMotionDetail':
+      '모션 감소가 켜져 있습니다. E 키를 눌러 다음 역으로 바로 이동하세요.',
     'toast.disembarkTitle': '하차 완료 · {station}',
     'toast.disembarkDetail': '안전하게 승강장에 내렸습니다.',
     'toast.benchDetail': '잠시 앉아 반짝이는 야경과 밤하늘을 감상하며 쉬고 있습니다.',
