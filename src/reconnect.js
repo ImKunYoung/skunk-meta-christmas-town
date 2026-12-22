@@ -1,6 +1,6 @@
-export const DEFAULT_MAX_ATTEMPTS = 5;
-export const DEFAULT_BASE_DELAY_MS = 1_000;
-export const DEFAULT_MAX_DELAY_MS = 16_000;
+const DEFAULT_MAX_ATTEMPTS = 5;
+const DEFAULT_BASE_DELAY_MS = 1_000;
+const DEFAULT_MAX_DELAY_MS = 16_000;
 
 export function backoffDelay(
   attempt,
