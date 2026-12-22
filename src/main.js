@@ -69,6 +69,7 @@ const invitePreview = get('invite-preview');
 const inviteDestination = get('invite-destination');
 const visitorName = get('visitor-name');
 const roster = get('roster');
+const presenceCard = roster.closest('details');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const locationLabel = get('location');
@@ -442,6 +443,7 @@ function applyLocale() {
   showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
+  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
@@ -2044,7 +2046,7 @@ function arrive(packet, isReconnect = false) {
       }
     }
     setChatOpen(!coarsePointer.matches);
-    audioButton.before(motionButton);
+    inviteCopy.before(motionButton);
     arrival.hidden = true;
     hud.hidden = false;
     document.body.classList.add('in-world');
@@ -2446,8 +2448,13 @@ rosterDetails?.addEventListener('toggle', () => {
 });
 audioSettings.addEventListener('toggle', () => {
   if (audioSettings.open) {
-    if (rosterDetails) rosterDetails.open = false;
+    if (presenceCard) presenceCard.open = false;
     void refreshMicDevices();
+  }
+});
+document.addEventListener('pointerdown', (event) => {
+  if (audioSettings.open && event.target instanceof Node && !audioSettings.contains(event.target)) {
+    audioSettings.open = false;
   }
 });
 musicVolumeInput.addEventListener('input', () => {

@@ -294,9 +294,9 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
     { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
     {
       name: '#invite-copy',
-      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.inviteAria"/,
+      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/,
     },
-    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.inviteCopy"/ },
+    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.copyInvite"/ },
     { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
     {
       name: '.emote-btn[wave]',
@@ -389,11 +389,11 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   );
   assert.match(
     html,
-    /id="hud-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
+    /id="hud-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">[\s\S]*?<span class="locale-pills"><span class="locale-opt" data-lang="en">EN<\/span><span class="locale-sep" aria-hidden="true">\/<\/span><span class="locale-opt" data-lang="ko">KO<\/span><\/span>/,
   );
   assert.match(
     html,
-    /<details id="audio-settings"[^>]*>\s*<summary aria-label="Mixer, audio settings" data-i18n-aria-label="hud\.mixerAria">[\s\S]*?<span class="chevron" aria-hidden="true">⌄<\/span>/,
+    /<details id="audio-settings"[^>]*>\s*<summary aria-label="Settings" data-i18n-aria-label="hud\.settingsAria">[\s\S]*?<span class="audio-settings-label" data-i18n="hud\.settings">Settings<\/span>/,
   );
   for (const [emote, label, key, digit] of [
     ['wave', 'Wave 1', 'emote.waveAria', '1'],
