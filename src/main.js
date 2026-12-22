@@ -338,19 +338,11 @@ for (const btn of localeButtons) {
 subscribeLocale(applyLocale);
 
 function loadCharacterShortcutsPref() {
-  try {
-    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
-  } catch {
-    return true;
-  }
+  return readStorage(SHORTCUTS_STORAGE_KEY) !== 'off';
 }
 
 function saveCharacterShortcutsPref(enabled) {
-  try {
-    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
-  } catch {
-    // Ignore storage errors in restricted browsing modes.
-  }
+  writeStorage(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
 }
 
 let characterShortcutsEnabled = loadCharacterShortcutsPref();
@@ -2427,31 +2419,26 @@ function formatMegabytes(bytes) {
 function updateLoadProgress(progress) {
   entryStatus.classList.remove('is-error');
   retryLoadButton.hidden = true;
+  const showProgress = (pct, detail, metaText = `${pct}%`) => {
+    setEntryStatus('status.loading', detail);
+    entryProgressMeta.textContent = metaText;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  };
   if (progress.stage === 'download') {
     const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
     const pct = Math.round(ratio * 90);
-    setEntryStatus('status.loading', 'Downloading city…');
-    entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(
+      pct,
+      'Downloading city…',
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+    );
   } else if (progress.stage === 'optimize') {
-    const pct = 92;
-    setEntryStatus('status.loading', 'Optimizing instances…');
-    entryProgressMeta.textContent = `${pct}%`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(92, 'Optimizing instances…');
   } else if (progress.stage === 'compile') {
-    const pct = 97;
-    setEntryStatus('status.loading', 'Compiling shaders…');
-    entryProgressMeta.textContent = `${pct}%`;
-    entryProgressMeta.hidden = false;
-    entryProgress.hidden = false;
-    entryProgress.setAttribute('aria-valuenow', String(pct));
-    entryProgressBar.style.width = `${pct}%`;
+    showProgress(97, 'Compiling shaders…');
   } else if (progress.stage === 'ready') {
     entryProgress.setAttribute('aria-valuenow', '100');
     entryProgressBar.style.width = '100%';
