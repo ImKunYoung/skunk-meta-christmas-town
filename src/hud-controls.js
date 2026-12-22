@@ -1,0 +1,349 @@
+const INTERACTIVE_SELECTOR =
+  'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+
+function isNode(value) {
+  return Boolean(value && typeof value.contains === 'function');
+}
+
+function containsTarget(container, target) {
+  return Boolean(container && target && isNode(container) && container.contains(target));
+}
+
+function isInteractiveOutsideTarget(target, canvas) {
+  if (!target || target === canvas) return false;
+  if (typeof target.closest !== 'function') return false;
+  const interactive = target.closest(INTERACTIVE_SELECTOR);
+  return Boolean(interactive && interactive !== canvas);
+}
+
+/**
+ * Centralized coordinator for HUD popovers and modal overlays.
+ * Enforces mutual exclusion, outside-pointer dismissal, Escape dismissal,
+ * pointer-lock/pad cleanup, and predictable focus restoration.
+ */
+export function createHudOverlayManager({
+  doc = typeof document !== 'undefined' ? document : null,
+  canvas = null,
+  focusWorld = () => {},
+  releaseLook = () => {},
+} = {}) {
+  const overlays = new Map();
+  const cleanupFns = [];
+
+  function isOverlayOpen(entry) {
+    if (entry.isDetails) return Boolean(entry.element?.open);
+    return Boolean(entry.isOpen?.());
+  }
+
+  function getOpenEntry() {
+    for (const entry of overlays.values()) {
+      if (isOverlayOpen(entry)) return entry;
+    }
+    return null;
+  }
+
+  function getOpenId() {
+    return getOpenEntry()?.id ?? null;
+  }
+
+  function hasOpenOverlay() {
+    return getOpenEntry() !== null;
+  }
+
+  function restoreFocusFor(entry, reason, customTarget = null) {
+    if (reason === 'mutual-exclusion' || reason === 'programmatic') return;
+    if (reason === 'pointer') {
+      focusWorld();
+      return;
+    }
+    if (reason === 'keyboard') {
+      const target = customTarget ?? entry.lastOpener ?? entry.trigger;
+      if (target && typeof target.focus === 'function' && (!doc || doc.contains(target))) {
+        target.focus({ preventScroll: true });
+      } else {
+        focusWorld();
+      }
+    }
+  }
+
+  function closeAll({ reason = 'programmatic', exceptId = null, restoreFocus = false } = {}) {
+    let closedAny = false;
+    for (const [id, entry] of overlays) {
+      if (id === exceptId) continue;
+      if (!isOverlayOpen(entry)) continue;
+      close(id, { reason, restoreFocus });
+      closedAny = true;
+    }
+    return closedAny;
+  }
+
+  function open(id, options = {}) {
+    const entry = overlays.get(id);
+    if (!entry) return false;
+    closeAll({ reason: 'mutual-exclusion', exceptId: id, restoreFocus: false });
+    releaseLook();
+    entry.lastOpener = options.opener ?? null;
+    if (entry.isDetails) {
+      if (!entry.element.open) {
+        entry.element.open = true;
+      }
+      entry.onOpen?.(options);
+    } else {
+      entry.open?.(options);
+      entry.onOpen?.(options);
+    }
+    return true;
+  }
+
+  function close(id, { reason = 'programmatic', restoreFocus } = {}) {
+    const entry = overlays.get(id);
+    if (!entry || !isOverlayOpen(entry)) return false;
+    const opener = entry.lastOpener;
+    entry.lastOpener = null;
+    if (entry.isDetails) {
+      entry.element.open = false;
+      entry.onClose?.({ reason });
+    } else {
+      entry.close?.({ reason, restoreFocus: false });
+      entry.onClose?.({ reason });
+    }
+    const shouldRestore =
+      restoreFocus !== undefined ? restoreFocus : reason === 'keyboard' || reason === 'pointer';
+    if (shouldRestore) {
+      restoreFocusFor(entry, reason, opener);
+    }
+    return true;
+  }
+
+  function toggle(id, options = {}) {
+    const entry = overlays.get(id);
+    if (!entry) return false;
+    if (isOverlayOpen(entry)) {
+      return close(id, { reason: options.reason ?? 'keyboard' });
+    }
+    return open(id, options);
+  }
+
+  function register(id, config) {
+    const triggers = [];
+    if (config.trigger) triggers.push(config.trigger);
+    if (Array.isArray(config.triggers)) {
+      for (const t of config.triggers) {
+        if (t && !triggers.includes(t)) triggers.push(t);
+      }
+    }
+    const entry = {
+      id,
+      element: config.element ?? null,
+      trigger: triggers[0] ?? null,
+      triggers,
+      isDetails: Boolean(config.isDetails),
+      isOpen: config.isOpen ?? null,
+      open: config.open ?? null,
+      close: config.close ?? null,
+      onOpen: config.onOpen ?? null,
+      onClose: config.onClose ?? null,
+      lastOpener: null,
+    };
+    overlays.set(id, entry);
+
+    if (entry.isDetails && entry.element && typeof entry.element.addEventListener === 'function') {
+      const handleToggle = () => {
+        if (entry.element.open) {
+          closeAll({ reason: 'mutual-exclusion', exceptId: id, restoreFocus: false });
+          releaseLook();
+          entry.onOpen?.({});
+        } else {
+          entry.lastOpener = null;
+          entry.onClose?.({ reason: 'native' });
+        }
+      };
+      entry.element.addEventListener('toggle', handleToggle);
+      cleanupFns.push(() => entry.element.removeEventListener('toggle', handleToggle));
+    }
+
+    return entry;
+  }
+
+  function handleEscape() {
+    const active = getOpenEntry();
+    if (!active) return false;
+    close(active.id, { reason: 'keyboard' });
+    return true;
+  }
+
+  function handlePointerDown(event) {
+    const active = getOpenEntry();
+    if (!active) return false;
+    const target = event?.target ?? null;
+    if (containsTarget(active.element, target)) return false;
+    for (const trigger of active.triggers) {
+      if (containsTarget(trigger, target)) return false;
+    }
+    const interactiveOutside = isInteractiveOutsideTarget(target, canvas);
+    close(active.id, {
+      reason: 'pointer',
+      restoreFocus: !interactiveOutside,
+    });
+    return true;
+  }
+
+  function destroy() {
+    for (const fn of cleanupFns) fn();
+    cleanupFns.length = 0;
+    overlays.clear();
+  }
+
+  return {
+    register,
+    open,
+    close,
+    toggle,
+    closeAll,
+    getOpenId,
+    hasOpenOverlay,
+    handleEscape,
+    handlePointerDown,
+    destroy,
+  };
+}
+
+/**
+ * Unified keyboard shortcut dispatcher for world navigation, interactions,
+ * emotes, district map (M), microphone mute (V), Tab action cycling, and Escape.
+ */
+export function createShortcutDispatcher({
+  isInWorld,
+  isEditableTarget,
+  hasShortcutModifier,
+  canUseCharacterShortcuts,
+  isCharacterShortcutsEnabled,
+  isCanvasFocusedOrLocked,
+  overlayManager,
+  isRiding,
+  getActionCount,
+  cycleAction,
+  emoteKeys,
+  sendEmote,
+  toggleMic,
+  hasActiveAction,
+  triggerInteraction,
+  openDistrictMap,
+  isDistrictMapOpen,
+  closeDistrictMap,
+  canOpenChatWithEnter,
+  openChat,
+  lookKeys,
+  resetCameraPitch,
+  handleLookKeyTap,
+  characterWalkKeys,
+  navigationKeys,
+  addKey,
+  hasKey,
+  releaseLook,
+  focusWorld,
+  isHudFocused = () => false,
+}) {
+  return function handleKeyDown(event) {
+    if (!isInWorld()) return false;
+
+    if (event.key === 'Escape') {
+      if (overlayManager.handleEscape()) {
+        event.preventDefault();
+        return true;
+      }
+      releaseLook();
+      if (isEditableTarget(event.target) || isHudFocused()) {
+        focusWorld();
+      }
+      return true;
+    }
+
+    if (isEditableTarget(event.target)) return false;
+
+    if (event.code === 'KeyM' && !event.repeat && !hasShortcutModifier(event)) {
+      if (isDistrictMapOpen()) {
+        if (!isCharacterShortcutsEnabled()) return false;
+        event.preventDefault();
+        closeDistrictMap();
+        return true;
+      }
+      if (!canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      openDistrictMap();
+      return true;
+    }
+
+    if (isDistrictMapOpen()) return false;
+
+    if (event.code === 'Tab') {
+      if (
+        !hasShortcutModifier(event) &&
+        !overlayManager.hasOpenOverlay() &&
+        !isRiding() &&
+        getActionCount() >= 2 &&
+        isCanvasFocusedOrLocked()
+      ) {
+        event.preventDefault();
+        cycleAction(event.shiftKey ? -1 : 1);
+        return true;
+      }
+      return false;
+    }
+
+    if (emoteKeys[event.code]) {
+      if (!canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      sendEmote(emoteKeys[event.code]);
+      return true;
+    }
+
+    if (event.code === 'KeyV') {
+      if (event.repeat || !canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      toggleMic();
+      return true;
+    }
+
+    if (event.code === 'KeyE') {
+      if (hasActiveAction() && canUseCharacterShortcuts(event)) {
+        event.preventDefault();
+        triggerInteraction();
+        return true;
+      }
+      return false;
+    }
+
+    if (event.key === 'Enter' && !overlayManager.hasOpenOverlay() && canOpenChatWithEnter(event)) {
+      event.preventDefault();
+      openChat();
+      return true;
+    }
+
+    if (lookKeys.has(event.code)) {
+      if (hasShortcutModifier(event)) return false;
+      event.preventDefault();
+      if (event.code === 'Home') {
+        if (!event.repeat) resetCameraPitch();
+        return true;
+      }
+      if (!event.repeat && !hasKey(event.code)) {
+        handleLookKeyTap(event.code);
+      }
+      addKey(event.code);
+      return true;
+    }
+
+    if (characterWalkKeys.has(event.code)) {
+      if (!canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      addKey(event.code);
+      return true;
+    }
+
+    if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return false;
+    event.preventDefault();
+    addKey(event.code);
+    return true;
+  };
+}

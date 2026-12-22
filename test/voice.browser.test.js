@@ -406,7 +406,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   assert.deepEqual(errors, []);
 });
 
-test('audio mixer popover updates sliders, falls back on missing deviceId, and KeyM toggles mute', {
+test('audio mixer popover updates sliders, falls back on missing deviceId, and KeyV toggles mute', {
   timeout: 150_000,
 }, async (t) => {
   const { http, stop } = createCityServer();
@@ -485,28 +485,28 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   await mic.waitFor({ timeout: 25_000 });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
-  // Modifier, repeat, and input-focused KeyM presses must be ignored.
+  // Modifier, repeat, and input-focused KeyV presses must be ignored.
   const ignoredChecks = await page.evaluate(() => {
     const micBtn = document.querySelector('#mic-toggle');
     const chat = document.querySelector('#chat-input');
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true, bubbles: true }),
+      new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', ctrlKey: true, bubbles: true }),
     );
     const afterCtrl = micBtn.getAttribute('aria-pressed');
     chat.focus();
-    chat.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
+    chat.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', bubbles: true }));
     const afterChat = micBtn.getAttribute('aria-pressed');
     chat.blur();
     return { afterCtrl, afterChat };
   });
   assert.deepEqual(ignoredChecks, { afterCtrl: 'false', afterChat: 'false' });
 
-  // KeyM toggles microphone on without releasing pointer lock.
-  await page.keyboard.press('KeyM');
+  // KeyV toggles microphone on without releasing pointer lock.
+  await page.keyboard.press('KeyV');
   await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   assert.equal(await page.evaluate(() => window.mixerProbe.exitPointerLockCalls), 0);
 
-  // Repeated KeyM events and select-focused KeyM events must be ignored; sliders update state and storage.
+  // Repeated KeyV events and select-focused KeyV events must be ignored; sliders update state and storage.
   const audioSettings = page.locator('#audio-settings');
   await audioSettings.locator('summary').click({ timeout: 25_000 });
   const mixerCheck = await page.evaluate(() => {
@@ -514,12 +514,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
     const select = document.querySelector('#mic-device');
     const micBtn = document.querySelector('#mic-toggle');
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', repeat: true, bubbles: true }),
+      new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', repeat: true, bubbles: true }),
     );
     const afterRepeat = micBtn.getAttribute('aria-pressed');
     select.focus();
-    select.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
-    const afterSelectKeyM = micBtn.getAttribute('aria-pressed');
+    select.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', bubbles: true }));
+    const afterSelectKeyV = micBtn.getAttribute('aria-pressed');
 
     const musicInput = document.querySelector('#music-volume');
     musicInput.value = '40';
@@ -532,7 +532,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
       open: details.open,
       optionValues: Array.from(select.options, (o) => o.value),
       afterRepeat,
-      afterSelectKeyM,
+      afterSelectKeyV,
       musicLabel: document.querySelector('#music-volume-value').textContent,
       voiceLabel: document.querySelector('#voice-volume-value').textContent,
       storedMusic: localStorage.getItem('coco.musicVolume'),
@@ -545,7 +545,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   assert.equal(mixerCheck.open, true);
   assert.deepEqual(mixerCheck.optionValues, ['', 'mic-usb', 'mic-missing']);
   assert.equal(mixerCheck.afterRepeat, 'true');
-  assert.equal(mixerCheck.afterSelectKeyM, 'true');
+  assert.equal(mixerCheck.afterSelectKeyV, 'true');
   assert.equal(mixerCheck.musicLabel, '40%');
   assert.equal(mixerCheck.voiceLabel, '65%');
   assert.equal(mixerCheck.storedMusic, '0.4');
@@ -584,10 +584,14 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   assert.equal(afterFallback.selectedValue, '');
   assert.equal(afterFallback.storedDevice, '');
 
-  // KeyM toggles microphone off after blurring select, and Leave closes the popover.
-  await page.evaluate(() => document.querySelector('#mic-device').blur());
-  await page.keyboard.press('KeyM');
+  // Escape closes audio mixer and restores focus to its trigger; focusing #world lets KeyV toggle mic off, and Leave closes a reopened popover.
+  await page.keyboard.press('Escape');
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
+  await page.evaluate(() => document.querySelector('#world').focus());
+  await page.keyboard.press('KeyV');
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  await audioSettings.locator('summary').click({ timeout: 25_000 });
+  assert.equal(await audioSettings.evaluate((el) => el.open), true);
   await page.getByRole('button', { name: 'Leave' }).click({ timeout: 25_000 });
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);

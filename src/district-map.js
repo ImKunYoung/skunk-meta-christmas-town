@@ -891,20 +891,21 @@ export function createDistrictMap({
     closeBtn.focus({ preventScroll: true });
   }
 
-  function close() {
+  function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
     panDrag = null;
     modal.hidden = true;
-    onClose?.();
-    if (returnFocusTo && document.contains(returnFocusTo)) {
-      returnFocusTo.focus({ preventScroll: true });
-    }
+    const opener = returnFocusTo;
     returnFocusTo = null;
+    onClose?.({ reason, returnFocusTo: opener });
+    if (restoreFocus && reason !== 'pointer' && opener && document.contains(opener)) {
+      opener.focus({ preventScroll: true });
+    }
   }
 
   function toggle(options) {
     if (modal.hidden) open(options);
-    else close();
+    else close(options);
   }
 
   function isOpen() {
@@ -912,8 +913,12 @@ export function createDistrictMap({
   }
 
   // Event wiring
-  closeBtn.addEventListener('click', close);
-  backdrop.addEventListener('click', close);
+  closeBtn.addEventListener('click', (event) => {
+    close({ reason: event.detail > 0 ? 'pointer' : 'keyboard' });
+  });
+  backdrop.addEventListener('click', () => {
+    close({ reason: 'pointer' });
+  });
 
   filterBar.addEventListener('click', (e) => {
     const btn = e.target.closest('.map-filter-chip');
