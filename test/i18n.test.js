@@ -195,5 +195,5 @@ test('3D presentation slides use live district.json counts and contain zero Hang
   assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
   assert.ok(worldSrc.includes('eventDefs.length'), 'Event count must be derived dynamically');
   assert.ok(worldSrc.includes('benchDefs.length'), 'Bench count must be derived dynamically');
-  assert.ok(worldSrc.includes('entranceDefs.length'), 'Entrance count must be derived dynamically');
+  assert.ok(worldSrc.includes('doorwayCount'), 'Entrance count must be derived dynamically via doorwayCount');
 });
