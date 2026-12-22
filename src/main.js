@@ -31,6 +31,7 @@ import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
+import { formatPhotoFilename } from './photo.js';
 import { createReconnectController } from './reconnect.js';
 import { createVoice } from './voice.js';
 import { createWorld, preloadCity } from './world.js';
@@ -59,6 +60,17 @@ const routeCard = get('route-card');
 const lookHint = get('look-hint');
 const routeName = get('route-name');
 const inviteCopy = get('invite-copy');
+const cameraButton = get('camera-toggle');
+const cameraLabel = get('camera-label');
+const photoButton = get('photo-toggle');
+const photoLabel = get('photo-label');
+const photoBar = get('photo-bar');
+const photoShutter = get('photo-shutter');
+const photoViewToggle = get('photo-view-toggle');
+const photoViewLabel = get('photo-view-label');
+const photoSelfieToggle = get('photo-selfie-toggle');
+const photoExit = get('photo-exit');
+const photoFlash = get('photo-flash');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
 const chatForm = get('chat-form');
@@ -227,6 +239,8 @@ let lastWheelCycle = 0;
 let lastRideMoveHintAt = -Infinity;
 let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
 let sitting = false;
+let photoMode = false;
+let photoCapturing = false;
 let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
@@ -309,6 +323,8 @@ function applyLocale() {
   lookHint.textContent = t(lookHintKey);
   updateAudioButton();
   updateVoiceButton();
+  updateCameraUI();
+  updatePhotoUI();
   voiceRangeHint.textContent = t('voice.rangeHint', {
     full: FULL_VOLUME_METRES,
     silent: SILENT_METRES,
@@ -504,6 +520,118 @@ function updateMotionButton() {
 
 const motion = createMotionController({ onChange: updateMotionButton });
 updateMotionButton();
+
+function updateCameraUI() {
+  const mode = world?.cameraMode ?? 'first-person';
+  const isThird = mode === 'third-person';
+  const label = isThird ? t('hud.cameraThird') : t('hud.cameraFirst');
+  const aria = isThird ? t('hud.cameraToggleAriaThird') : t('hud.cameraToggleAriaFirst');
+  cameraButton.dataset.mode = mode;
+  cameraButton.setAttribute('aria-pressed', String(isThird));
+  cameraButton.setAttribute('aria-label', aria);
+  cameraButton.title = aria;
+  cameraLabel.textContent = label;
+  photoViewToggle.setAttribute('aria-pressed', String(isThird));
+  photoViewToggle.setAttribute('aria-label', aria);
+  photoViewToggle.title = aria;
+  photoViewLabel.textContent = label;
+  const selfie = Boolean(world?.selfieOrbit);
+  photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
+  photoSelfieToggle.title = t('photo.selfieOrbitAria');
+}
+
+function updatePhotoUI() {
+  photoButton.setAttribute('aria-pressed', String(photoMode));
+  photoButton.setAttribute('aria-label', t('hud.photoModeAria'));
+  photoButton.title = t('hud.photoModeAria');
+  photoLabel.textContent = t('hud.photoMode');
+  photoBar.hidden = !photoMode;
+  photoShutter.disabled = photoCapturing || Boolean(world?.contextLost);
+}
+
+function setPhotoMode(active) {
+  const next = Boolean(active && self);
+  if (photoMode === next) return;
+  photoMode = next;
+  document.body.classList.toggle('photo-mode', photoMode);
+  if (photoMode) {
+    districtMap.close();
+    audioSettings.open = false;
+    if (roster.closest('details')) roster.closest('details').open = false;
+    setNavPadOpen(false);
+    releaseLook();
+  } else {
+    if (world?.selfieOrbit) {
+      world.setSelfieOrbit(false);
+      updateCameraUI();
+    }
+    if (self) focusWorld();
+  }
+  updatePhotoUI();
+}
+
+function toggleCameraView() {
+  if (!self || !world) return;
+  const mode = world.toggleCameraMode();
+  updateCameraUI();
+  if (mode === 'third-person') {
+    showToast(t('camera.toastThirdTitle'), t('camera.toastThirdDetail'));
+  } else {
+    showToast(t('camera.toastFirstTitle'), t('camera.toastFirstDetail'));
+  }
+}
+
+function toggleSelfieOrbit() {
+  if (!self || !world) return;
+  const active = world.toggleSelfieOrbit();
+  updateCameraUI();
+  if (active) {
+    showToast(t('camera.toastSelfieOnTitle'), t('camera.toastSelfieOnDetail'));
+  } else {
+    showToast(t('camera.toastSelfieOffTitle'), t('camera.toastSelfieOffDetail'));
+  }
+}
+
+function triggerPhotoFlash() {
+  photoFlash.classList.remove('is-flashing');
+  // Force reflow so rapid captures retrigger the CSS animation cleanly.
+  void photoFlash.offsetWidth;
+  photoFlash.classList.add('is-flashing');
+}
+
+async function takePhoto() {
+  if (!self || !world || photoCapturing) return;
+  if (world.contextLost) {
+    showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
+    return;
+  }
+  photoCapturing = true;
+  updatePhotoUI();
+  try {
+    const blob = await world.captureFrame();
+    if (!blob || blob.size === 0) {
+      showToast(
+        t('photo.errorTitle'),
+        world.contextLost ? t('photo.errorContextLost') : t('photo.errorFailed'),
+      );
+      return;
+    }
+    triggerPhotoFlash();
+    const filename = formatPhotoFilename(new Date());
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(t('photo.savedTitle'), t('photo.savedDetail', { filename }));
+  } finally {
+    photoCapturing = false;
+    updatePhotoUI();
+  }
+}
 
 function showToast(title, detail) {
   eventToast.replaceChildren();
@@ -792,6 +920,7 @@ function checkInteractions() {
 
 function disembarkRider(dest) {
   riding = null;
+  world?.setRiding(false);
   lastRideMoveHintAt = -Infinity;
   self.x = dest.x;
   self.north = dest.north;
@@ -833,6 +962,7 @@ function triggerInteraction() {
     manualSelectionOrigin = null;
     lastRideMoveHintAt = -Infinity;
     riding = { kind: b.kind, vehicle: b.vehicle, stopRequested: false };
+    world.setRiding(true);
     playBell();
     world.celebrate('lanterns', self.x, self.north, self.floor);
     if (socket?.readyState === WebSocket.OPEN) {
@@ -1143,7 +1273,7 @@ function visitorRow(player, own) {
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
     item.append(muteButton, locateBtn);
   }
-  const row = { item, nameEl: name, areaEl, voiceBadge, muteButton, locateBtn };
+  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1336,11 +1466,7 @@ function resetUnread() {
   updateUnread();
 }
 
-function showSelfEmote(emote) {
-  const label = EMOTE_LABELS[emote];
-  if (!label) return;
-  emoteSelfBadge.textContent = label;
-  emoteSelfBadge.hidden = false;
+function highlightEmoteButton(emote) {
   const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
   if (activeBtn) {
     activeBtn.dataset.active = 'true';
@@ -1348,6 +1474,14 @@ function showSelfEmote(emote) {
       delete activeBtn.dataset.active;
     }, 350);
   }
+}
+
+function showSelfEmote(emote) {
+  const label = EMOTE_LABELS[emote];
+  if (!label) return;
+  emoteSelfBadge.textContent = label;
+  emoteSelfBadge.hidden = false;
+  highlightEmoteButton(emote);
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
     emoteSelfBadge.hidden = true;
@@ -1414,6 +1548,8 @@ function say({ id, name, color, text }) {
       unreadCount += 1;
       updateUnread();
     }
+  } else if (id && self && id === self.id) {
+    world.showLocalBubble(text, 'chat');
   }
 }
 
@@ -1456,7 +1592,7 @@ function arrive(packet, isReconnect = false) {
   setChatEnabled(true);
   if (isReconnect) {
     others.clear();
-    world.clear();
+    world.clear({ preserveCameraMode: true });
     riding = null;
     sitting = false;
     activeAction = null;
@@ -1483,6 +1619,9 @@ function arrive(packet, isReconnect = false) {
     }
   }
   self = packet.self;
+  world.setLocalPlayer(self);
+  updateCameraUI();
+  updatePhotoUI();
   for (const player of packet.players) {
     others.set(player.id, player);
     world.add(player);
@@ -1587,6 +1726,7 @@ const reconnect = createReconnectController({
 });
 
 function returnToLanding(statusKey, rawMessage = null) {
+  setPhotoMode(false);
   districtMap.close();
   districtMap.clearWaypoint();
   reconnect.cancel();
@@ -1649,6 +1789,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
+  updateCameraUI();
+  updatePhotoUI();
   arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
@@ -1768,7 +1910,12 @@ function connectRoom(name, { isReconnect = false } = {}) {
         break;
       case 'emote':
         if (packet.id && self && packet.id === self.id) {
-          showSelfEmote(packet.emote);
+          world.triggerLocalEmote(packet.emote);
+          if (world.cameraMode === 'third-person') {
+            highlightEmoteButton(packet.emote);
+          } else {
+            showSelfEmote(packet.emote);
+          }
         } else if (packet.id) {
           world.triggerEmote(packet.id, packet.emote);
         }
@@ -1918,6 +2065,30 @@ inviteCopy.addEventListener('click', (event) => {
   void copyInviteLink();
   releaseHudFocus(event);
 });
+cameraButton.addEventListener('click', (event) => {
+  toggleCameraView();
+  releaseHudFocus(event);
+});
+photoButton.addEventListener('click', (event) => {
+  setPhotoMode(!photoMode);
+  releaseHudFocus(event);
+});
+photoShutter.addEventListener('click', (event) => {
+  void takePhoto();
+  releaseHudFocus(event);
+});
+photoViewToggle.addEventListener('click', (event) => {
+  toggleCameraView();
+  releaseHudFocus(event);
+});
+photoSelfieToggle.addEventListener('click', (event) => {
+  toggleSelfieOrbit();
+  releaseHudFocus(event);
+});
+photoExit.addEventListener('click', (event) => {
+  setPhotoMode(false);
+  releaseHudFocus(event);
+});
 mapToggle.addEventListener('click', (event) => {
   event.stopPropagation();
   districtMap.open({ opener: mapToggle });
@@ -1940,6 +2111,11 @@ window.addEventListener(
 window.addEventListener('keydown', (event) => {
   if (!self) return;
   if (event.key === 'Escape') {
+    if (photoMode) {
+      event.preventDefault();
+      setPhotoMode(false);
+      return;
+    }
     if (districtMap.isOpen()) {
       event.preventDefault();
       districtMap.close();
@@ -1953,7 +2129,29 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (isEditableTarget(event.target)) return;
+  if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
+    event.preventDefault();
+    setPhotoMode(!photoMode);
+    return;
+  }
+  if (event.code === 'KeyV' && !event.repeat && canUseCharacterShortcuts(event)) {
+    event.preventDefault();
+    toggleCameraView();
+    return;
+  }
+  if (
+    photoMode &&
+    !event.repeat &&
+    !hasShortcutModifier(event) &&
+    (event.code === 'Space' || event.key === 'Enter') &&
+    (event.target === document.body || event.target === canvas || event.target === hudTitle)
+  ) {
+    event.preventDefault();
+    void takePhoto();
+    return;
+  }
   if (event.code === 'KeyJ' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (photoMode) return;
     event.preventDefault();
     districtMap.toggle();
     return;
@@ -2180,6 +2378,7 @@ function releaseLook() {
 function syncLook(updateMap = false) {
   if (!self) return;
   hud.dataset.pitch = world.pitch.toFixed(3);
+  if (world.selfieOrbit) return;
   if (self.angle !== world.yaw) {
     self.angle = world.yaw;
     dirty = true;
@@ -2417,11 +2616,13 @@ function pauseRenderLoop() {
     rafId = null;
   }
   webglNotice.hidden = false;
+  updatePhotoUI();
 }
 
 function resumeRenderLoop() {
   renderPaused = false;
   webglNotice.hidden = true;
+  updatePhotoUI();
   startRenderLoop();
 }
 

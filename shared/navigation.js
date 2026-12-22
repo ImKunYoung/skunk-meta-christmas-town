@@ -17,7 +17,8 @@ export { RUN_SPEED, WALK_SPEED };
 
 const navigation = createNavigation(district);
 
-export const { allTransitPlatforms, canStand, floorAt, moveFloor, regionAt } = navigation;
+export const { allTransitPlatforms, canStand, clipCameraSegment, floorAt, moveFloor, regionAt } =
+  navigation;
 
 export async function loadDistrict() {
   return district;
