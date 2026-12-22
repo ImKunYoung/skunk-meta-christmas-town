@@ -1,19 +1,7 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import * as THREE from 'three';
-
-// Allow importing Vite ?url asset specifiers from src/world.js under Node's test runner.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('?url')) {
-      return { url: `data:text/javascript,export default ${JSON.stringify(specifier)};`, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
-
-const { firmament } = await import('../src/world.js');
+import { firmament } from '../src/world.js';
 
 test('sky dome renders late in opaque pass with Early-Z far-plane depth configuration', () => {
   const sky = firmament();
