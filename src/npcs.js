@@ -188,7 +188,6 @@ export function createNpcSystem(scene, namesContainer) {
       x: start[0],
       north: start[1],
       floor: start[2],
-      yaw: 0,
     };
     agents.push(agent);
     if (isMusical) musicalAgents.push(agent);
@@ -358,5 +357,5 @@ export function createNpcSystem(scene, namesContainer) {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents, count: agents.length };
+  return { update, nearestNpc, talk, getAgents };
 }
