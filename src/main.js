@@ -5,6 +5,7 @@ import { createWorld, preloadCity } from './world.js';
 import {
   benches,
   events,
+  loadDistrict,
   moveFloor,
   quads,
   regionAt,
@@ -508,6 +509,7 @@ function drawMap() {
   const raised = [];
   for (const [outline, high] of footprints) (high ? raised : street).push(outline);
   const regions = get('map-regions');
+  regions.replaceChildren();
   for (const [outlines, classes] of [[street, 'walk-route'], [raised, 'walk-route high-route']]) {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', outlines.join(''));
@@ -533,7 +535,6 @@ function drawMap() {
   }
   get('district-plan').setAttribute('viewBox', `${west - 10} ${-north - 10} ${east - west + 20} ${north - south + 20}`);
 }
-drawMap();
 
 function visitorRow(player, own) {
   const item = document.createElement('li');
@@ -986,6 +987,8 @@ async function openDistrict() {
   let pendingCity;
   try {
     pendingCity = preloadCity();
+    const districtPromise = loadDistrict();
+    districtPromise.catch(() => {});
     world = createWorld(canvas, names);
     world.onStationChime((tr, st) => {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
@@ -995,7 +998,13 @@ async function openDistrict() {
         }
       }
     });
+    const districtReady = districtPromise.then(() => {
+      drawMap();
+      world.initDistrict();
+    });
+    districtReady.catch(() => {});
     await world.load(pendingCity);
+    await districtReady;
     requestAnimationFrame(tick);
     entryButton.disabled = false;
     entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
