@@ -230,6 +230,11 @@ input::placeholder { color: #a993aa; opacity: 1; }
   color: #ffdc9e; font-size: 10px; font-weight: 700; letter-spacing: .04em;
 }
 .roster-locate:hover { background: #f6ba7038; color: var(--cream); border-color: #ffcf87; }
+.roster-jump {
+  flex: none; padding: 3px 8px; border-radius: 999px; border: 1px solid #45e3ce77; background: #45e3ce1f;
+  color: #8bf7e8; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+}
+.roster-jump:hover { background: #45e3ce3d; color: #eafffc; border-color: #45e3ce; }
 .roster-message {
   flex: none; padding: 3px 8px; border-radius: 999px; border: 1px solid #a488e677; background: #a488e624;
   color: #e2d4ff; font-size: 10px; font-weight: 700; letter-spacing: .04em;
@@ -775,6 +780,12 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
 .detail-status-undiscovered { color: #a08e7a; }
 .detail-status-transit { color: #e879f9; font-weight: 600; }
 .detail-status-visitor { color: #45e3ce; font-weight: 600; }
+.map-detail-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.map-warp-btn {
+  flex: none; padding: 7px 13px; border-radius: 8px; border: 1px solid #45e3ce;
+  background: #45e3ce; color: #0c1f24; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.map-warp-btn:hover { filter: brightness(1.08); }
 .map-waypoint-btn {
   flex: none; padding: 7px 13px; border-radius: 8px; border: 1px solid #f59e0b;
   background: #f59e0b; color: #2a1700; font-size: 12px; font-weight: 700; white-space: nowrap;
@@ -864,6 +875,13 @@ body.in-world .webgl-notice { top: 76px; }.nav-pad {
 .journal-item-btn.is-discovered .journal-item-icon { color: #ffc174; }
 .journal-empty { margin: 12px 0; font-size: 12px; color: #a08e7a; text-align: center; }
 
+.visitor-card-row { display: flex; align-items: center; gap: 6px; }
+.visitor-card-row .visitor-card-btn { flex: 1; min-width: 0; }
+.visitor-card-jump {
+  flex: none; padding: 7px 10px; border-radius: 8px; border: 1px solid #45e3ce77;
+  background: #45e3ce1f; color: #8bf7e8; font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.visitor-card-jump:hover { background: #45e3ce3d; color: #eafffc; border-color: #45e3ce; }
 .visitor-card-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .visitor-card-info { display: flex; flex-direction: column; min-width: 0; }
 .visitor-card-name { font-size: 12.5px; font-weight: 600; color: #ebdef4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

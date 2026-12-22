@@ -3,7 +3,15 @@ import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { sanitizeInvitePayload } from '../shared/invite.js';
-import { canStand, floorAt, moveFloor, RUN_SPEED, spawns, spots } from '../shared/navigation.js';
+import {
+  canStand,
+  findStandableOffset,
+  floorAt,
+  moveFloor,
+  RUN_SPEED,
+  spawns,
+  spots,
+} from '../shared/navigation.js';
 import {
   findVehiclePlatform,
   getTransitVehicle,
@@ -22,6 +30,10 @@ import { listenerAuthorities } from './addresses.js';
 const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
 const EMOTE_INTERVAL = 1000;
+const TELEPORT_INTERVAL = 3000;
+const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
+const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
+const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
@@ -41,7 +53,6 @@ const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
-const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
 const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
 const INVITE_RING_SAMPLES = 16;
 const INVITE_PLAYER_SPACING = 0.85;
@@ -146,6 +157,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
+  const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
@@ -456,6 +468,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       credit: MAX_CREDIT,
       chatAt: -Infinity,
       emoteAt: -Infinity,
+      teleportAt: -Infinity,
       speakingRateAt: now,
       speakingTokens: SPEAKING_BURST,
       mic: false,
@@ -644,6 +657,138 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
   }
 
+  function sendTeleportRejected(socket, reason, retryAfterMs) {
+    const payload = { type: 'teleport_rejected', reason };
+    if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+    send(socket, JSON.stringify(payload));
+  }
+
+  function handleTeleport(socket, peer, message) {
+    const { targetType } = message;
+    if (targetType !== 'spot' && targetType !== 'player') {
+      sendTeleportRejected(socket, 'invalid_target');
+      return;
+    }
+    const now = performance.now();
+    const remaining = teleportIntervalMs - (now - peer.teleportAt);
+    if (remaining > 0) {
+      sendTeleportRejected(socket, 'cooldown', Math.ceil(remaining));
+      return;
+    }
+
+    let pose = null;
+    let targetX = 0;
+    let targetNorth = 0;
+    let label = '';
+    let spotId;
+    let playerId;
+
+    if (targetType === 'spot') {
+      const spot = typeof message.spotId === 'string' ? SPOTS_BY_ID.get(message.spotId) : null;
+      if (!spot) {
+        sendTeleportRejected(socket, 'unknown_spot');
+        return;
+      }
+      pose = findStandableOffset(spot.x, spot.north, spot.floor, {
+        radii: SPOT_TELEPORT_RADII,
+      });
+      if (!pose) {
+        sendTeleportRejected(socket, 'no_landing');
+        return;
+      }
+      targetX = spot.x;
+      targetNorth = spot.north;
+      label = spot.name;
+      spotId = spot.id;
+    } else {
+      if (typeof message.playerId !== 'string' || !message.playerId) {
+        sendTeleportRejected(socket, 'player_not_found');
+        return;
+      }
+      if (message.playerId === peer.player.id) {
+        sendTeleportRejected(socket, 'self_target');
+        return;
+      }
+      let targetPeer = null;
+      for (const candidate of players.values()) {
+        if (candidate.player.id === message.playerId) {
+          targetPeer = candidate;
+          break;
+        }
+      }
+      if (!targetPeer) {
+        sendTeleportRejected(socket, 'player_not_found');
+        return;
+      }
+      const target = targetPeer.player;
+      if (targetPeer.riding) {
+        const plat = findNearestStandablePlatform(
+          targetPeer.riding.vehicle,
+          target.x,
+          target.north,
+        );
+        if (!plat) {
+          sendTeleportRejected(socket, 'target_in_transit');
+          return;
+        }
+        pose = { x: plat.x, north: plat.north, floor: plat.floor };
+      } else {
+        pose = findStandableOffset(target.x, target.north, target.floor, {
+          radii: PLAYER_TELEPORT_RADII,
+        });
+        if (!pose) {
+          sendTeleportRejected(socket, 'no_landing');
+          return;
+        }
+      }
+      targetX = target.x;
+      targetNorth = target.north;
+      label = target.name;
+      playerId = target.id;
+    }
+
+    const { player } = peer;
+    const dx = targetX - pose.x;
+    const dn = targetNorth - pose.north;
+    const angle = normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
+
+    peer.riding = null;
+    peer.credit = MAX_CREDIT;
+    peer.moveAt = now;
+    peer.teleportAt = now;
+    player.x = pose.x;
+    player.north = pose.north;
+    player.floor = pose.floor;
+    player.angle = angle;
+
+    const response = {
+      type: 'teleport',
+      x: player.x,
+      north: player.north,
+      floor: player.floor,
+      angle: player.angle,
+      label,
+      targetType,
+      targetX,
+      targetNorth,
+    };
+    if (spotId) response.spotId = spotId;
+    if (playerId) response.playerId = playerId;
+
+    send(socket, JSON.stringify(response));
+    broadcast(
+      {
+        type: 'move',
+        id: player.id,
+        x: player.x,
+        north: player.north,
+        floor: player.floor,
+        angle: player.angle,
+      },
+      socket,
+    );
+  }
+
   function relayVoice(socket, peer, data) {
     if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
     const now = performance.now();
@@ -733,6 +878,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
+      if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;

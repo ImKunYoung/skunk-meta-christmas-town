@@ -1397,6 +1397,209 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
   assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
 });
 
+test('landmark teleport validates spotId, resolves standable offsets, ignores client coordinates, and broadcasts move', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  // Invalid targetType and unknown spotId are rejected
+  a.send({ type: 'teleport', targetType: 'coords', x: 10, north: 20, floor: 5 });
+  assert.equal((await a.take('teleport_rejected')).reason, 'invalid_target');
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'non-existent-spot' });
+  assert.equal((await a.take('teleport_rejected')).reason, 'unknown_spot');
+
+  // Teleport to a landmark whose exact center fails canStand (cafe-plaza-terrace) while passing spoofed coords
+  const terrace = spots.find((s) => s.id === 'cafe-plaza-terrace');
+  assert.ok(terrace);
+  assert.equal(canStand(terrace.x, terrace.north, terrace.floor), false);
+
+  a.send({
+    type: 'teleport',
+    targetType: 'spot',
+    spotId: terrace.id,
+    x: 999,
+    north: 999,
+    floor: 99,
+  });
+  const arrival = await a.take('teleport');
+  assert.equal(arrival.targetType, 'spot');
+  assert.equal(arrival.spotId, terrace.id);
+  assert.equal(canStand(arrival.x, arrival.north, arrival.floor), true);
+  assert.ok(Math.hypot(arrival.x - terrace.x, arrival.north - terrace.north) <= 3.01);
+  assert.notEqual(arrival.x, 999);
+
+  const moved = await b.take('move');
+  assert.equal(moved.id, a.welcome.self.id);
+  assert.equal(moved.x, arrival.x);
+  assert.equal(moved.north, arrival.north);
+  assert.equal(moved.floor, arrival.floor);
+
+  // Rapid second teleport within cooldown is rejected and leaves coordinates unchanged
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const blocked = await a.take('teleport_rejected');
+  assert.equal(blocked.reason, 'cooldown');
+  assert.ok(blocked.retryAfterMs > 0);
+
+  // After cooldown elapses, another landmark teleport succeeds
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const second = await a.take('teleport');
+  assert.equal(second.spotId, 'guitar-bazaar');
+  assert.equal(canStand(second.x, second.north, second.floor), true);
+});
+
+test('friend teleport lands within 3m for full proximity voice and rejects self or disconnected peers', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
+  const a = await connect(origin, 'Sol');
+  const b = await connect(origin, 'Luna');
+  await a.take('join');
+
+  // Self-teleport is rejected
+  a.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  assert.equal((await a.take('teleport_rejected')).reason, 'self_target');
+
+  // Move Luna far away to a distant landmark so Sol and Luna are out of voice range (>12m)
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-cantina-musica' });
+  const lunaArrival = await b.take('teleport');
+  await a.take('move');
+  assert.ok(
+    Math.hypot(lunaArrival.x - a.welcome.self.x, lunaArrival.north - a.welcome.self.north) >
+      SILENT_METRES,
+  );
+
+  // Sol teleports to Luna
+  a.send({ type: 'teleport', targetType: 'player', playerId: b.welcome.self.id });
+  const solArrival = await a.take('teleport');
+  assert.equal(solArrival.targetType, 'player');
+  assert.equal(solArrival.playerId, b.welcome.self.id);
+  assert.equal(canStand(solArrival.x, solArrival.north, solArrival.floor), true);
+  const dist = Math.hypot(solArrival.x - lunaArrival.x, solArrival.north - lunaArrival.north);
+  assert.ok(
+    dist <= FULL_VOLUME_METRES + 1e-4,
+    `expected landing within ${FULL_VOLUME_METRES}m, got ${dist}`,
+  );
+  assert.equal(
+    voiceVolume(solArrival, lunaArrival, solArrival.floor - lunaArrival.floor),
+    255,
+    'arriving visitor must be at full proximity voice volume',
+  );
+
+  // Confirm live binary voice relay immediately reaches Luna at full volume
+  const frame = Buffer.alloc(VOICE_SAMPLES, 0x77);
+  a.send({ type: 'mic', enabled: true });
+  a.wire.send(frame);
+  a.send({ type: 'chat', text: 'voice-sync' });
+  await b.take('chat');
+  assert.equal(b.voiceFrames.length, 1);
+  assert.equal(b.voiceFrames[0][VOICE_ID_BYTES], 255);
+
+  // Once Luna leaves, teleporting to Luna is rejected
+  const lunaLeft = once(b.wire, 'close');
+  b.send({ type: 'leave' });
+  await a.take('leave');
+  await lunaLeft;
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'player', playerId: b.welcome.self.id });
+  assert.equal((await a.take('teleport_rejected')).reason, 'player_not_found');
+});
+
+test('teleporting while riding transit clears riding state cleanly and teleporting to a transit rider lands on a standable platform', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 100 });
+  const rider = await connect(origin, 'Miguel');
+  const friend = await connect(origin, 'Hector');
+  await rider.take('join');
+
+  let boardableVehicle = null;
+  let boardableSpot = null;
+  for (const vId of ['trolley-red', 'teleferico-norte-0']) {
+    const v = getTransitVehicle(vId);
+    if (!v) continue;
+    for (const s of spots) {
+      if (
+        v.platforms.some(
+          (p) => Math.hypot(s.x - p.x, s.north - p.north) <= 14 && Math.abs(s.floor - p.floor) <= 4,
+        )
+      ) {
+        boardableVehicle = v;
+        boardableSpot = s;
+        break;
+      }
+    }
+    if (boardableVehicle) break;
+  }
+  assert.ok(boardableVehicle && boardableSpot, 'expected a landmark spot near a transit platform');
+
+  rider.send({ type: 'teleport', targetType: 'spot', spotId: boardableSpot.id });
+  await rider.take('teleport');
+  await friend.take('move');
+
+  // Board the transit vehicle and send a valid ride update near the boarded platform
+  rider.send({ type: 'transit', mode: 'board', vehicle: boardableVehicle.id });
+  let bestPoint = boardableVehicle.sampler.getPointAt(0);
+  let bestDist = Infinity;
+  for (let i = 0; i <= 100; i++) {
+    const pt = boardableVehicle.sampler.getPointAt(i / 100);
+    const d = Math.hypot(pt[0] - boardableSpot.x, pt[1] - boardableSpot.north);
+    if (d < bestDist) {
+      bestDist = d;
+      bestPoint = pt;
+    }
+  }
+  const [vStartX, vStartN, vStartF] = bestPoint;
+  const vStartFloor = vStartF + (boardableVehicle.floorOffset ?? 0);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: vStartX,
+    north: vStartN,
+    floor: vStartFloor,
+    angle: 0.2,
+  });
+  await friend.take('move');
+
+  // Friend teleports to the riding player -> must land on a standable platform of that vehicle
+  friend.send({ type: 'teleport', targetType: 'player', playerId: rider.welcome.self.id });
+  const friendArrival = await friend.take('teleport');
+  assert.equal(canStand(friendArrival.x, friendArrival.north, friendArrival.floor), true);
+  assert.ok(
+    boardableVehicle.platforms.some(
+      (p) =>
+        Math.abs(p.x - friendArrival.x) < 1e-4 &&
+        Math.abs(p.north - friendArrival.north) < 1e-4 &&
+        Math.abs(p.floor - friendArrival.floor) < 1e-4,
+    ),
+    'teleporting to a riding visitor must land on a standable transit platform',
+  );
+
+  // Now the riding player teleports to a landmark -> riding is cleared and normal move works without position snap-back
+  await delay(120);
+  rider.inbox.length = 0;
+  rider.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-plaza-terrace' });
+  const riderArrival = await rider.take('teleport');
+  assert.equal(canStand(riderArrival.x, riderArrival.north, riderArrival.floor), true);
+  const teleportMove = await friend.take('move');
+  assert.equal(teleportMove.x, riderArrival.x);
+
+  // Wait a beat and send a small valid walk step; confirm friend receives move and rider gets no position snap-back
+  await delay(60);
+  const stepX = riderArrival.x + 0.1;
+  const stepN = riderArrival.north;
+  const nextFloor = moveFloor(riderArrival.x, riderArrival.north, stepX, stepN, riderArrival.floor);
+  if (nextFloor !== undefined) {
+    rider.send({ type: 'move', x: stepX, north: stepN, angle: 0.5 });
+    const walked = await friend.take('move');
+    assert.equal(walked.id, rider.welcome.self.id);
+    assert.equal(walked.x, stepX);
+    assert.equal(
+      rider.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'must not trigger a position snap-back after teleporting off transit',
+    );
+  }
+});
+
 test('chat history ring buffer stores latest 30 public messages with server timestamps and delivers them in welcome', async (t) => {
   let fakeNow = 100_000;
   t.mock.method(performance, 'now', () => fakeNow);

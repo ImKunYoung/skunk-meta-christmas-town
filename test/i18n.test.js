@@ -202,12 +202,19 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'ko');
     assert.equal(globalThis.document.documentElement.lang, 'ko');
     assert.equal(t('hud.leave'), '나가기');
+    assert.equal(t('teleport.jumpTo'), '이동');
+    assert.equal(t('teleport.warpHere'), '여기로 이동');
+    assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
+    assert.ok(t('teleport.cooldownDetail', { seconds: 3 }).includes('3'));
 
     assert.equal(toggleLocale(), 'en');
     assert.equal(getLocale(), 'en');
     assert.equal(store.get(STORAGE_KEY), 'en');
     assert.equal(globalThis.document.documentElement.lang, 'en');
     assert.equal(t('hud.leave'), 'Leave');
+    assert.equal(t('teleport.jumpTo'), 'Jump to');
+    assert.equal(t('teleport.warpHere'), 'Warp here');
+    assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
     assert.deepEqual(seen, ['ko', 'en']);
     unsubscribe();
   } finally {

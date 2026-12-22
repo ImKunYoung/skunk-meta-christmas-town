@@ -1,4 +1,5 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
+import { t } from './i18n.js';
 import {
   districtOf,
   formatElevation,
@@ -133,6 +134,7 @@ export function createDistrictMap({
   onOpen,
   onClose,
   onWaypointReached,
+  onTeleport,
 }) {
   const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
@@ -154,6 +156,7 @@ export function createDistrictMap({
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
   const detailExtra = get('map-detail-extra');
+  const detailWarpBtn = get('map-detail-warp');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -471,6 +474,26 @@ export function createDistrictMap({
       waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
     detailWaypointBtn.textContent = isCurrentWaypoint ? 'Clear Waypoint' : 'Set Waypoint';
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
+
+    if (detailWarpBtn) {
+      if (selectedPin.kind === 'spot') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.warpHere');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.warpToAria', { name: selectedPin.title }),
+        );
+      } else if (selectedPin.kind === 'visitor') {
+        detailWarpBtn.hidden = false;
+        detailWarpBtn.textContent = t('teleport.jumpTo');
+        detailWarpBtn.setAttribute(
+          'aria-label',
+          t('teleport.jumpToAria', { name: selectedPin.title }),
+        );
+      } else {
+        detailWarpBtn.hidden = true;
+      }
+    }
   }
 
   function selectPin(pin, { center = false } = {}) {
@@ -798,7 +821,7 @@ export function createDistrictMap({
         left.append(dot, info);
         const status = document.createElement('span');
         status.className = 'visitor-card-status';
-        status.textContent = player.own ? 'Here' : 'Locate';
+        status.textContent = player.own ? 'Here' : t('hud.locate');
         btn.append(left, status);
         btn.addEventListener('click', () => {
           if (player.own) {
@@ -809,6 +832,18 @@ export function createDistrictMap({
           }
         });
         li.append(btn);
+        if (!player.own) {
+          li.className = 'visitor-card-row';
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'visitor-card-jump';
+          jumpBtn.textContent = t('teleport.jumpTo');
+          jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+          jumpBtn.addEventListener('click', () => {
+            onTeleport?.({ targetType: 'player', playerId: player.id });
+          });
+          li.append(jumpBtn);
+        }
         ul.append(li);
       }
       section.append(ul);
@@ -1100,6 +1135,15 @@ export function createDistrictMap({
   mapStage.addEventListener('pointerup', endPan);
   mapStage.addEventListener('pointercancel', endPan);
 
+  detailWarpBtn?.addEventListener('click', () => {
+    if (!selectedPin) return;
+    if (selectedPin.kind === 'spot') {
+      onTeleport?.({ targetType: 'spot', spotId: selectedPin.id });
+    } else if (selectedPin.kind === 'visitor') {
+      onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
+    }
+  });
+
   detailWaypointBtn.addEventListener('click', () => {
     if (!selectedPin) return;
     const isCurrent =
@@ -1148,6 +1192,11 @@ export function createDistrictMap({
     renderJournalSidebar();
   });
 
+  function refreshLocale() {
+    renderDetailCard();
+    if (!modal.hidden) renderVisitorsSidebar();
+  }
+
   // Initialize static map pins and default viewBox if geometry was provided eagerly
   if (geometry) initDistrict(geometry);
 
@@ -1160,6 +1209,7 @@ export function createDistrictMap({
     syncSelf,
     syncVisitors,
     syncProgress,
+    refreshLocale,
     clearWaypoint,
     getWaypoint: () => waypoint,
     checkWaypointReached,
