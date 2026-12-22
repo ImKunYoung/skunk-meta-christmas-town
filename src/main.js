@@ -694,7 +694,6 @@ function checkInteractions() {
       label: t('prompt.standUp'),
       x,
       north,
-      maxDist: 1.0,
     });
   }
 
@@ -709,7 +708,6 @@ function checkInteractions() {
         label: match.label,
         x: match.x,
         north: match.north,
-        maxDist: match.maxDist,
       });
     } else {
       waitingLabels.push(match.label);
@@ -730,7 +728,6 @@ function checkInteractions() {
           label: `${locBench.label} · ${locBench.name}`,
           x: b.x,
           north: b.north,
-          maxDist: 2.45,
         });
       }
     }
@@ -747,7 +744,6 @@ function checkInteractions() {
       label: t('prompt.talkTo', { name: locNpc.name, role: locNpc.role }),
       x: npc.x,
       north: npc.north,
-      maxDist: 3.6,
     });
   }
 
@@ -768,7 +764,6 @@ function checkInteractions() {
       label,
       x: spot.x,
       north: spot.north,
-      maxDist: spot.radius,
     });
   }
 

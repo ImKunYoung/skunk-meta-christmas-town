@@ -249,15 +249,24 @@ test('dirty-checked nameplates produce 0 redundant label.hidden writes across st
   });
 });
 
-test('nearestNpc and talk preserve baseline interaction contract', () => {
+test('nearbyNpcs and talk preserve baseline interaction contract', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
 
     const target = sys.getAgents()[0];
-    const found = sys.nearestNpc(target.x + 0.5, target.north, target.floor, 4.2);
-    assert.equal(found, target);
-    assert.equal(sys.nearestNpc(9999, 9999, 0, 4.2), null);
+    const inRange = sys.nearbyNpcs(target.x + 0.5, target.north, target.floor, 4.2);
+    assert.ok(inRange.includes(target), 'expected nearbyNpcs to include in-range target');
+    assert.deepEqual(
+      sys.nearbyNpcs(9999, 9999, 0, 4.2),
+      [],
+      'expected nearbyNpcs to return empty array when out of range',
+    );
+    const wrongFloor = sys.nearbyNpcs(target.x + 0.5, target.north, target.floor + 5.0, 4.2);
+    assert.ok(
+      !wrongFloor.includes(target),
+      'expected nearbyNpcs to filter out NPCs outside floor tolerance',
+    );
 
     const first = sys.talk(target, target.x + 2, target.north + 2);
     const localized = localizeNpc(target.def);

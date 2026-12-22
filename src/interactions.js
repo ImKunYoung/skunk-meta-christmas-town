@@ -1,7 +1,7 @@
-export const HYSTERESIS_BONUS = 0.14;
-export const DISTANCE_SCALE = 0.22;
-export const ANGLE_WEIGHT = 2.0;
-export const CLOSE_ANGLE_RADIUS = 0.35;
+const HYSTERESIS_BONUS = 0.14;
+const DISTANCE_SCALE = 0.22;
+const ANGLE_WEIGHT = 2.0;
+const CLOSE_ANGLE_RADIUS = 0.35;
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
