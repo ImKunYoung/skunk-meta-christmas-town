@@ -40,6 +40,7 @@ function installMockDom() {
 }
 
 const { createNpcSystem } = await import('../src/npcs.js');
+const { localizeNpc } = await import('../src/i18n.js');
 
 test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   const dom = installMockDom();
@@ -282,9 +283,10 @@ test('nearestNpc and talk preserve baseline interaction contract', () => {
     assert.equal(sys.nearestNpc(9999, 9999, 0, 4.2), null);
 
     const first = sys.talk(target, target.x + 2, target.north + 2);
-    assert.equal(first.name, target.def.name);
-    assert.equal(first.role, target.def.role);
-    assert.equal(first.text, target.def.lines[0]);
+    const localized = localizeNpc(target.def);
+    assert.equal(first.name, localized.name);
+    assert.equal(first.role, localized.role);
+    assert.equal(first.text, localized.lines[0]);
     assert.ok(target.waveTimer > 2.0);
     assert.ok(Number.isFinite(target.yaw));
   } finally {

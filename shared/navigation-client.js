@@ -13,6 +13,7 @@ export let npcs = [];
 export let speakers = [];
 export let fountains = [];
 export let transit = { trolley: null, cablecars: [] };
+export let doorwayCount = 0;
 
 const navigation = createNavigation();
 
@@ -46,6 +47,7 @@ export function loadDistrict() {
         speakers = district.speakers ?? [];
         fountains = district.fountains ?? [];
         transit = district.transit ?? { trolley: null, cablecars: [] };
+        doorwayCount = district.doorwayCount ?? 0;
         navigation.setDistrict(district);
         return district;
       })

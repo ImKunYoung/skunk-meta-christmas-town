@@ -105,7 +105,7 @@ One world unit is **one metre**. These are authored dimensions, not measurements
 | Lantern Quarter / Crown Overlook | 5.4 m / 8.1 m above the bridge |
 | Crown Overlook deck | 38 m × 12 m |
 
-You can walk to every building’s door, including on the upper terraces. Building interiors are closed. Edges, walls, the ofrenda and the alebrije’s plinth block movement. The district map shows the routes from above; staircases connect walkways that share the same footprint.
+You can walk to every building’s door, including on the upper terraces, and step inside through 524 building entrances into 527 enterable interiors. Edges, walls, the ofrenda and the alebrije’s plinth block movement. The district map shows the routes from above; staircases connect walkways that share the same footprint.
 
 ## Blender source
 
