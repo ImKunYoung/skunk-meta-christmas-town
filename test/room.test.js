@@ -7,12 +7,36 @@ import { createCityServer } from '../server/index.js';
 import { CABLE_CABIN_OFFSET_Y, getTransitVehicle } from '../shared/transit.js';
 import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 
-async function start(t, port = 0, publicOrigin) {
-  const { http, stop } = createCityServer(publicOrigin);
+async function start(t, port = 0, publicOrigin, options) {
+  const { http, stop } = createCityServer(publicOrigin, options);
   http.listen(port, '127.0.0.1');
   await once(http, 'listening');
   t.after(() => { if (http.listening) return stop(); });
   return { origin: `http://127.0.0.1:${http.address().port}`, port: http.address().port, stop };
+}
+
+async function openRaw(origin, options = {}) {
+  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...options });
+  await once(wire, 'open');
+  return wire;
+}
+
+async function expectUpgradeStatus(origin, status, options = {}) {
+  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...options });
+  const [error] = await once(wire, 'error');
+  assert.match(error.message, new RegExp(`\\b${status}\\b`));
+}
+
+async function expectRejectedJoin(wire, name, expectedCode) {
+  const inbox = [];
+  wire.on('message', data => inbox.push(JSON.parse(data.toString())));
+  const closed = once(wire, 'close');
+  wire.send(JSON.stringify({ type: 'join', name }));
+  const [code] = await closed;
+  assert.equal(code, expectedCode);
+  const errorPacket = inbox.find(packet => packet.type === 'error');
+  assert.ok(errorPacket, 'expected an error packet before socket close');
+  return errorPacket;
 }
 
 async function connect(origin, name, headers) {
@@ -299,4 +323,113 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
   rider.send({ type: 'transit', mode: 'disembark', x: -24, north: 158, floor: 8.1, angle: 0 });
   assert.deepEqual(await rider.take('position'), { type: 'position', x: -24, north: 158, floor: 8.1 });
   await observer.take('move');
+});
+
+test('per-IP connection cap rejects excess upgrades with 429 and frees capacity on close', async t => {
+  const { origin } = await start(t);
+  const sockets = [];
+  for (let i = 0; i < 6; i++) sockets.push(await openRaw(origin));
+
+  // Direct mode ignores spoofed X-Forwarded-For headers and still enforces 429.
+  await expectUpgradeStatus(origin, 429);
+  await expectUpgradeStatus(origin, 429, { headers: { 'X-Forwarded-For': '203.0.113.99' } });
+
+  const closed = once(sockets[0], 'close');
+  sockets[0].close();
+  await closed;
+
+  const replacement = await openRaw(origin);
+  sockets.push(replacement);
+  await expectUpgradeStatus(origin, 429);
+
+  for (const s of sockets) if (s.readyState === WebSocket.OPEN) s.terminate();
+});
+
+test('global connection cap rejects excess upgrades with 503 across distinct proxied IPs', async t => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, { maxConnections: 8, maxConnectionsPerIp: 4 });
+  const sockets = [];
+
+  for (let i = 0; i < 4; i++) {
+    sockets.push(await openRaw(origin, {
+      origin: front.origin,
+      headers: { Host: front.host, 'X-Forwarded-For': '198.51.100.1, 203.0.113.10' },
+    }));
+  }
+  // Rightmost valid IP (203.0.113.10) is capped at 4 even if the leftmost spoofed IP changes.
+  await expectUpgradeStatus(origin, 429, {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '198.51.100.99, 203.0.113.10' },
+  });
+
+  // Distinct proxied client IP fills the remaining 4 slots up to the global cap of 8.
+  for (let i = 0; i < 4; i++) {
+    sockets.push(await openRaw(origin, {
+      origin: front.origin,
+      headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.11' },
+    }));
+  }
+  // A third distinct IP hits the global cap (503 Service Unavailable).
+  await expectUpgradeStatus(origin, 503, {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.12' },
+  });
+
+  for (const s of sockets) if (s.readyState === WebSocket.OPEN) s.terminate();
+});
+
+test('unjoined sockets are closed after the pre-join timeout while joined sockets stay open', async t => {
+  const { origin } = await start(t, 0, null, { preJoinTimeoutMs: 120 });
+  const joined = await connect(origin, 'Alma');
+  const idle = await openRaw(origin);
+  const [code] = await once(idle, 'close');
+  assert.equal(code, 1008);
+
+  // Joined socket remains open well past the pre-join timeout.
+  await new Promise(resolve => setTimeout(resolve, 180));
+  assert.equal(joined.wire.readyState, WebSocket.OPEN);
+  joined.wire.terminate();
+});
+
+test('one IP cannot claim all 24 slots and rejected joins close the socket after sending error', async t => {
+  const { origin } = await start(t);
+
+  // Invalid name returns error packet and closes with 1008.
+  const badNameSocket = await openRaw(origin);
+  const badNameError = await expectRejectedJoin(badNameSocket, '   ', 1008);
+  assert.match(badNameError.message, /name/i);
+
+  // One IP can claim at most 4 player slots; a 5th join receives error and closes with 1013.
+  const players = [];
+  for (let i = 0; i < 4; i++) players.push(await connect(origin, `Visitor-${i + 1}`));
+  const fifth = await openRaw(origin);
+  const perIpError = await expectRejectedJoin(fifth, 'Visitor-5', 1013);
+  assert.match(perIpError.message, /too many/i);
+
+  for (const p of players) p.wire.terminate();
+});
+
+test('room-full join delivers an error packet and closes the rejected socket', async t => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front);
+  const joined = [];
+
+  // Fill all 24 room slots across 6 distinct proxied IPs (4 players each).
+  for (let i = 0; i < 24; i++) {
+    const ip = `203.0.113.${10 + Math.floor(i / 4)}`;
+    joined.push(await connect(origin, `Visitor-${i + 1}`, {
+      origin: front.origin,
+      headers: { Host: front.host, 'X-Forwarded-For': ip },
+    }));
+  }
+
+  // A 25th visitor from a fresh IP receives the room-full error and the server closes its socket.
+  const extra = await openRaw(origin, {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.99' },
+  });
+  const fullError = await expectRejectedJoin(extra, 'Visitor-25', 1013);
+  assert.match(fullError.message, /full/i);
+
+  for (const p of joined) p.wire.terminate();
 });

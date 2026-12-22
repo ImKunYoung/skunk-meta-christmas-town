@@ -5,33 +5,26 @@ from math import atan2, cos, pi, sin, sqrt
 
 from coco_geom import (
     CROWN_BRANCH,
-    FAIRY_LIGHTS,
     FLIGHT_WIDTH,
     GATE_BRANCH,
     HILL_RISE,
     HILL_RUN,
     HILL_STAIR,
     LOWER_CITY,
-    PETALS,
     RNG,
     SWITCH_WIDTH,
     aqueduct,
     arch,
     build_fountain,
     build_pergola,
-    build_planter,
     bunting,
     candle,
-    cypress,
     deck,
     deck_rails,
-    fairy_strip,
     flowers,
     frame,
-    lamp,
     lantern,
     mirrored,
-    paving,
     place_bench,
     place_bistro_seat,
     place_enterable_house,
@@ -41,7 +34,6 @@ from coco_geom import (
     sign,
     slab,
     spawn_instance,
-    stairway,
     switchbacks,
 )
 from coco_landmarks import (
@@ -948,7 +940,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         openings={'west': [(55.6, 60.4)], 'north': [(151.8, 156.2)]},
         lamp_color='aqua', sparse=True,
     )
-    meeting_center(mesh, collection, inst_col, materials, archetypes,
+    meeting_center(mesh, collection, materials,
                    'meeting-consejo', 'Casa del Consejo · 대회의실 센터', 154.0, 64.0, LOWER_CITY, angle=0.0, big=True)
     build_fountain(mesh, 154.0, 50.0, LOWER_CITY, radius=2.0, accent='aqua')
     place_gazebo_bench(inst_col, mesh.layout, archetypes, 'consejo-b1', 'Conference Garden Gazebo West', 142.0, 50.5, LOWER_CITY, -pi / 2)
@@ -1138,7 +1130,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
         },
         lamp_color='fuchsia', sparse=True,
     )
-    meeting_center(mesh, collection, inst_col, materials, archetypes,
+    meeting_center(mesh, collection, materials,
                    'meeting-mirador', 'Sala Mirador · 스카이 전망 회의실', 184.0, 182.0, 8.1, angle=0.0, big=False)
     sign(collection, materials, 'ESTACION ESTE', 206.5, 224.0, 8.1 + 5.2, 0.58, 'fuchsia')
     place_bench(inst_col, mesh.layout, archetypes, 'east-sky-b1', 'East Sky Terminal Bench', 202.0, 212.0, 8.1, pi / 2, 'Sit & Wait for Trolley')
@@ -1389,7 +1381,7 @@ def build_4x_expanded_districts(mesh, collection, inst_col, materials, archetype
 # ELEVATED COCO SKY-TROLLEY VIADUCT LOOP & SKY CABLE CAR (TELEFÉRICO) NETWORK
 # ==============================================================================
 
-def build_transit_network(mesh, collection, materials):
+def build_transit_network(mesh):
     """
     Builds the monumental Elevated Coco Trolley Viaduct Loop (with giant multi-tier iron arch
     bridges inspired by Image 4!) AND Twin Suspended Sky Cable Car (Teleférico) lines!
@@ -1404,7 +1396,7 @@ def build_transit_network(mesh, collection, materials):
     for i in range(n):
         a = pts[i]
         b = pts[(i + 1) % n]
-        dx, dy, dz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        dx, dy = b[0] - a[0], b[1] - a[1]
         seg_len = sqrt(dx * dx + dy * dy)
         if seg_len < 0.1:
             continue
