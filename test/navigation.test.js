@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
+import { createNavigation } from '../shared/navigation-core.js';
 import { allTransitPlatforms, canStand, floorAt, moveFloor, regionAt, spawns } from '../shared/navigation.js';
 
 const FLOOR_EPSILON = 1e-6;
@@ -334,4 +335,99 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
     }
   }
   assert.deepEqual(trolleyHits, [], `trolley collisions: ${trolleyHits.slice(0, 5).join(', ')}`);
+});
+
+test('navigation-core preserves parity on surface seams, sloped ramps, curved quads, empty districts, and out-of-bounds coordinates', () => {
+  // 1. Empty districts and setDistrict() reset behavior
+  const nav = createNavigation({});
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.regionAt(0, 0), undefined);
+  assert.equal(nav.isIndexed(), true);
+  assert.equal(nav.floorAt(0, 0), undefined);
+  assert.equal(nav.canStand(0, 0), false);
+  assert.equal(nav.canStand(0, 0, 0), false);
+  assert.equal(nav.moveFloor(0, 0, 1, 0, 0), undefined);
+
+  nav.setDistrict({ walks: [], quads: [], boxes: [], obbs: [], circles: [] });
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.regionAt(10, -10, 2), undefined);
+  assert.equal(nav.canStand(10, -10, 2), false);
+  assert.equal(nav.moveFloor(10, -10, 11, -10, 2), undefined);
+
+  // 2. Synthetic district: flat seams, sloped ramp, curved quad, obstacle inside flat walk, and equal-height tie-breaking
+  nav.setDistrict({
+    walks: [
+      ['West Deck', 0, 4, 0, 4, 0],
+      ['East Ramp', 4, 8, 0, 4, 0, 1.2, 'x'],
+      ['Upper Deck', 8, 12, 0, 4, 1.2],
+      ['Upper Seam Extension', 12, 16, 0, 4, 1.2],
+      ['Tie Base', 0, 4, 10, 14, 1.0],
+      ['Tie Top', 0, 4, 10, 14, 1.0],
+    ],
+    quads: [
+      // Angled ribbon quad seamlessly extending north from Upper Seam Extension (12..16, 4) to (13..17, 8) rising 1.2 -> 1.6
+      ['Curved Alley', 12, 4, 16, 4, 17, 8, 13, 8, 1.2, 1.6],
+    ],
+    boxes: [
+      // Solid pillar in the middle of Upper Seam Extension; must still block despite flat-walk inset fast-path
+      [13.8, 14.2, 1.8, 2.2, 1.2, 3.5],
+    ],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(nav.isIndexed(), false);
+
+  // Flat-walk interior, outer edge drop, and seam into sloped ramp
+  assert.equal(nav.regionAt(2, 2, 0)?.[0], 'West Deck');
+  assertFloor(nav.floorAt(2, 2, 0), 0, 'flat walk interior');
+  assert.equal(nav.canStand(2, 2, 0), true);
+  assert.equal(nav.canStand(0.2, 2, 0), false, 'outer edge within PLAYER_RADIUS lacks footing');
+  assert.equal(nav.moveFloor(2, 2, 0.2, 2, 0), undefined);
+
+  // Walk across flat-to-ramp seam, up the sloped ramp, across ramp-to-flat seam, and across flat-to-flat seam
+  assert.equal(nav.canStand(3.9, 2, 0), true, 'seam between West Deck and East Ramp has cross-surface footing');
+  assertFloor(nav.floorAt(6, 2, 0.6), 0.6, 'sloped ramp midpoint');
+  assert.equal(nav.canStand(6, 2, 0.6), true);
+  assertFloor(nav.moveFloor(2, 2, 10, 2, 0), 1.2, 'climbing flat -> ramp -> upper deck');
+  assertFloor(nav.moveFloor(10, 2, 2, 2, 1.2), 0, 'descending upper deck -> ramp -> flat');
+  assert.equal(nav.canStand(12, 2, 1.2), true, 'flat-to-flat seam at x=12');
+  assertFloor(nav.moveFloor(11.5, 2, 12.5, 2, 1.2), 1.2, 'crossing flat-to-flat seam');
+
+  // Obstacle inside flat walk must still block even when far from walk boundaries
+  assert.equal(nav.canStand(14, 2, 1.2), false, 'box obstacle inside flat walk blocks standing');
+  assert.equal(nav.moveFloor(12.8, 2, 15.2, 2, 1.2), undefined, 'box obstacle inside flat walk blocks sweep');
+
+  // Walk-to-quad seam and sloped curved quad traversal
+  assert.equal(nav.canStand(14, 4, 1.2), true, 'seam between flat walk and curved quad');
+  assert.equal(nav.regionAt(14.5, 6, 1.4)?.[0], 'Curved Alley');
+  assertFloor(nav.floorAt(14.5, 6, 1.4), 1.4, 'curved quad midpoint');
+  assert.equal(nav.canStand(14.5, 6, 1.4), true);
+  assertFloor(nav.moveFloor(14, 3.2, 14.8, 7.2, 1.2), nav.floorAt(14.8, 7.2, 1.5), 'crossing from flat walk onto curved quad');
+
+  // Equal-height tie-breaking selects the higher surface id
+  assert.equal(nav.regionAt(2, 12, 1.0)?.[0], 'Tie Top');
+
+  // Out-of-bounds coordinates and NaN return undefined / false safely
+  for (const [x, n, f] of [[-1e6, -1e6, 0], [1e6, 1e6, 0], [2, 2, -500], [2, 2, 500]]) {
+    assert.equal(nav.canStand(x, n, f), false);
+    assert.equal(nav.moveFloor(x, n, x + 1, n + 1, f), undefined);
+  }
+  assert.equal(nav.regionAt(-1e6, 1e6, 0), undefined);
+  assert.equal(nav.floorAt(1e6, -1e6, 0), undefined);
+  assert.equal(nav.regionAt(NaN, 0, 0), undefined);
+  assert.equal(nav.floorAt(0, NaN, 0), undefined);
+  assert.equal(nav.canStand(NaN, 2, 0), false);
+  assert.equal(nav.canStand(2, NaN, 0), false);
+
+  // Real district out-of-bounds and curved alley quad parity
+  assert.equal(regionAt(-1e5, -1e5, 0), undefined);
+  assert.equal(floorAt(1e5, 1e5, 0), undefined);
+  assert.equal(canStand(1e5, 1e5, 0), false);
+  const sampleQuad = district.quads[0];
+  const qx = (sampleQuad[1] + sampleQuad[3] + sampleQuad[5] + sampleQuad[7]) * 0.25;
+  const qn = (sampleQuad[2] + sampleQuad[4] + sampleQuad[6] + sampleQuad[8]) * 0.25;
+  const qf = floorAt(qx, qn, sampleQuad[9]);
+  assert.notEqual(qf, undefined);
+  assert.equal(canStand(qx, qn, qf), true);
+  assertFloor(moveFloor(qx, qn, qx, qn, qf), qf, 'stationary moveFloor on curved quad matches canStand');
 });
