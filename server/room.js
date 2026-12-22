@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { allTransitPlatforms, canStand, floorAt, moveFloor, RUN_SPEED, spawns } from '../shared/navigation.js';
@@ -6,14 +7,79 @@ import { VOICE_BACKLOG, VOICE_FRAME_MS, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOIC
 import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
+const MOVE_INTERVAL = 40;
+const MOVE_BURST = 3;
+const POSE_EPSILON = 1e-4;
+const MOVE_BACKLOG = 16 * 1024;
+const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
+const MAX_CONNECTIONS = 48;
+const MAX_CONNECTIONS_PER_IP = 6;
+const MAX_PLAYERS_PER_IP = 4;
+const PRE_JOIN_TIMEOUT_MS = 5_000;
+const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const TRANSIT_PLATFORMS = allTransitPlatforms();
+
+function normalizeAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function samePose(player, x, north, floor, angle) {
+  return Math.abs(x - player.x) <= POSE_EPSILON
+    && Math.abs(north - player.north) <= POSE_EPSILON
+    && Math.abs(floor - player.floor) <= POSE_EPSILON
+    && Math.abs(normalizeAngle(angle - player.angle)) <= POSE_EPSILON;
+}
+
+function consumeMoveToken(peer, now = performance.now()) {
+  peer.moveTokens = Math.min(MOVE_BURST, peer.moveTokens + (now - peer.moveRateAt) / MOVE_INTERVAL);
+  peer.moveRateAt = now;
+  if (peer.moveTokens < 1) return false;
+  peer.moveTokens -= 1;
+  return true;
+}
 
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+function normalizeIp(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+  return isIP(unmapped) ? unmapped : '';
+}
+
+function isLoopback(ip) {
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
+function resolveClientIp(req, proxied, forwardedIpHeader) {
+  const remote = normalizeIp(req.socket?.remoteAddress) || 'unknown';
+  if (!proxied || !isLoopback(remote) || !forwardedIpHeader) return remote;
+  const raw = req.headers[forwardedIpHeader];
+  const header = Array.isArray(raw) ? raw.join(',') : raw;
+  if (typeof header !== 'string' || !header.trim()) return remote;
+  const parts = header.split(',');
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const candidate = normalizeIp(parts[i]);
+    if (candidate) return candidate;
+  }
+  return remote;
+}
+
+function increment(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function decrement(map, key) {
+  const next = (map.get(key) ?? 0) - 1;
+  if (next > 0) map.set(key, next);
+  else map.delete(key);
 }
 
 function nearPlatform(x, north, floor, maxDist = 14) {
@@ -29,47 +95,81 @@ function nearPlatform(x, north, floor, maxDist = 14) {
   return best;
 }
 
-export function attachRoom(http, publicOrigin) {
+export function attachRoom(http, publicOrigin, options = {}) {
+  const maxConnections = options.maxConnections ?? MAX_CONNECTIONS;
+  const maxConnectionsPerIp = options.maxConnectionsPerIp ?? MAX_CONNECTIONS_PER_IP;
+  const maxPlayersPerIp = options.maxPlayersPerIp ?? MAX_PLAYERS_PER_IP;
+  const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
+  const forwardedIpHeader = (options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER).toLowerCase();
+
   const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const players = new Map();
+  const connectionsByIp = new Map();
+  const playersByIp = new Map();
+  const preJoinTimers = new Map();
   const awaitingPong = new WeakSet();
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > 64 * 1024) socket.terminate();
+    if (socket.bufferedAmount > MAX_BACKLOG) socket.terminate();
     else socket.send(data);
   }
 
-  function broadcast(message, except) {
+  function broadcast(message, except, { droppable = false } = {}) {
     const data = JSON.stringify(message);
-    for (const socket of players.keys()) if (socket !== except) send(socket, data);
+    for (const socket of players.keys()) {
+      if (socket === except) continue;
+      if (droppable && socket.bufferedAmount >= MOVE_BACKLOG) continue;
+      send(socket, data);
+    }
+  }
+
+  function clearPreJoinTimer(socket) {
+    const timer = preJoinTimers.get(socket);
+    if (!timer) return;
+    clearTimeout(timer);
+    preJoinTimers.delete(socket);
+  }
+
+  function rejectJoin(socket, code, message) {
+    clearPreJoinTimer(socket);
+    send(socket, JSON.stringify({ type: 'error', message }));
+    if (socket.readyState === WebSocket.OPEN) socket.close(code, message);
   }
 
   function remove(socket) {
     const peer = players.get(socket);
     if (!peer) return;
     players.delete(socket);
+    decrement(playersByIp, peer.ip);
     broadcast({ type: 'leave', id: peer.player.id });
   }
 
-  function join(socket, name) {
+  function join(socket, name, ip) {
     const existing = [...players.values()].map(peer => peer.player);
     if (!name) {
-      send(socket, JSON.stringify({ type: 'error', message: 'Enter a name from 1 to 24 characters.' }));
+      rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
       return;
     }
     if (existing.length >= spawns.length) {
-      send(socket, JSON.stringify({ type: 'error', message: 'The district is full. Try again shortly.' }));
+      rejectJoin(socket, 1013, 'The district is full. Try again shortly.');
       return;
     }
+    if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
+      rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
+      return;
+    }
+    clearPreJoinTimer(socket);
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
     const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
     const idBytes = Buffer.from(player.id, 'ascii');
+    const now = performance.now();
     players.set(socket, {
-      player, idBytes, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
+      player, idBytes, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
+    increment(playersByIp, ip);
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
     broadcast({ type: 'join', player }, socket);
   }
@@ -87,12 +187,15 @@ export function attachRoom(http, publicOrigin) {
       send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
       return;
     }
+    const nextAngle = normalizeAngle(angle);
+    if (samePose(player, x, north, floor, nextAngle)) return;
+    if (!consumeMoveToken(peer, now)) return;
     peer.credit -= distance;
     player.x = x;
     player.north = north;
     player.floor = floor;
-    player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
-    broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket);
+    player.angle = nextAngle;
+    broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket, { droppable: true });
   }
 
   function handleTransit(socket, peer, msg) {
@@ -101,6 +204,7 @@ export function attachRoom(http, publicOrigin) {
     if (mode === 'board') {
       const plat = nearPlatform(player.x, player.north, player.floor, 16);
       if (!plat || typeof msg.vehicle !== 'string' || msg.vehicle.length > 48) return;
+      if (!consumeMoveToken(peer)) return;
       peer.riding = msg.vehicle;
       return;
     }
@@ -109,17 +213,22 @@ export function attachRoom(http, publicOrigin) {
       const { x, north, floor, angle } = msg;
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor) || !Number.isFinite(angle)) return;
       if (Math.abs(x) > 360 || north < -60 || north > 560 || floor < -20 || floor > 90) return;
+      const nextAngle = normalizeAngle(angle);
+      if (samePose(player, x, north, floor, nextAngle)) return;
+      if (!consumeMoveToken(peer)) return;
       player.x = x;
       player.north = north;
       player.floor = floor;
-      player.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
-      broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket);
+      player.angle = nextAngle;
+      broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket, { droppable: true });
       return;
     }
     if (mode === 'disembark') {
       if (!peer.riding) return;
+      const now = performance.now();
+      if (!consumeMoveToken(peer, now)) return;
       peer.riding = null;
-      peer.moveAt = performance.now();
+      peer.moveAt = now;
       peer.credit = MAX_CREDIT;
       const { x, north, floor, angle = player.angle } = msg;
       let dest = null;
@@ -142,12 +251,16 @@ export function attachRoom(http, publicOrigin) {
         dest = best;
       }
       if (dest) {
+        const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : 0;
+        const changed = !samePose(player, dest.x, dest.north, dest.floor, nextAngle);
         player.x = dest.x;
         player.north = dest.north;
         player.floor = dest.floor;
-        player.angle = Number.isFinite(angle) ? Math.atan2(Math.sin(angle), Math.cos(angle)) : 0;
+        player.angle = nextAngle;
         send(socket, JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }));
-        broadcast({ type: 'move', id: player.id, x: player.x, north: player.north, floor: player.floor, angle: player.angle }, socket);
+        if (changed) {
+          broadcast({ type: 'move', id: player.id, x: player.x, north: player.north, floor: player.floor, angle: player.angle }, socket, { droppable: true });
+        }
       }
     }
   }
@@ -183,11 +296,30 @@ export function attachRoom(http, publicOrigin) {
     }
   }
 
-  room.on('connection', socket => {
+  room.on('connection', (socket, ip = 'unknown') => {
+    increment(connectionsByIp, ip);
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      clearPreJoinTimer(socket);
+      decrement(connectionsByIp, ip);
+      remove(socket);
+    }
+
+    const preJoinTimer = setTimeout(() => {
+      preJoinTimers.delete(socket);
+      if (!players.has(socket) && socket.readyState === WebSocket.OPEN) {
+        socket.close(1008, 'Join timeout.');
+      }
+    }, preJoinTimeoutMs);
+    preJoinTimers.set(socket, preJoinTimer);
+
     socket.on('pong', () => awaitingPong.delete(socket));
     socket.on('error', () => socket.terminate());
-    socket.on('close', () => remove(socket));
+    socket.on('close', release);
     socket.on('message', (data, binary) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
       const peer = players.get(socket);
       if (binary) {
         relayVoice(socket, peer, data);
@@ -197,7 +329,7 @@ export function attachRoom(http, publicOrigin) {
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== 'object') return;
       if (!peer) {
-        if (message.type === 'join') join(socket, text(message.name, 24));
+        if (message.type === 'join') join(socket, text(message.name, 24), ip);
         return;
       }
       if (message.type === 'move') move(socket, peer, message);
@@ -235,11 +367,22 @@ export function attachRoom(http, publicOrigin) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    room.handleUpgrade(req, socket, head, connection => room.emit('connection', connection));
+    if (room.clients.size >= maxConnections) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const ip = resolveClientIp(req, proxied, forwardedIpHeader);
+    if ((connectionsByIp.get(ip) ?? 0) >= maxConnectionsPerIp) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    room.handleUpgrade(req, socket, head, connection => room.emit('connection', connection, ip));
   });
 
   return () => {
     clearInterval(heartbeat);
+    for (const timer of preJoinTimers.values()) clearTimeout(timer);
+    preJoinTimers.clear();
     for (const socket of room.clients) socket.terminate();
     room.close();
   };

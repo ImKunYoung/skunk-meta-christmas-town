@@ -5,8 +5,6 @@ from coco_geom import (
     ALEBRIJE,
     BRIDGE_LAMPS,
     CROWN_BRANCH,
-    FACADES,
-    FAIRY_LIGHTS,
     FLIGHT_WIDTH,
     GATE_BRANCH,
     LOWER_CITY,
@@ -50,7 +48,7 @@ from coco_geom import (
 )
 
 
-def crossing(mesh, inst_col, archetypes):
+def crossing(mesh):
     """01 | The Marigold Crossing — iconic glowing marigold bridge with flanking aqueducts."""
     aqueduct(mesh, 0, -8, 0, 37.7, -0.025, -17, 8.4, 9, ('wine', 'ochre', 'petal1'), glow_trim='neon-gold')
     for side in (-1, 1):
@@ -949,7 +947,7 @@ def supermarket(mesh, collection, inst_col, materials, archetypes, spot_id, labe
     )
 
 
-def meeting_center(mesh, collection, inst_col, materials, archetypes, spot_id, label, cx, cy, z,
+def meeting_center(mesh, collection, materials, spot_id, label, cx, cy, z,
                    angle=0.0, big=True):
     """
     Fully ENTERABLE Meeting & Conference Center (회의실 · Casa del Consejo / Sala Mirador)!
