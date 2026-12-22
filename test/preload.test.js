@@ -77,7 +77,9 @@ function assertBuiltHtmlPreloads(html, indexJs, assetFiles, label, base = '/') {
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
 
-  assert.ok(nonGltfDracoFiles.length >= 2, `expected non-glTF Draco files in assets dir to verify exclusion, got ${nonGltfDracoFiles.join(', ')}`);
+  // Non-glTF Draco duplicate URLs are stripped at build time, so only the glTF decoder assets are emitted,
+  // and none of any remaining non-glTF Draco files may be preloaded.
+  assert.equal(nonGltfDracoFiles.length, 0, `expected no non-glTF Draco files in assets dir after URL stripping, got ${nonGltfDracoFiles.join(', ')}`);
   const preloadTags = getPreloadLinks(html);
   for (const excluded of nonGltfDracoFiles) {
     assert.equal(
