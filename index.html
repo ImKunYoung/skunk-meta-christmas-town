@@ -27,6 +27,12 @@
       <symbol id="icon-mic" viewBox="0 0 24 24">
         <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </symbol>
+      <symbol id="icon-voice" viewBox="0 0 24 24">
+        <path d="M4 9v6h4l5 4V5L8 9H4Zm11.5 1a4 4 0 0 1 0 4m2.5-6.5a7.5 7.5 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-speaking" viewBox="0 0 24 24">
+        <path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-5v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </symbol>
       <symbol id="icon-music" viewBox="0 0 24 24">
         <path d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
@@ -67,11 +73,18 @@
         <div class="presence">
           <details class="plaque presence-card">
             <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
-            <ul id="roster" aria-label="Visitors in the district"></ul>
+            <div class="roster-popover">
+              <ul id="roster" aria-label="Visitors in the district"></ul>
+              <p id="voice-range-hint" class="roster-footer"></p>
+            </div>
           </details>
           <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="audio-label">Music on</span>
+          </button>
+          <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span id="voice-label">Voice on</span>
           </button>
           <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>

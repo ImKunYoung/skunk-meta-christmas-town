@@ -2,6 +2,7 @@ import './style.css';
 import { createCocoAudio } from './audio.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
+import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import {
   benches,
   events,
@@ -44,8 +45,16 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const voiceButton = get('voice-toggle');
+const voiceLabel = get('voice-label');
+const voiceRangeHint = get('voice-range-hint');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const VOICE_RANGE_TEXT = `Voice carries ${FULL_VOLUME_METRES}–${SILENT_METRES} m`;
+const VOICE_BLOCKED_TEXT = 'Click or press a key to enable voice audio.';
+voiceRangeHint.textContent = VOICE_RANGE_TEXT;
 
 const keys = new Set();
 const others = new Map();
@@ -107,6 +116,9 @@ let world;
 let socket;
 let voice;
 let self;
+let micState = 'off';
+let micMessage = '';
+let voiceBlocked = false;
 let dirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
@@ -134,6 +146,33 @@ function updateAudioButton() {
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
   audioLabel.textContent = on ? 'Music on' : 'Music off';
+}
+
+function updateVoiceButton() {
+  const on = !(voice?.muted ?? false);
+  voiceButton.dataset.state = on ? 'on' : 'off';
+  voiceButton.setAttribute('aria-pressed', String(on));
+  voiceLabel.textContent = on ? 'Voice on' : 'Voice off';
+}
+
+function renderMicStatus() {
+  if (voiceBlocked) {
+    micStatus.dataset.tone = 'warning';
+    micStatus.textContent = VOICE_BLOCKED_TEXT;
+    return;
+  }
+  if (micMessage) {
+    micStatus.dataset.tone = 'error';
+    micStatus.textContent = micMessage;
+    return;
+  }
+  if (micState === 'on') {
+    micStatus.dataset.tone = 'active';
+    micStatus.textContent = `Mic on · ${VOICE_RANGE_TEXT}`;
+    return;
+  }
+  delete micStatus.dataset.tone;
+  micStatus.textContent = '';
 }
 
 function showToast(title, detail) {
@@ -467,12 +506,41 @@ function drawMap() {
 }
 drawMap();
 
+function voiceBadgeIcon(symbolId, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `voice-icon ${className}`);
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#${symbolId}`);
+  svg.append(use);
+  return svg;
+}
+
 function visitorRow(player, own) {
   const item = document.createElement('li');
+  const micOn = Boolean(player.mic);
+  const speaking = Boolean(micOn && player.speaking);
+  item.dataset.id = player.id;
+  item.dataset.mic = String(micOn);
+  item.dataset.speaking = String(speaking);
+  if (own) item.dataset.own = 'true';
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
   dot.style.setProperty('--avatar-color', player.color);
-  item.append(dot, `${player.name}${own ? ' (you)' : ''}`);
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'roster-name';
+  nameSpan.textContent = `${player.name}${own ? ' (you)' : ''}`;
+  const voiceBadge = document.createElement('span');
+  voiceBadge.className = 'roster-voice';
+  if (speaking) voiceBadge.setAttribute('aria-label', 'Speaking');
+  else if (micOn) voiceBadge.setAttribute('aria-label', 'Microphone on');
+  else voiceBadge.setAttribute('aria-hidden', 'true');
+  voiceBadge.append(
+    voiceBadgeIcon('icon-mic', 'voice-icon-mic'),
+    voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
+  );
+  item.append(dot, nameSpan, voiceBadge);
   return item;
 }
 
@@ -480,6 +548,25 @@ function updatePresence() {
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? 'visitors' : 'visitor';
   roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
+}
+
+function applyVoiceState(id, mic, speaking) {
+  const nextMic = Boolean(mic);
+  const nextSpeaking = Boolean(nextMic && speaking);
+  if (self && self.id === id) {
+    if (self.mic === nextMic && self.speaking === nextSpeaking) return;
+    self.mic = nextMic;
+    self.speaking = nextSpeaking;
+    updatePresence();
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
+  peer.mic = nextMic;
+  peer.speaking = nextSpeaking;
+  world.setVoice(id, peer);
+  updatePresence();
 }
 
 function updatePlace() {
@@ -542,10 +629,21 @@ function arrive(packet) {
 }
 
 function showMic(state, message = '') {
+  micState = state;
+  micMessage = message;
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
-  micStatus.textContent = message;
+  if (self) {
+    const nextMic = state === 'on';
+    const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
+    if (self.mic !== nextMic || self.speaking !== nextSpeaking) {
+      self.mic = nextMic;
+      self.speaking = nextSpeaking;
+      updatePresence();
+    }
+  }
+  renderMicStatus();
 }
 
 function returnToLanding(message) {
@@ -553,6 +651,9 @@ function returnToLanding(message) {
   releaseLook();
   voice?.close();
   voice = undefined;
+  voiceBlocked = false;
+  updateVoiceButton();
+  renderMicStatus();
   socket = undefined;
   self = undefined;
   place = undefined;
@@ -570,7 +671,7 @@ function returnToLanding(message) {
   lastMove = 0;
   others.clear();
   roster.replaceChildren();
-  roster.parentElement.open = false;
+  roster.closest('details').open = false;
   chatInput.value = '';
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
@@ -593,7 +694,16 @@ get('join-form').addEventListener('submit', event => {
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
-  voice = createVoice(connection, showMic);
+  voice = createVoice(connection, showMic, {
+    onPlaybackBlocked(blocked) {
+      voiceBlocked = blocked;
+      renderMicStatus();
+    },
+    onSpeaking(speaking) {
+      if (self) applyVoiceState(self.id, self.mic, speaking);
+    },
+  });
+  updateVoiceButton();
   connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
   connection.addEventListener('close', () => {
     if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
@@ -621,6 +731,9 @@ get('join-form').addEventListener('submit', event => {
       case 'move':
         world.update(packet);
         break;
+      case 'voice':
+        applyVoiceState(packet.id, packet.mic, packet.speaking);
+        break;
       case 'leave':
         voice.forget(packet.id);
         others.delete(packet.id);
@@ -645,8 +758,16 @@ audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
   updateAudioButton();
 });
-window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
-window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
+voiceButton.addEventListener('click', () => {
+  voice?.toggleMute();
+  updateVoiceButton();
+});
+function unlockAudio() {
+  cocoAudio.unlock();
+  voice?.unlock();
+}
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('keydown', unlockAudio, { passive: true });
 
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));

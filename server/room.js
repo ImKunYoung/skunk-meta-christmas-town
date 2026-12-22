@@ -10,6 +10,8 @@ import { listenerAuthorities } from './addresses.js';
 const CHAT_INTERVAL = 420;
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
+const SPEAKING_INTERVAL = 120;
+const SPEAKING_BURST = 4;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
@@ -38,6 +40,14 @@ function consumeMoveToken(peer, now = performance.now()) {
   peer.moveRateAt = now;
   if (peer.moveTokens < 1) return false;
   peer.moveTokens -= 1;
+  return true;
+}
+
+function consumeSpeakingToken(peer, now = performance.now()) {
+  peer.speakingTokens = Math.min(SPEAKING_BURST, peer.speakingTokens + (now - peer.speakingRateAt) / SPEAKING_INTERVAL);
+  peer.speakingRateAt = now;
+  if (peer.speakingTokens < 1) return false;
+  peer.speakingTokens -= 1;
   return true;
 }
 
@@ -149,12 +159,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
     clearPreJoinTimer(socket);
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
-    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
+    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0, mic: false, speaking: false };
     const idBytes = Buffer.from(player.id, 'ascii');
     const now = performance.now();
     players.set(socket, {
       player, idBytes, ip, moveAt: now, moveRateAt: now, moveTokens: MOVE_BURST, credit: MAX_CREDIT, chatAt: -Infinity,
-      mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
+      speakingRateAt: now, speakingTokens: SPEAKING_BURST, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     increment(playersByIp, ip);
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
@@ -291,7 +301,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function relayVoice(socket, peer, data) {
-    if (!peer?.mic || data.length !== VOICE_SAMPLES) return;
+    if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
     const now = performance.now();
     peer.voiceCredit = Math.min(VOICE_BURST, peer.voiceCredit + (now - peer.voiceAt) / VOICE_FRAME_MS);
     peer.voiceAt = now;
@@ -359,7 +369,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
-      if (message.type === 'mic' && typeof message.enabled === 'boolean') peer.mic = message.enabled;
+      if (message.type === 'mic' && typeof message.enabled === 'boolean') {
+        const nextMic = message.enabled;
+        const nextSpeaking = nextMic ? peer.player.speaking : false;
+        if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
+          peer.player.mic = nextMic;
+          peer.player.speaking = nextSpeaking;
+          broadcast({ type: 'voice', id: peer.player.id, mic: peer.player.mic, speaking: peer.player.speaking });
+        }
+      }
+      if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
+        const nextSpeaking = peer.player.mic && message.speaking;
+        if (peer.player.speaking !== nextSpeaking && consumeSpeakingToken(peer)) {
+          peer.player.speaking = nextSpeaking;
+          broadcast({ type: 'voice', id: peer.player.id, mic: peer.player.mic, speaking: peer.player.speaking });
+        }
+      }
       if (message.type === 'leave') {
         remove(socket);
         socket.close(1000, 'Left the district');
