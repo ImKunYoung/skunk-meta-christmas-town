@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
 import { CABLE_CABIN_OFFSET_Y, getTransitVehicle } from '../shared/transit.js';
-import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
+import { FULL_VOLUME_METRES, SILENT_METRES, VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_SAMPLES, voiceVolume } from '../shared/voice.js';
 
 async function start(t, port = 0, publicOrigin, options) {
   const { http, stop } = createCityServer(publicOrigin, options);
@@ -40,7 +40,7 @@ async function expectRejectedJoin(wire, name, expectedCode) {
   return errorPacket;
 }
 
-async function connect(origin, name, headers) {
+async function connect(origin, name, headers, resumeToken) {
   const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...headers });
   const inbox = [];
   const voiceFrames = [];
@@ -58,7 +58,7 @@ async function connect(origin, name, headers) {
       await once(wire, 'message', { signal });
     }
   }
-  send({ type: 'join', name });
+  send(resumeToken ? { type: 'join', name, resumeToken } : { type: 'join', name });
   return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
 }
 
@@ -718,6 +718,181 @@ test('room-full join delivers an error packet and closes the rejected socket', a
 
   for (const p of joined) p.wire.terminate();
 });
+
+test('room exposes public mic and speaking state, broadcasts transitions, and throttles speaking bursts', async t => {
+  assert.equal(FULL_VOLUME_METRES, 3);
+  assert.equal(SILENT_METRES, 12);
+
+  const { origin } = await start(t);
+  const speaker = await connect(origin, 'Mateo');
+  const listener = await connect(origin, 'Elena');
+  await speaker.take('join');
+
+  assert.equal(speaker.welcome.self.mic, false);
+  assert.equal(speaker.welcome.self.speaking, false);
+  assert.equal(listener.welcome.players[0].mic, false);
+  assert.equal(listener.welcome.players[0].speaking, false);
+
+  // Speaking while mic is off must be ignored.
+  speaker.send({ type: 'speaking', speaking: true });
+  speaker.send({ type: 'chat', text: 'mic-off-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.inbox.filter(m => m.type === 'voice').length, 0);
+
+  // Enabling mic broadcasts mic: true to all connected clients.
+  speaker.send({ type: 'mic', enabled: true });
+  const [speakerMicOn, listenerMicOn] = await Promise.all([speaker.take('voice'), listener.take('voice')]);
+  assert.deepEqual(speakerMicOn, { type: 'voice', id: speaker.welcome.self.id, mic: true, speaking: false });
+  assert.deepEqual(listenerMicOn, { type: 'voice', id: speaker.welcome.self.id, mic: true, speaking: false });
+
+  // Speaking start broadcasts speaking: true.
+  speaker.send({ type: 'speaking', speaking: true });
+  const [speakerSpeaking, listenerSpeaking] = await Promise.all([speaker.take('voice'), listener.take('voice')]);
+  assert.deepEqual(speakerSpeaking, { type: 'voice', id: speaker.welcome.self.id, mic: true, speaking: true });
+  assert.deepEqual(listenerSpeaking, { type: 'voice', id: speaker.welcome.self.id, mic: true, speaking: true });
+
+  // Late joiner sees live mic and speaking state in welcome.players.
+  const late = await connect(origin, 'Marisol');
+  const mateoInWelcome = late.welcome.players.find(p => p.id === speaker.welcome.self.id);
+  assert.equal(mateoInWelcome.mic, true);
+  assert.equal(mateoInWelcome.speaking, true);
+
+  // Turning off mic automatically clears speaking and broadcasts.
+  speaker.send({ type: 'mic', enabled: false });
+  const [micOffListener, micOffLate] = await Promise.all([listener.take('voice'), late.take('voice')]);
+  assert.deepEqual(micOffListener, { type: 'voice', id: speaker.welcome.self.id, mic: false, speaking: false });
+  assert.deepEqual(micOffLate, { type: 'voice', id: speaker.welcome.self.id, mic: false, speaking: false });
+
+  // Rapid speaking burst is throttled by the server.
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.take('voice');
+  listener.inbox.length = 0;
+  for (let i = 0; i < 40; i++) {
+    speaker.send({ type: 'speaking', speaking: i % 2 === 0 });
+  }
+  await delay(430);
+  speaker.send({ type: 'chat', text: 'speaking-burst-barrier' });
+  await listener.take('chat');
+  const burstVoices = listener.inbox.filter(m => m.type === 'voice');
+  assert.ok(burstVoices.length >= 1 && burstVoices.length <= 5, `expected speaking burst to be throttled, got ${burstVoices.length}`);
+});
+
+test('disconnected visitor can resume at prior coordinates within TTL and rotates resumeToken', async t => {
+  const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000 });
+  const observer = await connect(origin, 'Observer');
+  const visitor = await connect(origin, 'Marisol');
+  await observer.take('join');
+
+  assert.equal(typeof visitor.welcome.resumeToken, 'string');
+  assert.ok(visitor.welcome.resumeToken.length > 0);
+  assert.equal(visitor.welcome.resumed, false);
+
+  const startPose = visitor.welcome.self;
+  const targetX = startPose.x + 0.3;
+  const targetNorth = startPose.north + 0.6;
+  visitor.send({ type: 'move', x: targetX, north: targetNorth, angle: 0.75 });
+  await observer.take('move');
+
+  const oldToken = visitor.welcome.resumeToken;
+  visitor.wire.terminate();
+  assert.equal((await observer.take('leave')).id, startPose.id);
+
+  const resumed = await connect(origin, 'Marisol', undefined, oldToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.id, startPose.id);
+  assert.equal(resumed.welcome.self.color, startPose.color);
+  assert.ok(Math.abs(resumed.welcome.self.x - targetX) < 1e-6);
+  assert.ok(Math.abs(resumed.welcome.self.north - targetNorth) < 1e-6);
+  assert.equal(resumed.welcome.self.floor, startPose.floor);
+  assert.notEqual(resumed.welcome.resumeToken, oldToken);
+
+  const returned = await observer.take('join');
+  assert.equal(returned.player.id, startPose.id);
+  assert.ok(Math.abs(returned.player.x - targetX) < 1e-6);
+  assert.ok(Math.abs(returned.player.north - targetNorth) < 1e-6);
+});
+
+test('interrupted transit ride resumes safely at the nearest standable platform', async t => {
+  let fakeNow = 30_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = ms => { fakeNow += ms; };
+
+  const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000 });
+  const observer = await connect(origin, 'Observer');
+  const rider = await connect(origin, 'Rider');
+  await observer.take('join');
+
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+
+  advanceClock(250);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  advanceClock(150);
+  const [cx, cn, cf] = cable.sampler.getPointAt(0.005);
+  rider.send({ type: 'transit', mode: 'ride', x: cx, north: cn, floor: cf + CABLE_CABIN_OFFSET_Y, angle: 0.2 });
+  await observer.take('move');
+
+  const token = rider.welcome.resumeToken;
+  rider.wire.terminate();
+  await observer.take('leave');
+
+  const resumed = await connect(origin, 'Rider', undefined, token);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.x, -24);
+  assert.equal(resumed.welcome.self.north, 158);
+  assert.equal(resumed.welcome.self.floor, 8.1);
+});
+
+test('resume record expires after TTL and explicit leave clears resume token immediately', async t => {
+  const { origin } = await start(t, 0, null, { resumeTtlMs: 120 });
+  const a = await connect(origin, 'Alma');
+  const startA = a.welcome.self;
+  a.send({ type: 'move', x: startA.x, north: startA.north + 0.5, angle: 0 });
+  await delay(30);
+  const tokenA = a.welcome.resumeToken;
+  a.wire.terminate();
+
+  await delay(180);
+  const afterExpiry = await connect(origin, 'Alma', undefined, tokenA);
+  assert.equal(afterExpiry.welcome.resumed, false);
+  assert.notEqual(afterExpiry.welcome.self.id, startA.id);
+
+  // Explicit leave clears resume token immediately even within TTL.
+  const startB = afterExpiry.welcome.self;
+  const tokenB = afterExpiry.welcome.resumeToken;
+  const closed = once(afterExpiry.wire, 'close');
+  afterExpiry.send({ type: 'leave' });
+  await closed;
+
+  const afterLeave = await connect(origin, 'Alma', undefined, tokenB);
+  assert.equal(afterLeave.welcome.resumed, false);
+  assert.notEqual(afterLeave.welcome.self.id, startB.id);
+});
+
+test('heartbeat survives one missed pong and terminates after two consecutive missed pongs', async t => {
+  const { origin } = await start(t, 0, null, { heartbeatIntervalMs: 80 });
+  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin });
+  // Suppress automatic pong replies so we can verify 2-missed-pong tolerance.
+  wire.pong = () => {};
+  let pings = 0;
+  let closed = false;
+  wire.on('ping', () => { pings += 1; });
+  const closePromise = once(wire, 'close').then(() => { closed = true; });
+  await once(wire, 'open');
+  wire.send(JSON.stringify({ type: 'join', name: 'Silent' }));
+
+  // After 1st ping + 1 missed pong (~115ms), socket must still be open.
+  await delay(115);
+  assert.equal(closed, false, 'socket must survive a single missed pong');
+  assert.ok(pings >= 1);
+
+  // After 2nd consecutive missed pong, server terminates the socket.
+  await Promise.race([
+    closePromise,
+    delay(400).then(() => { throw new Error('expected socket termination after two consecutive missed pongs'); }),
+  ]);
+  assert.equal(closed, true);
+  assert.ok(pings >= 2, `expected at least 2 pings before termination, got ${pings}`);});
 
 test('rapid chat messages send chat_rate_limited to the sender without closing the socket or broadcasting', async t => {
   let fakeNow = 50_000;

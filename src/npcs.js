@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
-import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
+import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, projectNameplate, shoeMat, torsoGeo } from './calavera.js';
 import { localizeNpc } from './i18n.js';
-import { positionNameplate } from './nameplate.js';
 import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
@@ -181,7 +180,6 @@ export function createNpcSystem(scene, namesContainer) {
       hasAccordion,
       coatColor: new THREE.Color(def.color),
       label,
-      labelHidden: true,
       isMusical,
       seg: 0,
       segT: 0,
@@ -362,9 +360,8 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       if (!visible) {
-        if (!a.labelHidden) {
+        if (!a.label.hidden) {
           a.label.hidden = true;
-          a.labelHidden = true;
         }
         continue;
       }
@@ -487,18 +484,17 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
-      projected.set(a.x, a.floor + 1.98, -a.north);
-      const labelDistSq = projected.distanceToSquared(camPos);
-      let nextHidden = true;
-      if (labelDistSq < LABEL_DIST_SQ) {
-        projected.project(camera);
-        positionNameplate(a.label, projected, frameW, frameH);
-        nextHidden = a.label.hidden;
-      }
-      if (nextHidden !== a.labelHidden) {
-        a.label.hidden = nextHidden;
-        a.labelHidden = nextHidden;
-      }
+      projectNameplate(
+        a.label,
+        a.x,
+        a.floor + 1.98,
+        -a.north,
+        camera,
+        frameW,
+        frameH,
+        LABEL_DIST_SQ,
+        projected,
+      );
     }
 
     // Finalize bucket counts and GPU dirty flags

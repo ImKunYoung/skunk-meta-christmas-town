@@ -45,7 +45,7 @@ Use a trusted LAN: anyone who can reach the address can join. The server does no
 
 ## Production release for OCI
 
-GitHub Actions runs tests and builds on pushes and pull requests. Successful pushes and manual runs publish a `coco-release-<commit SHA>` artifact under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for a manual release, or enable automatic installation on OCI below.
+GitHub Actions runs tests and builds on pushes to `main`, pull requests, and manual runs. Successful pushes to `main` and manual runs publish a `coco-release-<commit SHA>` artifact (retained for 14 days) under the run’s **Artifacts** section. Download it and extract the enclosed `coco-release.tgz` for a manual release, or enable automatic installation on OCI below.
 
 Target: `free-tier-amd-2` in `ap-osaka-1`, `VM.Standard.E2.1.Micro` (AMD x86-64, 1 OCPU, 1 GiB RAM). Build off-host so the VM runs just the production Node process.
 
@@ -88,7 +88,7 @@ WantedBy=default.target
 
 Ensure the systemd service PATH also contains Node. Keep the HTTPS reverse proxy as described above, and ensure the Actions runner can reach SSH without opening the Node port. In GitHub, create environment `oci-production` restricted to `main`. Add environment secrets `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (a dedicated deployment key, not a personal SSH key), and `OCI_KNOWN_HOSTS` (the VM host key verified out of band, in OpenSSH known_hosts format). Set the **repository** Actions variable `OCI_DEPLOY_ENABLED=true` only after those prerequisites are ready.
 
-Only a push to `main` that passes CI can deploy. The deployment downloads the artifact built for that run and commit, installs it into `~/coco/releases`, switches `current`, and restarts the service. PRs, feature branches, and manual workflow runs cannot deploy. If restart or the loopback HTTP check fails, it restores the previous release (or stops the first release). Keep at least one previous release and prune obsolete release directories as needed. Deployments clear active multiplayer sessions.
+Only a push to `main` that passes CI can deploy. The deployment downloads the artifact built for that run and commit, installs it into `~/coco/releases`, switches `current`, and restarts the service. PRs, feature branches, and manual workflow runs cannot deploy. If restart or the loopback HTTP check fails, it restores the previous release (or stops the first release). After the health check succeeds, older release directories are pruned automatically, retaining the active `current` release plus the `KEEP_RELEASES` most recent previous releases (default `3`). Deployments clear active multiplayer sessions.
 
 ## Scene scale
 

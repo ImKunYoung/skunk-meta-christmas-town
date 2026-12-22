@@ -35,7 +35,7 @@ function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
   return c0 + c1 * t + c2 * tSq + c3 * tSq * t;
 }
 
-export function createRouteSampler(rawPoints, closed) {
+function createRouteSampler(rawPoints, closed) {
   const n = rawPoints.length;
   const segCount = closed ? n : n - 1;
 
@@ -172,8 +172,6 @@ export function createRouteSampler(rawPoints, closed) {
 
   return {
     length,
-    samplePoints,
-    getPoint,
     getPointAt,
     getTangentAt,
     distanceToRoute,
@@ -258,18 +256,12 @@ function ensureVehicles() {
 
 ensureVehicles();
 
-export const transitVehicles = vehicles;
-
 export function getTransitVehicle(id) {
   if (typeof id !== 'string') return undefined;
   return ensureVehicles().get(id);
 }
 
-export function isValidTransitVehicle(id) {
-  return getTransitVehicle(id) !== undefined;
-}
-
-export function getVehiclePlatforms(idOrVehicle) {
+function getVehiclePlatforms(idOrVehicle) {
   const vehicle = typeof idOrVehicle === 'string' ? getTransitVehicle(idOrVehicle) : idOrVehicle;
   return vehicle ? vehicle.platforms : [];
 }
