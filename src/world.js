@@ -7,12 +7,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   benches as benchDefs,
+  clipCameraSegment,
   doorwayCount,
   events as eventDefs,
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-import { createCharacterSystem } from './character.js';
+import { createCharacter, createCharacterSystem } from './character.js';
 import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
 import {
@@ -28,6 +29,13 @@ const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
+const THIRD_PERSON_DISTANCE = 3.5;
+const THIRD_PERSON_SIT_DISTANCE = 2.75;
+const THIRD_PERSON_SELFIE_DISTANCE = 2.55;
+const THIRD_PERSON_LIFT = 0.55;
+const THIRD_PERSON_MIN_DIST = 0.55;
+const CAMERA_COLLISION_MARGIN = 0.24;
+const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
 const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
 const GLB_BYTES = 6_110_976;
 const nextPaint = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -763,7 +771,7 @@ function createFireworks() {
   };
 }
 
-export function createWorld(canvas, names, options = {}) {
+export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -823,8 +831,17 @@ export function createWorld(canvas, names, options = {}) {
   const tunnelFog = new THREE.Color('#3b194d');
   let targetMood = 'outdoor';
   let sitting = false;
+  let riding = false;
   let eyeHeight = EYE_HEIGHT;
   let hadPlayer = false;
+  let localAvatar = null;
+  let cameraMode = 'first-person';
+  let selfieOrbit = false;
+  let cameraBlend = 0;
+  let armDistance = 0;
+  let orbitYaw = 0;
+  let orbitPitch = -0.08;
+  const accentGoal = new THREE.Vector3();
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
   const post = new EffectComposer(renderer);
@@ -861,10 +878,7 @@ export function createWorld(canvas, names, options = {}) {
   resize();
   window.addEventListener('resize', resize);
 
-  let contextHandlers = {
-    onContextLost: options.onContextLost,
-    onContextRestored: options.onContextRestored,
-  };
+  let contextHandlers = {};
 
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
@@ -890,17 +904,71 @@ export function createWorld(canvas, names, options = {}) {
     get contextLost() {
       return contextLost;
     },
-    get aspect() {
-      return camera.aspect;
-    },
     get pitch() {
       return pitch;
+    },
+    get cameraMode() {
+      return cameraMode;
+    },
+    get selfieOrbit() {
+      return selfieOrbit;
     },
     get transit() {
       return transitSystem;
     },
     get npcs() {
       return npcSystem;
+    },
+    setCameraMode(mode) {
+      cameraMode = mode === 'third-person' ? 'third-person' : 'first-person';
+      if (cameraMode === 'first-person') {
+        selfieOrbit = false;
+      }
+      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      return cameraMode;
+    },
+    toggleCameraMode() {
+      return this.setCameraMode(cameraMode === 'third-person' ? 'first-person' : 'third-person');
+    },
+    setSelfieOrbit(active) {
+      const next = Boolean(active);
+      if (next && !selfieOrbit) {
+        cameraMode = 'third-person';
+        orbitYaw = yaw;
+        orbitPitch = -0.08;
+      }
+      selfieOrbit = next;
+      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      return selfieOrbit;
+    },
+    toggleSelfieOrbit() {
+      return this.setSelfieOrbit(!selfieOrbit);
+    },
+    setRiding(active) {
+      riding = Boolean(active);
+    },
+    setLocalPlayer(player) {
+      localAvatar?.dispose();
+      localAvatar = player ? createCharacter(scene, names, player) : null;
+      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+    },
+    triggerLocalEmote(emote) {
+      localAvatar?.triggerEmote(emote);
+    },
+    showLocalBubble(text, kind = 'chat') {
+      localAvatar?.showBubble(text, kind);
+    },
+    captureFrame() {
+      if (contextLost) return Promise.resolve(null);
+      renderer.info.reset();
+      post.render(0);
+      return new Promise((resolve) => {
+        if (typeof canvas.toBlob === 'function') {
+          canvas.toBlob((blob) => resolve(blob ?? null), 'image/png');
+        } else {
+          resolve(null);
+        }
+      });
     },
     setContextHandlers(handlers = {}) {
       contextHandlers = { ...contextHandlers, ...handlers };
@@ -1004,19 +1072,42 @@ export function createWorld(canvas, names, options = {}) {
     remove(id) {
       actors.remove(id);
     },
-    clear() {
+    clear({ preserveCameraMode = false } = {}) {
       actors.clear();
+      localAvatar?.dispose();
+      localAvatar = null;
       yaw = 0;
       pitch = START_PITCH;
       sitting = false;
+      riding = false;
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
+      armDistance = 0;
+      selfieOrbit = false;
+      if (!preserveCameraMode) {
+        cameraMode = 'first-person';
+        cameraBlend = 0;
+      } else {
+        cameraBlend = cameraMode === 'third-person' ? 1 : 0;
+      }
     },
     turnBy(dYaw, dPitch = 0) {
+      if (selfieOrbit) {
+        orbitYaw = (orbitYaw + dYaw) % (Math.PI * 2);
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dPitch, -0.75, 0.95);
+        return;
+      }
       yaw = (yaw + dYaw) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
     },
+    setYaw(nextYaw) {
+      if (Number.isFinite(nextYaw)) yaw = nextYaw;
+    },
     resetPitch() {
+      if (selfieOrbit) {
+        orbitPitch = -0.08;
+        return;
+      }
       pitch = START_PITCH;
     },
     look(dx, dy) {
@@ -1029,35 +1120,110 @@ export function createWorld(canvas, names, options = {}) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
-    frame(ambientTime, ambientDt, dt, player) {
+    frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(ambientTime, ambientDt, stationChimeCb);
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
       alebrijes.update(ambientTime);
 
+      let showLocal = false;
       if (player) {
         const { x, north, floor } = player;
         const goalEye = sitting ? SIT_EYE_HEIGHT : EYE_HEIGHT;
         eyeHeight += (goalEye - eyeHeight) * Math.min(1, dt * 7);
         const eye = floor + eyeHeight;
+        const targetBlend = cameraMode === 'third-person' ? 1 : 0;
+        cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
+        if (Math.abs(cameraBlend - targetBlend) < 0.002) cameraBlend = targetBlend;
+
         const horizontal = Math.cos(pitch);
-        camera.position.set(x, eye, -north);
-        camera.lookAt(
-          x + Math.sin(yaw) * horizontal,
-          eye + Math.sin(pitch),
-          -north - Math.cos(yaw) * horizontal,
-        );
+        const fpLookX = x + Math.sin(yaw) * horizontal;
+        const fpLookY = eye + Math.sin(pitch);
+        const fpLookZ = -north - Math.cos(yaw) * horizontal;
+
+        if (cameraBlend > 0.001) {
+          const pivotY = floor + (sitting ? 1.05 : 1.48);
+          const baseDist = selfieOrbit
+            ? THIRD_PERSON_SELFIE_DISTANCE
+            : sitting || riding
+              ? THIRD_PERSON_SIT_DISTANCE
+              : THIRD_PERSON_DISTANCE;
+          const targetDist = baseDist * cameraBlend;
+
+          let dirX;
+          let dirNorth;
+          let dirY;
+          let lookX;
+          let lookY;
+          let lookZ;
+          if (selfieOrbit) {
+            const oHoriz = Math.cos(orbitPitch);
+            dirX = Math.sin(orbitYaw) * oHoriz;
+            dirNorth = Math.cos(orbitYaw) * oHoriz;
+            dirY = -Math.sin(orbitPitch) + 0.12;
+            lookX = x;
+            lookY = pivotY + 0.04;
+            lookZ = -north;
+          } else {
+            const clampedPitch = THREE.MathUtils.clamp(pitch, -0.85, 0.72);
+            const tpHoriz = Math.cos(clampedPitch);
+            dirX = -Math.sin(yaw) * tpHoriz;
+            dirNorth = -Math.cos(yaw) * tpHoriz;
+            dirY = -Math.sin(clampedPitch) + THIRD_PERSON_LIFT / baseDist;
+            lookX = x + Math.sin(yaw) * horizontal * 5;
+            lookY = eye + Math.sin(pitch) * 5;
+            lookZ = -north - Math.cos(yaw) * horizontal * 5;
+          }
+
+          const len = Math.hypot(dirX, dirNorth, dirY) || 1;
+          dirX /= len;
+          dirNorth /= len;
+          dirY /= len;
+
+          const rawX = x + dirX * targetDist;
+          const rawNorth = north + dirNorth * targetDist;
+          const rawY = Math.max(floor + CAMERA_MIN_FLOOR_CLEARANCE, pivotY + dirY * targetDist);
+
+          const clearT = clipCameraSegment(
+            x,
+            north,
+            pivotY,
+            rawX,
+            rawNorth,
+            rawY,
+            CAMERA_COLLISION_MARGIN,
+          );
+          const safeDist = targetDist * clearT;
+          if (safeDist < armDistance) {
+            armDistance = safeDist;
+          } else {
+            armDistance += (safeDist - armDistance) * (1 - Math.exp(-dt * 10));
+          }
+
+          const frac = targetDist > 1e-4 ? Math.min(1, armDistance / targetDist) : 0;
+          const camX = x + (rawX - x) * frac;
+          const camNorth = north + (rawNorth - north) * frac;
+          const camY = Math.max(
+            floor + CAMERA_MIN_FLOOR_CLEARANCE,
+            pivotY + (rawY - pivotY) * frac,
+          );
+
+          camera.position.set(camX, camY, -camNorth);
+          camera.lookAt(lookX, lookY, lookZ);
+          showLocal = cameraMode === 'third-person' && armDistance >= THIRD_PERSON_MIN_DIST;
+        } else {
+          armDistance = 0;
+          camera.position.set(x, eye, -north);
+          camera.lookAt(fpLookX, fpLookY, fpLookZ);
+        }
+
         personalLight.position.set(x, eye + 0.6, -north);
         // Move colorful bounce accent light smoothly near player's forward sightline
-        const accentGoal = new THREE.Vector3(
-          x + Math.sin(yaw) * 7,
-          eye + 3.5,
-          -north - Math.cos(yaw) * 7,
-        );
+        accentGoal.set(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7);
         if (!hadPlayer) {
           accentLight.position.copy(accentGoal);
           hadPlayer = true;
@@ -1066,6 +1232,7 @@ export function createWorld(canvas, names, options = {}) {
         }
       } else {
         hadPlayer = false;
+        armDistance = 0;
         // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
         const p = ambientTime * 0.065;
         camera.position.set(
@@ -1093,6 +1260,11 @@ export function createWorld(canvas, names, options = {}) {
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
+      if (localAvatar) {
+        if (player) localAvatar.update(player);
+        localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
+        localAvatar.animate(camera, width, height, dt);
+      }
       actors.animate(camera, width, height, dt);
       renderer.info.reset();
       post.render(dt);

@@ -507,6 +507,115 @@ export function createNavigation(initialDistrict = null) {
     return list;
   }
 
+  function isCameraBlocked(x, north, y, radius = 0.24) {
+    ensureSpatialIndex();
+    const cell = cellAt(x, north);
+    if (!cell) return false;
+    const rSq = radius * radius;
+    const yLow = y - radius;
+    const yHigh = y + radius;
+    const low = Math.max(minH, levelAt(yLow - STEP_HEIGHT));
+    const high = Math.min(maxH, levelAt(yHigh));
+    const levels = cell.levels;
+    for (let h = low; h <= high; h++) {
+      const level = levels[h - minH];
+      if (!level) continue;
+      const boxes = level.boxes;
+      if (boxes) {
+        for (let i = 0; i < boxes.length; i++) {
+          const box = boxes[i];
+          if (box[5] <= yLow || box[4] >= yHigh) continue;
+          const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
+          const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
+          if (dx * dx + dn * dn < rSq) return true;
+        }
+      }
+      const obbs = level.obbs;
+      if (obbs) {
+        for (let i = 0; i < obbs.length; i++) {
+          const obb = obbs[i];
+          if (obb[7] <= yLow || obb[6] >= yHigh) continue;
+          const rx = x - obb[0];
+          const rn = north - obb[1];
+          const c = obb[4];
+          const s = obb[5];
+          const lx = rx * c + rn * s;
+          const ln = -rx * s + rn * c;
+          const cx = Math.max(Math.abs(lx) - obb[2], 0);
+          const cn = Math.max(Math.abs(ln) - obb[3], 0);
+          if (cx * cx + cn * cn < rSq) return true;
+        }
+      }
+      const circles = level.circles;
+      if (circles) {
+        for (let i = 0; i < circles.length; i++) {
+          const circle = circles[i];
+          if (circle[4] <= yLow || circle[3] >= yHigh) continue;
+          const dx = x - circle[0];
+          const dn = north - circle[1];
+          const r = circle[2] + radius;
+          if (dx * dx + dn * dn < r * r) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function clipCameraSegment(x0, n0, y0, x1, n1, y1, radius = 0.24) {
+    const dx = x1 - x0;
+    const dn = n1 - n0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dn, dy);
+    if (dist < 1e-4) return 1;
+    const steps = Math.max(1, Math.ceil(dist / 0.12));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (isCameraBlocked(x0 + dx * t, n0 + dn * t, y0 + dy * t, radius)) {
+        return Math.max(0, (i - 1) / steps);
+      }
+    }
+    return 1;
+  }
+
+  function findStandableOffset(
+    x,
+    north,
+    floor = 0,
+    { radii = [0, 1.0, 1.5, 2.2, 3.0], angles = 16, maxFloorDelta = 1.5 } = {},
+  ) {
+    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor)) return null;
+    for (let rIdx = 0; rIdx < radii.length; rIdx++) {
+      const radius = radii[rIdx];
+      if (!Number.isFinite(radius) || radius < 0) continue;
+      if (radius === 0) {
+        const candidateFloor = floorAt(x, north, floor);
+        if (
+          candidateFloor !== undefined &&
+          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+          canStand(x, north, candidateFloor)
+        ) {
+          return { x, north, floor: candidateFloor };
+        }
+        continue;
+      }
+      const steps = Math.max(1, Math.floor(angles));
+      for (let i = 0; i < steps; i++) {
+        const theta = (i * Math.PI * 2) / steps;
+        const cx = x + Math.sin(theta) * radius;
+        const cn = north + Math.cos(theta) * radius;
+        const candidateFloor = floorAt(cx, cn, floor);
+        if (
+          candidateFloor !== undefined &&
+          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+          canStand(cx, cn, candidateFloor)
+        ) {
+          return { x: cx, north: cn, floor: candidateFloor };
+        }
+      }
+    }
+    return null;
+  }
+
   return {
     setDistrict,
     isIndexed: () => indexed,
@@ -514,6 +623,8 @@ export function createNavigation(initialDistrict = null) {
     floorAt,
     canStand,
     moveFloor,
+    clipCameraSegment,
+    findStandableOffset,
     allTransitPlatforms,
   };
 }

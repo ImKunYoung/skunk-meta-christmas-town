@@ -12,7 +12,7 @@ import {
 } from '../shared/transit.js';
 import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
 
-export const TROLLEY_DOCK_DISTANCE = 7.0;
+const TROLLEY_DOCK_DISTANCE = 7.0;
 export const CABLE_DOCK_THRESHOLD = 0.05;
 // Smoothstep inverse of 0.05: 3u^2 - 2u^3 = 0.05 => u ≈ 0.13245, raw = 0.08 + u * 0.84 ≈ 0.19126
 const CABLE_DOCK_RAW = 0.08 + 0.13245 * 0.84;
@@ -356,7 +356,7 @@ export function createTransitSystem(scene) {
   const tmpLookTarget = new THREE.Vector3();
   const tmpRiderPos = new THREE.Vector3();
 
-  function update(time, dt, onStationChime) {
+  function update(time, dt, onStationChime, swayTime = time) {
     // Update all 3 circulating Vintage Trolleys
     for (const tr of trolleys) {
       if (tr.dwell > 0) {
@@ -409,9 +409,9 @@ export function createTransitSystem(scene) {
       cc.mesh.position.copy(tmpPos);
       const yaw = Math.atan2(tmpTan.x, tmpTan.z);
       cc.mesh.rotation.set(
-        Math.sin(time * 1.4 + cc.phase) * 0.025,
+        Math.sin(swayTime * 1.4 + cc.phase) * 0.025,
         yaw,
-        Math.cos(time * 1.15 + cc.phase) * 0.032,
+        Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
       );
     }
   }
@@ -445,7 +445,6 @@ export function createTransitSystem(scene) {
             x: dockedTr.pos.x,
             north: -dockedTr.pos.z,
             floor: st.platform[2],
-            maxDist: 12.0,
             label: t('prompt.boardTrolley', {
               vehicle: localizeTrolley(dockedTr),
               station: localizeStation(st),
@@ -465,8 +464,10 @@ export function createTransitSystem(scene) {
             x: st.track[0],
             north: st.track[1],
             floor: st.platform[2],
-            maxDist: 12.0,
-            label: `${localizeStation(st)} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+            label: t('transit.nextTrolleyEta', {
+              station: localizeStation(st),
+              seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
+            }),
           });
         }
       }
@@ -497,7 +498,6 @@ export function createTransitSystem(scene) {
               x: bestCar.pos.x,
               north: -bestCar.pos.z,
               floor: term.platform[2],
-              maxDist: 10.5,
               label: t('prompt.rideCableCar', {
                 line: localizeCableCar(line),
                 terminal: localizeTerminal(line.id, endKey, term.name),
@@ -516,8 +516,10 @@ export function createTransitSystem(scene) {
               x: term.platform[0],
               north: term.platform[1],
               floor: term.platform[2],
-              maxDist: 10.5,
-              label: `${localizeCableCar(line)} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+              label: t('transit.cableCarEta', {
+                line: localizeCableCar(line),
+                seconds: Math.max(1, Math.ceil(etaSeconds ?? 0)),
+              }),
             });
           }
         }
@@ -544,13 +546,16 @@ export function createTransitSystem(scene) {
       let nextStation = null;
       let bestDelta = Infinity;
       for (const st of trolleyStations) {
+        if (nearStation && st.id === nearStation.id) continue;
         const delta = (((st.t - tr.t) % 1) + 1) % 1;
         if (delta > 1e-4 && delta < bestDelta) {
           bestDelta = delta;
           nextStation = st;
         }
       }
-      if (!nextStation && trolleyStations.length > 0) nextStation = trolleyStations[0];
+      if (!nextStation && trolleyStations.length > 0) {
+        nextStation = trolleyStations.find((st) => st.id !== nearStation?.id) ?? trolleyStations[0];
+      }
       return {
         x: tmpRiderPos.x,
         north: -tmpRiderPos.z,
@@ -567,8 +572,11 @@ export function createTransitSystem(scene) {
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
     const cycle = (((cc.cycle ?? 0) % 2) + 2) % 2;
-    const nextStation =
-      cycle < 1
+    const nextStation = nearStation
+      ? nearStation.id === `${cc.lineId}:start`
+        ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
+        : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
+      : cycle < 1
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform };
     return {
@@ -580,16 +588,31 @@ export function createTransitSystem(scene) {
     };
   }
 
-  function getDisembarkPlatform(ride) {
-    const pose = getRiderPose(ride);
-    if (!pose.nearStation) return null;
+  function toPlatformDestination(station) {
+    if (!station || !Array.isArray(station.platform) || station.platform.length < 3) return null;
     return {
-      x: pose.nearStation.platform[0],
-      north: pose.nearStation.platform[1],
-      floor: pose.nearStation.platform[2],
-      id: pose.nearStation.id,
-      name: localizeStation(pose.nearStation),
+      x: station.platform[0],
+      north: station.platform[1],
+      floor: station.platform[2],
+      id: station.id,
+      name: localizeStation(station),
     };
+  }
+
+  function getDisembarkPlatform(ride, { allowFallback = false } = {}) {
+    const pose = getRiderPose(ride);
+    if (pose.nearStation) {
+      return toPlatformDestination(pose.nearStation);
+    }
+    if (allowFallback && pose.nextStation) {
+      return toPlatformDestination(pose.nextStation);
+    }
+    return null;
+  }
+
+  function getNextStationPlatform(ride) {
+    const pose = getRiderPose(ride);
+    return toPlatformDestination(pose.nextStation);
   }
 
   return {
@@ -597,5 +620,6 @@ export function createTransitSystem(scene) {
     nearestBoardable,
     getRiderPose,
     getDisembarkPlatform,
+    getNextStationPlatform,
   };
 }

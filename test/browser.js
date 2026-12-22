@@ -1,27 +1,26 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from 'playwright-core';
-import { createCityServer } from '../server/index.js';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import {
+  joinVisitor,
+  launchBrowser,
+  startCityServer,
+  waitForJoinReady,
+} from './helpers/browser.js';
+
+const require = createRequire(import.meta.url);
+const axeSource = await readFile(require.resolve('axe-core'), 'utf8');
 
 const evidence = new URL('../evidence/', import.meta.url);
 await mkdir(evidence, { recursive: true });
 const path = (name) => new URL(name + '.jpg', evidence);
 const timeout = 28_000;
 const errors = [];
-let service;
+let server;
 let browser;
-let origin;
 
-async function serve(port = 0) {
-  service = createCityServer();
-  service.http.listen(port, '127.0.0.1');
-  await once(service.http, 'listening');
-  origin = `http://127.0.0.1:${service.http.address().port}`;
-}
-
-async function visit(width = 1440, height = 900, touch = false) {
+async function visit(width = 1440, height = 900, touch = false, initScript = null) {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 1,
@@ -29,6 +28,7 @@ async function visit(width = 1440, height = 900, touch = false) {
     isMobile: touch,
   });
   const page = await context.newPage();
+  if (initScript) await page.addInitScript({ content: initScript });
   await page.addInitScript(() => {
     const contexts = [];
     window.__audioContexts = contexts;
@@ -50,18 +50,10 @@ async function visit(width = 1440, height = 900, touch = false) {
     ...['ciudad.glb', 'draco_decoder'].map((resource) =>
       page.waitForResponse((r) => r.url().includes(resource) && r.ok(), { timeout }),
     ),
-    page.goto(origin, { waitUntil: 'domcontentloaded' }),
+    page.goto(server.origin, { waitUntil: 'domcontentloaded' }),
   ]);
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
-    timeout,
-  });
+  await waitForJoinReady(page, { timeout });
   return { page, context };
-}
-
-async function join(page, name) {
-  await page.getByLabel('Your visitor name').fill(name);
-  await page.getByRole('button', { name: 'Cross the bridge' }).click();
-  await page.locator('#hud').waitFor({ state: 'visible', timeout });
 }
 
 function query(page, selector, pattern) {
@@ -266,6 +258,115 @@ async function maybeCapture(page, name) {
   await page.screenshot({ path: `${dir}/${name}.png` });
 }
 
+async function assertLocaleOptionContrast(page, selector, expectedLocale, label) {
+  await page.waitForFunction(
+    ([sel, locale]) => document.querySelector(sel)?.dataset.locale === locale,
+    [selector, expectedLocale],
+    { timeout },
+  );
+  const options = await page.locator(`${selector} .locale-opt`).evaluateAll((els) =>
+    els.map((el) => {
+      const style = getComputedStyle(el);
+      return {
+        lang: el.dataset.lang,
+        active: el.classList.contains('active'),
+        color: style.color,
+        opacity: style.opacity,
+        textDecorationLine: style.textDecorationLine,
+      };
+    }),
+  );
+  assert.equal(options.length, 2, `Expected 2 .locale-opt elements in ${selector} (${label})`);
+  for (const opt of options) {
+    assert.equal(
+      opt.opacity,
+      '1',
+      `Expected full opacity on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.opacity}`,
+    );
+    const shouldBeActive = opt.lang === expectedLocale;
+    assert.equal(
+      opt.active,
+      shouldBeActive,
+      `Expected active=${shouldBeActive} on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale})`,
+    );
+    assert.equal(
+      opt.color,
+      shouldBeActive ? 'rgb(246, 186, 112)' : 'rgb(192, 172, 190)',
+      `Expected accessible foreground color on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.color}`,
+    );
+    assert.equal(
+      opt.textDecorationLine.includes('underline'),
+      shouldBeActive,
+      `Expected underline=${shouldBeActive} on ${selector} .locale-opt[data-lang="${opt.lang}"] (${label}, locale=${expectedLocale}), got ${opt.textDecorationLine}`,
+    );
+  }
+  const contrast = await page.evaluate(async (sel) => {
+    const results = await window.axe.run(sel, {
+      runOnly: { type: 'rule', values: ['color-contrast'] },
+    });
+    return {
+      violations: results.violations.map((v) => ({
+        id: v.id,
+        nodes: v.nodes.map((n) => ({ target: n.target, failureSummary: n.failureSummary })),
+      })),
+      passes: results.passes.reduce((count, p) => count + p.nodes.length, 0),
+    };
+  }, selector);
+  assert.deepEqual(
+    contrast.violations,
+    [],
+    `Expected zero axe-core color-contrast violations on ${selector} (${label}, locale=${expectedLocale}): ${JSON.stringify(contrast.violations)}`,
+  );
+  if (selector === '#hud-locale-toggle') {
+    assert.ok(
+      contrast.passes >= 2,
+      `Expected axe-core color-contrast to pass both .locale-opt nodes in ${selector} (${label}, locale=${expectedLocale}), got ${contrast.passes} passes`,
+    );
+  }
+}
+
+async function localeOptionContrast() {
+  const session = await visit(390, 844, false, axeSource);
+  try {
+    const { page } = session;
+    for (const [width, height, tag] of [
+      [390, 844, 'mobile-390x844'],
+      [1280, 800, 'desktop-1280x800'],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'en', tag);
+      await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'ko', tag);
+      await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#arrival-locale-toggle', 'en', tag);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      document.querySelector('#visitor-name').value = 'Sol';
+      document.querySelector('#join-button').click();
+    });
+    await page.locator('#hud').waitFor({ state: 'visible', timeout });
+
+    for (const [width, height, tag] of [
+      [390, 844, 'mobile-390x844'],
+      [1280, 800, 'desktop-1280x800'],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
+      await page.locator('#hud-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'ko', tag);
+      await page.locator('#hud-locale-toggle').dispatchEvent('click');
+      await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
+    }
+  } finally {
+    await session.context.close();
+  }
+  console.log(
+    'Locale option contrast: verified opacity=1, active underline, and axe-core color-contrast passes for #arrival-locale-toggle and #hud-locale-toggle in en/ko at 1280x800 and 390x844.',
+  );
+}
+
 async function responsiveHud(mode = 'all') {
   if (mode === 'all' || mode === 'pointer') {
     const nonTouch = await visit(390, 844, false);
@@ -283,7 +384,7 @@ async function responsiveHud(mode = 'all') {
       );
       await maybeCapture(page, 'arrival-mobile-390');
 
-      await join(page, 'Elena');
+      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
 
       assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
       assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
@@ -332,7 +433,7 @@ async function responsiveHud(mode = 'all') {
     const touchCtx = await visit(390, 844, true);
     try {
       const { page } = touchCtx;
-      await join(page, 'Elena');
+      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
       await walkToPrompt(page);
       assert.equal(
         await page.locator('#spot-action kbd').count(),
@@ -456,7 +557,7 @@ async function mobileControls(saveEvidence = false) {
   const mobile = await visit(436, 748, true);
   const { page, context } = mobile;
   try {
-    await join(page, 'Mar');
+    await joinVisitor(page, { name: 'Mar', readyTimeout: timeout });
     assert.equal(await page.locator('#chat-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('#chat-body').isVisible(), false);
     await touchLayout(page);
@@ -512,7 +613,7 @@ async function noStorage({ page, context }) {
 }
 
 async function districtTour() {
-  const port = service.http.address().port;
+  const { port } = server;
   const a = await visit();
   const staticLangs = await a.page.evaluate(() => {
     const eyebrow = document.querySelector('.entry-eyebrow');
@@ -584,7 +685,7 @@ async function districtTour() {
     0,
     'Arrival input must not unlock audio before join',
   );
-  await join(a.page, 'Sol');
+  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
     text: document.querySelector('#route-name').textContent,
@@ -652,7 +753,7 @@ async function districtTour() {
   );
   await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
-  await join(b.page, 'Luna');
+  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
   await runTo(b.page, 'ArrowUp', 'cy', 9.5);
   await visibleName(a.page, 'Luna').waitFor({ timeout });
@@ -738,7 +839,7 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
-  await join(b.page, 'Luna');
+  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
@@ -748,7 +849,7 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   const c = await visit(1040, 720);
-  await join(c.page, 'Luna');
+  await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
   await query(a.page, '#presence-count', '2');
   assert.equal(await c.page.locator('#chat-log li').count(), 0);
   await noStorage(c);
@@ -860,12 +961,13 @@ async function districtTour() {
 
   await mobileControls(true);
   await responsiveHud();
+  await localeOptionContrast();
 
-  await service.stop();
+  await server.stop();
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
-  await serve(port);
+  server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
-  await join(a.page, 'Sol');
+  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);
@@ -876,21 +978,16 @@ async function districtTour() {
 }
 
 try {
-  await serve();
-  browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  server = await startCityServer();
+  browser = await launchBrowser();
   const responsiveArg = process.argv.find(
     (arg) => arg === '--responsive' || arg.startsWith('--responsive='),
   );
   if (process.argv.includes('--touch')) {
     await mobileControls();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--contrast')) {
+    await localeOptionContrast();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
@@ -898,5 +995,5 @@ try {
   } else await districtTour();
 } finally {
   if (browser) await browser.close();
-  if (service?.http.listening) await service.stop();
+  if (server) await server.stop();
 }
