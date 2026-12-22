@@ -128,6 +128,52 @@ test('projectNameplate skips projection when beyond maxDistSq and projects on-sc
   assert.equal(projectCalls, 2);
 });
 
+test('projectNameplate skips redundant label.hidden writes when visibility is unchanged', () => {
+  const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+  camera.position.set(0, 1.64, 0);
+  camera.lookAt(0, 1.64, -10);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+
+  let hidden = true;
+  let hiddenWrites = 0;
+  const label = {
+    style: { transform: '' },
+    get hidden() { return hidden; },
+    set hidden(v) {
+      hiddenWrites += 1;
+      hidden = Boolean(v);
+    },
+  };
+  const scratch = new Vector3();
+
+  // Already hidden and beyond maxDistSq -> 0 writes
+  projectNameplate(label, 0, 1.64, -20, camera, 1280, 720, 15 ** 2, scratch);
+  projectNameplate(label, 0, 1.64, -25, camera, 1280, 720, 15 ** 2, scratch);
+  assert.equal(label.hidden, true);
+  assert.equal(hiddenWrites, 0);
+
+  // Transition to visible -> 1 write, subsequent steady visible frames -> 0 additional writes
+  projectNameplate(label, 0, 1.64, -5, camera, 1280, 720, 15 ** 2, scratch);
+  assert.equal(label.hidden, false);
+  assert.equal(hiddenWrites, 1);
+
+  projectNameplate(label, 0, 1.64, -6, camera, 1280, 720, 15 ** 2, scratch);
+  projectNameplate(label, 0, 1.64, -7, camera, 1280, 720, 15 ** 2, scratch);
+  assert.equal(label.hidden, false);
+  assert.equal(hiddenWrites, 1);
+
+  // Transition back to hidden (behind camera) -> 1 write, steady hidden frames -> 0 additional writes
+  projectNameplate(label, 0, 1.64, 5, camera, 1280, 720, 15 ** 2, scratch);
+  assert.equal(label.hidden, true);
+  assert.equal(hiddenWrites, 2);
+
+  projectNameplate(label, 0, 1.64, 6, camera, 1280, 720, 15 ** 2, scratch);
+  projectNameplate(label, 0, 1.64, -20, camera, 1280, 720, 15 ** 2, scratch);
+  assert.equal(label.hidden, true);
+  assert.equal(hiddenWrites, 2);
+});
+
 test('createCharacter uses shared geometries, projects at 1.91m within 30m, and disposes only coat', () => {
   const prevDoc = globalThis.document;
   const { fakeDocument, namesContainer, appended } = createFakeDom();
