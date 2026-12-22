@@ -65,8 +65,9 @@ export function attachRoom(http, publicOrigin) {
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
     const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
+    const idBytes = Buffer.from(player.id, 'ascii');
     players.set(socket, {
-      player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
+      player, idBytes, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
     });
     send(socket, JSON.stringify({ type: 'welcome', self: player, players: existing }));
@@ -159,12 +160,23 @@ export function attachRoom(http, publicOrigin) {
     if (peer.voiceCredit < 1) return;
     peer.voiceCredit--;
 
+    let fullFrame = null;
     for (const [target, listener] of players) {
       if (target === socket || target.readyState !== WebSocket.OPEN || target.bufferedAmount >= VOICE_BACKLOG) continue;
       const volume = voiceVolume(peer.player, listener.player, peer.player.floor - listener.player.floor);
       if (!volume) continue;
+      if (volume === 255) {
+        if (!fullFrame) {
+          fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+          peer.idBytes.copy(fullFrame, 0);
+          fullFrame[VOICE_ID_BYTES] = 255;
+          data.copy(fullFrame, VOICE_HEADER_BYTES);
+        }
+        target.send(fullFrame);
+        continue;
+      }
       const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-      frame.write(peer.player.id, 0, VOICE_ID_BYTES, 'ascii');
+      peer.idBytes.copy(frame, 0);
       frame[VOICE_ID_BYTES] = volume;
       data.copy(frame, VOICE_HEADER_BYTES);
       target.send(frame);
