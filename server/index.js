@@ -5,7 +5,7 @@ import express from 'express';
 import { listenerAuthorities } from './addresses.js';
 import { attachRoom } from './room.js';
 
-export function createCityServer(publicOrigin = null) {
+export function createCityServer(publicOrigin = null, options = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -18,7 +18,7 @@ export function createCityServer(publicOrigin = null) {
   });
   app.use(express.static(fileURLToPath(new URL('../dist/', import.meta.url))));
   const http = createServer(app);
-  const closeRoom = attachRoom(http, publicOrigin);
+  const closeRoom = attachRoom(http, publicOrigin, options);
   return {
     http,
     stop() {
@@ -39,8 +39,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (configuredOrigin && (host !== '127.0.0.1' || publicOrigin?.protocol !== 'https:' || publicOrigin.href !== `${publicOrigin.origin}/`)) {
     throw new Error('PUBLIC_ORIGIN must be an HTTPS origin without a path and requires HOST=127.0.0.1.');
   }
+  const forwardedIpHeader = process.env.FORWARDED_IP_HEADER?.trim().toLowerCase() || undefined;
   const port = Number(process.env.PORT ?? 4173);
-  const { http, stop } = createCityServer(publicOrigin);
+  const { http, stop } = createCityServer(publicOrigin, forwardedIpHeader ? { forwardedIpHeader } : undefined);
   http.listen(port, host, () => console.log(`Land of the Dead — http://${host}:${http.address().port}`));
   process.once('SIGINT', () => void stop());
   process.once('SIGTERM', () => void stop());
