@@ -5,8 +5,8 @@ export const VOICE_ID_BYTES = 36; // Room UUID in ASCII.
 export const VOICE_HEADER_BYTES = VOICE_ID_BYTES + 1;
 export const VOICE_BACKLOG = 2_048;
 
-const FULL_VOLUME_METRES = 3;
-const SILENT_METRES = 12;
+export const FULL_VOLUME_METRES = 3;
+export const SILENT_METRES = 12;
 
 export function voiceVolume(a, b, heightDifference) {
   const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
