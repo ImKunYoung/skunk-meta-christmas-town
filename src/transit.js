@@ -12,7 +12,7 @@ import {
 } from '../shared/transit.js';
 import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
 
-export const TROLLEY_DOCK_DISTANCE = 7.0;
+const TROLLEY_DOCK_DISTANCE = 7.0;
 export const CABLE_DOCK_THRESHOLD = 0.05;
 // Smoothstep inverse of 0.05: 3u^2 - 2u^3 = 0.05 => u ≈ 0.13245, raw = 0.08 + u * 0.84 ≈ 0.19126
 const CABLE_DOCK_RAW = 0.08 + 0.13245 * 0.84;
