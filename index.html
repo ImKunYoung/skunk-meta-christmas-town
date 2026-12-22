@@ -52,7 +52,27 @@
             <button id="join-button" type="submit" disabled>Cross the bridge <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
         </form>
-        <div class="entry-status" role="status" id="entry-status">Lighting the city…</div>
+        <div class="entry-loading" id="entry-loading">
+          <div class="entry-status-row">
+            <div class="entry-status" role="status" aria-live="polite" id="entry-status">Downloading city…</div>
+            <span class="entry-progress-meta" id="entry-progress-meta">0% · 0.0 / 5.8 MB</span>
+          </div>
+          <div
+            id="entry-progress"
+            class="entry-progress"
+            role="progressbar"
+            aria-label="City loading progress"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div id="entry-progress-bar" class="entry-progress-bar"></div>
+          </div>
+          <div class="entry-actions">
+            <button id="retry-load" type="button" class="entry-retry" hidden>Retry</button>
+          </div>
+          <p class="entry-note" id="entry-note">Auto-reconnect preserves your place if your connection drops.</p>
+        </div>
       </section>
       <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span>COCO <b>·</b> A FAN-MADE WORLD</span></footer>
     </main>
@@ -111,6 +131,15 @@
         </aside>
       </div>
 
+      <div id="reconnect-banner" class="reconnect-banner plaque" role="status" aria-live="polite" hidden>
+        <span class="reconnect-dot" aria-hidden="true"></span>
+        <span id="reconnect-status" class="reconnect-status">Reconnecting…</span>
+        <div class="reconnect-actions">
+          <button id="reconnect-retry" type="button" class="reconnect-btn reconnect-btn-primary">Retry now</button>
+          <button id="reconnect-leave" type="button" class="reconnect-btn">Return to bridge</button>
+        </div>
+      </div>
+
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
@@ -120,5 +149,9 @@
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
       </div>
     </section>
+
+    <div id="webgl-notice" class="webgl-notice plaque" role="status" aria-live="assertive" hidden>
+      Graphics paused while WebGL resets. Rendering will resume automatically…
+    </div>
   </body>
 </html>

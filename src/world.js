@@ -19,6 +19,8 @@ const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
 const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+const GLB_BYTES = 6_110_976;
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 
 /**
  * Dreamlike Pixar *Coco* Fantasy Sky Dome:
@@ -618,7 +620,7 @@ function createWonderlandFireflies() {
   };
 }
 
-export function createWorld(canvas, names) {
+export function createWorld(canvas, names, options = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -674,15 +676,20 @@ export function createWorld(canvas, names) {
   post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.20));
   post.addPass(new OutputPass());
   const actors = new Map();
-  let width;
-  let height;
+  let width = 1;
+  let height = 1;
+  let contextLost = false;
   let yaw = 0;
   let pitch = START_PITCH;
   let stationChimeCb = null;
 
   function resize() {
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
+    const nextWidth = canvas.clientWidth;
+    const nextHeight = canvas.clientHeight;
+    if (!nextWidth || !nextHeight) return;
+    width = nextWidth;
+    height = nextHeight;
+    if (contextLost) return;
     renderer.setSize(width, height, false);
     post.setSize(width, height);
     camera.aspect = width / height;
@@ -692,19 +699,50 @@ export function createWorld(canvas, names) {
   resize();
   window.addEventListener('resize', resize);
 
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    contextLost = true;
+    options.onContextLost?.();
+  });
+
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    resize();
+    try {
+      renderer.compile(scene, camera);
+    } catch {
+      // Synthetic context restore events in tests may not reset driver state.
+    }
+    options.onContextRestored?.();
+  });
+
   return {
     get yaw() { return yaw; },
+    get contextLost() { return contextLost; },
+    get aspect() { return camera.aspect; },
     transit: transitSystem,
     npcs: npcSystem,
     onStationChime(cb) { stationChimeCb = cb; },
     nextMeetingSlide() { return screens.nextSlide(); },
-    async load() {
+    async load(onProgress) {
       const draco = new DRACOLoader().setDecoderPath({ js: dracoWrapper, wasm: dracoWasm }).setWorkerLimit(2);
+      const report = update => onProgress?.(update);
       try {
-        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+        report({ stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 });
+        const { scene: city } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, event => {
+          const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
+          const loaded = Math.min(total, event.loaded ?? 0);
+          const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+          report({ stage: 'download', loaded, total, ratio });
+        });
+        report({ stage: 'optimize', ratio: 0.92 });
+        await nextPaint();
         optimizeInstancing(city);
         scene.add(city);
+        report({ stage: 'compile', ratio: 0.97 });
+        await nextPaint();
         renderer.compile(scene, camera);
+        report({ stage: 'ready', ratio: 1 });
       } finally {
         draco.dispose();
       }
@@ -760,6 +798,7 @@ export function createWorld(canvas, names) {
       pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
     },
     frame(time, dt, player) {
+      if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;

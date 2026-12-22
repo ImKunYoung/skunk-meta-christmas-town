@@ -21,6 +21,10 @@ const names = get('names');
 const arrival = get('arrival');
 const hud = get('hud');
 const entryStatus = get('entry-status');
+const entryProgress = get('entry-progress');
+const entryProgressBar = get('entry-progress-bar');
+const entryProgressMeta = get('entry-progress-meta');
+const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
 const roster = get('roster');
@@ -33,7 +37,9 @@ const lookHint = get('look-hint');
 const routeName = get('route-name');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
+const chatForm = get('chat-form');
 const chatInput = get('chat-input');
+const chatSubmit = chatForm.querySelector('button[type="submit"]');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
 const joystick = get('joystick');
@@ -46,6 +52,11 @@ const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
+const reconnectBanner = get('reconnect-banner');
+const reconnectStatus = get('reconnect-status');
+const reconnectRetryButton = get('reconnect-retry');
+const reconnectLeaveButton = get('reconnect-leave');
+const webglNotice = get('webgl-notice');
 
 const keys = new Set();
 const others = new Map();
@@ -120,6 +131,16 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let sessionName = '';
+let resumeToken = null;
+let reconnectTimer = null;
+let reconnectAttempt = 0;
+let manualLeave = false;
+let rafId = null;
+let renderActive = false;
+let renderPaused = false;
+let worldLoaded = false;
+let loadingDistrict = false;
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -526,7 +547,44 @@ function say({ name, color, text }) {
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 
+function setChatEnabled(enabled) {
+  chatInput.disabled = !enabled;
+  chatSubmit.disabled = !enabled;
+  chatInput.placeholder = enabled ? 'Write a message…' : 'Reconnecting…';
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function showReconnectBanner(visible, message = '', { retryDisabled = false } = {}) {
+  reconnectBanner.hidden = !visible;
+  if (visible) {
+    reconnectStatus.textContent = message;
+    reconnectRetryButton.disabled = retryDisabled;
+  }
+}
+
 function arrive(packet) {
+  const wasInWorld = Boolean(self);
+  resumeToken = packet.resumeToken ?? null;
+  clearReconnectTimer();
+  reconnectAttempt = 0;
+  showReconnectBanner(false);
+  setChatEnabled(true);
+
+  if (wasInWorld) {
+    for (const id of others.keys()) {
+      voice?.forget(id);
+      world.remove(id);
+    }
+    others.clear();
+    if (riding) riding = null;
+  }
+
   self = packet.self;
   for (const player of packet.players) {
     others.set(player.id, player);
@@ -534,11 +592,15 @@ function arrive(packet) {
   }
   updatePresence();
   updatePlace();
-  setChatOpen(!coarsePointer.matches);
-  arrival.hidden = true;
-  hud.hidden = false;
-  document.body.classList.add('in-world');
-  window.scrollTo(0, 0);
+  if (wasInWorld) {
+    showToast('Reconnected', packet.resumed ? 'Restored your place in the city.' : 'Back in the district.');
+  } else {
+    setChatOpen(!coarsePointer.matches);
+    arrival.hidden = true;
+    hud.hidden = false;
+    document.body.classList.add('in-world');
+    window.scrollTo(0, 0);
+  }
 }
 
 function showMic(state, message = '') {
@@ -551,6 +613,12 @@ function showMic(state, message = '') {
 function returnToLanding(message) {
   clearInput();
   releaseLook();
+  clearReconnectTimer();
+  reconnectAttempt = 0;
+  resumeToken = null;
+  sessionName = '';
+  showReconnectBanner(false);
+  setChatEnabled(true);
   voice?.close();
   voice = undefined;
   socket = undefined;
@@ -578,30 +646,80 @@ function returnToLanding(message) {
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
-  entryButton.disabled = false;
+  entryButton.disabled = !worldLoaded;
+  entryStatus.classList.remove('is-error');
   entryStatus.textContent = message;
   visitorName.focus({ preventScroll: true });
 }
 
-get('join-form').addEventListener('submit', event => {
-  event.preventDefault();
-  cocoAudio.unlock();
-  const name = visitorName.value.trim();
-  if (!name || socket || entryButton.disabled) return;
-  entryButton.disabled = true;
-  entryStatus.textContent = 'Opening the arrival gate…';
+function leaveDistrict(message) {
+  manualLeave = true;
+  clearReconnectTimer();
+  resumeToken = null;
+  sessionName = '';
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
+  const activeSocket = socket;
+  socket = undefined;
+  activeSocket?.close(1000);
+  returnToLanding(message);
+  manualLeave = false;
+}
+
+function scheduleReconnect(reason = 'Connection interrupted.') {
+  clearReconnectTimer();
+  const delayMs = Math.min(15_000, 1_000 * (2 ** reconnectAttempt));
+  const seconds = Math.max(1, Math.ceil(delayMs / 1_000));
+  reconnectAttempt += 1;
+  setChatEnabled(false);
+  showReconnectBanner(true, `${reason} Reconnecting in ${seconds}s…`, { retryDisabled: false });
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!self || manualLeave) return;
+    connectRoom({ reconnecting: true });
+  }, delayMs);
+}
+
+function connectRoom({ reconnecting = false } = {}) {
+  if (!sessionName || socket) return;
+  clearReconnectTimer();
+  if (reconnecting) {
+    setChatEnabled(false);
+    showReconnectBanner(true, 'Reconnecting to the district…', { retryDisabled: true });
+  } else {
+    entryButton.disabled = true;
+    entryStatus.classList.remove('is-error');
+    entryStatus.textContent = 'Opening the arrival gate…';
+  }
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
   voice = createVoice(connection, showMic);
-  connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
+  connection.addEventListener('open', () => {
+    if (connection !== socket) return;
+    const payload = resumeToken
+      ? { type: 'join', name: sessionName, resumeToken }
+      : { type: 'join', name: sessionName };
+    connection.send(JSON.stringify(payload));
+  });
   connection.addEventListener('close', () => {
-    if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
+    if (connection !== socket) return;
+    socket = undefined;
+    voice?.close();
+    voice = undefined;
+    if (manualLeave) {
+      manualLeave = false;
+      return;
+    }
+    if (!self) {
+      returnToLanding('The local district could not be reached. Try again.');
+      return;
+    }
+    scheduleReconnect('Connection interrupted.');
   });
   connection.addEventListener('message', event => {
     if (connection !== socket) return;
     if (event.data instanceof ArrayBuffer) {
-      voice.receive(event.data);
+      voice?.receive(event.data);
       return;
     }
     const packet = JSON.parse(event.data);
@@ -610,8 +728,15 @@ get('join-form').addEventListener('submit', event => {
         arrive(packet);
         break;
       case 'error':
-        connection.close();
-        returnToLanding(packet.message);
+        if (!self) {
+          manualLeave = true;
+          connection.close();
+          returnToLanding(packet.message);
+          manualLeave = false;
+        } else {
+          connection.close();
+          scheduleReconnect(packet.message || 'Could not reconnect.');
+        }
         break;
       case 'join':
         others.set(packet.player.id, packet.player);
@@ -622,7 +747,7 @@ get('join-form').addEventListener('submit', event => {
         world.update(packet);
         break;
       case 'leave':
-        voice.forget(packet.id);
+        voice?.forget(packet.id);
         others.delete(packet.id);
         world.remove(packet.id);
         updatePresence();
@@ -638,6 +763,18 @@ get('join-form').addEventListener('submit', event => {
         break;
     }
   });
+}
+
+get('join-form').addEventListener('submit', event => {
+  event.preventDefault();
+  cocoAudio.unlock();
+  const name = visitorName.value.trim();
+  if (!name || socket || entryButton.disabled) return;
+  manualLeave = false;
+  sessionName = name;
+  resumeToken = null;
+  reconnectAttempt = 0;
+  connectRoom({ reconnecting: false });
 });
 
 micButton.addEventListener('click', () => void voice?.toggle());
@@ -649,16 +786,31 @@ window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true
 window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 
 get('leave').addEventListener('click', () => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
-  socket?.close(1000);
-  returnToLanding('You left the district. Cross again any time.');
+  leaveDistrict('You left the district. Cross again any time.');
 });
 
-get('chat-form').addEventListener('submit', event => {
+reconnectRetryButton.addEventListener('click', () => {
+  if (!self || socket) return;
+  reconnectAttempt = 0;
+  connectRoom({ reconnecting: true });
+});
+
+reconnectLeaveButton.addEventListener('click', () => {
+  leaveDistrict('Returned to the bridge. Cross again any time.');
+});
+
+window.addEventListener('online', () => {
+  if (self && !socket && !manualLeave && !reconnectBanner.hidden) {
+    reconnectAttempt = 0;
+    connectRoom({ reconnecting: true });
+  }
+});
+
+chatForm.addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
-  if (!text || socket?.readyState !== WebSocket.OPEN || now - lastMessage < 430) return;
+  if (!text || chatInput.disabled || socket?.readyState !== WebSocket.OPEN || now - lastMessage < 430) return;
   lastMessage = now;
   socket.send(JSON.stringify({ type: 'chat', text }));
   chatInput.value = '';
@@ -853,6 +1005,8 @@ function walk(dt, time) {
 let previous;
 let started;
 function tick(time) {
+  rafId = null;
+  if (renderPaused) return;
   started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
@@ -863,27 +1017,156 @@ function tick(time) {
     self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },
     world.npcs.getAgents(),
   );
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
+}
+
+function startRenderLoop() {
+  if (!renderActive || renderPaused || rafId !== null) return;
+  previous = undefined;
+  rafId = requestAnimationFrame(tick);
+}
+
+function pauseRenderLoop() {
+  renderPaused = true;
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  webglNotice.hidden = false;
+}
+
+function resumeRenderLoop() {
+  renderPaused = false;
+  webglNotice.hidden = true;
+  startRenderLoop();
+}
+
+function formatMegabytes(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function updateLoadProgress(progress) {
+  entryStatus.classList.remove('is-error');
+  retryLoadButton.hidden = true;
+  if (progress.stage === 'download') {
+    const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
+    const pct = Math.round(ratio * 90);
+    entryStatus.textContent = 'Downloading city…';
+    entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'optimize') {
+    const pct = 92;
+    entryStatus.textContent = 'Optimizing instances…';
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'compile') {
+    const pct = 97;
+    entryStatus.textContent = 'Compiling shaders…';
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'ready') {
+    entryProgress.setAttribute('aria-valuenow', '100');
+    entryProgressBar.style.width = '100%';
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
+  }
+}
+
+function classifyStartupError(error, phase) {
+  if (phase === 'webgl') {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
+  if (detail.includes('webgl')) {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  if (detail.includes('draco') || detail.includes('wasm') || detail.includes('webassembly') || detail.includes('decode')) {
+    return {
+      retryable: true,
+      message: 'Could not decode the city model. Check your connection and try again.',
+    };
+  }
+  if (
+    error instanceof TypeError
+    || error instanceof ProgressEvent
+    || detail.includes('fetch')
+    || detail.includes('network')
+    || detail.includes('http')
+    || detail.includes('status')
+    || detail.includes('load')
+    || detail.includes('abort')
+    || detail.includes('timeout')
+  ) {
+    return {
+      retryable: true,
+      message: 'Could not download the city over the network. Check your connection and try again.',
+    };
+  }
+  return {
+    retryable: true,
+    message: 'Could not load the city right now. Try again in a moment.',
+  };
 }
 
 async function openDistrict() {
+  if (loadingDistrict || worldLoaded) return;
+  loadingDistrict = true;
+  let phase = 'webgl';
+  retryLoadButton.hidden = true;
+  entryButton.disabled = true;
+  entryStatus.classList.remove('is-error');
   try {
-    world = createWorld(canvas, names);
-    world.onStationChime((tr, st) => {
-      if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
-        playBell();
-        if (riding?.vehicle === tr) {
-          showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
+    if (!world) {
+      world = createWorld(canvas, names, {
+        onContextLost: pauseRenderLoop,
+        onContextRestored: resumeRenderLoop,
+      });
+      world.onStationChime((tr, st) => {
+        if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
+          playBell();
+          if (riding?.vehicle === tr) {
+            showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
+          }
         }
-      }
-    });
-    await world.load();
-    requestAnimationFrame(tick);
+      });
+    }
+    phase = 'load';
+    await world.load(updateLoadProgress);
+    worldLoaded = true;
+    renderActive = true;
+    startRenderLoop();
     entryButton.disabled = false;
-    entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
   } catch (error) {
     console.error('Could not load the city:', error);
-    entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
+    const classified = classifyStartupError(error, phase);
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    entryStatus.classList.add('is-error');
+    entryStatus.textContent = classified.message;
+    retryLoadButton.hidden = !classified.retryable;
+  } finally {
+    loadingDistrict = false;
   }
 }
+
+retryLoadButton.addEventListener('click', () => {
+  void openDistrict();
+});
+
 void openDistrict();
