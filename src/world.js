@@ -14,27 +14,41 @@ import {
   benches as benchDefs,
   doorwayCount,
   events as eventDefs,
-  fountains as fountainDefs,
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
-
-export { createSkyLanterns, createFountainSparkles, createWonderlandFireflies };
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
 const FIRST_PERSON_FOV = 65;
 const VISTA_FOV = 58;
 const START_PITCH = 0.045;
-export const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
+const GLB_BYTES = 6_110_976;
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 
 export function preloadCity() {
   const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
-  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL);
+  let progressListener = null;
+  let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
+  const emit = update => {
+    lastProgress = update;
+    progressListener?.(update);
+  };
+  const promise = new GLTFLoader().setDRACOLoader(draco).loadAsync(GLB_URL, event => {
+    const total = event.lengthComputable && event.total > 0 ? event.total : GLB_BYTES;
+    const loaded = Math.min(total, event.loaded ?? 0);
+    const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+    emit({ stage: 'download', loaded, total, ratio });
+  });
   promise.catch(() => {});
   return {
     draco,
     promise,
+    setProgressListener(cb) {
+      progressListener = cb;
+      if (cb && lastProgress) cb(lastProgress);
+    },
     dispose() {
       draco.dispose();
       promise.finally(() => draco.dispose()).catch(() => {});
@@ -263,7 +277,7 @@ function createSoaringAlebrijes(scene) {
  * Interactive 3D Presentation Screens mounted inside BOTH Meeting Rooms!
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
-export function buildPresentationSlides(locale = getLocale()) {
+function buildPresentationSlides(locale = getLocale()) {
   const npcCount = npcDefs.length;
   const eventCount = eventDefs.length;
   const benchCount = benchDefs.length;
@@ -597,7 +611,7 @@ function createFireworks() {
 }
 
 
-export function createWorld(canvas, names) {
+export function createWorld(canvas, names, options = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -655,15 +669,20 @@ export function createWorld(canvas, names) {
   post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.20));
   post.addPass(new OutputPass());
   const actors = new Map();
-  let width;
-  let height;
+  let width = 1;
+  let height = 1;
+  let contextLost = false;
   let yaw = 0;
   let pitch = START_PITCH;
   let stationChimeCb = null;
 
   function resize() {
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
+    const nextWidth = canvas.clientWidth;
+    const nextHeight = canvas.clientHeight;
+    if (!nextWidth || !nextHeight) return;
+    width = nextWidth;
+    height = nextHeight;
+    if (contextLost) return;
     renderer.setSize(width, height, false);
     post.setSize(width, height);
     camera.aspect = width / height;
@@ -678,10 +697,38 @@ export function createWorld(canvas, names) {
   resize();
   window.addEventListener('resize', resize);
 
+  let contextHandlers = {
+    onContextLost: options.onContextLost,
+    onContextRestored: options.onContextRestored,
+  };
+
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    contextLost = true;
+    contextHandlers.onContextLost?.();
+  });
+
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    resize();
+    try {
+      renderer.compile(scene, camera);
+    } catch {
+      // Synthetic context restore events in tests may not reset driver state.
+    }
+    contextHandlers.onContextRestored?.();
+  });
+
   return {
     get yaw() { return yaw; },
+    get contextLost() { return contextLost; },
+    get aspect() { return camera.aspect; },
+    get pitch() { return pitch; },
     get transit() { return transitSystem; },
     get npcs() { return npcSystem; },
+    setContextHandlers(handlers = {}) {
+      contextHandlers = { ...contextHandlers, ...handlers };
+    },
     initDistrict() {
       if (districtInitialized) return;
       districtInitialized = true;
@@ -700,14 +747,23 @@ export function createWorld(canvas, names) {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
     },
-    async load(pendingCity = preloadCity()) {
-      const { draco, promise } = pendingCity;
+    async load(pendingCity = preloadCity(), onProgress) {
+      const { draco, promise, setProgressListener } = pendingCity;
+      const report = update => onProgress?.(update);
       try {
+        setProgressListener?.(report);
         const { scene: city } = await promise;
+        setProgressListener?.(null);
+        report({ stage: 'optimize', ratio: 0.92 });
+        await nextPaint();
         optimizeInstancing(city);
         scene.add(city);
+        report({ stage: 'compile', ratio: 0.97 });
+        await nextPaint();
         renderer.compile(scene, camera);
+        report({ stage: 'ready', ratio: 1 });
       } finally {
+        setProgressListener?.(null);
         draco.dispose();
       }
     },
@@ -744,6 +800,9 @@ export function createWorld(canvas, names) {
     update(player) {
       actors.get(player.id)?.update(player);
     },
+    setVoice(id, state) {
+      actors.get(id)?.setVoice(state);
+    },
     showBubble(id, text, kind = 'chat') {
       actors.get(id)?.showBubble(text, kind);
     },
@@ -763,9 +822,15 @@ export function createWorld(canvas, names) {
       eyeHeight = EYE_HEIGHT;
       targetMood = 'outdoor';
     },
+    turnBy(dYaw, dPitch = 0) {
+      yaw = (yaw + dYaw) % (Math.PI * 2);
+      pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
+    },
+    resetPitch() {
+      pitch = START_PITCH;
+    },
     look(dx, dy) {
-      yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
-      pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
+      this.turnBy(dx * 0.0045, -dy * 0.004);
     },
     faceToward(fromX, fromNorth, targetX, targetNorth) {
       const dx = targetX - fromX;
@@ -775,6 +840,7 @@ export function createWorld(canvas, names) {
       return yaw;
     },
     frame(ambientTime, ambientDt, dt, player) {
+      if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
@@ -819,10 +885,10 @@ export function createWorld(canvas, names) {
       sky.position.copy(camera.position);
       sky.material.uniforms.elapsed.value = ambientTime;
       petals.material.uniforms.elapsed.value = ambientTime;
-      lanterns.update(ambientTime, ambientDt);
+      lanterns.update(ambientTime);
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
-      fireflies.update(ambientTime, ambientDt);
+      fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);

@@ -14,13 +14,11 @@ import {
 } from './locale-data.js';
 
 export const STORAGE_KEY = 'coco-locale';
-export const SUPPORTED_LOCALES = ['en', 'ko'];
 
 export const MESSAGES = {
   en: {
     'doc.title': 'Coco · Land of the Dead',
     'world.ariaLabel': 'The three-dimensional Land of the Dead',
-    'hud.ariaLabel': 'Visitor controls',
     'arrival.titleHtml': 'Land of<br />the <em>Dead</em>',
     'arrival.tagline': 'Follow the marigolds.',
     'arrival.copy': 'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
@@ -43,6 +41,8 @@ export const MESSAGES = {
     'hud.youSuffix': ' (you)',
     'hud.musicOn': 'Music on',
     'hud.musicOff': 'Music off',
+    'hud.voiceOn': 'Voice on',
+    'hud.voiceOff': 'Voice off',
     'hud.micOn': 'Mic on',
     'hud.micOff': 'Mic off',
     'hud.micPending': 'Mic…',
@@ -85,6 +85,11 @@ export const MESSAGES = {
     'voice.disconnected': 'Microphone disconnected.',
     'voice.denied': 'Microphone permission denied.',
     'voice.failed': 'Could not start the microphone.',
+    'voice.rangeHint': 'Voice carries {full}–{silent} m',
+    'voice.micOnRange': 'Mic on · Voice carries {full}–{silent} m',
+    'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
+    'voice.speaking': 'Speaking',
+    'voice.micOn': 'Microphone on',
     'transit.trolleyName': 'Trolley',
     'transit.cableCarName': 'Cable Car',
     'transit.ridingTrolley': 'Tranvía · Riding the Trolley',
@@ -125,7 +130,6 @@ export const MESSAGES = {
   ko: {
     'doc.title': '코코 · 죽은 자들의 땅',
     'world.ariaLabel': '3차원 죽은 자들의 땅',
-    'hud.ariaLabel': '방문자 조작 패널',
     'arrival.titleHtml': '죽은 자들의<br /><em>땅</em>',
     'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
     'arrival.copy': '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
@@ -148,6 +152,8 @@ export const MESSAGES = {
     'hud.youSuffix': ' (나)',
     'hud.musicOn': '음악 켜짐',
     'hud.musicOff': '음악 꺼짐',
+    'hud.voiceOn': '음성 켜짐',
+    'hud.voiceOff': '음성 꺼짐',
     'hud.micOn': '마이크 켜짐',
     'hud.micOff': '마이크 꺼짐',
     'hud.micPending': '마이크…',
@@ -190,6 +196,11 @@ export const MESSAGES = {
     'voice.disconnected': '마이크 연결이 끊겼습니다.',
     'voice.denied': '마이크 권한이 거부되었습니다.',
     'voice.failed': '마이크를 시작할 수 없습니다.',
+    'voice.rangeHint': '음성 전달 범위 {full}–{silent} m',
+    'voice.micOnRange': '마이크 켜짐 · 음성 전달 범위 {full}–{silent} m',
+    'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
+    'voice.speaking': '말하는 중',
+    'voice.micOn': '마이크 켜짐',
     'transit.trolleyName': '트램',
     'transit.cableCarName': '케이블카',
     'transit.ridingTrolley': '코코 트램 탑승 중',
@@ -236,7 +247,6 @@ function normalizeLocale(value) {
   const tag = value.trim().toLowerCase();
   if (!tag) return null;
   if (tag === 'ko' || tag.startsWith('ko-')) return 'ko';
-  if (tag === 'en' || tag.startsWith('en-')) return 'en';
   return null;
 }
 
@@ -435,11 +445,8 @@ export {
   BENCH_NAME_EN,
   CABLECAR_LABELS,
   EVENT_EN,
-  EVENT_KO_TITLE,
   NPC_EN,
-  REGION_LABELS,
   SPOT_EN,
   SPOT_KO,
   STATION_LABELS,
-  TROLLEY_LABELS,
 };
