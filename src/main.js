@@ -1,5 +1,6 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { getLocale, getRegionCaption, onLocaleChange, setLocale, t } from './i18n.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
@@ -46,6 +47,7 @@ const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
+const langToggles = [get('arrival-lang-toggle'), get('hud-lang-toggle')].filter(Boolean);
 
 const keys = new Set();
 const others = new Map();
@@ -56,51 +58,6 @@ const walkKeys = new Set([
   'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
 ]);
-
-const captions = {
-  'Marigold Bridge': 'Puente de Flores · 마리골드 다리',
-  'Arrival Gate': 'Puerta de Llegada · 입국 관문',
-  'Arrival Checkpoint': 'Aduana · 입국 검문소 (실내)',
-  'Lantern Street': 'Calle de las Luces · 등불 거리',
-  'Plaza of Memories': 'Plaza de los Recuerdos · 추억 광장',
-  'Palacio de los Recuerdos': 'Palacio · 추억의 궁전 (실내)',
-  'Belfry Walk': 'Paseo del Campanario · 종탑 길',
-  'Belfry Court': 'Patio del Campanario · 종탑 안뜰',
-  'Terrace Stair': 'Escalinata · 테라스 계단',
-  'Lantern Quarter': 'Barrio de las Luces · 랜턴 지구',
-  'West Gallery': 'Galería Poniente · 서쪽 회랑',
-  'East Gallery': 'Galería Oriente · 동쪽 회랑',
-  'Sky Stair': 'Escalera del Cielo · 하늘 계단',
-  'Crown Overlook': 'Mirador de la Corona · 왕관 전망대',
-  'Lower City': 'Ciudad Baja · 아래 도시',
-  'Hillside Stair': 'Escalinata de la Ladera · 언덕 계단',
-  'Lantern Balcony': 'Balcón de las Luces · 발코니',
-  'Crown Stair': 'Escalinata de la Corona · 왕관 계단',
-  'Estación Central': 'Estación Central · 중앙 기차역',
-  'Estación Mercado Oeste': 'Estación Oeste · 서쪽 트램역',
-  'Estación Panteón Norte': 'Estación Norte · 북쪽 성소역',
-  'Teleférico Corona': 'Teleférico · 스카이 케이블카 승강장',
-  'Supermercado Cempasúchil · 코코 슈퍼마켓': 'Supermercado · 코코 슈퍼마켓 (실내)',
-  'Mercado Express · 서쪽 슈퍼마켓': 'Mercado Express · 서쪽 마트 (실내)',
-  'Casa del Consejo · 대회의실 센터': 'Casa del Consejo · 대회의실 (실내)',
-  'Sala Mirador · 스카이 전망 회의실': 'Sala Mirador · 전망 회의실 (실내)',
-  'Café Marigold': 'Café Marigold · 카페 마리골드',
-  'Café de la Estación · 중앙역 카페': 'Café Estación · 중앙역 카페',
-  'Panadería & Café Abuelita': 'Panadería Abuelita · 할머니 빵집 카페',
-  'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · 절벽 전망 카페',
-  'Café Estrella Norte · 별빛 카페': 'Café Estrella · 별빛 카페',
-  'Café de las Velas · 촛불 성소 카페': 'Café de las Velas · 촛불 성소 카페',
-  'Chocolatería del Acantilado': 'Chocolatería · 절벽 초콜릿 카페',
-  'Chocolatería del Acantilado · 절벽 초콜릿 카페': 'Chocolatería · 절벽 초콜릿 카페 (실내)',
-  'Café Mirador de las Estrellas · 별빛 정상 카페': 'Café Estrellas · 별빛 정상 카페',
-  'Gran Panteón de las Velas': 'Gran Panteón · 촛불 묘지 성소',
-  'Mausoleo de las Velas': 'Mausoleo · 촛불 마우솔레움 (실내)',
-  'Plaza de la Música': 'Plaza de la Música · 피에스타 음악당',
-  'Mirador de las Estrellas': 'Mirador Estrellas · 별빛 정상',
-  'Cenote Crystal Cave': 'Gruta del Cenote · 발광 수정 동굴',
-  'Marigold Vault Tunnel': 'Túnel de Cempasúchil · 메리골드 터널',
-  'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
-};
 
 const cocoAudio = createCocoAudio();
 let world;
@@ -120,6 +77,55 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let entryStatusState = { key: 'arrival.statusLoading', text: '' };
+let micState = 'off';
+let micMessage = '';
+let pointerLockedOnce = false;
+
+function setEntryStatus(keyOrMessage, isRaw = false) {
+  if (isRaw) {
+    entryStatusState = { key: null, text: keyOrMessage };
+    entryStatus.textContent = keyOrMessage;
+    return;
+  }
+  entryStatusState = { key: keyOrMessage, text: '' };
+  entryStatus.textContent = t(keyOrMessage);
+}
+
+function updateLookHint() {
+  const locked = document.pointerLockElement === canvas;
+  lookHint.textContent = locked
+    ? t('controls.lookLocked')
+    : pointerLockedOnce
+      ? t('controls.lookUnlocked')
+      : t('controls.lookInitial');
+}
+
+function applyTranslations() {
+  const locale = getLocale();
+  document.title = t('meta.title');
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    el.textContent = t(el.dataset.i18n);
+  }
+  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+    el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder));
+  }
+  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
+    el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
+  }
+  for (const btn of langToggles) {
+    btn.dataset.locale = locale;
+  }
+  entryStatus.textContent = entryStatusState.key ? t(entryStatusState.key) : entryStatusState.text;
+  updateAudioButton();
+  showMic(micState, micMessage);
+  setChatOpen(!chatBody.hidden);
+  updateLookHint();
+  if (self) {
+    updatePresence();
+    updatePlace(true);
+  }
+}
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -133,7 +139,7 @@ function updateAudioButton() {
   const on = !cocoAudio.muted;
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
-  audioLabel.textContent = on ? 'Music on' : 'Music off';
+  audioLabel.textContent = t(on ? 'hud.audioOn' : 'hud.audioOff');
 }
 
 function showToast(title, detail) {
@@ -167,8 +173,10 @@ function checkInteractions() {
   if (riding) {
     const pose = world.transit.getRiderPose(riding);
     const label = pose.nearStation
-      ? `Disembark at ${pose.nearStation.name}`
-      : `Exit ${riding.kind === 'trolley' ? 'Trolley' : 'Cable Car'} (Nearest Station)`;
+      ? t('prompt.disembarkAt', { station: pose.nearStation.name })
+      : t('prompt.exitVehicle', {
+        vehicle: t(riding.kind === 'trolley' ? 'transit.trolleyName' : 'transit.cableCarName'),
+      });
     setPrompt({ type: 'disembark', label });
     world.setMood('outdoor');
     return;
@@ -224,13 +232,17 @@ function checkInteractions() {
 
   // 4. Priority for [E] Prompt: Sit Stand-Up -> Transit Boarding -> Bench Seat -> Talk to NPC -> Spot Action!
   if (sitting) {
-    setPrompt({ type: 'stand', label: 'Stand up' });
+    setPrompt({ type: 'stand', label: t('prompt.standUp') });
     return;
   }
 
   const boardable = world.transit.nearestBoardable(x, north, floor);
   if (boardable) {
-    setPrompt({ type: 'board', boardable, label: boardable.label });
+    const label = t(
+      boardable.kind === 'trolley' ? 'prompt.boardTrolley' : 'prompt.rideCableCar',
+      { vehicle: boardable.vehicle.name, station: boardable.station.name },
+    );
+    setPrompt({ type: 'board', boardable, label });
     return;
   }
 
@@ -252,16 +264,16 @@ function checkInteractions() {
   // Nearest Coco Skeleton NPC
   const npc = world.npcs.nearestNpc(x, north, floor, 3.6);
   if (npc) {
-    setPrompt({ type: 'npc', npc, label: `Talk to ${npc.def.name} (${npc.def.role})` });
+    setPrompt({ type: 'npc', npc, label: t('prompt.talkNpc', { name: npc.def.name, role: npc.def.role }) });
     return;
   }
 
   // Nearest Interactive Spot Action
   if (nearestSpot) {
     let label = nearestSpot.action;
-    if (nearestSpot.kind === 'fitness' && gymReps > 0) label = `${nearestSpot.action} (${gymReps} reps)`;
-    else if (nearestSpot.kind === 'shrine' && candlesLit > 0) label = `${nearestSpot.action} (${candlesLit} lit)`;
-    else if (nearestSpot.kind === 'supermarket' && marketSamples > 0) label = `${nearestSpot.action} (${marketSamples})`;
+    if (nearestSpot.kind === 'fitness' && gymReps > 0) label = t('prompt.fitnessReps', { action: nearestSpot.action, count: gymReps });
+    else if (nearestSpot.kind === 'shrine' && candlesLit > 0) label = t('prompt.shrineCandles', { action: nearestSpot.action, count: candlesLit });
+    else if (nearestSpot.kind === 'supermarket' && marketSamples > 0) label = t('prompt.marketSamples', { action: nearestSpot.action, count: marketSamples });
     setPrompt({ type: 'spot', spot: nearestSpot, label });
     return;
   }
@@ -276,7 +288,7 @@ function triggerInteraction() {
   if (act.type === 'stand') {
     sitting = false;
     world.setSitting(false);
-    showToast('자리에서 일어났습니다', '환상의 도시 탐험을 계속해 보세요!');
+    showToast(t('toast.standTitle'), t('toast.standDetail'));
     checkInteractions();
     return;
   }
@@ -292,8 +304,8 @@ function triggerInteraction() {
       socket.send(JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id }));
     }
     showToast(
-      b.kind === 'trolley' ? `탑승 완료 · ${b.vehicle.name}` : `케이블카 탑승 · ${b.vehicle.name}`,
-      '마우스로 360° 야경을 둘러보세요! 내리려면 E 키를 누르세요.',
+      t(b.kind === 'trolley' ? 'toast.boardTrolleyTitle' : 'toast.boardCableCarTitle', { vehicle: b.vehicle.name }),
+      t('toast.boardDetail'),
     );
     checkInteractions();
     return;
@@ -316,7 +328,7 @@ function triggerInteraction() {
         angle: self.angle,
       }));
     }
-    showToast(`하차 완료 · ${dest.name}`, '안전하게 승강장에 내렸습니다.');
+    showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
     updatePlace();
     return;
   }
@@ -328,7 +340,7 @@ function triggerInteraction() {
     dirty = true;
     world.celebrate('lanterns', self.x, self.north, self.floor);
     playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
-    showToast(act.bench.name, '잠시 앉아 반짝이는 코코 야경과 밤하늘을 감상하며 쉬고 있습니다.');
+    showToast(act.bench.name, t('toast.benchDetail'));
     checkInteractions();
     return;
   }
@@ -351,9 +363,9 @@ function triggerInteraction() {
       if (sitting) {
         world.celebrate(spot.event, self.x, self.north, self.floor);
         playNotes([293.66, 369.99, 440.0, 587.33]);
-        showToast(spot.name, spot.kind === 'cafe' ? '따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.' : '촛불 야경을 보며 여유롭게 휴식 중입니다.');
+        showToast(spot.name, t(spot.kind === 'cafe' ? 'toast.cafeSitDetail' : 'toast.spotSitDetail'));
       } else {
-        showToast(spot.name, '자리에서 일어났습니다.');
+        showToast(spot.name, t('toast.spotStandDetail'));
       }
       checkInteractions();
       return;
@@ -362,14 +374,14 @@ function triggerInteraction() {
       const title = world.nextMeetingSlide();
       playBell();
       world.celebrate('meeting_slide', self.x, self.north, self.floor);
-      showToast('회의실 프레젠테이션 전환', `현재 슬라이드: ${title} (테이블 의자에서 E 키로 착석 가능!)`);
+      showToast(t('toast.meetingSlideTitle'), t('toast.meetingSlideDetail', { title }));
       return;
     }
     if (spot.kind === 'supermarket') {
       marketSamples += 1;
       playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.05, 0.5);
       world.celebrate('supermarket_chime', self.x, self.north, self.floor);
-      showToast(spot.name, `띠링! 갓 구운 판 데 무에르토와 마리골드 장바구니 #${marketSamples} 결제 완료!`);
+      showToast(spot.name, t('toast.supermarketDetail', { count: marketSamples }));
       checkInteractions();
       return;
     }
@@ -377,34 +389,37 @@ function triggerInteraction() {
       gymReps += 1;
       const milestone = gymReps % 3 === 0;
       if (milestone) world.celebrate('concert_finale', self.x, self.north, self.floor);
-      showToast(`Plaza Fit · ${gymReps}회 완료!`, milestone ? '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!' : '활력 충전 중 — 3회마다 축하 불꽃놀이!');
+      showToast(
+        t('toast.fitnessTitle', { count: gymReps }),
+        t(milestone ? 'toast.fitnessMilestone' : 'toast.fitnessRegular'),
+      );
       checkInteractions();
       return;
     }
     if (spot.kind === 'shop' || spot.kind === 'concert') {
       playNotes([293.66, 369.99, 440.0, 587.33, 739.99]);
       world.celebrate('concert_finale', self.x, self.north, self.floor);
-      showToast(spot.name, '화려한 마리아치 기타 선율과 함께 밤하늘에 불꽃이 피어납니다!');
+      showToast(spot.name, t('toast.concertDetail'));
       return;
     }
     if (spot.kind === 'shrine') {
       candlesLit += 1;
       playNotes([261.63, 329.63, 392.0, 523.25]);
       world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
-      showToast(spot.name, `추억의 촛불 #${candlesLit}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.`);
+      showToast(spot.name, t('toast.shrineDetail', { count: candlesLit }));
       checkInteractions();
       return;
     }
     if (spot.kind === 'cave') {
       playNotes([392.0, 493.88, 587.33, 783.99], 'sine', 0.08, 1.1);
       world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
-      showToast(spot.name, '발광 수정들이 청록빛과 보랏빛으로 신비롭게 공명합니다!');
+      showToast(spot.name, t('toast.caveDetail'));
       return;
     }
     if (spot.kind === 'station') {
       playBell();
       world.celebrate('station_bell', self.x, self.north, self.floor);
-      showToast(spot.name, '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.');
+      showToast(spot.name, t('toast.stationDetail'));
       return;
     }
     world.celebrate(spot.event, self.x, self.north, self.floor);
@@ -472,31 +487,31 @@ function visitorRow(player, own) {
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
   dot.style.setProperty('--avatar-color', player.color);
-  item.append(dot, `${player.name}${own ? ' (you)' : ''}`);
+  item.append(dot, `${player.name}${own ? t('hud.youSuffix') : ''}`);
   return item;
 }
 
 function updatePresence() {
   presence.textContent = String(1 + others.size);
-  presenceLabel.textContent = others.size ? 'visitors' : 'visitor';
+  presenceLabel.textContent = t(others.size ? 'hud.visitorPlural' : 'hud.visitorSingular');
   roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
 }
 
-function updatePlace() {
+function updatePlace(force = false) {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
-    if (place !== label) {
+    const label = riding.vehicle.name;
+    if (force || place !== label) {
       place = label;
       locationLabel.textContent = label;
-      routeName.textContent = riding.kind === 'trolley' ? 'Tranvía · 코코 트램 탑승 중' : 'Teleférico · 케이블카 탑승 중';
+      routeName.textContent = t(riding.kind === 'trolley' ? 'transit.ridingTrolley' : 'transit.ridingCableCar');
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
-    if (area && place !== area) {
+    if (area && (force || place !== area)) {
       place = area;
       locationLabel.textContent = area;
-      routeName.textContent = captions[area] ?? area;
+      routeName.textContent = getRegionCaption(area);
     }
   }
   const easting = x.toFixed(2);
@@ -511,7 +526,7 @@ function setChatOpen(open) {
   chatBody.hidden = !open;
   chatToggle.textContent = open ? '−' : '+';
   chatToggle.setAttribute('aria-expanded', String(open));
-  chatToggle.setAttribute('aria-label', open ? 'Hide chat' : 'Show chat');
+  chatToggle.setAttribute('aria-label', t(open ? 'chat.hide' : 'chat.show'));
 }
 
 function say({ name, color, text }) {
@@ -540,13 +555,15 @@ function arrive(packet) {
 }
 
 function showMic(state, message = '') {
+  micState = state;
+  micMessage = message;
   micButton.dataset.state = state;
   micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
+  micLabel.textContent = t(state === 'pending' ? 'hud.micPending' : state === 'on' ? 'hud.micOn' : 'hud.micOff');
   micStatus.textContent = message;
 }
 
-function returnToLanding(message) {
+function returnToLanding(keyOrMessage, isRaw = false) {
   clearInput();
   releaseLook();
   voice?.close();
@@ -576,7 +593,7 @@ function returnToLanding(message) {
   hud.hidden = true;
   arrival.hidden = false;
   entryButton.disabled = false;
-  entryStatus.textContent = message;
+  setEntryStatus(keyOrMessage, isRaw);
   visitorName.focus({ preventScroll: true });
 }
 
@@ -586,14 +603,14 @@ get('join-form').addEventListener('submit', event => {
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
   entryButton.disabled = true;
-  entryStatus.textContent = 'Opening the arrival gate…';
+  setEntryStatus('arrival.statusJoining');
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
   voice = createVoice(connection, showMic);
   connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
   connection.addEventListener('close', () => {
-    if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
+    if (connection === socket) returnToLanding(self ? 'arrival.statusConnectionLost' : 'arrival.statusUnreachable');
   });
   connection.addEventListener('message', event => {
     if (connection !== socket) return;
@@ -608,7 +625,7 @@ get('join-form').addEventListener('submit', event => {
         break;
       case 'error':
         connection.close();
-        returnToLanding(packet.message);
+        returnToLanding(packet.message, true);
         break;
       case 'join':
         others.set(packet.player.id, packet.player);
@@ -637,6 +654,12 @@ get('join-form').addEventListener('submit', event => {
   });
 });
 
+for (const btn of langToggles) {
+  btn.addEventListener('click', () => setLocale(getLocale() === 'ko' ? 'en' : 'ko'));
+}
+onLocaleChange(applyTranslations);
+applyTranslations();
+
 micButton.addEventListener('click', () => void voice?.toggle());
 audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
@@ -648,7 +671,7 @@ window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
 get('leave').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
   socket?.close(1000);
-  returnToLanding('You left the district. Cross again any time.');
+  returnToLanding('arrival.statusLeft');
 });
 
 get('chat-form').addEventListener('submit', event => {
@@ -765,8 +788,11 @@ canvas.addEventListener('pointerdown', event => {
 });
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
-  if (locked) drag = undefined;
-  lookHint.textContent = locked ? 'Mouse look · Esc releases cursor' : 'Click or drag to look';
+  if (locked) {
+    drag = undefined;
+    pointerLockedOnce = true;
+  }
+  updateLookHint();
 });
 document.addEventListener('mousemove', event => {
   if (self && document.pointerLockElement === canvas) aim(event.movementX, event.movementY);
@@ -870,17 +896,17 @@ async function openDistrict() {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
         playBell();
         if (riding?.vehicle === tr) {
-          showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
+          showToast(t('toast.stationArrivalTitle', { station: st.name }), t('toast.stationArrivalDetail'));
         }
       }
     });
     await world.load();
     requestAnimationFrame(tick);
     entryButton.disabled = false;
-    entryStatus.textContent = '4x Coco Wonderland · Up to 24 visitors';
+    setEntryStatus('arrival.statusReady');
   } catch (error) {
     console.error('Could not load the city:', error);
-    entryStatus.textContent = 'The city could not be rendered. Use a WebGL 2 browser and reload this page.';
+    setEntryStatus('arrival.statusWebglError');
   }
 }
 void openDistrict();

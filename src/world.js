@@ -8,6 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import dracoWasm from 'three/addons/libs/draco/gltf/draco_decoder.wasm?url';
 import dracoWrapper from 'three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { createCharacter } from './character.js';
+import { getMeetingSlides, onLocaleChange, t } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
 import { createTransitSystem } from './transit.js';
 import { fountains as fountainDefs } from '../shared/navigation.js';
@@ -227,53 +228,6 @@ function createSoaringAlebrijes(scene) {
  * Pressing [E] cycles live canvas-rendered slides right on the 3D conference room wall!
  */
 function createPresentationScreens(scene) {
-  const slides = [
-    {
-      title: 'CIUDAD DE LOS MUERTOS · 4x EXPANSION',
-      subtitle: 'Casa del Consejo · 도시 확장 마스터플랜',
-      bullets: [
-        '• 4배 규모 도시 확장 (500m × 500m · 519+ 모든 건물 입장 가능)',
-        '• 울퉁불퉁 불규칙 골목길 & 108개 휴식 벤치 · 5개 테마 카페',
-        '• 중앙 기차역(Estación Central) · 탑승 트램 3대 · 케이블카 2노선',
-        '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
-      ],
-      accent: '#ff66d9',
-    },
-    {
-      title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
-      subtitle: '실시간 순환 트램 & 스카이 케이블카 노선도',
-      bullets: [
-        '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
-        '• 마리골드 다리 위 거대한 이중 철교 횡단 파노라마 뷰',
-        '• 케이블카 1호선: 크라운 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
-        '• 케이블카 2호선: 크라운 전망대 ↔ 스카이 회의실 (Sala Mirador)',
-      ],
-      accent: '#45fff4',
-    },
-    {
-      title: 'DÍA DE MUERTOS FESTIVAL EVENTS',
-      subtitle: '모든 길 위의 인터랙티브 이벤트 & NPC',
-      bullets: [
-        '• 43명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)',
-        '• 30개 골목 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데',
-        '• 슈퍼마켓 판 데 무에르토 시식 & 카페 드 오야 휴식 모드',
-        '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
-      ],
-      accent: '#ffc845',
-    },
-    {
-      title: 'TEAM BRAINSTORMING · 회의 보드',
-      subtitle: 'Mic On 버튼으로 동료들과 함께 대화해 보세요',
-      bullets: [
-        '• Agenda 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
-        '• Agenda 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
-        '• Agenda 3: 별빛 정상(Mirador)에서 단체 불꽃놀이 보기',
-        '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
-      ],
-      accent: '#a682ff',
-    },
-  ];
-
   const canvas = document.createElement('canvas');
   canvas.width = 768;
   canvas.height = 384;
@@ -283,7 +237,11 @@ function createPresentationScreens(scene) {
   let slideIdx = 0;
 
   function renderSlide() {
-    const s = slides[slideIdx % slides.length];
+    if (!ctx) return;
+    const slides = getMeetingSlides();
+    if (!slides?.length) return;
+    const currentIdx = slideIdx % slides.length;
+    const s = slides[currentIdx];
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
     grad.addColorStop(1, '#2b1854');
@@ -305,10 +263,11 @@ function createPresentationScreens(scene) {
     });
     ctx.fillStyle = '#c8b2e8';
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
-    ctx.fillText(`SLIDE ${slideIdx + 1} / ${slides.length}`, 615, 348);
+    ctx.fillText(t('slides.counter', { current: currentIdx + 1, total: slides.length }), 600, 348);
     tex.needsUpdate = true;
   }
   renderSlide();
+  onLocaleChange(renderSlide);
 
   const mat = new THREE.MeshBasicMaterial({ map: tex });
   const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
@@ -323,6 +282,7 @@ function createPresentationScreens(scene) {
 
   return {
     nextSlide() {
+      const slides = getMeetingSlides();
       slideIdx = (slideIdx + 1) % slides.length;
       renderSlide();
       return slides[slideIdx].title;

@@ -35,49 +35,57 @@
       </symbol>
     </svg>
 
-    <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
+    <canvas id="world" data-i18n-aria-label="canvas.aria" aria-label="The three-dimensional Land of the Dead"></canvas>
     <div id="names" aria-hidden="true"></div>
 
     <main id="arrival" class="arrival">
       <section class="entry" aria-labelledby="entry-title">
-        <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-        <p class="eyebrow entry-eyebrow"><span></span> DÍA DE MUERTOS <span></span></p>
-        <h1 id="entry-title">Land of<br />the <em>Dead</em></h1>
-        <p class="entry-tagline">Follow the marigolds.</p>
-        <p class="entry-copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <div class="entry-header">
+          <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
+          <button id="arrival-lang-toggle" type="button" class="plaque button-quiet lang-toggle" data-locale="en" data-i18n-aria-label="lang.toggleAria" aria-label="Switch language to Korean">
+            <span class="lang-opt" data-lang="en">EN</span><span class="lang-sep" aria-hidden="true">/</span><span class="lang-opt" data-lang="ko">KO</span>
+          </button>
+        </div>
+        <p class="eyebrow entry-eyebrow"><span></span> <b data-i18n="arrival.eyebrow">DÍA DE MUERTOS</b> <span></span></p>
+        <h1 id="entry-title"><span data-i18n="arrival.titleLine1">Land of</span><br /><span data-i18n="arrival.titleLine2">the </span><em data-i18n="arrival.titleAccent">Dead</em></h1>
+        <p class="entry-tagline" data-i18n="arrival.tagline">Follow the marigolds.</p>
+        <p class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
         <form id="join-form" autocomplete="off">
-          <label for="visitor-name" class="eyebrow">YOUR VISITOR NAME</label>
+          <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
-            <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" maxlength="24" required />
-            <button id="join-button" type="submit" disabled>Cross the bridge <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+            <input id="visitor-name" name="visitor-name" data-i18n-placeholder="arrival.namePlaceholder" placeholder="e.g. Marisol" maxlength="24" required />
+            <button id="join-button" type="submit" disabled><span data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
         </form>
-        <div class="entry-status" role="status" id="entry-status">Lighting the city…</div>
+        <div class="entry-status" role="status" id="entry-status" data-i18n="arrival.statusLoading">Lighting the city…</div>
       </section>
-      <footer class="entry-footer"><span>01 / PUENTE DE FLORES</span><span>COCO <b>·</b> A FAN-MADE WORLD</span></footer>
+      <footer class="entry-footer"><span data-i18n="arrival.footerLeft">01 / PUENTE DE FLORES</span><span><span data-i18n="arrival.footerRightLeft">COCO</span> <b>·</b> <span data-i18n="arrival.footerRightRight">A FAN-MADE WORLD</span></span></footer>
     </main>
 
-    <section id="hud" aria-label="Visitor controls" hidden>
+    <section id="hud" data-i18n-aria-label="hud.aria" aria-label="Visitor controls" hidden>
       <header class="top-bar">
         <div class="brand plaque">
           <div class="brand-icon"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <div><div class="brand-title">Land of the Dead</div><div class="eyebrow world-label">TIERRA DE LOS MUERTOS</div></div>
+          <div><div class="brand-title" data-i18n="hud.brandTitle">Land of the Dead</div><div class="eyebrow world-label" data-i18n="hud.worldLabel">TIERRA DE LOS MUERTOS</div></div>
         </div>
         <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
         <div class="presence">
           <details class="plaque presence-card">
-            <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
-            <ul id="roster" aria-label="Visitors in the district"></ul>
+            <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label" data-i18n="hud.visitorSingular">visitor</span><span class="chevron">⌄</span></summary>
+            <ul id="roster" data-i18n-aria-label="hud.rosterAria" aria-label="Visitors in the district"></ul>
           </details>
-          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" aria-label="Music and sound" aria-pressed="true">
+          <button id="hud-lang-toggle" type="button" class="plaque button-quiet lang-toggle" data-locale="en" data-i18n-aria-label="lang.toggleAria" aria-label="Switch language to Korean">
+            <span class="lang-opt" data-lang="en">EN</span><span class="lang-sep" aria-hidden="true">/</span><span class="lang-opt" data-lang="ko">KO</span>
+          </button>
+          <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="on" data-i18n-aria-label="hud.audioAria" aria-label="Music and sound" aria-pressed="true">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            <span id="audio-label">Music on</span>
+            <span id="audio-label" data-i18n="hud.audioOn">Music on</span>
           </button>
-          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" aria-label="Microphone" aria-pressed="false">
+          <button id="mic-toggle" type="button" class="plaque button-quiet" data-state="off" data-i18n-aria-label="hud.micAria" aria-label="Microphone" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-            <span id="mic-label">Mic off</span>
+            <span id="mic-label" data-i18n="hud.micOff">Mic off</span>
           </button>
-          <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          <button id="leave" type="button" class="plaque button-quiet"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
         </div>
         <p id="mic-status" class="plaque" role="status"></p>
       </header>
@@ -85,21 +93,21 @@
       <div class="side-panels">
         <div class="chat plaque">
           <header>
-            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> Plaza chat</h2>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span></h2>
             <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
           </header>
           <div id="chat-body">
-            <p id="chat-empty">Say hello to the other side.</p>
-            <ol id="chat-log" aria-label="Chat messages" aria-live="polite"></ol>
+            <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
+            <ol id="chat-log" data-i18n-aria-label="chat.logAria" aria-label="Chat messages" aria-live="polite"></ol>
             <form id="chat-form" autocomplete="off">
-              <input id="chat-input" aria-label="Message" placeholder="Write a message…" maxlength="280" required />
-              <button type="submit" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <input id="chat-input" data-i18n-aria-label="chat.inputLabel" aria-label="Message" data-i18n-placeholder="chat.inputPlaceholder" placeholder="Write a message…" maxlength="280" required />
+              <button type="submit" data-i18n-aria-label="chat.sendLabel" aria-label="Send message"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
             </form>
           </div>
         </div>
 
-        <aside class="route plaque" aria-label="District map">
-          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> DISTRICT MAP</div>
+        <aside class="route plaque" data-i18n-aria-label="map.aria" aria-label="District map">
+          <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
           <svg id="district-plan" class="route-map" aria-hidden="true">
             <g transform="scale(1 -1)">
               <g id="map-regions"></g>
@@ -114,10 +122,10 @@
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
-      <div class="touch-controls" role="group" aria-label="Movement joystick">
+      <div class="controls plaque" data-i18n-aria-label="controls.aria" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span> <b>·</b> <span id="look-hint" data-i18n="controls.lookInitial">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+      <div class="touch-controls" role="group" data-i18n-aria-label="touch.aria" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
-        <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
+        <span class="touch-hint"><span data-i18n="touch.runHint">Push farther to run</span><br /><span data-i18n="touch.lookHint">Drag the scene to look</span></span>
       </div>
     </section>
   </body>
