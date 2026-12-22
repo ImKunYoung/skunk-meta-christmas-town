@@ -1,5 +1,6 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { createMotionController } from './motion.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
@@ -44,6 +45,9 @@ const micLabel = get('mic-label');
 const micStatus = get('mic-status');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const arrivalControls = get('arrival-controls');
+const motionButton = get('motion-toggle');
+const motionLabel = get('motion-label');
 const eventToast = get('event-toast');
 const spotAction = get('spot-action');
 
@@ -135,6 +139,18 @@ function updateAudioButton() {
   audioButton.setAttribute('aria-pressed', String(on));
   audioLabel.textContent = on ? 'Music on' : 'Music off';
 }
+
+function updateMotionButton() {
+  const paused = motion.paused;
+  const label = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.dataset.state = paused ? 'paused' : 'running';
+  motionButton.setAttribute('aria-pressed', String(paused));
+  motionButton.setAttribute('aria-label', label);
+  motionLabel.textContent = label;
+}
+
+const motion = createMotionController({ onChange: updateMotionButton });
+updateMotionButton();
 
 function showToast(title, detail) {
   eventToast.replaceChildren();
@@ -535,6 +551,7 @@ function arrive(packet) {
   updatePresence();
   updatePlace();
   setChatOpen(!coarsePointer.matches);
+  audioButton.before(motionButton);
   arrival.hidden = true;
   hud.hidden = false;
 }
@@ -573,6 +590,7 @@ function returnToLanding(message) {
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
+  arrivalControls.append(motionButton);
   hud.hidden = true;
   arrival.hidden = false;
   entryButton.disabled = false;
@@ -641,6 +659,9 @@ micButton.addEventListener('click', () => void voice?.toggle());
 audioButton.addEventListener('click', () => {
   cocoAudio.toggleMute();
   updateAudioButton();
+});
+motionButton.addEventListener('click', () => {
+  motion.toggle();
 });
 window.addEventListener('pointerdown', () => cocoAudio.unlock(), { passive: true });
 window.addEventListener('keydown', () => cocoAudio.unlock(), { passive: true });
@@ -848,13 +869,12 @@ function walk(dt, time) {
 }
 
 let previous;
-let started;
 function tick(time) {
-  started ??= time;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
+  const { ambientTime, ambientDt } = motion.step(dt);
   if (self) walk(dt, time);
-  world.frame((time - started) / 1_000, dt, self);
+  world.frame(ambientTime, ambientDt, dt, self);
   cocoAudio.update(
     dt,
     self ? { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw } : { x: 0, north: 0, floor: 2, yaw: 0 },

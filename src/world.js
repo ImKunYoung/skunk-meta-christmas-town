@@ -431,6 +431,7 @@ function createSkyLanterns() {
       geo.attributes.position.needsUpdate = true;
     },
     update(time, dt) {
+      if (!dt) return;
       for (let i = 0; i < count; i++) {
         positions[i * 3] += Math.sin(time * 0.55 + phases[i]) * 0.45 * dt;
         positions[i * 3 + 1] += speeds[i] * dt;
@@ -508,6 +509,7 @@ function createFireworks() {
     points,
     spawn,
     update(dt) {
+      if (!dt) return;
       ambientTimer -= dt;
       if (ambientTimer <= 0) {
         ambientTimer = 3.2 + Math.random() * 3.0;
@@ -583,10 +585,12 @@ function createFountainSparkles() {
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
 
+  let lastTime = -1;
   return {
     points,
     update(time) {
-      if (!fountainDefs.length) return;
+      if (!fountainDefs.length || time === lastTime) return;
+      lastTime = time;
       for (let f = 0; f < fountainDefs.length; f++) {
         const ft = fountainDefs[f];
         const rMax = (ft.radius ?? 2.0) * 0.72;
@@ -652,6 +656,7 @@ function createWonderlandFireflies() {
   return {
     points,
     update(time, dt) {
+      if (!dt) return;
       for (let i = 0; i < count; i++) {
         const ph = phases[i];
         positions[i * 3] += Math.sin(time * 0.72 + ph) * 0.35 * dt;
@@ -711,6 +716,7 @@ export function createWorld(canvas, names) {
   let targetMood = 'outdoor';
   let sitting = false;
   let eyeHeight = EYE_HEIGHT;
+  let hadPlayer = false;
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
   const post = new EffectComposer(renderer);
@@ -804,14 +810,14 @@ export function createWorld(canvas, names) {
       yaw = (yaw + dx * 0.0045) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch - dy * 0.004, -1.22, 1.22);
     },
-    frame(time, dt, player) {
+    frame(ambientTime, ambientDt, dt, player) {
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem.update(time, dt, stationChimeCb);
-      alebrijes.update(time);
+      transitSystem.update(ambientTime, ambientDt, stationChimeCb);
+      alebrijes.update(ambientTime);
 
       if (player) {
         const { x, north, floor } = player;
@@ -823,10 +829,17 @@ export function createWorld(canvas, names) {
         camera.lookAt(x + Math.sin(yaw) * horizontal, eye + Math.sin(pitch), -north - Math.cos(yaw) * horizontal);
         personalLight.position.set(x, eye + 0.6, -north);
         // Move colorful bounce accent light smoothly near player's forward sightline
-        accentLight.position.lerp(new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7), Math.min(1, dt * 3));
+        const accentGoal = new THREE.Vector3(x + Math.sin(yaw) * 7, eye + 3.5, -north - Math.cos(yaw) * 7);
+        if (!hadPlayer) {
+          accentLight.position.copy(accentGoal);
+          hadPlayer = true;
+        } else {
+          accentLight.position.lerp(accentGoal, Math.min(1, dt * 3));
+        }
       } else {
+        hadPlayer = false;
         // Dramatic Landing Vista looking across the Marigold Bridge, soaring Trolley Arch Bridge, and glowing Coco spires!
-        const p = time * 0.065;
+        const p = ambientTime * 0.065;
         camera.position.set(-13.4 + Math.sin(p) * 1.4, 8.2 + Math.cos(p) * 0.7, 21.5 + Math.sin(p) * 0.9);
         camera.lookAt(2.5, 11.4, -56);
         personalLight.position.set(0, 6, -15);
@@ -840,13 +853,13 @@ export function createWorld(canvas, names) {
       camera.updateMatrixWorld();
 
       sky.position.copy(camera.position);
-      sky.material.uniforms.elapsed.value = time;
-      petals.material.uniforms.elapsed.value = time;
-      lanterns.update(time, dt);
-      fireworks.update(dt);
-      fountainSparkles.update(time);
-      fireflies.update(time, dt);
-      npcSystem.update(time, dt, camera, width, height);
+      sky.material.uniforms.elapsed.value = ambientTime;
+      petals.material.uniforms.elapsed.value = ambientTime;
+      lanterns.update(ambientTime, ambientDt);
+      fireworks.update(ambientDt);
+      fountainSparkles.update(ambientTime);
+      fireflies.update(ambientTime, ambientDt);
+      npcSystem.update(ambientTime, ambientDt, camera, width, height);
       for (const actor of actors.values()) actor.animate(camera, width, height, dt);
       post.render(dt);
     },

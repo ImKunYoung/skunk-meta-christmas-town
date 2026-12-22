@@ -33,12 +33,21 @@
       <symbol id="icon-compass" viewBox="0 0 24 24">
         <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-motion" viewBox="0 0 24 24">
+        <path d="M4 9c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0M4 15c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
     </svg>
 
     <canvas id="world" aria-label="The three-dimensional Land of the Dead"></canvas>
     <div id="names" aria-hidden="true"></div>
 
     <main id="arrival" class="arrival">
+      <div id="arrival-controls" class="arrival-controls">
+        <button id="motion-toggle" type="button" class="plaque button-quiet" data-state="running" aria-label="Pause motion" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-motion"/><path class="motion-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span id="motion-label">Pause motion</span>
+        </button>
+      </div>
       <section class="entry" aria-labelledby="entry-title">
         <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
         <p class="eyebrow entry-eyebrow"><span></span> DÍA DE MUERTOS <span></span></p>
