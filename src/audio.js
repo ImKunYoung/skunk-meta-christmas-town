@@ -378,7 +378,7 @@ export function createCocoAudio() {
       return ctx;
     }
     try {
-      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      const AudioCtor = window.AudioContext;
       if (!AudioCtor) return null;
       ctx = new AudioCtor();
 
@@ -424,21 +424,15 @@ export function createCocoAudio() {
 
   function makePannedDest(bus, pan = 0, reverbAmt = 0.25) {
     if (!ctx) return null;
-    let node;
-    if (typeof ctx.createStereoPanner === 'function') {
-      const p = ctx.createStereoPanner();
-      p.pan.value = Math.max(-0.85, Math.min(0.85, pan));
-      p.connect(bus);
-      if (reverbAmt > 0 && reverbSend) {
-        const send = ctx.createGain();
-        send.gain.value = reverbAmt;
-        p.connect(send).connect(reverbSend);
-      }
-      node = p;
-    } else {
-      node = bus;
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+    p.connect(bus);
+    if (reverbAmt > 0 && reverbSend) {
+      const send = ctx.createGain();
+      send.gain.value = reverbAmt;
+      p.connect(send).connect(reverbSend);
     }
-    return node;
+    return p;
   }
 
   // --------------------------------------------------------------------------
