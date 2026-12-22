@@ -2,7 +2,9 @@
 set -euo pipefail
 
 sha=${1:?commit SHA required}
+expected_sha256=${2:?SHA-256 digest required}
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
+[[ $expected_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
 keep_releases=${KEEP_RELEASES:-3}
 if [[ ! $keep_releases =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid KEEP_RELEASES: $keep_releases" >&2
@@ -66,6 +68,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -
 tar -xzf "$archive" -C "$release"
 (cd "$release" && npm ci --omit=dev --no-audit --no-fund)
 activate "$release"

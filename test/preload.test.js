@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build, createServer } from 'vite';
 
 const root = new URL('../', import.meta.url);
+const rootDir = fileURLToPath(root);
 const read = rel => readFileSync(new URL(rel, root), 'utf8');
 
 function extractGlbUrl(worldSource) {
@@ -11,23 +17,139 @@ function extractGlbUrl(worldSource) {
   return match[1];
 }
 
-function assertPreloadLink(html, glbUrl, label) {
+function getPreloadLinks(html) {
   const links = html.match(/<link\b[^>]*>/gi) ?? [];
-  const preload = links.find(tag =>
-    /\brel=["']preload["']/i.test(tag) &&
-    tag.includes(`href="${glbUrl}"`) &&
+  return links.filter(tag => /\brel=["']preload["']/i.test(tag));
+}
+
+function assertPreloadLink(html, href, label) {
+  const preload = getPreloadLinks(html).find(tag =>
+    tag.includes(`href="${href}"`) &&
     /\bas=["']fetch["']/i.test(tag) &&
     /\bcrossorigin=["']anonymous["']/i.test(tag),
   );
-  assert.ok(preload, `expected ${label} to preload ${glbUrl} with as="fetch" and crossorigin="anonymous"`);
+  assert.ok(preload, `expected ${label} to preload ${href} with as="fetch" and crossorigin="anonymous"`);
 }
 
-test('index.html (and built dist/index.html when present) preloads ciudad.glb matching GLB_URL', () => {
+function extractBuiltPreloadTargets(indexJs, assetFiles, base = '/') {
+  const districtMatch = indexJs.match(/(['"`])([^'"`]*district-client-[0-9a-f]+\.json)\1/);
+  assert.ok(districtMatch, 'expected built index bundle to reference hashed district-client-*.json');
+
+  const gltfConfigMatch = indexJs.match(
+    /js:\s*new URL\(\s*(['"`])([^'"`]*draco_wasm_wrapper-[^'"`]+\.js)\1[^)]*\)\.toString\(\)\s*,\s*wasm:\s*new URL\(\s*(['"`])([^'"`]*draco_decoder-[^'"`]+\.wasm)\3/,
+  );
+  assert.ok(gltfConfigMatch, 'expected built index bundle to reference DRACO_GLTF_CONFIG js and wasm URLs');
+
+  const districtUrl = districtMatch[2];
+  const dracoWrapperUrl = gltfConfigMatch[2];
+  const dracoWasmUrl = gltfConfigMatch[4];
+
+  assert.ok(districtUrl.startsWith(base), `expected district URL ${districtUrl} to start with ${base}`);
+  assert.ok(dracoWrapperUrl.startsWith(base), `expected Draco wrapper URL ${dracoWrapperUrl} to start with ${base}`);
+  assert.ok(dracoWasmUrl.startsWith(base), `expected Draco wasm URL ${dracoWasmUrl} to start with ${base}`);
+
+  const gltfDracoFileNames = new Set([
+    path.posix.basename(dracoWrapperUrl),
+    path.posix.basename(dracoWasmUrl),
+  ]);
+  const nonGltfDracoFiles = assetFiles.filter(name =>
+    /^draco_/.test(name) &&
+    !/\.(br|gz)$/.test(name) &&
+    !gltfDracoFileNames.has(name),
+  );
+
+  return {
+    districtUrl,
+    dracoWasmUrl,
+    dracoWrapperUrl,
+    nonGltfDracoFiles,
+  };
+}
+
+function assertBuiltHtmlPreloads(html, indexJs, assetFiles, label, base = '/') {
+  const glbUrl = extractGlbUrl(read('src/world.js'));
+  const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
+  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
+    extractBuiltPreloadTargets(indexJs, assetFiles, base);
+
+  assertPreloadLink(html, expectedGlbUrl, label);
+  assertPreloadLink(html, districtUrl, label);
+  assertPreloadLink(html, dracoWasmUrl, label);
+  assertPreloadLink(html, dracoWrapperUrl, label);
+
+  // Non-glTF Draco duplicate URLs are stripped at build time, so only the glTF decoder assets are emitted,
+  // and none of any remaining non-glTF Draco files may be preloaded.
+  assert.equal(nonGltfDracoFiles.length, 0, `expected no non-glTF Draco files in assets dir after URL stripping, got ${nonGltfDracoFiles.join(', ')}`);
+  const preloadTags = getPreloadLinks(html);
+  for (const excluded of nonGltfDracoFiles) {
+    assert.equal(
+      preloadTags.some(tag => tag.includes(excluded)),
+      false,
+      `${label} must not preload non-glTF Draco asset ${excluded}`,
+    );
+  }
+}
+
+test('index.html (and built dist/index.html when present) preloads ciudad.glb and built district/glTF Draco assets', () => {
   const glbUrl = extractGlbUrl(read('src/world.js'));
   assertPreloadLink(read('index.html'), glbUrl, 'index.html');
   const distHtmlUrl = new URL('dist/index.html', root);
   if (existsSync(distHtmlUrl)) {
-    assertPreloadLink(readFileSync(distHtmlUrl, 'utf8'), glbUrl, 'dist/index.html');
+    const distAssetsDir = fileURLToPath(new URL('dist/assets', root));
+    const assetFiles = readdirSync(distAssetsDir);
+    const indexBundleName = assetFiles.find(name => /^index-.*\.js$/.test(name));
+    assert.ok(indexBundleName, 'expected index-*.js in dist/assets');
+    const indexJs = readFileSync(path.join(distAssetsDir, indexBundleName), 'utf8');
+    assertBuiltHtmlPreloads(readFileSync(distHtmlUrl, 'utf8'), indexJs, assetFiles, 'dist/index.html');
+  }
+});
+
+test('vite production build injects hashed district JSON and glTF Draco preloads with base prefix and excludes non-glTF duplicates', async () => {
+  for (const base of ['/', '/coco/']) {
+    const outDir = await mkdtemp(path.join(tmpdir(), 'coco-preload-'));
+    try {
+      await build({
+        root: rootDir,
+        base,
+        configFile: path.join(rootDir, 'vite.config.js'),
+        logLevel: 'silent',
+        build: {
+          outDir,
+          emptyOutDir: true,
+        },
+      });
+
+      const html = await readFile(path.join(outDir, 'index.html'), 'utf8');
+      const assetsDir = path.join(outDir, 'assets');
+      const assetFiles = await readdir(assetsDir);
+      const indexBundleName = assetFiles.find(name => /^index-.*\.js$/.test(name));
+      assert.ok(indexBundleName, `expected index-*.js in ${assetsDir}`);
+      const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
+
+      assertBuiltHtmlPreloads(html, indexJs, assetFiles, `built index.html (base=${base})`, base);
+    } finally {
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('vite dev server skips hashed district and Draco preload injection', async () => {
+  const server = await createServer({
+    root: rootDir,
+    configFile: path.join(rootDir, 'vite.config.js'),
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+  });
+  try {
+    const devHtml = await server.transformIndexHtml('/', read('index.html'));
+    const preloadTags = getPreloadLinks(devHtml);
+    assert.equal(
+      preloadTags.some(tag => /district-client-|draco_/.test(tag)),
+      false,
+      'dev server HTML must not inject hashed district or Draco preload links',
+    );
+  } finally {
+    await server.close();
   }
 });
 

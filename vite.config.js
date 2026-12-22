@@ -12,6 +12,29 @@ const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js'
 const VIRTUAL_DISTRICT_URL_ID = 'virtual:district-client-url';
 const RESOLVED_VIRTUAL_DISTRICT_URL_ID = '\0virtual:district-client-url';
 const DEV_DISTRICT_PATH = '/assets/district-client.json';
+const GLTF_DRACO_SUFFIXES = [
+  'libs/draco/gltf/draco_decoder.wasm',
+  'libs/draco/gltf/draco_wasm_wrapper.js',
+];
+
+function findGltfDracoAssetFileNames(bundle) {
+  const found = new Map();
+  for (const item of Object.values(bundle)) {
+    if (item.type !== 'asset') continue;
+    const originalNames = Array.isArray(item.originalFileNames) && item.originalFileNames.length > 0
+      ? item.originalFileNames
+      : (item.originalFileName ? [item.originalFileName] : []);
+    for (const originalName of originalNames) {
+      const normalized = originalName.replace(/\\/g, '/');
+      for (const suffix of GLTF_DRACO_SUFFIXES) {
+        if (normalized.endsWith(`/${suffix}`) || normalized === suffix) {
+          found.set(suffix, item.fileName);
+        }
+      }
+    }
+  }
+  return GLTF_DRACO_SUFFIXES.map(suffix => found.get(suffix)).filter(Boolean);
+}
 
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
@@ -78,9 +101,76 @@ function districtClientPlugin() {
         res.end(source);
       });
     },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (command !== 'build' || !ctx?.bundle) {
+          return html;
+        }
+        const preloadFileNames = [
+          emittedAsset?.fileName,
+          ...findGltfDracoAssetFileNames(ctx.bundle),
+        ].filter(Boolean);
+        return preloadFileNames.map(fileName => ({
+          tag: 'link',
+          attrs: {
+            rel: 'preload',
+            href: `${base}${fileName}`,
+            as: 'fetch',
+            crossorigin: 'anonymous',
+          },
+          injectTo: 'head',
+        }));
+      },
+    },
+  };
+}
+
+const DRACO_LOADER_SUFFIX = '/three/examples/jsm/loaders/DRACOLoader.js';
+const NON_GLTF_DRACO_URL_PATTERNS = [
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_decoder\.wasm['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_wasm_wrapper\.js['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_decoder\.js['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g,
+];
+
+function stripUnusedDracoDecodersPlugin() {
+  return {
+    name: 'strip-unused-draco-decoders',
+    enforce: 'pre',
+    apply: 'build',
+    transform(code, id) {
+      const cleanId = id.split('?', 1)[0].replaceAll('\\', '/');
+      if (!cleanId.endsWith(DRACO_LOADER_SUFFIX)) {
+        return null;
+      }
+
+      let transformed = code;
+      let replacedCount = 0;
+      for (const pattern of NON_GLTF_DRACO_URL_PATTERNS) {
+        let patternMatches = 0;
+        transformed = transformed.replace(pattern, () => {
+          patternMatches += 1;
+          return 'null';
+        });
+        if (patternMatches !== 1) {
+          throw new Error(
+            `strip-unused-draco-decoders: expected 1 match for ${pattern} in ${cleanId}, found ${patternMatches}`,
+          );
+        }
+        replacedCount += patternMatches;
+      }
+
+      if (replacedCount !== NON_GLTF_DRACO_URL_PATTERNS.length) {
+        throw new Error(
+          `strip-unused-draco-decoders: expected ${NON_GLTF_DRACO_URL_PATTERNS.length} replacements in ${cleanId}, got ${replacedCount}`,
+        );
+      }
+
+      return { code: transformed, map: null };
+    },
   };
 }
 
 export default defineConfig({
-  plugins: [districtClientPlugin()],
+  plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin()],
 });
