@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { chromium } from 'playwright-core';
 import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../shared/voice.js';
+import { joinVisitor, launchBrowser, startCityServer } from './helpers/browser.js';
 
 async function until(check) {
   const expires = performance.now() + 8_000;
@@ -18,21 +17,9 @@ async function until(check) {
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
   timeout: 30_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ fakeMediaDevice: true });
   t.after(() => browser.close());
 
   async function visit(name, viewport, hasTouch = false) {
@@ -74,11 +61,15 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
           probe.audibleChunks++;
       };
     });
-    await page.goto(origin);
-    await page.getByLabel('Your visitor name').fill(name);
-    await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 12_000 });
     const mic = page.getByRole('button', { name: /^Mic/ });
-    await mic.waitFor({ timeout: 6_000 });
+    await joinVisitor(page, {
+      origin,
+      name,
+      clickTimeout: 12_000,
+      readyLocator: mic,
+      readyState: undefined,
+      readyTimeout: 6_000,
+    });
     await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
     await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
@@ -153,21 +144,11 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
 test('incoming voice mute, speaking indicators, range cues, and autoplay recovery work end to end', {
   timeout: 90_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--use-fake-ui-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
   });
   t.after(() => browser.close());
 
@@ -244,12 +225,14 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     };
   });
 
-  await page.goto(origin, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => !document.getElementById('join-button').disabled, null, {
-    timeout: 25_000,
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
   });
-  await page.locator('#visitor-name').fill('Elena');
-  await page.evaluate(() => document.getElementById('join-button').click());
   await page.waitForFunction(
     () =>
       !document.getElementById('hud').hidden &&
@@ -406,24 +389,12 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   assert.deepEqual(errors, []);
 });
 
-test('audio mixer popover updates sliders, falls back on missing deviceId, and KeyM toggles mute', {
+test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV/KeyM toggle mic, and KeyB push-to-talk gates frames', {
   timeout: 150_000,
 }, async (t) => {
-  const { http, stop } = createCityServer();
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  const { origin, stop } = await startCityServer();
   t.after(stop);
-  const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--use-fake-device-for-media-stream',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ fakeMediaDevice: true });
   t.after(() => browser.close());
 
   const context = await browser.newContext({
@@ -433,6 +404,19 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { sent: 0, micPackets: [] };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) {
+        traffic.sent++;
+      } else {
+        try {
+          const packet = JSON.parse(payload);
+          if (packet.type === 'mic') traffic.micPackets.push(packet.enabled);
+        } catch {}
+      }
+    });
+  });
 
   await page.addInitScript(() => {
     window.mixerProbe = {
@@ -440,6 +424,8 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
       tracks: [],
       gainNodes: [],
       exitPointerLockCalls: 0,
+      holdNextGetUserMedia: false,
+      releaseGetUserMedia: null,
     };
     const probe = window.mixerProbe;
     const origExitPointerLock = document.exitPointerLock?.bind(document);
@@ -463,6 +449,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
       if (exactId === 'mic-missing') {
         throw new DOMException('Requested device not found', 'NotFoundError');
       }
+      if (probe.holdNextGetUserMedia) {
+        probe.holdNextGetUserMedia = false;
+        await new Promise((resolve) => {
+          probe.releaseGetUserMedia = resolve;
+        });
+      }
       const stream = await origGetUserMedia({ audio: true });
       probe.tracks.push(...stream.getAudioTracks());
       return stream;
@@ -475,38 +467,47 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
     ];
   });
 
-  await page.goto(origin);
-  await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, {
-    timeout: 28_000,
-  });
-  await page.getByLabel('Your visitor name').fill('Elena');
-  await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
   const mic = page.getByRole('button', { name: /^Mic/ });
-  await mic.waitFor({ timeout: 25_000 });
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    joinReadyTimeout: 28_000,
+    clickTimeout: 60_000,
+    readyLocator: mic,
+    readyState: undefined,
+    readyTimeout: 25_000,
+  });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
-  // Modifier, repeat, and input-focused KeyM presses must be ignored.
+  // Modifier, repeat, and input-focused KeyV presses must be ignored.
   const ignoredChecks = await page.evaluate(() => {
     const micBtn = document.querySelector('#mic-toggle');
     const chat = document.querySelector('#chat-input');
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true, bubbles: true }),
+      new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', ctrlKey: true, bubbles: true }),
     );
     const afterCtrl = micBtn.getAttribute('aria-pressed');
     chat.focus();
-    chat.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
+    chat.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', bubbles: true }));
     const afterChat = micBtn.getAttribute('aria-pressed');
     chat.blur();
     return { afterCtrl, afterChat };
   });
   assert.deepEqual(ignoredChecks, { afterCtrl: 'false', afterChat: 'false' });
 
-  // KeyM toggles microphone on without releasing pointer lock.
-  await page.keyboard.press('KeyM');
+  // KeyJ toggles the district map modal without toggling the microphone.
+  await page.keyboard.press('KeyJ');
+  assert.equal(await page.locator('#district-map-modal').isHidden(), false);
+  assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  await page.keyboard.press('KeyJ');
+  assert.equal(await page.locator('#district-map-modal').isHidden(), true);
+
+  // KeyV toggles microphone on without releasing pointer lock.
+  await page.keyboard.press('KeyV');
   await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   assert.equal(await page.evaluate(() => window.mixerProbe.exitPointerLockCalls), 0);
 
-  // Repeated KeyM events and select-focused KeyM events must be ignored; sliders update state and storage.
+  // Repeated KeyV events and select-focused KeyV events must be ignored; sliders update state and storage.
   const audioSettings = page.locator('#audio-settings');
   await audioSettings.locator('summary').click({ timeout: 25_000 });
   const mixerCheck = await page.evaluate(() => {
@@ -514,12 +515,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
     const select = document.querySelector('#mic-device');
     const micBtn = document.querySelector('#mic-toggle');
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', repeat: true, bubbles: true }),
+      new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', repeat: true, bubbles: true }),
     );
     const afterRepeat = micBtn.getAttribute('aria-pressed');
     select.focus();
-    select.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', bubbles: true }));
-    const afterSelectKeyM = micBtn.getAttribute('aria-pressed');
+    select.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', key: 'v', bubbles: true }));
+    const afterSelectKeyV = micBtn.getAttribute('aria-pressed');
 
     const musicInput = document.querySelector('#music-volume');
     musicInput.value = '40';
@@ -532,7 +533,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
       open: details.open,
       optionValues: Array.from(select.options, (o) => o.value),
       afterRepeat,
-      afterSelectKeyM,
+      afterSelectKeyV,
       musicLabel: document.querySelector('#music-volume-value').textContent,
       voiceLabel: document.querySelector('#voice-volume-value').textContent,
       storedMusic: localStorage.getItem('coco.musicVolume'),
@@ -545,7 +546,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   assert.equal(mixerCheck.open, true);
   assert.deepEqual(mixerCheck.optionValues, ['', 'mic-usb', 'mic-missing']);
   assert.equal(mixerCheck.afterRepeat, 'true');
-  assert.equal(mixerCheck.afterSelectKeyM, 'true');
+  assert.equal(mixerCheck.afterSelectKeyV, 'true');
   assert.equal(mixerCheck.musicLabel, '40%');
   assert.equal(mixerCheck.voiceLabel, '65%');
   assert.equal(mixerCheck.storedMusic, '0.4');
@@ -584,10 +585,113 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   assert.equal(afterFallback.selectedValue, '');
   assert.equal(afterFallback.storedDevice, '');
 
-  // KeyM toggles microphone off after blurring select, and Leave closes the popover.
+  // KeyV toggles microphone off after blurring select.
   await page.evaluate(() => document.querySelector('#mic-device').blur());
-  await page.keyboard.press('KeyM');
+  await page.keyboard.press('KeyV');
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+
+  // Switch #mic-mode to push-to-talk and verify persistence and controls hint.
+  const micModeSelect = page.locator('#mic-mode');
+  await micModeSelect.selectOption('ptt', { timeout: 25_000 });
+  await page.evaluate(() => document.querySelector('#mic-mode').blur());
+  const pttSetup = await page.evaluate(() => ({
+    storedMode: localStorage.getItem('coco.micMode'),
+    hintText: document.querySelector('#mic-hint')?.textContent ?? '',
+  }));
+  assert.equal(pttSetup.storedMode, 'ptt');
+  assert.match(pttSetup.hintText, /B/);
+
+  // Early release before getUserMedia resolves must land in standby without transmitting.
+  const sentBeforeEarly = traffic.sent;
+  const micPacketsBeforeEarly = traffic.micPackets.length;
+  await page.evaluate(() => {
+    window.mixerProbe.holdNextGetUserMedia = true;
+  });
+  await page.keyboard.down('KeyB');
+  await page.waitForFunction(
+    () => typeof window.mixerProbe.releaseGetUserMedia === 'function',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.keyboard.up('KeyB');
+  await page.evaluate(() => window.mixerProbe.releaseGetUserMedia());
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.dataset.state === 'standby',
+    null,
+    { timeout: 15_000 },
+  );
+  await delay(150);
+  assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  assert.equal(traffic.sent, sentBeforeEarly, 'early-released PTT must not send audio frames');
+  assert.equal(
+    traffic.micPackets.length,
+    micPacketsBeforeEarly,
+    'early-released PTT must not send mic enabled packet',
+  );
+
+  // Holding KeyB while warm transmits frames without recreating getUserMedia tracks.
+  const constraintsBeforeHold = await page.evaluate(() => window.mixerProbe.constraints.length);
+  const tracksBeforeHold = await page.evaluate(() => window.mixerProbe.tracks.length);
+  const sentBeforeHold = traffic.sent;
+  await page.keyboard.down('KeyB');
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000 },
+  );
+  await until(() => traffic.sent >= sentBeforeHold + 3);
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.constraints.length),
+    constraintsBeforeHold,
+    'holding KeyB in standby must reuse the warm stream without calling getUserMedia again',
+  );
+  assert.equal(await page.evaluate(() => window.mixerProbe.tracks.length), tracksBeforeHold);
+  assert.equal(traffic.micPackets.at(-1), true);
+
+  // Releasing KeyB gates outgoing frames and keeps the track live in standby.
+  await page.keyboard.up('KeyB');
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  assert.equal(traffic.micPackets.at(-1), false);
+  const sentAfterRelease = traffic.sent;
+  await delay(200);
+  assert.equal(traffic.sent, sentAfterRelease, 'releasing KeyB must gate outgoing frames');
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.tracks.at(-1)?.readyState),
+    'live',
+    'standby must keep audio track live',
+  );
+
+  // Window blur while holding KeyB releases transmission cleanly to standby.
+  const sentBeforeBlur = traffic.sent;
+  await page.keyboard.down('KeyB');
+  await until(() => traffic.sent >= sentBeforeBlur + 2);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await mic.getAttribute('aria-pressed'), 'false');
+  assert.equal(traffic.micPackets.at(-1), false);
+  const sentAfterBlur = traffic.sent;
+  await delay(200);
+  assert.equal(traffic.sent, sentAfterBlur, 'blur must release PTT transmission');
+  await page.keyboard.up('KeyB');
+
+  // Switching #mic-mode back to toggle tears down the warm stream.
+  await micModeSelect.selectOption('toggle', { timeout: 25_000 });
+  assert.equal(await mic.getAttribute('data-state'), 'off');
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.tracks.at(-1)?.readyState),
+    'ended',
+    'leaving PTT mode must stop audio tracks',
+  );
+
   await page.getByRole('button', { name: 'Leave' }).click({ timeout: 25_000 });
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
