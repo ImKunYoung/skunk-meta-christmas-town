@@ -1,410 +1,225 @@
-const STORAGE_KEY = 'coco-locale';
-const SUPPORTED_LOCALES = new Set(['en', 'ko']);
+import {
+  BENCH_LABEL_EN,
+  BENCH_LABEL_KO,
+  BENCH_NAME_EN,
+  CABLECAR_LABELS,
+  EVENT_EN,
+  EVENT_KO_TITLE,
+  NPC_EN,
+  REGION_LABELS,
+  SPOT_EN,
+  SPOT_KO,
+  STATION_LABELS,
+  TROLLEY_LABELS,
+} from './locale-data.js';
 
-export const DICTIONARIES = {
+export const STORAGE_KEY = 'coco-locale';
+export const SUPPORTED_LOCALES = ['en', 'ko'];
+
+export const MESSAGES = {
   en: {
-    'meta.title': 'Coco · Land of the Dead',
-    'canvas.aria': 'The three-dimensional Land of the Dead',
-
-    'lang.toggleAria': 'Switch language to Korean',
-
-    'arrival.eyebrow': 'DÍA DE MUERTOS',
-    'arrival.titleLine1': 'Land of',
-    'arrival.titleLine2': 'the ',
-    'arrival.titleAccent': 'Dead',
+    'doc.title': 'Coco · Land of the Dead',
+    'world.ariaLabel': 'The three-dimensional Land of the Dead',
+    'hud.ariaLabel': 'Visitor controls',
+    'arrival.titleHtml': 'Land of<br />the <em>Dead</em>',
     'arrival.tagline': 'Follow the marigolds.',
     'arrival.copy': 'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
     'arrival.nameLabel': 'YOUR VISITOR NAME',
     'arrival.namePlaceholder': 'e.g. Marisol',
     'arrival.joinButton': 'Cross the bridge',
-    'arrival.statusLoading': 'Lighting the city…',
-    'arrival.statusReady': '4x Coco Wonderland · Up to 24 visitors',
-    'arrival.statusJoining': 'Opening the arrival gate…',
-    'arrival.statusConnectionLost': 'Connection lost. Cross again to rejoin.',
-    'arrival.statusUnreachable': 'The local district could not be reached. Try again.',
-    'arrival.statusLeft': 'You left the district. Cross again any time.',
-    'arrival.statusWebglError': 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
-    'arrival.footerLeft': '01 / PUENTE DE FLORES',
-    'arrival.footerRightLeft': 'COCO',
-    'arrival.footerRightRight': 'A FAN-MADE WORLD',
-
-    'hud.aria': 'Visitor controls',
+    'arrival.footerWorld': 'COCO <b>·</b> A FAN-MADE WORLD',
+    'locale.toggleAria': 'Switch language between English and Korean',
+    'status.loading': 'Lighting the city…',
+    'status.ready': 'The marigold bridge is open · Up to 24 visitors',
+    'status.openingGate': 'Opening the arrival gate…',
+    'status.connectionLost': 'Connection lost. Cross again to rejoin.',
+    'status.unreachable': 'The local district could not be reached. Try again.',
+    'status.left': 'You left the district. Cross again any time.',
+    'status.webglError': 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
     'hud.brandTitle': 'Land of the Dead',
-    'hud.worldLabel': 'TIERRA DE LOS MUERTOS',
+    'hud.rosterAria': 'Visitors in the district',
     'hud.visitorSingular': 'visitor',
     'hud.visitorPlural': 'visitors',
-    'hud.rosterAria': 'Visitors in the district',
     'hud.youSuffix': ' (you)',
-    'hud.audioAria': 'Music and sound',
-    'hud.audioOn': 'Music on',
-    'hud.audioOff': 'Music off',
-    'hud.micAria': 'Microphone',
+    'hud.musicOn': 'Music on',
+    'hud.musicOff': 'Music off',
     'hud.micOn': 'Mic on',
     'hud.micOff': 'Mic off',
     'hud.micPending': 'Mic…',
+    'hud.mixerAria': 'Audio settings',
+    'hud.mixer': 'Mixer',
+    'hud.mixerGroupAria': 'Audio mixer',
+    'hud.micDevice': 'Microphone',
+    'hud.defaultMic': 'Default microphone',
+    'hud.musicVolume': 'Park music',
+    'hud.voiceVolume': 'Voice chat',
     'hud.leave': 'Leave',
-
     'chat.title': 'Plaza chat',
     'chat.hide': 'Hide chat',
     'chat.show': 'Show chat',
     'chat.empty': 'Say hello to the other side.',
     'chat.logAria': 'Chat messages',
-    'chat.inputLabel': 'Message',
+    'chat.inputAria': 'Message',
     'chat.inputPlaceholder': 'Write a message…',
-    'chat.sendLabel': 'Send message',
-
-    'map.aria': 'District map',
+    'chat.sendAria': 'Send message',
+    'chat.rateLimited': 'Please wait a moment before sending another message.',
+    'map.ariaLabel': 'District map',
     'map.caption': 'DISTRICT MAP',
-
-    'controls.aria': 'Movement controls',
+    'controls.ariaLabel': 'Movement controls',
     'controls.walk': 'walk',
     'controls.run': 'run',
     'controls.interact': 'interact',
-    'controls.lookInitial': 'Click to look',
-    'controls.lookLocked': 'Mouse look · Esc releases cursor',
-    'controls.lookUnlocked': 'Click or drag to look',
+    'controls.mute': 'mute',
     'controls.chat': 'chat',
-
-    'touch.aria': 'Movement joystick',
-    'touch.runHint': 'Push farther to run',
-    'touch.lookHint': 'Drag the scene to look',
-
+    'controls.clickToLook': 'Click to look',
+    'controls.clickOrDragToLook': 'Click or drag to look',
+    'controls.mouseLook': 'Mouse look · Esc releases cursor',
+    'touch.ariaLabel': 'Movement joystick',
+    'touch.hintHtml': 'Push farther to run<br />Drag the scene to look',
+    'voice.unsupported': 'Microphone needs a supported browser on HTTPS or loopback.',
+    'voice.disconnected': 'Microphone disconnected.',
+    'voice.denied': 'Microphone permission denied.',
+    'voice.failed': 'Could not start the microphone.',
     'transit.trolleyName': 'Trolley',
     'transit.cableCarName': 'Cable Car',
-    'transit.ridingTrolley': 'Tranvía · Riding Coco Trolley',
-    'transit.ridingCableCar': 'Teleférico · Riding Sky Cable Car',
-
+    'transit.ridingTrolley': 'Tranvía · Riding the Trolley',
+    'transit.ridingCableCar': 'Teleférico · Riding the Cable Car',
+    'prompt.boardTrolley': 'Board {vehicle} · {station}',
+    'prompt.rideCableCar': 'Ride {line} · {terminal}',
     'prompt.disembarkAt': 'Disembark at {station}',
     'prompt.exitVehicle': 'Exit {vehicle} (Nearest Station)',
     'prompt.standUp': 'Stand up',
-    'prompt.boardTrolley': 'Board {vehicle} · {station}',
-    'prompt.rideCableCar': 'Ride {vehicle} · {station}',
-    'prompt.talkNpc': 'Talk to {name} ({role})',
+    'prompt.talkTo': 'Talk to {name} ({role})',
     'prompt.fitnessReps': '{action} ({count} reps)',
-    'prompt.shrineCandles': '{action} ({count} lit)',
+    'prompt.candlesLit': '{action} ({count} lit)',
     'prompt.marketSamples': '{action} ({count})',
-
-    'toast.standTitle': 'Stood up',
-    'toast.standDetail': 'Continue exploring the illuminated city!',
+    'toast.stoodUpTitle': 'You stood up',
+    'toast.stoodUpDetail': 'Continue exploring the city of lights!',
     'toast.boardTrolleyTitle': 'Boarded · {vehicle}',
     'toast.boardCableCarTitle': 'Boarded Cable Car · {vehicle}',
-    'toast.boardDetail': 'Look around in 360° with your mouse! Press E to disembark.',
+    'toast.boardDetail': 'Look around 360° with the mouse! Press E to disembark.',
     'toast.disembarkTitle': 'Disembarked · {station}',
     'toast.disembarkDetail': 'You stepped safely onto the platform.',
-    'toast.benchDetail': 'Take a moment to relax and enjoy the glittering night skyline.',
-    'toast.cafeSitDetail': 'Relaxing with warm Café de Olla and fresh pan de muerto.',
-    'toast.spotSitDetail': 'Taking in the candlelit night view at a leisurely pace.',
-    'toast.spotStandDetail': 'You stood up from your seat.',
-    'toast.meetingSlideTitle': 'Meeting Room Slide Changed',
-    'toast.meetingSlideDetail': 'Current slide: {title} (Press E near a table chair to sit!)',
-    'toast.supermarketDetail': 'Ding! Checked out freshly baked pan de muerto & marigold basket #{count}!',
-    'toast.fitnessTitle': 'Plaza Fit · {count} reps complete!',
-    'toast.fitnessMilestone': 'Awesome! Celebratory fireworks light up the night sky!',
-    'toast.fitnessRegular': 'Energized — fireworks launch every 3 reps!',
-    'toast.concertDetail': 'Vibrant mariachi guitar fills the air as fireworks bloom overhead!',
-    'toast.shrineDetail': 'Lit remembrance candle #{count}. Golden sky lanterns drift upward.',
-    'toast.caveDetail': 'Luminous crystals resonate with glowing teal and violet light!',
+    'toast.benchDetail': 'Resting for a moment beneath the glowing night sky.',
+    'toast.cafeSitDetail': 'Relaxing with warm Café de Olla and Pan de Muerto.',
+    'toast.restSitDetail': 'Unwinding quietly under the warm candlelight.',
+    'toast.spotStandDetail': 'You stood up.',
+    'toast.meetingTitle': 'Conference Slide Switched',
+    'toast.meetingDetail': 'Now showing: {title} (Press E at a table chair to sit!)',
+    'toast.marketDetail': 'Ding! Basket #{count} of warm Pan de Muerto and marigolds checked out!',
+    'toast.fitnessTitle': 'Plaza Fit · {count} reps!',
+    'toast.fitnessMilestone': 'Amazing! Celebration fireworks burst across the night sky!',
+    'toast.fitnessContinue': 'Energized — fireworks launch every 3 reps!',
+    'toast.concertDetail': 'Mariachi guitars soar as fireworks blossom across the night sky!',
+    'toast.shrineDetail': 'Lit remembrance candle #{count}. Golden sky lanterns rise overhead.',
+    'toast.caveDetail': 'The glowing crystals resonate in shimmering turquoise and violet!',
     'toast.stationDetail': 'Departure bell! Step near the platform and press E to board a trolley.',
-    'toast.stationArrivalTitle': 'Arrived at {station}!',
-    'toast.stationArrivalDetail': 'Press E to disembark (departing in 6 seconds).',
-
-    'slides.counter': 'SLIDE {current} / {total}',
+    'toast.stationArrivedTitle': 'Arriving at {station}!',
+    'toast.stationArrivedDetail': 'Press E to disembark (departing in 6 seconds).',
   },
   ko: {
-    'meta.title': '코코 · 죽은 자들의 세상',
-    'canvas.aria': '3차원 죽은 자들의 세상',
-
-    'lang.toggleAria': '언어를 영어로 전환',
-
-    'arrival.eyebrow': '죽은 자들의 날',
-    'arrival.titleLine1': '죽은 자들의',
-    'arrival.titleLine2': '',
-    'arrival.titleAccent': '세상',
-    'arrival.tagline': '마리골드 꽃길을 따라가세요.',
-    'arrival.copy': '황금빛 다리를 건너 불빛 가득한 도시로 들어가세요. 저편에 당신을 위한 자리가 기다리고 있습니다.',
+    'doc.title': '코코 · 죽은 자들의 땅',
+    'world.ariaLabel': '3차원 죽은 자들의 땅',
+    'hud.ariaLabel': '방문자 조작 패널',
+    'arrival.titleHtml': '죽은 자들의<br /><em>땅</em>',
+    'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
+    'arrival.copy': '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
     'arrival.nameLabel': '방문자 이름',
-    'arrival.namePlaceholder': '예: 마리솔',
+    'arrival.namePlaceholder': '예: Marisol',
     'arrival.joinButton': '다리 건너기',
-    'arrival.statusLoading': '도시의 불빛을 밝히는 중…',
-    'arrival.statusReady': '4배 확장 코코 원더랜드 · 최대 24명 동시 접속',
-    'arrival.statusJoining': '입국 관문을 여는 중…',
-    'arrival.statusConnectionLost': '연결이 끊어졌습니다. 다시 다리를 건너 입장해 주세요.',
-    'arrival.statusUnreachable': '로컬 구역에 연결할 수 없습니다. 다시 시도해 주세요.',
-    'arrival.statusLeft': '도시를 떠났습니다. 언제든 다시 입장할 수 있습니다.',
-    'arrival.statusWebglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
-    'arrival.footerLeft': '01 / 마리골드 다리',
-    'arrival.footerRightLeft': 'COCO',
-    'arrival.footerRightRight': '팬 메이드 월드',
-
-    'hud.aria': '방문자 조작 패널',
-    'hud.brandTitle': '죽은 자들의 세상',
-    'hud.worldLabel': 'TIERRA DE LOS MUERTOS',
-    'hud.visitorSingular': '명 접속 중',
-    'hud.visitorPlural': '명 접속 중',
-    'hud.rosterAria': '현재 구역의 방문자 목록',
+    'arrival.footerWorld': 'COCO <b>·</b> 팬메이드 월드',
+    'locale.toggleAria': '언어 전환 (영어 / 한국어)',
+    'status.loading': '도시에 불을 밝히는 중…',
+    'status.ready': '마리골드 다리가 열렸습니다 · 최대 24명 입장 가능',
+    'status.openingGate': '입국 관문을 여는 중…',
+    'status.connectionLost': '연결이 끊겼습니다. 다시 다리를 건너 입장해 주세요.',
+    'status.unreachable': '도시에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    'status.left': '도시를 떠났습니다. 언제든 다시 다리를 건너오세요.',
+    'status.webglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
+    'hud.brandTitle': '죽은 자들의 땅',
+    'hud.rosterAria': '도시의 방문자 목록',
+    'hud.visitorSingular': '명 접속',
+    'hud.visitorPlural': '명 접속',
     'hud.youSuffix': ' (나)',
-    'hud.audioAria': '음악 및 효과음',
-    'hud.audioOn': '음악 켜짐',
-    'hud.audioOff': '음악 꺼짐',
-    'hud.micAria': '마이크',
+    'hud.musicOn': '음악 켜짐',
+    'hud.musicOff': '음악 꺼짐',
     'hud.micOn': '마이크 켜짐',
     'hud.micOff': '마이크 꺼짐',
     'hud.micPending': '마이크…',
+    'hud.mixerAria': '오디오 설정',
+    'hud.mixer': '믹서',
+    'hud.mixerGroupAria': '오디오 믹서',
+    'hud.micDevice': '마이크 장치',
+    'hud.defaultMic': '기본 마이크',
+    'hud.musicVolume': '배경 음악',
+    'hud.voiceVolume': '음성 채팅',
     'hud.leave': '나가기',
-
     'chat.title': '광장 채팅',
-    'chat.hide': '채팅 접기',
-    'chat.show': '채팅 펼치기',
-    'chat.empty': '저편의 방문자들에게 인사를 건네 보세요.',
+    'chat.hide': '채팅 숨기기',
+    'chat.show': '채팅 열기',
+    'chat.empty': '건너편의 이웃들에게 인사를 건네 보세요.',
     'chat.logAria': '채팅 메시지',
-    'chat.inputLabel': '메시지',
+    'chat.inputAria': '메시지',
     'chat.inputPlaceholder': '메시지를 입력하세요…',
-    'chat.sendLabel': '메시지 보내기',
-
-    'map.aria': '구역 지도',
-    'map.caption': '구역 지도',
-
-    'controls.aria': '이동 조작 안내',
+    'chat.sendAria': '메시지 보내기',
+    'chat.rateLimited': '잠시 후에 다시 메시지를 보내 주세요.',
+    'map.ariaLabel': '도시 지도',
+    'map.caption': '도시 지도',
+    'controls.ariaLabel': '이동 조작 안내',
     'controls.walk': '걷기',
     'controls.run': '달리기',
     'controls.interact': '상호작용',
-    'controls.lookInitial': '클릭하여 둘러보기',
-    'controls.lookLocked': '마우스 시점 · Esc로 커서 해제',
-    'controls.lookUnlocked': '클릭 또는 드래그로 둘러보기',
+    'controls.mute': '음소거',
     'controls.chat': '채팅',
-
-    'touch.aria': '이동 조이스틱',
-    'touch.runHint': '더 멀리 밀면 달리기',
-    'touch.lookHint': '화면을 드래그해 둘러보기',
-
+    'controls.clickToLook': '클릭하여 시점 회전',
+    'controls.clickOrDragToLook': '클릭 또는 드래그로 둘러보기',
+    'controls.mouseLook': '마우스 시점 · Esc로 커서 해제',
+    'touch.ariaLabel': '이동 조이스틱',
+    'touch.hintHtml': '멀리 밀어 달리기<br />화면을 드래그해 둘러보기',
+    'voice.unsupported': '마이크는 HTTPS 또는 로컬 환경의 지원 브라우저에서 사용할 수 있습니다.',
+    'voice.disconnected': '마이크 연결이 끊겼습니다.',
+    'voice.denied': '마이크 권한이 거부되었습니다.',
+    'voice.failed': '마이크를 시작할 수 없습니다.',
     'transit.trolleyName': '트램',
     'transit.cableCarName': '케이블카',
-    'transit.ridingTrolley': 'Tranvía · 코코 트램 탑승 중',
-    'transit.ridingCableCar': 'Teleférico · 케이블카 탑승 중',
-
+    'transit.ridingTrolley': '코코 트램 탑승 중',
+    'transit.ridingCableCar': '스카이 케이블카 탑승 중',
+    'prompt.boardTrolley': '{vehicle} 탑승 · {station}',
+    'prompt.rideCableCar': '{line} 탑승 · {terminal}',
     'prompt.disembarkAt': '{station}에서 하차',
     'prompt.exitVehicle': '{vehicle} 하차 (가까운 역)',
-    'prompt.standUp': '자리에서 일어나기',
-    'prompt.boardTrolley': '{vehicle} 탑승 · {station}',
-    'prompt.rideCableCar': '{vehicle} 탑승 · {station}',
-    'prompt.talkNpc': '{name}({role})와 대화하기',
+    'prompt.standUp': '일어나기',
+    'prompt.talkTo': '{name} ({role})와 대화하기',
     'prompt.fitnessReps': '{action} ({count}회)',
-    'prompt.shrineCandles': '{action} ({count}개 점등)',
-    'prompt.marketSamples': '{action} ({count})',
-
-    'toast.standTitle': '자리에서 일어났습니다',
-    'toast.standDetail': '환상의 도시 탐험을 계속해 보세요!',
+    'prompt.candlesLit': '{action} ({count}개 점등)',
+    'prompt.marketSamples': '{action} ({count}회)',
+    'toast.stoodUpTitle': '자리에서 일어났습니다',
+    'toast.stoodUpDetail': '불빛의 도시 탐험을 계속해 보세요!',
     'toast.boardTrolleyTitle': '탑승 완료 · {vehicle}',
     'toast.boardCableCarTitle': '케이블카 탑승 · {vehicle}',
     'toast.boardDetail': '마우스로 360° 야경을 둘러보세요! 내리려면 E 키를 누르세요.',
     'toast.disembarkTitle': '하차 완료 · {station}',
     'toast.disembarkDetail': '안전하게 승강장에 내렸습니다.',
-    'toast.benchDetail': '잠시 앉아 반짝이는 코코 야경과 밤하늘을 감상하며 쉬고 있습니다.',
-    'toast.cafeSitDetail': '따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.',
-    'toast.spotSitDetail': '촛불 야경을 보며 여유롭게 휴식 중입니다.',
+    'toast.benchDetail': '잠시 앉아 반짝이는 야경과 밤하늘을 감상하며 쉬고 있습니다.',
+    'toast.cafeSitDetail': '따뜻한 Café de Olla와 Pan de Muerto를 즐기며 쉬고 있습니다.',
+    'toast.restSitDetail': '촛불 야경을 보며 여유롭게 휴식 중입니다.',
     'toast.spotStandDetail': '자리에서 일어났습니다.',
-    'toast.meetingSlideTitle': '회의실 프레젠테이션 전환',
-    'toast.meetingSlideDetail': '현재 슬라이드: {title} (테이블 의자에서 E 키로 착석 가능!)',
-    'toast.supermarketDetail': '띠링! 갓 구운 판 데 무에르토와 마리골드 장바구니 #{count} 결제 완료!',
+    'toast.meetingTitle': '회의실 프레젠테이션 전환',
+    'toast.meetingDetail': '현재 슬라이드: {title} (테이블 의자에서 E 키로 착석 가능!)',
+    'toast.marketDetail': '띠링! 갓 구운 Pan de Muerto와 마리골드 장바구니 #{count} 결제 완료!',
     'toast.fitnessTitle': 'Plaza Fit · {count}회 완료!',
     'toast.fitnessMilestone': '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!',
-    'toast.fitnessRegular': '활력 충전 중 — 3회마다 축하 불꽃놀이!',
+    'toast.fitnessContinue': '활력 충전 중 — 3회마다 축하 불꽃놀이!',
     'toast.concertDetail': '화려한 마리아치 기타 선율과 함께 밤하늘에 불꽃이 피어납니다!',
     'toast.shrineDetail': '추억의 촛불 #{count}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.',
     'toast.caveDetail': '발광 수정들이 청록빛과 보랏빛으로 신비롭게 공명합니다!',
     'toast.stationDetail': '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.',
-    'toast.stationArrivalTitle': '{station} 도착!',
-    'toast.stationArrivalDetail': '내리시려면 E 키를 누르세요 (6초 후 출발합니다).',
-
-    'slides.counter': '슬라이드 {current} / {total}',
+    'toast.stationArrivedTitle': '{station} 도착!',
+    'toast.stationArrivedDetail': '내리시려면 E 키를 누르세요 (6초 후 출발합니다).',
   },
 };
 
-export const REGION_CAPTIONS = {
-  en: {
-    'Marigold Bridge': 'Puente de Flores · Marigold Bridge',
-    'Arrival Gate': 'Puerta de Llegada · Arrival Gate',
-    'Arrival Checkpoint': 'Aduana · Arrival Checkpoint (Interior)',
-    'Lantern Street': 'Calle de las Luces · Lantern Street',
-    'Plaza of Memories': 'Plaza de los Recuerdos · Plaza of Memories',
-    'Palacio de los Recuerdos': 'Palacio · Palace of Memories (Interior)',
-    'Belfry Walk': 'Paseo del Campanario · Belfry Walk',
-    'Belfry Court': 'Patio del Campanario · Belfry Court',
-    'Terrace Stair': 'Escalinata · Terrace Stair',
-    'Lantern Quarter': 'Barrio de las Luces · Lantern Quarter',
-    'West Gallery': 'Galería Poniente · West Gallery',
-    'East Gallery': 'Galería Oriente · East Gallery',
-    'Sky Stair': 'Escalera del Cielo · Sky Stair',
-    'Crown Overlook': 'Mirador de la Corona · Crown Overlook',
-    'Lower City': 'Ciudad Baja · Lower City',
-    'Hillside Stair': 'Escalinata de la Ladera · Hillside Stair',
-    'Lantern Balcony': 'Balcón de las Luces · Lantern Balcony',
-    'Crown Stair': 'Escalinata de la Corona · Crown Stair',
-    'Estación Central': 'Estación Central · Central Train Station',
-    'Estación Mercado Oeste': 'Estación Oeste · West Tram Station',
-    'Estación Panteón Norte': 'Estación Norte · North Shrine Station',
-    'Teleférico Corona': 'Teleférico · Sky Cable Car Terminal',
-    'Supermercado Cempasúchil · 코코 슈퍼마켓': 'Supermercado · Coco Supermarket (Interior)',
-    'Mercado Express · 서쪽 슈퍼마켓': 'Mercado Express · West Market (Interior)',
-    'Casa del Consejo · 대회의실 센터': 'Casa del Consejo · Grand Meeting Hall (Interior)',
-    'Sala Mirador · 스카이 전망 회의실': 'Sala Mirador · Sky Overlook Meeting Room (Interior)',
-    'Café Marigold': 'Café Marigold · Marigold Café',
-    'Café de la Estación · 중앙역 카페': 'Café Estación · Central Station Café',
-    'Panadería & Café Abuelita': 'Panadería Abuelita · Abuelita Bakery & Café',
-    'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · Cliff Overlook Café',
-    'Café Estrella Norte · 별빛 카페': 'Café Estrella · Starlight Café',
-    'Café de las Velas · 촛불 성소 카페': 'Café de las Velas · Candle Shrine Café',
-    'Chocolatería del Acantilado': 'Chocolatería · Cliffside Chocolate Café',
-    'Chocolatería del Acantilado · 절벽 초콜릿 카페': 'Chocolatería · Cliffside Chocolate Café (Interior)',
-    'Café Mirador de las Estrellas · 별빛 정상 카페': 'Café Estrellas · Starlight Summit Café',
-    'Gran Panteón de las Velas': 'Gran Panteón · Grand Candle Sanctuary',
-    'Mausoleo de las Velas': 'Mausoleo · Candle Mausoleum (Interior)',
-    'Plaza de la Música': 'Plaza de la Música · Fiesta Music Pavilion',
-    'Mirador de las Estrellas': 'Mirador Estrellas · Starlight Summit',
-    'Cenote Crystal Cave': 'Gruta del Cenote · Luminous Crystal Cave',
-    'Marigold Vault Tunnel': 'Túnel de Cempasúchil · Marigold Vault Tunnel',
-    'Plaza Fit Gym': 'Plaza Fit · Outdoor Fitness Park',
-  },
-  ko: {
-    'Marigold Bridge': 'Puente de Flores · 마리골드 다리',
-    'Arrival Gate': 'Puerta de Llegada · 입국 관문',
-    'Arrival Checkpoint': 'Aduana · 입국 검문소 (실내)',
-    'Lantern Street': 'Calle de las Luces · 등불 거리',
-    'Plaza of Memories': 'Plaza de los Recuerdos · 추억 광장',
-    'Palacio de los Recuerdos': 'Palacio · 추억의 궁전 (실내)',
-    'Belfry Walk': 'Paseo del Campanario · 종탑 길',
-    'Belfry Court': 'Patio del Campanario · 종탑 안뜰',
-    'Terrace Stair': 'Escalinata · 테라스 계단',
-    'Lantern Quarter': 'Barrio de las Luces · 랜턴 지구',
-    'West Gallery': 'Galería Poniente · 서쪽 회랑',
-    'East Gallery': 'Galería Oriente · 동쪽 회랑',
-    'Sky Stair': 'Escalera del Cielo · 하늘 계단',
-    'Crown Overlook': 'Mirador de la Corona · 왕관 전망대',
-    'Lower City': 'Ciudad Baja · 아래 도시',
-    'Hillside Stair': 'Escalinata de la Ladera · 언덕 계단',
-    'Lantern Balcony': 'Balcón de las Luces · 발코니',
-    'Crown Stair': 'Escalinata de la Corona · 왕관 계단',
-    'Estación Central': 'Estación Central · 중앙 기차역',
-    'Estación Mercado Oeste': 'Estación Oeste · 서쪽 트램역',
-    'Estación Panteón Norte': 'Estación Norte · 북쪽 성소역',
-    'Teleférico Corona': 'Teleférico · 스카이 케이블카 승강장',
-    'Supermercado Cempasúchil · 코코 슈퍼마켓': 'Supermercado · 코코 슈퍼마켓 (실내)',
-    'Mercado Express · 서쪽 슈퍼마켓': 'Mercado Express · 서쪽 마트 (실내)',
-    'Casa del Consejo · 대회의실 센터': 'Casa del Consejo · 대회의실 (실내)',
-    'Sala Mirador · 스카이 전망 회의실': 'Sala Mirador · 전망 회의실 (실내)',
-    'Café Marigold': 'Café Marigold · 카페 마리골드',
-    'Café de la Estación · 중앙역 카페': 'Café Estación · 중앙역 카페',
-    'Panadería & Café Abuelita': 'Panadería Abuelita · 할머니 빵집 카페',
-    'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · 절벽 전망 카페',
-    'Café Estrella Norte · 별빛 카페': 'Café Estrella · 별빛 카페',
-    'Café de las Velas · 촛불 성소 카페': 'Café de las Velas · 촛불 성소 카페',
-    'Chocolatería del Acantilado': 'Chocolatería · 절벽 초콜릿 카페',
-    'Chocolatería del Acantilado · 절벽 초콜릿 카페': 'Chocolatería · 절벽 초콜릿 카페 (실내)',
-    'Café Mirador de las Estrellas · 별빛 정상 카페': 'Café Estrellas · 별빛 정상 카페',
-    'Gran Panteón de las Velas': 'Gran Panteón · 촛불 묘지 성소',
-    'Mausoleo de las Velas': 'Mausoleo · 촛불 마우솔레움 (실내)',
-    'Plaza de la Música': 'Plaza de la Música · 피에스타 음악당',
-    'Mirador de las Estrellas': 'Mirador Estrellas · 별빛 정상',
-    'Cenote Crystal Cave': 'Gruta del Cenote · 발광 수정 동굴',
-    'Marigold Vault Tunnel': 'Túnel de Cempasúchil · 메리골드 터널',
-    'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
-  },
-};
-
-export const MEETING_SLIDES = {
-  en: [
-    {
-      title: 'CIUDAD DE LOS MUERTOS · 4x EXPANSION',
-      subtitle: 'Casa del Consejo · City Expansion Masterplan',
-      bullets: [
-        '• 4x city scale (500m × 500m · 519+ enterable buildings)',
-        '• Winding cobblestone alleys, 108 benches & 5 themed cafés',
-        '• Central Station · 3 circulating trolleys · 2 cable car lines',
-        '• 2 supermarkets · 2 meeting rooms · candle shrine · crystal cave',
-      ],
-      accent: '#ff66d9',
-    },
-    {
-      title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
-      subtitle: 'Live Circular Trolley & Sky Cable Car Routes',
-      bullets: [
-        '• Trolley loop: Central → East Overlook → North Shrine → West Market',
-        '• Panoramic dual-arch iron viaduct crossing above Marigold Bridge',
-        '• Cable Car Line 1: Crown Overlook ↔ Starlight Summit (Mirador)',
-        '• Cable Car Line 2: Crown Overlook ↔ Sky Meeting Room (Sala Mirador)',
-      ],
-      accent: '#45fff4',
-    },
-    {
-      title: 'DÍA DE MUERTOS FESTIVAL EVENTS',
-      subtitle: 'Interactive Street Events & Skeleton NPCs',
-      bullets: [
-        '• 43 lively skeleton NPCs (mariachis, baristas, conductors, clerks)',
-        '• 30 alley events: petal whirls, sky lanterns, fireworks & serenades',
-        '• Supermarket pan de muerto sampling & Café de Olla rest mode',
-        '• Sit around the conference table for live proximity voice meetings!',
-      ],
-      accent: '#ffc845',
-    },
-    {
-      title: 'TEAM BRAINSTORMING · MEETING BOARD',
-      subtitle: 'Turn on Mic On to talk with teammates nearby',
-      bullets: [
-        '• Agenda 1: Plan today’s city exploration route (trolley tour!)',
-        '• Agenda 2: Vote on the best night-view café & bench spot',
-        '• Agenda 3: Watch group fireworks at Starlight Summit (Mirador)',
-        '• Press E again to advance to the next slide ✦',
-      ],
-      accent: '#a682ff',
-    },
-  ],
-  ko: [
-    {
-      title: 'CIUDAD DE LOS MUERTOS · 4배 도시 확장',
-      subtitle: 'Casa del Consejo · 도시 확장 마스터플랜',
-      bullets: [
-        '• 4배 규모 도시 확장 (500m × 500m · 519+ 모든 건물 입장 가능)',
-        '• 울퉁불퉁 불규칙 골목길 & 108개 휴식 벤치 · 5개 테마 카페',
-        '• 중앙 기차역(Estación Central) · 탑승 트램 3대 · 케이블카 2노선',
-        '• 슈퍼마켓 2곳 · 컨퍼런스 회의실 2곳 · 촛불 성소 · 수정 동굴',
-      ],
-      accent: '#ff66d9',
-    },
-    {
-      title: 'TRANVÍA & TELEFÉRICO 운행 안내',
-      subtitle: '실시간 순환 트램 & 스카이 케이블카 노선도',
-      bullets: [
-        '• 트램 순환: 중앙역 → 동쪽 전망역 → 북쪽 성소역 → 서쪽 시장역',
-        '• 마리골드 다리 위 거대한 이중 철교 횡단 파노라마 뷰',
-        '• 케이블카 1호선: 크라운 전망대 ↔ 별빛 정상 (Mirador Estrellas)',
-        '• 케이블카 2호선: 크라운 전망대 ↔ 스카이 회의실 (Sala Mirador)',
-      ],
-      accent: '#45fff4',
-    },
-    {
-      title: 'DÍA DE MUERTOS 축제 이벤트',
-      subtitle: '모든 길 위의 인터랙티브 이벤트 & NPC',
-      bullets: [
-        '• 43명의 개성 넘치는 해골 NPC (마리아치·바리스타·기관사·점장)',
-        '• 30개 골목 이벤트: 꽃잎 회오리·풍등·불꽃놀이·기타 세레나데',
-        '• 슈퍼마켓 판 데 무에르토 시식 & 카페 드 오야 휴식 모드',
-        '• 회의실 테이블에 둘러앉아 근접 음성 채팅으로 실시간 회의!',
-      ],
-      accent: '#ffc845',
-    },
-    {
-      title: '팀 브레인스토밍 · 회의 보드',
-      subtitle: '마이크 켜기 버튼으로 동료들과 함께 대화해 보세요',
-      bullets: [
-        '• Agenda 1: 오늘의 도시 탐험 코스 정하기 (트램 투어 추천!)',
-        '• Agenda 2: 최고의 야경 카페 & 벤치 스팟 투표하기',
-        '• Agenda 3: 별빛 정상(Mirador)에서 단체 불꽃놀이 보기',
-        '• E 키를 다시 누르면 다음 슬라이드로 전환됩니다 ✦',
-      ],
-      accent: '#a682ff',
-    },
-  ],
-};
+const listeners = new Set();
 
 function normalizeLocale(value) {
   if (typeof value !== 'string') return null;
@@ -415,115 +230,206 @@ function normalizeLocale(value) {
   return null;
 }
 
-function readStoredLocale(storage) {
-  if (!storage) return null;
+export function detectLocale({
+  storage = typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null,
+  navigator: nav = typeof globalThis.navigator !== 'undefined' ? globalThis.navigator : null,
+} = {}) {
   try {
-    const raw = storage.getItem(STORAGE_KEY);
-    return SUPPORTED_LOCALES.has(raw) ? raw : null;
+    const saved = storage?.getItem(STORAGE_KEY);
+    if (saved === 'en' || saved === 'ko') return saved;
   } catch {
-    return null;
+    // Storage may be unavailable in restricted contexts or Node tests.
   }
-}
-
-export function detectLocale({ storage, navigator: nav } = {}) {
-  const stored = readStoredLocale(storage);
-  if (stored) return stored;
   const browserLang = nav?.language ?? nav?.languages?.[0];
   return normalizeLocale(browserLang) === 'ko' ? 'ko' : 'en';
 }
 
-function interpolate(template, params) {
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name) => (
-    Object.prototype.hasOwnProperty.call(params, name) && params[name] !== undefined
-      ? String(params[name])
-      : match
-  ));
+let currentLocale = detectLocale();
+
+function syncDocumentLang() {
+  if (globalThis.document?.documentElement) {
+    globalThis.document.documentElement.lang = currentLocale;
+  }
+}
+syncDocumentLang();
+
+export function getLocale() {
+  return currentLocale;
 }
 
-export function createI18n({
-  storage = typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null,
-  navigator: nav = typeof globalThis.navigator !== 'undefined' ? globalThis.navigator : null,
-  document: doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null,
-  dictionaries = DICTIONARIES,
-  regionCaptions = REGION_CAPTIONS,
-  meetingSlides = MEETING_SLIDES,
-} = {}) {
-  let memoryLocale = null;
-  let activeLocale = detectLocale({ storage, navigator: nav });
-  const listeners = new Set();
-
-  function syncDocumentLang() {
-    if (doc?.documentElement) {
-      doc.documentElement.lang = activeLocale;
-    }
+export function setLocale(next) {
+  if (next !== 'en' && next !== 'ko') return currentLocale;
+  currentLocale = next;
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, next);
+  } catch {
+    // Ignore storage write failures.
   }
   syncDocumentLang();
+  for (const fn of listeners) fn(currentLocale);
+  return currentLocale;
+}
 
-  function getLocale() {
-    return activeLocale;
-  }
+export function toggleLocale() {
+  return setLocale(currentLocale === 'en' ? 'ko' : 'en');
+}
 
-  function setLocale(next) {
-    const normalized = SUPPORTED_LOCALES.has(next) ? next : normalizeLocale(next);
-    if (!normalized) return activeLocale;
-    memoryLocale = normalized;
-    if (storage) {
-      try {
-        storage.setItem(STORAGE_KEY, normalized);
-      } catch {
-        // Fallback to in-memory locale when browser storage is blocked.
-      }
+export function subscribe(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function t(key, vars = null, locale = currentLocale) {
+  const table = MESSAGES[locale] ?? MESSAGES.en;
+  let value = table[key] ?? MESSAGES.en[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      value = value.replaceAll(`{${k}}`, String(v));
     }
-    const changed = activeLocale !== normalized;
-    activeLocale = normalized;
-    syncDocumentLang();
-    if (changed) {
-      for (const listener of listeners) {
-        listener(activeLocale);
-      }
+  }
+  return value;
+}
+
+function stripKoreanSuffix(text) {
+  if (!text) return '';
+  return text.replace(/\s*·\s*[^·]*[가-힣][^·]*/g, '').replace(/\s*\([^)]*[가-힣][^)]*\)/g, '').trim();
+}
+
+export function localizeRegion(area, locale = currentLocale) {
+  if (!area) return { location: '', caption: '' };
+  const entry = REGION_LABELS[area];
+  if (entry) {
+    const pair = entry[locale] ?? entry.en;
+    return { location: pair[0], caption: pair[1] };
+  }
+  if (locale === 'en') {
+    const clean = stripKoreanSuffix(area);
+    return { location: clean, caption: clean };
+  }
+  return { location: area, caption: area };
+}
+
+export function localizeNpc(def, locale = currentLocale) {
+  if (locale === 'en') {
+    const overlay = NPC_EN[def.id];
+    if (overlay) {
+      return { name: def.name, role: overlay.role, lines: overlay.lines };
     }
-    return activeLocale;
   }
+  return { name: def.name, role: def.role, lines: def.lines };
+}
 
-  function t(key, params) {
-    const table = dictionaries[activeLocale] ?? dictionaries.en;
-    const template = table?.[key] ?? dictionaries.en?.[key] ?? key;
-    return interpolate(template, params);
+export function localizeEvent(ev, locale = currentLocale) {
+  if (locale === 'en') {
+    const overlay = EVENT_EN[ev.id];
+    if (overlay) return overlay;
+    return { title: stripKoreanSuffix(ev.title), detail: ev.detail };
   }
+  if (EVENT_KO_TITLE[ev.id]) {
+    return { title: EVENT_KO_TITLE[ev.id], detail: ev.detail };
+  }
+  // Remove mixed "Spanish · Korean" concatenation in Korean locale by keeping the Korean title.
+  const parts = ev.title.split(' · ');
+  const koTitle = parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
+    ? parts[parts.length - 1].trim()
+    : ev.title;
+  return { title: koTitle, detail: ev.detail };
+}
 
-  function onLocaleChange(listener) {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
+export function localizeSpot(spot, locale = currentLocale) {
+  if (locale === 'en') {
+    const overlay = SPOT_EN[spot.id];
+    if (overlay) return overlay;
+    return { name: stripKoreanSuffix(spot.name), subtitle: spot.subtitle, action: spot.action };
+  }
+  const overlay = SPOT_KO[spot.id];
+  if (overlay) return overlay;
+  return { name: spot.name, subtitle: spot.subtitle, action: spot.action };
+}
+
+const KO_SEAT_SUFFIXES = [
+  ['Patio Bistro West', '서쪽 테라스'],
+  ['Patio Bistro East', '동쪽 테라스'],
+  ['Window Bistro', '창가 비스트로'],
+  ['Indoor Seat', '실내 좌석'],
+  ['Bench', '벤치'],
+  ['Seat', '좌석'],
+];
+
+function cleanKoBenchName(name) {
+  if (!/[가-힣]/.test(name)) return name;
+  const parts = name.split(' · ');
+  let koPart = parts.length > 1 ? parts[parts.length - 1].trim() : name;
+  for (const [enSuffix, koSuffix] of KO_SEAT_SUFFIXES) {
+    if (koPart.endsWith(` ${enSuffix}`)) {
+      koPart = `${koPart.slice(0, -enSuffix.length - 1)} ${koSuffix}`;
+      break;
+    }
+  }
+  return koPart;
+}
+
+export function localizeBench(bench, locale = currentLocale) {
+  if (locale === 'en') {
+    return {
+      name: BENCH_NAME_EN[bench.id] ?? stripKoreanSuffix(bench.name),
+      label: BENCH_LABEL_EN[bench.label] ?? bench.label,
     };
   }
-
-  function getRegionCaption(area) {
-    const table = regionCaptions[activeLocale] ?? regionCaptions.en;
-    return table?.[area] ?? regionCaptions.en?.[area] ?? area;
-  }
-
-  function getMeetingSlides() {
-    return meetingSlides[activeLocale] ?? meetingSlides.en;
-  }
-
   return {
-    getLocale,
-    setLocale,
-    t,
-    onLocaleChange,
-    getRegionCaption,
-    getMeetingSlides,
-    get memoryLocale() { return memoryLocale; },
+    name: cleanKoBenchName(bench.name),
+    label: BENCH_LABEL_KO[bench.label] ?? bench.label,
   };
 }
 
-const defaultI18n = createI18n();
+export function localizeTrolley(vehicleOrId, locale = currentLocale) {
+  const id = typeof vehicleOrId === 'string' ? vehicleOrId : vehicleOrId?.id;
+  const fallback = typeof vehicleOrId === 'string' ? vehicleOrId : (vehicleOrId?.name ?? '');
+  const entry = TROLLEY_LABELS[id];
+  if (entry) return entry[locale] ?? entry.en;
+  return locale === 'en' ? stripKoreanSuffix(fallback) : fallback;
+}
 
-export const getLocale = defaultI18n.getLocale;
-export const setLocale = defaultI18n.setLocale;
-export const t = defaultI18n.t;
-export const onLocaleChange = defaultI18n.onLocaleChange;
-export const getRegionCaption = defaultI18n.getRegionCaption;
-export const getMeetingSlides = defaultI18n.getMeetingSlides;
+export function localizeStation(stationOrId, locale = currentLocale) {
+  const id = typeof stationOrId === 'string' ? stationOrId : stationOrId?.id;
+  const fallback = typeof stationOrId === 'string' ? stationOrId : (stationOrId?.name ?? '');
+  if (id && STATION_LABELS[id]) {
+    return STATION_LABELS[id][locale] ?? STATION_LABELS[id].en;
+  }
+  if (id && id.includes(':')) {
+    const [lineId, endKey] = id.split(':');
+    const line = CABLECAR_LABELS[lineId];
+    if (line?.[endKey]) return line[endKey][locale] ?? line[endKey].en;
+  }
+  if (locale === 'en') return stripKoreanSuffix(fallback);
+  const koMatch = fallback.match(/\(([^)]*[가-힣][^)]*)\)/);
+  return koMatch ? koMatch[1] : fallback;
+}
+
+export function localizeCableCar(lineOrId, locale = currentLocale) {
+  const id = typeof lineOrId === 'string' ? lineOrId : (lineOrId?.lineId ?? lineOrId?.id);
+  const fallback = typeof lineOrId === 'string' ? lineOrId : (lineOrId?.name ?? '');
+  const entry = CABLECAR_LABELS[id];
+  if (entry) return entry[locale] ?? entry.en;
+  return locale === 'en' ? stripKoreanSuffix(fallback) : fallback;
+}
+
+export function localizeTerminal(lineId, endKey, fallbackName = '', locale = currentLocale) {
+  const entry = CABLECAR_LABELS[lineId]?.[endKey];
+  if (entry) return entry[locale] ?? entry.en;
+  return localizeStation(fallbackName, locale);
+}
+
+export {
+  BENCH_LABEL_KO,
+  BENCH_NAME_EN,
+  CABLECAR_LABELS,
+  EVENT_EN,
+  EVENT_KO_TITLE,
+  NPC_EN,
+  REGION_LABELS,
+  SPOT_EN,
+  SPOT_KO,
+  STATION_LABELS,
+  TROLLEY_LABELS,
+};
