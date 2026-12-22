@@ -4,8 +4,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { listenerAuthorities } from './addresses.js';
 import { attachRoom } from './room.js';
+import { createStaticMiddleware } from './static.js';
 
-export function createCityServer(publicOrigin = null) {
+export function createCityServer(publicOrigin = null, { distDir = fileURLToPath(new URL('../dist/', import.meta.url)) } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -16,7 +17,7 @@ export function createCityServer(publicOrigin = null) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   });
-  app.use(express.static(fileURLToPath(new URL('../dist/', import.meta.url))));
+  app.use(createStaticMiddleware(distDir));
   const http = createServer(app);
   const closeRoom = attachRoom(http, publicOrigin);
   return {
