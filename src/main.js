@@ -1,7 +1,15 @@
 import './style.css';
 import {
+  buildInviteUrl,
+  findNearestSpot,
+  parseInviteSearch,
+  stripInviteParams,
+} from '../shared/invite.js';
+import {
   benches,
+  canStand,
   events,
+  floorAt,
   loadDistrict,
   moveFloor,
   RUN_SPEED,
@@ -22,6 +30,8 @@ import {
   localizeSpot,
   localizeStation,
   localizeTrolley,
+  SPOT_EN,
+  SPOT_KO,
   subscribe as subscribeLocale,
   t,
   toggleLocale,
@@ -47,6 +57,10 @@ const entryProgressBar = get('entry-progress-bar');
 const entryProgressMeta = get('entry-progress-meta');
 const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
+const joinButtonLabel = get('join-button-label');
+const entryCopy = get('entry-copy');
+const invitePreview = get('invite-preview');
+const inviteDestination = get('invite-destination');
 const visitorName = get('visitor-name');
 const roster = get('roster');
 const presence = get('presence-count');
@@ -238,7 +252,9 @@ let rafId = null;
 let renderActive = false;
 let renderPaused = false;
 let worldLoaded = false;
+let districtLoaded = false;
 let loadingDistrict = false;
+let pendingInvite = parseInviteSearch(window.location.search);
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
 
@@ -327,6 +343,87 @@ function applyLocale() {
     routeName.textContent = start.caption;
   }
   world?.refreshLocale?.();
+  updateInvitePreview();
+}
+
+function hasStandableNear(x, north, nearFloor) {
+  const centerFloor = floorAt(x, north, nearFloor);
+  if (
+    centerFloor !== undefined &&
+    Math.abs(centerFloor - nearFloor) <= 1.5 &&
+    canStand(x, north, centerFloor)
+  ) {
+    return centerFloor;
+  }
+  for (const r of [0.9, 1.85, 3.0]) {
+    for (let i = 0; i < 8; i++) {
+      const theta = (i * Math.PI * 2) / 8;
+      const cx = x + Math.sin(theta) * r;
+      const cn = north + Math.cos(theta) * r;
+      const cf = floorAt(cx, cn, nearFloor);
+      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
+        return cf;
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveInvitePreview(invite) {
+  if (!invite) return null;
+  if (invite.spotId) {
+    const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
+    if (spot) {
+      return { kind: 'place', label: localizeSpot(spot).name };
+    }
+    if (SPOT_EN[invite.spotId] || SPOT_KO[invite.spotId]) {
+      return {
+        kind: 'place',
+        label: localizeSpot({ id: invite.spotId, name: invite.spotId }).name,
+      };
+    }
+  }
+  if (
+    districtLoaded &&
+    Number.isFinite(invite.x) &&
+    Number.isFinite(invite.north) &&
+    Number.isFinite(invite.floor)
+  ) {
+    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    if (validFloor !== undefined) {
+      const area = regionAt(invite.x, invite.north, validFloor)?.[0];
+      if (area) {
+        const loc = localizeRegion(area);
+        const label = loc.location || loc.caption;
+        if (label) return { kind: 'place', label };
+      }
+    }
+  }
+  if (invite.hostId) {
+    return { kind: 'host', label: t('arrival.inviteHostDest') };
+  }
+  return null;
+}
+
+function updateInvitePreview() {
+  const preview = resolveInvitePreview(pendingInvite);
+  if (!preview) {
+    invitePreview.hidden = true;
+    inviteDestination.textContent = '';
+    entryCopy.textContent = t('arrival.copy');
+    joinButtonLabel.textContent = t('arrival.joinButton');
+    return;
+  }
+  invitePreview.hidden = false;
+  if (preview.kind === 'place') {
+    renderTextWithLang(inviteDestination, preview.label);
+    entryCopy.textContent = t('arrival.inviteSpotCopy', { place: preview.label });
+    joinButtonLabel.textContent = t('arrival.inviteJoinSpot', { place: preview.label });
+  } else {
+    inviteDestination.textContent = preview.label;
+    entryCopy.textContent = t('arrival.inviteHostCopy');
+    joinButtonLabel.textContent = t('arrival.inviteJoinHost');
+  }
 }
 
 for (const btn of localeButtons) {
@@ -1220,7 +1317,19 @@ function updatePresence() {
 }
 
 async function copyInviteLink() {
-  const url = window.location.href;
+  const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;
+  const url = self
+    ? buildInviteUrl({
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        hostId: self.id,
+        x: self.x,
+        north: self.north,
+        floor: self.floor,
+        angle: self.angle,
+        spotId: nearestSpot?.id,
+      })
+    : window.location.href;
   let copied = false;
   if (navigator.clipboard?.writeText) {
     try {
@@ -1245,9 +1354,9 @@ async function copyInviteLink() {
     probe.remove();
   }
   if (copied) {
-    showToast('Invite link copied', 'Share this room URL so friends can join the district.');
+    showToast(t('toast.inviteCopiedTitle'), t('toast.inviteCopiedDetail'));
   } else {
-    showToast('Copy room URL', url);
+    showToast(t('toast.inviteCopyFallbackTitle'), url);
   }
 }
 
@@ -1495,6 +1604,16 @@ function arrive(packet, isReconnect = false) {
   updatePlace();
   districtMap.syncProgress();
   if (!isReconnect) {
+    world.setYaw(self.angle);
+    if (pendingInvite) {
+      pendingInvite = null;
+      updateInvitePreview();
+      try {
+        window.history.replaceState(null, '', stripInviteParams(window.location.href));
+      } catch {
+        // Ignore history errors in restricted browsing contexts.
+      }
+    }
     setChatOpen(!coarsePointer.matches);
     audioButton.before(motionButton);
     arrival.hidden = true;
@@ -1688,7 +1807,11 @@ function connectRoom(name, { isReconnect = false } = {}) {
       connection.close();
       return;
     }
-    const payload = resumeToken ? { type: 'join', name, resumeToken } : { type: 'join', name };
+    const payload = resumeToken
+      ? { type: 'join', name, resumeToken }
+      : pendingInvite
+        ? { type: 'join', name, invite: pendingInvite }
+        : { type: 'join', name };
     connection.send(JSON.stringify(payload));
   });
 
@@ -2546,6 +2669,8 @@ async function openDistrict() {
     }
     phase = 'load';
     const districtReady = districtPromise.then(() => {
+      districtLoaded = true;
+      updateInvitePreview();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
       for (const id of saved.spots) discoveredSpots.add(id);
       for (const id of saved.events) triggeredEvents.add(id);

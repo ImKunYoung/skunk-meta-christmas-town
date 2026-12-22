@@ -23,9 +23,17 @@ export const MESSAGES = {
     'arrival.tagline': 'Follow the marigolds.',
     'arrival.copy':
       'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
+    'arrival.inviteBadge': 'INVITED DESTINATION',
+    'arrival.inviteHostDest': 'Beside your host',
+    'arrival.inviteSpotCopy':
+      'You’ve been invited to meet at {place}. Enter your name to arrive right there.',
+    'arrival.inviteHostCopy':
+      'You’ve been invited to join a friend in the city of lights. Enter your name to arrive beside them.',
     'arrival.nameLabel': 'YOUR VISITOR NAME',
     'arrival.namePlaceholder': 'e.g. Marisol',
     'arrival.joinButton': 'Cross the bridge',
+    'arrival.inviteJoinSpot': 'Join at {place}',
+    'arrival.inviteJoinHost': 'Join your friend',
     'arrival.footerWorld': 'COCO <b>·</b> A FAN-MADE WORLD',
     'locale.toggleAria': 'Switch language between English and Korean',
     'status.loading': 'Lighting the city…',
@@ -128,6 +136,9 @@ export const MESSAGES = {
     'toast.stationDetail': 'Departure bell! Step near the platform and press E to board a trolley.',
     'toast.stationArrivedTitle': 'Arriving at {station}!',
     'toast.stationArrivedDetail': 'Press E to disembark (departing in 6 seconds).',
+    'toast.inviteCopiedTitle': 'Invite link copied',
+    'toast.inviteCopiedDetail': 'Share this link so friends arrive right at your location.',
+    'toast.inviteCopyFallbackTitle': 'Copy invite URL',
   },
   ko: {
     'doc.title': '코코 · 죽은 자들의 땅',
@@ -136,9 +147,17 @@ export const MESSAGES = {
     'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
     'arrival.copy':
       '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
+    'arrival.inviteBadge': '초대 목적지',
+    'arrival.inviteHostDest': '초대한 친구 곁',
+    'arrival.inviteSpotCopy':
+      '{place}에서 만나도록 초대받았습니다. 이름을 입력하고 바로 합류하세요.',
+    'arrival.inviteHostCopy':
+      '친구가 불빛의 도시에 초대했습니다. 이름을 입력하고 바로 곁으로 합류하세요.',
     'arrival.nameLabel': '방문자 이름',
     'arrival.namePlaceholder': '예: Marisol',
     'arrival.joinButton': '다리 건너기',
+    'arrival.inviteJoinSpot': '{place}로 합류',
+    'arrival.inviteJoinHost': '친구 곁으로 합류',
     'arrival.footerWorld': 'COCO <b>·</b> 팬메이드 월드',
     'locale.toggleAria': '언어 전환 (영어 / 한국어)',
     'status.loading': '도시에 불을 밝히는 중…',
@@ -241,6 +260,9 @@ export const MESSAGES = {
     'toast.stationDetail': '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.',
     'toast.stationArrivedTitle': '{station} 도착!',
     'toast.stationArrivedDetail': '내리시려면 E 키를 누르세요 (6초 후 출발합니다).',
+    'toast.inviteCopiedTitle': '초대 링크가 복사되었습니다',
+    'toast.inviteCopiedDetail': '이 링크를 공유하면 친구가 현재 위치로 바로 합류합니다.',
+    'toast.inviteCopyFallbackTitle': '초대 URL 복사',
   },
 };
 

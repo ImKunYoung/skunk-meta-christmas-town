@@ -1016,6 +1016,9 @@ export function createWorld(canvas, names, options = {}) {
       yaw = (yaw + dYaw) % (Math.PI * 2);
       pitch = THREE.MathUtils.clamp(pitch + dPitch, -1.22, 1.22);
     },
+    setYaw(nextYaw) {
+      if (Number.isFinite(nextYaw)) yaw = nextYaw;
+    },
     resetPitch() {
       pitch = START_PITCH;
     },

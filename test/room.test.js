@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
-import { moveFloor } from '../shared/navigation.js';
+import { canStand, moveFloor, spawns, spots } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   getTransitVehicle,
@@ -54,7 +54,7 @@ async function expectRejectedJoin(wire, name, expectedCode) {
   return errorPacket;
 }
 
-async function connect(origin, name, headers, resumeToken) {
+async function connect(origin, name, headers, resumeToken, invite) {
   const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...headers });
   const inbox = [];
   const voiceFrames = [];
@@ -72,7 +72,10 @@ async function connect(origin, name, headers, resumeToken) {
       await once(wire, 'message', { signal });
     }
   }
-  send(resumeToken ? { type: 'join', name, resumeToken } : { type: 'join', name });
+  const joinPacket = { type: 'join', name };
+  if (resumeToken) joinPacket.resumeToken = resumeToken;
+  if (invite) joinPacket.invite = invite;
+  send(joinPacket);
   return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
 }
 
@@ -1392,4 +1395,171 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
   );
   assert.equal(rider.inbox.filter((m) => m.type === 'position').length, 3);
   assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+});
+
+test('invite deep links spawn guests beside live hosts, at nearest transit platform, or at fallback coordinates', async (t) => {
+  let fakeNow = 90_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 12, maxPlayersPerIp: 12 });
+  const host = await connect(origin, 'Host', undefined, undefined, { spotId: 'starlight-summit' });
+  const hostPose = host.welcome.self;
+  assert.ok(canStand(hostPose.x, hostPose.north, hostPose.floor));
+  assert.ok(hostPose.north > 460, 'host should spawn at starlight-summit');
+
+  // 1. Live host invite spawns guest beside host (0.9–3.5 m), facing host, without overlap.
+  const guest1 = await connect(origin, 'Guest1', undefined, undefined, { hostId: hostPose.id });
+  const g1 = guest1.welcome.self;
+  assert.ok(canStand(g1.x, g1.north, g1.floor), 'guest1 pose must be standable');
+  const dist1 = Math.hypot(g1.x - hostPose.x, g1.north - hostPose.north);
+  assert.ok(dist1 > 0.85 && dist1 <= 3.6, `expected guest1 beside host, got ${dist1} m`);
+  const expectedAngle = Math.atan2(hostPose.x - g1.x, hostPose.north - g1.north);
+  const angleDiff = Math.abs(
+    Math.atan2(Math.sin(g1.angle - expectedAngle), Math.cos(g1.angle - expectedAngle)),
+  );
+  assert.ok(angleDiff < 1e-3, 'guest1 should face the live host');
+
+  // Second guest joining same host must not overlap host or guest1.
+  const guest2 = await connect(origin, 'Guest2', undefined, undefined, { hostId: hostPose.id });
+  const g2 = guest2.welcome.self;
+  assert.ok(canStand(g2.x, g2.north, g2.floor));
+  assert.ok(Math.hypot(g2.x - hostPose.x, g2.north - hostPose.north) > 0.85);
+  assert.ok(Math.hypot(g2.x - g1.x, g2.north - g1.north) > 0.85);
+
+  // 2. Host disconnects; guest using stale hostId + coordinates falls back to validated coordinates + heading.
+  const hostClosed = once(host.wire, 'close');
+  host.send({ type: 'leave' });
+  await hostClosed;
+
+  const coordGuest = await connect(origin, 'CoordGuest', undefined, undefined, {
+    hostId: hostPose.id,
+    x: hostPose.x,
+    north: hostPose.north,
+    floor: Math.round(hostPose.floor * 100) / 100,
+    angle: 1.25,
+  });
+  const cg = coordGuest.welcome.self;
+  assert.ok(canStand(cg.x, cg.north, cg.floor));
+  assert.ok(
+    Math.hypot(cg.x - hostPose.x, cg.north - hostPose.north) <= 3.6,
+    'coordinate fallback should spawn near encoded coordinates',
+  );
+  assert.ok(Math.abs(cg.angle - 1.25) < 1e-3, 'coordinate fallback should preserve invite heading');
+
+  // 3. Host riding transit: invited guest spawns at nearest standable transit platform.
+  const rider = await connect(origin, 'TransitHost');
+  const observer = await connect(origin, 'TransitObserver');
+  await rider.take('join');
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+  advanceClock(500);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  const [rx, rn, rf] = cable.sampler.getPointAt(0.05);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: rx,
+    north: rn,
+    floor: rf + CABLE_CABIN_OFFSET_Y,
+    angle: 0.2,
+  });
+  await observer.take('move');
+
+  const transitGuest = await connect(origin, 'TransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const tg = transitGuest.welcome.self;
+  assert.ok(canStand(tg.x, tg.north, tg.floor), 'transit guest pose must be standable');
+  const minPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(tg.x - p.x, tg.north - p.north)),
+  );
+  assert.ok(
+    minPlatDist <= 3.6,
+    `expected transit guest near nearest platform, got ${minPlatDist} m`,
+  );
+});
+
+test('all 27 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 40, maxPlayersPerIp: 40 });
+  const centerBlockedIds = new Set([
+    'cafe-plaza-terrace',
+    'cafe-gallery-west',
+    'cafe-gallery-east',
+    'rest-garden-west',
+    'guitar-bazaar',
+    'cafe-cantina-musica',
+  ]);
+  assert.equal(spots.length, 27);
+
+  for (const spot of spots) {
+    const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });
+    const p = client.welcome.self;
+    assert.ok(
+      canStand(p.x, p.north, p.floor),
+      `spot ${spot.id} resolved non-standable pose (${p.x}, ${p.north}, ${p.floor})`,
+    );
+    const dist = Math.hypot(p.x - spot.x, p.north - spot.north);
+    assert.ok(dist <= 3.6, `spot ${spot.id} spawned too far from center: ${dist} m`);
+    assert.ok(
+      Math.abs(p.floor - spot.floor) <= 1.5,
+      `spot ${spot.id} spawned on wrong elevation: ${p.floor} vs ${spot.floor}`,
+    );
+    if (centerBlockedIds.has(spot.id)) {
+      assert.ok(dist >= 0.89 || canStand(spot.x, spot.north, p.floor));
+    }
+    const closed = once(client.wire, 'close');
+    client.send({ type: 'leave' });
+    await closed;
+  }
+});
+
+test('invalid invite links fall back to Marigold Bridge and resumeToken always takes precedence over invite', async (t) => {
+  let fakeNow = 120_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 10, maxPlayersPerIp: 10 });
+
+  const invalidCases = [
+    { spotId: 'nonexistent-landmark' },
+    { x: 9999, north: 9999, floor: 0, angle: 0 },
+    { x: Number.NaN, north: 50, floor: 0 },
+    { x: 0, north: 0, floor: 50 }, // far above bridge, no standable surface
+  ];
+  const isBridgeSpawn = (pose) =>
+    spawns.some(([sx, sn]) => Math.hypot(pose.x - sx, pose.north - sn) < 1e-4);
+
+  for (const badInvite of invalidCases) {
+    const guest = await connect(origin, 'FallbackGuest', undefined, undefined, badInvite);
+    assert.ok(
+      isBridgeSpawn(guest.welcome.self),
+      `expected Marigold Bridge fallback for ${JSON.stringify(badInvite)}, got (${guest.welcome.self.x}, ${guest.welcome.self.north})`,
+    );
+    const closed = once(guest.wire, 'close');
+    guest.send({ type: 'leave' });
+    await closed;
+  }
+
+  // Resume precedence: visitor walks on bridge, disconnects unexpectedly, and reconnects with BOTH resumeToken and an invite.
+  const visitor = await connect(origin, 'Resumer');
+  const observer = await connect(origin, 'Watcher');
+  await visitor.take('join');
+  const moved = await walkWaypoints(visitor, observer, [[1, 4]], advanceClock);
+  const token = visitor.welcome.resumeToken;
+
+  visitor.wire.terminate();
+  await observer.take('leave');
+
+  const resumed = await connect(origin, 'Resumer', undefined, token, {
+    spotId: 'starlight-summit',
+  });
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.x, moved.x);
+  assert.equal(resumed.welcome.self.north, moved.north);
+  assert.equal(resumed.welcome.self.floor, moved.floor);
 });
