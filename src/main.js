@@ -45,6 +45,10 @@ const arrival = get('arrival');
 const hud = get('hud');
 const hudTitle = get('hud-title');
 const entryStatus = get('entry-status');
+const entryProgress = get('entry-progress');
+const entryProgressBar = get('entry-progress-bar');
+const entryProgressMeta = get('entry-progress-meta');
+const retryLoadButton = get('retry-load');
 const entryButton = get('join-button');
 const visitorName = get('visitor-name');
 const roster = get('roster');
@@ -65,7 +69,9 @@ const routeName = get('route-name');
 const inviteCopy = get('invite-copy');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
+const chatForm = get('chat-form');
 const chatInput = get('chat-input');
+const chatSubmit = chatForm.querySelector('button[type="submit"]');
 const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
@@ -103,6 +109,7 @@ const voiceVolumeValue = get('voice-volume-value');
 const eventToast = get('event-toast');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
+const webglNotice = get('webgl-notice');
 const connectionBanner = get('connection-banner');
 const connectionMessage = get('connection-message');
 const connectionActions = get('connection-actions');
@@ -218,6 +225,12 @@ let marketSamples = 0;
 let toastTimer;
 let bannerTimer;
 let sessionName = '';
+let resumeToken = null;
+let rafId = null;
+let renderActive = false;
+let renderPaused = false;
+let worldLoaded = false;
+let loadingDistrict = false;
 let mapExpanded = false;
 let locatedVisitorId = null;
 let locateTimer;
@@ -1386,6 +1399,10 @@ function say({ id, name, color, text }) {
   }
 }
 
+function setChatEnabled(enabled) {
+  chatSubmit.disabled = !enabled;
+}
+
 function hideConnectionBanner() {
   clearTimeout(bannerTimer);
   bannerTimer = undefined;
@@ -1413,6 +1430,8 @@ function showConnectionBanner(state, message, { showActions = true, retryDisable
 }
 
 function arrive(packet, isReconnect = false) {
+  resumeToken = packet.resumeToken ?? null;
+  setChatEnabled(true);
   if (isReconnect) {
     others.clear();
     world.clear();
@@ -1462,7 +1481,11 @@ function arrive(packet, isReconnect = false) {
     hideConnectionBanner();
     hudTitle.focus({ preventScroll: true });
   } else {
-    showConnectionBanner('reconnected', 'Reconnected at Marigold Bridge.', { showActions: false, autoDismissMs: 4500 });
+    showConnectionBanner(
+      'reconnected',
+      packet.resumed ? 'Reconnected at Marigold Bridge · Restored your place.' : 'Reconnected at Marigold Bridge.',
+      { showActions: false, autoDismissMs: 4500 },
+    );
   }
 }
 
@@ -1502,6 +1525,7 @@ const reconnect = createReconnectController({
     connectRoom(sessionName, { isReconnect: true });
   },
   onStateChange({ state, attempt, maxAttempts, errorMessage }) {
+    setChatEnabled(state === 'idle');
     if (state === 'waiting') {
       showConnectionBanner(
         'reconnecting',
@@ -1535,6 +1559,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   setPadRun(false);
   setTouchMode('joystick');
   setNavPadOpen(false);
+  resumeToken = null;
+  setChatEnabled(true);
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
@@ -1586,7 +1612,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   hud.hidden = true;
   arrival.hidden = false;
   document.body.classList.remove('in-world');
-  entryButton.disabled = false;
+  entryButton.disabled = !worldLoaded;
+  entryStatus.classList.remove('is-error');
   setEntryStatus(statusKey, rawMessage);
   visitorName.focus({ preventScroll: true });
 }
@@ -1609,7 +1636,10 @@ function connectRoom(name, { isReconnect = false } = {}) {
       connection.close();
       return;
     }
-    connection.send(JSON.stringify({ type: 'join', name }));
+    const payload = resumeToken
+      ? { type: 'join', name, resumeToken }
+      : { type: 'join', name };
+    connection.send(JSON.stringify(payload));
   });
 
   connection.addEventListener('close', () => {
@@ -1632,6 +1662,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
     const packet = JSON.parse(event.data);
     switch (packet.type) {
       case 'welcome': {
+        resumeToken = packet.resumeToken ?? null;
+        setChatEnabled(true);
         const reconnecting = isReconnect || Boolean(self);
         reconnect.markConnected();
         arrive(packet, reconnecting);
@@ -1703,6 +1735,7 @@ get('join-form').addEventListener('submit', event => {
   if (!name || socket || entryButton.disabled) return;
   cocoAudio.unlock();
   sessionName = name;
+  resumeToken = null;
   entryButton.disabled = true;
   setEntryStatus('status.openingGate');
   connectRoom(name, { isReconnect: false });
@@ -1779,7 +1812,8 @@ get('leave').addEventListener('click', () => {
   returnToLanding('status.left');
 });
 
-get('chat-form').addEventListener('submit', event => {
+
+chatForm.addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
@@ -2250,6 +2284,8 @@ function applyContinuousLook(dt) {
 
 let previous;
 function tick(time) {
+  rafId = null;
+  if (renderPaused) return;
   const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
   previous = time;
   const { ambientTime, ambientDt } = motion.step(dt);
@@ -2266,45 +2302,175 @@ function tick(time) {
     cocoAudio.update(
       dt,
       { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
-      world.npcs.getAgents(),
+      world.npcs?.getAgents() ?? [],
     );
   }
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
+}
+
+function startRenderLoop() {
+  if (!renderActive || renderPaused || rafId !== null) return;
+  previous = undefined;
+  rafId = requestAnimationFrame(tick);
+}
+
+function pauseRenderLoop() {
+  renderPaused = true;
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  webglNotice.hidden = false;
+}
+
+function resumeRenderLoop() {
+  renderPaused = false;
+  webglNotice.hidden = true;
+  startRenderLoop();
+}
+
+function formatMegabytes(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function updateLoadProgress(progress) {
+  entryStatus.classList.remove('is-error');
+  retryLoadButton.hidden = true;
+  if (progress.stage === 'download') {
+    const ratio = Math.max(0, Math.min(1, progress.ratio ?? 0));
+    const pct = Math.round(ratio * 90);
+    setEntryStatus('status.loading', 'Downloading city…');
+    entryProgressMeta.textContent = `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'optimize') {
+    const pct = 92;
+    setEntryStatus('status.loading', 'Optimizing instances…');
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'compile') {
+    const pct = 97;
+    setEntryStatus('status.loading', 'Compiling shaders…');
+    entryProgressMeta.textContent = `${pct}%`;
+    entryProgressMeta.hidden = false;
+    entryProgress.hidden = false;
+    entryProgress.setAttribute('aria-valuenow', String(pct));
+    entryProgressBar.style.width = `${pct}%`;
+  } else if (progress.stage === 'ready') {
+    entryProgress.setAttribute('aria-valuenow', '100');
+    entryProgressBar.style.width = '100%';
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    setEntryStatus('status.ready');
+  }
+}
+
+function classifyStartupError(error, phase) {
+  if (phase === 'webgl') {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
+  if (detail.includes('webgl')) {
+    return {
+      retryable: false,
+      message: 'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
+    };
+  }
+  if (detail.includes('draco') || detail.includes('wasm') || detail.includes('webassembly') || detail.includes('decode')) {
+    return {
+      retryable: true,
+      message: 'Could not decode the city model. Check your connection and try again.',
+    };
+  }
+  if (
+    error instanceof TypeError
+    || error instanceof ProgressEvent
+    || detail.includes('fetch')
+    || detail.includes('network')
+    || detail.includes('http')
+    || detail.includes('status')
+    || detail.includes('load')
+    || detail.includes('abort')
+    || detail.includes('timeout')
+  ) {
+    return {
+      retryable: true,
+      message: 'Could not download the city over the network. Check your connection and try again.',
+    };
+  }
+  return {
+    retryable: true,
+    message: 'Could not load the city right now. Try again in a moment.',
+  };
 }
 
 async function openDistrict() {
+  if (loadingDistrict || worldLoaded) return;
+  loadingDistrict = true;
   applyLocale();
   let pendingCity;
+  let phase = 'webgl';
+  retryLoadButton.hidden = true;
+  entryButton.disabled = true;
+  entryStatus.classList.remove('is-error');
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
     districtPromise.catch(() => {});
-    world = createWorld(canvas, names);
-    world.onStationChime((tr, st) => {
-      if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
-        playBell();
-        if (riding?.vehicle === tr && !riding.stopRequested) {
-          showToast(
-            t('toast.stationArrivedTitle', { station: localizeStation(st) }),
-            t('toast.stationArrivedDetail'),
-          );
+    if (!world) {
+      world = createWorld(canvas, names);
+      world.setContextHandlers({
+        onContextLost: pauseRenderLoop,
+        onContextRestored: resumeRenderLoop,
+      });
+      world.onStationChime((tr, st) => {
+        if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
+          playBell();
+          if (riding?.vehicle === tr && !riding.stopRequested) {
+            showToast(
+              t('toast.stationArrivedTitle', { station: localizeStation(st) }),
+              t('toast.stationArrivedDetail'),
+            );
+          }
         }
-      }
-    });
+      });
+    }
+    phase = 'load';
     const districtReady = districtPromise.then(() => {
       drawMap();
       world.initDistrict();
     });
     districtReady.catch(() => {});
-    await world.load(pendingCity);
+    await world.load(pendingCity, updateLoadProgress);
     await districtReady;
-    requestAnimationFrame(tick);
+    worldLoaded = true;
+    renderActive = true;
+    startRenderLoop();
     entryButton.disabled = false;
-    setEntryStatus('status.ready');
   } catch (error) {
     pendingCity?.dispose();
     console.error('Could not load the city:', error);
-    setEntryStatus('status.webglError');
+    const classified = classifyStartupError(error, phase);
+    entryProgress.hidden = true;
+    entryProgressMeta.hidden = true;
+    entryStatus.classList.add('is-error');
+    setEntryStatus(classified.retryable ? 'status.unreachable' : 'status.webglError', classified.retryable ? classified.message : null);
+    retryLoadButton.hidden = !classified.retryable;
+  } finally {
+    loadingDistrict = false;
   }
 }
+
+retryLoadButton.addEventListener('click', () => {
+  void openDistrict();
+});
+
 void openDistrict();

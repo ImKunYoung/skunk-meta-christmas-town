@@ -16,39 +16,7 @@ import {
 } from '../src/calavera.js';
 import { createCharacter } from '../src/character.js';
 import { createNpcSystem } from '../src/npcs.js';
-
-function createFakeDom() {
-  const appended = [];
-  const fakeDocument = {
-    createElement(tag) {
-      const el = {
-        tagName: tag.toUpperCase(),
-        className: '',
-        textContent: '',
-        hidden: false,
-        removed: false,
-        style: {
-          transform: '',
-          props: new Map(),
-          setProperty(k, v) {
-            this.props.set(k, v);
-          },
-        },
-        remove() {
-          this.removed = true;
-        },
-      };
-      return el;
-    },
-  };
-  const namesContainer = {
-    appended,
-    append(el) {
-      appended.push(el);
-    },
-  };
-  return { fakeDocument, namesContainer, appended };
-}
+import { withMockDom } from './helpers/mock-dom.js';
 
 test('buildCalaveraRig assembles torso, head, and symmetric limbs using shared primitive geometries', () => {
   const coat = new MeshStandardMaterial({ color: 0xff66aa });
@@ -129,11 +97,7 @@ test('projectNameplate skips projection when beyond maxDistSq and projects on-sc
 });
 
 test('createCharacter uses shared geometries, projects at 1.91m within 30m, and disposes only coat', () => {
-  const prevDoc = globalThis.document;
-  const { fakeDocument, namesContainer, appended } = createFakeDom();
-  globalThis.document = fakeDocument;
-
-  try {
+  withMockDom(({ namesContainer, appended }) => {
     const scene = new Scene();
     const character = createCharacter(scene, namesContainer, {
       id: 'p1',
@@ -200,17 +164,11 @@ test('createCharacter uses shared geometries, projects at 1.91m within 30m, and 
     assert.equal(appended[0].removed, true);
     assert.equal(coatDisposed, true);
     assert.equal(sharedDisposed, false);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test('createNpcSystem reuses shared geometries and projects nameplates within 15m', () => {
-  const prevDoc = globalThis.document;
-  const { fakeDocument, namesContainer, appended } = createFakeDom();
-  globalThis.document = fakeDocument;
-
-  try {
+  withMockDom(({ namesContainer, appended }) => {
     const scene = new Scene();
     const npcSystem = createNpcSystem(scene, namesContainer);
     const agents = npcSystem.getAgents();
@@ -249,7 +207,5 @@ test('createNpcSystem reuses shared geometries and projects nameplates within 15
 
     npcSystem.update(0.6, 0.016, camera, 1200, 800);
     assert.equal(first.label.hidden, true);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });

@@ -9,29 +9,7 @@ import {
 } from '../src/particles.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { fountains as fountainDefs } from '../shared/navigation.js';
-
-function withMockDom(fn) {
-  const prevDocument = globalThis.document;
-  globalThis.document = {
-    createElement() {
-      return {
-        className: '',
-        textContent: '',
-        hidden: true,
-        style: {
-          transform: '',
-          setProperty() {},
-        },
-      };
-    },
-  };
-  try {
-    return fn();
-  } finally {
-    if (prevDocument === undefined) delete globalThis.document;
-    else globalThis.document = prevDocument;
-  }
-}
+import { withMockDom } from './helpers/mock-dom.js';
 
 test('fireflies, fountainSparkles, and idle lanterns never mark position.needsUpdate during update()', () => {
   const fireflies = createWonderlandFireflies();
