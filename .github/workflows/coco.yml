@@ -19,8 +19,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
+      - run: npm test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coco-dist-${{ github.sha }}
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
       - name: Package the prebuilt server
         if: github.event_name != 'pull_request'
         run: tar -czf coco-release.tgz dist server shared package.json package-lock.json
@@ -31,8 +37,51 @@ jobs:
           path: coco-release.tgz
           if-no-files-found: error
 
-  deploy-oci:
+  browser-tests:
     needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: browser
+            command: node test/browser/browser.js
+          - name: voice
+            command: node --test test/browser/voice.browser.test.js
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: coco-dist-${{ github.sha }}
+          path: dist
+      - name: Install Chromium for Playwright
+        run: npx playwright-core install --with-deps chromium
+      - name: Run ${{ matrix.name }} verification suite
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/artifacts-${{ matrix.name }}
+          VOICE_SCREENSHOT: ${{ runner.temp }}/artifacts-${{ matrix.name }}/voice-mobile.png
+        run: |
+          mkdir -p "${{ runner.temp }}/artifacts-${{ matrix.name }}"
+          ${{ matrix.command }}
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-failure-${{ matrix.name }}-${{ github.sha }}
+          path: ${{ runner.temp }}/artifacts-${{ matrix.name }}
+          retention-days: 7
+          if-no-files-found: ignore
+
+  deploy-oci:
+    needs:
+      - verify
+      - browser-tests
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&

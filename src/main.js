@@ -1871,7 +1871,7 @@ window.addEventListener('keydown', event => {
   }
   if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
-    setMapExpanded(!mapExpanded);
+    void voice?.toggle();
     return;
   }
   if (event.code === 'KeyE') {

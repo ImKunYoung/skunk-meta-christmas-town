@@ -236,7 +236,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .controls {
   position: absolute; left: 50%; bottom: 22px; translate: -50% 0;
   display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 5px; align-items: center;
-  max-width: calc(100vw - 500px); padding: 7px 10px; font-size: 10px; color: #dbccdc;
+  max-width: calc(100vw - 680px); padding: 7px 10px; font-size: 10px; color: #dbccdc;
 }
 #walk-hint, #interact-hint { display: inline-flex; gap: 5px; align-items: center; }
 .controls kbd { border: 1px solid #cfa4795e; border-radius: 3px; padding: 1px 4px; color: #f2c593; background: #9f716c2d; }
@@ -470,13 +470,13 @@ input::placeholder { color: #a993aa; opacity: 1; }
   #hud .route.is-expanded .map-inspect { text-align: left; }
 }
 @media (max-width: 520px) {
-  .top-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .top-bar { display: grid; grid-template-columns: minmax(72px, 1fr) minmax(192px, auto); }
   .brand { min-width: 0; max-width: 100%; }
   .brand-icon { flex: none; }
   .brand-icon + div { min-width: 0; }
   .brand-title { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
   .world-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .presence { gap: 3px; }
+  .presence { gap: 3px; flex-wrap: wrap; }
   .presence-card summary { padding-inline: 6px; gap: 4px; }
   .presence .button-quiet, .audio-settings summary { padding-inline: 5px; }
   .presence .locale-toggle { font-size: 10px; padding-inline: 4px; gap: 2px; }

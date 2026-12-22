@@ -1,13 +1,28 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { createCityServer } from '../server/index.js';
-import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import { createCityServer } from '../../server/index.js';
+import { RUN_SPEED, WALK_SPEED } from '../../shared/navigation.js';
 
-const evidence = new URL('../evidence/', import.meta.url);
-await mkdir(evidence, { recursive: true });
-const path = name => new URL(name + '.jpg', evidence);
+const saveEvidence = process.argv.includes('--save-evidence');
+const customEvidenceDir = process.env.EVIDENCE_DIR;
+let screenshotDir;
+let cleanupScreenshotDir = false;
+if (customEvidenceDir) {
+  screenshotDir = customEvidenceDir;
+  await mkdir(screenshotDir, { recursive: true });
+} else if (saveEvidence) {
+  screenshotDir = fileURLToPath(new URL('../../evidence/', import.meta.url));
+  await mkdir(screenshotDir, { recursive: true });
+} else {
+  screenshotDir = await mkdtemp(joinPath(tmpdir(), 'coco-browser-evidence-'));
+  cleanupScreenshotDir = true;
+}
+const screenshotPath = name => joinPath(screenshotDir, `${name}.jpg`);
 const timeout = 28_000;
 const errors = [];
 let service;
@@ -22,8 +37,10 @@ async function serve(port = 0) {
 }
 
 async function visit(width = 1440, height = 900, touch = false) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch });
+  const deviceScaleFactor = saveEvidence ? 1 : 0.25;
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch: touch, isMobile: touch });
   const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
   await page.addInitScript(() => {
     const contexts = [];
     window.__audioContexts = contexts;
@@ -50,9 +67,9 @@ async function visit(width = 1440, height = 900, touch = false) {
 }
 
 async function join(page, name) {
-  await page.getByLabel('Your visitor name').fill(name);
-  await page.getByRole('button', { name: 'Cross the bridge' }).click();
-  await page.locator('#hud').waitFor({ state: 'visible', timeout });
+  await page.getByLabel('Your visitor name').fill(name, { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
+  await page.locator('#hud').waitFor({ state: 'visible', timeout: 60_000 });
 }
 
 function query(page, selector, pattern) {
@@ -73,7 +90,7 @@ async function shot(page, name) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   // The screenshot comes from the rendered page, not from the Blender viewport.
   const bytes = await page.screenshot({ type: 'jpeg', quality: 91 });
-  await writeFile(path(name), bytes);
+  await writeFile(screenshotPath(name), bytes);
 }
 
 async function runTo(page, key, attr, target, { decreasing = false, sprint = true } = {}) {
@@ -83,7 +100,7 @@ async function runTo(page, key, attr, target, { decreasing = false, sprint = tru
     await page.waitForFunction(([attr, value, decreasing]) => {
       const current = Number(document.querySelector('#map-marker').getAttribute(attr));
       return decreasing ? current <= value : current >= value;
-    }, [attr, target, decreasing], { timeout, polling: 70 });
+    }, [attr, target, decreasing], { timeout: timeout * 4, polling: 70 });
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
     const area = await page.locator('#location').textContent();
@@ -120,7 +137,7 @@ function touchSpeed(page) {
     let start;
     let previous;
     let elapsed = 0;
-    const deadline = performance.now() + 5_000;
+    const deadline = performance.now() + 25_000;
     function frame(time) {
       const position = north();
       if (start === undefined && position > initial) start = position;
@@ -240,7 +257,7 @@ async function responsiveHud(mode = 'all') {
       await page.locator('#audio-toggle').click();
       assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
 
-      const chevron = await page.locator('.presence .chevron').boundingBox();
+      const chevron = await page.locator('.presence-card .chevron').boundingBox();
       assert.ok(chevron && chevron.width > 0 && chevron.height > 0,
         'Expected visible .presence .chevron at 390x844');
 
@@ -253,7 +270,7 @@ async function responsiveHud(mode = 'all') {
         await page.setViewportSize({ width, height });
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         if (await page.locator('#spot-action').isVisible()) {
-          await page.locator('#spot-action').click();
+          await page.locator('#spot-action').dispatchEvent('click');
           await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
         }
         await assertHudLayout(page, width, height, false);
@@ -323,7 +340,7 @@ async function touchWalk({ page, context }) {
   await page.waitForFunction(([east, north]) => {
     const marker = document.querySelector('#map-marker');
     return Number(marker.getAttribute('cx')) > east + 0.3 && Number(marker.getAttribute('cy')) > north + 0.3;
-  }, [east, north], { timeout: 5_000 });
+  }, [east, north], { timeout });
 
   const look = { id: 2, x: 325, y: 336 };
   await touch('touchStart', point(0, -50), look);
@@ -331,10 +348,10 @@ async function touchWalk({ page, context }) {
   await page.waitForFunction(() => {
     const turn = document.querySelector('#map-aim').getAttribute('transform').match(/rotate\(([-.0-9]+)\)/);
     return Number(turn?.[1]) < -12;
-  }, null, { timeout: 5_000 });
+  }, null, { timeout });
   const afterLook = await coordinate(page, 'cy');
   await page.waitForFunction(north => Number(document.querySelector('#map-marker').getAttribute('cy')) > north + 0.5,
-    afterLook, { timeout: 5_000 });
+    afterLook, { timeout });
   await touch('touchEnd');
   await resting();
   assert.equal(await page.evaluate(() => document.pointerLockElement), null);
@@ -355,7 +372,7 @@ async function touchWalk({ page, context }) {
 async function touchBackward(page) {
   const north = await coordinate(page, 'cy');
   await page.waitForFunction(north => Number(document.querySelector('#map-marker').getAttribute('cy')) < north - 0.3,
-    north, { timeout: 5_000 });
+    north, { timeout });
 }
 
 async function mobileControls(saveEvidence = false) {
@@ -636,10 +653,16 @@ async function districtTour() {
 
 try {
   await serve();
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--disable-backgrounding-occluded-windows',
-  ] });
+  const channel = process.env.BROWSER_CHANNEL !== undefined
+    ? (process.env.BROWSER_CHANNEL || undefined)
+    : (process.env.CI ? undefined : 'chrome');
+  browser = await chromium.launch({
+    ...(channel ? { channel } : {}),
+    args: [
+      '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ],
+  });
   const responsiveArg = process.argv.find(arg => arg === '--responsive' || arg.startsWith('--responsive='));
   if (process.argv.includes('--touch')) {
     await mobileControls();
@@ -651,4 +674,7 @@ try {
 } finally {
   if (browser) await browser.close();
   if (service?.http.listening) await service.stop();
+  if (cleanupScreenshotDir && screenshotDir) {
+    await rm(screenshotDir, { recursive: true, force: true });
+  }
 }

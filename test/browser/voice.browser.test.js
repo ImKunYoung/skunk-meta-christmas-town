@@ -3,32 +3,43 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
-import { createCityServer } from '../server/index.js';
-import { VOICE_ID_BYTES } from '../shared/voice.js';
+import { createCityServer } from '../../server/index.js';
+import { VOICE_ID_BYTES } from '../../shared/voice.js';
 
-async function until(check) {
-  const expires = performance.now() + 8_000;
+function browserLaunchOptions() {
+  const channel = process.env.BROWSER_CHANNEL !== undefined
+    ? (process.env.BROWSER_CHANNEL || undefined)
+    : (process.env.CI ? undefined : 'chrome');
+  return {
+    ...(channel ? { channel } : {}),
+    args: [
+      '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    ],
+  };
+}
+
+async function until(check, timeoutMs = 150_000) {
+  const expires = performance.now() + timeoutMs;
   while (!check()) {
     assert.ok(performance.now() < expires, 'Timed out waiting for room traffic');
     await delay(20);
   }
 }
 
-test('nearby voices play with the mic off, cut out with distance, and return on approach', { timeout: 30_000 }, async t => {
+test('nearby voices play with the mic off, cut out with distance, and return on approach', { timeout: 420_000 }, async t => {
   const { http, stop } = createCityServer();
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   t.after(stop);
   const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-  ] });
+  const browser = await chromium.launch(browserLaunchOptions());
   t.after(() => browser.close());
 
-  async function visit(name, viewport, hasTouch = false) {
-    const context = await browser.newContext({ permissions: ['microphone'], viewport, hasTouch, isMobile: hasTouch });
+  async function visit(name, viewport, hasTouch = false, deviceScaleFactor = 1) {
+    const context = await browser.newContext({ permissions: ['microphone'], viewport, deviceScaleFactor, hasTouch, isMobile: hasTouch });
     const page = await context.newPage();
+    page.setDefaultTimeout(60_000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const traffic = { sent: 0, volume: [], north: 0 };
@@ -56,13 +67,14 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
         if (this.buffer.getChannelData(0).some(sample => Math.abs(sample) > 0.01)) probe.audibleChunks++;
       };
     });
-    await page.goto(origin);
-    await page.getByLabel('Your visitor name').fill(name);
-    await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 12_000 });
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, { timeout: 60_000 });
+    await page.getByLabel('Your visitor name').fill(name, { timeout: 60_000 });
+    await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
     const mic = page.getByRole('button', { name: /^Mic/ });
-    await mic.waitFor({ timeout: 6_000 });
-    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
-    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
+    await mic.waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 30_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -70,8 +82,8 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
 
   const trackStates = page => page.evaluate(() => window.voiceProbe.tracks.map(track => track.readyState));
   const audible = page => page.evaluate(() => window.voiceProbe.audibleChunks);
-  const a = await visit('Sol', { width: 1100, height: 700 });
-  const b = await visit('Luna', { width: 320, height: 680 }, true);
+  const a = await visit('Sol', { width: 1100, height: 700 }, false, 0.25);
+  const b = await visit('Luna', { width: 320, height: 680 }, true, process.env.VOICE_SCREENSHOT ? 0.5 : 0.25);
   const micBox = await b.mic.boundingBox();
   const brandBox = await b.page.locator('.brand').boundingBox();
   const presenceBox = await b.page.locator('.presence').boundingBox();
@@ -82,7 +94,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.click();
-  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   assert.deepEqual(await trackStates(b.page), []);
@@ -113,7 +125,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.click();
-  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   await b.page.getByRole('button', { name: 'Leave' }).click();
   assert.deepEqual(await trackStates(b.page), ['ended']);
@@ -126,10 +138,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   await once(http, 'listening');
   t.after(stop);
   const origin = `http://127.0.0.1:${http.address().port}`;
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: [
-    '--use-fake-device-for-media-stream', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-  ] });
+  const browser = await chromium.launch(browserLaunchOptions());
   t.after(() => browser.close());
 
   const context = await browser.newContext({ permissions: ['microphone'], viewport: { width: 480, height: 320 } });

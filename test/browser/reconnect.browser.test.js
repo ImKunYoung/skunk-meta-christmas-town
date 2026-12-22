@@ -3,7 +3,13 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { WebSocket } from 'ws';
-import { createCityServer } from '../server/index.js';
+import { createCityServer } from '../../server/index.js';
+
+function browserChannel() {
+  return process.env.BROWSER_CHANNEL !== undefined
+    ? (process.env.BROWSER_CHANNEL || undefined)
+    : (process.env.CI ? undefined : 'chrome');
+}
 
 async function startServer(port = 0) {
   const service = createCityServer();
@@ -65,8 +71,9 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   let server = await startServer(0);
   t.after(() => stopServer(server));
 
+  const channel = browserChannel();
   const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    ...(channel ? { channel } : {}),
     args: [
       '--no-sandbox',
       '--use-fake-device-for-media-stream',
@@ -209,8 +216,9 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   let server = await startServer(0);
   t.after(() => stopServer(server));
 
+  const channel = browserChannel();
   const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    ...(channel ? { channel } : {}),
     args: [
       '--no-sandbox',
       '--enable-unsafe-swiftshader',

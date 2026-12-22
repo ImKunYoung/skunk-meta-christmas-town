@@ -28,6 +28,8 @@ test('index.html (and built dist/index.html when present) preloads ciudad.glb ma
   const distHtmlUrl = new URL('dist/index.html', root);
   if (existsSync(distHtmlUrl)) {
     assertPreloadLink(readFileSync(distHtmlUrl, 'utf8'), glbUrl, 'dist/index.html');
+  } else if (process.env.CI) {
+    assert.fail('expected dist/index.html to exist in CI (run `npm run build` before `npm test`)');
   }
 });
 
