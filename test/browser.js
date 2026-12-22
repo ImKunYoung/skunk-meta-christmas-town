@@ -147,6 +147,151 @@ async function touchLayout(page) {
   assert.ok(bar.y + bar.height < panels.y, 'Panels must stay below the top bar');
 }
 
+function boxesOverlap(a, b, tol = 0.5) {
+  return a.x + a.width > b.x + tol && b.x + b.width > a.x + tol
+    && a.y + a.height > b.y + tol && b.y + b.height > a.y + tol;
+}
+
+function assertInViewport(box, width, height, label, margin = 0) {
+  assert.ok(
+    box.x >= margin - 0.5 && box.y >= margin - 0.5
+      && box.x + box.width <= width - margin + 0.5
+      && box.y + box.height <= height - margin + 0.5,
+    `${label} escaped ${width}x${height} viewport (margin ${margin}): ${JSON.stringify(box)}`,
+  );
+}
+
+async function assertHudLayout(page, width, height, touch) {
+  const selectors = ['.top-bar', '.location', '#event-toast', '.controls', '#spot-action', '.touch-controls'];
+  if (touch) selectors.push('.side-panels');
+  else selectors.push('.chat', '.route');
+  const visible = [];
+  for (const selector of selectors) {
+    const locator = page.locator(selector);
+    if (await locator.isVisible()) {
+      const box = await locator.boundingBox();
+      if (box && box.width > 0 && box.height > 0) {
+        assertInViewport(box, width, height, `${selector} (${width}x${height}, touch=${touch})`);
+        visible.push([selector, box]);
+      }
+    }
+  }
+  for (let i = 0; i < visible.length; i++) {
+    for (let j = i + 1; j < visible.length; j++) {
+      const [nameA, boxA] = visible[i];
+      const [nameB, boxB] = visible[j];
+      assert.equal(
+        boxesOverlap(boxA, boxB),
+        false,
+        `${nameA} and ${nameB} overlap at ${width}x${height} (touch=${touch}): ${JSON.stringify(boxA)} vs ${JSON.stringify(boxB)}`,
+      );
+    }
+  }
+
+  // Empty #mic-status must collapse so it leaves no blank gap in the HUD stack.
+  assert.equal(await page.locator('#mic-status').boundingBox(), null, '#mic-status:empty must collapse');
+
+  // All visible 3D nameplates in #names must stay clamped inside the viewport.
+  const labels = await page.locator('#names > :not([hidden])').evaluateAll(els =>
+    els.map(el => ({ text: el.textContent, rect: el.getBoundingClientRect().toJSON() })));
+  assert.ok(labels.length > 0, `Expected at least one visible nameplate at ${width}x${height}`);
+  for (const { text, rect } of labels) {
+    assertInViewport(rect, width, height, `Nameplate "${text}"`, 7);
+  }
+}
+
+async function walkToPrompt(page) {
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('ArrowUp');
+  try {
+    await page.locator('#spot-action').waitFor({ state: 'visible', timeout: timeout * 4 });
+  } finally {
+    await page.keyboard.up('ArrowUp');
+    await page.keyboard.up('Shift');
+  }
+}
+
+async function maybeCapture(page, name) {
+  const dir = process.env.CAPTURE_DIR;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+async function responsiveHud(mode = 'all') {
+  if (mode === 'all' || mode === 'pointer') {
+    const nonTouch = await visit(390, 844, false);
+    try {
+      const { page } = nonTouch;
+      const inputBox = await page.locator('#visitor-name').boundingBox();
+      const buttonBox = await page.locator('#join-button').boundingBox();
+      assert.ok(buttonBox.y >= inputBox.y + inputBox.height - 0.5,
+        `Expected stacked .entry-field at 390x844: input=${JSON.stringify(inputBox)} button=${JSON.stringify(buttonBox)}`);
+      assert.ok(Math.abs(inputBox.width - buttonBox.width) <= 2,
+        'Expected full-width stacked controls at 390x844');
+      await maybeCapture(page, 'arrival-mobile-390');
+
+      await join(page, 'Elena');
+
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
+      assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
+      await page.locator('#audio-toggle').click();
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music off');
+      await page.locator('#audio-toggle').click();
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
+
+      const chevron = await page.locator('.presence .chevron').boundingBox();
+      assert.ok(chevron && chevron.width > 0 && chevron.height > 0,
+        'Expected visible .presence .chevron at 390x844');
+
+      // Walk north on Marigold Bridge until Héctor's interaction prompt appears.
+      await walkToPrompt(page);
+      assert.equal(await page.locator('#spot-action kbd').count(), 1,
+        'Expected <kbd>E</kbd> badge in #spot-action on pointer devices');
+
+      for (const [width, height, tag] of [[390, 844, 'hud-mobile-390'], [768, 1024, 'hud-tablet-768'], [1280, 800, 'hud-desktop-1280']]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (await page.locator('#spot-action').isVisible()) {
+          await page.locator('#spot-action').click();
+          await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
+        }
+        await assertHudLayout(page, width, height, false);
+        await maybeCapture(page, tag);
+      }
+    } finally {
+      await nonTouch.context.close();
+    }
+  }
+
+  if (mode === 'all' || mode === 'touch') {
+    const touchCtx = await visit(390, 844, true);
+    try {
+      const { page } = touchCtx;
+      await join(page, 'Elena');
+      await walkToPrompt(page);
+      assert.equal(await page.locator('#spot-action kbd').count(), 0,
+        'Expected no <kbd> badge in #spot-action on coarse pointer devices');
+
+      await page.locator('#spot-action').tap();
+      await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
+
+      await assertHudLayout(page, 390, 844, true);
+      await maybeCapture(page, 'hud-touch-390');
+      const actionBox = await page.locator('#spot-action').boundingBox();
+      const panelsBox = await page.locator('.side-panels').boundingBox();
+      const stickBox = await page.locator('.touch-controls').boundingBox();
+      assert.ok(actionBox.y + actionBox.height <= panelsBox.y + 0.5,
+        `Expected #spot-action above .side-panels: ${JSON.stringify(actionBox)} vs ${JSON.stringify(panelsBox)}`);
+      assert.ok(actionBox.y + actionBox.height <= stickBox.y + 0.5 || !boxesOverlap(actionBox, stickBox),
+        `Expected #spot-action unobstructed by .touch-controls: ${JSON.stringify(actionBox)} vs ${JSON.stringify(stickBox)}`);
+    } finally {
+      await touchCtx.context.close();
+    }
+  }
+  console.log(`Responsive HUD (${mode}): verified non-overlapping flow bands, touch prompt, tooltips/chevron, stacked entry, and clamped nameplates.`);
+}
+
 async function touchWalk({ page, context }) {
   const input = await context.newCDPSession(page);
   const touch = (type, ...touchPoints) => input.send('Input.dispatchTouchEvent', { type, touchPoints });
@@ -442,10 +587,10 @@ async function districtTour() {
   await a.page.getByRole('button', { name: 'Hide chat' }).click();
   await shot(a.page, '03-plaza-street-level');
   await runTo(a.page, 'ArrowUp', 'cy', 75.25, { sprint: false });
-  await runTo(a.page, 'ArrowRight', 'cx', 9.15, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 9.15, { sprint: false });
   await runTo(a.page, 'ArrowUp', 'cy', 80.15, { sprint: false });
   await shot(a.page, '07-plaza-alebrije');
-  await runTo(a.page, 'ArrowRight', 'cx', 27.69, { sprint: false });
+  await runTo(a.page, 'KeyD', 'cx', 27.69, { sprint: false });
   await query(a.page, '#location', 'East Lookout');
   await runTo(a.page, 'ArrowUp', 'cy', 86.12);
   await query(a.page, '#location', 'Belfry Walk');
@@ -454,7 +599,7 @@ async function districtTour() {
   await query(a.page, '#location', 'Terrace Stair');
   await runTo(a.page, 'ArrowUp', 'cy', 112.6);
   await query(a.page, '#location', 'Lantern Quarter');
-  await runTo(a.page, 'ArrowLeft', 'cx', 0.33, { decreasing: true });
+  await runTo(a.page, 'KeyA', 'cx', 0.33, { decreasing: true });
   await runTo(a.page, 'ArrowUp', 'cy', 117.7);
   await shot(a.page, '05-lantern-quarter');
   await runTo(a.page, 'ArrowUp', 'cy', 145.2);
@@ -475,6 +620,7 @@ async function districtTour() {
   console.log(`Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`);
 
   await mobileControls(true);
+  await responsiveHud();
 
   await service.stop();
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
@@ -494,8 +640,12 @@ try {
     '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
   ] });
+  const responsiveArg = process.argv.find(arg => arg === '--responsive' || arg.startsWith('--responsive='));
   if (process.argv.includes('--touch')) {
     await mobileControls();
+    assert.deepEqual(errors, []);
+  } else if (responsiveArg) {
+    await responsiveHud(responsiveArg.split('=')[1] || 'all');
     assert.deepEqual(errors, []);
   } else await districtTour();
 } finally {

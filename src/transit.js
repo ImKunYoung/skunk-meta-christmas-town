@@ -11,6 +11,57 @@ import {
   TROLLEY_SPEED,
 } from '../shared/transit.js';
 
+export const TROLLEY_DOCK_DISTANCE = 7.0;
+export const CABLE_DOCK_THRESHOLD = 0.05;
+// Smoothstep inverse of 0.05: 3u^2 - 2u^3 = 0.05 => u ≈ 0.13245, raw = 0.08 + u * 0.84 ≈ 0.19126
+const CABLE_DOCK_RAW = 0.08 + 0.13245 * 0.84;
+
+export function isTrolleyDocked(tr, station) {
+  if (!tr || !station) return false;
+  if (tr.stoppedAt?.id === station.id) return true;
+  if (tr.pos && station.track) {
+    const dist = Math.hypot(tr.pos.x - station.track[0], -tr.pos.z - station.track[1]);
+    if (dist <= TROLLEY_DOCK_DISTANCE) return true;
+  }
+  return false;
+}
+
+export function isCableCarDocked(cc, endKey) {
+  if (!cc) return false;
+  return endKey === 'start' ? cc.u <= CABLE_DOCK_THRESHOLD : cc.u >= 1 - CABLE_DOCK_THRESHOLD;
+}
+
+export function computeTrolleyEta(trolleys, station, stations, routeLength) {
+  let bestEta = Infinity;
+  for (const tr of trolleys) {
+    if (isTrolleyDocked(tr, station)) return 0;
+    const deltaT = ((station.t - tr.t) % 1 + 1) % 1;
+    let eta = (tr.dwell ?? 0) + (deltaT * routeLength) / TROLLEY_SPEED;
+    for (const other of stations) {
+      if (other.id === station.id || other.id === tr.stoppedAt?.id) continue;
+      const dOther = ((other.t - tr.t) % 1 + 1) % 1;
+      if (dOther > 1e-4 && dOther < deltaT - 1e-4) {
+        eta += STATION_DWELL;
+      }
+    }
+    if (eta < bestEta) bestEta = eta;
+  }
+  return Number.isFinite(bestEta) ? Math.max(0, bestEta) : null;
+}
+
+export function computeCableCarEta(lineCars, endKey) {
+  let bestEta = Infinity;
+  const targetCycle = endKey === 'start' ? (2 - CABLE_DOCK_RAW) : (1 - CABLE_DOCK_RAW);
+  for (const cc of lineCars) {
+    if (isCableCarDocked(cc, endKey)) return 0;
+    const cycle = ((cc.cycle ?? 0) % 2 + 2) % 2;
+    const deltaCycle = ((targetCycle - cycle) % 2 + 2) % 2;
+    const eta = deltaCycle * CABLE_CYCLE;
+    if (eta < bestEta) bestEta = eta;
+  }
+  return Number.isFinite(bestEta) ? Math.max(0, bestEta) : null;
+}
+
 function makeMat(hex, emissive = 0, emIntensity = 0, roughness = 0.55) {
   return new THREE.MeshStandardMaterial({
     color: hex,
@@ -200,6 +251,7 @@ export function createTransitSystem(scene) {
         sampler: meta.sampler,
         mesh,
         phase: k * Math.PI,
+        cycle: (k * 0.5) % 2,
         u: k,
         pos: new THREE.Vector3(),
       });
@@ -247,6 +299,7 @@ export function createTransitSystem(scene) {
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
     for (const cc of cablecars) {
       const cycle = ((time / CABLE_CYCLE) + cc.phase / (Math.PI * 2)) % 2;
+      cc.cycle = cycle;
       // Smooth sine-eased motion with brief terminal pause
       let raw = cycle <= 1 ? cycle : 2 - cycle;
       // Hold softly at both ends (first/last 8% of half-cycle)
@@ -268,32 +321,62 @@ export function createTransitSystem(scene) {
   }
 
   function nearestBoardable(x, north, floor) {
+    const matches = [];
+
     // 1. Check Trolley Stations (4 stations around the 4x city!)
     for (const st of trolleyStations) {
       const d = Math.hypot(x - st.platform[0], north - st.platform[1]);
       if (d <= 12.0 && Math.abs(floor - st.platform[2]) <= 3.5) {
-        // Pick the trolley closest to this station!
-        let bestTr = trolleys[0];
+        let dockedTr = null;
         let bestDist = Infinity;
         for (const tr of trolleys) {
+          if (!isTrolleyDocked(tr, st)) continue;
           const td = Math.hypot(tr.pos.x - st.track[0], -tr.pos.z - st.track[1]);
           if (td < bestDist) {
             bestDist = td;
-            bestTr = tr;
+            dockedTr = tr;
           }
         }
-        return {
-          kind: 'trolley',
-          vehicle: bestTr,
-          station: st,
-          label: t('prompt.boardTrolley', {
-            vehicle: localizeTrolley(bestTr),
-            station: localizeStation(st),
-          }),
-        };
+        if (dockedTr) {
+          matches.push({
+            id: `board:trolley:${st.id}:${dockedTr.id}`,
+            kind: 'trolley',
+            lineId: 'trolley',
+            boardable: true,
+            vehicle: dockedTr,
+            station: st,
+            etaSeconds: 0,
+            x: dockedTr.pos.x,
+            north: -dockedTr.pos.z,
+            floor: st.platform[2],
+            maxDist: 12.0,
+            label: t('prompt.boardTrolley', {
+              vehicle: localizeTrolley(dockedTr),
+              station: localizeStation(st),
+            }),
+          });
+        } else {
+          const routeLength = trolleys[0]?.sampler.length ?? 0;
+          const etaSeconds = computeTrolleyEta(trolleys, st, trolleyStations, routeLength);
+          matches.push({
+            id: `wait:trolley:${st.id}`,
+            kind: 'trolley',
+            lineId: 'trolley',
+            boardable: false,
+            vehicle: null,
+            station: st,
+            etaSeconds,
+            x: st.track[0],
+            north: st.track[1],
+            floor: st.platform[2],
+            maxDist: 12.0,
+            label: `${localizeStation(st)} · Next trolley in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+          });
+        }
       }
     }
-    // 2. Check Sky Cable Car (Teleférico) Terminals!
+
+    // 2. Check ALL Sky Cable Car (Teleférico) Terminals (supports shared Crown Hub!)
     for (const line of transit.cablecars ?? []) {
       for (const endKey of ['start', 'end']) {
         const term = line[endKey];
@@ -301,20 +384,49 @@ export function createTransitSystem(scene) {
         if (d <= 10.5 && Math.abs(floor - term.platform[2]) <= 3.2) {
           const lineCars = cablecars.filter(c => c.lineId === line.id);
           const targetU = endKey === 'start' ? 0 : 1;
-          const bestCar = lineCars.reduce((a, b) => Math.abs(a.u - targetU) < Math.abs(b.u - targetU) ? a : b);
-          return {
-            kind: 'cablecar',
-            vehicle: bestCar,
-            station: { id: `${line.id}:${endKey}`, name: term.name, platform: term.platform },
-            label: t('prompt.rideCableCar', {
-              line: localizeCableCar(line),
-              terminal: localizeTerminal(line.id, endKey, term.name),
-            }),
-          };
+          const dockedCars = lineCars.filter(c => isCableCarDocked(c, endKey));
+          const station = { id: `${line.id}:${endKey}`, name: term.name, platform: term.platform };
+          if (dockedCars.length > 0) {
+            const bestCar = dockedCars.reduce((a, b) => Math.abs(a.u - targetU) < Math.abs(b.u - targetU) ? a : b);
+            matches.push({
+              id: `board:cablecar:${line.id}:${endKey}:${bestCar.id}`,
+              kind: 'cablecar',
+              lineId: line.id,
+              boardable: true,
+              vehicle: bestCar,
+              station,
+              etaSeconds: 0,
+              x: bestCar.pos.x,
+              north: -bestCar.pos.z,
+              floor: term.platform[2],
+              maxDist: 10.5,
+              label: t('prompt.rideCableCar', {
+                line: localizeCableCar(line),
+                terminal: localizeTerminal(line.id, endKey, term.name),
+              }),
+            });
+          } else {
+            const etaSeconds = computeCableCarEta(lineCars, endKey);
+            matches.push({
+              id: `wait:cablecar:${line.id}:${endKey}`,
+              kind: 'cablecar',
+              lineId: line.id,
+              boardable: false,
+              vehicle: null,
+              station,
+              etaSeconds,
+              x: term.platform[0],
+              north: term.platform[1],
+              floor: term.platform[2],
+              maxDist: 10.5,
+              label: `${localizeCableCar(line)} · Arrives in ${Math.max(1, Math.ceil(etaSeconds ?? 0))}s`,
+            });
+          }
         }
       }
     }
-    return null;
+
+    return matches;
   }
 
   function getRiderPose(ride) {
@@ -325,64 +437,59 @@ export function createTransitSystem(scene) {
       let nearStation = tr.stoppedAt;
       if (!nearStation) {
         for (const st of trolleyStations) {
-          if (Math.hypot(deckWorld.x - st.track[0], -deckWorld.z - st.track[1]) < 22) {
+          if (isTrolleyDocked(tr, st)) {
             nearStation = st;
             break;
           }
         }
       }
+      let nextStation = null;
+      let bestDelta = Infinity;
+      for (const st of trolleyStations) {
+        const delta = ((st.t - tr.t) % 1 + 1) % 1;
+        if (delta > 1e-4 && delta < bestDelta) {
+          bestDelta = delta;
+          nextStation = st;
+        }
+      }
+      if (!nextStation && trolleyStations.length > 0) nextStation = trolleyStations[0];
       return {
         x: deckWorld.x,
         north: -deckWorld.z,
         floor: deckWorld.y,
         nearStation,
+        nextStation,
       };
     }
     const cc = ride.vehicle;
     const cabinFloor = new THREE.Vector3(0, CABLE_CABIN_OFFSET_Y, 0).applyMatrix4(cc.mesh.matrixWorld);
-    const nearStation = cc.u < 0.14
+    const nearStation = isCableCarDocked(cc, 'start')
       ? { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform }
-      : cc.u > 0.86
+      : isCableCarDocked(cc, 'end')
         ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
         : null;
+    const cycle = ((cc.cycle ?? 0) % 2 + 2) % 2;
+    const nextStation = cycle < 1
+      ? { id: `${cc.lineId}:end`, name: cc.end.name, platform: cc.end.platform }
+      : { id: `${cc.lineId}:start`, name: cc.start.name, platform: cc.start.platform };
     return {
       x: cabinFloor.x,
       north: -cabinFloor.z,
       floor: cabinFloor.y,
       nearStation,
+      nextStation,
     };
   }
 
   function getDisembarkPlatform(ride) {
     const pose = getRiderPose(ride);
-    if (pose.nearStation) {
-      return {
-        x: pose.nearStation.platform[0],
-        north: pose.nearStation.platform[1],
-        floor: pose.nearStation.platform[2],
-        id: pose.nearStation.id,
-        name: localizeStation(pose.nearStation),
-      };
-    }
-    if (ride.kind === 'trolley') {
-      // Find nearest trolley station cleanly
-      let best = trolleyStations[0];
-      let bestD = Infinity;
-      for (const st of trolleyStations) {
-        const d = Math.hypot(pose.x - st.platform[0], pose.north - st.platform[1]);
-        if (d < bestD) { bestD = d; best = st; }
-      }
-      return { x: best.platform[0], north: best.platform[1], floor: best.platform[2], id: best.id, name: localizeStation(best) };
-    }
-    const cc = ride.vehicle;
-    const endKey = cc.u < 0.5 ? 'start' : 'end';
-    const term = cc[endKey];
+    if (!pose.nearStation) return null;
     return {
-      x: term.platform[0],
-      north: term.platform[1],
-      floor: term.platform[2],
-      id: `${cc.lineId}:${endKey}`,
-      name: localizeTerminal(cc.lineId, endKey, term.name),
+      x: pose.nearStation.platform[0],
+      north: pose.nearStation.platform[1],
+      floor: pose.nearStation.platform[2],
+      id: pose.nearStation.id,
+      name: localizeStation(pose.nearStation),
     };
   }
 
