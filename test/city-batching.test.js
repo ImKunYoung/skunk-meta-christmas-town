@@ -17,14 +17,17 @@ function reconstructCiudadScene() {
   const jsonLen = buf.readUInt32LE(12);
   const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
 
-  const materials = (gltf.materials ?? []).map((matDef, i) => new THREE.MeshStandardMaterial({
-    name: matDef.name || `mat_${i}`,
-    side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    transparent: matDef.alphaMode === 'BLEND',
-  }));
+  const materials = (gltf.materials ?? []).map(
+    (matDef, i) =>
+      new THREE.MeshStandardMaterial({
+        name: matDef.name || `mat_${i}`,
+        side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+        transparent: matDef.alphaMode === 'BLEND',
+      }),
+  );
 
-  const meshPrimitives = (gltf.meshes ?? []).map(meshDef =>
-    (meshDef.primitives ?? []).map(prim => {
+  const meshPrimitives = (gltf.meshes ?? []).map((meshDef) =>
+    (meshDef.primitives ?? []).map((prim) => {
       const posAcc = gltf.accessors[prim.attributes.POSITION];
       const normAcc = gltf.accessors[prim.attributes.NORMAL];
       const idxAcc = gltf.accessors[prim.indices];
@@ -107,12 +110,15 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
 
   let initialNodes = 0;
   let initialMeshes = 0;
-  city.traverse(obj => {
+  city.traverse((obj) => {
     initialNodes++;
     if (obj.isMesh) initialMeshes++;
   });
   assert.equal(initialMeshes, 17_053, 'expected 17,053 static mesh instances in ciudad.glb');
-  assert.ok(initialNodes > 18_000, `expected >18,000 static nodes before batching, got ${initialNodes}`);
+  assert.ok(
+    initialNodes > 18_000,
+    `expected >18,000 static nodes before batching, got ${initialNodes}`,
+  );
 
   optimizeInstancing(city);
   freezeStaticMatrices(city);
@@ -124,9 +130,13 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
   let totalPooledVertices = 0;
   const batchedMeshes = [];
 
-  city.traverse(obj => {
+  city.traverse((obj) => {
     totalNodes++;
-    assert.equal(obj.matrixAutoUpdate, false, `expected matrixAutoUpdate === false on ${obj.name || obj.type}`);
+    assert.equal(
+      obj.matrixAutoUpdate,
+      false,
+      `expected matrixAutoUpdate === false on ${obj.name || obj.type}`,
+    );
     if (obj.isMesh) {
       if (!obj.visible) hiddenMeshes++;
       else drawCallObjects++;
@@ -136,17 +146,39 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
       totalInstances += obj.instanceCount;
       totalPooledVertices += obj.geometry.getAttribute('position').count;
       assert.equal(obj.frustumCulled, true, `expected frustumCulled === true on ${obj.name}`);
-      assert.equal(obj.perObjectFrustumCulled, true, `expected perObjectFrustumCulled === true on ${obj.name}`);
-      assert.equal(obj.sortObjects, false, `expected sortObjects === false for opaque material on ${obj.name}`);
+      assert.equal(
+        obj.perObjectFrustumCulled,
+        true,
+        `expected perObjectFrustumCulled === true on ${obj.name}`,
+      );
+      assert.equal(
+        obj.sortObjects,
+        false,
+        `expected sortObjects === false for opaque material on ${obj.name}`,
+      );
       assert.ok(obj.boundingSphere !== null, `expected non-null boundingSphere on ${obj.name}`);
-      assert.ok(Number.isFinite(obj.boundingSphere.radius) && obj.boundingSphere.radius >= 0, `expected valid boundingSphere radius on ${obj.name}`);
+      assert.ok(
+        Number.isFinite(obj.boundingSphere.radius) && obj.boundingSphere.radius >= 0,
+        `expected valid boundingSphere radius on ${obj.name}`,
+      );
     }
   });
 
-  assert.equal(batchedMeshes.length, gltf.materials.length, 'expected one BatchedMesh per unique material');
-  assert.ok(drawCallObjects <= 73, `expected at most 73 static draw-call objects, got ${drawCallObjects}`);
+  assert.equal(
+    batchedMeshes.length,
+    gltf.materials.length,
+    'expected one BatchedMesh per unique material',
+  );
+  assert.ok(
+    drawCallObjects <= 73,
+    `expected at most 73 static draw-call objects, got ${drawCallObjects}`,
+  );
   assert.equal(drawCallObjects, 73);
-  assert.equal(totalNodes, 74, `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`);
+  assert.equal(
+    totalNodes,
+    74,
+    `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`,
+  );
   assert.equal(hiddenMeshes, 0, 'expected zero hidden replaced meshes');
   assert.equal(totalInstances, 17_053, 'expected all 17,053 instances preserved');
   assert.equal(totalPooledVertices, 1_780_526, 'expected 1,780,526 pooled unique vertices');
@@ -170,7 +202,11 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
   root.position.set(10, 5, -3);
 
   const opaqueMat = new THREE.MeshStandardMaterial({ name: 'opaque', transparent: false });
-  const glassMat = new THREE.MeshStandardMaterial({ name: 'glass', transparent: true, opacity: 0.5 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    name: 'glass',
+    transparent: true,
+    opacity: 0.5,
+  });
 
   // Indexed box with position+normal+uv
   const indexedGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -208,7 +244,7 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
 
   const batches = [];
   let fallbackFound = false;
-  root.traverse(obj => {
+  root.traverse((obj) => {
     assert.equal(obj.matrixAutoUpdate, false);
     if (obj.isBatchedMesh) batches.push(obj);
     if (obj === fallbackMesh) fallbackFound = true;
@@ -220,11 +256,15 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
   assert.equal(groupA.parent, null, 'empty ancestor groupA must be pruned');
   assert.equal(fallbackParent.parent, root, 'ancestor of fallback mesh must be kept');
 
-  const glassBatch = batches.find(b => b.material === glassMat);
+  const glassBatch = batches.find((b) => b.material === glassMat);
   assert.ok(glassBatch, 'expected glass BatchedMesh');
-  assert.equal(glassBatch.sortObjects, true, 'transparent BatchedMesh must keep sortObjects === true');
+  assert.equal(
+    glassBatch.sortObjects,
+    true,
+    'transparent BatchedMesh must keep sortObjects === true',
+  );
 
-  const opaqueBatches = batches.filter(b => b.material === opaqueMat);
+  const opaqueBatches = batches.filter((b) => b.material === opaqueMat);
   assert.equal(opaqueBatches.length, 2);
   for (const b of opaqueBatches) {
     assert.equal(b.sortObjects, false, 'opaque BatchedMesh must set sortObjects === false');
@@ -234,12 +274,15 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
   }
 
   // Verify world transform of batched meshA matches pre-batch world position.
-  const indexedOpaqueBatch = opaqueBatches.find(b => b.geometry.getIndex() !== null);
+  const indexedOpaqueBatch = opaqueBatches.find((b) => b.geometry.getIndex() !== null);
   const localMat = new THREE.Matrix4();
   indexedOpaqueBatch.getMatrixAt(0, localMat);
   const worldMat = new THREE.Matrix4().multiplyMatrices(indexedOpaqueBatch.matrixWorld, localMat);
   const actualA = new THREE.Vector3().setFromMatrixPosition(worldMat);
-  assert.ok(actualA.distanceTo(expectedA) < 1e-5, `expected ${expectedA.toArray()}, got ${actualA.toArray()}`);
+  assert.ok(
+    actualA.distanceTo(expectedA) < 1e-5,
+    `expected ${expectedA.toArray()}, got ${actualA.toArray()}`,
+  );
 
   // Verify fallback mesh world transform is preserved.
   const actualFallback = new THREE.Vector3().setFromMatrixPosition(fallbackMesh.matrixWorld);
@@ -256,6 +299,8 @@ test('src/world.js load() invokes optimizeInstancing(city) followed by freezeSta
   const addIdx = body.indexOf('scene.add(city)');
   assert.ok(optIdx !== -1, 'expected load() to call optimizeInstancing(city)');
   assert.ok(freezeIdx !== -1, 'expected load() to call freezeStaticMatrices(city)');
-  assert.ok(optIdx < freezeIdx && freezeIdx < addIdx,
-    'expected load() to call optimizeInstancing(city), then freezeStaticMatrices(city), then scene.add(city)');
+  assert.ok(
+    optIdx < freezeIdx && freezeIdx < addIdx,
+    'expected load() to call optimizeInstancing(city), then freezeStaticMatrices(city), then scene.add(city)',
+  );
 });

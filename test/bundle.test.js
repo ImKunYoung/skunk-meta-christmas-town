@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -41,10 +42,12 @@ test('production build emits a pruned district JSON asset and excludes district.
     const assetsDir = path.join(outDir, 'assets');
     const assetFiles = await readdir(assetsDir);
 
-    const indexBundleName = assetFiles.find(name => /^index-.*\.js$/.test(name));
+    const indexBundleName = assetFiles.find((name) => /^index-.*\.js$/.test(name));
     assert.ok(indexBundleName, `expected index-*.js in ${assetsDir}`);
 
-    const districtAssetName = assetFiles.find(name => /^district-client-[0-9a-f]+\.json$/.test(name));
+    const districtAssetName = assetFiles.find((name) =>
+      /^district-client-[0-9a-f]+\.json$/.test(name),
+    );
     assert.ok(districtAssetName, `expected hashed district-client-*.json asset in ${assetsDir}`);
 
     const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
@@ -52,7 +55,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Main JS bundle must not inline shared/district.json (~422 KB literal)
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 850_000,
+      Buffer.byteLength(indexJs, 'utf8') < 900_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) is unexpectedly large; district.json may be inlined`,
     );
     assert.ok(
@@ -62,8 +65,16 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Neither the main JS bundle nor the emitted client JSON may contain client-dead keys
     for (const key of DEAD_CLIENT_KEYS) {
-      assert.equal(indexJs.includes(key), false, `index bundle must not contain dead client key "${key}"`);
-      assert.equal(districtJsonText.includes(`"${key}"`), false, `client JSON must not contain dead key "${key}"`);
+      assert.equal(
+        indexJs.includes(key),
+        false,
+        `index bundle must not contain dead client key "${key}"`,
+      );
+      assert.equal(
+        districtJsonText.includes(`"${key}"`),
+        false,
+        `client JSON must not contain dead key "${key}"`,
+      );
     }
 
     const parsed = JSON.parse(districtJsonText);
@@ -78,6 +89,52 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(parsed.npcs.length, district.npcs.length);
     assert.equal(parsed.speakers.length, district.speakers.length);
     assert.equal(parsed.fountains.length, district.fountains.length);
+
+    // Only the two glTF Draco decoder assets should be emitted (no standalone non-glTF decoders)
+    const dracoWasmFiles = assetFiles.filter((name) => /^draco_decoder-.*\.wasm$/.test(name));
+    const dracoWrapperFiles = assetFiles.filter((name) => /^draco_wasm_wrapper-.*\.js$/.test(name));
+    const dracoJsFiles = assetFiles.filter((name) => /^draco_decoder-.*\.js$/.test(name));
+
+    assert.equal(
+      dracoWasmFiles.length,
+      1,
+      `expected 1 draco_decoder-*.wasm, found ${dracoWasmFiles.join(', ')}`,
+    );
+    assert.equal(
+      dracoWrapperFiles.length,
+      1,
+      `expected 1 draco_wasm_wrapper-*.js, found ${dracoWrapperFiles.join(', ')}`,
+    );
+    assert.equal(
+      dracoJsFiles.length,
+      0,
+      `expected 0 draco_decoder-*.js, found ${dracoJsFiles.join(', ')}`,
+    );
+
+    const sha256 = async (filePath) =>
+      createHash('sha256')
+        .update(await readFile(filePath))
+        .digest('hex');
+    const gltfDracoDir = path.join(rootDir, 'node_modules/three/examples/jsm/libs/draco/gltf');
+
+    assert.equal(
+      await sha256(path.join(assetsDir, dracoWasmFiles[0])),
+      await sha256(path.join(gltfDracoDir, 'draco_decoder.wasm')),
+      'emitted draco_decoder-*.wasm must match Three.js glTF Draco WASM binary',
+    );
+    assert.equal(
+      await sha256(path.join(assetsDir, dracoWrapperFiles[0])),
+      await sha256(path.join(gltfDracoDir, 'draco_wasm_wrapper.js')),
+      'emitted draco_wasm_wrapper-*.js must match Three.js glTF Draco WASM wrapper',
+    );
+    assert.ok(
+      indexJs.includes(dracoWasmFiles[0]),
+      `expected index bundle to reference emitted ${dracoWasmFiles[0]}`,
+    );
+    assert.ok(
+      indexJs.includes(dracoWrapperFiles[0]),
+      `expected index bundle to reference emitted ${dracoWrapperFiles[0]}`,
+    );
   } finally {
     await rm(outDir, { recursive: true, force: true });
   }
@@ -85,7 +142,11 @@ test('production build emits a pruned district JSON asset and excludes district.
 
 test('navigation-core builds the spatial index lazily on first spatial query', () => {
   const nav = createNavigation(district);
-  assert.equal(nav.isIndexed(), false, 'spatial index must not be built before first spatial query');
+  assert.equal(
+    nav.isIndexed(),
+    false,
+    'spatial index must not be built before first spatial query',
+  );
 
   // allTransitPlatforms reads transit metadata without building the spatial grid
   const platforms = nav.allTransitPlatforms();

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createMotionController, REDUCED_MOTION_QUERY } from '../src/motion.js';
 
-function createMockMediaQuery(initialMatches = false, { legacy = false } = {}) {
+function createMockMediaQuery(initialMatches = false) {
   let matches = initialMatches;
   const listeners = new Set();
-  const mql = {
+  return {
     media: REDUCED_MOTION_QUERY,
     get matches() {
       return matches;
@@ -18,26 +18,20 @@ function createMockMediaQuery(initialMatches = false, { legacy = false } = {}) {
     get listenerCount() {
       return listeners.size;
     },
-  };
-  if (legacy) {
-    mql.addListener = fn => listeners.add(fn);
-    mql.removeListener = fn => listeners.delete(fn);
-  } else {
-    mql.addEventListener = (type, fn) => {
+    addEventListener(type, fn) {
       if (type === 'change') listeners.add(fn);
-    };
-    mql.removeEventListener = (type, fn) => {
+    },
+    removeEventListener(type, fn) {
       if (type === 'change') listeners.delete(fn);
-    };
-  }
-  return mql;
+    },
+  };
 }
 
 test('initializes paused when prefers-reduced-motion: reduce matches', () => {
   let queried = null;
   const mql = createMockMediaQuery(true);
   const controller = createMotionController({
-    matchMedia: q => {
+    matchMedia: (q) => {
       queried = q;
       return mql;
     },
@@ -62,7 +56,7 @@ test('follows OS reduced-motion changes until an explicit in-session override is
   const changes = [];
   const controller = createMotionController({
     matchMedia: () => mql,
-    onChange: state => changes.push(state.paused),
+    onChange: (state) => changes.push(state.paused),
   });
 
   assert.equal(controller.paused, false);
@@ -105,14 +99,4 @@ test('freezes ambientTime when paused and resumes smoothly from paused timestamp
   assert.ok(Math.abs(resumed.ambientTime - 0.125) < 1e-9);
   assert.equal(resumed.ambientDt, 0.025);
   controller.dispose();
-});
-
-test('supports legacy MediaQueryList addListener/removeListener fallback', () => {
-  const mql = createMockMediaQuery(false, { legacy: true });
-  const controller = createMotionController({ matchMedia: () => mql });
-  assert.equal(mql.listenerCount, 1);
-  mql.dispatch(true);
-  assert.equal(controller.paused, true);
-  controller.dispose();
-  assert.equal(mql.listenerCount, 0);
 });

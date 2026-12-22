@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
-import { allTransitPlatforms, canStand, floorAt, moveFloor, regionAt, spawns } from '../shared/navigation.js';
+import {
+  allTransitPlatforms,
+  canStand,
+  floorAt,
+  moveFloor,
+  regionAt,
+  spawns,
+} from '../shared/navigation.js';
+import { createNavigation } from '../shared/navigation-core.js';
 
 const FLOOR_EPSILON = 1e-6;
 
@@ -17,7 +25,11 @@ function traverse(waypoints, floor) {
   assert.ok(canStand(...waypoints[0], floor), `${waypoints[0]} at floor ${floor} is blocked`);
   for (let i = 1; i < waypoints.length; i++) {
     const nextFloor = moveFloor(...waypoints[i - 1], ...waypoints[i], floor);
-    assert.notEqual(nextFloor, undefined, `${waypoints[i - 1]} → ${waypoints[i]} is blocked from floor ${floor}`);
+    assert.notEqual(
+      nextFloor,
+      undefined,
+      `${waypoints[i - 1]} → ${waypoints[i]} is blocked from floor ${floor}`,
+    );
     floor = nextFloor;
   }
   return floor;
@@ -28,9 +40,17 @@ function exploreCity([startX, startNorth, startFloor]) {
   const step = 0.75;
   const queue = [[0, 0, startFloor]];
   const seen = new Set([`0,0,${Math.round(startFloor * 20)}`]);
-  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
   const grid = new Map();
-  let minX = startX, maxX = startX, minN = startNorth, maxN = startNorth;
+  let minX = startX,
+    maxX = startX,
+    minN = startNorth,
+    maxN = startNorth;
 
   for (let head = 0; head < queue.length; head++) {
     const [gx, gn, fl] = queue[head];
@@ -42,7 +62,10 @@ function exploreCity([startX, startNorth, startFloor]) {
     if (north > maxN) maxN = north;
     const cellKey = `${Math.floor(x / 4)},${Math.floor(north / 4)}`;
     let arr = grid.get(cellKey);
-    if (!arr) grid.set(cellKey, arr = []);
+    if (!arr) {
+      arr = [];
+      grid.set(cellKey, arr);
+    }
     arr.push([x, north, fl]);
 
     for (const [dx, dn] of dirs) {
@@ -87,10 +110,36 @@ test('all arrivals can enter the gate and walk upstairs into the central plaza',
 });
 
 test('lookout stairs and the high belfry walk form a complete loop', () => {
-  const belfry = traverse([[0, 74], [10, 77], [16, 80], [21, 80], [28, 80], [28, 95], [28, 98], [0, 98]], 0.9);
+  const belfry = traverse(
+    [
+      [0, 74],
+      [10, 77],
+      [16, 80],
+      [21, 80],
+      [28, 80],
+      [28, 95],
+      [28, 98],
+      [0, 98],
+    ],
+    0.9,
+  );
   assert.equal(belfry, 2.7);
-  assert.equal(traverse([[0, 98], [-28, 98], [-28, 95], [-28, 80], [-21, 80], [-16, 80], [-10, 77], [0, 74]],
-    belfry), 0.9);
+  assert.equal(
+    traverse(
+      [
+        [0, 98],
+        [-28, 98],
+        [-28, 95],
+        [-28, 80],
+        [-21, 80],
+        [-16, 80],
+        [-10, 77],
+        [0, 74],
+      ],
+      belfry,
+    ),
+    0.9,
+  );
   assertFloor(floorAt(22, 80, 1.8), 1.8, 'east lookout stair');
   assertFloor(floorAt(-22, 80, 1.8), 1.8, 'west lookout stair');
   assert.equal(floorAt(0, 98, 2.7), 2.7);
@@ -99,22 +148,72 @@ test('lookout stairs and the high belfry walk form a complete loop', () => {
 test('bridge edges, solid building walls, gate walls, and the ofrenda block walking, while doorways open into interiors', () => {
   assert.ok(!canStand(4, 20, 0), 'body radius keeps the visitor inboard of the bridge');
   assert.ok(!canStand(-36, 76, 2.7), 'lookout drops outside alley junctions are impassable');
-  assert.equal(moveFloor(9, 38, 1, 45, 0), undefined, 'a move cannot cut through a gate tower side wall');
+  assert.equal(
+    moveFloor(9, 38, 1, 45, 0),
+    undefined,
+    'a move cannot cut through a gate tower side wall',
+  );
   // Gate tower IS enterable straight through its south doorway!
-  assertFloor(traverse([[6, 39.5], [6, 42.3]], 0), 0, 'enterable arrival checkpoint room');
+  assertFloor(
+    traverse(
+      [
+        [6, 39.5],
+        [6, 42.3],
+      ],
+      0,
+    ),
+    0,
+    'enterable arrival checkpoint room',
+  );
   // Plaza corner building wall blocks walking through its solid flank, while its doorway enters inside!
   assert.ok(!canStand(13.1, 71.2, 0.9), 'solid rear wall of Lantern Street shop blocks movement');
-  assertFloor(traverse([[8.2, 71.2], [11.0, 71.2]], 0.9), 0.9, 'enterable Lantern Street shop interior');
+  assertFloor(
+    traverse(
+      [
+        [8.2, 71.2],
+        [11.0, 71.2],
+      ],
+      0.9,
+    ),
+    0.9,
+    'enterable Lantern Street shop interior',
+  );
   assert.equal(moveFloor(0, 74, 0, 89, 0.9), undefined, 'a move cannot tunnel through the ofrenda');
   assert.ok(!canStand(9.2, 84.85, 0.9), 'the alebrije pedestal has a solid base');
-  assert.equal(traverse([[0, 74], [4.2, 74], [4.2, 86], [0, 89]], 0.9), 0.9);
+  assert.equal(
+    traverse(
+      [
+        [0, 74],
+        [4.2, 74],
+        [4.2, 86],
+        [0, 89],
+      ],
+      0.9,
+    ),
+    0.9,
+  );
 });
 
 test('both terrace stairs lead from the belfry to the galleries and the Crown Overlook', () => {
   for (const side of [-1, 1]) {
-    const crown = traverse([[side * 28, 97], [side * 28, 113], [side * 28, 124], [side * 37, 124], [side * 37, 136],
-      [side * 25, 136], [side * 25, 126], [side * 2, 126], [side * 2, 132], [0, 141],
-      [0, 146], [0, 156], [side * 12, 160]], 2.7);
+    const crown = traverse(
+      [
+        [side * 28, 97],
+        [side * 28, 113],
+        [side * 28, 124],
+        [side * 37, 124],
+        [side * 37, 136],
+        [side * 25, 136],
+        [side * 25, 126],
+        [side * 2, 126],
+        [side * 2, 132],
+        [0, 141],
+        [0, 146],
+        [0, 156],
+        [side * 12, 160],
+      ],
+      2.7,
+    );
     assert.equal(crown, 8.1);
     assertFloor(floorAt(side * 28, 105, 4.05), 4.05, 'terrace stair');
   }
@@ -122,15 +221,36 @@ test('both terrace stairs lead from the belfry to the galleries and the Crown Ov
   assert.equal(floorAt(0, 156, 8.1), 8.1);
   // Lantern market building solid side wall blocks walking through walls, while its open south doorway enters inside!
   assert.ok(!canStand(15.2, 119.45, 5.4), 'a lantern market building has solid side walls');
-  assertFloor(traverse([[12.52, 116.2], [12.52, 119.3]], 5.4), 5.4, 'enterable Lantern Quarter shop');
+  assertFloor(
+    traverse(
+      [
+        [12.52, 116.2],
+        [12.52, 119.3],
+      ],
+      5.4,
+    ),
+    5.4,
+    'enterable Lantern Quarter shop',
+  );
   assert.ok(!canStand(-10, 162.9, 8.1), 'the overlook has a guarded drop');
 });
 
 test('the west gate and Crown stairs connect both ends of the main district to the city below', () => {
-  const westStair = [[0, 47], [-20, 47], [-20, 34], [-59, 34]];
+  const westStair = [
+    [0, 47],
+    [-20, 47],
+    [-20, 34],
+    [-59, 34],
+  ];
   assertFloor(traverse(westStair, 0), -3.6, 'west causeway');
   assertFloor(traverse([...westStair].reverse(), -3.6), 0, 'arrival gate');
-  const crownStair = [[0, 157.5], [12, 157.5], [12, 164], [12, 190], [14, 190]];
+  const crownStair = [
+    [0, 157.5],
+    [12, 157.5],
+    [12, 164],
+    [12, 190],
+    [14, 190],
+  ];
   assertFloor(traverse(crownStair, 8.1), -3.6, 'north causeway');
   assertFloor(traverse([...crownStair].reverse(), -3.6), 8.1, 'Crown Overlook');
 });
@@ -149,26 +269,85 @@ test('the east switchback preserves stacked floors and only connects its flights
   const lower = traverse([rampExit, [20, 47], [20, 34], [51.15, 34], [inner, south]], lowerStreet);
   assertFloor(lower, -3.6, 'east switchback base reached from the lower street');
 
-  const first = traverse([[inner, south], [inner, middle]], lower);
+  const first = traverse(
+    [
+      [inner, south],
+      [inner, middle],
+    ],
+    lower,
+  );
   assertFloor(first, -2.25, 'first flight midpoint');
-  assert.equal(moveFloor(inner, middle, outer, middle, first), undefined, 'cannot sidestep across the flight gap');
+  assert.equal(
+    moveFloor(inner, middle, outer, middle, first),
+    undefined,
+    'cannot sidestep across the flight gap',
+  );
 
-  const innerTop = traverse([[inner, middle], [inner, nearTurn]], first);
-  const turn = traverse([[inner, nearTurn], [inner, north], [outer, north]], innerTop);
+  const innerTop = traverse(
+    [
+      [inner, middle],
+      [inner, nearTurn],
+    ],
+    first,
+  );
+  const turn = traverse(
+    [
+      [inner, nearTurn],
+      [inner, north],
+      [outer, north],
+    ],
+    innerTop,
+  );
   assertFloor(turn, -0.9, 'north landing');
-  const outerTop = traverse([[outer, north], [outer, nearTurn]], turn);
-  assert.ok(Math.abs(innerTop - outerTop) < 0.02, 'the flight edges are nearly level just before the landing');
-  assert.equal(moveFloor(inner, nearTurn, outer, nearTurn, innerTop), undefined,
-    'the gap also blocks a sidestep where the flights are nearly level');
+  const outerTop = traverse(
+    [
+      [outer, north],
+      [outer, nearTurn],
+    ],
+    turn,
+  );
+  assert.ok(
+    Math.abs(innerTop - outerTop) < 0.02,
+    'the flight edges are nearly level just before the landing',
+  );
+  assert.equal(
+    moveFloor(inner, nearTurn, outer, nearTurn, innerTop),
+    undefined,
+    'the gap also blocks a sidestep where the flights are nearly level',
+  );
 
-  const second = traverse([[outer, nearTurn], [outer, middle]], outerTop);
+  const second = traverse(
+    [
+      [outer, nearTurn],
+      [outer, middle],
+    ],
+    outerTop,
+  );
   assertFloor(second, 0.45, 'second flight midpoint');
-  assert.equal(moveFloor(outer, middle, inner, middle, second), undefined, 'cannot sidestep across the gap in reverse');
-  const upper = traverse([[outer, middle], [outer, south], [inner, south]], second);
+  assert.equal(
+    moveFloor(outer, middle, inner, middle, second),
+    undefined,
+    'cannot sidestep across the gap in reverse',
+  );
+  const upper = traverse(
+    [
+      [outer, middle],
+      [outer, south],
+      [inner, south],
+    ],
+    second,
+  );
   assertFloor(upper, 1.8, 'first gallery');
 
   for (const floor of [lower, upper]) {
-    const retained = traverse([[inner, south], [inner, south - 0.5], [inner, south]], floor);
+    const retained = traverse(
+      [
+        [inner, south],
+        [inner, south - 0.5],
+        [inner, south],
+      ],
+      floor,
+    );
     assertFloor(retained, floor, 'walking back to the same XY on this level');
     assertFloor(floorAt(inner, south, floor), floor, 'selecting this level at the shared XY');
   }
@@ -177,13 +356,22 @@ test('the east switchback preserves stacked floors and only connects its flights
 test('4x expanded city: every building interior, doorstep, cafe, supermarket, meeting room, bench, event, and transit station is reachable on foot', () => {
   const { entrances, interiors, spots, events, benches, speakers = [], fountains = [] } = district;
   const platforms = allTransitPlatforms();
-  assert.ok(interiors.length >= 500, `expected 500+ enterable building interiors, got ${interiors.length}`);
+  assert.ok(
+    interiors.length >= 500,
+    `expected 500+ enterable building interiors, got ${interiors.length}`,
+  );
   assert.ok(benches.length >= 160, `expected 160+ benches & café seats, got ${benches.length}`);
   assert.ok(spots.length >= 25, `expected 25+ interactive spots, got ${spots.length}`);
   assert.ok(events.length >= 65, `expected 65+ path events, got ${events.length}`);
-  assert.ok(speakers.length >= 30, `expected 30+ invisible spatial speakers, got ${speakers.length}`);
+  assert.ok(
+    speakers.length >= 30,
+    `expected 30+ invisible spatial speakers, got ${speakers.length}`,
+  );
   assert.ok(fountains.length >= 8, `expected 8+ glowing plaza fountains, got ${fountains.length}`);
-  assert.ok(platforms.length >= 8, `expected 8+ trolley & cable car platforms, got ${platforms.length}`);
+  assert.ok(
+    platforms.length >= 8,
+    `expected 8+ trolley & cable car platforms, got ${platforms.length}`,
+  );
 
   const { grid, bounds } = exploreCity([...spawns[0], 0]);
   // Verify true 4x area expansion (~480m × 490m walkable span!)
@@ -194,7 +382,11 @@ test('4x expanded city: every building interior, doorstep, cafe, supermarket, me
 
   // Every doorstep reachable on foot
   const missingDoors = entrances.filter(([x, y, z]) => !canReach(grid, x, y, z, 1.6, 0.35, true));
-  assert.equal(missingDoors.length, 0, `${missingDoors.length} doorsteps unreachable: ${JSON.stringify(missingDoors.slice(0, 5))}`);
+  assert.equal(
+    missingDoors.length,
+    0,
+    `${missingDoors.length} doorsteps unreachable: ${JSON.stringify(missingDoors.slice(0, 5))}`,
+  );
 
   // Every building interior reachable on foot (directly or straight through its reachable doorstep!)
   const missingRooms = interiors.filter(([x, y, z]) => {
@@ -208,19 +400,35 @@ test('4x expanded city: every building interior, doorstep, cafe, supermarket, me
     }
     return true;
   });
-  assert.equal(missingRooms.length, 0, `${missingRooms.length} building interiors unreachable: ${JSON.stringify(missingRooms.slice(0, 5))}`);
+  assert.equal(
+    missingRooms.length,
+    0,
+    `${missingRooms.length} building interiors unreachable: ${JSON.stringify(missingRooms.slice(0, 5))}`,
+  );
 
   // Every interactive spot, path event, transit station, and bench reachable!
-  const missingSpots = spots.filter(s => !canReach(grid, s.x, s.north, s.floor, 3.2, 1.0, false)).map(s => s.id);
+  const missingSpots = spots
+    .filter((s) => !canReach(grid, s.x, s.north, s.floor, 3.2, 1.0, false))
+    .map((s) => s.id);
   assert.deepEqual(missingSpots, [], `unreachable spots: ${missingSpots.join(', ')}`);
 
-  const missingEvents = events.filter(e => !canReach(grid, e.x, e.north, e.floor, 3.8, 1.2, false)).map(e => e.id);
+  const missingEvents = events
+    .filter((e) => !canReach(grid, e.x, e.north, e.floor, 3.8, 1.2, false))
+    .map((e) => e.id);
   assert.deepEqual(missingEvents, [], `unreachable path events: ${missingEvents.join(', ')}`);
 
-  const missingPlatforms = platforms.filter(p => !canReach(grid, p.x, p.north, p.floor, 2.2, 0.6, false)).map(p => p.id);
-  assert.deepEqual(missingPlatforms, [], `unreachable transit platforms: ${missingPlatforms.join(', ')}`);
+  const missingPlatforms = platforms
+    .filter((p) => !canReach(grid, p.x, p.north, p.floor, 2.2, 0.6, false))
+    .map((p) => p.id);
+  assert.deepEqual(
+    missingPlatforms,
+    [],
+    `unreachable transit platforms: ${missingPlatforms.join(', ')}`,
+  );
 
-  const missingBenches = benches.filter(b => !canReach(grid, b.x, b.north, b.floor, 2.4, 0.6, false)).map(b => b.id);
+  const missingBenches = benches
+    .filter((b) => !canReach(grid, b.x, b.north, b.floor, 2.4, 0.6, false))
+    .map((b) => b.id);
   assert.deepEqual(missingBenches, [], `unreachable benches: ${missingBenches.join(', ')}`);
 });
 
@@ -230,13 +438,18 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
   for (const q of quads) {
     if (q[0].includes('Casa')) continue;
     let list = alleys.get(q[0]);
-    if (!list) alleys.set(q[0], list = []);
+    if (!list) {
+      list = [];
+      alleys.set(q[0], list);
+    }
     list.push(q);
   }
 
-  const bbox = pts => [
-    Math.min(...pts.map(p => p[0])), Math.max(...pts.map(p => p[0])),
-    Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[1])),
+  const bbox = (pts) => [
+    Math.min(...pts.map((p) => p[0])),
+    Math.max(...pts.map((p) => p[0])),
+    Math.min(...pts.map((p) => p[1])),
+    Math.max(...pts.map((p) => p[1])),
   ];
   const ccw = (a, b, c) => (c[1] - a[1]) * (b[0] - a[0]) > (b[1] - a[1]) * (c[0] - a[0]);
   const segCross = (a, b, c, d) => ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
@@ -245,7 +458,8 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const [xi, yi] = poly[i];
       const [xj, yj] = poly[j];
-      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi) inside = !inside;
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi)
+        inside = !inside;
     }
     return inside;
   };
@@ -270,11 +484,16 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
     const body = qs.slice(2);
     for (let i = 0; i < body.length; i++) {
       const q = body[i];
-      const pts = [[q[1], q[2]], [q[3], q[4]], [q[5], q[6]], [q[7], q[8]]];
-      const cs = [0, 1, 2, 3].map(k => cross2(pts[k], pts[(k + 1) % 4], pts[(k + 2) % 4]));
+      const pts = [
+        [q[1], q[2]],
+        [q[3], q[4]],
+        [q[5], q[6]],
+        [q[7], q[8]],
+      ];
+      const cs = [0, 1, 2, 3].map((k) => cross2(pts[k], pts[(k + 1) % 4], pts[(k + 2) % 4]));
       const el = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
       const er = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]);
-      if (!(cs.every(c => c > 0.1) || cs.every(c => c < -0.1)) || Math.min(el, er) < 0.75) {
+      if (!(cs.every((c) => c > 0.1) || cs.every((c) => c < -0.1)) || Math.min(el, er) < 0.75) {
         foldedQuads.push(`${name}#${i}`);
       }
       if (i === 0 || i === body.length - 1) continue;
@@ -284,13 +503,22 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
         const wz0 = Math.min(w[5], w[6] ?? w[5]);
         const wz1 = Math.max(w[5], w[6] ?? w[5]);
         if (qz1 + 3.2 < wz0 || wz1 + 3.2 < qz0) continue;
-        const wpoly = [[w[1], w[3]], [w[2], w[3]], [w[2], w[4]], [w[1], w[4]]];
+        const wpoly = [
+          [w[1], w[3]],
+          [w[2], w[3]],
+          [w[2], w[4]],
+          [w[1], w[4]],
+        ];
         if (polysOverlap(pts, wpoly)) alleyWalkOverlaps.push(`${name}#${i} vs ${w[0]}`);
       }
     }
   }
   assert.deepEqual(foldedQuads, [], `folded or pinched alley quads: ${foldedQuads.join(', ')}`);
-  assert.deepEqual(alleyWalkOverlaps, [], `mid-alley overlaps with walks: ${alleyWalkOverlaps.slice(0, 5).join(', ')}`);
+  assert.deepEqual(
+    alleyWalkOverlaps,
+    [],
+    `mid-alley overlaps with walks: ${alleyWalkOverlaps.slice(0, 5).join(', ')}`,
+  );
 
   const alleyAlleyOverlaps = [];
   const names = [...alleys.keys()];
@@ -299,14 +527,24 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
       const a1 = alleys.get(names[i]).slice(2);
       const a2 = alleys.get(names[j]).slice(2);
       outer: for (const q1 of a1) {
-        const p1 = [[q1[1], q1[2]], [q1[3], q1[4]], [q1[5], q1[6]], [q1[7], q1[8]]];
+        const p1 = [
+          [q1[1], q1[2]],
+          [q1[3], q1[4]],
+          [q1[5], q1[6]],
+          [q1[7], q1[8]],
+        ];
         const z10 = Math.min(q1[9], q1[10]);
         const z11 = Math.max(q1[9], q1[10]);
         for (const q2 of a2) {
           const z20 = Math.min(q2[9], q2[10]);
           const z21 = Math.max(q2[9], q2[10]);
           if (z11 + 3.2 < z20 || z21 + 3.2 < z10) continue;
-          const p2 = [[q2[1], q2[2]], [q2[3], q2[4]], [q2[5], q2[6]], [q2[7], q2[8]]];
+          const p2 = [
+            [q2[1], q2[2]],
+            [q2[3], q2[4]],
+            [q2[5], q2[6]],
+            [q2[7], q2[8]],
+          ];
           if (polysOverlap(p1, p2)) {
             alleyAlleyOverlaps.push(`${names[i]} x ${names[j]}`);
             break outer;
@@ -315,23 +553,150 @@ test('winding alleys have zero mid-road overlaps, zero alley-vs-alley collisions
       }
     }
   }
-  assert.deepEqual(alleyAlleyOverlaps, [], `alley-vs-alley overlaps: ${alleyAlleyOverlaps.join(', ')}`);
+  assert.deepEqual(
+    alleyAlleyOverlaps,
+    [],
+    `alley-vs-alley overlaps: ${alleyAlleyOverlaps.join(', ')}`,
+  );
 
   // Verify Trolley track stays vertically clear of every walkable surface outside station track bays
   const trolleyHits = [];
   for (const [tx, ty, tz] of transit.trolley?.points ?? []) {
-    const inStation = (tx >= 116 && tx <= 128 && ty >= 96 && ty <= 148 && Math.abs(tz - 2.7) < 0.6)
-      || (tx >= -158 && tx <= -142 && ty >= 110 && ty <= 136 && Math.abs(tz - 2.7) < 0.6)
-      || (tx >= 74 && tx <= 110 && ty >= 338 && ty <= 352 && Math.abs(tz - 11.7) < 0.6);
+    const inStation =
+      (tx >= 116 && tx <= 128 && ty >= 96 && ty <= 148 && Math.abs(tz - 2.7) < 0.6) ||
+      (tx >= -158 && tx <= -142 && ty >= 110 && ty <= 136 && Math.abs(tz - 2.7) < 0.6) ||
+      (tx >= 74 && tx <= 110 && ty >= 338 && ty <= 352 && Math.abs(tz - 11.7) < 0.6);
     if (inStation) continue;
     for (const w of walks) {
       const wz0 = Math.min(w[5], w[6] ?? w[5]);
       const wz1 = Math.max(w[5], w[6] ?? w[5]);
-      if (tx >= w[1] - 1.8 && tx <= w[2] + 1.8 && ty >= w[3] - 1.8 && ty <= w[4] + 1.8
-          && tz - 1.0 <= wz1 + 2.4 && tz + 3.6 >= wz0) {
+      if (
+        tx >= w[1] - 1.8 &&
+        tx <= w[2] + 1.8 &&
+        ty >= w[3] - 1.8 &&
+        ty <= w[4] + 1.8 &&
+        tz - 1.0 <= wz1 + 2.4 &&
+        tz + 3.6 >= wz0
+      ) {
         trolleyHits.push(`(${tx},${ty},${tz}) vs ${w[0]}`);
       }
     }
   }
   assert.deepEqual(trolleyHits, [], `trolley collisions: ${trolleyHits.slice(0, 5).join(', ')}`);
+});
+
+test('navigation-core preserves parity on surface seams, sloped ramps, curved quads, empty districts, and out-of-bounds coordinates', () => {
+  // 1. Empty districts and setDistrict() reset behavior
+  const nav = createNavigation({});
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.regionAt(0, 0), undefined);
+  assert.equal(nav.isIndexed(), true);
+  assert.equal(nav.floorAt(0, 0), undefined);
+  assert.equal(nav.canStand(0, 0), false);
+  assert.equal(nav.canStand(0, 0, 0), false);
+  assert.equal(nav.moveFloor(0, 0, 1, 0, 0), undefined);
+
+  nav.setDistrict({ walks: [], quads: [], boxes: [], obbs: [], circles: [] });
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.regionAt(10, -10, 2), undefined);
+  assert.equal(nav.canStand(10, -10, 2), false);
+  assert.equal(nav.moveFloor(10, -10, 11, -10, 2), undefined);
+
+  // 2. Synthetic district: flat seams, sloped ramp, curved quad, obstacle inside flat walk, and equal-height tie-breaking
+  nav.setDistrict({
+    walks: [
+      ['West Deck', 0, 4, 0, 4, 0],
+      ['East Ramp', 4, 8, 0, 4, 0, 1.2, 'x'],
+      ['Upper Deck', 8, 12, 0, 4, 1.2],
+      ['Upper Seam Extension', 12, 16, 0, 4, 1.2],
+      ['Tie Base', 0, 4, 10, 14, 1.0],
+      ['Tie Top', 0, 4, 10, 14, 1.0],
+    ],
+    quads: [
+      // Angled ribbon quad seamlessly extending north from Upper Seam Extension (12..16, 4) to (13..17, 8) rising 1.2 -> 1.6
+      ['Curved Alley', 12, 4, 16, 4, 17, 8, 13, 8, 1.2, 1.6],
+    ],
+    boxes: [
+      // Solid pillar in the middle of Upper Seam Extension; must still block despite flat-walk inset fast-path
+      [13.8, 14.2, 1.8, 2.2, 1.2, 3.5],
+    ],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(nav.isIndexed(), false);
+
+  // Flat-walk interior, outer edge drop, and seam into sloped ramp
+  assert.equal(nav.regionAt(2, 2, 0)?.[0], 'West Deck');
+  assertFloor(nav.floorAt(2, 2, 0), 0, 'flat walk interior');
+  assert.equal(nav.canStand(2, 2, 0), true);
+  assert.equal(nav.canStand(0.2, 2, 0), false, 'outer edge within PLAYER_RADIUS lacks footing');
+  assert.equal(nav.moveFloor(2, 2, 0.2, 2, 0), undefined);
+
+  // Walk across flat-to-ramp seam, up the sloped ramp, across ramp-to-flat seam, and across flat-to-flat seam
+  assert.equal(
+    nav.canStand(3.9, 2, 0),
+    true,
+    'seam between West Deck and East Ramp has cross-surface footing',
+  );
+  assertFloor(nav.floorAt(6, 2, 0.6), 0.6, 'sloped ramp midpoint');
+  assert.equal(nav.canStand(6, 2, 0.6), true);
+  assertFloor(nav.moveFloor(2, 2, 10, 2, 0), 1.2, 'climbing flat -> ramp -> upper deck');
+  assertFloor(nav.moveFloor(10, 2, 2, 2, 1.2), 0, 'descending upper deck -> ramp -> flat');
+  assert.equal(nav.canStand(12, 2, 1.2), true, 'flat-to-flat seam at x=12');
+  assertFloor(nav.moveFloor(11.5, 2, 12.5, 2, 1.2), 1.2, 'crossing flat-to-flat seam');
+
+  // Obstacle inside flat walk must still block even when far from walk boundaries
+  assert.equal(nav.canStand(14, 2, 1.2), false, 'box obstacle inside flat walk blocks standing');
+  assert.equal(
+    nav.moveFloor(12.8, 2, 15.2, 2, 1.2),
+    undefined,
+    'box obstacle inside flat walk blocks sweep',
+  );
+
+  // Walk-to-quad seam and sloped curved quad traversal
+  assert.equal(nav.canStand(14, 4, 1.2), true, 'seam between flat walk and curved quad');
+  assert.equal(nav.regionAt(14.5, 6, 1.4)?.[0], 'Curved Alley');
+  assertFloor(nav.floorAt(14.5, 6, 1.4), 1.4, 'curved quad midpoint');
+  assert.equal(nav.canStand(14.5, 6, 1.4), true);
+  assertFloor(
+    nav.moveFloor(14, 3.2, 14.8, 7.2, 1.2),
+    nav.floorAt(14.8, 7.2, 1.5),
+    'crossing from flat walk onto curved quad',
+  );
+
+  // Equal-height tie-breaking selects the higher surface id
+  assert.equal(nav.regionAt(2, 12, 1.0)?.[0], 'Tie Top');
+
+  // Out-of-bounds coordinates and NaN return undefined / false safely
+  for (const [x, n, f] of [
+    [-1e6, -1e6, 0],
+    [1e6, 1e6, 0],
+    [2, 2, -500],
+    [2, 2, 500],
+  ]) {
+    assert.equal(nav.canStand(x, n, f), false);
+    assert.equal(nav.moveFloor(x, n, x + 1, n + 1, f), undefined);
+  }
+  assert.equal(nav.regionAt(-1e6, 1e6, 0), undefined);
+  assert.equal(nav.floorAt(1e6, -1e6, 0), undefined);
+  assert.equal(nav.regionAt(NaN, 0, 0), undefined);
+  assert.equal(nav.floorAt(0, NaN, 0), undefined);
+  assert.equal(nav.canStand(NaN, 2, 0), false);
+  assert.equal(nav.canStand(2, NaN, 0), false);
+
+  // Real district out-of-bounds and curved alley quad parity
+  assert.equal(regionAt(-1e5, -1e5, 0), undefined);
+  assert.equal(floorAt(1e5, 1e5, 0), undefined);
+  assert.equal(canStand(1e5, 1e5, 0), false);
+  const sampleQuad = district.quads[0];
+  const qx = (sampleQuad[1] + sampleQuad[3] + sampleQuad[5] + sampleQuad[7]) * 0.25;
+  const qn = (sampleQuad[2] + sampleQuad[4] + sampleQuad[6] + sampleQuad[8]) * 0.25;
+  const qf = floorAt(qx, qn, sampleQuad[9]);
+  assert.notEqual(qf, undefined);
+  assert.equal(canStand(qx, qn, qf), true);
+  assertFloor(
+    moveFloor(qx, qn, qx, qn, qf),
+    qf,
+    'stationary moveFloor on curved quad matches canStand',
+  );
 });

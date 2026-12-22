@@ -42,7 +42,7 @@ export function scoreCandidate(candidate, player, yaw, previousActiveId = null) 
 export function rankCandidates(candidates, player, yaw, previousActiveId = null) {
   if (!candidates || candidates.length === 0) return [];
 
-  const scored = candidates.map(candidate => ({
+  const scored = candidates.map((candidate) => ({
     candidate,
     score: scoreCandidate(candidate, player, yaw, previousActiveId),
   }));
@@ -71,7 +71,7 @@ export function rankCandidates(candidates, player, yaw, previousActiveId = null)
     return String(a.candidate.id).localeCompare(String(b.candidate.id));
   });
 
-  return kept.map(entry => entry.candidate);
+  return kept.map((entry) => entry.candidate);
 }
 
 /**
@@ -83,7 +83,7 @@ export function resolveSelectedAction(rankedCandidates, manualSelectionId = null
     return { active: null, index: -1, candidates: [] };
   }
   if (manualSelectionId) {
-    const idx = rankedCandidates.findIndex(c => c.id === manualSelectionId);
+    const idx = rankedCandidates.findIndex((c) => c.id === manualSelectionId);
     if (idx !== -1) {
       return { active: rankedCandidates[idx], index: idx, candidates: rankedCandidates };
     }

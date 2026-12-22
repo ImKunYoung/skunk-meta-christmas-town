@@ -2,9 +2,13 @@ export const DEFAULT_MAX_ATTEMPTS = 5;
 export const DEFAULT_BASE_DELAY_MS = 1_000;
 export const DEFAULT_MAX_DELAY_MS = 16_000;
 
-export function backoffDelay(attempt, baseDelayMs = DEFAULT_BASE_DELAY_MS, maxDelayMs = DEFAULT_MAX_DELAY_MS) {
+export function backoffDelay(
+  attempt,
+  baseDelayMs = DEFAULT_BASE_DELAY_MS,
+  maxDelayMs = DEFAULT_MAX_DELAY_MS,
+) {
   const step = Math.max(1, attempt);
-  return Math.min(maxDelayMs, baseDelayMs * (2 ** (step - 1)));
+  return Math.min(maxDelayMs, baseDelayMs * 2 ** (step - 1));
 }
 
 export function createReconnectController({
@@ -14,7 +18,7 @@ export function createReconnectController({
   onAttempt,
   onStateChange,
   schedule = (fn, ms) => setTimeout(fn, ms),
-  unschedule = id => clearTimeout(id),
+  unschedule = (id) => clearTimeout(id),
 }) {
   let state = 'idle'; // 'idle' | 'waiting' | 'connecting' | 'offline' | 'error'
   let attempt = 0;
