@@ -181,77 +181,88 @@ export function createRouteSampler(rawPoints, closed) {
 }
 
 const vehicles = new Map();
+let builtForTransit = null;
 
-if (transit.trolley?.points?.length >= 4) {
-  const sampler = createRouteSampler(transit.trolley.points, true);
-  const platforms = (transit.trolley.stations ?? []).map(st => ({
-    id: `trolley:${st.id}`,
-    name: st.name,
-    x: st.platform[0],
-    north: st.platform[1],
-    floor: st.platform[2],
-  }));
-  for (const spec of TROLLEY_SPECS) {
-    vehicles.set(spec.id, {
-      id: spec.id,
-      kind: 'trolley',
-      lineId: 'trolley',
-      name: spec.name,
-      sampler,
-      platforms,
-      maxSpeed: TROLLEY_SPEED,
-      floorOffset: TROLLEY_DECK_OFFSET_Y,
-      horizontalTolerance: 1.6,
-      verticalTolerance: 0.85,
-      boardCredit: 24,
-    });
+function ensureVehicles() {
+  if (builtForTransit === transit) return vehicles;
+  builtForTransit = transit;
+  vehicles.clear();
+
+  if (transit.trolley?.points?.length >= 4) {
+    const sampler = createRouteSampler(transit.trolley.points, true);
+    const platforms = (transit.trolley.stations ?? []).map(st => ({
+      id: `trolley:${st.id}`,
+      name: st.name,
+      x: st.platform[0],
+      north: st.platform[1],
+      floor: st.platform[2],
+    }));
+    for (const spec of TROLLEY_SPECS) {
+      vehicles.set(spec.id, {
+        id: spec.id,
+        kind: 'trolley',
+        lineId: 'trolley',
+        name: spec.name,
+        sampler,
+        platforms,
+        maxSpeed: TROLLEY_SPEED,
+        floorOffset: TROLLEY_DECK_OFFSET_Y,
+        horizontalTolerance: 1.6,
+        verticalTolerance: 0.85,
+        boardCredit: 24,
+      });
+    }
   }
+
+  for (const line of transit.cablecars ?? []) {
+    if (!line.points || line.points.length < 2) continue;
+    const sampler = createRouteSampler(line.points, false);
+    // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
+    const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
+    const platforms = [
+      {
+        id: `${line.id}:start`,
+        name: line.start.name,
+        x: line.start.platform[0],
+        north: line.start.platform[1],
+        floor: line.start.platform[2],
+      },
+      {
+        id: `${line.id}:end`,
+        name: line.end.name,
+        x: line.end.platform[0],
+        north: line.end.platform[1],
+        floor: line.end.platform[2],
+      },
+    ];
+    for (let k = 0; k < 2; k++) {
+      const id = `${line.id}-${k}`;
+      vehicles.set(id, {
+        id,
+        kind: 'cablecar',
+        lineId: line.id,
+        name: line.name,
+        sampler,
+        platforms,
+        maxSpeed,
+        floorOffset: CABLE_CABIN_OFFSET_Y,
+        horizontalTolerance: 1.0,
+        verticalTolerance: 0.75,
+        boardCredit: 18,
+      });
+    }
+  }
+
+  return vehicles;
 }
 
-for (const line of transit.cablecars ?? []) {
-  if (!line.points || line.points.length < 2) continue;
-  const sampler = createRouteSampler(line.points, false);
-  // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
-  const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
-  const platforms = [
-    {
-      id: `${line.id}:start`,
-      name: line.start.name,
-      x: line.start.platform[0],
-      north: line.start.platform[1],
-      floor: line.start.platform[2],
-    },
-    {
-      id: `${line.id}:end`,
-      name: line.end.name,
-      x: line.end.platform[0],
-      north: line.end.platform[1],
-      floor: line.end.platform[2],
-    },
-  ];
-  for (let k = 0; k < 2; k++) {
-    const id = `${line.id}-${k}`;
-    vehicles.set(id, {
-      id,
-      kind: 'cablecar',
-      lineId: line.id,
-      name: line.name,
-      sampler,
-      platforms,
-      maxSpeed,
-      floorOffset: CABLE_CABIN_OFFSET_Y,
-      horizontalTolerance: 1.0,
-      verticalTolerance: 0.75,
-      boardCredit: 18,
-    });
-  }
-}
+ensureVehicles();
 
 export const transitVehicles = vehicles;
 
 export function getTransitVehicle(id) {
   if (typeof id !== 'string') return undefined;
-  return vehicles.get(id);
+  return ensureVehicles().get(id);
 }
 
 export function isValidTransitVehicle(id) {
