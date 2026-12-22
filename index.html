@@ -34,6 +34,12 @@
       <symbol id="icon-compass" viewBox="0 0 24 24">
         <path d="M12 2a10 10 0 1 1-.001 20.001A10 10 0 0 1 12 2Zm4.5 5.5-2.6 6.4-6.4 2.6 2.6-6.4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-sliders" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="9" cy="6" r="2" fill="currentColor"/>
+        <circle cx="15" cy="12" r="2" fill="currentColor"/>
+        <circle cx="11" cy="18" r="2" fill="currentColor"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -79,6 +85,35 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/><path class="mic-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
             <span id="mic-label">Mic off</span>
           </button>
+          <details id="audio-settings" class="plaque audio-settings">
+            <summary aria-label="Audio settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+              <span class="audio-settings-label">Mixer</span>
+              <span class="chevron">⌄</span>
+            </summary>
+            <div class="audio-popover" role="group" aria-label="Audio mixer">
+              <div class="audio-field">
+                <label for="mic-device">Microphone</label>
+                <select id="mic-device" name="mic-device">
+                  <option value="">Default microphone</option>
+                </select>
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="music-volume">Park music</label>
+                  <output id="music-volume-value" for="music-volume">100%</output>
+                </div>
+                <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+              <div class="audio-field">
+                <div class="audio-field-head">
+                  <label for="voice-volume">Voice chat</label>
+                  <output id="voice-volume-value" for="voice-volume">100%</output>
+                </div>
+                <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
+              </div>
+            </div>
+          </details>
           <button id="leave" type="button" class="plaque button-quiet">Leave <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
         </div>
         <p id="mic-status" class="plaque" role="status"></p>
@@ -116,7 +151,7 @@
       <span class="reticle" aria-hidden="true"></span>
       <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
       <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-      <div class="controls plaque" role="group" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
+      <div class="controls plaque" role="group" aria-label="Movement controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <b>·</b> <kbd>Shift</kbd> run <b>·</b> <kbd>E</kbd> interact <b>·</b> <kbd>M</kbd> mute <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> chat</div>
       <div class="touch-controls" role="group" aria-label="Movement joystick">
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint">Push farther to run<br />Drag the scene to look</span>
