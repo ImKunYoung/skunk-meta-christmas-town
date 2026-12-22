@@ -246,8 +246,37 @@ async function noStorage({ page, context }) {
 async function districtTour() {
   const port = service.http.address().port;
   const a = await visit();
+  const staticLangs = await a.page.evaluate(() => {
+    const eyebrow = document.querySelector('.entry-eyebrow');
+    const rules = [...eyebrow.querySelectorAll('span')].map(el => Math.round(el.getBoundingClientRect().width));
+    return {
+      eyebrowLang: eyebrow.getAttribute('lang'),
+      eyebrowRules: rules,
+      footerEs: document.querySelector('.entry-footer span[lang="es"]')?.textContent,
+      worldLabelLang: document.querySelector('.world-label')?.getAttribute('lang'),
+      initialRouteLang: document.querySelector('#route-name')?.getAttribute('lang'),
+      initialRouteText: document.querySelector('#route-name')?.textContent,
+    };
+  });
+  assert.equal(staticLangs.eyebrowLang, 'es');
+  assert.equal(staticLangs.eyebrowRules.length, 2);
+  assert.ok(staticLangs.eyebrowRules.every(w => w >= 20), `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`);
+  assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
+  assert.equal(staticLangs.worldLabelLang, 'es');
+  assert.equal(staticLangs.initialRouteLang, 'es');
+  assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
   await shot(a.page, '01-arrival-vista');
   await join(a.page, 'Sol');
+  const bridgeRoute = await a.page.evaluate(() => ({
+    parentLang: document.querySelector('#route-name').getAttribute('lang'),
+    text: document.querySelector('#route-name').textContent,
+    es: document.querySelector('#route-name span[lang="es"]')?.textContent,
+    ko: document.querySelector('#route-name span[lang="ko"]')?.textContent,
+  }));
+  assert.equal(bridgeRoute.parentLang, null);
+  assert.equal(bridgeRoute.text, 'Puente de Flores · 마리골드 다리');
+  assert.equal(bridgeRoute.es, 'Puente de Flores');
+  assert.equal(bridgeRoute.ko, '마리골드 다리');
   const b = await visit(1040, 720);
   await join(b.page, 'Luna');
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
@@ -311,8 +340,36 @@ async function districtTour() {
   await a.page.bringToFront();
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
+  const gateLangs = await a.page.evaluate(() => ({
+    routeEs: document.querySelector('#route-name span[lang="es"]')?.textContent,
+    routeKo: document.querySelector('#route-name span[lang="ko"]')?.textContent,
+    toastHidden: document.querySelector('#event-toast').hidden,
+    toastEsCount: document.querySelectorAll('#event-toast [lang="es"]').length,
+    toastKoCount: document.querySelectorAll('#event-toast [lang="ko"]').length,
+  }));
+  assert.equal(gateLangs.routeEs, 'Puerta de Llegada');
+  assert.equal(gateLangs.routeKo, '입국 관문');
+  assert.equal(gateLangs.toastHidden, false);
+  assert.ok(gateLangs.toastEsCount >= 1, 'expected Spanish lang span in event toast');
+  assert.ok(gateLangs.toastKoCount >= 1, 'expected Korean lang span in event toast');
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
+  await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  await a.page.waitForFunction(() => {
+    const el = document.querySelector('#spot-action');
+    return el && !el.hidden && el.querySelector('span[lang="ko"]')?.textContent;
+  }, null, { timeout });
+  const npcPrompt = await a.page.evaluate(() => ({
+    text: document.querySelector('#spot-action').textContent,
+    ko: document.querySelector('#spot-action span[lang="ko"]')?.textContent,
+  }));
+  assert.ok(npcPrompt.ko && npcPrompt.ko.length > 0, `expected Korean NPC role in #spot-action, got ${npcPrompt.text}`);
+  await a.page.keyboard.press('KeyE');
+  await a.page.waitForFunction(() => {
+    const toast = document.querySelector('#event-toast');
+    return toast && !toast.hidden && toast.querySelectorAll('span[lang="ko"]').length >= 2;
+  }, null, { timeout });
+  console.log(`Multilingual lang tags verified: static lang="es", bilingual #route-name, #spot-action (${npcPrompt.ko}), and #event-toast.`);
   await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
   await a.page.getByRole('button', { name: 'Hide chat' }).click();

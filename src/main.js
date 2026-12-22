@@ -1,5 +1,12 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import {
+  buildLangNodes,
+  captionSegments,
+  renderLangSegments,
+  renderTextWithLang,
+  segmentText,
+} from './lang.js';
 import { createVoice } from './voice.js';
 import { createWorld } from './world.js';
 import {
@@ -58,48 +65,48 @@ const walkKeys = new Set([
 ]);
 
 const captions = {
-  'Marigold Bridge': 'Puente de Flores · 마리골드 다리',
-  'Arrival Gate': 'Puerta de Llegada · 입국 관문',
-  'Arrival Checkpoint': 'Aduana · 입국 검문소 (실내)',
-  'Lantern Street': 'Calle de las Luces · 등불 거리',
-  'Plaza of Memories': 'Plaza de los Recuerdos · 추억 광장',
-  'Palacio de los Recuerdos': 'Palacio · 추억의 궁전 (실내)',
-  'Belfry Walk': 'Paseo del Campanario · 종탑 길',
-  'Belfry Court': 'Patio del Campanario · 종탑 안뜰',
-  'Terrace Stair': 'Escalinata · 테라스 계단',
-  'Lantern Quarter': 'Barrio de las Luces · 랜턴 지구',
-  'West Gallery': 'Galería Poniente · 서쪽 회랑',
-  'East Gallery': 'Galería Oriente · 동쪽 회랑',
-  'Sky Stair': 'Escalera del Cielo · 하늘 계단',
-  'Crown Overlook': 'Mirador de la Corona · 왕관 전망대',
-  'Lower City': 'Ciudad Baja · 아래 도시',
-  'Hillside Stair': 'Escalinata de la Ladera · 언덕 계단',
-  'Lantern Balcony': 'Balcón de las Luces · 발코니',
-  'Crown Stair': 'Escalinata de la Corona · 왕관 계단',
-  'Estación Central': 'Estación Central · 중앙 기차역',
-  'Estación Mercado Oeste': 'Estación Oeste · 서쪽 트램역',
-  'Estación Panteón Norte': 'Estación Norte · 북쪽 성소역',
-  'Teleférico Corona': 'Teleférico · 스카이 케이블카 승강장',
-  'Supermercado Cempasúchil · 코코 슈퍼마켓': 'Supermercado · 코코 슈퍼마켓 (실내)',
-  'Mercado Express · 서쪽 슈퍼마켓': 'Mercado Express · 서쪽 마트 (실내)',
-  'Casa del Consejo · 대회의실 센터': 'Casa del Consejo · 대회의실 (실내)',
-  'Sala Mirador · 스카이 전망 회의실': 'Sala Mirador · 전망 회의실 (실내)',
-  'Café Marigold': 'Café Marigold · 카페 마리골드',
-  'Café de la Estación · 중앙역 카페': 'Café Estación · 중앙역 카페',
-  'Panadería & Café Abuelita': 'Panadería Abuelita · 할머니 빵집 카페',
-  'Café del Mirador · 서쪽 전망 카페': 'Café del Mirador · 절벽 전망 카페',
-  'Café Estrella Norte · 별빛 카페': 'Café Estrella · 별빛 카페',
-  'Café de las Velas · 촛불 성소 카페': 'Café de las Velas · 촛불 성소 카페',
-  'Chocolatería del Acantilado': 'Chocolatería · 절벽 초콜릿 카페',
-  'Chocolatería del Acantilado · 절벽 초콜릿 카페': 'Chocolatería · 절벽 초콜릿 카페 (실내)',
-  'Café Mirador de las Estrellas · 별빛 정상 카페': 'Café Estrellas · 별빛 정상 카페',
-  'Gran Panteón de las Velas': 'Gran Panteón · 촛불 묘지 성소',
-  'Mausoleo de las Velas': 'Mausoleo · 촛불 마우솔레움 (실내)',
-  'Plaza de la Música': 'Plaza de la Música · 피에스타 음악당',
-  'Mirador de las Estrellas': 'Mirador Estrellas · 별빛 정상',
-  'Cenote Crystal Cave': 'Gruta del Cenote · 발광 수정 동굴',
-  'Marigold Vault Tunnel': 'Túnel de Cempasúchil · 메리골드 터널',
-  'Plaza Fit Gym': 'Plaza Fit · 야외 피트니스 파크',
+  'Marigold Bridge': { es: 'Puente de Flores', ko: '마리골드 다리' },
+  'Arrival Gate': { es: 'Puerta de Llegada', ko: '입국 관문' },
+  'Arrival Checkpoint': { es: 'Aduana', ko: '입국 검문소 (실내)' },
+  'Lantern Street': { es: 'Calle de las Luces', ko: '등불 거리' },
+  'Plaza of Memories': { es: 'Plaza de los Recuerdos', ko: '추억 광장' },
+  'Palacio de los Recuerdos': { es: 'Palacio', ko: '추억의 궁전 (실내)' },
+  'Belfry Walk': { es: 'Paseo del Campanario', ko: '종탑 길' },
+  'Belfry Court': { es: 'Patio del Campanario', ko: '종탑 안뜰' },
+  'Terrace Stair': { es: 'Escalinata', ko: '테라스 계단' },
+  'Lantern Quarter': { es: 'Barrio de las Luces', ko: '랜턴 지구' },
+  'West Gallery': { es: 'Galería Poniente', ko: '서쪽 회랑' },
+  'East Gallery': { es: 'Galería Oriente', ko: '동쪽 회랑' },
+  'Sky Stair': { es: 'Escalera del Cielo', ko: '하늘 계단' },
+  'Crown Overlook': { es: 'Mirador de la Corona', ko: '왕관 전망대' },
+  'Lower City': { es: 'Ciudad Baja', ko: '아래 도시' },
+  'Hillside Stair': { es: 'Escalinata de la Ladera', ko: '언덕 계단' },
+  'Lantern Balcony': { es: 'Balcón de las Luces', ko: '발코니' },
+  'Crown Stair': { es: 'Escalinata de la Corona', ko: '왕관 계단' },
+  'Estación Central': { es: 'Estación Central', ko: '중앙 기차역' },
+  'Estación Mercado Oeste': { es: 'Estación Oeste', ko: '서쪽 트램역' },
+  'Estación Panteón Norte': { es: 'Estación Norte', ko: '북쪽 성소역' },
+  'Teleférico Corona': { es: 'Teleférico', ko: '스카이 케이블카 승강장' },
+  'Supermercado Cempasúchil · 코코 슈퍼마켓': { es: 'Supermercado', ko: '코코 슈퍼마켓 (실내)' },
+  'Mercado Express · 서쪽 슈퍼마켓': { es: 'Mercado Express', ko: '서쪽 마트 (실내)' },
+  'Casa del Consejo · 대회의실 센터': { es: 'Casa del Consejo', ko: '대회의실 (실내)' },
+  'Sala Mirador · 스카이 전망 회의실': { es: 'Sala Mirador', ko: '전망 회의실 (실내)' },
+  'Café Marigold': { es: 'Café Marigold', ko: '카페 마리골드' },
+  'Café de la Estación · 중앙역 카페': { es: 'Café Estación', ko: '중앙역 카페' },
+  'Panadería & Café Abuelita': { es: 'Panadería Abuelita', ko: '할머니 빵집 카페' },
+  'Café del Mirador · 서쪽 전망 카페': { es: 'Café del Mirador', ko: '절벽 전망 카페' },
+  'Café Estrella Norte · 별빛 카페': { es: 'Café Estrella', ko: '별빛 카페' },
+  'Café de las Velas · 촛불 성소 카페': { es: 'Café de las Velas', ko: '촛불 성소 카페' },
+  'Chocolatería del Acantilado': { es: 'Chocolatería', ko: '절벽 초콜릿 카페' },
+  'Chocolatería del Acantilado · 절벽 초콜릿 카페': { es: 'Chocolatería', ko: '절벽 초콜릿 카페 (실내)' },
+  'Café Mirador de las Estrellas · 별빛 정상 카페': { es: 'Café Estrellas', ko: '별빛 정상 카페' },
+  'Gran Panteón de las Velas': { es: 'Gran Panteón', ko: '촛불 묘지 성소' },
+  'Mausoleo de las Velas': { es: 'Mausoleo', ko: '촛불 마우솔레움 (실내)' },
+  'Plaza de la Música': { es: 'Plaza de la Música', ko: '피에스타 음악당' },
+  'Mirador de las Estrellas': { es: 'Mirador Estrellas', ko: '별빛 정상' },
+  'Cenote Crystal Cave': { es: 'Gruta del Cenote', ko: '발광 수정 동굴' },
+  'Marigold Vault Tunnel': { es: 'Túnel de Cempasúchil', ko: '메리골드 터널' },
+  'Plaza Fit Gym': { es: 'Plaza Fit', ko: '야외 피트니스 파크' },
 };
 
 const cocoAudio = createCocoAudio();
@@ -136,11 +143,25 @@ function updateAudioButton() {
   audioLabel.textContent = on ? 'Music on' : 'Music off';
 }
 
-function showToast(title, detail) {
+function showToast(title, detail, options = {}) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  strong.textContent = `✦ ${title}`;
-  eventToast.append(strong, detail ? ` — ${detail}` : '');
+  const titleSegments = Array.isArray(title)
+    ? title
+    : options.titleLang
+      ? [{ text: title, lang: options.titleLang }]
+      : segmentText(title);
+  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  const detailNodes = [];
+  if (detail) {
+    const detailSegments = Array.isArray(detail)
+      ? detail
+      : options.detailLang
+        ? [{ text: detail, lang: options.detailLang }]
+        : segmentText(detail);
+    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+  }
+  eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { eventToast.hidden = true; }, 4800);
@@ -155,7 +176,10 @@ function setPrompt(action) {
   spotAction.replaceChildren();
   const kbd = document.createElement('kbd');
   kbd.textContent = 'E';
-  spotAction.append(kbd, document.createTextNode(action.label));
+  const segments = action.segments ?? segmentText(action.label);
+  const label = document.createElement('span');
+  label.append(...buildLangNodes(segments));
+  spotAction.append(kbd, label);
   spotAction.hidden = false;
 }
 
@@ -186,7 +210,7 @@ function checkInteractions() {
         world.celebrate(ev.effect, x, north, floor);
         if (ev.notes) playNotes(ev.notes);
         else if (ev.effect === 'station_bell') playBell();
-        showToast(`${ev.title} (${triggeredEvents.size}/${events.length})`, ev.detail);
+        showToast([...segmentText(ev.title), ` (${triggeredEvents.size}/${events.length})`], ev.detail, { detailLang: 'ko' });
         break;
       } else if (nowMs - lastAt > 42_000) {
         // Re-visiting any street gently replays its magical visual swirl so every walk stays alive!
@@ -211,7 +235,7 @@ function checkInteractions() {
     discoveredSpots.add(nearestSpot.id);
     world.celebrate(nearestSpot.event, x, north, floor);
     if (nearestSpot.kind === 'shop' || nearestSpot.kind === 'shrine' || nearestSpot.kind === 'concert') playNotes();
-    showToast(`${nearestSpot.name} (${discoveredSpots.size}/${spots.length})`, nearestSpot.subtitle);
+    showToast([...segmentText(nearestSpot.name), ` (${discoveredSpots.size}/${spots.length})`], nearestSpot.subtitle);
   }
 
   // Atmospheric mood for Cave & Tunnel
@@ -252,7 +276,12 @@ function checkInteractions() {
   // Nearest Coco Skeleton NPC
   const npc = world.npcs.nearestNpc(x, north, floor, 3.6);
   if (npc) {
-    setPrompt({ type: 'npc', npc, label: `Talk to ${npc.def.name} (${npc.def.role})` });
+    setPrompt({
+      type: 'npc',
+      npc,
+      label: `Talk to ${npc.def.name} (${npc.def.role})`,
+      segments: [`Talk to ${npc.def.name} (`, { text: npc.def.role, lang: 'ko' }, ')'],
+    });
     return;
   }
 
@@ -276,7 +305,7 @@ function triggerInteraction() {
   if (act.type === 'stand') {
     sitting = false;
     world.setSitting(false);
-    showToast('자리에서 일어났습니다', '환상의 도시 탐험을 계속해 보세요!');
+    showToast('자리에서 일어났습니다', '환상의 도시 탐험을 계속해 보세요!', { titleLang: 'ko', detailLang: 'ko' });
     checkInteractions();
     return;
   }
@@ -292,8 +321,9 @@ function triggerInteraction() {
       socket.send(JSON.stringify({ type: 'transit', mode: 'board', vehicle: b.vehicle.id }));
     }
     showToast(
-      b.kind === 'trolley' ? `탑승 완료 · ${b.vehicle.name}` : `케이블카 탑승 · ${b.vehicle.name}`,
+      [{ text: b.kind === 'trolley' ? '탑승 완료' : '케이블카 탑승', lang: 'ko' }, ' · ', ...segmentText(b.vehicle.name)],
       '마우스로 360° 야경을 둘러보세요! 내리려면 E 키를 누르세요.',
+      { detailLang: 'ko' },
     );
     checkInteractions();
     return;
@@ -316,7 +346,11 @@ function triggerInteraction() {
         angle: self.angle,
       }));
     }
-    showToast(`하차 완료 · ${dest.name}`, '안전하게 승강장에 내렸습니다.');
+    showToast(
+      [{ text: '하차 완료', lang: 'ko' }, ' · ', ...segmentText(dest.name)],
+      '안전하게 승강장에 내렸습니다.',
+      { detailLang: 'ko' },
+    );
     updatePlace();
     return;
   }
@@ -328,7 +362,7 @@ function triggerInteraction() {
     dirty = true;
     world.celebrate('lanterns', self.x, self.north, self.floor);
     playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
-    showToast(act.bench.name, '잠시 앉아 반짝이는 코코 야경과 밤하늘을 감상하며 쉬고 있습니다.');
+    showToast(act.bench.name, '잠시 앉아 반짝이는 코코 야경과 밤하늘을 감상하며 쉬고 있습니다.', { detailLang: 'ko' });
     checkInteractions();
     return;
   }
@@ -339,7 +373,7 @@ function triggerInteraction() {
     else if (speech.prop === 'violin' || speech.prop === 'trumpet' || speech.prop === 'accordion') playNotes([392.0, 493.88, 587.33, 783.99], 'celesta', 0.06, 0.75);
     else playNotes([440.0, 554.37, 659.25], 'celesta', 0.06, 0.45);
     world.celebrate('petal_whirl', act.npc.x, act.npc.north, act.npc.floor);
-    showToast(`${speech.name} (${speech.role})`, speech.text);
+    showToast([`${speech.name} (`, { text: speech.role, lang: 'ko' }, ')'], speech.text, { detailLang: 'ko' });
     return;
   }
 
@@ -351,9 +385,13 @@ function triggerInteraction() {
       if (sitting) {
         world.celebrate(spot.event, self.x, self.north, self.floor);
         playNotes([293.66, 369.99, 440.0, 587.33]);
-        showToast(spot.name, spot.kind === 'cafe' ? '따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.' : '촛불 야경을 보며 여유롭게 휴식 중입니다.');
+        showToast(
+          spot.name,
+          spot.kind === 'cafe' ? '따뜻한 Café de Olla와 판 데 무에르토를 즐기며 쉬고 있습니다.' : '촛불 야경을 보며 여유롭게 휴식 중입니다.',
+          { detailLang: 'ko' },
+        );
       } else {
-        showToast(spot.name, '자리에서 일어났습니다.');
+        showToast(spot.name, '자리에서 일어났습니다.', { detailLang: 'ko' });
       }
       checkInteractions();
       return;
@@ -362,14 +400,14 @@ function triggerInteraction() {
       const title = world.nextMeetingSlide();
       playBell();
       world.celebrate('meeting_slide', self.x, self.north, self.floor);
-      showToast('회의실 프레젠테이션 전환', `현재 슬라이드: ${title} (테이블 의자에서 E 키로 착석 가능!)`);
+      showToast('회의실 프레젠테이션 전환', `현재 슬라이드: ${title} (테이블 의자에서 E 키로 착석 가능!)`, { titleLang: 'ko', detailLang: 'ko' });
       return;
     }
     if (spot.kind === 'supermarket') {
       marketSamples += 1;
       playNotes([523.25, 659.25, 783.99, 1046.5], 'sine', 0.05, 0.5);
       world.celebrate('supermarket_chime', self.x, self.north, self.floor);
-      showToast(spot.name, `띠링! 갓 구운 판 데 무에르토와 마리골드 장바구니 #${marketSamples} 결제 완료!`);
+      showToast(spot.name, `띠링! 갓 구운 판 데 무에르토와 마리골드 장바구니 #${marketSamples} 결제 완료!`, { detailLang: 'ko' });
       checkInteractions();
       return;
     }
@@ -377,34 +415,38 @@ function triggerInteraction() {
       gymReps += 1;
       const milestone = gymReps % 3 === 0;
       if (milestone) world.celebrate('concert_finale', self.x, self.north, self.floor);
-      showToast(`Plaza Fit · ${gymReps}회 완료!`, milestone ? '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!' : '활력 충전 중 — 3회마다 축하 불꽃놀이!');
+      showToast(
+        ['Plaza Fit', ' · ', { text: `${gymReps}회 완료!`, lang: 'ko' }],
+        milestone ? '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!' : '활력 충전 중 — 3회마다 축하 불꽃놀이!',
+        { detailLang: 'ko' },
+      );
       checkInteractions();
       return;
     }
     if (spot.kind === 'shop' || spot.kind === 'concert') {
       playNotes([293.66, 369.99, 440.0, 587.33, 739.99]);
       world.celebrate('concert_finale', self.x, self.north, self.floor);
-      showToast(spot.name, '화려한 마리아치 기타 선율과 함께 밤하늘에 불꽃이 피어납니다!');
+      showToast(spot.name, '화려한 마리아치 기타 선율과 함께 밤하늘에 불꽃이 피어납니다!', { detailLang: 'ko' });
       return;
     }
     if (spot.kind === 'shrine') {
       candlesLit += 1;
       playNotes([261.63, 329.63, 392.0, 523.25]);
       world.celebrate('shrine_lanterns', self.x, self.north, self.floor);
-      showToast(spot.name, `추억의 촛불 #${candlesLit}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.`);
+      showToast(spot.name, `추억의 촛불 #${candlesLit}을 밝혔습니다. 황금 풍등이 밤하늘로 떠오릅니다.`, { detailLang: 'ko' });
       checkInteractions();
       return;
     }
     if (spot.kind === 'cave') {
       playNotes([392.0, 493.88, 587.33, 783.99], 'sine', 0.08, 1.1);
       world.celebrate('crystal_shimmer', self.x, self.north, self.floor);
-      showToast(spot.name, '발광 수정들이 청록빛과 보랏빛으로 신비롭게 공명합니다!');
+      showToast(spot.name, '발광 수정들이 청록빛과 보랏빛으로 신비롭게 공명합니다!', { detailLang: 'ko' });
       return;
     }
     if (spot.kind === 'station') {
       playBell();
       world.celebrate('station_bell', self.x, self.north, self.floor);
-      showToast(spot.name, '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.');
+      showToast(spot.name, '출발 종소리! 플랫폼 가까이 다가가 E 키로 트램에 탑승해 보세요.', { detailLang: 'ko' });
       return;
     }
     world.celebrate(spot.event, self.x, self.north, self.floor);
@@ -485,18 +527,27 @@ function updatePresence() {
 function updatePlace() {
   const { x, north, floor } = self;
   if (riding) {
-    const label = riding.kind === 'trolley' ? riding.vehicle.name : riding.vehicle.name;
+    const label = riding.vehicle.name;
     if (place !== label) {
       place = label;
-      locationLabel.textContent = label;
-      routeName.textContent = riding.kind === 'trolley' ? 'Tranvía · 코코 트램 탑승 중' : 'Teleférico · 케이블카 탑승 중';
+      renderTextWithLang(locationLabel, label);
+      renderLangSegments(
+        routeName,
+        captionSegments(
+          riding.kind === 'trolley'
+            ? { es: 'Tranvía', ko: '코코 트램 탑승 중' }
+            : { es: 'Teleférico', ko: '케이블카 탑승 중' },
+        ),
+      );
     }
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
       place = area;
-      locationLabel.textContent = area;
-      routeName.textContent = captions[area] ?? area;
+      renderTextWithLang(locationLabel, area);
+      const caption = captions[area];
+      if (caption) renderLangSegments(routeName, captionSegments(caption));
+      else renderTextWithLang(routeName, area);
     }
   }
   const easting = x.toFixed(2);
@@ -870,7 +921,11 @@ async function openDistrict() {
       if (self && Math.hypot(self.x - st.platform[0], self.north - st.platform[1]) < 32) {
         playBell();
         if (riding?.vehicle === tr) {
-          showToast(`${st.name} 도착!`, '내리시려면 E 키를 누르세요 (6초 후 출발합니다).');
+          showToast(
+            [...segmentText(st.name), ' ', { text: '도착!', lang: 'ko' }],
+            '내리시려면 E 키를 누르세요 (6초 후 출발합니다).',
+            { detailLang: 'ko' },
+          );
         }
       }
     });
