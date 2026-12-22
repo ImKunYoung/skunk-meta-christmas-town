@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
 import { boneMat, boxGeo, eyeMat, headGeo, pantsMat, shoeMat, torsoGeo } from './calavera.js';
+import { localizeNpc } from './i18n.js';
 import { createAdditivePoints } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
@@ -167,7 +168,8 @@ export function createNpcSystem(scene, namesContainer) {
     const label = document.createElement('span');
     label.className = 'npc-tag';
     const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
-    label.textContent = `${isMusical ? '♪ ' : ''}${def.name} · ${def.role}`;
+    const loc = localizeNpc(def);
+    label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
     label.style.setProperty('--avatar-color', def.color);
     label.hidden = true;
     namesContainer.append(label);
@@ -489,15 +491,23 @@ export function createNpcSystem(scene, namesContainer) {
   function talk(agent, playerX, playerNorth) {
     agent.waveTimer = 2.6;
     agent.yaw = -Math.atan2(playerX - agent.x, playerNorth - agent.north);
-    const lines = agent.def.lines;
+    const loc = localizeNpc(agent.def);
+    const lines = loc.lines;
     const text = lines[agent.lineCursor % lines.length];
     agent.lineCursor += 1;
-    return { name: agent.def.name, role: agent.def.role, text, prop: agent.def.prop, sound: agent.def.sound };
+    return { name: loc.name, role: loc.role, text, prop: agent.def.prop, sound: agent.def.sound };
+  }
+
+  function refreshLocale() {
+    for (const a of agents) {
+      const loc = localizeNpc(a.def);
+      a.label.textContent = `${a.isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+    }
   }
 
   function getAgents() {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents, count: agents.length };
+  return { update, nearestNpc, talk, refreshLocale, getAgents, count: agents.length };
 }
