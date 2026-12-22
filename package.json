@@ -5,8 +5,8 @@
   "engines": { "node": "^22.12.0 || >=24.0.0" },
   "scripts": {
     "start": "npm run build && node server/index.js",
-    "build": "vite build",
-    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js",
+    "build": "vite build && node scripts/compress-dist.js",
+    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/particles.test.js test/static.test.js",
     "test:browser": "npm run build && node test/browser.js",
     "test:voice": "npm run build && node --test test/voice.browser.test.js"
   },
