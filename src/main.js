@@ -1392,6 +1392,7 @@ function setTouchMode(mode) {
   touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
   if (usingPad) {
     releaseStick();
+    if (!chatBody.hidden && window.innerHeight < 920) setChatOpen(false);
     setNavPadOpen(true);
   } else {
     setNavPadOpen(false);
@@ -1817,8 +1818,15 @@ function unlockAudio() {
 }
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('keydown', unlockAudio, { passive: true });
+const rosterDetails = roster.closest('details');
+rosterDetails?.addEventListener('toggle', () => {
+  if (rosterDetails.open) audioSettings.open = false;
+});
 audioSettings.addEventListener('toggle', () => {
-  if (audioSettings.open) void refreshMicDevices();
+  if (audioSettings.open) {
+    if (rosterDetails) rosterDetails.open = false;
+    void refreshMicDevices();
+  }
 });
 musicVolumeInput.addEventListener('input', () => {
   const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
