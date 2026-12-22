@@ -36,6 +36,7 @@ const routeName = get('route-name');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
 const chatInput = get('chat-input');
+const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
 const joystick = get('joystick');
@@ -158,6 +159,28 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let chatStatusTimer;
+
+function focusWorld() {
+  canvas.focus({ preventScroll: true });
+}
+
+function releaseHudFocus(event) {
+  if (event.detail > 0) focusWorld();
+}
+
+function clearChatStatus() {
+  clearTimeout(chatStatusTimer);
+  chatStatus.textContent = '';
+}
+
+function showChatStatus(message = 'Please wait a moment before sending another message.') {
+  chatStatus.textContent = message;
+  clearTimeout(chatStatusTimer);
+  chatStatusTimer = setTimeout(() => {
+    chatStatus.textContent = '';
+  }, 2400);
+}
 
 function playNotes(notes = [293.66, 369.99, 440.0, 587.33], wave = 'celesta', step = 0.065, dur = 0.85) {
   cocoAudio.playNotes(notes, wave, step, dur);
@@ -168,11 +191,13 @@ function playBell() {
 }
 
 function updateAudioButton() {
-  const on = !cocoAudio.muted;
+  const on = cocoAudio.active;
   audioButton.dataset.state = on ? 'on' : 'off';
   audioButton.setAttribute('aria-pressed', String(on));
   audioLabel.textContent = on ? 'Music on' : 'Music off';
 }
+cocoAudio.onStateChange(updateAudioButton);
+updateAudioButton();
 
 function syncVolumeControls() {
   const musicPct = Math.round(cocoAudio.musicVolume * 100);
@@ -608,6 +633,7 @@ function arrive(packet) {
   hud.hidden = false;
   document.body.classList.add('in-world');
   window.scrollTo(0, 0);
+  updateAudioButton();
   hudTitle.focus({ preventScroll: true });
 }
 
@@ -651,6 +677,7 @@ function returnToLanding(message) {
   roster.parentElement.open = false;
   audioSettings.open = false;
   chatInput.value = '';
+  clearChatStatus();
   chatLog.replaceChildren();
   chatEmpty.hidden = false;
   world.clear();
@@ -718,15 +745,30 @@ get('join-form').addEventListener('submit', event => {
       case 'chat':
         say(packet);
         break;
+      case 'chat_rate_limited':
+        showChatStatus(packet.message || 'Please wait a moment before sending another message.');
+        break;
     }
   });
 });
 
-micButton.addEventListener('click', () => void voice?.toggle());
-audioButton.addEventListener('click', () => {
+micButton.addEventListener('click', event => {
+  void voice?.toggle();
+  releaseHudFocus(event);
+});
+audioButton.addEventListener('click', event => {
   cocoAudio.toggleMute();
   updateAudioButton();
+  releaseHudFocus(event);
 });
+window.addEventListener('pointerdown', () => {
+  if (!self) return;
+  cocoAudio.unlock();
+}, { passive: true });
+window.addEventListener('keydown', () => {
+  if (!self) return;
+  cocoAudio.unlock();
+}, { passive: true });
 audioSettings.addEventListener('toggle', () => {
   if (audioSettings.open) void refreshMicDevices();
 });
@@ -763,18 +805,31 @@ get('chat-form').addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   const now = performance.now();
-  if (!text || socket?.readyState !== WebSocket.OPEN || now - lastMessage < 430) return;
+  if (!text || socket?.readyState !== WebSocket.OPEN) return;
+  if (now - lastMessage < 430) {
+    showChatStatus('Please wait a moment before sending another message.');
+    return;
+  }
   lastMessage = now;
+  clearChatStatus();
   socket.send(JSON.stringify({ type: 'chat', text }));
   chatInput.value = '';
 });
-chatToggle.addEventListener('click', () => setChatOpen(chatBody.hidden));
-spotAction.addEventListener('click', triggerInteraction);
+chatToggle.addEventListener('click', event => {
+  setChatOpen(chatBody.hidden);
+  releaseHudFocus(event);
+});
+spotAction.addEventListener('click', event => {
+  triggerInteraction();
+  releaseHudFocus(event);
+});
 
 window.addEventListener('keydown', event => {
   if (!self) return;
   if (event.key === 'Escape') {
-    if (document.activeElement === chatInput) chatInput.blur();
+    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     audioSettings.open = false;
     releaseLook();
     return;
@@ -874,7 +929,9 @@ function aim(dx, dy) {
 
 canvas.addEventListener('pointerdown', event => {
   if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
-  if (document.activeElement === chatInput) chatInput.blur();
+  if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
   canvas.setPointerCapture(event.pointerId);
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   if (event.pointerType === 'mouse') {

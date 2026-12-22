@@ -680,3 +680,35 @@ test('room-full join delivers an error packet and closes the rejected socket', a
 
   for (const p of joined) p.wire.terminate();
 });
+
+test('rapid chat messages send chat_rate_limited to the sender without closing the socket or broadcasting', async t => {
+  let fakeNow = 50_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+  const sender = await connect(origin, 'Sol');
+  const observer = await connect(origin, 'Luna');
+  await sender.take('join');
+
+  sender.send({ type: 'chat', text: 'First greeting' });
+  assert.equal((await sender.take('chat')).text, 'First greeting');
+  assert.equal((await observer.take('chat')).text, 'First greeting');
+
+  // Send a second message only 100 ms later (within the 420 ms CHAT_INTERVAL).
+  fakeNow += 100;
+  sender.send({ type: 'chat', text: 'Too fast!' });
+  const limited = await sender.take('chat_rate_limited');
+  assert.equal(limited.type, 'chat_rate_limited');
+  assert.ok(limited.retryAfterMs > 0 && limited.retryAfterMs <= 320, `expected retryAfterMs in (0, 320], got ${limited.retryAfterMs}`);
+  assert.equal(typeof limited.message, 'string');
+  assert.ok(limited.message.length > 0);
+  assert.equal(sender.wire.readyState, WebSocket.OPEN, 'rate-limited sender socket must remain open');
+
+  // After the cooldown passes, another chat message succeeds and only the allowed messages reach the observer.
+  fakeNow += 350;
+  sender.send({ type: 'chat', text: 'After cooldown' });
+  assert.equal((await sender.take('chat')).text, 'After cooldown');
+  assert.equal((await observer.take('chat')).text, 'After cooldown');
+  assert.equal(observer.inbox.filter(m => m.type === 'chat_rate_limited').length, 0);
+  assert.equal(observer.inbox.filter(m => m.type === 'chat').length, 0);
+});

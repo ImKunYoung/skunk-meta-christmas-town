@@ -24,6 +24,7 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
 .icon-library { position: absolute; width: 0; height: 0; }
 #world, #names { position: fixed; inset: 0; width: 100%; height: 100%; }
 #world { touch-action: none; cursor: grab; }
+#world:focus { outline: none; }
 #world:active { cursor: grabbing; }
 #names { pointer-events: none; overflow: hidden; }
 .avatar-name, .npc-tag {
@@ -164,6 +165,8 @@ input::placeholder { color: #a993aa; opacity: 1; }
 #chat-form button { border-radius: 5px; border: 1px solid #efb5746e; background: #9e695c2f; padding: 3px 7px; color: var(--gold); }
 #chat-form button:hover { background: #a5786470; }
 #chat-form button svg { width: 17px; height: 17px; }
+#chat-status { margin: 0; font-size: 11px; line-height: 1.35; color: #ffcf87; }
+#chat-status:not(:empty) { margin-top: 6px; padding: 0 2px; }
 .controls {
   position: absolute; left: 50%; bottom: 22px; translate: -50% 0; display: flex; gap: 5px; align-items: center;
   padding: 7px 10px; font-size: 10px; white-space: nowrap; color: #dbccdc;

@@ -353,7 +353,26 @@ export function createCocoAudio() {
   let reverbSend = null;
   let noiseBuffer = null;
   let muted = false;
+  let lastActive = false;
+  const stateListeners = new Set();
   let musicVolume = 1;
+
+  function isActive() {
+    return !muted && ctx?.state === 'running';
+  }
+
+  function notifyStateChange() {
+    const next = isActive();
+    if (next === lastActive) return;
+    lastActive = next;
+    for (const listener of stateListeners) listener(next);
+  }
+
+  function onStateChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    stateListeners.add(listener);
+    return () => stateListeners.delete(listener);
+  }
 
   function clampVolume(level) {
     const num = Number(level);
@@ -437,15 +456,26 @@ export function createCocoAudio() {
     }
   }
 
+  function resumeContext() {
+    if (!ctx || ctx.state !== 'suspended' || typeof ctx.resume !== 'function') return;
+    try {
+      Promise.resolve(ctx.resume()).then(notifyStateChange, notifyStateChange);
+    } catch {
+      notifyStateChange();
+    }
+  }
+
   function ensureContext() {
     if (ctx) {
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      resumeContext();
+      notifyStateChange();
       return ctx;
     }
     try {
       const AudioCtor = window.AudioContext;
       if (!AudioCtor) return null;
       ctx = new AudioCtor();
+      ctx.addEventListener?.('statechange', notifyStateChange);
 
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
@@ -480,6 +510,8 @@ export function createCocoAudio() {
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
       for (const st of Object.values(themeState)) st.nextTime = now;
+      resumeContext();
+      notifyStateChange();
       return ctx;
     } catch {
       return null;
@@ -1213,6 +1245,7 @@ export function createCocoAudio() {
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0.0 : 0.85 * musicVolume, ctx.currentTime, 0.05);
     }
+    notifyStateChange();
     return muted;
   }
 
@@ -1225,7 +1258,11 @@ export function createCocoAudio() {
   }
 
   function toggleMute() {
-    ensureContext();
+    const wasRunning = ctx?.state === 'running';
+    if (!wasRunning) {
+      ensureContext();
+      return setMuted(false);
+    }
     return setMuted(!muted);
   }
   function unlock() {
@@ -1244,8 +1281,9 @@ export function createCocoAudio() {
     activeSpeakerName = '';
     activeThemeName = '';
     if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed' && typeof ctx.suspend === 'function') {
-      void ctx.suspend().catch(() => {});
+      void ctx.suspend().then(notifyStateChange, notifyStateChange);
     }
+    notifyStateChange();
   }
 
   return {
@@ -1258,6 +1296,8 @@ export function createCocoAudio() {
     setMuted,
     setMusicVolume,
     toggleMute,
+    onStateChange,
+    get active() { return isActive(); },
     get muted() { return muted; },
     get musicVolume() { return musicVolume; },
     get activeSpeaker() { return activeSpeakerName; },
