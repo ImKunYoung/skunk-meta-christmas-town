@@ -91,8 +91,8 @@
       <section class="entry">
         <div class="entry-head">
           <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
-            <span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span>
+          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+            <span class="locale-opt" data-lang="en">EN</span> <span class="locale-sep" aria-hidden="true">/</span> <span class="locale-opt" data-lang="ko">KO</span>
           </button>
         </div>
         <p class="eyebrow entry-eyebrow" lang="es"><span></span> DÍA DE MUERTOS <span></span></p>
@@ -161,8 +161,8 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
               <span id="invite-label">Copy invite</span>
             </button>
-            <button id="hud-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="Switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
-              <span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span>
+            <button id="hud-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+              <span class="locale-opt" data-lang="en">EN</span> <span class="locale-sep" aria-hidden="true">/</span> <span class="locale-opt" data-lang="ko">KO</span>
             </button>
             <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -181,10 +181,10 @@
               <span id="shortcuts-label">Keys on</span>
             </button>
             <details id="audio-settings" class="plaque audio-settings">
-              <summary aria-label="Audio settings" data-i18n-aria-label="hud.mixerAria">
+              <summary aria-label="Mixer, audio settings" data-i18n-aria-label="hud.mixerAria">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
                 <span class="audio-settings-label" data-i18n="hud.mixer">Mixer</span>
-                <span class="chevron">⌄</span>
+                <span class="chevron" aria-hidden="true">⌄</span>
               </summary>
               <div class="audio-popover" role="group" aria-label="Audio mixer" data-i18n-aria-label="hud.mixerGroupAria">
                 <div class="audio-field">
@@ -239,10 +239,10 @@
 
       <div class="side-panels">
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes">
-          <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave (1)" title="Wave (1)"><span class="emote-icon" aria-hidden="true">👋</span><kbd>1</kbd></button>
-          <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap (2)" title="Clap (2)"><span class="emote-icon" aria-hidden="true">👏</span><kbd>2</kbd></button>
-          <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer (3)" title="Cheer (3)"><span class="emote-icon" aria-hidden="true">🎉</span><kbd>3</kbd></button>
-          <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart (4)" title="Heart (4)"><span class="emote-icon" aria-hidden="true">❤️</span><kbd>4</kbd></button>
+          <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
+          <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
+          <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
+          <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
         </div>
 
         <div class="chat plaque">
