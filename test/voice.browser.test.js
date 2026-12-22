@@ -59,8 +59,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page.goto(origin);
     await page.getByLabel('Your visitor name').fill(name);
     await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 12_000 });
-    const mic = page.getByRole('button', { name: 'Microphone' });
+    const mic = page.getByRole('button', { name: /^Mic/ });
     await mic.waitFor({ timeout: 6_000 });
+    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
+    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -80,7 +82,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.click();
-  await a.page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 6_000 });
+  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   assert.deepEqual(await trackStates(b.page), []);
@@ -111,7 +113,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.click();
-  await b.page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 6_000 });
+  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   await b.page.getByRole('button', { name: 'Leave' }).click();
   assert.deepEqual(await trackStates(b.page), ['ended']);
@@ -178,7 +180,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   await page.waitForFunction(() => !document.querySelector('#join-button').disabled, null, { timeout: 28_000 });
   await page.getByLabel('Your visitor name').fill('Elena');
   await page.getByRole('button', { name: 'Cross the bridge' }).click({ timeout: 60_000 });
-  const mic = page.getByRole('button', { name: 'Microphone' });
+  const mic = page.getByRole('button', { name: /^Mic/ });
   await mic.waitFor({ timeout: 25_000 });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
@@ -198,7 +200,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
 
   // KeyM toggles microphone on without releasing pointer lock.
   await page.keyboard.press('KeyM');
-  await page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 25_000 });
+  await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   assert.equal(await page.evaluate(() => window.mixerProbe.exitPointerLockCalls), 0);
 
   // Repeated KeyM events and select-focused KeyM events must be ignored; sliders update state and storage.
@@ -247,7 +249,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   const micSelect = page.locator('#mic-device');
   await micSelect.selectOption('mic-usb', { timeout: 25_000 });
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 2, null, { timeout: 25_000 });
-  await page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 25_000 });
+  await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   const afterUsb = await page.evaluate(() => ({
     lastConstraint: window.mixerProbe.constraints.at(-1),
     trackStates: window.mixerProbe.tracks.map(track => track.readyState),
@@ -258,7 +260,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, and K
   // Switching to a disconnected device falls back cleanly to { audio: true }.
   await micSelect.selectOption('mic-missing', { timeout: 25_000 });
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, { timeout: 25_000 });
-  await page.getByRole('button', { name: 'Microphone', pressed: true }).waitFor({ timeout: 25_000 });
+  await page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 25_000 });
   const afterFallback = await page.evaluate(() => ({
     lastTwo: window.mixerProbe.constraints.slice(-2),
     selectedValue: document.querySelector('#mic-device').value,
