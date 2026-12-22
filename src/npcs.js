@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { npcs as npcDefs } from '../shared/navigation.js';
+import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const headGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -194,38 +195,87 @@ export function createNpcSystem(scene, namesContainer) {
     if (isMusical) musicalAgents.push(agent);
   }
 
+  // Partition musical NPCs so stationary musicians occupy indices 0..43 (static, never re-uploaded)
+  // and moving musicians occupy indices 44..99 (uploaded via a single 672-byte subrange).
+  const stationaryMusical = [];
+  const movingMusical = [];
+  for (const a of musicalAgents) {
+    if (a.def.path.length >= 2 && a.def.speed > 0.05) movingMusical.push(a);
+    else stationaryMusical.push(a);
+  }
+  const orderedMusical = [...stationaryMusical, ...movingMusical];
+
   // Floating glowing musical-sparkle particles rising softly above active musician NPCs!
   const sparksPerMusician = 4;
-  const sparkCount = Math.max(1, musicalAgents.length * sparksPerMusician);
+  const sparkCount = Math.max(1, orderedMusical.length * sparksPerMusician);
   const sparkPos = new Float32Array(sparkCount * 3);
   const sparkCol = new Float32Array(sparkCount * 3);
+  // aSpark: x = phaseOffset, y = angleOffset
+  const sparkParams = new Float32Array(sparkCount * 2);
   const sparkPalette = [
     new THREE.Color('#ffd452'),
     new THREE.Color('#ff5ae8'),
     new THREE.Color('#45fff4'),
     new THREE.Color('#ff9d42'),
   ];
-  for (let i = 0; i < sparkCount; i++) {
-    const c = sparkPalette[i % sparkPalette.length];
-    sparkCol[i * 3] = c.r * 1.7;
-    sparkCol[i * 3 + 1] = c.g * 1.7;
-    sparkCol[i * 3 + 2] = c.b * 1.7;
-    sparkPos[i * 3 + 1] = -9999;
+  if (!orderedMusical.length) {
+    sparkPos[1] = -9999;
+  }
+  for (let m = 0; m < orderedMusical.length; m++) {
+    const a = orderedMusical[m];
+    for (let k = 0; k < sparksPerMusician; k++) {
+      const idx = m * sparksPerMusician + k;
+      sparkPos[idx * 3] = a.x;
+      sparkPos[idx * 3 + 1] = a.floor;
+      sparkPos[idx * 3 + 2] = -a.north;
+      const c = sparkPalette[idx % sparkPalette.length];
+      sparkCol[idx * 3] = c.r * 1.7;
+      sparkCol[idx * 3 + 1] = c.g * 1.7;
+      sparkCol[idx * 3 + 2] = c.b * 1.7;
+      sparkParams[idx * 2] = m * 0.43 + k / sparksPerMusician;
+      sparkParams[idx * 2 + 1] = k * 1.7;
+    }
   }
   const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  const sparkPosAttr = new THREE.BufferAttribute(sparkPos, 3);
+  sparkGeo.setAttribute('position', sparkPosAttr);
   sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
-  const sparkMat = new THREE.PointsMaterial({
+  sparkGeo.setAttribute('aSpark', new THREE.BufferAttribute(sparkParams, 2));
+  const sparkMat = createParticleShaderMaterial({
     size: 0.24,
-    vertexColors: true,
-    transparent: true,
     opacity: 0.88,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */`
+      uniform float uTime;
+      uniform float uSize;
+      uniform float uScale;
+      attribute vec3 color;
+      attribute vec2 aSpark;
+      varying vec3 vColor;
+      #include <fog_pars_vertex>
+
+      void main() {
+        float phase = fract(uTime * 0.65 + aSpark.x);
+        float angle = phase * 10.995574287564276 + aSpark.y;
+        float rad = 0.25 + phase * 0.42;
+
+        vec3 p = position + vec3(cos(angle) * rad, 1.45 + phase * 1.35, sin(angle) * rad);
+
+        vColor = color;
+        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
+        #include <fog_vertex>
+      }
+    `,
   });
   const musicSparks = new THREE.Points(sparkGeo, sparkMat);
   musicSparks.frustumCulled = false;
+  musicSparks.visible = orderedMusical.length > 0;
   scene.add(musicSparks);
+
+  const movingStartVertex = stationaryMusical.length * sparksPerMusician;
+  const movingStartFloat = movingStartVertex * 3;
+  const movingFloatCount = movingMusical.length * sparksPerMusician * 3;
 
   function update(time, dt, camera, frameW, frameH) {
     for (const a of agents) {
@@ -316,20 +366,26 @@ export function createNpcSystem(scene, namesContainer) {
       }
     }
 
-    // Animate rising glowing musical sparkle motes above every musical NPC!
-    for (let m = 0; m < musicalAgents.length; m++) {
-      const a = musicalAgents[m];
-      for (let k = 0; k < sparksPerMusician; k++) {
-        const idx = m * sparksPerMusician + k;
-        const phase = (time * 0.65 + m * 0.43 + k / sparksPerMusician) % 1;
-        const angle = phase * Math.PI * 3.5 + k * 1.7;
-        const rad = 0.25 + phase * 0.42;
-        sparkPos[idx * 3] = a.x + Math.cos(angle) * rad;
-        sparkPos[idx * 3 + 1] = a.floor + 1.45 + phase * 1.35;
-        sparkPos[idx * 3 + 2] = -a.north + Math.sin(angle) * rad;
+    // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
+    sparkMat.uniforms.uTime.value = time;
+    if (movingFloatCount > 0) {
+      for (let m = 0; m < movingMusical.length; m++) {
+        const a = movingMusical[m];
+        const base = movingStartFloat + m * sparksPerMusician * 3;
+        const ax = a.x;
+        const ay = a.floor;
+        const az = -a.north;
+        for (let k = 0; k < sparksPerMusician; k++) {
+          const off = base + k * 3;
+          sparkPos[off] = ax;
+          sparkPos[off + 1] = ay;
+          sparkPos[off + 2] = az;
+        }
       }
+      sparkPosAttr.clearUpdateRanges();
+      sparkPosAttr.addUpdateRange(movingStartFloat, movingFloatCount);
+      sparkPosAttr.needsUpdate = true;
     }
-    sparkGeo.attributes.position.needsUpdate = true;
   }
 
   function nearestNpc(x, north, floor, maxDist = 4.2) {
@@ -358,5 +414,9 @@ export function createNpcSystem(scene, namesContainer) {
     return agents;
   }
 
-  return { update, nearestNpc, talk, getAgents, count: agents.length };
+  function setScale(scale) {
+    sparkMat.uniforms.uScale.value = scale;
+  }
+
+  return { update, nearestNpc, talk, getAgents, setScale, musicSparks, count: agents.length };
 }
