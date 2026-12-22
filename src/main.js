@@ -183,11 +183,11 @@ const EMOTE_KEYS = {
   Digit3: 'cheer',
   Digit4: 'heart',
 };
-const EMOTE_LABELS = {
-  wave: '👋 Wave',
-  clap: '👏 Clap',
-  cheer: '🎉 Cheer',
-  heart: '❤️ Heart',
+const EMOTE_LABEL_KEYS = {
+  wave: 'emote.waveBadge',
+  clap: 'emote.clapBadge',
+  cheer: 'emote.cheerBadge',
+  heart: 'emote.heartBadge',
 };
 const EMOTE_COOLDOWN = 1000;
 
@@ -243,6 +243,7 @@ let chatTarget = null;
 const renderedChatKeys = new Set();
 const chatTimeFormatters = new Map();
 let selfEmoteTimer;
+let activeSelfEmote = null;
 let place;
 let drag;
 let stick;
@@ -403,6 +404,9 @@ function applyLocale() {
   for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    el.setAttribute('title', t(el.dataset.i18nTitle));
+  }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
@@ -411,6 +415,8 @@ function applyLocale() {
   lookHint.textContent = t(lookHintKey);
   updateAudioButton();
   updateVoiceButton();
+  updateMotionButton();
+  updateTouchModeButton();
   voiceRangeHint.textContent = t('voice.rangeHint', {
     full: FULL_VOLUME_METRES,
     silent: SILENT_METRES,
@@ -420,6 +426,9 @@ function applyLocale() {
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
+  if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
+    emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+  }
   lastPromptKey = null;
   if (self) {
     updatePresence();
@@ -430,6 +439,7 @@ function applyLocale() {
     locationLabel.textContent = start.location;
     routeName.textContent = start.caption;
   }
+  districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
   districtMap.refreshLocale?.();
   updateInvitePreview();
@@ -710,7 +720,7 @@ function renderMicStatus() {
 
 function updateMotionButton() {
   const paused = motion.paused;
-  const label = paused ? 'Resume motion' : 'Pause motion';
+  const label = paused ? t('hud.motionResume') : t('hud.motionPause');
   motionButton.dataset.state = paused ? 'paused' : 'running';
   motionButton.setAttribute('aria-pressed', String(paused));
   motionButton.setAttribute('aria-label', label);
@@ -787,7 +797,7 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
       tabKbd.textContent = 'Tab';
       spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
     } else {
-      spotCycle.textContent = `Next ${index + 1}/${total} ⟳`;
+      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
     }
     spotCycle.hidden = false;
   } else {
@@ -1271,7 +1281,7 @@ const districtMap = createDistrictMap({
     if (roster.closest('details')) roster.closest('details').open = false;
   },
   onWaypointReached: (target) => {
-    showToast('Waypoint reached', target.title);
+    showToast(t('toast.waypointReached'), target.title);
   },
   onTeleport: requestTeleport,
 });
@@ -1291,7 +1301,8 @@ function voiceBadgeIcon(symbolId, className) {
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
-  return districtOf(player.x, player.north, player.floor);
+  const area = districtOf(player.x, player.north, player.floor);
+  return area === 'Land of the Dead' ? t('hud.brandTitle') : localizeRegion(area).location;
 }
 
 function locateVisitor(id) {
@@ -1304,8 +1315,10 @@ function locateVisitor(id) {
   const deltaFloor = target.floor - self.floor;
   const elevation =
     Math.abs(deltaFloor) < 0.8
-      ? 'same level'
-      : `${deltaFloor > 0 ? '+' : '−'}${Math.abs(deltaFloor).toFixed(1)}m ${deltaFloor > 0 ? 'above' : 'below'}`;
+      ? t('locate.sameLevel')
+      : deltaFloor > 0
+        ? t('locate.above', { delta: Math.abs(deltaFloor).toFixed(1) })
+        : t('locate.below', { delta: Math.abs(deltaFloor).toFixed(1) });
   const area = areaFor(target, false);
 
   const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
@@ -1314,7 +1327,10 @@ function locateVisitor(id) {
     dirty = true;
   }
   updatePlace();
-  showToast(`Locating ${target.name}`, `${area} · ${distance}m away (${elevation})`);
+  showToast(
+    t('locate.title', { name: target.name }),
+    t('locate.detail', { area, distance, elevation }),
+  );
 }
 
 function updateRosterRowVoice(row, player) {
@@ -1327,7 +1343,7 @@ function updateRosterRowVoice(row, player) {
   row.item.dataset.muted = String(muted);
   if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', 'Muted locally');
+    row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
@@ -1339,11 +1355,17 @@ function updateRosterRowVoice(row, player) {
     row.voiceBadge.setAttribute('aria-hidden', 'true');
   }
   if (row.muteButton) {
-    const label = `${muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    const label = muted
+      ? t('roster.unmuteAria', { name: player.name })
+      : t('roster.muteAria', { name: player.name });
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? 'Unmute' : 'Mute';
+    row.muteButton.textContent = muted ? t('roster.unmute') : t('roster.mute');
+  }
+  if (row.locateBtn) {
+    row.locateBtn.textContent = t('roster.locate');
+    row.locateBtn.setAttribute('aria-label', t('roster.locateAria', { name: player.name }));
   }
 }
 
@@ -1412,8 +1434,8 @@ function visitorRow(player, own) {
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
     locateBtn.className = 'roster-locate';
-    locateBtn.textContent = t('hud.locate');
-    locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+    locateBtn.textContent = t('roster.locate');
+    locateBtn.setAttribute('aria-label', t('roster.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
 
     jumpBtn = document.createElement('button');
@@ -1615,7 +1637,11 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
-    resolvedArea = area ?? place ?? 'Exploring district';
+    resolvedArea = area
+      ? localizeRegion(area).location
+      : place
+        ? localizeRegion(place).location
+        : t('hud.exploringDistrict');
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
@@ -1653,9 +1679,10 @@ function resetUnread() {
 }
 
 function showSelfEmote(emote) {
-  const label = EMOTE_LABELS[emote];
-  if (!label) return;
-  emoteSelfBadge.textContent = label;
+  const key = EMOTE_LABEL_KEYS[emote];
+  if (!key) return;
+  activeSelfEmote = emote;
+  emoteSelfBadge.textContent = t(key);
   emoteSelfBadge.hidden = false;
   const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
   if (activeBtn) {
@@ -1667,11 +1694,12 @@ function showSelfEmote(emote) {
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
     emoteSelfBadge.hidden = true;
+    activeSelfEmote = null;
   }, 1800);
 }
 
 function sendEmote(emote) {
-  if (!self || !EMOTE_LABELS[emote] || socket?.readyState !== WebSocket.OPEN) return;
+  if (!self || !EMOTE_LABEL_KEYS[emote] || socket?.readyState !== WebSocket.OPEN) return;
   const now = performance.now();
   if (now - lastEmote < EMOTE_COOLDOWN) return;
   lastEmote = now;
@@ -1698,14 +1726,19 @@ function setNavPadOpen(open) {
   if (!show) releasePadHolds();
 }
 
+function updateTouchModeButton() {
+  const usingPad = navInput.touchMode === 'pad';
+  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
+  touchModeToggle.textContent = usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad');
+}
+
 function setTouchMode(mode) {
   const next = mode === 'pad' ? 'pad' : 'joystick';
   navInput.touchMode = next;
   touchControls.dataset.mode = next;
   hud.dataset.touchMode = next;
   const usingPad = next === 'pad';
-  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
-  touchModeToggle.textContent = usingPad ? 'Joystick' : 'Tap pad';
+  updateTouchModeButton();
   if (usingPad) {
     releaseStick();
     setNavPadOpen(true);
@@ -2905,8 +2938,8 @@ function formatMegabytes(bytes) {
 function updateLoadProgress(progress) {
   entryStatus.classList.remove('is-error');
   retryLoadButton.hidden = true;
-  const showProgress = (pct, detail, metaText = `${pct}%`) => {
-    setEntryStatus('status.loading', detail);
+  const showProgress = (pct, statusKey, metaText = `${pct}%`) => {
+    setEntryStatus(statusKey);
     entryProgressMeta.textContent = metaText;
     entryProgressMeta.hidden = false;
     entryProgress.hidden = false;
@@ -2918,13 +2951,13 @@ function updateLoadProgress(progress) {
     const pct = Math.round(ratio * 90);
     showProgress(
       pct,
-      'Downloading city…',
+      'status.downloading',
       `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
     );
   } else if (progress.stage === 'optimize') {
-    showProgress(92, 'Optimizing instances…');
+    showProgress(92, 'status.optimizing');
   } else if (progress.stage === 'compile') {
-    showProgress(97, 'Compiling shaders…');
+    showProgress(97, 'status.compiling');
   } else if (progress.stage === 'ready') {
     entryProgress.setAttribute('aria-valuenow', '100');
     entryProgressBar.style.width = '100%';

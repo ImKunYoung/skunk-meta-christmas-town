@@ -266,6 +266,81 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
   assert.equal(detectLocale({ storage: blockedStorage, navigator: { language: 'en-US' } }), 'en');
 });
 
+test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
+  const boundKeys = new Set();
+  for (const match of html.matchAll(attrRe)) {
+    boundKeys.add(match[1]);
+  }
+  assert.ok(boundKeys.size > 0, 'Expected data-i18n* bindings in index.html');
+
+  for (const key of boundKeys) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en key referenced by index.html: ${key}`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko key referenced by index.html: ${key}`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en value for ${key}`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko value for ${key}`);
+  }
+
+  // Confirm every target HUD control has an explicit data-i18n* binding
+  const requiredElementPatterns = [
+    {
+      name: '#motion-toggle',
+      re: /<button[^>]*id="motion-toggle"[^>]*data-i18n-aria-label="hud\.motionPause"/,
+    },
+    { name: '#motion-label', re: /<span[^>]*id="motion-label"[^>]*data-i18n="hud\.motionPause"/ },
+    { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
+    {
+      name: '#invite-copy',
+      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.inviteAria"/,
+    },
+    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.inviteCopy"/ },
+    { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
+    {
+      name: '.emote-btn[wave]',
+      re: /<button[^>]*data-emote="wave"[^>]*data-i18n-aria-label="emote\.waveAria"[^>]*data-i18n-title="emote\.waveAria"/,
+    },
+    {
+      name: '.emote-btn[clap]',
+      re: /<button[^>]*data-emote="clap"[^>]*data-i18n-aria-label="emote\.clapAria"[^>]*data-i18n-title="emote\.clapAria"/,
+    },
+    {
+      name: '.emote-btn[cheer]',
+      re: /<button[^>]*data-emote="cheer"[^>]*data-i18n-aria-label="emote\.cheerAria"[^>]*data-i18n-title="emote\.cheerAria"/,
+    },
+    {
+      name: '.emote-btn[heart]',
+      re: /<button[^>]*data-emote="heart"[^>]*data-i18n-aria-label="emote\.heartAria"[^>]*data-i18n-title="emote\.heartAria"/,
+    },
+    {
+      name: '#map-toggle',
+      re: /<button[^>]*id="map-toggle"[^>]*data-i18n-aria-label="map\.openAria"[^>]*data-i18n-title="map\.openAria"/,
+    },
+    {
+      name: '.map-legend',
+      re: /<div[^>]*class="map-legend"[^>]*data-i18n-aria-label="map\.legendAria"/,
+    },
+    {
+      name: '.controls turn/tilt/emote',
+      re: /data-i18n="controls\.turn"[\s\S]*data-i18n="controls\.tilt"[\s\S]*data-i18n="controls\.emote"/,
+    },
+    {
+      name: '#nav-pad',
+      re: /<section[^>]*id="nav-pad"[^>]*data-i18n-aria-label="navPad\.ariaLabel"/,
+    },
+    { name: '#nav-run-toggle', re: /<button[^>]*id="nav-run-toggle"[^>]*data-i18n="navPad\.run"/ },
+    {
+      name: '#touch-mode-toggle',
+      re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
+    },
+  ];
+  for (const { name, re } of requiredElementPatterns) {
+    assert.match(html, re, `Expected i18n binding on ${name} in index.html`);
+  }
+});
+
 test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5.3)', async () => {
   for (const locale of ['en', 'ko']) {
     const messages = MESSAGES[locale];
