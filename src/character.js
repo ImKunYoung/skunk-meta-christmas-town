@@ -64,10 +64,40 @@ export function createCharacter(scene, names, player) {
 
   const label = document.createElement('span');
   label.className = 'avatar-name';
-  label.textContent = player.name;
+  label.dataset.visitorId = player.id;
   label.style.setProperty('--avatar-color', player.color);
   label.hidden = true;
+
+  const nameText = document.createElement('span');
+  nameText.className = 'avatar-label-text';
+  nameText.textContent = player.name;
+
+  const audioBadge = document.createElement('span');
+  audioBadge.className = 'avatar-audio-badge';
+  audioBadge.setAttribute('aria-hidden', 'true');
+  const micSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  micSvg.setAttribute('viewBox', '0 0 24 24');
+  const micUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  micUse.setAttribute('href', '#icon-mic');
+  const micSlash = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  micSlash.setAttribute('class', 'mic-slash');
+  micSlash.setAttribute('d', 'M3 3l18 18');
+  micSlash.setAttribute('fill', 'none');
+  micSlash.setAttribute('stroke', 'currentColor');
+  micSlash.setAttribute('stroke-width', '2');
+  micSvg.append(micUse, micSlash);
+  audioBadge.append(micSvg);
+
+  label.append(nameText, audioBadge);
   names.append(label);
+
+  function setAudioState({ mic = false, speaking = false, muted = false } = {}) {
+    const state = muted ? 'muted' : speaking ? 'speaking' : mic ? 'mic' : 'idle';
+    label.dataset.audio = state;
+    audioBadge.hidden = state === 'idle';
+  }
+  setAudioState({ mic: Boolean(player.mic), speaking: false, muted: false });
+
   root.rotation.y = -player.angle;
   const target = root.position.clone();
   const projected = new Vector3();
@@ -80,6 +110,7 @@ export function createCharacter(scene, names, player) {
       target.set(x, floor, -north);
       angle = heading;
     },
+    setAudioState,
     animate(camera, frameWidth, frameHeight, dt) {
       const dx = target.x - root.position.x;
       const dz = target.z - root.position.z;

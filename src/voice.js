@@ -5,16 +5,57 @@ const decoder = new TextDecoder();
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
 const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
+const SPEECH_RMS_THRESHOLD = 0.015;
+const SPEAKING_HOLD_MS = 400;
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function createVoice(connection, showMic) {
+export function createVoice(connection, showMic, onSpeaking = () => {}) {
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const scheduled = new Map();
+  const mutedPeers = new Set();
+  const speakingTimers = new Map();
   let capture;
   let worklet;
+
+  function clearSpeaking(id) {
+    const timer = speakingTimers.get(id);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    speakingTimers.delete(id);
+    onSpeaking(id, false);
+  }
+
+  function clearAllSpeaking() {
+    for (const timer of speakingTimers.values()) clearTimeout(timer);
+    speakingTimers.clear();
+  }
+
+  function markSpeaking(id) {
+    const existing = speakingTimers.get(id);
+    if (existing !== undefined) clearTimeout(existing);
+    else onSpeaking(id, true);
+    speakingTimers.set(id, setTimeout(() => {
+      speakingTimers.delete(id);
+      onSpeaking(id, false);
+    }, SPEAKING_HOLD_MS));
+  }
+
+  function setMuted(id, muted) {
+    if (muted) {
+      mutedPeers.add(id);
+      clearSpeaking(id);
+    } else {
+      mutedPeers.delete(id);
+    }
+    return mutedPeers.has(id);
+  }
+
+  function toggleMute(id) {
+    return setMuted(id, !mutedPeers.has(id));
+  }
 
   function resume() {
     if (context?.state === 'suspended') void context.resume().catch(() => {});
@@ -90,14 +131,23 @@ export function createVoice(connection, showMic) {
     if (context?.state !== 'running' || data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
+    if (mutedPeers.has(id)) return;
+    const scale = frame[VOICE_ID_BYTES] / 255;
+    if (!scale) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
     if (next - now > MAX_QUEUE) return;
     const at = next > now ? next : now + START_DELAY;
-    const scale = frame[VOICE_ID_BYTES] / 255;
     const buffer = context.createBuffer(1, VOICE_SAMPLES, VOICE_RATE);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
+    let sumSquares = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const sample = decodeSample(frame[VOICE_HEADER_BYTES + i]);
+      sumSquares += sample * sample;
+      samples[i] = sample * scale;
+    }
+    const rms = Math.sqrt(sumSquares / samples.length);
+    if (rms >= SPEECH_RMS_THRESHOLD) markSpeaking(id);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
@@ -108,8 +158,19 @@ export function createVoice(connection, showMic) {
   return {
     toggle,
     receive,
-    forget: id => scheduled.delete(id),
+    isMuted: id => mutedPeers.has(id),
+    setMuted,
+    toggleMute,
+    clearSpeaking,
+    forget(id) {
+      scheduled.delete(id);
+      mutedPeers.delete(id);
+      clearSpeaking(id);
+    },
     close() {
+      clearAllSpeaking();
+      mutedPeers.clear();
+      scheduled.clear();
       stop();
       if (context) void context.close();
     },

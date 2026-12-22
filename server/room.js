@@ -64,7 +64,7 @@ export function attachRoom(http, publicOrigin) {
     }
     const [x, north] = spawns.find(([x, n]) => existing.every(p => Math.hypot(x - p.x, n - p.north) > 0.85));
     const color = COLORS.find(value => existing.every(p => p.color !== value)) ?? COLORS[existing.length % COLORS.length];
-    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0 };
+    const player = { id: randomUUID(), name, color, x, north, floor: floorAt(x, north), angle: 0, mic: false };
     players.set(socket, {
       player, moveAt: performance.now(), credit: MAX_CREDIT, chatAt: -Infinity,
       mic: false, voiceAt: -Infinity, voiceCredit: 0, riding: null,
@@ -190,7 +190,13 @@ export function attachRoom(http, publicOrigin) {
       }
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
-      if (message.type === 'mic' && typeof message.enabled === 'boolean') peer.mic = message.enabled;
+      if (message.type === 'mic' && typeof message.enabled === 'boolean') {
+        if (peer.mic !== message.enabled) {
+          peer.mic = message.enabled;
+          peer.player.mic = message.enabled;
+          broadcast({ type: 'mic', id: peer.player.id, enabled: message.enabled }, socket);
+        }
+      }
       if (message.type === 'leave') {
         remove(socket);
         socket.close(1000, 'Left the district');

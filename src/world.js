@@ -787,6 +787,9 @@ export function createWorld(canvas, names) {
     update(player) {
       actors.get(player.id)?.update(player);
     },
+    setAudioState(id, state) {
+      actors.get(id)?.setAudioState(state);
+    },
     remove(id) {
       actors.get(id)?.dispose();
       actors.delete(id);

@@ -49,6 +49,8 @@ const spotAction = get('spot-action');
 
 const keys = new Set();
 const others = new Map();
+const speakingPeers = new Set();
+const rosterRows = new Map();
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
@@ -467,16 +469,94 @@ function drawMap() {
 }
 drawMap();
 
+function createMicIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#icon-mic');
+  const slash = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  slash.setAttribute('class', 'mic-slash');
+  slash.setAttribute('d', 'M3 3l18 18');
+  slash.setAttribute('fill', 'none');
+  slash.setAttribute('stroke', 'currentColor');
+  slash.setAttribute('stroke-width', '2');
+  svg.append(use, slash);
+  return svg;
+}
+
+function audioStateFor(id) {
+  if (self?.id === id) return { mic: Boolean(self.mic), speaking: false, muted: false };
+  const peer = others.get(id);
+  return {
+    mic: Boolean(peer?.mic),
+    speaking: speakingPeers.has(id),
+    muted: Boolean(voice?.isMuted(id)),
+  };
+}
+
+function applyRowAudio(row, player, state) {
+  const visual = state.muted ? 'muted' : state.speaking ? 'speaking' : state.mic ? 'mic' : 'idle';
+  row.item.dataset.audio = visual;
+  row.badge.hidden = visual === 'idle';
+  row.badge.title = visual === 'muted'
+    ? 'Muted locally'
+    : visual === 'speaking'
+      ? 'Speaking'
+      : visual === 'mic'
+        ? 'Microphone on'
+        : '';
+  if (row.muteButton) {
+    const label = `${state.muted ? 'Unmute' : 'Mute'} ${player.name}`;
+    row.muteButton.setAttribute('aria-pressed', String(state.muted));
+    row.muteButton.setAttribute('aria-label', label);
+    row.muteButton.title = label;
+    row.muteButton.textContent = state.muted ? 'Unmute' : 'Mute';
+  }
+}
+
+function syncVisitorAudio(id) {
+  const player = self?.id === id ? self : others.get(id);
+  if (!player) return;
+  const state = audioStateFor(id);
+  if (self?.id !== id) world.setAudioState(id, state);
+  const row = rosterRows.get(id);
+  if (row) applyRowAudio(row, player, state);
+}
+
 function visitorRow(player, own) {
   const item = document.createElement('li');
+  item.dataset.visitorId = player.id;
   const dot = document.createElement('span');
   dot.className = 'roster-dot';
   dot.style.setProperty('--avatar-color', player.color);
-  item.append(dot, `${player.name}${own ? ' (you)' : ''}`);
+  const name = document.createElement('span');
+  name.className = 'roster-name';
+  name.textContent = `${player.name}${own ? ' (you)' : ''}`;
+  const badge = document.createElement('span');
+  badge.className = 'roster-audio';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.append(createMicIcon());
+  item.append(dot, name, badge);
+  let muteButton = null;
+  if (!own) {
+    muteButton = document.createElement('button');
+    muteButton.type = 'button';
+    muteButton.className = 'roster-mute';
+    muteButton.addEventListener('click', () => {
+      voice?.toggleMute(player.id);
+      syncVisitorAudio(player.id);
+    });
+    item.append(muteButton);
+  }
+  const row = { item, badge, muteButton };
+  rosterRows.set(player.id, row);
+  applyRowAudio(row, player, audioStateFor(player.id));
   return item;
 }
 
 function updatePresence() {
+  rosterRows.clear();
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? 'visitors' : 'visitor';
   roster.replaceChildren(visitorRow(self, true), ...Array.from(others.values(), p => visitorRow(p, false)));
@@ -527,10 +607,11 @@ function say({ name, color, text }) {
 }
 
 function arrive(packet) {
-  self = packet.self;
+  self = { ...packet.self, mic: Boolean(packet.self.mic) };
   for (const player of packet.players) {
-    others.set(player.id, player);
-    world.add(player);
+    const peer = { ...player, mic: Boolean(player.mic) };
+    others.set(peer.id, peer);
+    world.add(peer);
   }
   updatePresence();
   updatePlace();
@@ -544,6 +625,10 @@ function showMic(state, message = '') {
   micButton.setAttribute('aria-pressed', String(state === 'on'));
   micLabel.textContent = state === 'pending' ? 'Mic…' : state === 'on' ? 'Mic on' : 'Mic off';
   micStatus.textContent = message;
+  if (self) {
+    self.mic = state === 'on';
+    syncVisitorAudio(self.id);
+  }
 }
 
 function returnToLanding(message) {
@@ -566,6 +651,8 @@ function returnToLanding(message) {
   dirty = false;
   lastMessage = -Infinity;
   lastMove = 0;
+  speakingPeers.clear();
+  rosterRows.clear();
   others.clear();
   roster.replaceChildren();
   roster.parentElement.open = false;
@@ -590,7 +677,11 @@ get('join-form').addEventListener('submit', event => {
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
-  voice = createVoice(connection, showMic);
+  voice = createVoice(connection, showMic, (id, speaking) => {
+    if (speaking) speakingPeers.add(id);
+    else speakingPeers.delete(id);
+    syncVisitorAudio(id);
+  });
   connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
   connection.addEventListener('close', () => {
     if (connection === socket) returnToLanding(self ? 'Connection lost. Cross again to rejoin.' : 'The local district could not be reached. Try again.');
@@ -610,16 +701,27 @@ get('join-form').addEventListener('submit', event => {
         connection.close();
         returnToLanding(packet.message);
         break;
-      case 'join':
-        others.set(packet.player.id, packet.player);
-        world.add(packet.player);
+      case 'join': {
+        const peer = { ...packet.player, mic: Boolean(packet.player.mic) };
+        others.set(peer.id, peer);
+        world.add(peer);
         updatePresence();
         break;
+      }
       case 'move':
         world.update(packet);
         break;
+      case 'mic': {
+        const peer = others.get(packet.id);
+        if (!peer) break;
+        peer.mic = Boolean(packet.enabled);
+        if (!peer.mic) voice?.clearSpeaking(packet.id);
+        syncVisitorAudio(packet.id);
+        break;
+      }
       case 'leave':
         voice.forget(packet.id);
+        speakingPeers.delete(packet.id);
         others.delete(packet.id);
         world.remove(packet.id);
         updatePresence();
