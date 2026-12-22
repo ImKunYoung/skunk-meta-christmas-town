@@ -457,23 +457,13 @@ function updateMotionButton() {
 const motion = createMotionController({ onChange: updateMotionButton });
 updateMotionButton();
 
-function showToast(title, detail, options = {}) {
+function showToast(title, detail) {
   eventToast.replaceChildren();
   const strong = document.createElement('strong');
-  const titleSegments = Array.isArray(title)
-    ? title
-    : options.titleLang
-      ? [{ text: title, lang: options.titleLang }]
-      : segmentText(title);
-  strong.append('✦ ', ...buildLangNodes(titleSegments));
+  strong.append('✦ ', ...buildLangNodes(segmentText(title)));
   const detailNodes = [];
   if (detail) {
-    const detailSegments = Array.isArray(detail)
-      ? detail
-      : options.detailLang
-        ? [{ text: detail, lang: options.detailLang }]
-        : segmentText(detail);
-    detailNodes.push(' — ', ...buildLangNodes(detailSegments));
+    detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
   }
   eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
@@ -509,9 +499,8 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
     return;
   }
   spotAction.replaceChildren();
-  const segments = action.segments ?? segmentText(action.label);
   const label = document.createElement('span');
-  label.append(...buildLangNodes(segments));
+  label.append(...buildLangNodes(segmentText(action.label)));
   if (characterShortcutsEnabled && !coarsePointer.matches) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'E';
