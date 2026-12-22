@@ -29,6 +29,7 @@ import {
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
+import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { createReconnectController } from './reconnect.js';
 import { createVoice } from './voice.js';
@@ -218,6 +219,9 @@ let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
 let lastEtaText = '';
+let lastMarkerCx = '';
+let lastMarkerCy = '';
+let lastAimTransform = '';
 let lastInteractionCheck = 0;
 let lastWheelCycle = 0;
 let lastRideMoveHintAt = -Infinity;
@@ -312,6 +316,7 @@ function applyLocale() {
   showMic(micState, micMessage);
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
+  lastPromptKey = null;
   if (self) {
     updatePresence();
     place = undefined;
@@ -532,9 +537,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   activeAction = action;
   activeActionIndex = action ? index : -1;
   const isTouch = coarsePointer.matches;
-  const key = action
-    ? `${action.id}|${action.label}|${index}|${total}|${isTouch}|${characterShortcutsEnabled}`
-    : '';
+  const key = buildPromptRenderKey(action, index, total, {
+    isTouch,
+    shortcutsEnabled: characterShortcutsEnabled,
+    locale: getLocale(),
+  });
   if (key === lastPromptKey) return;
   lastPromptKey = key;
 
@@ -547,8 +554,8 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
   }
   spotAction.replaceChildren();
   const label = document.createElement('span');
-  label.append(...buildLangNodes(segmentText(action.label)));
-  if (characterShortcutsEnabled && !coarsePointer.matches) {
+  label.append(...buildLangNodes(action.segments ?? segmentText(action.label)));
+  if (characterShortcutsEnabled && !isTouch) {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'E';
     spotAction.append(kbd);
@@ -1141,10 +1148,10 @@ function visitorRow(player, own) {
   return row;
 }
 
-function updateRosterRowArea(player, own = false) {
+function updateRosterRowArea(player, own = false, resolvedArea = undefined) {
   const row = rosterRows.get(player.id);
   if (!row) return;
-  const nextArea = areaFor(player, own);
+  const nextArea = resolvedArea ?? areaFor(player, own);
   if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
 }
 
@@ -1269,6 +1276,7 @@ function applyVoiceState(id, mic, speaking) {
 
 function updatePlace() {
   const { x, north, floor } = self;
+  let resolvedArea;
   if (riding) {
     const label =
       riding.kind === 'trolley'
@@ -1282,6 +1290,7 @@ function updatePlace() {
         riding.kind === 'trolley' ? t('transit.ridingTrolley') : t('transit.ridingCableCar'),
       );
     }
+    resolvedArea = place;
   } else {
     const area = regionAt(x, north, floor)?.[0];
     if (area && place !== area) {
@@ -1290,17 +1299,25 @@ function updatePlace() {
       renderTextWithLang(locationLabel, loc.location);
       renderTextWithLang(routeName, loc.caption);
     }
+    resolvedArea = area ?? place ?? 'Exploring district';
   }
   const easting = x.toFixed(2);
   const northing = north.toFixed(2);
-  mapMarker.setAttribute('cx', easting);
-  mapMarker.setAttribute('cy', northing);
-  mapAim.setAttribute(
-    'transform',
-    `translate(${easting} ${northing}) rotate(${((-self.angle * 180) / Math.PI).toFixed(1)})`,
-  );
+  if (easting !== lastMarkerCx) {
+    lastMarkerCx = easting;
+    mapMarker.setAttribute('cx', easting);
+  }
+  if (northing !== lastMarkerCy) {
+    lastMarkerCy = northing;
+    mapMarker.setAttribute('cy', northing);
+  }
+  const aimTransform = `translate(${easting} ${northing}) rotate(${((-self.angle * 180) / Math.PI).toFixed(1)})`;
+  if (aimTransform !== lastAimTransform) {
+    lastAimTransform = aimTransform;
+    mapAim.setAttribute('transform', aimTransform);
+  }
   districtMap.syncSelf();
-  updateRosterRowArea(self, true);
+  updateRosterRowArea(self, true, resolvedArea);
   checkInteractions();
 }
 
@@ -1444,7 +1461,10 @@ function arrive(packet, isReconnect = false) {
     sitting = false;
     activeAction = null;
     activeActionIndex = -1;
-    lastPromptKey = '';
+    lastPromptKey = null;
+    lastMarkerCx = '';
+    lastMarkerCy = '';
+    lastAimTransform = '';
     actionCandidates = [];
     manualSelectionId = null;
     manualSelectionOrigin = null;
@@ -1593,8 +1613,11 @@ function returnToLanding(statusKey, rawMessage = null) {
   activeActionIndex = -1;
   manualSelectionId = null;
   manualSelectionOrigin = null;
-  lastPromptKey = '';
+  lastPromptKey = null;
   lastEtaText = '';
+  lastMarkerCx = '';
+  lastMarkerCy = '';
+  lastAimTransform = '';
   lastRideMoveHintAt = -Infinity;
   riding = null;
   sitting = false;
@@ -2161,7 +2184,7 @@ function syncLook(updateMap = false) {
     self.angle = world.yaw;
     dirty = true;
     if (updateMap) updatePlace();
-    checkInteractions();
+    else checkInteractions();
   }
 }
 
