@@ -14,13 +14,11 @@ import {
 } from './locale-data.js';
 
 export const STORAGE_KEY = 'coco-locale';
-export const SUPPORTED_LOCALES = ['en', 'ko'];
 
 export const MESSAGES = {
   en: {
     'doc.title': 'Coco · Land of the Dead',
     'world.ariaLabel': 'The three-dimensional Land of the Dead',
-    'hud.ariaLabel': 'Visitor controls',
     'arrival.titleHtml': 'Land of<br />the <em>Dead</em>',
     'arrival.tagline': 'Follow the marigolds.',
     'arrival.copy':
@@ -74,7 +72,6 @@ export const MESSAGES = {
     'controls.arrows': 'Arrows',
     'controls.run': 'run',
     'controls.interact': 'interact',
-    'controls.mute': 'mute',
     'controls.chat': 'chat',
     'controls.clickToLook': 'Click to look',
     'controls.clickOrDragToLook': 'Click or drag to look',
@@ -125,7 +122,6 @@ export const MESSAGES = {
   ko: {
     'doc.title': '코코 · 죽은 자들의 땅',
     'world.ariaLabel': '3차원 죽은 자들의 땅',
-    'hud.ariaLabel': '방문자 조작 패널',
     'arrival.titleHtml': '죽은 자들의<br /><em>땅</em>',
     'arrival.tagline': '마리골드 꽃잎을 따라오세요.',
     'arrival.copy':
@@ -179,7 +175,6 @@ export const MESSAGES = {
     'controls.arrows': '방향키',
     'controls.run': '달리기',
     'controls.interact': '상호작용',
-    'controls.mute': '음소거',
     'controls.chat': '채팅',
     'controls.clickToLook': '클릭하여 시점 회전',
     'controls.clickOrDragToLook': '클릭 또는 드래그로 둘러보기',
@@ -236,7 +231,6 @@ function normalizeLocale(value) {
   const tag = value.trim().toLowerCase();
   if (!tag) return null;
   if (tag === 'ko' || tag.startsWith('ko-')) return 'ko';
-  if (tag === 'en' || tag.startsWith('en-')) return 'en';
   return null;
 }
 
@@ -439,11 +433,8 @@ export {
   BENCH_NAME_EN,
   CABLECAR_LABELS,
   EVENT_EN,
-  EVENT_KO_TITLE,
   NPC_EN,
-  REGION_LABELS,
   SPOT_EN,
   SPOT_KO,
   STATION_LABELS,
-  TROLLEY_LABELS,
 };

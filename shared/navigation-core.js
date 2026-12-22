@@ -1,6 +1,6 @@
 export const WALK_SPEED = 3.25;
 export const RUN_SPEED = 5.1;
-export const PLAYER_RADIUS = 0.33;
+const PLAYER_RADIUS = 0.33;
 
 const PLAYER_HEIGHT = 1.76;
 const STEP_HEIGHT = 0.18;
@@ -327,7 +327,6 @@ export function createNavigation(initialDistrict = null) {
 
   return {
     setDistrict,
-    ensureSpatialIndex,
     isIndexed: () => indexed,
     regionAt,
     floorAt,

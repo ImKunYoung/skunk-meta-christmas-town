@@ -73,7 +73,7 @@ export function buildCalaveraRig(coatMaterial, options = {}) {
 export function projectNameplate(label, x, y, z, camera, frameW, frameH, maxDistSq, scratchVec) {
   scratchVec.set(x, y, z);
   if (scratchVec.distanceToSquared(camera.position) >= maxDistSq) {
-    label.hidden = true;
+    if (!label.hidden) label.hidden = true;
     return;
   }
   scratchVec.project(camera);

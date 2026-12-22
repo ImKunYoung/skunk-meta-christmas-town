@@ -156,7 +156,7 @@ export function createSkyLanterns() {
       posAttr.needsUpdate = true;
       paramsAttr.needsUpdate = true;
     },
-    update(time, _dt) {
+    update(time) {
       currentTime = time;
       mat.uniforms.uTime.value = time;
     },
@@ -319,7 +319,7 @@ export function createWonderlandFireflies() {
 
   return {
     points,
-    update(time, _dt) {
+    update(time) {
       mat.uniforms.uTime.value = time;
     },
   };

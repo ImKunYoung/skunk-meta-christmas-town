@@ -1,59 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-
-function installMockDom() {
-  let hiddenWrites = 0;
-  const labels = [];
-  const prevDocument = globalThis.document;
-  globalThis.document = {
-    createElement(tag) {
-      let _hidden = false;
-      const el = {
-        tagName: tag.toUpperCase(),
-        className: '',
-        textContent: '',
-        style: {
-          transform: '',
-          props: {},
-          setProperty(k, v) {
-            this.props[k] = v;
-          },
-        },
-        get hidden() {
-          return _hidden;
-        },
-        set hidden(v) {
-          hiddenWrites += 1;
-          _hidden = Boolean(v);
-        },
-      };
-      labels.push(el);
-      return el;
-    },
-  };
-  return {
-    labels,
-    getHiddenWrites: () => hiddenWrites,
-    resetHiddenWrites: () => {
-      hiddenWrites = 0;
-    },
-    restore: () => {
-      if (prevDocument === undefined) delete globalThis.document;
-      else globalThis.document = prevDocument;
-    },
-  };
-}
+import { withMockDom } from './helpers/mock-dom.js';
 
 const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
 
 test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
-  const dom = installMockDom();
-  try {
+  withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
-    const names = { append() {} };
-    const sys = createNpcSystem(scene, names);
+    const sys = createNpcSystem(scene, namesContainer);
 
     assert.equal(sys.count, 57, 'expected 57 NPCs');
     assert.equal(sys.getAgents().length, 57);
@@ -91,17 +47,13 @@ test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 unin
     assert.equal(groups, 0, 'expected 0 THREE.Group objects');
     assert.equal(points, 1, 'expected 1 THREE.Points object (musicSparks)');
     assert.equal(totalObjects, instancedMeshes + points);
-  } finally {
-    dom.restore();
-  }
+  });
 });
 
 test('distance and frustum culling reduce active instances while moving NPCs still advance', () => {
-  const dom = installMockDom();
-  try {
+  withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
-    const names = { append() {} };
-    const sys = createNpcSystem(scene, names);
+    const sys = createNpcSystem(scene, namesContainer);
 
     const batches = [];
     scene.traverse((obj) => {
@@ -151,17 +103,13 @@ test('distance and frustum culling reduce active instances while moving NPCs sti
       activeLookingAway < activeLookingAt,
       'expected frustum culling to reduce active instances when turning away',
     );
-  } finally {
-    dom.restore();
-  }
+  });
 });
 
 test('coat instanceColor stays synchronized with packed active instances across culling changes', () => {
-  const dom = installMockDom();
-  try {
+  withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
-    const names = { append() {} };
-    const sys = createNpcSystem(scene, names);
+    const sys = createNpcSystem(scene, namesContainer);
 
     const colorBatches = [];
     scene.traverse((obj) => {
@@ -241,17 +189,13 @@ test('coat instanceColor stays synchronized with packed active instances across 
       }
     }
     assert.ok(foundB, 'expected npcB coat color in active sleeve instances after culling shift');
-  } finally {
-    dom.restore();
-  }
+  });
 });
 
 test('dirty-checked nameplates produce 0 redundant label.hidden writes across steady frames', () => {
-  const dom = installMockDom();
-  try {
+  withMockDom((dom) => {
     const scene = new THREE.Scene();
-    const names = { append() {} };
-    const sys = createNpcSystem(scene, names);
+    const sys = createNpcSystem(scene, dom.namesContainer);
 
     // Landing vista camera where no NPC is within 15m
     const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
@@ -302,17 +246,13 @@ test('dirty-checked nameplates produce 0 redundant label.hidden writes across st
     camera.updateMatrixWorld();
     sys.update(2.0, 1 / 60, camera, 1440, 900);
     assert.equal(stationary.label.hidden, true, 'expected NPC label to hide again beyond 15m');
-  } finally {
-    dom.restore();
-  }
+  });
 });
 
 test('nearestNpc and talk preserve baseline interaction contract', () => {
-  const dom = installMockDom();
-  try {
+  withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
-    const names = { append() {} };
-    const sys = createNpcSystem(scene, names);
+    const sys = createNpcSystem(scene, namesContainer);
 
     const target = sys.getAgents()[0];
     const found = sys.nearestNpc(target.x + 0.5, target.north, target.floor, 4.2);
@@ -326,7 +266,5 @@ test('nearestNpc and talk preserve baseline interaction contract', () => {
     assert.equal(first.text, localized.lines[0]);
     assert.ok(target.waveTimer > 2.0);
     assert.ok(Number.isFinite(target.yaw));
-  } finally {
-    dom.restore();
-  }
+  });
 });
