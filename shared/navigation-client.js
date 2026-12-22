@@ -1,11 +1,10 @@
 import districtUrl from 'virtual:district-client-url';
-import { createNavigation, PLAYER_RADIUS, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
+import { createNavigation, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
 
-export { PLAYER_RADIUS, RUN_SPEED, WALK_SPEED };
+export { RUN_SPEED, WALK_SPEED };
 
 export let walks = [];
 export let quads = [];
-export let obbs = [];
 export let benches = [];
 export let spots = [];
 export let events = [];
@@ -18,9 +17,6 @@ export let doorwayCount = 0;
 const navigation = createNavigation();
 
 export const {
-  allTransitPlatforms,
-  canStand,
-  floorAt,
   moveFloor,
   regionAt,
 } = navigation;
@@ -39,7 +35,6 @@ export function loadDistrict() {
       .then(district => {
         walks = district.walks ?? [];
         quads = district.quads ?? [];
-        obbs = district.obbs ?? [];
         benches = district.benches ?? [];
         spots = district.spots ?? [];
         events = district.events ?? [];

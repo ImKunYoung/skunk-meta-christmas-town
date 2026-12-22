@@ -74,17 +74,6 @@ export function segmentText(text) {
 }
 
 /**
- * Build structured segments for a bilingual `{ es, ko }` route caption.
- */
-export function captionSegments(entry) {
-  return [
-    { text: entry.es, lang: 'es' },
-    ' · ',
-    { text: entry.ko, lang: 'ko' },
-  ];
-}
-
-/**
  * Convert an array of strings and `{ text, lang }` segments into DOM nodes.
  */
 export function buildLangNodes(segments, doc = document) {
@@ -109,17 +98,9 @@ export function buildLangNodes(segments, doc = document) {
 }
 
 /**
- * Render structured `{ text, lang }` segments into `target`, clearing any stale `lang` attribute.
+ * Render a dynamic string into `target` with automatic segmentation, clearing any stale `lang` attribute.
  */
-export function renderLangSegments(target, segments, doc = target.ownerDocument ?? document) {
+export function renderTextWithLang(target, text, doc = target.ownerDocument ?? document) {
   target.removeAttribute('lang');
-  target.replaceChildren(...buildLangNodes(segments, doc));
-}
-
-/**
- * Render a dynamic string into `target`, either with an explicit `lang` or automatic segmentation.
- */
-export function renderTextWithLang(target, text, lang, doc = target.ownerDocument ?? document) {
-  const segments = lang ? [{ text, lang }] : segmentText(text);
-  renderLangSegments(target, segments, doc);
+  target.replaceChildren(...buildLangNodes(segmentText(text), doc));
 }
