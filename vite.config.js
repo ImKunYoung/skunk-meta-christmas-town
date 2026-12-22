@@ -12,6 +12,29 @@ const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js'
 const VIRTUAL_DISTRICT_URL_ID = 'virtual:district-client-url';
 const RESOLVED_VIRTUAL_DISTRICT_URL_ID = '\0virtual:district-client-url';
 const DEV_DISTRICT_PATH = '/assets/district-client.json';
+const GLTF_DRACO_SUFFIXES = [
+  'libs/draco/gltf/draco_decoder.wasm',
+  'libs/draco/gltf/draco_wasm_wrapper.js',
+];
+
+function findGltfDracoAssetFileNames(bundle) {
+  const found = new Map();
+  for (const item of Object.values(bundle)) {
+    if (item.type !== 'asset') continue;
+    const originalNames = Array.isArray(item.originalFileNames) && item.originalFileNames.length > 0
+      ? item.originalFileNames
+      : (item.originalFileName ? [item.originalFileName] : []);
+    for (const originalName of originalNames) {
+      const normalized = originalName.replace(/\\/g, '/');
+      for (const suffix of GLTF_DRACO_SUFFIXES) {
+        if (normalized.endsWith(`/${suffix}`) || normalized === suffix) {
+          found.set(suffix, item.fileName);
+        }
+      }
+    }
+  }
+  return GLTF_DRACO_SUFFIXES.map(suffix => found.get(suffix)).filter(Boolean);
+}
 
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
@@ -77,6 +100,28 @@ function districtClientPlugin() {
         res.setHeader('Cache-Control', 'no-store');
         res.end(source);
       });
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (command !== 'build' || !ctx?.bundle) {
+          return html;
+        }
+        const preloadFileNames = [
+          emittedAsset?.fileName,
+          ...findGltfDracoAssetFileNames(ctx.bundle),
+        ].filter(Boolean);
+        return preloadFileNames.map(fileName => ({
+          tag: 'link',
+          attrs: {
+            rel: 'preload',
+            href: `${base}${fileName}`,
+            as: 'fetch',
+            crossorigin: 'anonymous',
+          },
+          injectTo: 'head',
+        }));
+      },
     },
   };
 }
