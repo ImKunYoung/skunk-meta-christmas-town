@@ -6,7 +6,7 @@
   "scripts": {
     "start": "npm run build && node server/index.js",
     "build": "vite build",
-    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js",
+    "test": "node --test test/navigation.test.js test/room.test.js test/audio.test.js test/reconnect.test.js",
     "test:browser": "npm run build && node test/browser.js",
     "test:voice": "npm run build && node --test test/voice.browser.test.js"
   },

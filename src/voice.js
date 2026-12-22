@@ -10,7 +10,8 @@ function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function createVoice(connection, showMic) {
+export function createVoice(initialConnection, showMic) {
+  let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const scheduled = new Map();
   let capture;
@@ -23,7 +24,7 @@ export function createVoice(connection, showMic) {
   resume();
 
   function sendMic(enabled) {
-    if (connection.readyState === WebSocket.OPEN) {
+    if (connection?.readyState === WebSocket.OPEN) {
       connection.send(JSON.stringify({ type: 'mic', enabled }));
     }
   }
@@ -44,6 +45,10 @@ export function createVoice(connection, showMic) {
   async function toggle() {
     if (capture) {
       stop();
+      return;
+    }
+    if (!connection || connection.readyState !== WebSocket.OPEN) {
+      showMic('off', 'Microphone unavailable while reconnecting.');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
@@ -73,7 +78,7 @@ export function createVoice(connection, showMic) {
       const input = context.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
-        if (capture === attempt && connection.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
+        if (capture === attempt && connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
           connection.send(data);
         }
       };
@@ -84,6 +89,18 @@ export function createVoice(connection, showMic) {
     } catch (error) {
       if (capture === attempt) stop(error.name === 'NotAllowedError' ? 'Microphone permission denied.' : 'Could not start the microphone.');
     }
+  }
+
+  function disconnect(message = '') {
+    const wasCapturing = Boolean(capture);
+    connection = null;
+    scheduled.clear();
+    if (wasCapturing) stop(message);
+  }
+
+  function rebind(nextConnection) {
+    connection = nextConnection;
+    scheduled.clear();
   }
 
   function receive(data) {
@@ -108,9 +125,13 @@ export function createVoice(connection, showMic) {
   return {
     toggle,
     receive,
+    disconnect,
+    rebind,
     forget: id => scheduled.delete(id),
     close() {
+      connection = null;
       stop();
+      scheduled.clear();
       if (context) void context.close();
     },
   };

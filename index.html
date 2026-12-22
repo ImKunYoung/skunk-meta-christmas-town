@@ -82,6 +82,14 @@
         <p id="mic-status" class="plaque" role="status"></p>
       </header>
 
+      <div id="connection-banner" class="connection-banner plaque" role="status" aria-live="polite" hidden>
+        <span id="connection-message" class="connection-message"></span>
+        <div id="connection-actions" class="connection-actions">
+          <button id="retry-connect" type="button" class="connection-retry">Retry now</button>
+          <button id="return-arrival" type="button" class="button-quiet connection-return">Return to arrival</button>
+        </div>
+      </div>
+
       <div class="side-panels">
         <div class="chat plaque">
           <header>
