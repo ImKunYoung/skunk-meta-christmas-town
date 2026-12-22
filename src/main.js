@@ -1,5 +1,6 @@
 import './style.css';
 import { createCocoAudio } from './audio.js';
+import { createReconnectController } from './reconnect.js';
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import {
   buildLangNodes,
@@ -102,6 +103,11 @@ const voiceVolumeValue = get('voice-volume-value');
 const eventToast = get('event-toast');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
+const connectionBanner = get('connection-banner');
+const connectionMessage = get('connection-message');
+const connectionActions = get('connection-actions');
+const retryConnectButton = get('retry-connect');
+const returnArrivalButton = get('return-arrival');
 const spotCycle = get('spot-cycle');
 const transitEta = get('transit-eta');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
@@ -210,6 +216,8 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
+let bannerTimer;
+let sessionName = '';
 let mapExpanded = false;
 let locatedVisitorId = null;
 let locateTimer;
@@ -1378,7 +1386,58 @@ function say({ id, name, color, text }) {
   }
 }
 
-function arrive(packet) {
+function hideConnectionBanner() {
+  clearTimeout(bannerTimer);
+  bannerTimer = undefined;
+  connectionBanner.hidden = true;
+  connectionBanner.removeAttribute('data-state');
+  connectionMessage.textContent = '';
+  connectionActions.hidden = false;
+  retryConnectButton.disabled = false;
+}
+
+function showConnectionBanner(state, message, { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {}) {
+  clearTimeout(bannerTimer);
+  bannerTimer = undefined;
+  connectionBanner.dataset.state = state;
+  connectionMessage.textContent = message;
+  connectionActions.hidden = !showActions;
+  retryConnectButton.disabled = retryDisabled;
+  connectionBanner.hidden = false;
+  if (autoDismissMs > 0) {
+    bannerTimer = setTimeout(() => {
+      bannerTimer = undefined;
+      connectionBanner.hidden = true;
+    }, autoDismissMs);
+  }
+}
+
+function arrive(packet, isReconnect = false) {
+  if (isReconnect) {
+    others.clear();
+    world.clear();
+    riding = null;
+    sitting = false;
+    activeAction = null;
+    activeActionIndex = -1;
+    lastPromptKey = '';
+    actionCandidates = [];
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    promptBar.hidden = true;
+    spotCycle.hidden = true;
+    transitEta.hidden = true;
+    dirty = false;
+    lastMove = 0;
+    place = undefined;
+    spotAction.hidden = true;
+    if (
+      micStatus.textContent === 'Microphone paused while reconnecting.'
+      || micStatus.textContent === 'Microphone unavailable while reconnecting.'
+    ) {
+      showMic('off', '');
+    }
+  }
   self = packet.self;
   clearRemotePins();
   for (const player of packet.players) {
@@ -1392,14 +1451,19 @@ function arrive(packet) {
   setNavPadOpen(false);
   updatePresence();
   updatePlace();
-  setChatOpen(!coarsePointer.matches);
-  audioButton.before(motionButton);
-  arrival.hidden = true;
-  hud.hidden = false;
-  document.body.classList.add('in-world');
-  window.scrollTo(0, 0);
-  updateAudioButton();
-  hudTitle.focus({ preventScroll: true });
+  if (!isReconnect) {
+    setChatOpen(!coarsePointer.matches);
+    audioButton.before(motionButton);
+    arrival.hidden = true;
+    hud.hidden = false;
+    document.body.classList.add('in-world');
+    window.scrollTo(0, 0);
+    updateAudioButton();
+    hideConnectionBanner();
+    hudTitle.focus({ preventScroll: true });
+  } else {
+    showConnectionBanner('reconnected', 'Reconnected at Marigold Bridge.', { showActions: false, autoDismissMs: 4500 });
+  }
 }
 
 function showMic(state, message = '') {
@@ -1420,16 +1484,61 @@ function showMic(state, message = '') {
   }
 }
 
+function disconnectSocket(sendLeave = false) {
+  const current = socket;
+  socket = undefined;
+  if (!current) return;
+  if (sendLeave && current.readyState === WebSocket.OPEN) {
+    current.send(JSON.stringify({ type: 'leave' }));
+  }
+  if (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING) {
+    current.close(1000);
+  }
+}
+
+const reconnect = createReconnectController({
+  onAttempt() {
+    if (!self || !sessionName) return;
+    connectRoom(sessionName, { isReconnect: true });
+  },
+  onStateChange({ state, attempt, maxAttempts, errorMessage }) {
+    if (state === 'waiting') {
+      showConnectionBanner(
+        'reconnecting',
+        `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+        { showActions: true, retryDisabled: false },
+      );
+    } else if (state === 'connecting') {
+      showConnectionBanner(
+        'reconnecting',
+        `Reconnecting (attempt ${attempt} of ${maxAttempts})…`,
+        { showActions: true, retryDisabled: true },
+      );
+    } else if (state === 'offline') {
+      showConnectionBanner(
+        'offline',
+        'Unable to reconnect to the district. Check your connection and try again.',
+        { showActions: true, retryDisabled: false },
+      );
+    } else if (state === 'error') {
+      showConnectionBanner('offline', errorMessage, { showActions: true, retryDisabled: false });
+    }
+  },
+});
+
 function returnToLanding(statusKey, rawMessage = null) {
+  reconnect.cancel();
+  hideConnectionBanner();
   clearInput();
   releaseLook();
+  disconnectSocket(false);
   setPadRun(false);
   setTouchMode('joystick');
   setNavPadOpen(false);
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
-  socket = undefined;
+  sessionName = '';
   self = undefined;
   place = undefined;
   activeAction = null;
@@ -1482,38 +1591,61 @@ function returnToLanding(statusKey, rawMessage = null) {
   visitorName.focus({ preventScroll: true });
 }
 
-get('join-form').addEventListener('submit', event => {
-  event.preventDefault();
-  const name = visitorName.value.trim();
-  if (!name || socket || entryButton.disabled) return;
-  cocoAudio.unlock();
-  entryButton.disabled = true;
-  setEntryStatus('status.openingGate');
+function connectRoom(name, { isReconnect = false } = {}) {
   const connection = new WebSocket(new URL('/room', window.location.href).href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
-  voice = createVoice(connection, showMic);
-  voice.setVolume(voiceVolume);
-  if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
-  void refreshMicDevices();
-  connection.addEventListener('open', () => connection.send(JSON.stringify({ type: 'join', name })));
-  connection.addEventListener('close', () => {
-    if (connection === socket) returnToLanding(self ? 'status.connectionLost' : 'status.unreachable');
+  if (voice) {
+    voice.rebind(connection);
+  } else {
+    voice = createVoice(connection, showMic);
+    voice.setVolume(voiceVolume);
+    if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
+    void refreshMicDevices();
+  }
+
+  connection.addEventListener('open', () => {
+    if (connection !== socket) {
+      connection.close();
+      return;
+    }
+    connection.send(JSON.stringify({ type: 'join', name }));
   });
+
+  connection.addEventListener('close', () => {
+    if (connection !== socket) return;
+    socket = undefined;
+    if (!self) {
+      returnToLanding('status.unreachable');
+      return;
+    }
+    voice?.disconnect('Microphone paused while reconnecting.');
+    reconnect.handleDisconnect();
+  });
+
   connection.addEventListener('message', event => {
     if (connection !== socket) return;
     if (event.data instanceof ArrayBuffer) {
-      voice.receive(event.data);
+      voice?.receive(event.data);
       return;
     }
     const packet = JSON.parse(event.data);
     switch (packet.type) {
-      case 'welcome':
-        arrive(packet);
+      case 'welcome': {
+        const reconnecting = isReconnect || Boolean(self);
+        reconnect.markConnected();
+        arrive(packet, reconnecting);
         break;
+      }
       case 'error':
+        socket = undefined;
         connection.close();
-        returnToLanding('status.unreachable', packet.message);
+        if (!self) {
+          returnToLanding('status.unreachable', packet.message);
+        } else {
+          voice?.disconnect();
+          reconnect.fail(packet.message);
+        }
         break;
       case 'join':
         others.set(packet.player.id, packet.player);
@@ -1535,13 +1667,14 @@ get('join-form').addEventListener('submit', event => {
         break;
       }
       case 'leave':
-        voice.forget(packet.id);
+        voice?.forget(packet.id);
         others.delete(packet.id);
         removeRemotePin(packet.id);
         world.remove(packet.id);
         updatePresence();
         break;
       case 'position':
+        if (!self) break;
         self.x = packet.x;
         self.north = packet.north;
         self.floor = packet.floor;
@@ -1562,6 +1695,17 @@ get('join-form').addEventListener('submit', event => {
         break;
     }
   });
+}
+
+get('join-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = visitorName.value.trim();
+  if (!name || socket || entryButton.disabled) return;
+  cocoAudio.unlock();
+  sessionName = name;
+  entryButton.disabled = true;
+  setEntryStatus('status.openingGate');
+  connectRoom(name, { isReconnect: false });
 });
 
 micButton.addEventListener('click', event => {
@@ -1615,9 +1759,23 @@ motionButton.addEventListener('click', () => {
   motion.toggle();
 });
 
+window.addEventListener('online', () => {
+  if (self && sessionName) reconnect.handleOnline();
+});
+
+retryConnectButton.addEventListener('click', () => {
+  if (self && sessionName) reconnect.retryNow();
+});
+
+returnArrivalButton.addEventListener('click', () => {
+  reconnect.cancel();
+  disconnectSocket(false);
+  returnToLanding('status.connectionLost');
+});
+
 get('leave').addEventListener('click', () => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }));
-  socket?.close(1000);
+  reconnect.cancel();
+  disconnectSocket(true);
   returnToLanding('status.left');
 });
 
