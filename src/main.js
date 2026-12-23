@@ -453,7 +453,6 @@ function applyLocale() {
   showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
-  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
@@ -463,7 +462,7 @@ function applyLocale() {
   lastPromptKey = '';
   lastEtaText = '';
   if (self) {
-    updatePresence();
+    updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
   } else {
@@ -473,7 +472,6 @@ function applyLocale() {
   }
   districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
-  districtMap?.refreshLocale?.();
   updateInvitePreview();
 }
 
@@ -1697,7 +1695,7 @@ function scheduleRosterRefresh() {
   }
 }
 
-function updatePresence() {
+function updatePresence({ syncMap = true } = {}) {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
@@ -1745,7 +1743,7 @@ function updatePresence() {
       }
     }
   }
-  districtMap.syncVisitors();
+  if (syncMap) districtMap.syncVisitors();
 }
 
 async function copyInviteLink() {
