@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#170f29" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/assets/ciudad.glb?v=20261220-coco-wonderland" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/assets/ciudad.glb?v=20261222-coco-consolidated" as="fetch" crossorigin="anonymous" />
     <title>Coco · Land of the Dead</title>
     <script type="module" src="/src/main.js"></script>
   </head>
@@ -129,7 +129,7 @@
         <div class="entry-loading" id="entry-loading">
           <div class="entry-status-row">
             <div class="entry-status" role="status" aria-live="polite" id="entry-status">Downloading city…</div>
-            <span class="entry-progress-meta" id="entry-progress-meta">0% · 0.0 / 5.8 MB</span>
+            <span class="entry-progress-meta" id="entry-progress-meta">0% · 0.0 / 3.4 MB</span>
           </div>
           <div
             id="entry-progress"
@@ -267,9 +267,9 @@
 
         <div class="hud-stack">
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
-          <p id="mic-status" class="plaque" role="status"></p>
-          <div id="event-toast" class="event-toast plaque" role="status" aria-live="polite" hidden></div>
-          <div id="connection-banner" class="connection-banner plaque" role="status" aria-live="polite" hidden>
+          <p id="mic-status" class="plaque"></p>
+          <div id="event-toast" class="event-toast plaque" hidden></div>
+          <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
             <span id="connection-message" class="connection-message"></span>
             <div id="connection-actions" class="connection-actions">
               <button id="retry-connect" type="button" class="connection-retry" data-i18n="connection.retryNow">Retry now</button>
@@ -280,9 +280,9 @@
       </div>
 
       <div class="hud-bottom-center">
-        <div id="emote-self-badge" class="emote-self-badge plaque" role="status" aria-live="polite" hidden></div>
+        <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
         <div id="prompt-stack" class="prompt-stack">
-          <div id="transit-eta" class="transit-eta plaque" role="status" aria-live="polite" hidden></div>
+          <div id="transit-eta" class="transit-eta plaque" hidden></div>
           <div id="prompt-bar" class="prompt-bar" hidden>
             <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
             <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
@@ -300,7 +300,7 @@
       <div class="side-panels">
         <div class="chat plaque">
           <header>
-            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" aria-live="polite" hidden>0</span></h2>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" hidden>0</span></h2>
             <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
           </header>
           <div id="chat-body">
@@ -535,9 +535,12 @@
       </div>
       <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>
 
-      <div id="webgl-notice" class="webgl-notice plaque" role="status" aria-live="assertive" data-i18n="status.webglPaused" hidden>
+      <div id="webgl-notice" class="webgl-notice plaque" data-i18n="status.webglPaused" hidden>
         Graphics paused while WebGL resets. Rendering will resume automatically…
       </div>
+
+      <div id="hud-live-polite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="hud-live-assertive" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
     </main>
   </body>
 </html>

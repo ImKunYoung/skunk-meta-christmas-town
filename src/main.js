@@ -18,6 +18,7 @@ import {
   WALK_SPEED,
 } from '../shared/navigation.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
+import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
 import {
   CAMERA_STORAGE_KEYS,
@@ -25,6 +26,7 @@ import {
   parseSavedInvertY,
   parseSavedLookSensitivity,
 } from './camera-settings.js';
+import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
 import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
@@ -55,7 +57,7 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoice } from './voice.js';
-import { createWorld, preloadCity } from './world.js';
+import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
 const canvas = get('world');
@@ -161,7 +163,14 @@ const retryConnectButton = get('retry-connect');
 const returnArrivalButton = get('return-arrival');
 const spotCycle = get('spot-cycle');
 const transitEta = get('transit-eta');
+const hudLivePolite = get('hud-live-polite');
+const hudLiveAssertive = get('hud-live-assertive');
 const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
+
+const announcer = createAnnouncer({
+  politeEl: hudLivePolite,
+  assertiveEl: hudLiveAssertive,
+});
 
 voiceRangeHint.textContent = t('voice.rangeHint', {
   full: FULL_VOLUME_METRES,
@@ -266,12 +275,12 @@ let lastMove = 0;
 let lastMessage = -Infinity;
 let lastEmote = -Infinity;
 let unreadCount = 0;
+let lastAnnouncedUnreadCount = 0;
 let chatTarget = null;
 const renderedChatKeys = new Set();
 const chatTimeFormatters = new Map();
 let selfEmoteTimer;
 let activeSelfEmote = null;
-let connectionBannerState = null;
 let place;
 let drag;
 let stick;
@@ -296,7 +305,6 @@ let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
 let toastTimer;
-let bannerTimer;
 let sessionName = '';
 let resumeToken = null;
 let rafId = null;
@@ -716,31 +724,39 @@ function updateVoiceButton() {
 
 function renderMicStatus() {
   if (voiceBlocked) {
+    const message = t('voice.playbackBlocked');
     micStatus.dataset.tone = 'warning';
-    micStatus.textContent = t('voice.playbackBlocked');
+    micStatus.textContent = message;
+    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     return;
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
+    announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
   if (micState === 'on') {
-    micStatus.dataset.tone = 'active';
-    micStatus.textContent = t('voice.micOnRange', {
+    const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
       silent: SILENT_METRES,
     });
+    micStatus.dataset.tone = 'active';
+    micStatus.textContent = message;
+    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     return;
   }
   if (micState === 'standby') {
+    const message = t('voice.pttStandby');
     micStatus.dataset.tone = 'standby';
-    micStatus.textContent = t('voice.pttStandby');
+    micStatus.textContent = message;
+    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     return;
   }
   delete micStatus.dataset.tone;
   micStatus.textContent = '';
+  announcer.resetKey('mic-status');
 }
 
 function updateMotionButton() {
@@ -879,6 +895,7 @@ function showToast(title, detail) {
   }
   eventToast.append(strong, ...detailNodes);
   eventToast.hidden = false;
+  announcer.announcePolite(detail ? `${title} — ${detail}` : title);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     eventToast.hidden = true;
@@ -891,10 +908,12 @@ function setTransitEta(text) {
   if (!text) {
     transitEta.hidden = true;
     transitEta.textContent = '';
+    announcer.resetKey('transit-eta');
     return;
   }
   transitEta.textContent = text;
   transitEta.hidden = false;
+  announcer.announcePolite(text, { dedupeKey: 'transit-eta', throttleMs: 5000 });
 }
 
 function setPrompt(action, index = 0, total = action ? 1 : 0) {
@@ -1867,9 +1886,18 @@ function updateUnread() {
   if (unreadCount <= 0) {
     chatUnread.hidden = true;
     chatUnread.textContent = '0';
+    lastAnnouncedUnreadCount = 0;
   } else {
     chatUnread.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
     chatUnread.hidden = false;
+    if (unreadCount > lastAnnouncedUnreadCount) {
+      const announcement =
+        unreadCount === 1
+          ? t('chat.unreadSingular')
+          : t('chat.unreadPlural', { count: unreadCount });
+      announcer.announcePolite(announcement);
+      lastAnnouncedUnreadCount = unreadCount;
+    }
   }
 }
 
@@ -1891,9 +1919,11 @@ function highlightEmoteButton(emote) {
 function showSelfEmote(emote) {
   const key = EMOTE_LABEL_KEYS[emote];
   if (!key) return;
+  const label = t(key);
   activeSelfEmote = emote;
-  emoteSelfBadge.textContent = t(key);
+  emoteSelfBadge.textContent = label;
   emoteSelfBadge.hidden = false;
+  announcer.announcePolite(label);
   highlightEmoteButton(emote);
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
@@ -2006,22 +2036,35 @@ function setChatEnabled(enabled) {
   chatSubmit.disabled = !enabled;
 }
 
+const connectionBannerController = createConnectionBannerController({
+  bannerEl: connectionBanner,
+  messageEl: connectionMessage,
+  actionsEl: connectionActions,
+  retryButtonEl: retryConnectButton,
+  doc: document,
+  focusFallback: () => {
+    if (hudTitle && !hud.hidden) {
+      hudTitle.focus({ preventScroll: true });
+    } else {
+      focusWorld();
+    }
+  },
+  announcer,
+});
+
+function resolveConnectionBannerMessage(payload) {
+  if (!payload) return '';
+  return payload.rawMessage ?? t(payload.key, payload.vars ?? null);
+}
+
 function renderConnectionBanner() {
-  if (!connectionBannerState || connectionBanner.hidden) return;
-  connectionMessage.textContent =
-    connectionBannerState.rawMessage ??
-    t(connectionBannerState.key, connectionBannerState.vars ?? null);
+  const payload = connectionBannerController.getPayload();
+  if (!payload || connectionBannerController.isHidden()) return;
+  connectionBannerController.updateMessage(resolveConnectionBannerMessage(payload));
 }
 
 function hideConnectionBanner() {
-  clearTimeout(bannerTimer);
-  bannerTimer = undefined;
-  connectionBannerState = null;
-  connectionBanner.hidden = true;
-  connectionBanner.removeAttribute('data-state');
-  connectionMessage.textContent = '';
-  connectionActions.hidden = false;
-  retryConnectButton.disabled = false;
+  connectionBannerController.hide();
 }
 
 function showConnectionBanner(
@@ -2029,21 +2072,14 @@ function showConnectionBanner(
   { key = null, vars = null, rawMessage = null } = {},
   { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
 ) {
-  clearTimeout(bannerTimer);
-  bannerTimer = undefined;
-  connectionBannerState = { state, key, vars, rawMessage };
-  connectionBanner.dataset.state = state;
-  connectionBanner.hidden = false;
-  renderConnectionBanner();
-  connectionActions.hidden = !showActions;
-  retryConnectButton.disabled = retryDisabled;
-  if (autoDismissMs > 0) {
-    bannerTimer = setTimeout(() => {
-      bannerTimer = undefined;
-      connectionBannerState = null;
-      connectionBanner.hidden = true;
-    }, autoDismissMs);
-  }
+  const payload = { state, key, vars, rawMessage };
+  const message = resolveConnectionBannerMessage(payload);
+  connectionBannerController.show(state, message, {
+    showActions,
+    retryDisabled,
+    autoDismissMs,
+    payload,
+  });
 }
 
 function resetSessionState({ preserveCameraMode = false } = {}) {
@@ -2364,6 +2400,26 @@ function connectRoom(name, { isReconnect = false } = {}) {
         districtMap.syncVisitors();
         break;
       }
+      case 'moves': {
+        if (!Array.isArray(packet.moves) || packet.moves.length === 0) break;
+        let updated = false;
+        for (const entry of packet.moves) {
+          if (!entry || entry.id === self?.id) continue;
+          const remote = others.get(entry.id);
+          if (!remote) continue;
+          remote.x = entry.x;
+          remote.north = entry.north;
+          remote.floor = entry.floor;
+          remote.angle = entry.angle;
+          world.update(entry);
+          updated = true;
+        }
+        if (updated) {
+          scheduleRosterRefresh();
+          districtMap.syncVisitors();
+        }
+        break;
+      }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
@@ -2563,6 +2619,7 @@ window.addEventListener('online', () => {
 });
 
 retryConnectButton.addEventListener('click', () => {
+  if (isAriaDisabled(retryConnectButton)) return;
   if (self && sessionName) reconnect.retryNow();
 });
 
@@ -2767,10 +2824,8 @@ function handleExtraShortcutKeyDown(event) {
   if (
     event.code === 'KeyB' &&
     !event.repeat &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    savedMicMode === 'ptt'
+    savedMicMode === 'ptt' &&
+    canUseCharacterShortcuts(event)
   ) {
     event.preventDefault();
     voice?.setPushToTalk(true);
@@ -3203,12 +3258,14 @@ function pauseRenderLoop() {
     rafId = null;
   }
   webglNotice.hidden = false;
+  announcer.announceAssertive(t('status.webglPaused'));
   updatePhotoUI();
 }
 
 function resumeRenderLoop() {
   renderPaused = false;
   webglNotice.hidden = true;
+  announcer.announcePolite(t('status.webglResumed'));
   updatePhotoUI();
   startRenderLoop();
 }
@@ -3234,7 +3291,7 @@ function updateLoadProgress(progress) {
     showProgress(
       pct,
       'status.downloading',
-      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? GLB_BYTES)} MB`,
     );
   } else if (progress.stage === 'optimize') {
     showProgress(92, 'status.optimizing');

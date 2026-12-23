@@ -2,6 +2,11 @@ const EDGE_MARGIN = 8;
 const FALLBACK_WIDTH = 190;
 const FALLBACK_HEIGHT = 24;
 const lastCoords = new WeakMap();
+const cachedSizes = new WeakMap();
+
+export function invalidateNameplateSize(label) {
+  cachedSizes.delete(label);
+}
 
 export function positionNameplate(label, projected, frameW, frameH, margin = EDGE_MARGIN) {
   const onScreen =
@@ -13,8 +18,24 @@ export function positionNameplate(label, projected, frameW, frameH, margin = EDG
   if (label.hidden !== hidden) label.hidden = hidden;
   if (!onScreen) return false;
 
-  const width = label.offsetWidth || FALLBACK_WIDTH;
-  const height = label.offsetHeight || FALLBACK_HEIGHT;
+  let width;
+  let height;
+  const cached = cachedSizes.get(label);
+  if (cached) {
+    width = cached.width;
+    height = cached.height;
+  } else {
+    const measuredW = label.offsetWidth;
+    const measuredH = label.offsetHeight;
+    if (measuredW > 0 && measuredH > 0) {
+      cachedSizes.set(label, { width: measuredW, height: measuredH });
+      width = measuredW;
+      height = measuredH;
+    } else {
+      width = measuredW || FALLBACK_WIDTH;
+      height = measuredH || FALLBACK_HEIGHT;
+    }
+  }
   const halfW = width / 2;
   const rawX = (projected.x * 0.5 + 0.5) * frameW;
   const rawY = (0.5 - projected.y * 0.5) * frameH;
