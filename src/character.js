@@ -206,6 +206,28 @@ function applyPresenceDataset(label, { status = 'active', afk = false } = {}) {
   if (changed) invalidateNameplateSize(label);
 }
 
+function applyQuietDataset(label, quietMode = false) {
+  if (!label.dataset) return;
+  const active = Boolean(quietMode);
+  const nextQuiet = String(active);
+  const badge = label.querySelector?.('.avatar-quiet-badge');
+  const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
+  if (badge) badge.hidden = !active;
+  if (badgeText) badgeText.textContent = active ? t('hud.quietBadge') : '';
+  if (label.dataset.quiet !== nextQuiet) {
+    label.dataset.quiet = nextQuiet;
+    invalidateNameplateSize(label);
+  }
+}
+
+function refreshQuietBadgeLocale(label) {
+  const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
+  if (badgeText && label.dataset?.quiet === 'true') {
+    badgeText.textContent = t('hud.quietBadge');
+    invalidateNameplateSize(label);
+  }
+}
+
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -221,10 +243,18 @@ function createNameplateLabel(names, player) {
     const presenceTag = document.createElement('span');
     presenceTag.className = 'avatar-presence-tag';
     presenceTag.hidden = true;
+    const quietBadge = document.createElement('span');
+    quietBadge.className = 'avatar-quiet-badge';
+    quietBadge.hidden = !player.quietMode;
+    const quietText = document.createElement('span');
+    quietText.className = 'avatar-quiet-badge-text';
+    quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
+    quietBadge.append(voiceIcon('icon-quiet', 'quiet-icon'), quietText);
     label.append(
       presenceDot,
       nameText,
       presenceTag,
+      quietBadge,
       voiceIcon('icon-mic', 'voice-icon-mic'),
       voiceIcon('icon-speaking', 'voice-icon-speaking'),
     );
@@ -233,6 +263,7 @@ function createNameplateLabel(names, player) {
   }
   applyVoiceDataset(label, player);
   applyPresenceDataset(label, player);
+  applyQuietDataset(label, player.quietMode);
   label.hidden = true;
   names.append(label);
   return label;
@@ -438,9 +469,28 @@ export function createCharacterSystem(scene, names, options = {}) {
     applyPresenceDataset(actor.label, actor);
   }
 
+  function setQuietMode(id, enabled) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    applyQuietDataset(actor.label, enabled);
+  }
+
+  function clearBubble(id) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    actor.bubbleEndsAt = 0;
+    actor.activeEmote = null;
+    if (actor.bubble) {
+      actor.bubbleHidden = true;
+      actor.bubble.hidden = true;
+      actor.bubble.textContent = '';
+    }
+  }
+
   function refreshLocale() {
     for (const actor of actors.values()) {
       applyPresenceDataset(actor.label, actor);
+      refreshQuietBadgeLocale(actor.label);
     }
   }
 
@@ -712,6 +762,8 @@ export function createCharacterSystem(scene, names, options = {}) {
     update,
     setVoice,
     setPresence,
+    setQuietMode,
+    clearBubble,
     refreshLocale,
     showBubble,
     triggerEmote,
@@ -761,8 +813,13 @@ export function createCharacter(scene, names, player) {
     presenceState.afk = Boolean(state?.afk ?? presenceState.afk);
     applyPresenceDataset(label, presenceState);
   }
+  function setQuietMode(enabled) {
+    applyQuietDataset(label, enabled);
+  }
+
   function refreshLocale() {
     applyPresenceDataset(label, presenceState);
+    refreshQuietBadgeLocale(label);
   }
 
   const bubbleState = {
@@ -818,6 +875,7 @@ export function createCharacter(scene, names, player) {
     setVisible,
     setVoice,
     setPresence,
+    setQuietMode,
     refreshLocale,
     showBubble,
     triggerEmote,

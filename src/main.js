@@ -151,6 +151,11 @@ const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
 const voiceLabel = get('voice-label');
 const voiceRangeHint = get('voice-range-hint');
+const quietButton = get('quiet-toggle');
+const quietLabel = get('quiet-label');
+const settingsQuietButton = get('settings-quiet-toggle');
+const settingsQuietLabel = get('settings-quiet-label');
+const quietRosterHint = get('quiet-roster-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
@@ -199,6 +204,8 @@ const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
 const rosterRows = new Map();
+const blockedPeers = new Set();
+let quietMode = false;
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
@@ -410,6 +417,7 @@ function clearChatTarget() {
 }
 
 function startDirectMessage(id) {
+  if (blockedPeers.has(id)) return;
   const target = others.get(id);
   if (!target) return;
   setChatTarget(target);
@@ -477,6 +485,7 @@ function applyLocale() {
   updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
+  updateQuietModeUI();
   updateCameraUI();
   updatePhotoUI();
   updateTouchModeButton();
@@ -753,6 +762,99 @@ function updateVoiceButton() {
   voiceButton.dataset.state = on ? 'on' : 'off';
   voiceButton.setAttribute('aria-pressed', String(on));
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
+}
+
+function updateQuietModeUI() {
+  const on = Boolean(quietMode);
+  const state = on ? 'on' : 'off';
+  const ariaLabel = on ? t('hud.quietModeDisableAria') : t('hud.quietModeEnableAria');
+  if (quietButton) {
+    quietButton.dataset.state = state;
+    quietButton.setAttribute('aria-pressed', String(on));
+    quietButton.setAttribute('aria-label', ariaLabel);
+    quietButton.title = ariaLabel;
+  }
+  if (quietLabel) {
+    quietLabel.textContent = t('hud.quietMode');
+  }
+  if (settingsQuietButton) {
+    settingsQuietButton.dataset.state = state;
+    settingsQuietButton.setAttribute('aria-pressed', String(on));
+    settingsQuietButton.setAttribute('aria-label', ariaLabel);
+  }
+  if (settingsQuietLabel) {
+    settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
+  }
+  if (quietRosterHint) {
+    quietRosterHint.hidden = !on;
+    quietRosterHint.textContent = t('hud.quietRosterHint');
+  }
+}
+
+function setQuietMode(next, { syncServer = true, notify = true } = {}) {
+  const enabled = Boolean(next);
+  const changed = quietMode !== enabled;
+  quietMode = enabled;
+  if (self) self.quietMode = enabled;
+  voice?.setQuietMode?.(enabled);
+  world.setLocalQuietMode?.(enabled);
+  updateQuietModeUI();
+  if (self) updatePresence();
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'quiet_mode', enabled }));
+  }
+  if (notify && changed) {
+    const title = enabled ? t('quiet.toastOnTitle') : t('quiet.toastOffTitle');
+    const detail = enabled ? t('quiet.toastOnDetail') : t('quiet.toastOffDetail');
+    showToast(title, detail);
+    announcer.announcePolite(`${title}. ${detail}`);
+  }
+}
+
+function applyQuietState(id, enabled) {
+  const nextQuiet = Boolean(enabled);
+  if (self && self.id === id) {
+    if (self.quietMode === nextQuiet && quietMode === nextQuiet) return;
+    setQuietMode(nextQuiet, { syncServer: false, notify: false });
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (Boolean(peer.quietMode) === nextQuiet) return;
+  peer.quietMode = nextQuiet;
+  world.setQuietMode?.(id, nextQuiet);
+  updatePresence();
+}
+
+function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = {}) {
+  if (!id || (self && id === self.id)) return;
+  const blocked = Boolean(nextBlocked);
+  const changed = blockedPeers.has(id) !== blocked;
+  if (blocked) blockedPeers.add(id);
+  else blockedPeers.delete(id);
+  voice?.setPeerBlocked?.(id, blocked);
+  const peer = others.get(id);
+  if (blocked) {
+    world.clearBubble?.(id);
+    if (chatTarget && chatTarget.id === id) {
+      const targetName = peer?.name ?? chatTarget.name;
+      clearChatTarget();
+      showChatStatus(t('chat.recipientBlocked', { name: targetName }));
+    }
+  }
+  if (peer) syncVisitorMute(id);
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
+  }
+  if (self) updatePresence();
+  if (notify && changed && peer) {
+    const title = blocked
+      ? t('block.toastBlockedTitle', { name: peer.name })
+      : t('block.toastUnblockedTitle', { name: peer.name });
+    const detail = blocked ? t('block.toastBlockedDetail') : t('block.toastUnblockedDetail');
+    showToast(title, detail);
+    announcer.announcePolite(title);
+  }
 }
 
 const MIC_RECOVERY_GUIDES = {
@@ -1695,12 +1797,27 @@ function updateRosterRowPresence(row, player) {
 function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
+  const blocked = !own && blockedPeers.has(player.id);
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
-  const speaking = Boolean(micOn && player.speaking && !muted);
+  const quiet = Boolean(player.quietMode);
+  const speaking = Boolean(micOn && player.speaking && !muted && !blocked);
   row.item.dataset.mic = String(micOn);
   row.item.dataset.speaking = String(speaking);
   row.item.dataset.muted = String(muted);
-  if (muted) {
+  row.item.dataset.blocked = String(blocked);
+  row.item.dataset.quiet = String(quiet);
+  if (row.quietBadge) {
+    row.quietBadge.hidden = !quiet || blocked;
+    if (row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
+  }
+  if (row.blockedBadge) {
+    row.blockedBadge.hidden = !blocked;
+    row.blockedBadge.textContent = t('roster.blockedBadge');
+  }
+  if (blocked) {
+    row.voiceBadge.removeAttribute('aria-label');
+    row.voiceBadge.setAttribute('aria-hidden', 'true');
+  } else if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
@@ -1717,22 +1834,48 @@ function updateRosterRowVoice(row, player) {
     const label = muted
       ? t('hud.unmutePeerAria', { name: player.name })
       : t('hud.mutePeerAria', { name: player.name });
+    row.muteButton.hidden = blocked;
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
     row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
   }
+  if (row.blockButton) {
+    const label = blocked
+      ? t('roster.unblockAria', { name: player.name })
+      : t('roster.blockAria', { name: player.name });
+    row.blockButton.setAttribute('aria-pressed', String(blocked));
+    row.blockButton.setAttribute('aria-label', label);
+    row.blockButton.title = label;
+    row.blockButton.textContent = blocked ? t('roster.unblock') : t('roster.block');
+  }
   if (row.locateBtn) {
+    row.locateBtn.hidden = blocked;
     row.locateBtn.textContent = t('hud.locate');
     row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+  }
+  if (row.jumpBtn) {
+    row.jumpBtn.hidden = blocked;
+    row.jumpBtn.textContent = t('teleport.jumpTo');
+    row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+  }
+  if (row.messageBtn) {
+    row.messageBtn.disabled = blocked;
+    row.messageBtn.textContent = t('roster.message');
+    row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
   }
 }
 
 function syncVisitorMute(id) {
   const peer = others.get(id);
   if (!peer) return;
-  const muted = Boolean(voice?.isPeerMuted?.(id));
-  world.setVoice(id, { mic: Boolean(peer.mic), speaking: Boolean(peer.speaking), muted });
+  const blocked = blockedPeers.has(id);
+  const muted = Boolean(voice?.isPeerMuted?.(id)) || blocked;
+  world.setVoice(id, {
+    mic: Boolean(peer.mic),
+    speaking: Boolean(peer.speaking && !blocked),
+    muted,
+  });
   const row = rosterRows.get(id);
   if (row) updateRosterRowVoice(row, peer);
 }
@@ -1742,6 +1885,9 @@ function visitorRow(player, own) {
   item.dataset.id = player.id;
   item.dataset.playerId = player.id;
   if (own) item.dataset.own = 'true';
+
+  const mainRow = document.createElement('div');
+  mainRow.className = 'roster-main';
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -1760,6 +1906,15 @@ function visitorRow(player, own) {
   presenceBadge.className = 'presence-badge';
   presenceBadge.hidden = true;
   nameRow.append(nameEl, presenceBadge);
+
+  let blockedBadge = null;
+  if (!own) {
+    blockedBadge = document.createElement('span');
+    blockedBadge.className = 'roster-blocked-badge';
+    blockedBadge.textContent = t('roster.blockedBadge');
+    blockedBadge.hidden = true;
+    nameRow.append(blockedBadge);
+  }
   const areaEl = document.createElement('span');
   areaEl.className = 'roster-district';
   areaEl.textContent = areaFor(player, own);
@@ -1773,6 +1928,13 @@ function visitorRow(player, own) {
     });
   });
 
+  const quietBadge = document.createElement('span');
+  quietBadge.className = 'roster-quiet-badge';
+  quietBadge.hidden = true;
+  const quietBadgeText = document.createElement('span');
+  quietBadgeText.textContent = t('hud.quietBadge');
+  quietBadge.append(voiceBadgeIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
+
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
   voiceBadge.append(
@@ -1780,19 +1942,31 @@ function visitorRow(player, own) {
     voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
   );
 
-  item.append(btn, voiceBadge);
+  mainRow.append(btn, quietBadge, voiceBadge);
+  item.append(mainRow);
 
   let muteButton = null;
+  let blockButton = null;
   let locateBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
   if (!own) {
+    const actions = document.createElement('div');
+    actions.className = 'roster-actions';
+
     muteButton = document.createElement('button');
     muteButton.type = 'button';
     muteButton.className = 'roster-mute';
     muteButton.addEventListener('click', () => {
       voice?.togglePeerMuted?.(player.id);
       syncVisitorMute(player.id);
+    });
+
+    blockButton = document.createElement('button');
+    blockButton.type = 'button';
+    blockButton.className = 'roster-block';
+    blockButton.addEventListener('click', () => {
+      setPeerBlocked(player.id, !blockedPeers.has(player.id));
     });
 
     locateBtn = document.createElement('button');
@@ -1819,7 +1993,8 @@ function visitorRow(player, own) {
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
-    item.append(muteButton, locateBtn, jumpBtn, messageBtn);
+    actions.append(muteButton, blockButton, locateBtn, jumpBtn, messageBtn);
+    item.append(actions);
   }
   const row = {
     item,
@@ -1828,7 +2003,11 @@ function visitorRow(player, own) {
     presenceBadge,
     areaEl,
     voiceBadge,
+    quietBadge,
+    quietBadgeText,
+    blockedBadge,
     muteButton,
+    blockButton,
     locateBtn,
     jumpBtn,
     messageBtn,
@@ -2035,10 +2214,11 @@ function applyVoiceState(id, mic, speaking) {
   if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
   peer.mic = nextMic;
   peer.speaking = nextSpeaking;
+  const blocked = blockedPeers.has(id);
   world.setVoice(id, {
     mic: peer.mic,
-    speaking: peer.speaking,
-    muted: Boolean(voice?.isPeerMuted?.(id)),
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
   });
   updatePresence();
 }
@@ -2332,20 +2512,46 @@ function arrive(packet, isReconnect = false) {
     status: normalizePresenceStatus(packet.self?.status),
     afk: Boolean(packet.self?.afk),
   };
+  quietMode = Boolean(self.quietMode);
+  blockedPeers.clear();
+  if (Array.isArray(packet.blockedIds)) {
+    for (const blockedId of packet.blockedIds) {
+      if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
+        blockedPeers.add(blockedId);
+      }
+    }
+  }
+  voice?.setQuietMode?.(quietMode);
+  voice?.setBlockedPeers?.(blockedPeers);
   world.setLocalPlayer(self);
   world.setLocalPresence(self);
+  world.setLocalQuietMode?.(quietMode);
+  updateQuietModeUI();
   afkTracker.start();
   updateCameraUI();
   updatePhotoUI();
   for (const player of packet.players) {
     others.set(player.id, player);
     world.add(player);
+    world.setQuietMode?.(player.id, Boolean(player.quietMode));
+    if (blockedPeers.has(player.id)) {
+      world.setVoice(player.id, {
+        mic: Boolean(player.mic),
+        speaking: false,
+        muted: true,
+      });
+    }
   }
-  if (isReconnect && chatTarget && !others.has(chatTarget.id)) {
+  if (
+    isReconnect &&
+    chatTarget &&
+    (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
+  ) {
     clearChatTarget();
   }
   if (Array.isArray(packet.history)) {
     for (const entry of packet.history) {
+      if (entry.id && blockedPeers.has(entry.id)) continue;
       const key = chatMessageKey(entry);
       if (renderedChatKeys.has(key)) continue;
       say(entry, { fromHistory: true });
@@ -2486,9 +2692,12 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  quietMode = false;
+  blockedPeers.clear();
   micMessage = '';
   micMessageKey = null;
   updateVoiceButton();
+  updateQuietModeUI();
   renderMicStatus();
   sessionName = '';
   self = undefined;
@@ -2613,6 +2822,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
       case 'join':
         others.set(packet.player.id, packet.player);
         world.add(packet.player);
+        world.setQuietMode?.(packet.player.id, Boolean(packet.player.quietMode));
+        if (blockedPeers.has(packet.player.id)) {
+          world.setVoice(packet.player.id, {
+            mic: Boolean(packet.player.mic),
+            speaking: false,
+            muted: true,
+          });
+        }
         updatePresence();
         break;
       case 'move': {
@@ -2653,6 +2870,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
         break;
       case 'status':
         applyPresenceState(packet.id, packet.status, packet.afk);
+        break;
+      case 'quiet_mode':
+        applyQuietState(packet.id, packet.enabled);
+        break;
+      case 'block_peer':
+        if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
+          setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
+        }
         break;
       case 'leave': {
         voice?.forget(packet.id);
@@ -2727,6 +2952,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
           detail = t('teleport.cooldownDetail', { seconds });
         } else if (packet.reason === 'player_not_found') {
           detail = t('teleport.playerUnavailableDetail');
+        } else if (packet.reason === 'target_unavailable') {
+          detail = t('teleport.targetUnavailableDetail');
         } else if (packet.reason === 'target_in_transit') {
           detail = t('teleport.targetInTransitDetail');
         } else {
@@ -2736,9 +2963,11 @@ function connectRoom(name, { isReconnect = false } = {}) {
         break;
       }
       case 'chat':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         say(packet);
         break;
       case 'emote':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         if (packet.id && self && packet.id === self.id) {
           world.triggerLocalEmote(packet.emote);
           if (world.cameraMode === 'third-person') {
@@ -2757,6 +2986,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
         if (packet.code === 'recipient_offline') {
           clearChatTarget();
           showChatStatus(t('chat.recipientOffline'));
+        } else if (packet.code === 'recipient_unavailable') {
+          showChatStatus(t('chat.recipientUnavailable'));
         } else if (packet.message) {
           showChatStatus(packet.message);
         }
@@ -2801,6 +3032,15 @@ voiceButton.addEventListener('click', (event) => {
   updateVoiceButton();
   releaseHudFocus(event);
 });
+quietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+settingsQuietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+updateQuietModeUI();
 shortcutsButton.addEventListener('click', (event) => {
   setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
   releaseHudFocus(event);
