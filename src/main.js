@@ -76,7 +76,12 @@ import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController, executeTickStep } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
-import { createAfkTracker } from './presence.js';
+import {
+  createAfkTracker,
+  PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  syncPresenceBadge,
+  syncPresenceSummary,
+} from './presence.js';
 import { createReconnectController } from './reconnect.js';
 import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
@@ -131,6 +136,8 @@ const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const presenceDot = get('presence-dot');
+const presenceStatusPill = get('presence-status-pill');
+const presenceStatusSr = get('presence-status-sr');
 const statusPicker = get('status-picker');
 const statusPickerButtons = statusPicker
   ? Array.from(statusPicker.querySelectorAll('[data-status]'))
@@ -2599,20 +2606,22 @@ function locateVisitor(id) {
 }
 
 function presenceLabelFor(effective) {
-  if (effective === 'busy') return t('presence.busy');
-  if (effective === 'away') return t('presence.away');
-  if (effective === 'afk') return t('presence.afk');
-  return t('presence.active');
+  return t(`presence.${effective === 'afk' ? 'afk' : normalizePresenceStatus(effective)}`);
 }
 
 function updateStatusPickerUI() {
   const status = normalizePresenceStatus(self?.status);
   const afk = Boolean(self?.afk);
   const effective = resolveEffectivePresence(status, afk);
-  if (presenceDot) {
-    presenceDot.dataset.presence = effective;
-    presenceDot.title = presenceLabelFor(effective);
-  }
+  const label = presenceLabelFor(effective);
+  syncPresenceSummary(
+    presenceDot,
+    presenceStatusPill,
+    presenceStatusSr,
+    effective,
+    label,
+    t('presence.badgeAria', { status: label }),
+  );
   for (const btn of statusPickerButtons) {
     const active = btn.dataset.status === status;
     btn.setAttribute('aria-pressed', String(active));
@@ -2625,18 +2634,13 @@ function updateRosterRowPresence(row, player) {
   row.item.dataset.presence = effective;
   if (row.dot) row.dot.dataset.presence = effective;
   if (!row.presenceBadge) return;
-  if (effective === 'active') {
-    row.presenceBadge.hidden = true;
-    row.presenceBadge.textContent = '';
-    row.presenceBadge.removeAttribute('aria-label');
-    delete row.presenceBadge.dataset.presence;
-  } else {
-    const label = presenceLabelFor(effective);
-    row.presenceBadge.hidden = false;
-    row.presenceBadge.dataset.presence = effective;
-    row.presenceBadge.textContent = label;
-    row.presenceBadge.setAttribute('aria-label', t('presence.badgeAria', { status: label }));
-  }
+  const label = effective === 'active' ? '' : presenceLabelFor(effective);
+  syncPresenceBadge(
+    row.presenceBadge,
+    effective,
+    label,
+    label ? t('presence.badgeAria', { status: label }) : '',
+  );
 }
 
 function updateRosterRowVoice(row, player) {
@@ -3050,20 +3054,13 @@ async function copyInviteLink() {
 function applyPresenceState(id, status, afk) {
   const nextStatus = normalizePresenceStatus(status);
   const nextAfk = Boolean(afk);
-  if (self && self.id === id) {
-    if (self.status === nextStatus && Boolean(self.afk) === nextAfk) return;
-    self.status = nextStatus;
-    self.afk = nextAfk;
-    world.setLocalPresence(self);
-    updatePresence();
-    return;
-  }
-  const peer = others.get(id);
-  if (!peer) return;
-  if (peer.status === nextStatus && Boolean(peer.afk) === nextAfk) return;
-  peer.status = nextStatus;
-  peer.afk = nextAfk;
-  world.setPresence(id, { status: peer.status, afk: peer.afk });
+  const isSelf = self && self.id === id;
+  const target = isSelf ? self : others.get(id);
+  if (!target || (target.status === nextStatus && Boolean(target.afk) === nextAfk)) return;
+  target.status = nextStatus;
+  target.afk = nextAfk;
+  if (isSelf) world.setLocalPresence(self);
+  else world.setPresence(id, { status: nextStatus, afk: nextAfk });
   updatePresence();
 }
 
@@ -3081,11 +3078,20 @@ function sendPresenceStatus(nextStatus, nextAfk) {
   }
 }
 
+function announcePresenceStatus(effective) {
+  announcer.announcePolite(t('presence.announced', { status: presenceLabelFor(effective) }), {
+    dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  });
+}
+
 let lastPointerActivityAt = 0;
 const afkTracker = createAfkTracker({
   onAfkChange(nextAfk) {
     if (!self) return;
+    const prevEffective = resolveEffectivePresence(self.status, self.afk);
     sendPresenceStatus(self.status, nextAfk);
+    const nextEffective = resolveEffectivePresence(self.status, self.afk);
+    if (nextEffective !== prevEffective) announcePresenceStatus(nextEffective);
   },
 });
 
@@ -4393,7 +4399,7 @@ statusPicker?.addEventListener('click', (event) => {
   if (!isValidPresenceStatus(nextStatus)) return;
   markLocalActivity();
   sendPresenceStatus(nextStatus, false);
-  announcer.announcePolite(t('presence.announced', { status: presenceLabelFor(nextStatus) }));
+  announcePresenceStatus(nextStatus);
 });
 
 window.addEventListener('pointerdown', () => markLocalActivity(), { passive: true });
