@@ -299,10 +299,38 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .presence-card summary { display: flex; gap: 6px; align-items: center; padding: 9px 12px; cursor: pointer; font-size: 12px; }
 .presence-card summary::-webkit-details-marker { display: none; }
 .audio-quick-group { display: flex; align-items: center; gap: 5px; flex: none; }
-.online-dot { width: 7px; height: 7px; border-radius: 50%; background: #4de082; box-shadow: 0 0 8px #4de082a6; flex: none; transition: background-color 140ms ease, box-shadow 140ms ease; }
-.online-dot[data-presence="busy"] { background: #ffb554; box-shadow: 0 0 8px #ffb554a6; }
+.online-dot {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #4de082;
+  box-shadow: 0 0 8px #4de082a6;
+  flex: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.online-dot[data-presence="busy"] {
+  border-radius: 2.5px;
+  background: #ffb554;
+  box-shadow: 0 0 8px #ffb554a6;
+}
+.online-dot[data-presence="busy"]::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background: #2b1804;
+  transform: translate(-50%, -50%);
+}
 .online-dot[data-presence="away"],
-.online-dot[data-presence="afk"] { background: #a99b8c; box-shadow: none; }
+.online-dot[data-presence="afk"] {
+  background: transparent;
+  border: 2px solid #a99b8c;
+  box-shadow: none;
+}
 .chevron { color: var(--gold); align-self: center; }
 .roster-popover {
   position: absolute; z-index: 3; top: 100%; right: 0; min-width: min(420px, calc(100vw - 24px)); max-width: min(468px, calc(100vw - 24px));
@@ -924,6 +952,7 @@ body.in-world .webgl-notice { top: 76px; }
   .audio-quick-group { display: contents; }
   .presence-card, .audio-settings { position: static; }
   .presence-card summary { padding-inline: 6px; gap: 3px; }
+  #presence-status-pill { display: none; }
   #camera-toggle, #photo-toggle, .audio-quick-group > button, #quiet-toggle, .audio-settings summary, #leave { padding-inline: 5px; }
   .audio-popover {
     position: absolute; top: calc(100% + 6px); right: 0; left: auto; margin: 0;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   HIDDEN_AFK_MS,
@@ -9,7 +10,14 @@ import {
   PRESENCE_STATUSES,
   resolveEffectivePresence,
 } from '../shared/presence.js';
-import { createAfkTracker } from '../src/presence.js';
+import { createAnnouncer } from '../src/announcer.js';
+import { t } from '../src/i18n-core.js';
+import {
+  announcePresenceChange,
+  createAfkTracker,
+  PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  syncPresenceSummary,
+} from '../src/presence.js';
 
 function createFakeClock() {
   let current = 0;
@@ -159,4 +167,174 @@ test('AFK tracker triggers after 60s in a hidden tab and cancels if visible befo
   tracker.recordActivity();
   assert.equal(tracker.isAfk(), false);
   assert.deepEqual(events, [true, false]);
+});
+
+test('index.html collapsed presence summary marks decorative icons hidden and exposes status pill and sr-only text', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const summaryMatch = html.match(
+    /<details class="plaque presence-card">\s*<summary>([\s\S]*?)<\/summary>/,
+  );
+  assert.ok(summaryMatch, 'collapsed .presence-card > summary should exist in index.html');
+  const summaryHtml = summaryMatch[1];
+
+  assert.match(
+    summaryHtml,
+    /<span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"><\/span>/,
+    '#presence-dot should have aria-hidden="true"',
+  );
+  assert.match(
+    summaryHtml,
+    /<span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden><\/span>/,
+    '#presence-status-pill should use .presence-badge, aria-hidden="true", and hidden by default',
+  );
+  assert.match(
+    summaryHtml,
+    /<span id="presence-status-sr" class="sr-only">[^<]+<\/span>/,
+    '#presence-status-sr should have class="sr-only"',
+  );
+  assert.match(
+    summaryHtml,
+    /<span class="chevron" aria-hidden="true">⌄<\/span>/,
+    '.chevron should have aria-hidden="true"',
+  );
+});
+
+test('src/style.css defines distinct non-color shapes for busy/away/afk and hides status pill below 520px', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  assert.match(
+    css,
+    /\.online-dot\[data-presence="busy"\]\s*\{[^}]*border-radius:\s*2\.5px;/,
+    'busy state should use a rounded-square shape',
+  );
+  assert.match(
+    css,
+    /\.online-dot\[data-presence="busy"\]::after\s*\{[^}]*content:\s*''[^}]*width:\s*6px;[^}]*height:\s*2px;/,
+    'busy state should render a centered horizontal bar',
+  );
+  assert.match(
+    css,
+    /\.online-dot\[data-presence="away"\],\s*\.online-dot\[data-presence="afk"\]\s*\{[^}]*background:\s*transparent;[^}]*border:\s*2px solid #a99b8c;/,
+    'away and afk states should render as a hollow ring with transparent center and solid border',
+  );
+
+  const mobileMediaMatch = css.match(/@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMediaMatch, '@media (max-width: 520px) block should exist in src/style.css');
+  assert.match(
+    mobileMediaMatch[1],
+    /#presence-status-pill\s*\{\s*display:\s*none;\s*\}/,
+    '#presence-status-pill should be hidden at max-width: 520px to preserve compact reflow',
+  );
+});
+
+test('syncPresenceSummary updates dot, visible pill, and sr-only status text across English and Korean', () => {
+  const dot = { dataset: {}, title: '' };
+  const statusPill = { dataset: {}, hidden: true, textContent: '' };
+  const statusSr = { textContent: '' };
+
+  for (const locale of ['en', 'ko']) {
+    for (const effective of ['active', 'busy', 'away', 'afk']) {
+      const label = t(`presence.${effective}`, null, locale);
+      const badgeAria = t('presence.badgeAria', { status: label }, locale);
+      syncPresenceSummary(dot, statusPill, statusSr, effective, label, badgeAria);
+
+      assert.equal(dot.dataset.presence, effective);
+      assert.equal(dot.title, label);
+      assert.equal(statusSr.textContent, badgeAria);
+
+      if (effective === 'active') {
+        assert.equal(statusPill.hidden, true);
+        assert.equal(statusPill.textContent, '');
+        assert.equal(statusPill.dataset.presence, undefined);
+      } else {
+        assert.equal(statusPill.hidden, false);
+        assert.equal(statusPill.dataset.presence, effective);
+        assert.equal(statusPill.textContent, label);
+      }
+    }
+  }
+});
+
+test('AFK transitions announce politely only when effective presence changes and dedupe rapid transitions', () => {
+  const clock = createFakeClock();
+  const politeEl = { textContent: '' };
+  const frames = [];
+  const announcer = createAnnouncer({
+    politeEl,
+    scheduleFrame(fn) {
+      frames.push(fn);
+      return frames.length;
+    },
+    cancelFrame(id) {
+      frames[id - 1] = null;
+    },
+    now: clock.now,
+  });
+  const flushFrames = () => {
+    for (let i = 0; i < frames.length; i += 1) {
+      const fn = frames[i];
+      if (fn) {
+        frames[i] = null;
+        fn();
+      }
+    }
+  };
+
+  const self = { status: 'active', afk: false };
+  const announced = [];
+  const tracker = createAfkTracker({
+    idleMs: 180_000,
+    hiddenMs: 60_000,
+    onAfkChange(nextAfk) {
+      const prevEffective = resolveEffectivePresence(self.status, self.afk);
+      self.afk = nextAfk;
+      const nextEffective = resolveEffectivePresence(self.status, self.afk);
+      const label = t(`presence.${nextEffective}`, null, 'en');
+      const message = t('presence.announced', { status: label }, 'en');
+      if (announcePresenceChange(prevEffective, nextEffective, announcer, message)) {
+        announced.push(message);
+      }
+    },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    now: clock.now,
+    isHidden: () => false,
+  });
+
+  tracker.start();
+
+  // Active -> AFK announces politely
+  clock.advance(180_000);
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Status set to AFK');
+  assert.deepEqual(announced, ['Status set to AFK']);
+
+  // Returning from AFK + immediate manual click on Active deduplicates via PRESENCE_ANNOUNCE_DEDUPE_KEY
+  tracker.recordActivity();
+  const duplicateSent = announcer.announcePolite(
+    t('presence.announced', { status: t('presence.active', null, 'en') }, 'en'),
+    { dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY },
+  );
+  assert.equal(duplicateSent, false, 'duplicate Active announcement should be suppressed');
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Status set to Active');
+  assert.deepEqual(announced, ['Status set to AFK', 'Status set to Active']);
+
+  // Manual Busy or Away suppresses AFK announcements because effective presence does not change
+  for (const manualStatus of ['busy', 'away']) {
+    self.status = manualStatus;
+    self.afk = false;
+    clock.advance(180_000);
+    assert.equal(self.afk, true);
+    tracker.recordActivity();
+    assert.equal(self.afk, false);
+  }
+  assert.deepEqual(
+    announced,
+    ['Status set to AFK', 'Status set to Active'],
+    'busy/away users should not receive redundant AFK live-region announcements',
+  );
+
+  tracker.stop();
+  announcer.destroy();
 });

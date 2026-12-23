@@ -76,7 +76,7 @@ import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController, executeTickStep } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
-import { createAfkTracker } from './presence.js';
+import { createAfkTracker, PRESENCE_ANNOUNCE_DEDUPE_KEY, syncPresenceSummary } from './presence.js';
 import { createReconnectController } from './reconnect.js';
 import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
@@ -131,6 +131,8 @@ const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const presenceDot = get('presence-dot');
+const presenceStatusPill = get('presence-status-pill');
+const presenceStatusSr = get('presence-status-sr');
 const statusPicker = get('status-picker');
 const statusPickerButtons = statusPicker
   ? Array.from(statusPicker.querySelectorAll('[data-status]'))
@@ -2609,10 +2611,15 @@ function updateStatusPickerUI() {
   const status = normalizePresenceStatus(self?.status);
   const afk = Boolean(self?.afk);
   const effective = resolveEffectivePresence(status, afk);
-  if (presenceDot) {
-    presenceDot.dataset.presence = effective;
-    presenceDot.title = presenceLabelFor(effective);
-  }
+  const label = presenceLabelFor(effective);
+  syncPresenceSummary(
+    presenceDot,
+    presenceStatusPill,
+    presenceStatusSr,
+    effective,
+    label,
+    t('presence.badgeAria', { status: label }),
+  );
   for (const btn of statusPickerButtons) {
     const active = btn.dataset.status === status;
     btn.setAttribute('aria-pressed', String(active));
@@ -3081,11 +3088,20 @@ function sendPresenceStatus(nextStatus, nextAfk) {
   }
 }
 
+function announcePresenceStatus(effective) {
+  announcer.announcePolite(t('presence.announced', { status: presenceLabelFor(effective) }), {
+    dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  });
+}
+
 let lastPointerActivityAt = 0;
 const afkTracker = createAfkTracker({
   onAfkChange(nextAfk) {
     if (!self) return;
+    const prevEffective = resolveEffectivePresence(self.status, self.afk);
     sendPresenceStatus(self.status, nextAfk);
+    const nextEffective = resolveEffectivePresence(self.status, self.afk);
+    if (nextEffective !== prevEffective) announcePresenceStatus(nextEffective);
   },
 });
 
@@ -4393,7 +4409,7 @@ statusPicker?.addEventListener('click', (event) => {
   if (!isValidPresenceStatus(nextStatus)) return;
   markLocalActivity();
   sendPresenceStatus(nextStatus, false);
-  announcer.announcePolite(t('presence.announced', { status: presenceLabelFor(nextStatus) }));
+  announcePresenceStatus(nextStatus);
 });
 
 window.addEventListener('pointerdown', () => markLocalActivity(), { passive: true });

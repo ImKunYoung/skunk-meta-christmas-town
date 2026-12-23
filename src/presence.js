@@ -1,5 +1,26 @@
 import { HIDDEN_AFK_MS, IDLE_AFK_MS } from '../shared/presence.js';
 
+export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
+
+export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) {
+  if (dot) {
+    dot.dataset.presence = effective;
+    dot.title = label;
+  }
+  if (sr) sr.textContent = badgeAria;
+  if (!pill) return;
+  const active = effective === 'active';
+  pill.hidden = active;
+  pill.textContent = active ? '' : label;
+  if (active) delete pill.dataset.presence;
+  else pill.dataset.presence = effective;
+}
+
+export function announcePresenceChange(prev, next, announcer, message) {
+  if (!announcer || next === prev) return false;
+  return announcer.announcePolite(message, { dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY });
+}
+
 export function createAfkTracker({
   idleMs = IDLE_AFK_MS,
   hiddenMs = HIDDEN_AFK_MS,
