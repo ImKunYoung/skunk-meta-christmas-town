@@ -116,6 +116,8 @@ const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
 const touchControls = get('touch-controls');
+const touchPttButton = get('touch-ptt');
+const touchPttLabel = get('touch-ptt-label');
 const touchModeToggle = get('touch-mode-toggle');
 const navPad = get('nav-pad');
 const navPadToggle = get('nav-pad-toggle');
@@ -136,6 +138,11 @@ const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
 const voiceLabel = get('voice-label');
 const voiceRangeHint = get('voice-range-hint');
+const quietButton = get('quiet-toggle');
+const quietLabel = get('quiet-label');
+const settingsQuietButton = get('settings-quiet-toggle');
+const settingsQuietLabel = get('settings-quiet-label');
+const quietRosterHint = get('quiet-roster-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
@@ -184,6 +191,8 @@ const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
 const rosterRows = new Map();
+const blockedPeers = new Set();
+let quietMode = false;
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
@@ -519,6 +528,7 @@ function clearChatTarget() {
 }
 
 function startDirectMessage(id) {
+  if (blockedPeers.has(id)) return;
   const target = others.get(id);
   if (!target) return;
   setChatTarget(target);
@@ -579,12 +589,14 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
   updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
+  updateQuietModeUI();
   updateCameraUI();
   updatePhotoUI();
   updateTouchModeButton();
@@ -780,6 +792,39 @@ function syncVolumeControls() {
   micModeSelect.value = savedMicMode;
 }
 
+let touchPttPointerId = null;
+
+function syncMicModeOptionLabel() {
+  const pttOption = micModeSelect.querySelector('option[value="ptt"]');
+  if (!pttOption) return;
+  pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+}
+
+function releaseTouchPttHold(pointerId = touchPttPointerId) {
+  if (touchPttPointerId === null) return;
+  if (pointerId !== null && pointerId !== touchPttPointerId) return;
+  const activeId = touchPttPointerId;
+  touchPttPointerId = null;
+  try {
+    if (touchPttButton.hasPointerCapture?.(activeId)) {
+      touchPttButton.releasePointerCapture(activeId);
+    }
+  } catch {}
+  voice?.setPushToTalk(false);
+}
+
+function syncTouchPttUI() {
+  const visible = coarsePointer.matches && savedMicMode === 'ptt';
+  touchPttButton.hidden = !visible;
+  if (!visible && touchPttPointerId !== null) {
+    releaseTouchPttHold();
+  }
+  const isLive = micState === 'on';
+  touchPttButton.dataset.state = micState;
+  touchPttButton.setAttribute('aria-pressed', String(isLive));
+  touchPttLabel.textContent = isLive ? t('touch.pttLive') : t('touch.pttHold');
+}
+
 function updateMicHint() {
   if (!micHint) return;
   micHint.replaceChildren();
@@ -828,6 +873,99 @@ function updateVoiceButton() {
   voiceButton.dataset.state = on ? 'on' : 'off';
   voiceButton.setAttribute('aria-pressed', String(on));
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
+}
+
+function updateQuietModeUI() {
+  const on = Boolean(quietMode);
+  const state = on ? 'on' : 'off';
+  const ariaLabel = on ? t('hud.quietModeDisableAria') : t('hud.quietModeEnableAria');
+  if (quietButton) {
+    quietButton.dataset.state = state;
+    quietButton.setAttribute('aria-pressed', String(on));
+    quietButton.setAttribute('aria-label', ariaLabel);
+    quietButton.title = ariaLabel;
+  }
+  if (quietLabel) {
+    quietLabel.textContent = t('hud.quietMode');
+  }
+  if (settingsQuietButton) {
+    settingsQuietButton.dataset.state = state;
+    settingsQuietButton.setAttribute('aria-pressed', String(on));
+    settingsQuietButton.setAttribute('aria-label', ariaLabel);
+  }
+  if (settingsQuietLabel) {
+    settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
+  }
+  if (quietRosterHint) {
+    quietRosterHint.hidden = !on;
+    quietRosterHint.textContent = t('hud.quietRosterHint');
+  }
+}
+
+function setQuietMode(next, { syncServer = true, notify = true } = {}) {
+  const enabled = Boolean(next);
+  const changed = quietMode !== enabled;
+  quietMode = enabled;
+  if (self) self.quietMode = enabled;
+  voice?.setQuietMode?.(enabled);
+  world.setLocalQuietMode?.(enabled);
+  updateQuietModeUI();
+  if (self) updatePresence();
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'quiet_mode', enabled }));
+  }
+  if (notify && changed) {
+    const title = enabled ? t('quiet.toastOnTitle') : t('quiet.toastOffTitle');
+    const detail = enabled ? t('quiet.toastOnDetail') : t('quiet.toastOffDetail');
+    showToast(title, detail);
+    announcer.announcePolite(`${title}. ${detail}`);
+  }
+}
+
+function applyQuietState(id, enabled) {
+  const nextQuiet = Boolean(enabled);
+  if (self && self.id === id) {
+    if (self.quietMode === nextQuiet && quietMode === nextQuiet) return;
+    setQuietMode(nextQuiet, { syncServer: false, notify: false });
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (Boolean(peer.quietMode) === nextQuiet) return;
+  peer.quietMode = nextQuiet;
+  world.setQuietMode?.(id, nextQuiet);
+  updatePresence();
+}
+
+function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = {}) {
+  if (!id || (self && id === self.id)) return;
+  const blocked = Boolean(nextBlocked);
+  const changed = blockedPeers.has(id) !== blocked;
+  if (blocked) blockedPeers.add(id);
+  else blockedPeers.delete(id);
+  voice?.setPeerBlocked?.(id, blocked);
+  const peer = others.get(id);
+  if (blocked) {
+    world.clearBubble?.(id);
+    if (chatTarget && chatTarget.id === id) {
+      const targetName = peer?.name ?? chatTarget.name;
+      clearChatTarget();
+      showChatStatus(t('chat.recipientBlocked', { name: targetName }));
+    }
+  }
+  if (peer) syncVisitorMute(id);
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
+  }
+  if (self) updatePresence();
+  if (notify && changed && peer) {
+    const title = blocked
+      ? t('block.toastBlockedTitle', { name: peer.name })
+      : t('block.toastUnblockedTitle', { name: peer.name });
+    const detail = blocked ? t('block.toastBlockedDetail') : t('block.toastUnblockedDetail');
+    showToast(title, detail);
+    announcer.announcePolite(title);
+  }
 }
 
 const MIC_RECOVERY_GUIDES = {
@@ -880,7 +1018,7 @@ function renderMicStatus() {
     return;
   }
   if (micState === 'standby') {
-    const message = t('voice.pttStandby');
+    const message = coarsePointer.matches ? t('voice.pttStandbyTouch') : t('voice.pttStandby');
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -1128,6 +1266,9 @@ function cycleAction(delta = 1) {
 }
 
 coarsePointer.addEventListener?.('change', () => {
+  syncMicModeOptionLabel();
+  syncTouchPttUI();
+  renderMicStatus();
   if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 });
 
@@ -1773,12 +1914,27 @@ function locateVisitor(id) {
 function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
+  const blocked = !own && blockedPeers.has(player.id);
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
-  const speaking = Boolean(micOn && player.speaking && !muted);
+  const quiet = Boolean(player.quietMode);
+  const speaking = Boolean(micOn && player.speaking && !muted && !blocked);
   row.item.dataset.mic = String(micOn);
   row.item.dataset.speaking = String(speaking);
   row.item.dataset.muted = String(muted);
-  if (muted) {
+  row.item.dataset.blocked = String(blocked);
+  row.item.dataset.quiet = String(quiet);
+  if (row.quietBadge) {
+    row.quietBadge.hidden = !quiet || blocked;
+    if (row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
+  }
+  if (row.blockedBadge) {
+    row.blockedBadge.hidden = !blocked;
+    row.blockedBadge.textContent = t('roster.blockedBadge');
+  }
+  if (blocked) {
+    row.voiceBadge.removeAttribute('aria-label');
+    row.voiceBadge.setAttribute('aria-hidden', 'true');
+  } else if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
@@ -1795,22 +1951,48 @@ function updateRosterRowVoice(row, player) {
     const label = muted
       ? t('hud.unmutePeerAria', { name: player.name })
       : t('hud.mutePeerAria', { name: player.name });
+    row.muteButton.hidden = blocked;
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
     row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
   }
+  if (row.blockButton) {
+    const label = blocked
+      ? t('roster.unblockAria', { name: player.name })
+      : t('roster.blockAria', { name: player.name });
+    row.blockButton.setAttribute('aria-pressed', String(blocked));
+    row.blockButton.setAttribute('aria-label', label);
+    row.blockButton.title = label;
+    row.blockButton.textContent = blocked ? t('roster.unblock') : t('roster.block');
+  }
   if (row.locateBtn) {
+    row.locateBtn.hidden = blocked;
     row.locateBtn.textContent = t('hud.locate');
     row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+  }
+  if (row.jumpBtn) {
+    row.jumpBtn.hidden = blocked;
+    row.jumpBtn.textContent = t('teleport.jumpTo');
+    row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+  }
+  if (row.messageBtn) {
+    row.messageBtn.disabled = blocked;
+    row.messageBtn.textContent = t('roster.message');
+    row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
   }
 }
 
 function syncVisitorMute(id) {
   const peer = others.get(id);
   if (!peer) return;
-  const muted = Boolean(voice?.isPeerMuted?.(id));
-  world.setVoice(id, { mic: Boolean(peer.mic), speaking: Boolean(peer.speaking), muted });
+  const blocked = blockedPeers.has(id);
+  const muted = Boolean(voice?.isPeerMuted?.(id)) || blocked;
+  world.setVoice(id, {
+    mic: Boolean(peer.mic),
+    speaking: Boolean(peer.speaking && !blocked),
+    muted,
+  });
   const row = rosterRows.get(id);
   if (row) updateRosterRowVoice(row, peer);
 }
@@ -1821,6 +2003,9 @@ function visitorRow(player, own) {
   item.dataset.playerId = player.id;
   if (own) item.dataset.own = 'true';
 
+  const mainRow = document.createElement('div');
+  mainRow.className = 'roster-main';
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'roster-btn';
@@ -1829,13 +2014,26 @@ function visitorRow(player, own) {
   dot.style.setProperty('--avatar-color', player.color);
   const info = document.createElement('span');
   info.className = 'roster-info';
+  const nameRow = document.createElement('span');
+  nameRow.className = 'roster-name-row';
   const nameEl = document.createElement('span');
   nameEl.className = 'roster-name';
   nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
+  nameRow.append(nameEl);
+
+  let blockedBadge = null;
+  if (!own) {
+    blockedBadge = document.createElement('span');
+    blockedBadge.className = 'roster-blocked-badge';
+    blockedBadge.textContent = t('roster.blockedBadge');
+    blockedBadge.hidden = true;
+    nameRow.append(blockedBadge);
+  }
+
   const areaEl = document.createElement('span');
   areaEl.className = 'roster-district';
   areaEl.textContent = areaFor(player, own);
-  info.append(nameEl, areaEl);
+  info.append(nameRow, areaEl);
   btn.append(dot, info);
   btn.addEventListener('click', () => {
     overlayManager.open('district-map', {
@@ -1845,6 +2043,13 @@ function visitorRow(player, own) {
     });
   });
 
+  const quietBadge = document.createElement('span');
+  quietBadge.className = 'roster-quiet-badge';
+  quietBadge.hidden = true;
+  const quietBadgeText = document.createElement('span');
+  quietBadgeText.textContent = t('hud.quietBadge');
+  quietBadge.append(voiceBadgeIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
+
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
   voiceBadge.append(
@@ -1852,19 +2057,31 @@ function visitorRow(player, own) {
     voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
   );
 
-  item.append(btn, voiceBadge);
+  mainRow.append(btn, quietBadge, voiceBadge);
+  item.append(mainRow);
 
   let muteButton = null;
+  let blockButton = null;
   let locateBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
   if (!own) {
+    const actions = document.createElement('div');
+    actions.className = 'roster-actions';
+
     muteButton = document.createElement('button');
     muteButton.type = 'button';
     muteButton.className = 'roster-mute';
     muteButton.addEventListener('click', () => {
       voice?.togglePeerMuted?.(player.id);
       syncVisitorMute(player.id);
+    });
+
+    blockButton = document.createElement('button');
+    blockButton.type = 'button';
+    blockButton.className = 'roster-block';
+    blockButton.addEventListener('click', () => {
+      setPeerBlocked(player.id, !blockedPeers.has(player.id));
     });
 
     locateBtn = document.createElement('button');
@@ -1891,9 +2108,23 @@ function visitorRow(player, own) {
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
-    item.append(muteButton, locateBtn, jumpBtn, messageBtn);
+    actions.append(muteButton, blockButton, locateBtn, jumpBtn, messageBtn);
+    item.append(actions);
   }
-  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn, jumpBtn, messageBtn };
+  const row = {
+    item,
+    nameEl,
+    areaEl,
+    voiceBadge,
+    quietBadge,
+    quietBadgeText,
+    blockedBadge,
+    muteButton,
+    blockButton,
+    locateBtn,
+    jumpBtn,
+    messageBtn,
+  };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -2040,10 +2271,11 @@ function applyVoiceState(id, mic, speaking) {
   if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
   peer.mic = nextMic;
   peer.speaking = nextSpeaking;
+  const blocked = blockedPeers.has(id);
   world.setVoice(id, {
     mic: peer.mic,
-    speaking: peer.speaking,
-    muted: Boolean(voice?.isPeerMuted?.(id)),
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
   });
   updatePresence();
 }
@@ -2332,18 +2564,44 @@ function arrive(packet, isReconnect = false) {
     setNavPadOpen(false);
   }
   self = packet.self;
+  quietMode = Boolean(self.quietMode);
+  blockedPeers.clear();
+  if (Array.isArray(packet.blockedIds)) {
+    for (const blockedId of packet.blockedIds) {
+      if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
+        blockedPeers.add(blockedId);
+      }
+    }
+  }
+  voice?.setQuietMode?.(quietMode);
+  voice?.setBlockedPeers?.(blockedPeers);
   world.setLocalPlayer(self);
+  world.setLocalQuietMode?.(quietMode);
+  updateQuietModeUI();
   updateCameraUI();
   updatePhotoUI();
   for (const player of packet.players) {
     others.set(player.id, player);
     world.add(player);
+    world.setQuietMode?.(player.id, Boolean(player.quietMode));
+    if (blockedPeers.has(player.id)) {
+      world.setVoice(player.id, {
+        mic: Boolean(player.mic),
+        speaking: false,
+        muted: true,
+      });
+    }
   }
-  if (isReconnect && chatTarget && !others.has(chatTarget.id)) {
+  if (
+    isReconnect &&
+    chatTarget &&
+    (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
+  ) {
     clearChatTarget();
   }
   if (Array.isArray(packet.history)) {
     for (const entry of packet.history) {
+      if (entry.id && blockedPeers.has(entry.id)) continue;
       const key = chatMessageKey(entry);
       if (renderedChatKeys.has(key)) continue;
       say(entry, { fromHistory: true });
@@ -2410,6 +2668,7 @@ function showMic(state, message = '', messageKey = null) {
     }
   }
   renderMicStatus();
+  syncTouchPttUI();
   if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
@@ -2484,9 +2743,12 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice = undefined;
   voiceInitPromise = null;
   voiceBlocked = false;
+  quietMode = false;
+  blockedPeers.clear();
   micMessage = '';
   micMessageKey = null;
   updateVoiceButton();
+  updateQuietModeUI();
   renderMicStatus();
   sessionName = '';
   self = undefined;
@@ -2560,6 +2822,8 @@ function initVoiceForConnection(connection) {
       });
       voice.setVolume(voiceVolume);
       voice.setMode(savedMicMode);
+      voice.setQuietMode(quietMode);
+      voice.setBlockedPeers(blockedPeers);
       if (voiceMuted && !voice.muted) voice.toggleMute();
       if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
       if (!socket && self) {
@@ -2641,6 +2905,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
       case 'join':
         others.set(packet.player.id, packet.player);
         world.add(packet.player);
+        world.setQuietMode?.(packet.player.id, Boolean(packet.player.quietMode));
+        if (blockedPeers.has(packet.player.id)) {
+          world.setVoice(packet.player.id, {
+            mic: Boolean(packet.player.mic),
+            speaking: false,
+            muted: true,
+          });
+        }
         updatePresence();
         break;
       case 'move': {
@@ -2678,6 +2950,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
       }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
+        break;
+      case 'quiet_mode':
+        applyQuietState(packet.id, packet.enabled);
+        break;
+      case 'block_peer':
+        if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
+          setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
+        }
         break;
       case 'leave': {
         voice?.forget(packet.id);
@@ -2752,6 +3032,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
           detail = t('teleport.cooldownDetail', { seconds });
         } else if (packet.reason === 'player_not_found') {
           detail = t('teleport.playerUnavailableDetail');
+        } else if (packet.reason === 'target_unavailable') {
+          detail = t('teleport.targetUnavailableDetail');
         } else if (packet.reason === 'target_in_transit') {
           detail = t('teleport.targetInTransitDetail');
         } else {
@@ -2761,9 +3043,11 @@ function connectRoom(name, { isReconnect = false } = {}) {
         break;
       }
       case 'chat':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         say(packet);
         break;
       case 'emote':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         if (packet.id && self && packet.id === self.id) {
           world.triggerLocalEmote(packet.emote);
           if (world.cameraMode === 'third-person') {
@@ -2782,6 +3066,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
         if (packet.code === 'recipient_offline') {
           clearChatTarget();
           showChatStatus(t('chat.recipientOffline'));
+        } else if (packet.code === 'recipient_unavailable') {
+          showChatStatus(t('chat.recipientUnavailable'));
         } else if (packet.message) {
           showChatStatus(packet.message);
         }
@@ -2831,6 +3117,15 @@ voiceButton.addEventListener('click', (event) => {
   updateVoiceButton();
   releaseHudFocus(event);
 });
+quietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+settingsQuietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+updateQuietModeUI();
 shortcutsButton.addEventListener('click', (event) => {
   setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
   releaseHudFocus(event);
@@ -2859,8 +3154,10 @@ voiceVolumeInput.addEventListener('input', () => {
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  if (savedMicMode !== 'ptt') releaseTouchPttHold();
   voice?.setMode(savedMicMode);
   updateMicHint();
+  syncTouchPttUI();
 });
 micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
@@ -3215,11 +3512,37 @@ for (const btn of navPadButtons) {
   });
 }
 
+touchPttButton.addEventListener('pointerdown', (event) => {
+  if (!self || savedMicMode !== 'ptt' || touchPttPointerId !== null || event.button !== 0) return;
+  event.preventDefault();
+  if (document.activeElement === chatInput) chatInput.blur();
+  touchPttPointerId = event.pointerId;
+  try {
+    touchPttButton.setPointerCapture?.(event.pointerId);
+  } catch {}
+  if (voice) {
+    voice.setPushToTalk(true);
+  } else {
+    void voiceInitPromise?.then((v) => {
+      if (v && touchPttPointerId === event.pointerId) v.setPushToTalk(true);
+    });
+  }
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  touchPttButton.addEventListener(type, (event) => {
+    releaseTouchPttHold(event.pointerId);
+  });
+}
+touchPttButton.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+});
+
 function clearInput() {
   keys.clear();
   releasePadHolds();
   releaseStick();
   releaseLook();
+  releaseTouchPttHold();
   voice?.setPushToTalk(false);
 }
 
@@ -3244,7 +3567,9 @@ function releaseStick() {
   const { id } = stick;
   stick = undefined;
   joystickThumb.style.translate = '';
-  if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  try {
+    if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  } catch {}
 }
 
 joystick.addEventListener('pointerdown', (event) => {
@@ -3252,7 +3577,9 @@ joystick.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
   const rect = joystick.getBoundingClientRect();
-  joystick.setPointerCapture(event.pointerId);
+  try {
+    joystick.setPointerCapture?.(event.pointerId);
+  } catch {}
   stick = {
     id: event.pointerId,
     x: rect.left + rect.width / 2,
