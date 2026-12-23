@@ -348,8 +348,20 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="quiet-label"[^>]*data-i18n="hud\.quietMode"/,
     },
     {
-      name: '#settings-quiet-label',
-      re: /<span[^>]*id="settings-quiet-label"[^>]*data-i18n="hud\.quietMode"/,
+      name: '.settings-tabs',
+      re: /<div[^>]*class="settings-tabs"[^>]*role="tablist"[^>]*data-i18n-aria-label="hud\.settingsTabsAria"/,
+    },
+    {
+      name: '#settings-tab-general',
+      re: /<button[^>]*id="settings-tab-general"[^>]*data-i18n="hud\.settingsTabGeneral"/,
+    },
+    {
+      name: '#settings-tab-audio',
+      re: /<button[^>]*id="settings-tab-audio"[^>]*data-i18n="hud\.settingsTabAudio"/,
+    },
+    {
+      name: '#settings-tab-display',
+      re: /<button[^>]*id="settings-tab-display"[^>]*data-i18n="hud\.settingsTabDisplay"/,
     },
     {
       name: '#shortcuts-label',
@@ -533,7 +545,6 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     'mic-toggle',
     'shortcuts-toggle',
     'quiet-toggle',
-    'settings-quiet-toggle',
     'mic-test-toggle',
     'motion-toggle',
     'camera-toggle',
@@ -584,20 +595,25 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
 
-  // 1. Verify #settings-quiet-toggle uses G211 (no aria-label override in HTML or main.js).
-  const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
-  assert.ok(settingsQuietMatch, 'Expected #settings-quiet-toggle in index.html');
+  // 1. Verify #quiet-toggle is the sole Quiet mode control and uses G211 (no aria-label override).
+  assert.doesNotMatch(
+    html,
+    /\bid="settings-quiet-toggle"/,
+    '#settings-quiet-toggle duplicate must not exist in index.html',
+  );
+  const quietMatch = html.match(/<button\b[^>]*\bid="quiet-toggle"[^>]*>/);
+  assert.ok(quietMatch, 'Expected #quiet-toggle in index.html');
   assert.ok(
-    !/\baria-label=/.test(settingsQuietMatch[0]),
-    '#settings-quiet-toggle must not declare aria-label (Technique G211)',
+    !/\baria-label=/.test(quietMatch[0]),
+    '#quiet-toggle must not declare aria-label (Technique G211)',
   );
   assert.ok(
-    !/\bdata-i18n-aria-label=/.test(settingsQuietMatch[0]),
-    '#settings-quiet-toggle must not declare data-i18n-aria-label (Technique G211)',
+    !/\bdata-i18n-aria-label=/.test(quietMatch[0]),
+    '#quiet-toggle must not declare data-i18n-aria-label (Technique G211)',
   );
   assert.ok(
-    !/settingsQuietButton\.setAttribute\(['"]aria-label['"]/.test(mainSrc),
-    'updateQuietModeUI() must not set aria-label on settingsQuietButton',
+    !/quietButton\.setAttribute\(['"]aria-label['"]/.test(mainSrc),
+    'updateQuietModeUI() must not set aria-label on quietButton',
   );
 
   // 2. Scan every <button> and <summary> in index.html that carries data-i18n-aria-label.

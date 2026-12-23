@@ -550,6 +550,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   // Repeated KeyV events and select-focused KeyV events must be ignored; sliders update state and storage.
   const audioSettings = page.locator('#audio-settings');
   await audioSettings.locator('summary').dispatchEvent('click');
+  await page.locator('#settings-tab-audio').dispatchEvent('click');
   const mixerCheck = await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     const select = document.querySelector('#mic-device');
