@@ -63,12 +63,12 @@ export async function joinVisitor(
     name,
     origin,
     gotoOptions,
-    joinReadyTimeout = 28_000,
+    readyTimeout = 20_000,
+    joinReadyTimeout = Math.max(28_000, readyTimeout),
     clickStrategy = 'click',
     clickTimeout,
     readyLocator = page.locator('#hud'),
     readyState = 'visible',
-    readyTimeout = 20_000,
   },
 ) {
   if (origin !== undefined) {
