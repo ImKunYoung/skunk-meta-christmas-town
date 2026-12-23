@@ -156,6 +156,7 @@ export function createDistrictMap({
   const modalVisitorsLayer = get('modal-map-visitors');
   const modalWaypointLayer = get('modal-map-waypoint');
   const modalSelfGroup = get('modal-map-self');
+  const modalSelfArrow = modalSelfGroup?.querySelector('.self-arrow') ?? null;
   const filterBar = get('map-filter-bar');
   const zoomInBtn = get('map-zoom-in');
   const zoomOutBtn = get('map-zoom-out');
@@ -680,17 +681,18 @@ export function createDistrictMap({
     return false;
   }
 
-  function syncSelf() {
+  function syncSelf({ positionChanged = true } = {}) {
     const self = getSelf();
     if (!self) return;
-    const deg = ((self.angle * 180) / Math.PI).toFixed(1);
-    modalSelfGroup.setAttribute(
-      'transform',
-      `translate(${self.x.toFixed(2)} ${(-self.north).toFixed(2)})`,
-    );
-    const arrow = modalSelfGroup.querySelector('.self-arrow');
-    if (arrow) arrow.setAttribute('transform', `rotate(${deg})`);
-    checkWaypointReached();
+    if (!modal.hidden) {
+      const deg = ((self.angle * 180) / Math.PI).toFixed(1);
+      modalSelfGroup.setAttribute(
+        'transform',
+        `translate(${self.x.toFixed(2)} ${(-self.north).toFixed(2)})`,
+      );
+      if (modalSelfArrow) modalSelfArrow.setAttribute('transform', `rotate(${deg})`);
+    }
+    if (positionChanged) checkWaypointReached();
   }
 
   function syncVisitors() {
