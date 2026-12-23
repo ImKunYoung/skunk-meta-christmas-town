@@ -14,6 +14,7 @@ import {
   resolveJournalEmptyKey,
 } from './search.js';
 import { createSearchFieldController } from './search-field.js';
+import { formatMinimapWaypointLabel } from './wayfinding.js';
 
 export function isLiveRegionElement(el) {
   if (!el) return false;
@@ -215,7 +216,10 @@ export function createDistrictMap({
   onOpen,
   onClose,
   onWaypointReached,
+  onWaypointChange = null,
   onTeleport,
+  isFollowingVisitor = null,
+  onToggleFollow = null,
   announcer = null,
 }) {
   const isBlocked = (id) =>
@@ -250,6 +254,7 @@ export function createDistrictMap({
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
   const detailExtra = get('map-detail-extra');
+  const detailFollowBtn = get('map-detail-follow');
   const detailWarpBtn = get('map-detail-warp');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
@@ -962,6 +967,27 @@ export function createDistrictMap({
     );
     detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
 
+    if (detailFollowBtn) {
+      if (selectedPin.kind === 'visitor' && !isBlocked(selectedPin.id)) {
+        const following = Boolean(isFollowingVisitor?.(selectedPin.id));
+        detailFollowBtn.hidden = false;
+        detailFollowBtn.classList.toggle('is-active', following);
+        setAttrIfChanged(detailFollowBtn, 'aria-pressed', String(following));
+        setTextIfChanged(detailFollowBtn, following ? t('follow.active') : t('follow.action'));
+        setAttrIfChanged(
+          detailFollowBtn,
+          'aria-label',
+          following
+            ? t('follow.activeAria', { name: selectedPin.title })
+            : t('follow.actionAria', { name: selectedPin.title }),
+        );
+      } else {
+        detailFollowBtn.hidden = true;
+        detailFollowBtn.classList.remove('is-active');
+        setAttrIfChanged(detailFollowBtn, 'aria-pressed', 'false');
+      }
+    }
+
     if (detailWarpBtn) {
       if (selectedPin.kind === 'spot') {
         detailWarpBtn.hidden = false;
@@ -1129,10 +1155,28 @@ export function createDistrictMap({
     );
   }
 
+  function syncRouteWaypointLabel() {
+    if (!routeWaypointLabel) return;
+    if (!waypoint) {
+      setTextIfChanged(routeWaypointLabel, '');
+      routeWaypointLabel.hidden = true;
+      return;
+    }
+    const self = getSelf();
+    const dist = self ? Math.hypot(waypoint.x - self.x, waypoint.north - self.north) : Number.NaN;
+    setTextIfChanged(routeWaypointLabel, formatMinimapWaypointLabel(waypoint.title, dist));
+    routeWaypointLabel.hidden = false;
+  }
+
   function setWaypoint(target) {
-    waypoint = target;
+    if (!target) {
+      clearWaypoint();
+      return;
+    }
+    waypoint = { ...target };
     renderWaypoint();
     renderDetailCard();
+    onWaypointChange?.(waypoint);
   }
 
   function clearWaypoint() {
@@ -1140,19 +1184,17 @@ export function createDistrictMap({
     waypoint = null;
     renderWaypoint();
     renderDetailCard();
+    onWaypointChange?.(null);
   }
 
   function renderWaypoint() {
     modalWaypointLayer.replaceChildren();
     miniWaypoint.replaceChildren();
     if (!waypoint) {
-      if (routeWaypointLabel) {
-        routeWaypointLabel.textContent = '';
-        routeWaypointLabel.hidden = true;
-      }
+      syncRouteWaypointLabel();
       return;
     }
-    const { x, north, title } = waypoint;
+    const { x, north } = waypoint;
     // Modal waypoint beacon (non-flipped coordinates)
     const modalGroup = svgEl('g', {
       class: 'map-waypoint-marker',
@@ -1181,15 +1223,15 @@ export function createDistrictMap({
         r: '4.5',
       }),
     );
-    if (routeWaypointLabel) {
-      routeWaypointLabel.textContent = `✦ ${title.split(' · ')[0]}`;
-      routeWaypointLabel.hidden = false;
-    }
+    syncRouteWaypointLabel();
   }
 
   function checkWaypointReached() {
     const self = getSelf();
     if (!waypoint || !self) return false;
+    if (waypoint.kind === 'visitor' && isFollowingVisitor?.(waypoint.id)) {
+      return false;
+    }
     const dist = Math.hypot(self.x - waypoint.x, self.north - waypoint.north);
     const floorDiff = Math.abs((self.floor ?? 0) - (waypoint.floor ?? 0));
     if (dist <= WAYPOINT_REACH_DIST && floorDiff <= WAYPOINT_REACH_FLOOR) {
@@ -1212,7 +1254,11 @@ export function createDistrictMap({
       );
       if (modalSelfArrow) modalSelfArrow.setAttribute('transform', `rotate(${deg})`);
     }
-    if (positionChanged) checkWaypointReached();
+    if (positionChanged) {
+      if (!checkWaypointReached() && waypoint) {
+        syncRouteWaypointLabel();
+      }
+    }
   }
 
   function createVisitorEntry(player) {
@@ -1378,6 +1424,7 @@ export function createDistrictMap({
     waypoint.floor = player.floor;
     waypoint.title = player.name;
     renderWaypoint();
+    onWaypointChange?.(waypoint);
   }
 
   function syncTrackedVisitorDetail(player) {
@@ -2219,6 +2266,12 @@ export function createDistrictMap({
   mapStage.addEventListener('pointerup', endPan);
   mapStage.addEventListener('pointercancel', endPan);
 
+  detailFollowBtn?.addEventListener('click', () => {
+    if (selectedPin?.kind !== 'visitor' || isBlocked(selectedPin.id)) return;
+    onToggleFollow?.(selectedPin.id);
+    renderDetailCard();
+  });
+
   detailWarpBtn?.addEventListener('click', () => {
     if (!selectedPin || detailWarpBtn.disabled) return;
     if (selectedPin.kind === 'spot') {
@@ -2503,6 +2556,10 @@ export function createDistrictMap({
     flushVisitorMoves,
     syncProgress,
     refreshLocale,
+    refreshFollowState() {
+      if (selectedPin) renderDetailCard();
+    },
+    setWaypoint,
     clearWaypoint,
     getWaypoint: () => waypoint,
     checkWaypointReached,
