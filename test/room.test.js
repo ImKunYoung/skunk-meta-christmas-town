@@ -2889,3 +2889,142 @@ test('reconnecting with resumeToken preserves quietMode and blockedIds across di
   const tpErr = await b.take('teleport_rejected');
   assert.equal(tpErr.reason, 'target_unavailable');
 });
+
+test('Quiet Mode hosts are skipped by invite.hostId and fall back to spot or default spawn until disabled', async (t) => {
+  let fakeNow = 150_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+  const advanceClock = (ms) => {
+    fakeNow += ms;
+  };
+
+  const { origin } = await start(t, 0, null, {
+    maxConnectionsPerIp: 12,
+    maxPlayersPerIp: 12,
+    joinRateIntervalMs: 0,
+    teleportIntervalMs: 0,
+    moveFlushIntervalMs: 1,
+  });
+
+  const isBridgeSpawn = (pose) =>
+    spawns.some(([sx, sn]) => Math.hypot(pose.x - sx, pose.north - sn) < 1e-4);
+
+  const host = await connect(origin, 'QuietHost');
+  const observer = await connect(origin, 'Observer');
+  await host.take('join');
+
+  // Move host away from spawn and enable Quiet Mode.
+  host.send({ type: 'teleport', targetType: 'spot', spotId: 'guitar-bazaar' });
+  const hostTp = await host.take('teleport');
+  const hostPose = { x: hostTp.x, north: hostTp.north, floor: hostTp.floor };
+
+  host.send({ type: 'quiet_mode', enabled: true });
+  await host.take('quiet_mode');
+  await observer.take('quiet_mode');
+
+  // Direct player teleport is rejected while Quiet Mode is active.
+  observer.send({ type: 'teleport', targetType: 'player', playerId: host.welcome.self.id });
+  const tpErr = await observer.take('teleport_rejected');
+  assert.equal(tpErr.reason, 'target_unavailable');
+
+  // Joining with invite.hostId only must NOT spawn near the Quiet Mode host.
+  const inviteProbe = await connect(origin, 'InviteProbe', undefined, undefined, {
+    hostId: host.welcome.self.id,
+  });
+  const probePose = inviteProbe.welcome.self;
+  assert.ok(canStand(probePose.x, probePose.north, probePose.floor));
+  const probeDist = Math.hypot(probePose.x - hostPose.x, probePose.north - hostPose.north);
+  assert.ok(probeDist > 4.0, `expected InviteProbe > 4.0 m from Quiet Mode host, got ${probeDist}`);
+  assert.ok(
+    isBridgeSpawn(probePose),
+    'host-only invite to Quiet Mode host should fall back to default bridge spawn',
+  );
+
+  // Joining with invite.hostId + spotId falls back neutrally to spotId.
+  const summitSpot = spots.find((spot) => spot.id === 'starlight-summit');
+  const spotFallback = await connect(origin, 'SpotFallback', undefined, undefined, {
+    hostId: host.welcome.self.id,
+    spotId: 'starlight-summit',
+  });
+  const sfPose = spotFallback.welcome.self;
+  assert.ok(canStand(sfPose.x, sfPose.north, sfPose.floor));
+  assert.ok(
+    Math.hypot(sfPose.x - summitSpot.x, sfPose.north - summitSpot.north) <= 3.6,
+    'invite with Quiet Mode hostId + spotId should fall back to spotId',
+  );
+  assert.ok(
+    Math.hypot(sfPose.x - hostPose.x, sfPose.north - hostPose.north) > 4.0,
+    'spot fallback should stay away from Quiet Mode host',
+  );
+
+  // Disabling Quiet Mode restores normal invite.hostId spawning beside the host.
+  host.send({ type: 'quiet_mode', enabled: false });
+  await host.take('quiet_mode');
+  await observer.take('quiet_mode');
+
+  const normalGuest = await connect(origin, 'NormalGuest', undefined, undefined, {
+    hostId: host.welcome.self.id,
+  });
+  const ngPose = normalGuest.welcome.self;
+  assert.ok(canStand(ngPose.x, ngPose.north, ngPose.floor));
+  const normalDist = Math.hypot(ngPose.x - hostPose.x, ngPose.north - hostPose.north);
+  assert.ok(
+    normalDist > 0.85 && normalDist <= 3.6,
+    `expected guest beside host after disabling Quiet Mode, got ${normalDist} m`,
+  );
+
+  // Host riding transit while in Quiet Mode must not spawn invited guests at the transit platform.
+  const rider = await connect(origin, 'QuietTransitHost');
+  await walkWaypoints(rider, observer, CROWN_HUB_WAYPOINTS, advanceClock);
+  const cable = getTransitVehicle('teleferico-norte-0');
+  advanceClock(500);
+  rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
+  const [rx, rn, rf] = cable.sampler.getPointAt(0.05);
+  rider.send({
+    type: 'transit',
+    mode: 'ride',
+    x: rx,
+    north: rn,
+    floor: rf + CABLE_CABIN_OFFSET_Y,
+    angle: 0.2,
+  });
+  await observer.takeMove(rider.welcome.self.id);
+
+  rider.send({ type: 'quiet_mode', enabled: true });
+  await rider.take('quiet_mode');
+  await observer.take('quiet_mode');
+
+  const quietTransitGuest = await connect(origin, 'QuietTransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const qtgPose = quietTransitGuest.welcome.self;
+  assert.ok(canStand(qtgPose.x, qtgPose.north, qtgPose.floor));
+  assert.ok(
+    isBridgeSpawn(qtgPose),
+    'invite to Quiet Mode host riding transit should fall back to default bridge spawn',
+  );
+  const quietMinPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(qtgPose.x - p.x, qtgPose.north - p.north)),
+  );
+  assert.ok(
+    quietMinPlatDist > 4.0,
+    `expected guest far from transit platform while host is in Quiet Mode, got ${quietMinPlatDist} m`,
+  );
+
+  // Disabling Quiet Mode while riding transit restores spawning at the nearest transit platform.
+  rider.send({ type: 'quiet_mode', enabled: false });
+  await rider.take('quiet_mode');
+  await observer.take('quiet_mode');
+
+  const activeTransitGuest = await connect(origin, 'ActiveTransitGuest', undefined, undefined, {
+    hostId: rider.welcome.self.id,
+  });
+  const atgPose = activeTransitGuest.welcome.self;
+  assert.ok(canStand(atgPose.x, atgPose.north, atgPose.floor));
+  const activeMinPlatDist = Math.min(
+    ...cable.platforms.map((p) => Math.hypot(atgPose.x - p.x, atgPose.north - p.north)),
+  );
+  assert.ok(
+    activeMinPlatDist <= 3.6,
+    `expected guest at nearest transit platform after disabling Quiet Mode, got ${activeMinPlatDist} m`,
+  );
+});
