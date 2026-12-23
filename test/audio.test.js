@@ -943,3 +943,86 @@ test('playFootstep applies surface table filter settings, gain envelopes, heel t
     Math.random = originalRandom;
   }
 });
+
+test('setOutputDevice routes AudioContext via setSinkId, falls back on NotFoundError, and degrades cleanly when unsupported', async () => {
+  const { withMockWindow } = createMockAudioEnv();
+  await withMockWindow(async (env) => {
+    // Initially MockAudioContext has no setSinkId -> unsupported browser degradation.
+    const unsupportedAudio = createCocoAudio();
+    assert.equal(unsupportedAudio.supportsOutputDevice, false);
+    const noSupport = await unsupportedAudio.setOutputDevice('spk-bt');
+    assert.deepEqual(noSupport, { supported: false, deviceId: '', fallback: false });
+
+    // Add setSinkId to MockAudioContext prototype to simulate Chrome/Edge.
+    const sinkCalls = [];
+    const MockCtor = globalThis.window.AudioContext;
+    MockCtor.prototype.setSinkId = async function (id) {
+      sinkCalls.push(id);
+      if (id === 'spk-missing') {
+        const err = new Error('Requested output device not found');
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      this.sinkId = id;
+    };
+
+    const audio = createCocoAudio();
+    assert.equal(audio.supportsOutputDevice, true);
+
+    // Setting output device before unlock stores it and applies it once unlock() creates ctx.
+    const preUnlock = await audio.setOutputDevice('spk-bt');
+    assert.deepEqual(preUnlock, { supported: true, deviceId: 'spk-bt', fallback: false });
+    assert.equal(audio.outputDeviceId, 'spk-bt');
+    audio.unlock();
+    await Promise.resolve();
+    assert.deepEqual(sinkCalls, ['spk-bt']);
+    assert.equal(env.ctx.sinkId, 'spk-bt');
+
+    // Selecting a disconnected device falls back cleanly to default ('').
+    const fallback = await audio.setOutputDevice('spk-missing');
+    assert.equal(fallback.supported, true);
+    assert.equal(fallback.deviceId, '');
+    assert.equal(fallback.fallback, true);
+    assert.equal(audio.outputDeviceId, '');
+    assert.deepEqual(sinkCalls, ['spk-bt', 'spk-missing', '']);
+    assert.equal(env.ctx.sinkId, '');
+  });
+});
+
+test('playTestTone schedules an audible chime directly to destination even when park music is muted and cleans up nodes', async () => {
+  const { withMockWindow } = createMockAudioEnv();
+  await withMockWindow(async (env) => {
+    const audio = createCocoAudio();
+    audio.unlock();
+    audio.setMuted(true);
+    assert.equal(audio.muted, true);
+
+    const startsBefore = env.ctx.oscillatorStarts;
+    const nodesBefore = env.nodes.length;
+    const played = await audio.playTestTone();
+    assert.equal(played, true);
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsBefore + 3,
+      'expected 3 chime oscillators to start even while park music is muted',
+    );
+
+    const created = env.nodes.slice(nodesBefore);
+    const oscs = created.filter((n) => n.kind === 'OscillatorNode');
+    const gains = created.filter((n) => n.kind === 'GainNode');
+    assert.equal(oscs.length, 3);
+    assert.equal(gains.length, 3);
+    for (const g of gains) {
+      assert.ok(
+        g.connections.has(env.ctx.destination),
+        'test tone must bypass muted master bus and connect to ctx.destination',
+      );
+    }
+
+    // Advancing past the chime cleans up all ephemeral oscillators and gain nodes.
+    env.advanceTo(2.0);
+    for (const node of [...oscs, ...gains]) {
+      assert.equal(node.disconnectCalls, 1, 'ephemeral test tone node must disconnect onended');
+    }
+  });
+});

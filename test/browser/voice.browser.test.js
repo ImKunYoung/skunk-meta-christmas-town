@@ -701,3 +701,283 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
 });
+
+test('in-HUD mic level meter, local loopback test, speaker selector, and speaker test tone work in EN/KO and degrade without setSinkId', {
+  timeout: 120_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  // Part 1: Browser with setSinkId support.
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 520, height: 420 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { binarySent: 0, micPackets: [], speakingPackets: [] };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) {
+        traffic.binarySent++;
+      } else {
+        try {
+          const packet = JSON.parse(payload);
+          if (packet.type === 'mic') traffic.micPackets.push(packet.enabled);
+          if (packet.type === 'speaking') traffic.speakingPackets.push(packet.speaking);
+        } catch {}
+      }
+    });
+  });
+
+  await page.addInitScript(() => {
+    window.audioProbe = {
+      sinkCalls: [],
+      tracks: [],
+      constraints: [],
+      testToneOscillators: 0,
+      loopbackGains: [],
+    };
+    const probe = window.audioProbe;
+    AudioContext.prototype.setSinkId = async function (id) {
+      probe.sinkCalls.push(id);
+      if (id === 'spk-missing') {
+        throw new DOMException('Speaker not found', 'NotFoundError');
+      }
+      this._mockSinkId = id;
+    };
+    const origCreateOsc = BaseAudioContext.prototype.createOscillator;
+    BaseAudioContext.prototype.createOscillator = function (...args) {
+      const osc = origCreateOsc.apply(this, args);
+      const origStart = osc.start.bind(osc);
+      osc.start = (...startArgs) => {
+        probe.testToneOscillators++;
+        return origStart(...startArgs);
+      };
+      return osc;
+    };
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      probe.constraints.push(structuredClone(constraints));
+      const stream = await origGetUserMedia({ audio: true });
+      probe.tracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'audioinput', deviceId: 'default', label: 'Default Mic' },
+      { kind: 'audioinput', deviceId: 'mic-headset', label: 'USB Headset Mic' },
+      { kind: 'audiooutput', deviceId: 'default', label: 'System Speakers' },
+      { kind: 'audiooutput', deviceId: 'spk-bt', label: 'Bluetooth Headphones' },
+      { kind: 'audiooutput', deviceId: 'spk-missing', label: 'Unplugged Monitor' },
+    ];
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Marisol',
+    clickStrategy: 'dispatchEvent',
+    readyLocator: page.locator('#audio-settings'),
+    readyState: 'visible',
+    readyTimeout: 25_000,
+  });
+
+  const audioSettings = page.locator('#audio-settings');
+  await page.evaluate(() => {
+    document.querySelector('#audio-settings').open = true;
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#speaker-device')?.options.length >= 3 &&
+      document.querySelector('#speaker-unsupported')?.hidden === true,
+    null,
+    { timeout: 10_000 },
+  );
+
+  // Start local loopback test: meter moves, zero WS frames/mic/speaking packets, self mic stays off.
+  const binaryBefore = traffic.binarySent;
+  const micPacketsBefore = traffic.micPackets.length;
+  const speakingPacketsBefore = traffic.speakingPackets.length;
+  await page.evaluate(() => document.querySelector('#mic-test-toggle').click());
+  await page.waitForFunction(
+    () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+  await page.waitForFunction(
+    () => Number(document.querySelector('#mic-level-meter')?.getAttribute('aria-valuenow')) > 0,
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await page.locator('#mic-toggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(
+    await page.evaluate(() => window.audioProbe.constraints.at(-1)?.audio?.echoCancellation),
+    true,
+    'local loopback test should request echoCancellation',
+  );
+  assert.equal(traffic.binarySent, binaryBefore, 'local loopback must never send binary WS frames');
+  assert.equal(
+    traffic.micPackets.length,
+    micPacketsBefore,
+    'local loopback must never send mic packets',
+  );
+  assert.equal(
+    traffic.speakingPackets.length,
+    speakingPacketsBefore,
+    'local loopback must never send speaking packets',
+  );
+
+  // Closing #audio-settings stops the local loopback test and releases mic tracks.
+  await page.keyboard.press('Escape');
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'false' &&
+      window.audioProbe.tracks.every((track) => track.readyState === 'ended'),
+    null,
+    { timeout: 10_000 },
+  );
+
+  // Reopen, start loopback test again, and verify toggling live mic stops loopback cleanly.
+  await page.evaluate(() => {
+    document.querySelector('#audio-settings').open = true;
+    document.querySelector('#mic-test-toggle').click();
+  });
+  await page.waitForFunction(
+    () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(() => document.querySelector('#mic-toggle').click());
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(() => document.querySelector('#mic-toggle').click());
+  await page.waitForFunction(
+    () => document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000 },
+  );
+
+  // Select Bluetooth headphones: both AudioContexts receive setSinkId('spk-bt') and choice persists.
+  await page.evaluate(() => {
+    const sel = document.querySelector('#speaker-device');
+    sel.value = 'spk-bt';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(
+    () => window.audioProbe.sinkCalls.filter((id) => id === 'spk-bt').length >= 2,
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await page.evaluate(() => localStorage.getItem('coco.speakerDeviceId')), 'spk-bt');
+
+  // Mute park music, then click speaker test: chime oscillators still schedule.
+  await page.evaluate(() => document.querySelector('#audio-toggle').click());
+  await page.waitForFunction(
+    () => document.querySelector('#audio-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 6_000 },
+  );
+  const oscsBeforeTone = await page.evaluate(() => window.audioProbe.testToneOscillators);
+  await page.evaluate(() => document.querySelector('#speaker-test').click());
+  await page.waitForFunction(
+    (prev) => window.audioProbe.testToneOscillators >= prev + 3,
+    oscsBeforeTone,
+    { timeout: 6_000 },
+  );
+
+  // Switching to Korean renders localized labels cleanly.
+  await page.evaluate(() => document.querySelector('#hud-locale-toggle').click());
+  assert.equal(await page.locator('#mic-test-label').textContent(), '마이크 테스트');
+  assert.equal(await page.locator('#speaker-test').textContent(), '스피커 테스트');
+  assert.equal(await page.locator('#speaker-device option[value=""]').textContent(), '기본 스피커');
+
+  // Disconnected speaker falls back to default and clears localStorage.
+  await page.evaluate(() => {
+    const sel = document.querySelector('#speaker-device');
+    sel.value = 'spk-missing';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => document.querySelector('#speaker-device')?.value === '', null, {
+    timeout: 10_000,
+  });
+  assert.equal(await page.evaluate(() => localStorage.getItem('coco.speakerDeviceId')), '');
+
+  // Leave cleanly stops an active loopback test.
+  await page.evaluate(() => document.querySelector('#mic-test-toggle').click());
+  await page.waitForFunction(
+    () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(() => document.querySelector('#leave').click());
+  await page.waitForFunction(
+    () => window.audioProbe.tracks.every((track) => track.readyState === 'ended'),
+    null,
+    { timeout: 10_000 },
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is unavailable', {
+  timeout: 120_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const noSinkContext = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 520, height: 420 },
+  });
+  const noSinkPage = await noSinkContext.newPage();
+  const noSinkErrors = [];
+  noSinkPage.on('pageerror', (error) => noSinkErrors.push(error.message));
+  await noSinkPage.addInitScript(() => {
+    delete AudioContext.prototype.setSinkId;
+  });
+  await joinVisitor(noSinkPage, {
+    origin,
+    name: 'Hector',
+    clickStrategy: 'dispatchEvent',
+    readyLocator: noSinkPage.locator('#audio-settings'),
+    readyState: 'visible',
+    readyTimeout: 25_000,
+  });
+  await noSinkPage.evaluate(() => {
+    document.querySelector('#audio-settings').open = true;
+  });
+  const noSinkState = await noSinkPage.evaluate(() => ({
+    speakerSelectHidden: document.querySelector('#speaker-device')?.hidden,
+    speakerUnsupportedHidden: document.querySelector('#speaker-unsupported')?.hidden,
+    speakerTestHidden: document.querySelector('#speaker-test')?.hidden,
+    micTestHidden: document.querySelector('#mic-test-toggle')?.hidden,
+    musicSliderHidden: document.querySelector('#music-volume')?.hidden,
+    voiceSliderHidden: document.querySelector('#voice-volume')?.hidden,
+  }));
+  assert.deepEqual(noSinkState, {
+    speakerSelectHidden: true,
+    speakerUnsupportedHidden: false,
+    speakerTestHidden: false,
+    micTestHidden: false,
+    musicSliderHidden: false,
+    voiceSliderHidden: false,
+  });
+  assert.deepEqual(noSinkErrors, []);
+  await noSinkContext.close();
+});
