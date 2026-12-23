@@ -983,3 +983,31 @@ test('transit wait ETA labels localize cleanly in both EN and KO', async () => {
     setLocale(prevLocale);
   }
 });
+
+test('District Map cross-tab, transit, and filter search hint keys have EN and KO parity', () => {
+  const keys = [
+    'map.searchNoMatchesOther',
+    'map.visitorsNoMatchesOther',
+    'map.searchNoMatchesFilteredSingular',
+    'map.searchNoMatchesFilteredPlural',
+    'map.searchMatchTransitSingular',
+    'map.searchMatchTransitPlural',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing MESSAGES.en['${key}']`);
+    assert.ok(MESSAGES.ko[key], `Missing MESSAGES.ko['${key}']`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en['${key}']`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Korean copy in MESSAGES.ko['${key}']`);
+  }
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    assert.ok(t('map.searchNoMatchesOther', { targets: 'Visitors (2)' }).includes('Visitors (2)'));
+    assert.ok(t('map.searchMatchTransitPlural', { count: 3 }).includes('3'));
+    setLocale('ko');
+    assert.ok(t('map.searchNoMatchesOther', { targets: '방문자 (2)' }).includes('방문자 (2)'));
+    assert.ok(t('map.searchMatchTransitPlural', { count: 3 }).includes('3'));
+  } finally {
+    setLocale(prevLocale);
+  }
+});
