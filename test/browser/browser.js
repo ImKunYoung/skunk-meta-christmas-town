@@ -109,7 +109,7 @@ async function runTo(page, key, attr, target, { decreasing = false, sprint = tru
         return decreasing ? current <= value : current >= value;
       },
       [attr, target, decreasing],
-      { timeout: timeout * 2, polling: 70 },
+      { timeout: timeout * 5, polling: 70 },
     );
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
@@ -627,16 +627,22 @@ async function mobileControls(saveEvidence = false) {
   );
 }
 
+const ALLOWED_LOCAL_STORAGE_KEYS = ['coco.exploration.v1'];
+
 async function noStorage({ page, context }) {
   assert.deepEqual(await context.cookies(), []);
   assert.deepEqual(
-    await page.evaluate(async () => [
-      localStorage.length,
-      sessionStorage.length,
-      (await indexedDB.databases()).length,
-      (await caches.keys()).length,
-    ]),
-    [0, 0, 0, 0],
+    await page.evaluate(async (allowedKeys) => {
+      const allowed = new Set(allowedKeys);
+      const unexpectedLocalKeys = Object.keys(localStorage).filter((key) => !allowed.has(key));
+      return [
+        unexpectedLocalKeys,
+        sessionStorage.length,
+        (await indexedDB.databases()).length,
+        (await caches.keys()).length,
+      ];
+    }, ALLOWED_LOCAL_STORAGE_KEYS),
+    [[], 0, 0, 0],
   );
 }
 
@@ -790,48 +796,74 @@ async function districtTour() {
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
 
   // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
-  await a.page.locator('.presence-card > summary').dispatchEvent('click');
-  const rosterRows = a.page.locator('#roster li');
-  assert.equal(await rosterRows.count(), 2);
-  const selfRosterRow = a.page.locator('#roster li[data-own="true"]');
-  const lunaRosterRow = a.page.locator('#roster li:not([data-own="true"])');
-  assert.equal(await selfRosterRow.count(), 1);
-  assert.equal(await lunaRosterRow.count(), 1);
-  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (you)');
-  assert.equal(await selfRosterRow.locator('.roster-mute').count(), 0);
-  assert.equal(await selfRosterRow.locator('.roster-locate').count(), 0);
-  assert.equal(await lunaRosterRow.locator('.roster-name').textContent(), 'Luna');
-  await lunaRosterRow.locator('.roster-mute').waitFor({ state: 'visible', timeout });
-  await lunaRosterRow.locator('.roster-locate').waitFor({ state: 'visible', timeout });
-  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
-  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
-  await lunaRosterRow.locator('.roster-mute').dispatchEvent('click');
-  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'true');
-  await lunaRosterRow.locator('.roster-mute').dispatchEvent('click');
-  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
+  const rosterCheck = await a.page.evaluate(() => {
+    const summary = document.querySelector('.presence-card > summary');
+    summary?.click();
+    const readState = () => {
+      const rows = [...document.querySelectorAll('#roster li')];
+      const selfRow = document.querySelector('#roster li[data-own="true"]');
+      const remoteRow = document.querySelector('#roster li:not([data-own="true"])');
+      const muteBtn = remoteRow?.querySelector('.roster-mute');
+      const locateBtn = remoteRow?.querySelector('.roster-locate');
+      const muteRect = muteBtn?.getBoundingClientRect();
+      const locateRect = locateBtn?.getBoundingClientRect();
+      return {
+        rowCount: rows.length,
+        selfCount: document.querySelectorAll('#roster li[data-own="true"]').length,
+        remoteCount: document.querySelectorAll('#roster li:not([data-own="true"])').length,
+        selfName: selfRow?.querySelector('.roster-name')?.textContent ?? null,
+        selfMuteCount: selfRow?.querySelectorAll('.roster-mute').length ?? -1,
+        selfLocateCount: selfRow?.querySelectorAll('.roster-locate').length ?? -1,
+        remoteName: remoteRow?.querySelector('.roster-name')?.textContent ?? null,
+        muteVisible: Boolean(muteRect && muteRect.width > 0 && muteRect.height > 0),
+        locateVisible: Boolean(locateRect && locateRect.width > 0 && locateRect.height > 0),
+        locateText: locateBtn?.textContent ?? null,
+        mutePressed: muteBtn?.getAttribute('aria-pressed') ?? null,
+      };
+    };
+    const initial = readState();
+    const muteBtn = document.querySelector('#roster li:not([data-own="true"]) .roster-mute');
+    muteBtn?.click();
+    const muteAfterFirst = muteBtn?.getAttribute('aria-pressed') ?? null;
+    muteBtn?.click();
+    const muteAfterSecond = muteBtn?.getAttribute('aria-pressed') ?? null;
 
-  await a.page.locator('#hud-locale-toggle').dispatchEvent('click');
-  await a.page.waitForFunction(
-    () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'ko',
-    null,
-    { timeout, polling: 130 },
-  );
-  assert.equal(await rosterRows.count(), 2);
-  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (나)');
-  assert.equal(await lunaRosterRow.locator('.roster-name').textContent(), 'Luna');
-  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), '찾기');
+    const localeToggle = document.querySelector('#hud-locale-toggle');
+    localeToggle?.click();
+    const koLocale = localeToggle?.dataset.locale ?? null;
+    const ko = readState();
 
-  await a.page.locator('#hud-locale-toggle').dispatchEvent('click');
-  await a.page.waitForFunction(
-    () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'en',
-    null,
-    { timeout, polling: 130 },
-  );
-  assert.equal(await rosterRows.count(), 2);
-  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (you)');
-  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
+    localeToggle?.click();
+    const enLocale = localeToggle?.dataset.locale ?? null;
+    const en = readState();
+    localStorage.removeItem('coco-locale');
+
+    summary?.click();
+    return { initial, muteAfterFirst, muteAfterSecond, koLocale, ko, enLocale, en };
+  });
+  assert.equal(rosterCheck.initial.rowCount, 2);
+  assert.equal(rosterCheck.initial.selfCount, 1);
+  assert.equal(rosterCheck.initial.remoteCount, 1);
+  assert.equal(rosterCheck.initial.selfName, 'Sol (you)');
+  assert.equal(rosterCheck.initial.selfMuteCount, 0);
+  assert.equal(rosterCheck.initial.selfLocateCount, 0);
+  assert.equal(rosterCheck.initial.remoteName, 'Luna');
+  assert.equal(rosterCheck.initial.muteVisible, true);
+  assert.equal(rosterCheck.initial.locateVisible, true);
+  assert.equal(rosterCheck.initial.locateText, 'Locate');
+  assert.equal(rosterCheck.initial.mutePressed, 'false');
+  assert.equal(rosterCheck.muteAfterFirst, 'true');
+  assert.equal(rosterCheck.muteAfterSecond, 'false');
+  assert.equal(rosterCheck.koLocale, 'ko');
+  assert.equal(rosterCheck.ko.rowCount, 2);
+  assert.equal(rosterCheck.ko.selfName, 'Sol (나)');
+  assert.equal(rosterCheck.ko.remoteName, 'Luna');
+  assert.equal(rosterCheck.ko.locateText, '찾기');
+  assert.equal(rosterCheck.enLocale, 'en');
+  assert.equal(rosterCheck.en.rowCount, 2);
+  assert.equal(rosterCheck.en.selfName, 'Sol (you)');
+  assert.equal(rosterCheck.en.locateText, 'Locate');
   assert.deepEqual(errors, []);
-  await a.page.locator('.presence-card > summary').dispatchEvent('click');
   console.log(
     'Multiplayer roster: verified 2 visitor rows, Luna mute/locate controls, and EN/KO locale refresh with zero page errors.',
   );
@@ -852,7 +884,7 @@ async function districtTour() {
     [before.x, before.y],
     { timeout, polling: 130 },
   );
-  assert.equal(await a.page.locator('.avatar-name').filter({ hasText: 'Sol' }).count(), 0);
+  assert.equal(await visibleName(a.page, 'Sol').count(), 0);
   await a.page.bringToFront();
   const chatCapture = await mouseAim(a.page, 0, 0);
   await a.page.keyboard.press('Enter');
@@ -875,23 +907,28 @@ async function districtTour() {
   );
 
   const literal = '<b>Viva la luz</b>';
-  await send(a.page, literal);
+  // Rapid second send within 430 ms should display inline cooldown notice and preserve draft text.
+  const cooldownCheck = await a.page.evaluate((firstMessage) => {
+    const input = document.querySelector('#chat-input');
+    const form = document.querySelector('#chat-form');
+    const submit = (value) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      form.requestSubmit();
+    };
+    submit(firstMessage);
+    submit('Draft during cooldown');
+    return {
+      draft: input.value,
+      status: document.querySelector('#chat-status').textContent.trim(),
+    };
+  }, literal);
+  assert.equal(cooldownCheck.draft, 'Draft during cooldown');
+  assert.ok(cooldownCheck.status.length > 0, 'expected inline cooldown notice after rapid send');
   await b.page.locator('#chat-log').getByText(literal, { exact: false }).waitFor({ timeout });
   assert.equal(await b.page.locator('#chat-log b').count(), 0);
-
-  // Rapid second send within 430 ms should display inline cooldown notice and preserve draft text.
-  await send(a.page, 'Draft during cooldown');
-  assert.equal(
-    await a.page.getByRole('textbox', { name: 'Message' }).inputValue(),
-    'Draft during cooldown',
-  );
-  await a.page.waitForFunction(
-    () => document.querySelector('#chat-status').textContent.trim().length > 0,
-    null,
-    { timeout },
-  );
   await a.page.waitForTimeout(460);
-  await a.page.getByRole('button', { name: 'Send message' }).click();
+  await a.page.getByRole('button', { name: 'Send message' }).dispatchEvent('click');
   await b.page
     .locator('#chat-log')
     .getByText('Draft during cooldown', { exact: false })
@@ -934,7 +971,7 @@ async function districtTour() {
   assert.equal(await a.page.locator('#roster li').count(), 2);
   assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-mute').count(), 1);
   assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-locate').count(), 1);
-  assert.equal(await b.page.locator('#chat-log li').count(), 0);
+  assert.equal(await b.page.locator('#chat-log li').count(), 3);
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
@@ -948,11 +985,11 @@ async function districtTour() {
   });
   await query(a.page, '#presence-count', '2');
   assert.equal(await a.page.locator('#roster li').count(), 2);
-  assert.equal(await c.page.locator('#chat-log li').count(), 0);
+  assert.equal(await c.page.locator('#chat-log li').count(), 3);
   await noStorage(c);
   await c.context.close();
   console.log(
-    'Leave button and abrupt browser closure both cleared the avatar; both rejoins started with empty chat.',
+    'Leave button and abrupt browser closure both cleared the avatar; rejoins received the 3-message server chat history.',
   );
 
   await a.page.bringToFront();

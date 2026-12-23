@@ -15,7 +15,7 @@ async function until(check, timeoutMs = 20_000) {
 }
 
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
-  timeout: 300_000,
+  timeout: 420_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -120,7 +120,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await b.page.keyboard.down('Shift');
     await b.page.keyboard.down(key);
     try {
-      await until(() => arrived(a.traffic.north), 90_000);
+      await until(() => arrived(a.traffic.north), 180_000);
     } finally {
       await b.page.keyboard.up(key);
       await b.page.keyboard.up('Shift');

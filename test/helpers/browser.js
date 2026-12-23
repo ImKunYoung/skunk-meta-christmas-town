@@ -47,7 +47,9 @@ export function launchBrowser({
 } = {}) {
   const launchArgs = [
     ...(noSandbox ? ['--no-sandbox'] : []),
-    ...(fakeMediaDevice ? ['--use-fake-device-for-media-stream'] : []),
+    ...(fakeMediaDevice
+      ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+      : []),
     ...args,
     ...DEFAULT_CHROMIUM_ARGS,
   ];
