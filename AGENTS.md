@@ -16,7 +16,7 @@ Run every command enforced by the `verify` job in `.github/workflows/coco.yml` b
 npm run lint
 npm run format:check
 shellcheck ops/deploy-oci.sh ops/check-github-protection.sh
-actionlint .github/workflows/coco.yml
+actionlint
 npm run build
 npm test
 ```
@@ -24,7 +24,7 @@ npm test
 - `npm run lint`: Runs Biome linter in strict mode (`biome lint --error-on-warnings`) across JavaScript and JSON files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`.
 - `npm run format:check`: Runs Biome formatter check in strict mode (`biome format --error-on-warnings`). Use `npm run format` to apply formatting fixes.
 - `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh`: Runs ShellCheck static analysis on the OCI deployment and protection-check scripts.
-- `actionlint .github/workflows/coco.yml`: Validates the GitHub Actions workflow and embedded shell scripts.
+- `actionlint`: Validates GitHub Actions workflows and embedded shell scripts.
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
 - `npm test`: Runs the unit and integration suite via `node --test 'test/*.test.js'`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.
 - `test/preload.test.js` validates `dist/index.html` when present and fails if `CI` is set while `dist/index.html` is missing. Always run `npm run build` before `npm test` to match CI.

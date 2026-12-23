@@ -50,7 +50,7 @@ test('hasShortcutModifier detects Ctrl, Alt, and Meta modifiers only', () => {
   assert.equal(hasShortcutModifier({ metaKey: true }), true);
 });
 
-test('canUseCharacterShortcuts blocks Digit1-Digit4, KeyM, and KeyJ when disabled, HUD-focused, or modified', () => {
+test('canUseCharacterShortcuts blocks Digit1-Digit4, KeyM, KeyJ, and KeyB when disabled, HUD-focused, or modified', () => {
   const { canvas, body, hudTitle, audioToggle, base } = createContext();
   const shortcutEvents = [
     { code: 'Digit1', key: '1' },
@@ -59,6 +59,7 @@ test('canUseCharacterShortcuts blocks Digit1-Digit4, KeyM, and KeyJ when disable
     { code: 'Digit4', key: '4' },
     { code: 'KeyM', key: 'm' },
     { code: 'KeyJ', key: 'j' },
+    { code: 'KeyB', key: 'b' },
   ];
 
   for (const event of shortcutEvents) {

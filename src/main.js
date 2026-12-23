@@ -49,7 +49,7 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
-import { createWorld, preloadCity } from './world.js';
+import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
 const canvas = get('world');
@@ -2569,6 +2569,26 @@ function connectRoom(name, { isReconnect = false } = {}) {
         districtMap?.syncVisitors();
         break;
       }
+      case 'moves': {
+        if (!Array.isArray(packet.moves) || packet.moves.length === 0) break;
+        let updated = false;
+        for (const entry of packet.moves) {
+          if (!entry || entry.id === self?.id) continue;
+          const remote = others.get(entry.id);
+          if (!remote) continue;
+          remote.x = entry.x;
+          remote.north = entry.north;
+          remote.floor = entry.floor;
+          remote.angle = entry.angle;
+          world.update(entry);
+          updated = true;
+        }
+        if (updated) {
+          scheduleRosterRefresh();
+          districtMap.syncVisitors();
+        }
+        break;
+      }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
@@ -2966,10 +2986,8 @@ function handleExtraShortcutKeyDown(event) {
   if (
     event.code === 'KeyB' &&
     !event.repeat &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    savedMicMode === 'ptt'
+    savedMicMode === 'ptt' &&
+    canUseCharacterShortcuts(event)
   ) {
     event.preventDefault();
     voice?.setPushToTalk(true);
@@ -3435,7 +3453,7 @@ function updateLoadProgress(progress) {
     showProgress(
       pct,
       'status.downloading',
-      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? GLB_BYTES)} MB`,
     );
   } else if (progress.stage === 'optimize') {
     showProgress(92, 'status.optimizing');

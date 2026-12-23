@@ -234,7 +234,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
         if (capture !== attempt || !transmitting) return;
-        const frame = data instanceof ArrayBuffer ? data : data?.frame;
+        const frame = data?.frame;
         if (
           frame &&
           connection?.readyState === WebSocket.OPEN &&

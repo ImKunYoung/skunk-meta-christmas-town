@@ -176,6 +176,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
+  const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
@@ -191,6 +192,55 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimers = new Map();
   const resumeSessions = new Map();
   const missedPongs = new WeakMap();
+  const dirtyMoves = new Map();
+  let moveFlushTimer = null;
+
+  function clearMoveFlushTimer() {
+    if (!moveFlushTimer) return;
+    clearTimeout(moveFlushTimer);
+    moveFlushTimer = null;
+  }
+
+  function clearDirtyMove(socket) {
+    if (!dirtyMoves.delete(socket)) return;
+    if (dirtyMoves.size === 0) clearMoveFlushTimer();
+  }
+
+  function flushMoves() {
+    moveFlushTimer = null;
+    if (dirtyMoves.size === 0) return;
+    const soleMover = dirtyMoves.size === 1 ? dirtyMoves.keys().next().value : null;
+    if (soleMover && players.size <= 1) {
+      dirtyMoves.clear();
+      return;
+    }
+    const data = JSON.stringify({ type: 'moves', moves: [...dirtyMoves.values()] });
+    dirtyMoves.clear();
+    for (const socket of players.keys()) {
+      if (socket === soleMover) continue;
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (socket.bufferedAmount > MAX_BACKLOG) {
+        socket.terminate();
+        continue;
+      }
+      if (socket.bufferedAmount >= MOVE_BACKLOG) continue;
+      socket.send(data);
+    }
+  }
+
+  function queueMove(socket, player) {
+    dirtyMoves.set(socket, {
+      id: player.id,
+      x: player.x,
+      north: player.north,
+      floor: player.floor,
+      angle: player.angle,
+    });
+    if (!moveFlushTimer) {
+      moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
+      moveFlushTimer.unref?.();
+    }
+  }
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -496,6 +546,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function remove(socket, { explicitLeave = false } = {}) {
+    clearDirtyMove(socket);
     const peer = players.get(socket);
     if (!peer) return;
     players.delete(socket);
@@ -638,9 +689,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     player.north = north;
     player.floor = floor;
     player.angle = nextAngle;
-    broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket, {
-      droppable: true,
-    });
+    queueMove(socket, player);
   }
 
   function handleTransit(socket, peer, msg) {
@@ -709,9 +758,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.north = north;
       player.floor = floor;
       player.angle = nextAngle;
-      broadcast({ type: 'move', id: player.id, x, north, floor, angle: player.angle }, socket, {
-        droppable: true,
-      });
+      queueMove(socket, player);
       return;
     }
     if (mode === 'disembark') {
@@ -743,18 +790,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.angle = nextAngle;
         sendPosition(socket, player);
         if (changed) {
-          broadcast(
-            {
-              type: 'move',
-              id: player.id,
-              x: player.x,
-              north: player.north,
-              floor: player.floor,
-              angle: player.angle,
-            },
-            socket,
-            { droppable: true },
-          );
+          queueMove(socket, player);
         }
       }
     }
@@ -878,6 +914,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     if (spotId) response.spotId = spotId;
     if (playerId) response.playerId = playerId;
 
+    clearDirtyMove(socket);
     send(socket, JSON.stringify(response));
     broadcast(
       {
@@ -1138,6 +1175,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   return () => {
     clearInterval(heartbeat);
+    clearMoveFlushTimer();
+    dirtyMoves.clear();
     joinRateByIp.clear();
     for (const timer of preJoinTimers.values()) clearTimeout(timer);
     preJoinTimers.clear();

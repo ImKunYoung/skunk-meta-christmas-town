@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
+import { GLB_BYTES, getDracoWorkerLimit } from '../src/world.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
@@ -190,18 +191,52 @@ test('vite dev server skips hashed district and Draco preload injection', async 
   }
 });
 
-test('src/world.js warms DRACOLoader with DRACO_GLTF_CONFIG and disposes workers in finally', () => {
+test('getDracoWorkerLimit derives a bounded worker pool between 2 and 4 from hardwareConcurrency', () => {
+  const defaultLimit = getDracoWorkerLimit();
+  assert.ok(
+    Number.isInteger(defaultLimit) && defaultLimit >= 2 && defaultLimit <= 4,
+    `expected default worker limit in [2, 4], got ${defaultLimit}`,
+  );
+  assert.equal(getDracoWorkerLimit(null), 2);
+  assert.equal(getDracoWorkerLimit(Number.NaN), 2);
+  assert.equal(getDracoWorkerLimit(Number.POSITIVE_INFINITY), 2);
+  assert.equal(getDracoWorkerLimit(0), 2);
+  assert.equal(getDracoWorkerLimit(1), 2);
+  assert.equal(getDracoWorkerLimit(2), 2);
+  assert.equal(getDracoWorkerLimit(3), 3);
+  assert.equal(getDracoWorkerLimit(4), 4);
+  assert.equal(getDracoWorkerLimit(8), 4);
+  assert.equal(getDracoWorkerLimit(16), 4);
+});
+
+test('src/world.js warms DRACOLoader with DRACO_GLTF_CONFIG, adaptive worker limit, and disposes workers in finally', () => {
   const worldSource = read('src/world.js');
   assert.match(
     worldSource,
     /import\s*\{[^}]*\bDRACO_GLTF_CONFIG\b[^}]*\}\s*from\s*['"]three\/addons\/loaders\/DRACOLoader\.js['"]/,
   );
   assert.doesNotMatch(worldSource, /draco_decoder\.wasm\?url|draco_wasm_wrapper\.js\?url/);
+  assert.doesNotMatch(
+    worldSource,
+    /\.setWorkerLimit\(\s*2\s*\)/,
+    'preloadCity() must not hardcode a 2-worker Draco cap',
+  );
   assert.match(
     worldSource,
-    /new DRACOLoader\(\)\.setDecoderPath\(DRACO_GLTF_CONFIG\)\.setWorkerLimit\(2\)\.preload\(\)/,
+    /new DRACOLoader\(\)\s*\.setDecoderPath\(DRACO_GLTF_CONFIG\)\s*\.setWorkerLimit\(getDracoWorkerLimit\(\)\)\s*\.preload\(\)/,
   );
   assert.match(worldSource, /finally\s*\{[\s\S]*?draco\.dispose\(\)/);
+});
+
+test('GLB_BYTES and index.html initial size text match public/assets/ciudad.glb', () => {
+  const actualBytes = statSync(new URL('public/assets/ciudad.glb', root)).size;
+  assert.equal(GLB_BYTES, actualBytes, 'GLB_BYTES must match public/assets/ciudad.glb byte length');
+  const expectedMb = `${(actualBytes / (1024 * 1024)).toFixed(1)} MB`;
+  const html = read('index.html');
+  assert.ok(
+    html.includes(`0% · 0.0 / ${expectedMb}`),
+    `expected index.html initial progress meta to display 0% · 0.0 / ${expectedMb}`,
+  );
 });
 
 test('src/main.js starts city preload before createWorld() and passes it to world.load()', () => {

@@ -11,6 +11,7 @@ import {
   torsoGeo,
 } from './calavera.js';
 import { localizeNpc } from './i18n-core.js';
+import { invalidateNameplateSize } from './nameplate.js';
 import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
@@ -616,6 +617,7 @@ export function createNpcSystem(scene, namesContainer) {
     for (const a of agents) {
       const loc = localizeNpc(a.def);
       a.label.textContent = `${a.isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
+      invalidateNameplateSize(a.label);
     }
   }
 

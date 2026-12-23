@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { inspectGlb } from '../scripts/optimize-city-glb.js';
 import { freezeStaticMatrices, optimizeInstancing } from '../src/world.js';
 
 const rootDir = new URL('../', import.meta.url);
@@ -114,10 +115,10 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     initialNodes++;
     if (obj.isMesh) initialMeshes++;
   });
-  assert.equal(initialMeshes, 17_053, 'expected 17,053 static mesh instances in ciudad.glb');
+  assert.equal(initialMeshes, 16_735, 'expected 16,735 static mesh instances in ciudad.glb');
   assert.ok(
-    initialNodes > 18_000,
-    `expected >18,000 static nodes before batching, got ${initialNodes}`,
+    initialNodes > 17_000,
+    `expected >17,000 static nodes before batching, got ${initialNodes}`,
   );
 
   optimizeInstancing(city);
@@ -180,8 +181,8 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`,
   );
   assert.equal(hiddenMeshes, 0, 'expected zero hidden replaced meshes');
-  assert.equal(totalInstances, 17_053, 'expected all 17,053 instances preserved');
-  assert.equal(totalPooledVertices, 1_780_526, 'expected 1,780,526 pooled unique vertices');
+  assert.equal(totalInstances, 16_735, 'expected all 16,735 instances preserved');
+  assert.equal(totalPooledVertices, 1_773_466, 'expected 1,773,466 pooled unique vertices');
 
   // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
   for (let i = 0; i < 20; i++) city.updateMatrixWorld();
@@ -369,4 +370,36 @@ test('src/world.js load() invokes optimizeInstancing(city) followed by freezeSta
     optIdx < freezeIdx && freezeIdx < addIdx,
     'expected load() to call optimizeInstancing(city), then freezeStaticMatrices(city), then scene.add(city)',
   );
+});
+
+test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated single-use meshes, and preserved instancing', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const stats = inspectGlb(buf);
+
+  assert.equal(
+    stats.duplicateBufferViews,
+    0,
+    `expected 0 duplicate Draco bufferViews in ciudad.glb, got ${stats.duplicateBufferViews}`,
+  );
+  assert.ok(
+    stats.totalPrimitives <= 962,
+    `expected consolidated primitive count <= 962 (down from 1,280), got ${stats.totalPrimitives}`,
+  );
+  assert.equal(
+    stats.totalDracoPrimitives,
+    stats.totalPrimitives,
+    'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
+  );
+  assert.ok(
+    stats.jsonBytes < 813_152,
+    `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
+  );
+  assert.ok(
+    stats.brotliBytes < 3_848_708,
+    `expected Brotli size smaller than 3,848,708 B baseline, got ${stats.brotliBytes} B`,
+  );
+  assert.equal(stats.materials, 73, 'expected all 73 materials preserved');
+  assert.equal(stats.instancedMeshes, 47, 'expected all 47 instanced meshes preserved');
+  assert.equal(stats.singleUseMeshes, 1, 'expected single-use meshes consolidated into 1 mesh');
+  assert.equal(stats.nodes, 1_014, 'expected 1,013 instanced nodes + 1 consolidated static node');
 });

@@ -21,12 +21,7 @@ function findGltfDracoAssetFileNames(bundle) {
   const found = new Map();
   for (const item of Object.values(bundle)) {
     if (item.type !== 'asset') continue;
-    const originalNames =
-      Array.isArray(item.originalFileNames) && item.originalFileNames.length > 0
-        ? item.originalFileNames
-        : item.originalFileName
-          ? [item.originalFileName]
-          : [];
+    const originalNames = Array.isArray(item.originalFileNames) ? item.originalFileNames : [];
     for (const originalName of originalNames) {
       const normalized = originalName.replace(/\\/g, '/');
       for (const suffix of GLTF_DRACO_SUFFIXES) {
