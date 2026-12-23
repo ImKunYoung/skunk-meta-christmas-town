@@ -1038,3 +1038,394 @@ test('shared/navigation-client.js exports all navigation functions matching shar
     assert.equal(typeof fn, 'function', `expected shared/navigation.js to export function ${name}`);
   }
 });
+
+function createReferenceNavigation(data) {
+  const PR = 0.33;
+  const PR_SQ = PR * PR;
+  const PH = 1.76;
+  const SH = 0.18;
+  const SP = 0.16;
+  const SR = 0.14;
+  const SUP = 0.28;
+  const EPS = 1e-6;
+  const diag = PR * Math.SQRT1_2;
+  const OX = [-PR, PR, 0, 0, -diag, -diag, diag, diag];
+  const ON = [0, 0, -PR, PR, -diag, diag, -diag, diag];
+  const walks = data.walks ?? [];
+  const quads = data.quads ?? [];
+  const boxes = data.boxes ?? [];
+  const obbs = data.obbs ?? [];
+  const circles = data.circles ?? [];
+  const all = [...walks, ...quads];
+
+  const ptInQuad = (r, x, n) => {
+    const [, ax, ay, bx, by, cx, cy, dx, dy] = r;
+    const c1 = (bx - ax) * (n - ay) - (by - ay) * (x - ax);
+    const c2 = (cx - bx) * (n - by) - (cy - by) * (x - bx);
+    const c3 = (dx - cx) * (n - cy) - (dy - cy) * (x - cx);
+    const c4 = (ax - dx) * (n - dy) - (ay - dy) * (x - dx);
+    const e = 1e-5;
+    return (
+      (c1 >= -e && c2 >= -e && c3 >= -e && c4 >= -e) || (c1 <= e && c2 <= e && c3 <= e && c4 <= e)
+    );
+  };
+  const contains = (r, x, n) =>
+    r.length >= 10 ? ptInQuad(r, x, n) : x >= r[1] && x <= r[2] && n >= r[3] && n <= r[4];
+  const height = (r, x, n) => {
+    if (r.length >= 10) {
+      const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] = r;
+      if (h0 === h1) return h0;
+      const sx = (ax + bx) * 0.5;
+      const sy = (ay + by) * 0.5;
+      const vx = (cx + dx) * 0.5 - sx;
+      const vy = (cy + dy) * 0.5 - sy;
+      const lenSq = vx * vx + vy * vy;
+      const t =
+        lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (n - sy) * vy) / lenSq)) : 0;
+      return h0 + t * (h1 - h0);
+    }
+    const [, x0, x1, n0, n1, h0, h1, axis] = r;
+    if (!axis) return h0;
+    const t = axis === 'x' ? (x - x0) / (x1 - x0) : (n - n0) / (n1 - n0);
+    return h0 + t * (h1 - h0);
+  };
+  const blocked = (x, n, yLow, yHigh) => {
+    for (const b of boxes) {
+      if (b[5] <= yLow || b[4] >= yHigh) continue;
+      const dx = x < b[0] ? b[0] - x : x > b[1] ? x - b[1] : 0;
+      const dn = n < b[2] ? b[2] - n : n > b[3] ? n - b[3] : 0;
+      if (dx * dx + dn * dn < PR_SQ) return true;
+    }
+    for (const o of obbs) {
+      if (o[7] <= yLow || o[6] >= yHigh) continue;
+      const rx = x - o[0];
+      const rn = n - o[1];
+      const lx = rx * o[4] + rn * o[5];
+      const ln = -rx * o[5] + rn * o[4];
+      const cx = Math.max(Math.abs(lx) - o[2], 0);
+      const cn = Math.max(Math.abs(ln) - o[3], 0);
+      if (cx * cx + cn * cn < PR_SQ) return true;
+    }
+    for (const c of circles) {
+      if (c[4] <= yLow || c[3] >= yHigh) continue;
+      const dx = x - c[0];
+      const dn = n - c[1];
+      const r = c[2] + PR;
+      if (dx * dx + dn * dn < r * r) return true;
+    }
+    return false;
+  };
+  const nearest = (x, n, nearFloor, maxDelta = Infinity) => {
+    let best = -1;
+    let limit = maxDelta;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const r = all[i];
+      if (!contains(r, x, n)) continue;
+      const d = Math.abs(height(r, x, n) - nearFloor);
+      if (d < limit || (d === limit && i > best)) {
+        best = i;
+        limit = d;
+        if (d === 0) break;
+      }
+    }
+    return all[best];
+  };
+  const hasSupport = (x, n, nearFloor) => {
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (contains(all[i], x, n) && Math.abs(height(all[i], x, n) - nearFloor) <= SUP) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const footing = (x, n, floor) => {
+    if (blocked(x, n, floor + SH, floor + PH)) return false;
+    for (let i = 0; i < 8; i++) {
+      if (!hasSupport(x + OX[i], n + ON[i], floor)) return false;
+    }
+    return true;
+  };
+  const refFloorAt = (x, n, nearFloor = 0) => {
+    const r = nearest(x, n, nearFloor);
+    return r ? height(r, x, n) : undefined;
+  };
+  const refCanStand = (x, n, floor) => {
+    let r;
+    if (floor === undefined) {
+      r = nearest(x, n, 0);
+      if (!r) return false;
+      floor = height(r, x, n);
+    } else {
+      r = nearest(x, n, floor, EPS);
+      if (!r) return false;
+    }
+    return footing(x, n, floor);
+  };
+  const refMoveFloor = (x0, n0, x1, n1, floor) => {
+    if (floor === undefined) return;
+    if (x0 === x1 && n0 === n1) return refCanStand(x0, n0, floor) ? floor : undefined;
+    const dx = x1 - x0;
+    const dn = n1 - n0;
+    const steps = Math.ceil(Math.hypot(dx, dn) / SP);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const x = i === steps ? x1 : x0 + dx * t;
+      const n = i === steps ? n1 : n0 + dn * t;
+      const r = nearest(x, n, floor, SR);
+      if (!r) return;
+      floor = height(r, x, n);
+      if (!footing(x, n, floor)) return;
+    }
+    return floor;
+  };
+  const refFindOffset = (
+    x,
+    n,
+    floor = 0,
+    { radii = [0, 1.0, 1.5, 2.2, 3.0], angles = 16, maxFloorDelta = 1.5, baseAngle = 0 } = {},
+  ) => {
+    if (!Number.isFinite(x) || !Number.isFinite(n) || !Number.isFinite(floor)) return null;
+    const angleOffset = Number.isFinite(baseAngle) ? baseAngle : 0;
+    for (const radius of radii) {
+      if (!Number.isFinite(radius) || radius < 0) continue;
+      if (radius === 0) {
+        const cf = refFloorAt(x, n, floor);
+        if (cf !== undefined && Math.abs(cf - floor) <= maxFloorDelta && refCanStand(x, n, cf)) {
+          return { x, north: n, floor: cf };
+        }
+        continue;
+      }
+      const steps = Math.max(1, Math.floor(angles));
+      for (let i = 0; i < steps; i++) {
+        const theta = angleOffset + (i * Math.PI * 2) / steps;
+        const cx = x + Math.sin(theta) * radius;
+        const cn = n + Math.cos(theta) * radius;
+        const cf = refFloorAt(cx, cn, floor);
+        if (cf !== undefined && Math.abs(cf - floor) <= maxFloorDelta && refCanStand(cx, cn, cf)) {
+          return { x: cx, north: cn, floor: cf };
+        }
+      }
+    }
+    return null;
+  };
+  return {
+    regionAt: (x, n, nearFloor = 0) => nearest(x, n, nearFloor),
+    floorAt: refFloorAt,
+    canStand: refCanStand,
+    moveFloor: refMoveFloor,
+    findStandableOffset: refFindOffset,
+  };
+}
+
+test('precomputed descriptors and reused lookups match reference behavior across flat walks, sloped walks, quads, steep slopes, and seams', () => {
+  const synthetic = {
+    walks: [
+      ['Flat South', 0, 4, 0, 4, 0],
+      ['Slope X Gentle', 4, 8, 0, 4, 0, 1.0, 'x'],
+      ['Flat East', 8, 12, 0, 4, 1.0],
+      ['Slope N Gentle', 0, 4, 4, 8, 0, 0.8, 'n'],
+      ['Steep Walk', 20, 24, 0, 4, 0, 4.0, 'x'],
+      ['Narrow Strip', 28, 28.5, 0, 4, 0],
+      ['Tie Lower', 32, 36, 0, 4, 0.5],
+      ['Tie Higher', 32, 36, 0, 4, 0.5],
+    ],
+    quads: [
+      // Flat CCW quad seamlessly north of Flat East
+      ['Flat Quad CCW', 8, 4, 12, 4, 12.5, 8, 8.5, 8, 1.0, 1.0],
+      // Gentle sloped CCW quad seamlessly north of Flat Quad CCW
+      ['Slope Quad CCW', 8.5, 8, 12.5, 8, 13, 12, 9, 12, 1.0, 1.6],
+      // Gentle sloped CW quad (reversed vertex order)
+      ['Slope Quad CW', 14, 4, 14.5, 8, 18.5, 8, 18, 4, 0.2, 0.7],
+      // Steep sloped convex quad (drop > SUPPORT_RANGE over PLAYER_RADIUS)
+      ['Steep Quad', 20, 8, 24, 8, 24, 12, 20, 12, 0, 4.0],
+      // Concave dart quad (non-convex, must fall back to 8-point loop)
+      ['Concave Quad', 28, 8, 32, 8, 30, 9.2, 32, 12, 0, 0],
+    ],
+    boxes: [
+      // Obstacle inside gentle sloped walk interior
+      [5.8, 6.2, 1.8, 2.2, 0.2, 3.0],
+      // Obstacle inside sloped CCW quad interior
+      [10.5, 10.9, 9.8, 10.2, 1.0, 3.5],
+    ],
+    obbs: [[16.2, 6.0, 0.3, 0.2, Math.SQRT1_2, Math.SQRT1_2, 0, 3.0]],
+    circles: [[2.0, 6.0, 0.35, 0, 3.0]],
+  };
+
+  const nav = createNavigation(synthetic);
+  const ref = createReferenceNavigation(synthetic);
+
+  const probePoints = [
+    // Flat walks, edges, and seams
+    [2, 2, 0],
+    [0.2, 2, 0],
+    [3.95, 2, 0],
+    [4.0, 2, 0],
+    [4.05, 2, 0.0125],
+    // Sloped walk X interior, obstacle boundary, and seam to Flat East
+    [5.0, 2.0, 0.25],
+    [6.0, 2.0, 0.5],
+    [7.9, 2.0, 0.975],
+    [8.0, 2.0, 1.0],
+    // Sloped walk N interior and circle obstacle
+    [2.0, 5.0, 0.2],
+    [2.0, 6.0, 0.4],
+    [2.0, 7.0, 0.6],
+    // Flat CCW quad, seam to Flat East, seam to Sloped CCW quad, interior obstacle
+    [10.0, 4.0, 1.0],
+    [10.2, 6.0, 1.0],
+    [10.5, 8.0, 1.0],
+    [10.7, 10.0, 1.3],
+    [11.8, 10.0, 1.3],
+    // CW quad interior and OBB obstacle
+    [16.2, 6.0, 0.45],
+    [15.2, 6.0, 0.45],
+    [17.4, 6.0, 0.45],
+    // Steep walk and steep quad centers (must reject standing via 8-point fallback)
+    [22.0, 2.0, 2.0],
+    [22.0, 10.0, 2.0],
+    // Narrow walk and concave quad
+    [28.25, 2.0, 0],
+    [30.0, 9.0, 0],
+    [30.5, 8.4, 0],
+    // Equal-height tie break
+    [34.0, 2.0, 0.5],
+    // Out of bounds
+    [-5.0, -5.0, 0],
+  ];
+
+  for (const [x, n, hint] of probePoints) {
+    const actualRegion = nav.regionAt(x, n, hint);
+    const expectedRegion = ref.regionAt(x, n, hint);
+    assert.equal(actualRegion?.[0], expectedRegion?.[0], `regionAt mismatch at (${x}, ${n})`);
+
+    const actualFloor = nav.floorAt(x, n, hint);
+    const expectedFloor = ref.floorAt(x, n, hint);
+    if (expectedFloor === undefined) {
+      assert.equal(actualFloor, undefined, `floorAt mismatch at (${x}, ${n})`);
+    } else {
+      assert.ok(
+        Math.abs(actualFloor - expectedFloor) < 1e-9,
+        `floorAt mismatch at (${x}, ${n}): ${actualFloor} vs ${expectedFloor}`,
+      );
+    }
+
+    assert.equal(
+      nav.canStand(x, n),
+      ref.canStand(x, n),
+      `canStand(implicit) mismatch at (${x}, ${n})`,
+    );
+    assert.equal(
+      nav.canStand(x, n, hint),
+      ref.canStand(x, n, hint),
+      `canStand(explicit) mismatch at (${x}, ${n}, ${hint})`,
+    );
+
+    const actualOffset = nav.findStandableOffset(x, n, hint);
+    const expectedOffset = ref.findStandableOffset(x, n, hint);
+    if (expectedOffset === null) {
+      assert.equal(actualOffset, null, `findStandableOffset mismatch at (${x}, ${n})`);
+    } else {
+      assert.ok(actualOffset, `expected offset at (${x}, ${n})`);
+      assert.ok(Math.abs(actualOffset.x - expectedOffset.x) < 1e-9);
+      assert.ok(Math.abs(actualOffset.north - expectedOffset.north) < 1e-9);
+      assert.ok(Math.abs(actualOffset.floor - expectedOffset.floor) < 1e-9);
+    }
+  }
+
+  // Verify moveFloor parity across seams, slopes, quads, obstacles, and steep surfaces
+  const segments = [
+    [2.0, 2.0, 5.0, 2.0, 0],
+    [5.0, 2.0, 7.0, 2.0, 0.25], // blocked by box inside sloped walk
+    [5.0, 1.0, 10.0, 1.0, 0.25], // crosses sloped walk -> flat east seam
+    [10.0, 3.0, 10.3, 6.5, 1.0], // crosses flat walk -> flat quad seam
+    [10.3, 6.5, 11.8, 10.5, 1.0], // crosses flat quad -> sloped quad seam
+    [10.3, 6.5, 10.7, 10.0, 1.0], // blocked by box inside sloped quad
+    [15.2, 5.0, 15.4, 7.0, 0.3], // CW sloped quad traversal
+    [15.2, 6.0, 17.2, 6.0, 0.45], // blocked by OBB inside CW quad
+    [21.0, 2.0, 23.0, 2.0, 1.0], // steep walk rejected
+    [21.0, 10.0, 23.0, 10.0, 2.0], // steep quad rejected
+    [2.0, 2.0, 2.0, 2.0, 0], // stationary move
+  ];
+  for (const [x0, n0, x1, n1, f] of segments) {
+    const actual = nav.moveFloor(x0, n0, x1, n1, f);
+    const expected = ref.moveFloor(x0, n0, x1, n1, f);
+    if (expected === undefined) {
+      assert.equal(actual, undefined, `moveFloor should fail for (${x0},${n0})->(${x1},${n1})`);
+    } else {
+      assert.ok(
+        actual !== undefined && Math.abs(actual - expected) < 1e-9,
+        `moveFloor mismatch for (${x0},${n0})->(${x1},${n1}): ${actual} vs ${expected}`,
+      );
+    }
+  }
+
+  // Confirm steep synthetic slopes explicitly fail standing (proving 8-point fallback)
+  assert.equal(nav.canStand(22.0, 2.0, 2.0), false, 'steep walk must not use fastInterior');
+  assert.equal(nav.canStand(22.0, 10.0, 2.0), false, 'steep quad must not use fastInterior');
+
+  // Verify setDistrict clears descriptors cleanly without leaking prior surfaces
+  nav.setDistrict({ walks: [['Replacement', 0, 4, 0, 4, 5.0]], quads: [] });
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.floorAt(2, 2, 5.0), 5.0);
+  assert.equal(nav.floorAt(10.2, 6.0, 1.0), undefined);
+});
+
+test('sloped walks and convex quads achieve interior fast-path parity with flat walks on district.json', () => {
+  const flatWalks = district.walks.filter((w) => !w[7]);
+  const slopedWalks = district.walks.filter((w) => Boolean(w[7]));
+  const quads = district.quads ?? [];
+
+  const buildSamples = (list, count) => {
+    const valid = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const cx = s.length >= 10 ? (s[1] + s[3] + s[5] + s[7]) * 0.25 : (s[1] + s[2]) * 0.5;
+      const cn = s.length >= 10 ? (s[2] + s[4] + s[6] + s[8]) * 0.25 : (s[3] + s[4]) * 0.5;
+      const h = s.length >= 10 ? (s[9] + (s[10] ?? s[9])) * 0.5 : (s[5] + (s[6] ?? s[5])) * 0.5;
+      const f = floorAt(cx, cn, h);
+      if (f === undefined || !canStand(cx, cn, f)) continue;
+      valid.push([cx, cn, cx + 0.16, cn + 0.15, f]);
+    }
+    const out = [];
+    for (let i = 0; i < count; i++) out.push(valid[i % valid.length]);
+    return out;
+  };
+
+  const count = 2000;
+  const flatSamples = buildSamples(flatWalks, count);
+  const slopedSamples = buildSamples(slopedWalks, count);
+  const quadSamples = buildSamples(quads, count);
+
+  const measure = (samples) => {
+    for (let w = 0; w < 2; w++) {
+      for (let i = 0; i < samples.length; i++) {
+        const [x0, n0, x1, n1, f] = samples[i];
+        moveFloor(x0, n0, x1, n1, f);
+      }
+    }
+    const runs = [];
+    for (let r = 0; r < 5; r++) {
+      const t0 = performance.now();
+      for (let i = 0; i < samples.length; i++) {
+        const [x0, n0, x1, n1, f] = samples[i];
+        moveFloor(x0, n0, x1, n1, f);
+      }
+      runs.push(performance.now() - t0);
+    }
+    runs.sort((a, b) => a - b);
+    return runs[2];
+  };
+
+  const flatMs = measure(flatSamples);
+  const slopedMs = measure(slopedSamples);
+  const quadMs = measure(quadSamples);
+
+  assert.ok(
+    slopedMs <= flatMs * 1.75,
+    `expected sloped-walk moveFloor (${slopedMs.toFixed(2)}ms) near flat-walk (${flatMs.toFixed(2)}ms)`,
+  );
+  assert.ok(
+    quadMs <= flatMs * 1.75,
+    `expected quad moveFloor (${quadMs.toFixed(2)}ms) near flat-walk (${flatMs.toFixed(2)}ms)`,
+  );
+});

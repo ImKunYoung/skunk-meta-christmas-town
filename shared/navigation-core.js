@@ -17,12 +17,126 @@ const CELL_SIZE = 4;
 const LEVEL_SIZE = 2;
 const levelAt = (height) => Math.floor(height / LEVEL_SIZE);
 
-function pointInQuad(region, x, north) {
-  const [, ax, ay, bx, by, cx, cy, dx, dy] = region;
-  const c1 = (bx - ax) * (north - ay) - (by - ay) * (x - ax);
-  const c2 = (cx - bx) * (north - by) - (cy - by) * (x - bx);
-  const c3 = (dx - cx) * (north - cy) - (dy - cy) * (x - cx);
-  const c4 = (ax - dx) * (north - dy) - (ay - dy) * (x - dx);
+function createWalkDescriptor(walk) {
+  const x0 = walk[1];
+  const x1 = walk[2];
+  const n0 = walk[3];
+  const n1 = walk[4];
+  const h0 = walk[5];
+  const h1 = walk[6] === undefined ? h0 : walk[6];
+  const axis = walk[7];
+  const slopeAxis = !axis ? 0 : axis === 'x' ? 1 : 2;
+  const span = slopeAxis === 0 ? 0 : slopeAxis === 1 ? x1 - x0 : n1 - n0;
+  const dh = h1 - h0;
+  const slopeRate = slopeAxis === 0 ? 0 : dh / span;
+  const insetX0 = x0 + PLAYER_RADIUS;
+  const insetX1 = x1 - PLAYER_RADIUS;
+  const insetN0 = n0 + PLAYER_RADIUS;
+  const insetN1 = n1 - PLAYER_RADIUS;
+  const fastInterior =
+    insetX0 <= insetX1 &&
+    insetN0 <= insetN1 &&
+    (slopeAxis === 0 ||
+      (Number.isFinite(slopeRate) &&
+        Math.abs(slopeRate) * PLAYER_RADIUS <= SUPPORT_RANGE - FLOOR_EPSILON));
+  return {
+    isQuad: false,
+    x0,
+    x1,
+    n0,
+    n1,
+    insetX0,
+    insetX1,
+    insetN0,
+    insetN1,
+    h0,
+    dh,
+    span,
+    slopeAxis,
+    slopeRate,
+    fastInterior,
+  };
+}
+
+function createQuadDescriptor(quad) {
+  const ax = quad[1];
+  const ay = quad[2];
+  const bx = quad[3];
+  const by = quad[4];
+  const cx = quad[5];
+  const cy = quad[6];
+  const dx = quad[7];
+  const dy = quad[8];
+  const h0 = quad[9];
+  const h1 = quad[10] === undefined ? h0 : quad[10];
+  const e1x = bx - ax;
+  const e1y = by - ay;
+  const e2x = cx - bx;
+  const e2y = cy - by;
+  const e3x = dx - cx;
+  const e3y = dy - cy;
+  const e4x = ax - dx;
+  const e4y = ay - dy;
+  const t1 = e1x * e2y - e1y * e2x;
+  const t2 = e2x * e3y - e2y * e3x;
+  const t3 = e3x * e4y - e3y * e4x;
+  const t4 = e4x * e1y - e4y * e1x;
+  const winding =
+    t1 > 0 && t2 > 0 && t3 > 0 && t4 > 0 ? 1 : t1 < 0 && t2 < 0 && t3 < 0 && t4 < 0 ? -1 : 0;
+  const inset1 = PLAYER_RADIUS * Math.hypot(e1x, e1y);
+  const inset2 = PLAYER_RADIUS * Math.hypot(e2x, e2y);
+  const inset3 = PLAYER_RADIUS * Math.hypot(e3x, e3y);
+  const inset4 = PLAYER_RADIUS * Math.hypot(e4x, e4y);
+  const sx = (ax + bx) * 0.5;
+  const sy = (ay + by) * 0.5;
+  const vx = (cx + dx) * 0.5 - sx;
+  const vy = (cy + dy) * 0.5 - sy;
+  const lenSq = vx * vx + vy * vy;
+  const dh = h1 - h0;
+  const hasSlope = dh !== 0 && lenSq > 1e-9;
+  const px = hasSlope ? vx / lenSq : 0;
+  const py = hasSlope ? vy / lenSq : 0;
+  const maxDrop = hasSlope ? (Math.abs(dh) * PLAYER_RADIUS) / Math.sqrt(lenSq) : 0;
+  const fastInterior = winding !== 0 && maxDrop <= SUPPORT_RANGE - FLOOR_EPSILON;
+  return {
+    isQuad: true,
+    ax,
+    ay,
+    bx,
+    by,
+    cx,
+    cy,
+    dx,
+    dy,
+    e1x,
+    e1y,
+    e2x,
+    e2y,
+    e3x,
+    e3y,
+    e4x,
+    e4y,
+    inset1,
+    inset2,
+    inset3,
+    inset4,
+    winding,
+    h0,
+    dh,
+    sx,
+    sy,
+    px,
+    py,
+    hasSlope,
+    fastInterior,
+  };
+}
+
+function pointInQuad(desc, x, north) {
+  const c1 = desc.e1x * (north - desc.ay) - desc.e1y * (x - desc.ax);
+  const c2 = desc.e2x * (north - desc.by) - desc.e2y * (x - desc.bx);
+  const c3 = desc.e3x * (north - desc.cy) - desc.e3y * (x - desc.cx);
+  const c4 = desc.e4x * (north - desc.dy) - desc.e4y * (x - desc.dx);
   const eps = 1e-5;
   return (
     (c1 >= -eps && c2 >= -eps && c3 >= -eps && c4 >= -eps) ||
@@ -30,30 +144,20 @@ function pointInQuad(region, x, north) {
   );
 }
 
-function heightAt(region, x, north) {
-  if (region.length >= 10) {
-    const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] = region;
-    if (h0 === h1) return h0;
-    const sx = (ax + bx) * 0.5;
-    const sy = (ay + by) * 0.5;
-    const ex = (cx + dx) * 0.5;
-    const ey = (cy + dy) * 0.5;
-    const vx = ex - sx;
-    const vy = ey - sy;
-    const lenSq = vx * vx + vy * vy;
-    const t =
-      lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - sx) * vx + (north - sy) * vy) / lenSq)) : 0;
-    return h0 + t * (h1 - h0);
+function heightAt(desc, x, north) {
+  if (desc.isQuad) {
+    if (!desc.hasSlope) return desc.h0;
+    const t = Math.max(0, Math.min(1, (x - desc.sx) * desc.px + (north - desc.sy) * desc.py));
+    return desc.h0 + t * desc.dh;
   }
-  const [, x0, x1, n0, n1, h0, h1, axis] = region;
-  if (!axis) return h0;
-  const t = axis === 'x' ? (x - x0) / (x1 - x0) : (north - n0) / (n1 - n0);
-  return h0 + t * (h1 - h0);
+  if (desc.slopeAxis === 0) return desc.h0;
+  const delta = desc.slopeAxis === 1 ? x - desc.x0 : north - desc.n0;
+  return desc.h0 + (delta / desc.span) * desc.dh;
 }
 
-function containsPoint(region, x, north) {
-  if (region.length >= 10) return pointInQuad(region, x, north);
-  return x >= region[1] && x <= region[2] && north >= region[3] && north <= region[4];
+function containsPoint(desc, x, north) {
+  if (desc.isQuad) return pointInQuad(desc, x, north);
+  return x >= desc.x0 && x <= desc.x1 && north >= desc.n0 && north <= desc.n1;
 }
 
 function levelBlocksCylinder(level, x, north, yLow, yHigh, radius, rSq) {
@@ -109,6 +213,11 @@ export function createNavigation(initialDistrict = null) {
   let maxH = -1;
   let levelCount = 0;
   let surfaces = [];
+  let surfaceDescs = [];
+  let foundId = -1;
+  let foundHeight = 0;
+  let foundLimit = 0;
+  let foundCell;
   let indexed = false;
 
   function cellAt(x, north) {
@@ -166,6 +275,13 @@ export function createNavigation(initialDistrict = null) {
     // Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
     // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.
     surfaces = [...walks, ...quads];
+    surfaceDescs = new Array(surfaces.length);
+    for (let i = 0; i < walks.length; i++) {
+      surfaceDescs[i] = createWalkDescriptor(walks[i]);
+    }
+    for (let q = 0; q < quads.length; q++) {
+      surfaceDescs[walks.length + q] = createQuadDescriptor(quads[q]);
+    }
 
     let bMinCx = Infinity;
     let bMaxCx = -Infinity;
@@ -294,44 +410,59 @@ export function createNavigation(initialDistrict = null) {
     maxH = -1;
     levelCount = 0;
     surfaces = [];
+    surfaceDescs = [];
+    foundId = -1;
+    foundHeight = 0;
+    foundLimit = 0;
+    foundCell = undefined;
     indexed = false;
   }
 
-  function closestIn(candidates, x, north, nearFloor, limit, best = -1) {
-    if (!candidates) return best;
+  function closestIn(candidates, x, north, nearFloor) {
+    if (!candidates) return;
+    let best = foundId;
+    let limit = foundLimit;
+    let bestHeight = foundHeight;
     for (let i = candidates.length - 1; i >= 0; i--) {
       const id = candidates[i];
-      const region = surfaces[id];
-      if (!containsPoint(region, x, north)) continue;
-      const delta = Math.abs(heightAt(region, x, north) - nearFloor);
+      const desc = surfaceDescs[id];
+      if (!containsPoint(desc, x, north)) continue;
+      const h = heightAt(desc, x, north);
+      const delta = Math.abs(h - nearFloor);
       if (delta < limit || (delta === limit && id > best)) {
         best = id;
         limit = delta;
+        bestHeight = h;
         if (delta === 0) break;
       }
     }
-    return best;
+    foundId = best;
+    foundLimit = limit;
+    foundHeight = bestHeight;
   }
 
-  function nearestSurface(x, north, nearFloor, maxDelta = Infinity) {
+  function findNearestSurface(x, north, nearFloor, maxDelta = Infinity) {
     ensureSpatialIndex();
     const cell = cellAt(x, north);
-    if (!cell?.surfaces) return;
+    foundCell = cell;
+    if (!cell?.surfaces) {
+      foundId = -1;
+      return -1;
+    }
     const range = Math.min(maxDelta, SUPPORT_RANGE);
     const low = Math.max(minH, levelAt(nearFloor - range));
     const high = Math.min(maxH, levelAt(nearFloor + range));
     const levels = cell.levels;
-    let limit = range;
-    let best = -1;
+    foundId = -1;
+    foundLimit = range;
     for (let h = low; h <= high; h++) {
-      const found = closestIn(levels[h - minH]?.surfaces, x, north, nearFloor, limit, best);
-      if (found === best) continue;
-      best = found;
-      limit = Math.abs(heightAt(surfaces[best], x, north) - nearFloor);
+      closestIn(levels[h - minH]?.surfaces, x, north, nearFloor);
     }
-    if (best === -1 && maxDelta === Infinity)
-      best = closestIn(cell.surfaces, x, north, nearFloor, Infinity);
-    return surfaces[best];
+    if (foundId === -1 && maxDelta === Infinity) {
+      foundLimit = Infinity;
+      closestIn(cell.surfaces, x, north, nearFloor);
+    }
+    return foundId;
   }
 
   function hasSupport(x, north, nearFloor, range) {
@@ -344,10 +475,10 @@ export function createNavigation(initialDistrict = null) {
       const candidates = levels[h - minH]?.surfaces;
       if (!candidates) continue;
       for (let i = candidates.length - 1; i >= 0; i--) {
-        const region = surfaces[candidates[i]];
+        const desc = surfaceDescs[candidates[i]];
         if (
-          containsPoint(region, x, north) &&
-          Math.abs(heightAt(region, x, north) - nearFloor) <= range
+          containsPoint(desc, x, north) &&
+          Math.abs(heightAt(desc, x, north) - nearFloor) <= range
         ) {
           return true;
         }
@@ -357,17 +488,16 @@ export function createNavigation(initialDistrict = null) {
   }
 
   function regionAt(x, north, nearFloor = 0) {
-    return nearestSurface(x, north, nearFloor);
+    const id = findNearestSurface(x, north, nearFloor, Infinity);
+    return id >= 0 ? surfaces[id] : undefined;
   }
 
   function floorAt(x, north, nearFloor = 0) {
-    const region = regionAt(x, north, nearFloor);
-    if (region) return heightAt(region, x, north);
+    const id = findNearestSurface(x, north, nearFloor, Infinity);
+    return id >= 0 ? foundHeight : undefined;
   }
 
-  function hasFooting(x, north, floor, region) {
-    ensureSpatialIndex();
-    const cell = cellAt(x, north);
+  function hasFooting(x, north, floor, desc, cell) {
     const hi = levelAt(floor) - minH;
     const level = cell && hi >= 0 && hi < levelCount ? cell.levels[hi] : undefined;
     const feet = floor + STEP_HEIGHT;
@@ -375,23 +505,35 @@ export function createNavigation(initialDistrict = null) {
     if (levelBlocksCylinder(level, x, north, feet, head, PLAYER_RADIUS, PLAYER_RADIUS_SQ)) {
       return false;
     }
-    if (region && region.length < 10 && !region[7]) {
-      if (
-        x - PLAYER_RADIUS >= region[1] &&
-        x + PLAYER_RADIUS <= region[2] &&
-        north - PLAYER_RADIUS >= region[3] &&
-        north + PLAYER_RADIUS <= region[4]
-      ) {
-        return true;
+    if (desc?.fastInterior) {
+      if (!desc.isQuad) {
+        if (
+          x >= desc.insetX0 &&
+          x <= desc.insetX1 &&
+          north >= desc.insetN0 &&
+          north <= desc.insetN1
+        ) {
+          return true;
+        }
+      } else {
+        const w = desc.winding;
+        if (
+          (desc.e1x * (north - desc.ay) - desc.e1y * (x - desc.ax)) * w >= desc.inset1 &&
+          (desc.e2x * (north - desc.by) - desc.e2y * (x - desc.bx)) * w >= desc.inset2 &&
+          (desc.e3x * (north - desc.cy) - desc.e3y * (x - desc.cx)) * w >= desc.inset3 &&
+          (desc.e4x * (north - desc.dy) - desc.e4y * (x - desc.dx)) * w >= desc.inset4
+        ) {
+          return true;
+        }
       }
     }
     for (let i = 0; i < 8; i++) {
       const px = x + OFFSET_X[i];
       const pn = north + OFFSET_N[i];
       if (
-        region &&
-        containsPoint(region, px, pn) &&
-        Math.abs(heightAt(region, px, pn) - floor) <= SUPPORT_RANGE
+        desc &&
+        containsPoint(desc, px, pn) &&
+        Math.abs(heightAt(desc, px, pn) - floor) <= SUPPORT_RANGE
       ) {
         continue;
       }
@@ -401,16 +543,16 @@ export function createNavigation(initialDistrict = null) {
   }
 
   function canStand(x, north, floor) {
-    let region;
+    let id;
     if (floor === undefined) {
-      region = regionAt(x, north);
-      if (!region) return false;
-      floor = heightAt(region, x, north);
+      id = findNearestSurface(x, north, 0, Infinity);
+      if (id < 0) return false;
+      floor = foundHeight;
     } else {
-      region = nearestSurface(x, north, floor, FLOOR_EPSILON);
-      if (!region) return false;
+      id = findNearestSurface(x, north, floor, FLOOR_EPSILON);
+      if (id < 0) return false;
     }
-    return hasFooting(x, north, floor, region);
+    return hasFooting(x, north, floor, surfaceDescs[id], foundCell);
   }
 
   function moveFloor(x0, n0, x1, n1, floor) {
@@ -423,10 +565,10 @@ export function createNavigation(initialDistrict = null) {
       const t = i / steps;
       const x = i === steps ? x1 : x0 + dx * t;
       const north = i === steps ? n1 : n0 + dn * t;
-      const region = nearestSurface(x, north, floor, SWEEP_RISE);
-      if (!region) return;
-      floor = heightAt(region, x, north);
-      if (!hasFooting(x, north, floor, region)) return;
+      const id = findNearestSurface(x, north, floor, SWEEP_RISE);
+      if (id < 0) return;
+      floor = foundHeight;
+      if (!hasFooting(x, north, floor, surfaceDescs[id], foundCell)) return;
     }
     return floor;
   }
@@ -517,15 +659,17 @@ export function createNavigation(initialDistrict = null) {
       const radius = radii[rIdx];
       if (!Number.isFinite(radius) || radius < 0) continue;
       if (radius === 0) {
-        const candidateFloor = floorAt(x, north, floor);
-        if (
-          candidateFloor !== undefined &&
-          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
-          canStand(x, north, candidateFloor)
-        ) {
-          const candidate = { x, north, floor: candidateFloor };
-          if (!hasPrefer || prefer(candidate)) return candidate;
-          if (!fallback) fallback = candidate;
+        const id = findNearestSurface(x, north, floor, Infinity);
+        if (id >= 0) {
+          const candidateFloor = foundHeight;
+          if (
+            Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+            hasFooting(x, north, candidateFloor, surfaceDescs[id], foundCell)
+          ) {
+            const candidate = { x, north, floor: candidateFloor };
+            if (!hasPrefer || prefer(candidate)) return candidate;
+            if (!fallback) fallback = candidate;
+          }
         }
         continue;
       }
@@ -534,15 +678,17 @@ export function createNavigation(initialDistrict = null) {
         const theta = angleOffset + (i * Math.PI * 2) / steps;
         const cx = x + Math.sin(theta) * radius;
         const cn = north + Math.cos(theta) * radius;
-        const candidateFloor = floorAt(cx, cn, floor);
-        if (
-          candidateFloor !== undefined &&
-          Math.abs(candidateFloor - floor) <= maxFloorDelta &&
-          canStand(cx, cn, candidateFloor)
-        ) {
-          const candidate = { x: cx, north: cn, floor: candidateFloor };
-          if (!hasPrefer || prefer(candidate)) return candidate;
-          if (!fallback) fallback = candidate;
+        const id = findNearestSurface(cx, cn, floor, Infinity);
+        if (id >= 0) {
+          const candidateFloor = foundHeight;
+          if (
+            Math.abs(candidateFloor - floor) <= maxFloorDelta &&
+            hasFooting(cx, cn, candidateFloor, surfaceDescs[id], foundCell)
+          ) {
+            const candidate = { x: cx, north: cn, floor: candidateFloor };
+            if (!hasPrefer || prefer(candidate)) return candidate;
+            if (!fallback) fallback = candidate;
+          }
         }
       }
     }
