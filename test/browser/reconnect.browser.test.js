@@ -288,19 +288,10 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
 test('reconnect restores transit ETA visibility when ETA text matches pre-disconnect value', {
   timeout: 90_000,
 }, async (t) => {
-  let server = await startServer(0);
-  t.after(() => stopServer(server));
+  let server = await startCityServer();
+  t.after(() => server.stop());
 
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--no-sandbox',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ noSandbox: true });
   t.after(() => browser.close());
 
   const context = await browser.newContext({
@@ -328,7 +319,15 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
     });
   });
 
-  await joinVisitor(page, server.origin, 'Elena');
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
 
   const transitEta = page.locator('#transit-eta');
   await transitEta.waitFor({ state: 'visible', timeout: 20_000 });
@@ -338,10 +337,10 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   assert.ok(etaBefore.length > 0, 'Expected non-empty transit ETA before disconnect');
 
   const port = server.port;
-  await stopServer(server);
+  await server.stop();
   await page.locator('#connection-banner').waitFor({ state: 'visible', timeout: 10_000 });
 
-  server = await startServer(port);
+  server = await startCityServer(port);
   await page.waitForFunction(
     () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
     null,
