@@ -5273,7 +5273,10 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   releaseLook,
   focusWorld,
   isHudFocused: () =>
-    document.activeElement instanceof HTMLElement && hud.contains(document.activeElement),
+    document.pointerLockElement !== canvas &&
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== hudTitle &&
+    hud.contains(document.activeElement),
 });
 function handleExtraShortcutKeyDown(event) {
   if (!self) return false;
