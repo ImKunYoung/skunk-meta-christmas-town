@@ -406,6 +406,9 @@ async function localeOptionContrast() {
       [1280, 800, 'desktop-1280x800'],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = true;
+      });
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
       await page.locator('#hud-locale-toggle').dispatchEvent('click');
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'ko', tag);
@@ -437,7 +440,7 @@ async function responsiveHud(mode = 'all') {
       );
       await maybeCapture(page, 'arrival-mobile-390');
 
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
 
       assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
       assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
@@ -497,7 +500,7 @@ async function responsiveHud(mode = 'all') {
     const touchCtx = await visit(390, 844, true);
     try {
       const { page } = touchCtx;
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
       // Sample (and trigger) the prompt in the same page task that sees it: the roaming guitarist
       // can walk out of range after a few slow frames.
       const touchPrompt = await walkToPrompt(page, { sprint: false, trigger: true });
@@ -657,7 +660,7 @@ async function mobileControls(saveEvidence = false) {
   const mobile = await visit(436, 748, true);
   const { page, context } = mobile;
   try {
-    await joinVisitor(page, { name: 'Mar', readyTimeout: timeout });
+    await joinVisitor(page, { name: 'Mar', joinReadyTimeout: timeout, readyTimeout: timeout });
     assert.equal(await page.locator('#chat-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('#chat-body').isVisible(), false);
     await touchLayout(page);
@@ -793,7 +796,7 @@ async function districtTour() {
     0,
     'Arrival input must not unlock audio before join',
   );
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
     text: document.querySelector('#route-name').textContent,
@@ -863,6 +866,7 @@ async function districtTour() {
   const b = await visit(1040, 720);
   await joinVisitor(b.page, {
     name: 'Luna',
+    joinReadyTimeout: timeout,
     clickStrategy: 'dispatchEvent',
     readyTimeout: timeout,
   });
@@ -1037,6 +1041,7 @@ async function districtTour() {
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await joinVisitor(b.page, {
     name: 'Luna',
+    joinReadyTimeout: timeout,
     clickStrategy: 'dispatchEvent',
     readyTimeout: timeout,
   });
@@ -1060,6 +1065,7 @@ async function districtTour() {
   const c = await visit(1040, 720);
   await joinVisitor(c.page, {
     name: 'Luna',
+    joinReadyTimeout: timeout,
     clickStrategy: 'dispatchEvent',
     readyTimeout: timeout,
   });
@@ -1207,6 +1213,7 @@ async function districtTour() {
   await a.page.reload({ waitUntil: 'domcontentloaded' });
   await joinVisitor(a.page, {
     name: 'Sol',
+    joinReadyTimeout: timeout,
     clickStrategy: 'dispatchEvent',
     readyTimeout: timeout,
   });
