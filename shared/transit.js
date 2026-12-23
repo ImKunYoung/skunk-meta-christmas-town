@@ -247,12 +247,19 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     indexed = true;
   }
 
-  function scanAllSegments(x, north, floor, floorOffset) {
-    let bestSq = Infinity;
-    let bestDx = Infinity;
-    let bestDn = Infinity;
-    let bestDf = Infinity;
-    for (let i = 0; i < sampleCount; i++) {
+  let bestSq = Infinity;
+  let bestDx = Infinity;
+  let bestDn = Infinity;
+  let bestDf = Infinity;
+
+  function findClosestSegment(x, north, floor, floorOffset, candidateSegments) {
+    bestSq = Infinity;
+    bestDx = Infinity;
+    bestDn = Infinity;
+    bestDf = Infinity;
+    const count = candidateSegments ? candidateSegments.length : sampleCount;
+    for (let k = 0; k < count; k++) {
+      const i = candidateSegments ? candidateSegments[k] : k;
       const ax = sampleX[i];
       const an = sampleN[i];
       const af = sampleF[i] + floorOffset;
@@ -274,6 +281,10 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
         bestDf = df;
       }
     }
+  }
+
+  function scanAllSegments(x, north, floor, floorOffset) {
+    findClosestSegment(x, north, floor, floorOffset, null);
     return {
       distance: Math.sqrt(bestSq),
       horizontal: bestSq < Infinity ? Math.hypot(bestDx, bestDn) : Infinity,
@@ -285,33 +296,7 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     ensureRouteIndex();
     const cell = cellAt(x, north);
     if (cell) {
-      let bestSq = Infinity;
-      let bestDx = Infinity;
-      let bestDn = Infinity;
-      let bestDf = Infinity;
-      for (let k = 0; k < cell.length; k++) {
-        const i = cell[k];
-        const ax = sampleX[i];
-        const an = sampleN[i];
-        const af = sampleF[i] + floorOffset;
-        const abx = sampleX[i + 1] - ax;
-        const abn = sampleN[i + 1] - an;
-        const abf = sampleF[i + 1] + floorOffset - af;
-        const lenSq = abx * abx + abn * abn + abf * abf;
-        let s = lenSq > 0 ? ((x - ax) * abx + (north - an) * abn + (floor - af) * abf) / lenSq : 0;
-        if (s < 0) s = 0;
-        else if (s > 1) s = 1;
-        const dx = x - (ax + abx * s);
-        const dn = north - (an + abn * s);
-        const df = floor - (af + abf * s);
-        const dSq = dx * dx + dn * dn + df * df;
-        if (dSq < bestSq) {
-          bestSq = dSq;
-          bestDx = dx;
-          bestDn = dn;
-          bestDf = df;
-        }
-      }
+      findClosestSegment(x, north, floor, floorOffset, cell);
       if (bestSq <= gridPaddingSq) {
         return {
           distance: Math.sqrt(bestSq),
@@ -329,37 +314,11 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
       horizontalTolerance * horizontalTolerance + verticalTolerance * verticalTolerance >
       gridPaddingSq + GRID_PADDING_EPS
     ) {
-      const { horizontal, vertical } = scanAllSegments(x, north, floor, floorOffset);
-      return horizontal <= horizontalTolerance && vertical <= verticalTolerance;
-    }
-    const cell = cellAt(x, north);
-    if (!cell) return false;
-    let bestSq = Infinity;
-    let bestDx = Infinity;
-    let bestDn = Infinity;
-    let bestDf = Infinity;
-    for (let k = 0; k < cell.length; k++) {
-      const i = cell[k];
-      const ax = sampleX[i];
-      const an = sampleN[i];
-      const af = sampleF[i] + floorOffset;
-      const abx = sampleX[i + 1] - ax;
-      const abn = sampleN[i + 1] - an;
-      const abf = sampleF[i + 1] + floorOffset - af;
-      const lenSq = abx * abx + abn * abn + abf * abf;
-      let s = lenSq > 0 ? ((x - ax) * abx + (north - an) * abn + (floor - af) * abf) / lenSq : 0;
-      if (s < 0) s = 0;
-      else if (s > 1) s = 1;
-      const dx = x - (ax + abx * s);
-      const dn = north - (an + abn * s);
-      const df = floor - (af + abf * s);
-      const dSq = dx * dx + dn * dn + df * df;
-      if (dSq < bestSq) {
-        bestSq = dSq;
-        bestDx = dx;
-        bestDn = dn;
-        bestDf = df;
-      }
+      findClosestSegment(x, north, floor, floorOffset, null);
+    } else {
+      const cell = cellAt(x, north);
+      if (!cell) return false;
+      findClosestSegment(x, north, floor, floorOffset, cell);
     }
     return (
       bestSq < Infinity &&

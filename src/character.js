@@ -27,6 +27,7 @@ import {
 } from './calavera.js';
 import { t } from './i18n-core.js';
 import { invalidateNameplateSize } from './nameplate.js';
+import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
 const ringTone = new MeshStandardMaterial({
@@ -36,19 +37,6 @@ const ringTone = new MeshStandardMaterial({
 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function voiceIcon(symbolId, className) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `voice-icon ${className}`);
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
-  svg.append(use);
-  return svg;
-}
 
 const EMOTE_BADGES = {
   wave: '👋',
@@ -143,27 +131,6 @@ const AVATAR_PIECES = [];
   registerPiece(SLOT_ROOT, ring, ringTone, 0, 0.027, 0, 1, 1, 1, -Math.PI / 2, 0, 0);
 }
 
-function applyVoiceDataset(label, { mic = false, speaking = false, muted = false } = {}) {
-  if (!label.dataset) return;
-  const nextMic = String(Boolean(mic));
-  const nextMuted = String(Boolean(muted));
-  const nextSpeaking = String(Boolean(mic && speaking && !muted));
-  let changed = false;
-  if (label.dataset.mic !== nextMic) {
-    label.dataset.mic = nextMic;
-    changed = true;
-  }
-  if (label.dataset.muted !== nextMuted) {
-    label.dataset.muted = nextMuted;
-    changed = true;
-  }
-  if (label.dataset.speaking !== nextSpeaking) {
-    label.dataset.speaking = nextSpeaking;
-    changed = true;
-  }
-  if (changed) invalidateNameplateSize(label);
-}
-
 function applyQuietDataset(label, quietMode = false) {
   if (!label.dataset) return;
   const active = Boolean(quietMode);
@@ -185,7 +152,6 @@ function refreshQuietBadgeLocale(label) {
     invalidateNameplateSize(label);
   }
 }
-
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -201,13 +167,8 @@ function createNameplateLabel(names, player) {
     const quietText = document.createElement('span');
     quietText.className = 'avatar-quiet-badge-text';
     quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
-    quietBadge.append(voiceIcon('icon-quiet', 'quiet-icon'), quietText);
-    label.append(
-      nameText,
-      quietBadge,
-      voiceIcon('icon-mic', 'voice-icon-mic'),
-      voiceIcon('icon-speaking', 'voice-icon-speaking'),
-    );
+    quietBadge.append(createVoiceIcon('icon-quiet', 'quiet-icon'), quietText);
+    label.append(nameText, quietBadge, ...createVoiceIconGroup());
   } else {
     label.textContent = player.name;
   }
