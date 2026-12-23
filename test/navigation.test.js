@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import district from '../shared/district.json' with { type: 'json' };
 import {
   allTransitPlatforms,
   canStand,
+  clipCameraSegment,
   findStandableOffset,
   floorAt,
   moveFloor,
@@ -940,4 +942,97 @@ test('obstacle collision respects exact-radius edges and vertical clearance for 
     nav.clipCameraSegment(0, 10, 2.24, 0, 14, 2.24, 0.25) < 1,
     'camera at yLow < circle top is clipped',
   );
+});
+
+test('findStandableOffset supports baseAngle offset and prefer predicate with fallback', () => {
+  const nav = createNavigation({
+    walks: [['Open Plaza', -10, 10, -10, 10, 0]],
+    quads: [],
+    boxes: [],
+    circles: [],
+    obbs: [],
+  });
+
+  // baseAngle offsets non-zero ring samples; non-finite values default to 0
+  const northPose = nav.findStandableOffset(0, 0, 0, { radii: [2], angles: 4, baseAngle: 0 });
+  assert.ok(northPose);
+  assert.ok(Math.abs(northPose.x - 0) < 1e-6);
+  assert.ok(Math.abs(northPose.north - 2) < 1e-6);
+
+  const eastPose = nav.findStandableOffset(0, 0, 0, {
+    radii: [2],
+    angles: 4,
+    baseAngle: Math.PI / 2,
+  });
+  assert.ok(eastPose);
+  assert.ok(Math.abs(eastPose.x - 2) < 1e-6);
+  assert.ok(Math.abs(eastPose.north - 0) < 1e-6);
+
+  for (const invalidAngle of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const defaulted = nav.findStandableOffset(0, 0, 0, {
+      radii: [2],
+      angles: 4,
+      baseAngle: invalidAngle,
+    });
+    assert.deepEqual(defaulted, northPose);
+  }
+
+  // prefer selects the first standable candidate matching the predicate
+  const preferred = nav.findStandableOffset(0, 0, 0, {
+    radii: [0, 2],
+    angles: 8,
+    prefer: (candidate) => candidate.x > 1.5,
+  });
+  assert.ok(preferred);
+  assert.ok(Math.abs(preferred.x - 2) < 1e-6);
+  assert.ok(Math.abs(preferred.north - 0) < 1e-6);
+  assert.equal(preferred.floor, 0);
+
+  // prefer falls back to the first standable candidate when no candidate matches
+  const fallbackCenter = nav.findStandableOffset(0, 0, 0, {
+    radii: [0, 2],
+    angles: 8,
+    prefer: () => false,
+  });
+  assert.deepEqual(fallbackCenter, { x: 0, north: 0, floor: 0 });
+
+  const fallbackRing = nav.findStandableOffset(0, 0, 0, {
+    radii: [2, 3],
+    angles: 4,
+    baseAngle: Math.PI / 2,
+    prefer: () => false,
+  });
+  assert.deepEqual(fallbackRing, eastPose);
+});
+
+test('shared/navigation-client.js exports all navigation functions matching shared/navigation.js', () => {
+  const parseNavigationExports = (relativePath) => {
+    const source = readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+    const match = source.match(/export\s+const\s*\{([^}]+)\}\s*=\s*navigation\s*;/);
+    assert.ok(match, `expected destructured navigation exports in ${relativePath}`);
+    return match[1]
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort();
+  };
+
+  const serverExports = parseNavigationExports('../shared/navigation.js');
+  const clientExports = parseNavigationExports('../shared/navigation-client.js');
+  assert.deepEqual(clientExports, serverExports);
+  assert.ok(clientExports.includes('findStandableOffset'));
+
+  const exportedFunctions = {
+    allTransitPlatforms,
+    canStand,
+    clipCameraSegment,
+    findStandableOffset,
+    floorAt,
+    moveFloor,
+    regionAt,
+  };
+  assert.deepEqual(Object.keys(exportedFunctions).sort(), serverExports);
+  for (const [name, fn] of Object.entries(exportedFunctions)) {
+    assert.equal(typeof fn, 'function', `expected shared/navigation.js to export function ${name}`);
+  }
 });
