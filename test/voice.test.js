@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { test } from 'node:test';
-import { VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
+import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
 import { setLocale, t } from '../src/i18n.js';
 
 register(
@@ -21,6 +21,7 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
   const createdTracks = [];
   const createdGains = [];
   const createdDelays = [];
+  const createdBufferSources = [];
   const workletNodes = [];
   let ctxInstance = null;
 
@@ -75,6 +76,24 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     createMediaStreamSource(stream) {
       const node = new MockNode('MediaStreamAudioSourceNode');
       node.stream = stream;
+      return node;
+    }
+    createBuffer(_channels, length, sampleRate) {
+      const channelData = new Float32Array(length);
+      return {
+        length,
+        sampleRate,
+        getChannelData: () => channelData,
+      };
+    }
+    createBufferSource() {
+      const node = new MockNode('AudioBufferSourceNode');
+      node.buffer = null;
+      node.startedAt = null;
+      node.start = (at) => {
+        node.startedAt = at;
+      };
+      createdBufferSources.push(node);
       return node;
     }
   }
@@ -175,6 +194,7 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     createdTracks,
     createdGains,
     createdDelays,
+    createdBufferSources,
     workletNodes,
     setDevices(next) {
       mockDevices = next;
@@ -391,6 +411,122 @@ test('createVoice startTest maps NotAllowedError, NotFoundError, generic errors,
     });
 
     voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+function makeVoiceFrame(peerId, attenuation = 255) {
+  const frame = new Uint8Array(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+  const encodedId = new TextEncoder().encode(peerId);
+  assert.equal(encodedId.length, VOICE_ID_BYTES, `peerId must be ${VOICE_ID_BYTES} ASCII bytes`);
+  frame.set(encodedId, 0);
+  frame[VOICE_ID_BYTES] = attenuation;
+  frame.fill(0x80, VOICE_HEADER_BYTES);
+  return frame.buffer;
+}
+
+test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes each peer through an independent GainNode into voiceGain', async () => {
+  const env = createVoiceTestEnv();
+  const peerA = '00000000-0000-4000-8000-000000000001';
+  const peerB = '00000000-0000-4000-8000-000000000002';
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const sharedVoiceGain = env.createdGains[0];
+    assert.ok(sharedVoiceGain, 'expected shared voiceGain node');
+
+    // Default peer volume is 1.
+    assert.equal(voice.getPeerVolume(peerA), 1);
+    assert.equal(voice.getPeerVolume(''), 1);
+
+    // Clamping out-of-range and non-finite inputs to [0, 2].
+    assert.equal(voice.setPeerVolume(peerA, -0.5), 0);
+    assert.equal(voice.getPeerVolume(peerA), 0);
+    assert.equal(voice.setPeerVolume(peerA, 3.2), 2);
+    assert.equal(voice.getPeerVolume(peerA), 2);
+    assert.equal(voice.setPeerVolume(peerA, Number.NEGATIVE_INFINITY), 0);
+    assert.equal(voice.setPeerVolume(peerA, Number.POSITIVE_INFINITY), 2);
+    assert.equal(voice.setPeerVolume(peerA, 0.65), 0.65);
+    assert.equal(voice.setPeerVolume(peerA, Number.NaN), 0.65);
+    assert.equal(voice.setPeerVolume(peerB, 1.45), 1.45);
+
+    // Receiving frames creates one lazy GainNode per peer connected into shared voiceGain.
+    voice.receive(makeVoiceFrame(peerA));
+    voice.receive(makeVoiceFrame(peerB));
+    assert.equal(env.createdBufferSources.length, 2);
+    assert.equal(env.createdGains.length, 3);
+
+    const [sourceA, sourceB] = env.createdBufferSources;
+    const [peerGainA] = [...sourceA.connections];
+    const [peerGainB] = [...sourceB.connections];
+    assert.notEqual(peerGainA, sharedVoiceGain);
+    assert.notEqual(peerGainB, sharedVoiceGain);
+    assert.notEqual(peerGainA, peerGainB);
+    assert.ok(peerGainA.connections.has(sharedVoiceGain));
+    assert.ok(peerGainB.connections.has(sharedVoiceGain));
+    assert.equal(peerGainA.gain.value, 0.65);
+    assert.equal(peerGainB.gain.value, 1.45);
+
+    // Subsequent frames reuse the existing per-peer GainNode and setPeerVolume updates it live.
+    voice.setPeerVolume(peerA, 1.8);
+    assert.equal(peerGainA.gain.value, 1.8);
+    assert.equal(peerGainB.gain.value, 1.45);
+    voice.receive(makeVoiceFrame(peerA));
+    assert.equal(env.createdGains.length, 3);
+    assert.ok(env.createdBufferSources[2].connections.has(peerGainA));
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice mute and block drop frames while preserving saved peer volume, and forget/close disconnect and clear peer gain nodes', async () => {
+  const env = createVoiceTestEnv();
+  const peerA = '00000000-0000-4000-8000-000000000003';
+  const peerB = '00000000-0000-4000-8000-000000000004';
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+
+    voice.setPeerVolume(peerA, 1.35);
+    voice.setPeerVolume(peerB, 0.55);
+
+    // Muted peer frames are dropped, but saved peer volume survives mute/unmute.
+    voice.setPeerMuted(peerA, true);
+    voice.receive(makeVoiceFrame(peerA));
+    assert.equal(env.createdBufferSources.length, 0);
+    assert.equal(voice.getPeerVolume(peerA), 1.35);
+
+    voice.setPeerMuted(peerA, false);
+    voice.receive(makeVoiceFrame(peerA));
+    assert.equal(env.createdBufferSources.length, 1);
+    const [peerGainA] = [...env.createdBufferSources[0].connections];
+    assert.equal(peerGainA.gain.value, 1.35);
+
+    // Blocked peer frames are dropped even with a custom peer volume.
+    voice.setPeerBlocked(peerB, true);
+    voice.receive(makeVoiceFrame(peerB));
+    assert.equal(env.createdBufferSources.length, 1);
+
+    voice.setPeerBlocked(peerB, false);
+    voice.receive(makeVoiceFrame(peerB));
+    assert.equal(env.createdBufferSources.length, 2);
+    const [peerGainB] = [...env.createdBufferSources[1].connections];
+    assert.equal(peerGainB.gain.value, 0.55);
+
+    // forget(peerA) disconnects and removes peerA's gain state without affecting peerB.
+    voice.forget(peerA);
+    assert.equal(peerGainA.disconnected, true);
+    assert.equal(voice.getPeerVolume(peerA), 1);
+    assert.equal(peerGainB.disconnected, false);
+    assert.equal(voice.getPeerVolume(peerB), 0.55);
+
+    // close() disconnects and clears remaining peer gain nodes and saved levels.
+    voice.close();
+    assert.equal(peerGainB.disconnected, true);
+    assert.equal(voice.getPeerVolume(peerB), 1);
   } finally {
     env.restore();
   }
