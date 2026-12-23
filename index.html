@@ -150,16 +150,16 @@
       <div id="names" aria-hidden="true"></div>
 
       <section id="arrival" class="arrival" aria-labelledby="entry-title">
-      <div id="arrival-controls" class="arrival-controls">
-        <button id="motion-toggle" type="button" class="plaque button-quiet" data-state="running" aria-pressed="false" title="Pause motion" data-i18n-title="hud.motionPause">
+      <div id="arrival-controls" class="arrival-controls reflow-header">
+        <button id="motion-toggle" type="button" class="plaque button-quiet reflow-btn" data-state="running" aria-pressed="false" title="Pause motion" data-i18n-title="hud.motionPause">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-motion"/><path class="motion-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="motion-label" data-i18n="hud.motionPause">Pause motion</span>
         </button>
       </div>
       <section class="entry">
-        <div class="entry-head">
+        <div class="entry-head reflow-row">
           <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle reflow-btn" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
             <span class="locale-opt" data-lang="en">EN</span> <span class="locale-sep" aria-hidden="true">/</span> <span class="locale-opt" data-lang="ko">KO</span>
           </button>
         </div>
@@ -438,7 +438,7 @@
                   <button
                     id="settings-tab-general"
                     type="button"
-                    class="settings-tab is-active"
+                    class="settings-tab reflow-btn is-active"
                     role="tab"
                     aria-selected="true"
                     aria-controls="settings-panel-general"
@@ -449,7 +449,7 @@
                   <button
                     id="settings-tab-audio"
                     type="button"
-                    class="settings-tab"
+                    class="settings-tab reflow-btn"
                     role="tab"
                     aria-selected="false"
                     aria-controls="settings-panel-audio"
@@ -460,7 +460,7 @@
                   <button
                     id="settings-tab-display"
                     type="button"
-                    class="settings-tab"
+                    class="settings-tab reflow-btn"
                     role="tab"
                     aria-selected="false"
                     aria-controls="settings-panel-display"
@@ -471,35 +471,35 @@
                 </div>
                 <div id="settings-panel-general" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-general">
                   <div id="settings-actions" class="settings-actions">
-                    <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle settings-phone-action" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
+                    <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle settings-phone-action reflow-btn" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
                       <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
                     </button>
-                    <button id="settings-camera-toggle" type="button" class="button-quiet settings-item settings-phone-action" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+                    <button id="settings-camera-toggle" type="button" class="button-quiet settings-item settings-phone-action reflow-btn" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
                       <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
                     </button>
-                    <button id="settings-photo-toggle" type="button" class="button-quiet settings-item settings-phone-action" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
+                    <button id="settings-photo-toggle" type="button" class="button-quiet settings-item settings-phone-action reflow-btn" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
                       <span id="settings-photo-label" data-i18n="hud.photoMode">Photo</span>
                     </button>
-                    <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
+                    <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item reflow-btn" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
                       <span class="settings-item-label" data-i18n="hud.language">Language</span>
                       <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
                     </button>
-                    <button id="invite-copy" type="button" class="button-quiet settings-item" aria-label="Copy invite link" data-i18n-aria-label="hud.copyInviteAria">
+                    <button id="invite-copy" type="button" class="button-quiet settings-item reflow-btn" aria-label="Copy invite link" data-i18n-aria-label="hud.copyInviteAria">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
                       <span id="invite-label" data-i18n="hud.copyInvite">Copy invite</span>
                     </button>
-                    <button id="shortcuts-toggle" type="button" class="button-quiet settings-item" data-state="on" aria-pressed="true" title="Keys" data-i18n-title="hud.shortcuts">
+                    <button id="shortcuts-toggle" type="button" class="button-quiet settings-item reflow-btn" data-state="on" aria-pressed="true" title="Keys" data-i18n-title="hud.shortcuts">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
                       <span id="shortcuts-label" data-i18n="hud.shortcuts">Keys</span>
                     </button>
-                    <button id="nav-pad-toggle" type="button" class="button-quiet settings-item" aria-controls="nav-pad" aria-expanded="false">
+                    <button id="nav-pad-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-controls="nav-pad" aria-expanded="false">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
                       <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
                     </button>
-                    <button id="controls-help-toggle" type="button" class="button-quiet settings-item" aria-haspopup="dialog" aria-controls="controls-help-modal" aria-expanded="false">
+                    <button id="controls-help-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-haspopup="dialog" aria-controls="controls-help-modal" aria-expanded="false">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-help"/></svg>
                       <span id="controls-help-label" data-i18n="hud.controlsHelp">Controls &amp; help</span>
                     </button>
@@ -661,11 +661,11 @@
             <button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
           </div>
         </div>
-        <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
-          <button type="button" class="emote-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
-          <button type="button" class="emote-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
-          <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
-          <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
+        <div class="emote-bar plaque reflow-row" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
+          <button type="button" class="emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span class="emote-icon" aria-hidden="true">👋</span><kbd aria-hidden="true">1</kbd></button>
+          <button type="button" class="emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span class="emote-icon" aria-hidden="true">👏</span><kbd aria-hidden="true">2</kbd></button>
+          <button type="button" class="emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
+          <button type="button" class="emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
         </div>
         <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
       </div>
@@ -673,7 +673,7 @@
       <div class="side-panels">
         <div class="chat plaque">
           <header>
-            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" hidden>0</span></h2>
+            <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread reflow-pill" hidden>0</span></h2>
             <div class="chat-header-actions">
               <button type="button" class="chat-alert-toggle" id="chat-alert-toggle" aria-pressed="true" data-state="on" aria-label="Mute chat alerts" data-i18n-aria-label="chat.alertMuteAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
               <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
@@ -846,10 +846,10 @@
                     <p id="map-detail-meta" class="map-detail-meta"></p>
                     <p id="map-detail-extra" class="map-detail-extra" hidden></p>
                   </div>
-                  <div class="map-detail-actions">
-                    <button id="map-detail-follow" type="button" class="map-follow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
-                    <button id="map-detail-warp" type="button" class="map-warp-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
-                    <button id="map-detail-waypoint" type="button" class="map-waypoint-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
+                  <div class="map-detail-actions reflow-row">
+                    <button id="map-detail-follow" type="button" class="map-follow-btn reflow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
+                    <button id="map-detail-warp" type="button" class="map-warp-btn reflow-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
+                    <button id="map-detail-waypoint" type="button" class="map-waypoint-btn reflow-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
                   </div>
                 </div>
               </div>
@@ -971,7 +971,7 @@
                     <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (27)</button>
                     <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (71)</button>
                   </div>
-                  <div class="journal-filter-row">
+                  <div class="journal-filter-row reflow-row">
                     <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>
                     <label class="journal-toggle">
                       <input id="journal-undiscovered-only" type="checkbox" />
@@ -1194,19 +1194,19 @@
       </section>
 
       <div id="photo-bar" class="photo-bar plaque" role="toolbar" aria-label="Photo mode controls" data-i18n-aria-label="photo.toolbarAria" hidden>
-        <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter" aria-label="Shutter, take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
+        <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter reflow-btn" aria-label="Shutter, take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
           <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
         </button>
-        <button id="photo-view-toggle" type="button" class="photo-btn" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+        <button id="photo-view-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
           <span id="photo-view-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
         </button>
-        <button id="photo-selfie-toggle" type="button" class="photo-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
+        <button id="photo-selfie-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orbit"/></svg>
           <span id="photo-selfie-label" data-i18n="photo.selfieOrbit">Selfie Orbit</span>
         </button>
-        <button id="photo-exit" type="button" class="photo-btn" aria-label="Exit photo mode (Esc)" data-i18n-aria-label="photo.exitAria">
+        <button id="photo-exit" type="button" class="photo-btn reflow-btn" aria-label="Exit photo mode (Esc)" data-i18n-aria-label="photo.exitAria">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
           <span id="photo-exit-label" data-i18n="photo.exit">Exit</span>
         </button>

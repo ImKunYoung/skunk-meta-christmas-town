@@ -66,7 +66,7 @@ test('production build emits a pruned district JSON asset and excludes district.
     const districtJsonText = await readFile(path.join(assetsDir, districtAssetName), 'utf8');
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features).
-    // Headroom (~4 KB after PR #197/#198/#199/#201/#202/#204/#206/#207/#208; 3D halo is lazy-loaded in voice-range-halo-*.js) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.
+    // Headroom (~4 KB after PR #197/#198/#199/#201/#202/#204/#206/#207/#208/#210; 3D halo is lazy-loaded in voice-range-halo-*.js) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.    assert.ok(
     assert.ok(
       Buffer.byteLength(indexJs, 'utf8') < 280_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds post-split budget; Three.js or deferred modules may have merged back in`,
