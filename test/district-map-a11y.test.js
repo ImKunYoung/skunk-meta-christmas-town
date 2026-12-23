@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import {
   buildMapGeometry,
   createDistrictMap,
   getFocusableWithin,
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
   resolveReturnFocusTarget,
   wireTablist,
 } from '../src/district-map.js';
-import { getLocale, MESSAGES, setLocale } from '../src/i18n.js';
+import {
+  getLocale,
+  localizeEvent,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+  MESSAGES,
+  setLocale,
+} from '../src/i18n.js';
+import { districtOf } from '../src/journal.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
@@ -133,6 +150,120 @@ test('getFocusableWithin excludes disabled, hidden, aria-hidden, and zero-size e
   } finally {
     globalThis.window = prevWin;
   }
+});
+
+test('search inputs in index.html provide accessible labels, clear buttons, and i18n bindings', () => {
+  const rosterSearchMatch = indexHtml.match(/<input\b[^>]*id="roster-search"[^>]*>/);
+  assert.ok(rosterSearchMatch, 'expected #roster-search in index.html');
+  assert.match(rosterSearchMatch[0], /\btype="search"/);
+  assert.match(rosterSearchMatch[0], /\bdata-i18n-placeholder="roster\.searchPlaceholder"/);
+  assert.match(rosterSearchMatch[0], /\bdata-i18n-aria-label="roster\.searchAria"/);
+
+  const rosterClearMatch = indexHtml.match(/<button\b[^>]*id="roster-search-clear"[^>]*>/);
+  assert.ok(rosterClearMatch, 'expected #roster-search-clear in index.html');
+  assert.match(rosterClearMatch[0], /\bdata-i18n-aria-label="roster\.searchClearAria"/);
+  assert.match(rosterClearMatch[0], /\bhidden\b/);
+
+  const rosterEmptyMatch = indexHtml.match(/<p\b[^>]*id="roster-empty"[^>]*>/);
+  assert.ok(rosterEmptyMatch, 'expected #roster-empty in index.html');
+  assert.match(rosterEmptyMatch[0], /\bdata-i18n="roster\.noMatches"/);
+  assert.match(rosterEmptyMatch[0], /\bhidden\b/);
+
+  const mapSearchMatch = indexHtml.match(/<input\b[^>]*id="map-search"[^>]*>/);
+  assert.ok(mapSearchMatch, 'expected #map-search in index.html');
+  assert.match(mapSearchMatch[0], /\btype="search"/);
+  assert.match(mapSearchMatch[0], /\bdata-i18n-placeholder="map\.searchPlaceholder"/);
+  assert.match(mapSearchMatch[0], /\bdata-i18n-aria-label="map\.searchAria"/);
+
+  const mapClearMatch = indexHtml.match(/<button\b[^>]*id="map-search-clear"[^>]*>/);
+  assert.ok(mapClearMatch, 'expected #map-search-clear in index.html');
+  assert.match(mapClearMatch[0], /\bdata-i18n-aria-label="map\.searchClearAria"/);
+  assert.match(mapClearMatch[0], /\bhidden\b/);
+});
+
+test('search helpers match case-insensitively across EN and KO landmarks, events, stations, and visitors', () => {
+  assert.equal(normalizeSearchQuery('  Marigold  '), 'marigold');
+  assert.equal(normalizeSearchQuery(null), '');
+  assert.equal(matchesSearchFields('', ['anything']), true);
+  assert.equal(matchesSearchFields('  ', []), true);
+
+  const sampleSpot = {
+    ...spots[0],
+    district: districtOf(spots[0].x, spots[0].north, spots[0].floor),
+  };
+  const spotEn = localizeSpot(sampleSpot, 'en').name;
+  const spotKo = localizeSpot(sampleSpot, 'ko').name;
+  assert.equal(matchesSpotSearch(sampleSpot, spotEn.toUpperCase()), true);
+  assert.equal(matchesSpotSearch(sampleSpot, spotKo), true);
+  assert.equal(
+    matchesSpotSearch(sampleSpot, localizeRegion(sampleSpot.district, 'en').location),
+    true,
+  );
+  assert.equal(matchesSpotSearch(sampleSpot, 'definitely-nonexistent-query-xyz'), false);
+
+  const sampleEvent = {
+    ...events[0],
+    district: districtOf(events[0].x, events[0].north, events[0].floor),
+  };
+  const eventEn = localizeEvent(sampleEvent, 'en').title;
+  const eventKo = localizeEvent(sampleEvent, 'ko').title;
+  assert.equal(matchesEventSearch(sampleEvent, eventEn.slice(0, 6).toUpperCase()), true);
+  assert.equal(matchesEventSearch(sampleEvent, eventKo.slice(0, 4)), true);
+  assert.equal(matchesEventSearch(sampleEvent, 'definitely-nonexistent-query-xyz'), false);
+
+  const platforms = allTransitPlatforms();
+  const sampleStation = {
+    ...platforms[0],
+    district: districtOf(platforms[0].x, platforms[0].north, platforms[0].floor),
+  };
+  const stationEn = localizeStation(sampleStation, 'en');
+  const stationKo = localizeStation(sampleStation, 'ko');
+  assert.equal(matchesStationSearch(sampleStation, stationEn.toLowerCase()), true);
+  assert.equal(matchesStationSearch(sampleStation, stationKo), true);
+  assert.equal(matchesStationSearch(sampleStation, 'definitely-nonexistent-query-xyz'), false);
+
+  const visitor = { name: 'Marisol', district: sampleSpot.district };
+  assert.equal(matchesVisitorSearch(visitor, 'MARI'), true);
+  assert.equal(
+    matchesVisitorSearch(visitor, localizeRegion(sampleSpot.district, 'ko').location),
+    true,
+  );
+  assert.equal(matchesVisitorSearch(visitor, 'unknown-friend'), false);
+});
+
+test('combined filtering and empty-state key selection prioritize search queries', () => {
+  const enriched = spots.map((s) => ({
+    ...s,
+    district: districtOf(s.x, s.north, s.floor),
+  }));
+  const target = enriched[0];
+  const discovered = new Set([target.id]);
+  const query = localizeSpot(target, 'en').name;
+
+  const matchingAll = enriched.filter(
+    (s) => s.district === target.district && matchesSpotSearch(s, query),
+  );
+  assert.ok(matchingAll.some((s) => s.id === target.id));
+
+  const matchingUndiscovered = matchingAll.filter((s) => !discovered.has(s.id));
+  assert.ok(!matchingUndiscovered.some((s) => s.id === target.id));
+
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: true, hasSearchQuery: true }),
+    'map.searchNoMatches',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: false, hasSearchQuery: true }),
+    'map.searchNoMatches',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: true, hasSearchQuery: false }),
+    'map.journalAllDiscovered',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: false, hasSearchQuery: false }),
+    'map.journalNoMatches',
+  );
 });
 
 test('sidebar tablist markup defines aria-label, i18n binding, and roving tabindex', () => {
