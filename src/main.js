@@ -157,6 +157,7 @@ const voiceVolumeValue = get('voice-volume-value');
 const graphicsPresetSelect = get('graphics-preset');
 const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
+const promptStatus = get('prompt-status');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
 const webglNotice = get('webgl-notice');
@@ -298,6 +299,7 @@ let activeActionIndex = -1;
 let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
+let lastPromptAnnouncement = '';
 let lastEtaText = '';
 let lastMarkerCx = '';
 let lastMarkerCy = '';
@@ -941,6 +943,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
     spotAction.hidden = true;
     spotAction.replaceChildren();
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
+    if (lastPromptAnnouncement !== '') {
+      lastPromptAnnouncement = '';
+      promptStatus.textContent = '';
+    }
     return;
   }
   spotAction.replaceChildren();
@@ -956,18 +963,35 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 
   if (total > 1) {
     spotCycle.replaceChildren();
-    if (!isTouch) {
-      const tabKbd = document.createElement('kbd');
-      tabKbd.textContent = 'Tab';
-      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    const cycleLabel = document.createElement('span');
+    cycleLabel.textContent = t('prompt.nextCycle', { index: index + 1, total });
+    const cycleIcon = document.createElement('span');
+    cycleIcon.setAttribute('aria-hidden', 'true');
+    cycleIcon.textContent = '⟳';
+    spotCycle.append(cycleLabel, ' ', cycleIcon);
+    if (characterShortcutsEnabled && !isTouch) {
+      const qKbd = document.createElement('kbd');
+      qKbd.textContent = 'Q';
+      spotCycle.append(' ', qKbd);
+      spotCycle.setAttribute('aria-keyshortcuts', 'q');
     } else {
-      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
+      spotCycle.removeAttribute('aria-keyshortcuts');
     }
     spotCycle.hidden = false;
   } else {
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
   }
   promptBar.hidden = false;
+
+  const nextAnnouncement =
+    total > 1
+      ? t('prompt.statusOf', { label: action.label, index: index + 1, total })
+      : action.label;
+  if (nextAnnouncement !== lastPromptAnnouncement) {
+    lastPromptAnnouncement = nextAnnouncement;
+    promptStatus.textContent = nextAnnouncement;
+  }
 }
 
 function cycleAction(delta = 1) {
@@ -2789,10 +2813,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
-  isCanvasFocusedOrLocked: () =>
-    document.activeElement === canvas || document.pointerLockElement === canvas,
   overlayManager,
-  isRiding: () => Boolean(riding),
   getActionCount: () => actionCandidates.length,
   cycleAction,
   emoteKeys: EMOTE_KEYS,
