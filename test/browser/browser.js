@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
 import { RUN_SPEED, WALK_SPEED } from '../../shared/navigation.js';
 import {
   joinVisitor,
@@ -420,6 +422,154 @@ async function localeOptionContrast() {
   }
   console.log(
     'Locale option contrast: verified opacity=1, active underline, foreground colours, and zero axe-core color-contrast violations for #arrival-locale-toggle and #hud-locale-toggle in en/ko at 1280x800 and 390x844.',
+  );
+}
+
+async function assertLabelContentNameMismatch(page, label) {
+  const results = await page.evaluate(async () => {
+    const scan = await window.axe.run(document, {
+      runOnly: { type: 'rule', values: ['label-content-name-mismatch'] },
+    });
+    return {
+      violations: scan.violations.map((v) => ({
+        id: v.id,
+        nodes: v.nodes.map((n) => ({
+          target: n.target,
+          html: n.html,
+          failureSummary: n.failureSummary,
+        })),
+      })),
+      passes: scan.passes.reduce((count, p) => count + p.nodes.length, 0),
+    };
+  });
+  assert.deepEqual(
+    results.violations,
+    [],
+    `Expected zero axe-core label-content-name-mismatch violations (${label}): ${JSON.stringify(results.violations)}`,
+  );
+  return results.passes;
+}
+
+async function labelInNameAccessibility() {
+  const session = await visit(1280, 800, false, axeSource);
+  let peerWire = null;
+  try {
+    const { page } = session;
+    await page.evaluate(() => {
+      document.querySelector('#visitor-name').value = 'Sol';
+      document.querySelector('#join-button').click();
+    });
+    await page.locator('#hud').waitFor({ state: 'visible', timeout });
+
+    // Connect a peer visitor over WebSocket so the Visitor Roster renders .roster-message.
+    peerWire = new WebSocket(`${server.origin.replace('http:', 'ws:')}/room`, {
+      origin: server.origin,
+    });
+    await once(peerWire, 'open');
+    peerWire.send(JSON.stringify({ type: 'join', name: 'Mateo' }));
+    await page.waitForFunction(
+      () => document.querySelectorAll('#roster .roster-message').length > 0,
+      null,
+      {
+        timeout,
+      },
+    );
+
+    for (const locale of ['en', 'ko']) {
+      if (locale === 'ko') {
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#hud-locale-toggle').dispatchEvent('click');
+        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = false;
+        });
+      }
+
+      // 1. Active HUD (both 1st-person and 3rd-person camera toggle states)
+      await assertLabelContentNameMismatch(page, `HUD 1st-person (${locale})`);
+      await page.locator('#camera-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#camera-toggle')?.dataset.mode === 'third-person',
+        null,
+        { timeout },
+      );
+      await assertLabelContentNameMismatch(page, `HUD 3rd-person (${locale})`);
+      await page.locator('#camera-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#camera-toggle')?.dataset.mode === 'first-person',
+        null,
+        { timeout },
+      );
+
+      // 2. Open Settings menu (quiet mode off and on)
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = true;
+      });
+      await page.locator('#settings-quiet-toggle').waitFor({ state: 'visible', timeout });
+      assert.equal(
+        await page.locator('#settings-quiet-toggle').getAttribute('aria-label'),
+        null,
+        `#settings-quiet-toggle must rely on visible text rather than aria-label (${locale})`,
+      );
+      await assertLabelContentNameMismatch(page, `Settings quiet-off (${locale})`);
+      await page.locator('#settings-quiet-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#settings-quiet-toggle')?.dataset.state === 'on',
+        null,
+        { timeout },
+      );
+      await assertLabelContentNameMismatch(page, `Settings quiet-on (${locale})`);
+      await page.locator('#settings-quiet-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#settings-quiet-toggle')?.dataset.state === 'off',
+        null,
+        { timeout },
+      );
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = false;
+      });
+
+      // 3. Open Visitor Roster (with live .roster-message button)
+      await page.evaluate(() => {
+        document.querySelector('.presence-card').open = true;
+      });
+      await page.locator('#roster .roster-message').first().waitFor({ state: 'visible', timeout });
+      await assertLabelContentNameMismatch(page, `Visitor Roster (${locale})`);
+      await page.evaluate(() => {
+        document.querySelector('.presence-card').open = false;
+      });
+
+      // 4. Photo Mode (shutter, view toggle in both modes, and exit)
+      await page.locator('#photo-toggle').click();
+      await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
+      await assertLabelContentNameMismatch(page, `Photo Mode 1st-person (${locale})`);
+      await page.locator('#photo-view-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#photo-view-toggle')?.getAttribute('aria-pressed') === 'true',
+        null,
+        { timeout },
+      );
+      await assertLabelContentNameMismatch(page, `Photo Mode 3rd-person (${locale})`);
+      await page.locator('#photo-view-toggle').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('#photo-view-toggle')?.getAttribute('aria-pressed') === 'false',
+        null,
+        { timeout },
+      );
+      await page.locator('#photo-exit').click();
+      await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+    }
+  } finally {
+    if (peerWire && peerWire.readyState === WebSocket.OPEN) {
+      peerWire.close();
+    }
+    await session.context.close();
+  }
+  console.log(
+    'Label in Name (SC 2.5.3): verified zero axe-core label-content-name-mismatch violations across HUD, Settings, Visitor Roster, and Photo Mode in en/ko.',
   );
 }
 
@@ -1225,6 +1375,7 @@ async function districtTour({ includeExtras = true } = {}) {
     await mobileControls(true);
     await responsiveHud();
     await localeOptionContrast();
+    await labelInNameAccessibility();
   }
 
   // Reconnect attempts made while the server was deliberately stopped log a WS failure.
@@ -1246,6 +1397,10 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--contrast')) {
     await localeOptionContrast();
+    await labelInNameAccessibility();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--a11y')) {
+    await labelInNameAccessibility();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
