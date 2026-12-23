@@ -16,8 +16,15 @@ export let doorwayCount = 0;
 
 const navigation = createNavigation();
 
-export const { allTransitPlatforms, canStand, clipCameraSegment, floorAt, moveFloor, regionAt } =
-  navigation;
+export const {
+  allTransitPlatforms,
+  canStand,
+  clipCameraSegment,
+  findStandableOffset,
+  floorAt,
+  moveFloor,
+  regionAt,
+} = navigation;
 
 let loadPromise = null;
 
