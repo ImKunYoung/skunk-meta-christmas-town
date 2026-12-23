@@ -755,13 +755,13 @@ async function districtTour() {
     { timeout },
   );
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
 
-  // Keyboard-focused HUD controls should blur on Escape so Enter opens chat.
+  // Keyboard-focused HUD controls should return focus to #world on Escape so Enter opens chat.
   await a.page.locator('#audio-toggle').focus();
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   await a.page.keyboard.press('Enter');
   await a.page.waitForFunction(
     () => document.activeElement === document.querySelector('#chat-input'),
@@ -772,6 +772,53 @@ async function districtTour() {
   const b = await visit(1040, 720);
   await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
+
+  // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
+  await a.page.locator('.presence-card > summary').click();
+  const rosterRows = a.page.locator('#roster li');
+  assert.equal(await rosterRows.count(), 2);
+  const selfRosterRow = a.page.locator('#roster li[data-own="true"]');
+  const lunaRosterRow = a.page.locator('#roster li:not([data-own="true"])');
+  assert.equal(await selfRosterRow.count(), 1);
+  assert.equal(await lunaRosterRow.count(), 1);
+  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (you)');
+  assert.equal(await selfRosterRow.locator('.roster-mute').count(), 0);
+  assert.equal(await selfRosterRow.locator('.roster-locate').count(), 0);
+  assert.equal(await lunaRosterRow.locator('.roster-name').textContent(), 'Luna');
+  await lunaRosterRow.locator('.roster-mute').waitFor({ state: 'visible', timeout });
+  await lunaRosterRow.locator('.roster-locate').waitFor({ state: 'visible', timeout });
+  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
+  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
+  await lunaRosterRow.locator('.roster-mute').click();
+  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'true');
+  await lunaRosterRow.locator('.roster-mute').click();
+  assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
+
+  await a.page.locator('#hud-locale-toggle').dispatchEvent('click');
+  await a.page.waitForFunction(
+    () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'ko',
+    null,
+    { timeout },
+  );
+  assert.equal(await rosterRows.count(), 2);
+  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (나)');
+  assert.equal(await lunaRosterRow.locator('.roster-name').textContent(), 'Luna');
+  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), '찾기');
+
+  await a.page.locator('#hud-locale-toggle').dispatchEvent('click');
+  await a.page.waitForFunction(
+    () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'en',
+    null,
+    { timeout },
+  );
+  assert.equal(await rosterRows.count(), 2);
+  assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (you)');
+  assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
+  assert.deepEqual(errors, []);
+  await a.page.locator('.presence-card > summary').click();
+  console.log(
+    'Multiplayer roster: verified 2 visitor rows, Luna mute/locate controls, and EN/KO locale refresh with zero page errors.',
+  );
   await runTo(b.page, 'ArrowUp', 'cy', 9.5);
   await visibleName(a.page, 'Luna').waitFor({ timeout });
   const before = await visibleName(a.page, 'Luna').boundingBox();
@@ -805,7 +852,7 @@ async function districtTour() {
   assert.equal(await coordinate(a.page, 'cy'), northBeforeChat);
   await a.page.getByRole('textbox', { name: 'Message' }).fill('');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   console.log(
     `First-person chat: Enter focused chat and released ${chatCapture ? 'pointer lock' : 'look controls'}; typing did not move the visitor; Escape blurred chat.`,
   );
@@ -855,19 +902,25 @@ async function districtTour() {
   });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  assert.equal(await a.page.locator('#roster li').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
   await query(a.page, '#presence-count', '2');
+  assert.equal(await a.page.locator('#roster li').count(), 2);
+  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-mute').count(), 1);
+  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-locate').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  assert.equal(await a.page.locator('#roster li').count(), 1);
   const c = await visit(1040, 720);
   await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
   await query(a.page, '#presence-count', '2');
+  assert.equal(await a.page.locator('#roster li').count(), 2);
   assert.equal(await c.page.locator('#chat-log li').count(), 0);
   await noStorage(c);
   await c.context.close();
