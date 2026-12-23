@@ -1624,7 +1624,7 @@ body.in-world .webgl-notice { top: 76px; }
   .brand { padding: 4px; }
   .presence { gap: 2px; }
   .presence-card summary { padding: 0 6px; }
-  #hud-invite-btn { min-width: 36px; padding: 0 6px; }
+  #hud-invite-btn { min-width: 36px; padding: 0 6px; order: 21; }
   #camera-toggle,
   #photo-toggle,
   .audio-quick-group > button,
