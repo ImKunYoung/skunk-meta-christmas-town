@@ -93,71 +93,24 @@ function samePose(player, x, north, floor, angle) {
   );
 }
 
-function hasMoveToken(peer, now = performance.now()) {
-  peer.moveTokens = Math.min(MOVE_BURST, peer.moveTokens + (now - peer.moveRateAt) / MOVE_INTERVAL);
-  peer.moveRateAt = now;
-  return peer.moveTokens >= 1;
+function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
+  return { burst, interval, tokens, updatedAt };
 }
 
-function consumeMoveToken(peer, now = performance.now()) {
-  if (!hasMoveToken(peer, now)) return false;
-  peer.moveTokens -= 1;
-  return true;
+function hasToken(bucket, now = performance.now()) {
+  const elapsed = Math.max(0, now - bucket.updatedAt);
+  bucket.tokens = Math.min(bucket.burst, bucket.tokens + elapsed / bucket.interval);
+  bucket.updatedAt = now;
+  return bucket.tokens >= 1;
 }
 
-function hasCorrectionToken(peer, now = performance.now()) {
-  peer.correctionTokens = Math.min(
-    MOVE_BURST,
-    peer.correctionTokens + (now - peer.correctionRateAt) / MOVE_INTERVAL,
-  );
-  peer.correctionRateAt = now;
-  return peer.correctionTokens >= 1;
+function takeToken(bucket) {
+  bucket.tokens -= 1;
 }
 
-function consumeCorrectionToken(peer, now = performance.now()) {
-  if (!hasCorrectionToken(peer, now)) return false;
-  peer.correctionTokens -= 1;
-  return true;
-}
-
-function consumeSpeakingToken(peer, now = performance.now()) {
-  peer.speakingTokens = Math.min(
-    SPEAKING_BURST,
-    peer.speakingTokens + (now - peer.speakingRateAt) / SPEAKING_INTERVAL,
-  );
-  peer.speakingRateAt = now;
-  if (peer.speakingTokens < 1) return false;
-  peer.speakingTokens -= 1;
-  return true;
-}
-
-function consumeMicToken(peer, now = performance.now()) {
-  peer.micTokens = Math.min(MIC_BURST, peer.micTokens + (now - peer.micRateAt) / MIC_INTERVAL);
-  peer.micRateAt = now;
-  if (peer.micTokens < 1) return false;
-  peer.micTokens -= 1;
-  return true;
-}
-
-function consumeStatusToken(peer, now = performance.now()) {
-  peer.statusTokens = Math.min(
-    STATUS_BURST,
-    peer.statusTokens + (now - peer.statusRateAt) / STATUS_INTERVAL,
-  );
-  peer.statusRateAt = now;
-  if (peer.statusTokens < 1) return false;
-  peer.statusTokens -= 1;
-  return true;
-}
-
-function consumeQuietToken(peer, now = performance.now()) {
-  peer.quietTokens = Math.min(
-    QUIET_BURST,
-    peer.quietTokens + (now - peer.quietRateAt) / QUIET_INTERVAL,
-  );
-  peer.quietRateAt = now;
-  if (peer.quietTokens < 1) return false;
-  peer.quietTokens -= 1;
+function consumeToken(bucket, now = performance.now()) {
+  if (!hasToken(bucket, now)) return false;
+  takeToken(bucket);
   return true;
 }
 
@@ -666,26 +619,21 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ip,
         resumeToken: nextResumeToken,
         moveAt: now,
-        moveRateAt: now,
-        moveTokens: MOVE_BURST,
-        correctionRateAt: now,
-        correctionTokens: MOVE_BURST,
         credit: MAX_CREDIT,
         chatAt: -Infinity,
         emoteAt: -Infinity,
         teleportAt: -Infinity,
-        speakingRateAt: now,
-        speakingTokens: SPEAKING_BURST,
-        micRateAt: now,
-        micTokens: MIC_BURST,
-        statusRateAt: now,
-        statusTokens: STATUS_BURST,
-        quietRateAt: now,
-        quietTokens: QUIET_BURST,
+        rateLimits: {
+          move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
+          correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
+          speaking: createTokenBucket(SPEAKING_BURST, SPEAKING_INTERVAL, now),
+          mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
+          status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
+          quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
+        },
         blockedIds,
         mic: false,
-        voiceAt: -Infinity,
-        voiceCredit: 0,
         riding: null,
       });
       socketToRoom.set(socket, instance);
@@ -714,7 +662,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function sendCorrection(socket, peer, now) {
-      if (consumeCorrectionToken(peer, now)) {
+      if (consumeToken(peer.rateLimits.correction, now)) {
         sendPosition(socket, peer.player);
       }
     }
@@ -726,7 +674,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const nextAngle = normalizeAngle(angle);
       if (samePose(player, x, north, player.floor, nextAngle)) return;
       const now = performance.now();
-      if (!hasMoveToken(peer, now)) return;
+      if (!hasToken(peer.rateLimits.move, now)) return;
       peer.credit = Math.min(
         MAX_CREDIT,
         peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
@@ -737,14 +685,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendCorrection(socket, peer, now);
         return;
       }
-      if (!hasCorrectionToken(peer, now)) return;
+      if (!hasToken(peer.rateLimits.correction, now)) return;
       const floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
       if (floor === undefined) {
-        peer.correctionTokens -= 1;
+        takeToken(peer.rateLimits.correction);
         sendPosition(socket, player);
         return;
       }
-      peer.moveTokens -= 1;
+      takeToken(peer.rateLimits.move);
       peer.credit -= distance;
       player.x = x;
       player.north = north;
@@ -764,7 +712,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const plat = findVehiclePlatform(vehicle, player.x, player.north, player.floor, 16, 4.5);
         if (!plat) return;
         const now = performance.now();
-        if (!consumeMoveToken(peer, now)) return;
+        if (!consumeToken(peer.rateLimits.move, now)) return;
         peer.riding = {
           vehicle,
           platform: plat,
@@ -792,7 +740,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextAngle = normalizeAngle(angle);
         if (samePose(player, x, north, floor, nextAngle)) return;
         const now = performance.now();
-        if (!hasMoveToken(peer, now)) return;
+        if (!hasToken(peer.rateLimits.move, now)) return;
         const { vehicle } = peer.riding;
         const dt = Math.max(0, (now - peer.riding.at) / 1000);
         const maxCredit = Math.max(4.0, vehicle.maxSpeed * 0.6);
@@ -804,13 +752,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendCorrection(socket, peer, now);
           return;
         }
-        if (!hasCorrectionToken(peer, now)) return;
+        if (!hasToken(peer.rateLimits.correction, now)) return;
         if (!checkVehicleRoute(vehicle, x, north, floor)) {
-          peer.correctionTokens -= 1;
+          takeToken(peer.rateLimits.correction);
           sendPosition(socket, player);
           return;
         }
-        peer.moveTokens -= 1;
+        takeToken(peer.rateLimits.move);
         peer.riding.credit = peer.riding.started
           ? peer.riding.credit - distance
           : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
@@ -825,7 +773,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (mode === 'disembark') {
         if (!peer.riding) return;
         const now = performance.now();
-        if (!consumeMoveToken(peer, now)) return;
+        if (!consumeToken(peer.rateLimits.move, now)) return;
         const { vehicle } = peer.riding;
         peer.riding = null;
         peer.moveAt = now;
@@ -997,14 +945,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function relayVoice(socket, peer, data) {
       if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
-      const now = performance.now();
-      peer.voiceCredit = Math.min(
-        VOICE_BURST,
-        peer.voiceCredit + (now - peer.voiceAt) / VOICE_FRAME_MS,
-      );
-      peer.voiceAt = now;
-      if (peer.voiceCredit < 1) return;
-      peer.voiceCredit--;
+      if (!consumeToken(peer.rateLimits.voice)) return;
 
       let fullFrame = null;
       for (const [target, listener] of players) {
@@ -1048,7 +989,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;
         if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
-          if (consumeMicToken(peer)) {
+          if (consumeToken(peer.rateLimits.mic)) {
             peer.player.mic = nextMic;
             peer.player.speaking = nextSpeaking;
             broadcast(
@@ -1069,7 +1010,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
         const nextSpeaking = peer.player.mic && message.speaking;
-        if (peer.player.speaking !== nextSpeaking && consumeSpeakingToken(peer)) {
+        if (peer.player.speaking !== nextSpeaking && consumeToken(peer.rateLimits.speaking)) {
           peer.player.speaking = nextSpeaking;
           broadcast({
             type: 'voice',
@@ -1081,7 +1022,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       if (message.type === 'quiet_mode' && typeof message.enabled === 'boolean') {
         const nextQuiet = message.enabled;
-        if (peer.player.quietMode !== nextQuiet && consumeQuietToken(peer)) {
+        if (peer.player.quietMode !== nextQuiet && consumeToken(peer.rateLimits.quiet)) {
           peer.player.quietMode = nextQuiet;
           broadcast({
             type: 'quiet_mode',
@@ -1212,7 +1153,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextStatus = hasStatus ? message.status : peer.player.status;
         const nextAfk = hasAfk ? message.afk : peer.player.afk;
         if (peer.player.status === nextStatus && peer.player.afk === nextAfk) return;
-        if (!consumeStatusToken(peer)) return;
+        if (!consumeToken(peer.rateLimits.status)) return;
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
         broadcast({

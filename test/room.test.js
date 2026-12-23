@@ -14,6 +14,7 @@ import {
 import {
   FULL_VOLUME_METRES,
   SILENT_METRES,
+  VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
   VOICE_ID_BYTES,
   VOICE_SAMPLES,
@@ -177,6 +178,64 @@ test('the room relays only valid microphone frames while enabled, never back to 
   a.wire.send(frame);
   await sync();
   assert.equal(b.voiceFrames.length, 1);
+});
+
+test('the room throttles voice frame bursts to VOICE_BURST and recovers after VOICE_FRAME_MS', async (t) => {
+  let fakeNow = 80_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 5 });
+  const speaker = await connect(origin, 'Sol');
+  const listener = await connect(origin, 'Luna');
+  await speaker.take('join');
+
+  const { x, north, id } = speaker.welcome.self;
+  let syncAngle = 0;
+  async function syncMove() {
+    syncAngle += 0.1;
+    speaker.send({ type: 'move', x, north, angle: syncAngle });
+    await listener.takeMove(id);
+  }
+
+  speaker.send({ type: 'mic', enabled: true });
+  await listener.take('voice');
+
+  // Sending 10 frames at a fixed timestamp relays only the initial VOICE_BURST (5) frames.
+  for (let i = 1; i <= 10; i++) {
+    speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, i));
+  }
+  speaker.send({ type: 'chat', text: 'voice-burst-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.voiceFrames.length, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(listener.voiceFrames[i][VOICE_HEADER_BYTES], i + 1);
+  }
+
+  // Advancing less than one VOICE_FRAME_MS does not refill a full voice token.
+  fakeNow += VOICE_FRAME_MS - 1;
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x21));
+  await syncMove();
+  assert.equal(listener.voiceFrames.length, 5);
+
+  // Completing one full VOICE_FRAME_MS refills 1 token; a second immediate frame is dropped.
+  fakeNow += 1;
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x22));
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x23));
+  await syncMove();
+  assert.equal(listener.voiceFrames.length, 6);
+  assert.equal(listener.voiceFrames[5][VOICE_HEADER_BYTES], 0x22);
+
+  // Backward clock jitter clamps elapsed time to 0 and does not corrupt subsequent refills.
+  fakeNow -= 100;
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x24));
+  await syncMove();
+  assert.equal(listener.voiceFrames.length, 6);
+
+  fakeNow += VOICE_FRAME_MS;
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x25));
+  await syncMove();
+  assert.equal(listener.voiceFrames.length, 7);
+  assert.equal(listener.voiceFrames[6][VOICE_HEADER_BYTES], 0x25);
 });
 
 test('the room includes mic state in welcome and join payloads and broadcasts mic toggles', async (t) => {
