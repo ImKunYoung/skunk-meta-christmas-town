@@ -13,6 +13,15 @@ import {
   normalizeSearchQuery,
   resolveJournalEmptyKey,
 } from './search.js';
+import { createSearchFieldController } from './search-field.js';
+
+export function isLiveRegionElement(el) {
+  if (!el) return false;
+  const ariaLive = el.getAttribute?.('aria-live');
+  if (ariaLive && ariaLive !== 'off') return true;
+  const role = el.getAttribute?.('role');
+  return role === 'status' || role === 'alert';
+}
 
 export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
 export {
@@ -201,6 +210,7 @@ export function createDistrictMap({
   onClose,
   onWaypointReached,
   onTeleport,
+  announcer = null,
 }) {
   const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
@@ -302,12 +312,16 @@ export function createDistrictMap({
       const hudParent = modal.parentElement;
       if (hudParent) {
         for (const sibling of hudParent.children) {
-          if (sibling !== modal && !sibling.inert) targets.push(sibling);
+          if (sibling !== modal && !sibling.inert && !isLiveRegionElement(sibling)) {
+            targets.push(sibling);
+          }
         }
         const appParent = hudParent.parentElement;
         if (appParent) {
           for (const sibling of appParent.children) {
-            if (sibling !== hudParent && !sibling.inert) targets.push(sibling);
+            if (sibling !== hudParent && !sibling.inert && !isLiveRegionElement(sibling)) {
+              targets.push(sibling);
+            }
           }
         }
       }
@@ -1392,9 +1406,10 @@ export function createDistrictMap({
     const activeEl = document.activeElement;
     const wasFocusedInList = Boolean(activeEl && visitorsList.contains(activeEl));
     const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
+    const summary = { count: filtered.length, total: all.length };
     if (filtered.length === 0 && searchQuery) {
       const emptyKey = `empty:${searchQuery}:${t('map.visitorsNoMatches')}`;
-      if (emptyKey === lastSidebarKey) return;
+      if (emptyKey === lastSidebarKey) return summary;
       lastSidebarKey = emptyKey;
       if (!visitorsEmptyEl) {
         visitorsEmptyEl = document.createElement('p');
@@ -1408,7 +1423,7 @@ export function createDistrictMap({
         const target = resolveReturnFocusTarget(null, null, getActiveTabBtn());
         target?.focus({ preventScroll: true });
       }
-      return;
+      return summary;
     }
     const groups = groupByDistrict(filtered, (p) => p.district);
     const youSuffix = t('hud.youSuffix');
@@ -1426,7 +1441,7 @@ export function createDistrictMap({
             .join(',')}`,
       )
       .join(';');
-    if (sidebarKey === lastSidebarKey) return;
+    if (sidebarKey === lastSidebarKey) return summary;
     lastSidebarKey = sidebarKey;
 
     renderDistrictSidebarGroups({
@@ -1564,6 +1579,7 @@ export function createDistrictMap({
         return existing;
       },
     });
+    return summary;
   }
 
   function renderJournalSidebar() {
@@ -1607,6 +1623,7 @@ export function createDistrictMap({
       return true;
     });
 
+    const summary = { count: filtered.length, total: source.length };
     if (filtered.length === 0) {
       if (!journalEmptyEl) {
         journalEmptyEl = document.createElement('p');
@@ -1623,7 +1640,7 @@ export function createDistrictMap({
         const target = resolveReturnFocusTarget(null, null, getActiveTabBtn());
         target?.focus({ preventScroll: true });
       }
-      return;
+      return summary;
     }
 
     renderDistrictSidebarGroups({
@@ -1687,6 +1704,7 @@ export function createDistrictMap({
         return itemEntry;
       },
     });
+    return summary;
   }
 
   function syncProgress() {
@@ -1801,6 +1819,7 @@ export function createDistrictMap({
 
   function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
+    mapSearchController.cancel();
     cancelScheduledViewBox();
     panDrag = null;
     cachedMapRect = null;
@@ -1992,23 +2011,36 @@ export function createDistrictMap({
       mapSearchClearBtn.hidden = searchQuery.length === 0;
     }
     updatePinStates();
-    if (activeTab === 'journal') renderJournalSidebar();
-    else renderVisitorsSidebar();
+    if (activeTab === 'journal') return renderJournalSidebar();
+    return renderVisitorsSidebar();
   }
 
-  mapSearchInput?.addEventListener('input', () => {
-    setSearchQuery(mapSearchInput.value);
-  });
-  mapSearchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && searchQuery) {
-      e.preventDefault();
-      e.stopPropagation();
-      setSearchQuery('');
-    }
-  });
-  mapSearchClearBtn?.addEventListener('click', () => {
-    setSearchQuery('');
-    mapSearchInput?.focus();
+  const mapSearchController = createSearchFieldController({
+    input: mapSearchInput,
+    clearBtn: mapSearchClearBtn,
+    announcer,
+    dedupeKey: 'map-search',
+    onQueryChange: (nextValue) => setSearchQuery(nextValue),
+    formatStatus: ({ count, cleared }) => {
+      if (activeTab === 'visitors') {
+        if (cleared) {
+          return count === 1
+            ? t('roster.searchClearedSingular')
+            : t('roster.searchClearedPlural', { count });
+        }
+        if (count === 0) return t('map.visitorsNoMatches');
+        return count === 1
+          ? t('roster.searchResultsSingular')
+          : t('roster.searchResultsPlural', { count });
+      }
+      if (cleared) {
+        return count === 1
+          ? t('map.searchClearedSingular')
+          : t('map.searchClearedPlural', { count });
+      }
+      if (count === 0) return t('map.searchNoMatches');
+      return count === 1 ? t('map.searchResultsSingular') : t('map.searchResultsPlural', { count });
+    },
   });
 
   journalViewLandmarksBtn.addEventListener('click', () => {

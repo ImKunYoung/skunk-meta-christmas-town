@@ -1074,7 +1074,7 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
 });
 
 test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
-  timeout: 90_000,
+  timeout: 120_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1180,7 +1180,9 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   });
   assert.equal((await readCardState()).title, 'Microphone permission denied.');
 
-  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card.
+  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card
+  //    without stealing focus when focus is outside #mic-recovery.
+  await page.evaluate(() => document.getElementById('leave').focus());
   await page.evaluate(() => {
     window.micRecoveryProbe.permissionStatus.state = 'granted';
     window.micRecoveryProbe.permissionStatus.onchange?.();
@@ -1188,8 +1190,28 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
     timeout: 6_000,
   });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'leave');
 
-  // 4. NotFoundError shows distinct noDevice guidance, and Dismiss clears it.
+  // 3b. Automatic permission recovery restores focus to #mic-toggle when #mic-dismiss has focus.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'denied';
+    window.micRecoveryProbe.mode = 'denied';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  await page.evaluate(() => document.getElementById('mic-dismiss').focus());
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'granted';
+    window.micRecoveryProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
+
+  // 4. NotFoundError shows distinct noDevice guidance, and keyboard Dismiss restores focus to #mic-toggle.
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'noDevice';
     document.getElementById('mic-toggle').click();
@@ -1202,12 +1224,14 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   assert.equal(noDeviceState.title, 'No microphone found.');
   assert.match(noDeviceState.steps, /Connect a microphone/i);
   assert.equal(noDeviceState.retryHidden, false);
-  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.evaluate(() => document.getElementById('mic-dismiss').focus());
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
     timeout: 6_000,
   });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
-  // 5. Retry microphone button re-attempts capture and recovers to Mic on once available.
+  // 5. Keyboard Retry microphone button re-attempts capture, recovers to Mic on, and restores focus to #mic-toggle.
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'denied';
     document.getElementById('mic-toggle').click();
@@ -1217,8 +1241,9 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   });
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'allow';
-    document.getElementById('mic-retry').click();
+    document.getElementById('mic-retry').focus();
   });
+  await page.keyboard.press('Space');
   await page.waitForFunction(
     () =>
       document.getElementById('mic-recovery').hidden &&
@@ -1226,6 +1251,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     null,
     { timeout: 15_000 },
   );
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
   // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
   await page.evaluate(() => document.getElementById('mic-toggle').click());
@@ -1253,7 +1279,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
 });
 
 test('touch push-to-talk button transmits while held, survives joystick drag, and returns to standby on release or pointercancel', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1355,10 +1381,15 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   await page.waitForFunction(
     () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   assert.equal(await touchPtt.getAttribute('data-state'), 'on');
-  assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Talking');
+  assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
+  await page.waitForFunction(
+    () => document.getElementById('hud-live-polite')?.textContent === 'Talking',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
   await until(() => traffic.sent >= sentBeforeHold + 3);
   assert.equal(traffic.micPackets.at(-1), true);
 
@@ -1416,7 +1447,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
     'releasing joystick must not drop touch PTT hold',
   );
 
-  // Releasing #touch-ptt returns to standby, gates audio frames, and shows touch standby copy.
+  // Releasing #touch-ptt returns to standby, suppresses any trailing click, gates audio frames, and announces standby copy.
   await page.evaluate(() => {
     const btn = document.getElementById('touch-ptt');
     btn.dispatchEvent(
@@ -1428,14 +1459,23 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
         cancelable: true,
       }),
     );
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
   await page.waitForFunction(
     () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
     null,
-    { timeout: 10_000 },
+    { timeout: 10_000, polling: 100 },
   );
   assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
+  await page.waitForFunction(
+    () =>
+      /Hold the mic button to speak/i.test(
+        document.getElementById('hud-live-polite')?.textContent ?? '',
+      ),
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
   assert.equal(traffic.micPackets.at(-1), false);
   const statusText = await page.locator('#mic-status').textContent();
   assert.match(statusText, /Hold the mic button to speak/i);
@@ -1474,12 +1514,169 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   await page.waitForFunction(
     () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
     null,
-    { timeout: 10_000 },
+    { timeout: 10_000, polling: 100 },
   );
   assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
   const sentAfterCancel = traffic.sent;
   await delay(200);
   assert.equal(traffic.sent, sentAfterCancel, 'pointercancel must stop transmitting audio frames');
+
+  // Keyboard Space hold and release on focused #touch-ptt (ignoring repeat keydown).
+  const readTouchPttState = () =>
+    page.evaluate(() => {
+      const btn = document.getElementById('touch-ptt');
+      return {
+        pressed: btn?.getAttribute('aria-pressed'),
+        state: btn?.dataset.state,
+        label: document.getElementById('touch-ptt-label')?.textContent,
+      };
+    });
+
+  const sentBeforeSpaceHold = traffic.sent;
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.focus();
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }),
+    );
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.deepEqual(await readTouchPttState(), {
+    pressed: 'true',
+    state: 'on',
+    label: 'Hold to talk',
+  });
+  await until(() => traffic.sent >= sentBeforeSpaceHold + 2);
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.dispatchEvent(
+      new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }),
+    );
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).pressed, 'false');
+
+  // Keyboard Enter hold and release on focused #touch-ptt.
+  const sentBeforeEnterHold = traffic.sent;
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.focus();
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).label, 'Hold to talk');
+  await until(() => traffic.sent >= sentBeforeEnterHold + 2);
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).pressed, 'false');
+
+  // Blur during an active keyboard hold safely releases transmission.
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.focus();
+    btn.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await page.evaluate(() => {
+    document.getElementById('touch-ptt').blur();
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).pressed, 'false');
+
+  // Synthetic click toggles transmission on and off for switch access / screen-reader double-tap.
+  const sentBeforeClickToggle = traffic.sent;
+  await page.evaluate(() => {
+    document.getElementById('touch-ptt').click();
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.deepEqual(await readTouchPttState(), {
+    pressed: 'true',
+    state: 'on',
+    label: 'Hold to talk',
+  });
+  await until(() => traffic.sent >= sentBeforeClickToggle + 2);
+  await page.evaluate(() => {
+    document.getElementById('touch-ptt').click();
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).pressed, 'false');
+
+  // Escape cancels an active click-toggled transmission.
+  await page.evaluate(() => {
+    document.getElementById('touch-ptt').click();
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000, polling: 100 },
+  );
+  assert.equal((await readTouchPttState()).pressed, 'false');
 
   // Switching to pad touch mode keeps #touch-ptt visible.
   await page.evaluate(() => document.getElementById('touch-mode-toggle').click());
