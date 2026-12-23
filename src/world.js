@@ -43,8 +43,12 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-flat-welded';
-export const GLB_BYTES = 1_814_580;
+const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-spatial-welded';
+export const GLB_BYTES = 2_285_548;
+export const SPATIAL_BATCH_CELL_SIZE = 140;
+export const SPATIAL_BATCH_MIN_MATERIAL_TRIS = 12_000;
+export const SPATIAL_BATCH_MIN_CELL_TRIS = 3_500;
+export const SPATIAL_BATCH_MIN_COARSE_TRIS = 2_000;
 const DEFAULT_OPTIMIZE_FRAME_BUDGET_MS = 12;
 const nextPaint = () =>
   typeof globalThis.requestAnimationFrame === 'function'
@@ -255,6 +259,13 @@ function collectStaticMeshes(node, out) {
   }
 }
 
+function geometryTriangleCount(geometry) {
+  const index = geometry.getIndex();
+  if (index) return index.count / 3;
+  const pos = geometry.getAttribute('position');
+  return pos ? pos.count / 3 : 0;
+}
+
 function getCachedGeometryBoundingSphere(geometry) {
   if (geometry.boundingSphere === null) {
     geometry.computeBoundingSphere();
@@ -262,20 +273,31 @@ function getCachedGeometryBoundingSphere(geometry) {
   return geometry.boundingSphere;
 }
 
-function unionInstanceBoundingSphere(targetSphere, geometry, matrix, scratchSphere) {
-  const geoSphere = getCachedGeometryBoundingSphere(geometry);
-  if (!geoSphere || geoSphere.isEmpty()) return;
-  scratchSphere.copy(geoSphere).applyMatrix4(matrix);
-  targetSphere.union(scratchSphere);
+function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const geoBox = geometry.boundingBox;
+  if (!geoBox || geoBox.isEmpty()) return;
+  scratchBox.copy(geoBox).applyMatrix4(matrix);
+  targetBox.union(scratchBox);
 }
 
-function collectInstancingBuckets(root) {
+function collectInstancingBuckets(
+  root,
+  {
+    cellSize = SPATIAL_BATCH_CELL_SIZE,
+    minMaterialTriangles = SPATIAL_BATCH_MIN_MATERIAL_TRIS,
+    minCellTriangles = SPATIAL_BATCH_MIN_CELL_TRIS,
+    minCoarseTriangles = SPATIAL_BATCH_MIN_COARSE_TRIS,
+  } = {},
+) {
   const meshes = [];
   collectStaticMeshes(root, meshes);
   if (meshes.length === 0) return null;
 
+  const meshBox = new THREE.Box3();
   const signatureCache = new Map();
-  const buckets = new Map();
+  const materialGroups = new Map();
+
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
     const geo = mesh.geometry;
@@ -285,33 +307,116 @@ function collectInstancingBuckets(root) {
       signatureCache.set(geo.uuid, sig);
     }
     if (!sig) continue;
-    const key = `${mesh.material.uuid}|${sig}`;
-    let list = buckets.get(key);
-    if (!list) {
-      list = [];
-      buckets.set(key, list);
+    if (!geo.boundingBox) geo.computeBoundingBox();
+
+    const tris = geometryTriangleCount(geo);
+    const matKey = `${mesh.material.uuid}|${sig}`;
+    let group = materialGroups.get(matKey);
+    if (!group) {
+      group = {
+        totalTris: 0,
+        allMeshes: [],
+        cells: new Map(),
+      };
+      materialGroups.set(matKey, group);
     }
-    list.push(mesh);
+    group.totalTris += tris;
+    group.allMeshes.push(mesh);
+
+    if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
+      meshBox.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
+      const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
+      const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
+      const gx = Math.floor(cx / cellSize);
+      const gz = Math.floor(cz / cellSize);
+      const cellKey = `${gx},${gz}`;
+      let cell = group.cells.get(cellKey);
+      if (!cell) {
+        cell = { gx, gz, tris: 0, meshes: [] };
+        group.cells.set(cellKey, cell);
+      }
+      cell.tris += tris;
+      cell.meshes.push(mesh);
+    } else {
+      let cell = group.cells.get('all');
+      if (!cell) {
+        cell = { gx: 0, gz: 0, tris: 0, meshes: [], fallback: true };
+        group.cells.set('all', cell);
+      }
+      cell.tris += tris;
+      cell.meshes.push(mesh);
+    }
+  }
+
+  const buckets = [];
+  for (const group of materialGroups.values()) {
+    if (cellSize <= 0 || group.totalTris < minMaterialTriangles || group.cells.size <= 1) {
+      buckets.push({ cellTag: null, list: group.allMeshes });
+      continue;
+    }
+
+    const coarseCells = new Map();
+    const fallbackList = [];
+    for (const cell of group.cells.values()) {
+      if (!cell.fallback && cell.tris >= minCellTriangles) {
+        buckets.push({ cellTag: `${cell.gx}_${cell.gz}`, list: cell.meshes });
+      } else if (cell.fallback) {
+        for (let i = 0; i < cell.meshes.length; i++) fallbackList.push(cell.meshes[i]);
+      } else {
+        const cgx = Math.floor(cell.gx / 2);
+        const cgz = Math.floor(cell.gz / 2);
+        const coarseKey = `${cgx}_${cgz}`;
+        let coarse = coarseCells.get(coarseKey);
+        if (!coarse) {
+          coarse = { cgx, cgz, tris: 0, meshes: [] };
+          coarseCells.set(coarseKey, coarse);
+        }
+        coarse.tris += cell.tris;
+        for (let i = 0; i < cell.meshes.length; i++) coarse.meshes.push(cell.meshes[i]);
+      }
+    }
+
+    const superCells = new Map();
+    for (const coarse of coarseCells.values()) {
+      if (coarse.tris >= minCoarseTriangles) {
+        buckets.push({ cellTag: `c_${coarse.cgx}_${coarse.cgz}`, list: coarse.meshes });
+      } else {
+        const superKey = `s_${Math.floor(coarse.cgx / 2)}_${Math.floor(coarse.cgz / 2)}`;
+        let superList = superCells.get(superKey);
+        if (!superList) {
+          superList = [];
+          superCells.set(superKey, superList);
+        }
+        for (let i = 0; i < coarse.meshes.length; i++) superList.push(coarse.meshes[i]);
+      }
+    }
+    for (const [superTag, list] of superCells) {
+      buckets.push({ cellTag: superTag, list });
+    }
+    if (fallbackList.length > 0) {
+      buckets.push({ cellTag: 'fallback', list: fallbackList });
+    }
   }
 
   const rootIsIdentity = root.matrixWorld.equals(IDENTITY_MATRIX);
   const invRootMatrix = rootIsIdentity ? null : root.matrixWorld.clone().invert();
   const tempMatrix = invRootMatrix ? new THREE.Matrix4() : null;
-  const tempSphere = new THREE.Sphere();
+  const tempBox = new THREE.Box3();
   const replaced = [];
 
   return {
-    buckets: Array.from(buckets.values()),
+    buckets,
     rootIsIdentity,
     invRootMatrix,
     tempMatrix,
-    tempSphere,
+    tempBox,
     replaced,
   };
 }
 
-function buildMaterialBatch(list, root, state) {
-  const { rootIsIdentity, invRootMatrix, tempMatrix, tempSphere, replaced } = state;
+function buildMaterialBatch(bucket, root, state) {
+  const { rootIsIdentity, invRootMatrix, tempMatrix, tempBox, replaced } = state;
+  const { cellTag, list } = bucket;
   const { material } = list[0];
   const uniqueGeos = new Map();
   let maxVertexCount = 0;
@@ -328,7 +433,8 @@ function buildMaterialBatch(list, root, state) {
   }
 
   const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
-  batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
+  const baseName = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
+  batch.name = cellTag ? `${baseName}_${cellTag}` : baseName;
   batch.frustumCulled = true;
   batch.perObjectFrustumCulled = false;
   batch.sortObjects = Boolean(material.transparent);
@@ -343,7 +449,7 @@ function buildMaterialBatch(list, root, state) {
     }
   }
 
-  const batchBoundingSphere = new THREE.Sphere().makeEmpty();
+  const batchBoundingBox = new THREE.Box3().makeEmpty();
   let addedInstances = 0;
   for (let i = 0; i < list.length; i++) {
     const mesh = list[i];
@@ -354,14 +460,17 @@ function buildMaterialBatch(list, root, state) {
       ? mesh.matrixWorld
       : tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
     batch.setMatrixAt(instanceId, instanceMatrix);
-    unionInstanceBoundingSphere(batchBoundingSphere, mesh.geometry, instanceMatrix, tempSphere);
+    unionInstanceBoundingBox(batchBoundingBox, mesh.geometry, instanceMatrix, tempBox);
     replaced.push(mesh);
     addedInstances++;
   }
 
   if (addedInstances > 0) {
-    if (batchBoundingSphere.isEmpty()) {
+    const batchBoundingSphere = new THREE.Sphere();
+    if (batchBoundingBox.isEmpty()) {
       batchBoundingSphere.set(new THREE.Vector3(), 0);
+    } else {
+      batchBoundingBox.getBoundingSphere(batchBoundingSphere);
     }
     batch.boundingSphere = batchBoundingSphere;
     root.add(batch);
@@ -390,13 +499,15 @@ function detachReplacedMesh(mesh, root) {
 }
 
 /**
- * Groups static GLTF meshes by material and compatible vertex-attribute layout into
- * THREE.BatchedMesh batches (one draw call per material), detaches replaced meshes,
- * and prunes empty ancestor container nodes from the static city scene graph.
+ * Groups static GLTF meshes by 2D XZ spatial cell, material, and compatible
+ * vertex-attribute layout into THREE.BatchedMesh batches with tight bounding
+ * spheres (reusing cached geometry bounding spheres for zero-CPU-cost
+ * batch-level frustum culling), detaches replaced meshes, and prunes empty
+ * ancestor container nodes from the static city scene graph.
  */
-export function optimizeInstancing(root) {
+export function optimizeInstancing(root, options = {}) {
   root.updateMatrixWorld(true);
-  const state = collectInstancingBuckets(root);
+  const state = collectInstancingBuckets(root, options);
   if (!state) return;
 
   for (let i = 0; i < state.buckets.length; i++) {
@@ -418,6 +529,7 @@ export async function optimizeInstancingAsync(
     frameBudgetMs = DEFAULT_OPTIMIZE_FRAME_BUDGET_MS,
     onProgress = null,
     yieldFrame = nextPaint,
+    ...spatialOptions
   } = {},
 ) {
   const budget =
@@ -433,7 +545,7 @@ export async function optimizeInstancingAsync(
     sliceStart = now();
   }
 
-  const state = collectInstancingBuckets(root);
+  const state = collectInstancingBuckets(root, spatialOptions);
   if (!state) return;
 
   const totalBuckets = state.buckets.length;

@@ -914,18 +914,17 @@ async function districtTour({ includeExtras = true } = {}) {
     `expected positive WebGL draw calls, got ${JSON.stringify(arrivalRender)}`,
   );
   assert.ok(
-    arrivalRender.calls <= 400,
-    `expected total draw calls <= 400 after BatchedMesh optimization (was 1,600+), got ${arrivalRender.calls}`,
+    arrivalRender.calls <= 550,
+    `expected bounded panoramic draw calls <= 550 after spatial BatchedMesh chunking (was 1,600+), got ${arrivalRender.calls}`,
   );
-  assert.equal(
-    arrivalRender.cityBatches,
-    78,
-    `expected 78 static city BatchedMesh draw-call objects, got ${arrivalRender.cityBatches}`,
+  assert.ok(
+    arrivalRender.cityBatches > 73 && arrivalRender.cityBatches <= 500,
+    `expected bounded spatially chunked cityBatches in (73, 500], got ${arrivalRender.cityBatches}`,
   );
   assert.equal(
     arrivalRender.cityNodes,
-    79,
-    `expected 79 static city scene-graph nodes, got ${arrivalRender.cityNodes}`,
+    arrivalRender.cityBatches + 1,
+    `expected ${arrivalRender.cityBatches + 1} static city scene-graph nodes (1 root + ${arrivalRender.cityBatches} BatchedMesh), got ${arrivalRender.cityNodes}`,
   );
   console.log(
     `Arrival vista WebGL draw calls: ${arrivalRender.calls} (${arrivalRender.cityBatches} static city batches, ${arrivalRender.cityNodes} static nodes, ${arrivalRender.triangles} triangles).`,

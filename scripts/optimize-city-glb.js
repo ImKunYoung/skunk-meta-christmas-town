@@ -19,6 +19,10 @@ const DRACO_ENCODE_SPEED = 0;
 const DRACO_DECODE_SPEED = 0;
 const FLAT_NORMAL_TOLERANCE = 0.02;
 
+export const SPATIAL_GRID_CELL_SIZE = 140;
+export const OFFLINE_MIN_SPLIT_TRIANGLES = 2_000;
+export const OFFLINE_MIN_CELL_TRIANGLES = 500;
+
 function align4(n) {
   return (n + 3) & ~3;
 }
@@ -542,7 +546,131 @@ function concatTypedArrays(Ctor, chunks, totalLength) {
   return out;
 }
 
-export async function optimizeCityGlbBuffer(inputBuffer) {
+function partitionMergedGeometryBySpatialGrid(
+  positions,
+  normals,
+  indices,
+  {
+    cellSize = SPATIAL_GRID_CELL_SIZE,
+    minSplitTriangles = OFFLINE_MIN_SPLIT_TRIANGLES,
+    minCellTriangles = OFFLINE_MIN_CELL_TRIANGLES,
+  } = {},
+) {
+  const totalFaces = indices.length / 3;
+  if (totalFaces === 0) return [];
+  if (cellSize <= 0 || totalFaces < minSplitTriangles) {
+    return [{ spatialCell: 'all', positions, normals, indices }];
+  }
+
+  const faceCellKeys = new Array(totalFaces);
+  const fineCellCounts = new Map();
+  const fineCellCoords = new Map();
+
+  for (let f = 0; f < totalFaces; f++) {
+    const i0 = indices[f * 3] * 3;
+    const i1 = indices[f * 3 + 1] * 3;
+    const i2 = indices[f * 3 + 2] * 3;
+    const cx = (positions[i0] + positions[i1] + positions[i2]) / 3;
+    const cz = (positions[i0 + 2] + positions[i1 + 2] + positions[i2 + 2]) / 3;
+    const gx = Math.floor(cx / cellSize);
+    const gz = Math.floor(cz / cellSize);
+    const key = `${gx},${gz}`;
+    faceCellKeys[f] = key;
+    fineCellCounts.set(key, (fineCellCounts.get(key) ?? 0) + 1);
+    if (!fineCellCoords.has(key)) {
+      fineCellCoords.set(key, [gx, gz]);
+    }
+  }
+
+  if (fineCellCounts.size <= 1) {
+    const [onlyKey] = fineCellCounts.keys();
+    return [{ spatialCell: `f:${onlyKey}`, positions, normals, indices }];
+  }
+
+  // Route fine cells with enough triangles to their own bucket and merge tiny cells into 2x2 coarse cells.
+  const fineToTarget = new Map();
+  const targetFaceLists = new Map();
+  for (const [fineKey, count] of fineCellCounts) {
+    let targetKey;
+    if (count >= minCellTriangles) {
+      targetKey = `f:${fineKey}`;
+    } else {
+      const [gx, gz] = fineCellCoords.get(fineKey);
+      targetKey = `c:${Math.floor(gx / 2)},${Math.floor(gz / 2)}`;
+    }
+    fineToTarget.set(fineKey, targetKey);
+    if (!targetFaceLists.has(targetKey)) {
+      targetFaceLists.set(targetKey, []);
+    }
+  }
+
+  for (let f = 0; f < totalFaces; f++) {
+    targetFaceLists.get(fineToTarget.get(faceCellKeys[f])).push(f);
+  }
+
+  if (targetFaceLists.size <= 1) {
+    const [onlyTarget] = targetFaceLists.keys();
+    return [{ spatialCell: onlyTarget, positions, normals, indices }];
+  }
+
+  const numVertices = positions.length / 3;
+  const remap = new Int32Array(numVertices);
+  const sortedTargets = [...targetFaceLists.keys()].sort();
+  const chunks = [];
+
+  for (const spatialCell of sortedTargets) {
+    const faces = targetFaceLists.get(spatialCell);
+    remap.fill(-1);
+    const cellIndices = new Uint32Array(faces.length * 3);
+    const usedOldVertices = [];
+
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i];
+      for (let corner = 0; corner < 3; corner++) {
+        const oldVi = indices[f * 3 + corner];
+        let newVi = remap[oldVi];
+        if (newVi === -1) {
+          newVi = usedOldVertices.length;
+          remap[oldVi] = newVi;
+          usedOldVertices.push(oldVi);
+        }
+        cellIndices[i * 3 + corner] = newVi;
+      }
+    }
+
+    const cellPositions = new Float32Array(usedOldVertices.length * 3);
+    const cellNormals = normals ? new Float32Array(usedOldVertices.length * 3) : null;
+    for (let newVi = 0; newVi < usedOldVertices.length; newVi++) {
+      const oldVi = usedOldVertices[newVi];
+      cellPositions[newVi * 3] = positions[oldVi * 3];
+      cellPositions[newVi * 3 + 1] = positions[oldVi * 3 + 1];
+      cellPositions[newVi * 3 + 2] = positions[oldVi * 3 + 2];
+      if (cellNormals) {
+        cellNormals[newVi * 3] = normals[oldVi * 3];
+        cellNormals[newVi * 3 + 1] = normals[oldVi * 3 + 1];
+        cellNormals[newVi * 3 + 2] = normals[oldVi * 3 + 2];
+      }
+    }
+
+    chunks.push({
+      spatialCell,
+      positions: cellPositions,
+      normals: cellNormals,
+      indices: cellIndices,
+    });
+  }
+
+  return chunks;
+}
+
+export async function optimizeCityGlbBuffer(
+  inputBuffer,
+  {
+    cellSize = SPATIAL_GRID_CELL_SIZE,
+    minSplitTriangles = OFFLINE_MIN_SPLIT_TRIANGLES,
+    minCellTriangles = OFFLINE_MIN_CELL_TRIANGLES,
+  } = {},
+) {
   const { gltf, bin } = parseGlb(inputBuffer);
   const [decModule, encModule] = await Promise.all([
     draco3d.createDecoderModule({}),
@@ -695,27 +823,34 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     if (prim.mode !== undefined && prim.mode !== 4) {
       newPrim.mode = prim.mode;
     }
+    if (prim.extras !== undefined) {
+      newPrim.extras = { ...prim.extras };
+    }
     return newPrim;
   }
 
   function buildEncodedDracoPrimitive(encoded, material, mode) {
     const newBvIndex = internBufferView(encoded.bytes);
 
-    const posAccessorIdx = internAccessor({
-      componentType: 5126, // FLOAT
-      count: encoded.vertexCount,
-      type: 'VEC3',
-      min: encoded.min,
-      max: encoded.max,
-    });
-
-    const attributes = { POSITION: posAccessorIdx };
-    if (encoded.hasNormals) {
-      attributes.NORMAL = internAccessor({
+    const attributeDefs = {
+      POSITION: {
         componentType: 5126, // FLOAT
         count: encoded.vertexCount,
         type: 'VEC3',
-      });
+        min: encoded.min,
+        max: encoded.max,
+      },
+    };
+    if (encoded.hasNormals) {
+      attributeDefs.NORMAL = {
+        componentType: 5126, // FLOAT
+        count: encoded.vertexCount,
+        type: 'VEC3',
+      };
+    }
+    const attributes = {};
+    for (const name of Object.keys(attributeDefs).sort()) {
+      attributes[name] = internAccessor(attributeDefs[name]);
     }
 
     const indicesAccessorIdx = internAccessor({
@@ -797,7 +932,7 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     outMeshes.push(newMeshDef);
   }
 
-  // 2. Encode consolidated single-use static primitives sorted deterministically by material index.
+  // 2. Encode spatially partitioned single-use static primitives sorted deterministically.
   const identityMatrix = new THREE.Matrix4();
   const sortedBuckets = [...singleUseBuckets.values()].sort(
     (a, b) => (a.material ?? -1) - (b.material ?? -1),
@@ -806,10 +941,49 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
   if (sortedBuckets.length > 0) {
     const consolidatedPrimitives = [];
     for (const bucket of sortedBuckets) {
+      // Fast-path 1: already spatially chunked with the same cellSize and identity transforms.
+      const seenCells = new Set();
+      let alreadyChunked = true;
+      for (const src of bucket.sources) {
+        const cellTag = src.prim.extras?.spatialCell;
+        if (
+          !src.worldMatrix.equals(identityMatrix) ||
+          typeof cellTag !== 'string' ||
+          src.prim.extras?.spatialCellSize !== cellSize ||
+          seenCells.has(cellTag)
+        ) {
+          alreadyChunked = false;
+          break;
+        }
+        seenCells.add(cellTag);
+      }
+      if (alreadyChunked) {
+        const ordered = [...bucket.sources].sort((a, b) => {
+          const ka = a.prim.extras.spatialCell;
+          const kb = b.prim.extras.spatialCell;
+          return ka < kb ? -1 : ka > kb ? 1 : 0;
+        });
+        for (const { prim, dracoExt, dracoBytes } of ordered) {
+          consolidatedPrimitives.push(buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes));
+        }
+        continue;
+      }
+
+      // Fast-path 2: single identity-matrix primitive that fits inside one XZ cell or is below split threshold.
       if (bucket.sources.length === 1 && bucket.sources[0].worldMatrix.equals(identityMatrix)) {
         const { prim, dracoExt, dracoBytes } = bucket.sources[0];
-        consolidatedPrimitives.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
-        continue;
+        const posAcc = gltf.accessors[prim.attributes.POSITION];
+        const idxAcc = prim.indices !== undefined ? gltf.accessors[prim.indices] : null;
+        const triCount = (idxAcc ? idxAcc.count : (posAcc?.count ?? 0)) / 3;
+        const fitsInSingleCell =
+          posAcc?.min &&
+          posAcc?.max &&
+          Math.floor(posAcc.min[0] / cellSize) === Math.floor(posAcc.max[0] / cellSize) &&
+          Math.floor(posAcc.min[2] / cellSize) === Math.floor(posAcc.max[2] / cellSize);
+        if (cellSize <= 0 || fitsInSingleCell || triCount < minSplitTriangles) {
+          consolidatedPrimitives.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
+          continue;
+        }
       }
 
       const merged = {
@@ -849,10 +1023,27 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
         }
       }
 
-      const encoded = encodeDracoPrimitive(encModule, decModule, positions, normals, indices);
-      consolidatedPrimitives.push(
-        buildEncodedDracoPrimitive(encoded, bucket.material, bucket.mode),
-      );
+      const spatialChunks = partitionMergedGeometryBySpatialGrid(positions, normals, indices, {
+        cellSize,
+        minSplitTriangles,
+        minCellTriangles,
+      });
+
+      for (const chunk of spatialChunks) {
+        const encoded = encodeDracoPrimitive(
+          encModule,
+          decModule,
+          chunk.positions,
+          chunk.normals,
+          chunk.indices,
+        );
+        const newPrim = buildEncodedDracoPrimitive(encoded, bucket.material, bucket.mode);
+        newPrim.extras = {
+          spatialCell: chunk.spatialCell,
+          spatialCellSize: cellSize,
+        };
+        consolidatedPrimitives.push(newPrim);
+      }
     }
 
     consolidatedMeshIndex = outMeshes.length;
