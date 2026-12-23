@@ -2,7 +2,7 @@ export function isAriaDisabled(buttonEl) {
   return buttonEl?.getAttribute('aria-disabled') === 'true';
 }
 
-export function setAriaDisabled(buttonEl, disabled) {
+function setAriaDisabled(buttonEl, disabled) {
   if (!buttonEl) return;
   if (disabled) {
     buttonEl.setAttribute('aria-disabled', 'true');

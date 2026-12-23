@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = fileURLToPath(new URL('..', import.meta.url));
+const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
+
+function extractJobBlock(workflow, jobName) {
+  const startMarker = `\n  ${jobName}:\n`;
+  const start = workflow.indexOf(startMarker);
+  assert.notEqual(start, -1, `Expected ${jobName} job in coco.yml`);
+  const afterStart = start + startMarker.length;
+  const nextJobMatch = workflow.slice(afterStart).match(/\n {2}[a-z0-9-]+:\n/);
+  const end = nextJobMatch ? afterStart + nextJobMatch.index : workflow.length;
+  return workflow.slice(start, end);
+}
+
+test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and preserves deploy-oci serialization', async () => {
+  const workflow = await readFile(cocoWorkflowPath, 'utf8');
+  const jobsIndex = workflow.indexOf('\njobs:\n');
+  assert.notEqual(jobsIndex, -1, 'Expected jobs section in coco.yml');
+
+  const topLevel = workflow.slice(0, jobsIndex);
+  assert.match(
+    topLevel,
+    /^concurrency:\n {2}group: \$\{\{ github\.event_name == 'pull_request' && format\('\{0\}-pr-\{1\}', github\.workflow, github\.event\.pull_request\.number\) \|\| format\('\{0\}-run-\{1\}', github\.workflow, github\.run_id\) \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+  );
+
+  const verifyJob = extractJobBlock(workflow, 'verify');
+  const browserTestsJob = extractJobBlock(workflow, 'browser-tests');
+  const ciGateJob = extractJobBlock(workflow, 'ci-gate');
+  const deployOciJob = extractJobBlock(workflow, 'deploy-oci');
+
+  assert.doesNotMatch(verifyJob, /^\s+concurrency:/m);
+  assert.doesNotMatch(browserTestsJob, /^\s+concurrency:/m);
+
+  assert.match(ciGateJob, /needs:\n\s+- verify\n\s+- browser-tests/);
+  assert.match(ciGateJob, /if: always\(\)/);
+
+  assert.match(deployOciJob, /^\s+environment: oci-production$/m);
+  assert.match(
+    deployOciJob,
+    /^\s+concurrency:\n\s+group: coco-oci-production\n\s+cancel-in-progress: false$/m,
+  );
+});

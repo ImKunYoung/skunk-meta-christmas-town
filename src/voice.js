@@ -22,8 +22,6 @@ const MIN_PEER_VOLUME = 0;
 const MAX_PEER_VOLUME = 2;
 const DEFAULT_PEER_VOLUME = 1;
 
-export { supportsAudioOutputSelection };
-
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }

@@ -97,10 +97,14 @@ function createTokenBucket(burst, interval, updatedAt, tokens = burst) {
   return { burst, interval, tokens, updatedAt };
 }
 
-function hasToken(bucket, now = performance.now()) {
+function refillTokenBucket(bucket, now = performance.now()) {
   const elapsed = Math.max(0, now - bucket.updatedAt);
   bucket.tokens = Math.min(bucket.burst, bucket.tokens + elapsed / bucket.interval);
   bucket.updatedAt = now;
+}
+
+function hasToken(bucket, now = performance.now()) {
+  refillTokenBucket(bucket, now);
   return bucket.tokens >= 1;
 }
 
@@ -351,18 +355,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return pickSpawnPose(existing);
   }
 
-  function pruneJoinRateEntries(now = performance.now()) {
+  function pruneJoinRateEntries(now = performance.now(), maxEntries = maxJoinRateEntries) {
     if (joinRateIntervalMs <= 0 || joinRateBurst <= 0) {
       joinRateByIp.clear();
       return;
     }
     for (const [ip, bucket] of joinRateByIp) {
-      const elapsed = Math.max(0, now - bucket.updatedAt);
-      if (bucket.tokens + elapsed / joinRateIntervalMs >= joinRateBurst) {
+      refillTokenBucket(bucket, now);
+      if (bucket.tokens >= bucket.burst) {
         joinRateByIp.delete(ip);
       }
     }
-    while (joinRateByIp.size > maxJoinRateEntries) {
+    while (joinRateByIp.size > maxEntries) {
       const oldestIp = joinRateByIp.keys().next().value;
       if (oldestIp === undefined) break;
       joinRateByIp.delete(oldestIp);
@@ -373,26 +377,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     if (joinRateIntervalMs <= 0 || joinRateBurst <= 0) return true;
     let bucket = joinRateByIp.get(ip);
     if (bucket) {
-      const elapsed = Math.max(0, now - bucket.updatedAt);
-      bucket.tokens = Math.min(joinRateBurst, bucket.tokens + elapsed / joinRateIntervalMs);
-      bucket.updatedAt = now;
       joinRateByIp.delete(ip);
       joinRateByIp.set(ip, bucket);
     } else {
       if (joinRateByIp.size >= maxJoinRateEntries) {
-        pruneJoinRateEntries(now);
-        while (joinRateByIp.size >= maxJoinRateEntries) {
-          const oldestIp = joinRateByIp.keys().next().value;
-          if (oldestIp === undefined) break;
-          joinRateByIp.delete(oldestIp);
-        }
+        pruneJoinRateEntries(now, maxJoinRateEntries - 1);
       }
-      bucket = { tokens: joinRateBurst, updatedAt: now };
+      bucket = createTokenBucket(joinRateBurst, joinRateIntervalMs, now);
       joinRateByIp.set(ip, bucket);
     }
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
-    return true;
+    return consumeToken(bucket, now);
   }
 
   function evictOldestGlobalResumeSessionForIp(ip, currentRoom) {
