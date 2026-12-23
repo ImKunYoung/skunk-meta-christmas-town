@@ -421,7 +421,7 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   );
   assert.match(
     html,
-    /id="hud-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">[\s\S]*?<span class="locale-pills"><span class="locale-opt" data-lang="en">EN<\/span><span class="locale-sep" aria-hidden="true">\/<\/span><span class="locale-opt" data-lang="ko">KO<\/span><\/span>/,
+    /id="hud-locale-toggle"[^>]*aria-label="Language EN \/ KO, switch between English and Korean"[^>]*data-i18n-aria-label="hud\.languageToggleAria">[\s\S]*?<span class="locale-pills"><span class="locale-opt" data-lang="en">EN<\/span><span class="locale-sep" aria-hidden="true">\/<\/span><span class="locale-opt" data-lang="ko">KO<\/span><\/span>/,
   );
   assert.match(
     html,
@@ -437,6 +437,220 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
       `data-emote="${emote}"[^>]*aria-label="${label}"[^>]*data-i18n-aria-label="${key}"[^>]*aria-keyshortcuts="${digit}"[^>]*title="${label}"[\\s\\S]*?<kbd aria-hidden="true">${digit}</kbd>`,
     );
     assert.match(html, pattern, `Expected updated markup for emote "${emote}" in index.html`);
+  }
+});
+
+function normalizeLabelText(text) {
+  return String(text ?? '')
+    .replace(/&amp;/g, '&')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function interpolateMessage(template, params = {}) {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, key) => String(params[key] ?? ''));
+}
+
+function extractVisibleControlText(attrs, innerHtml, messages) {
+  const selfKey = attrs.match(/\bdata-i18n="([^"]+)"/)?.[1];
+  if (selfKey) {
+    return messages[selfKey] ?? '';
+  }
+  const withoutHidden = innerHtml
+    .replace(/<(svg|span|kbd|i)\b[^>]*\baria-hidden="true"[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*\baria-hidden="true"[^>]*\/?>/gi, ' ');
+  const resolved = withoutHidden.replace(
+    /<([a-z0-9-]+)\b[^>]*\bdata-i18n="([^"]+)"[^>]*>[\s\S]*?<\/\1>/gi,
+    (_match, _tag, key) => ` ${messages[key] ?? ''} `,
+  );
+  return resolved.replace(/<[^>]+>/g, ' ');
+}
+
+test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name across EN and KO', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [html, mainSrc] = await Promise.all([
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+  ]);
+
+  // 1. Verify #settings-quiet-toggle uses G211 (no aria-label override in HTML or main.js).
+  const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
+  assert.ok(settingsQuietMatch, 'Expected #settings-quiet-toggle in index.html');
+  assert.ok(
+    !/\baria-label=/.test(settingsQuietMatch[0]),
+    '#settings-quiet-toggle must not declare aria-label (Technique G211)',
+  );
+  assert.ok(
+    !/\bdata-i18n-aria-label=/.test(settingsQuietMatch[0]),
+    '#settings-quiet-toggle must not declare data-i18n-aria-label (Technique G211)',
+  );
+  assert.ok(
+    !/settingsQuietButton\.setAttribute\(['"]aria-label['"]/.test(mainSrc),
+    'updateQuietModeUI() must not set aria-label on settingsQuietButton',
+  );
+
+  // 2. Scan every <button> and <summary> in index.html that carries data-i18n-aria-label.
+  const controlRe = /<(button|summary)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let checkedStaticControls = 0;
+  for (const match of html.matchAll(controlRe)) {
+    const [, tag, attrs, inner] = match;
+    const ariaKey = attrs.match(/\bdata-i18n-aria-label="([^"]+)"/)?.[1];
+    if (!ariaKey) continue;
+    const id = attrs.match(/\bid="([^"]+)"/)?.[1] ?? `(${tag}:${ariaKey})`;
+
+    const staticAria = attrs.match(/\baria-label="([^"]+)"/)?.[1];
+    if (staticAria !== undefined) {
+      assert.equal(
+        staticAria,
+        MESSAGES.en[ariaKey],
+        `Static English aria-label on ${id} should match MESSAGES.en['${ariaKey}']`,
+      );
+    }
+
+    for (const locale of ['en', 'ko']) {
+      const messages = MESSAGES[locale];
+      const visibleRaw = extractVisibleControlText(attrs, inner, messages);
+      const visibleNorm = normalizeLabelText(visibleRaw);
+      if (!visibleNorm) continue;
+      const ariaNorm = normalizeLabelText(messages[ariaKey]);
+      assert.ok(
+        ` ${ariaNorm} `.includes(` ${visibleNorm} `),
+        `SC 2.5.3 mismatch on <${tag}> ${id} (${locale}): visible "${visibleNorm}" not found as a standalone phrase in aria-label "${ariaNorm}" (${ariaKey})`,
+      );
+      if (locale === 'en') checkedStaticControls += 1;
+    }
+  }
+  assert.ok(
+    checkedStaticControls >= 10,
+    `Expected to validate at least 10 labeled static controls, checked ${checkedStaticControls}`,
+  );
+
+  // 3. Validate dynamically updated control pairs from src/main.js across EN and KO.
+  const dynamicPairs = [
+    {
+      name: '#camera-toggle / #photo-view-toggle (first-person)',
+      visibleKey: 'hud.cameraFirst',
+      ariaKey: 'hud.cameraToggleAriaFirst',
+      requireStart: true,
+    },
+    {
+      name: '#camera-toggle / #photo-view-toggle (third-person)',
+      visibleKey: 'hud.cameraThird',
+      ariaKey: 'hud.cameraToggleAriaThird',
+      requireStart: true,
+    },
+    {
+      name: '#quiet-toggle (enable)',
+      visibleKey: 'hud.quietMode',
+      ariaKey: 'hud.quietModeEnableAria',
+    },
+    {
+      name: '#quiet-toggle (disable)',
+      visibleKey: 'hud.quietMode',
+      ariaKey: 'hud.quietModeDisableAria',
+    },
+    {
+      name: '#motion-toggle (pause)',
+      visibleKey: 'hud.motionPause',
+      ariaKey: 'hud.motionPause',
+      requireStart: true,
+    },
+    {
+      name: '#motion-toggle (resume)',
+      visibleKey: 'hud.motionResume',
+      ariaKey: 'hud.motionResume',
+      requireStart: true,
+    },
+    {
+      name: '#photo-toggle',
+      visibleKey: 'hud.photoMode',
+      ariaKey: 'hud.photoModeAria',
+    },
+    {
+      name: '.roster-mute (mute)',
+      visibleKey: 'hud.mutePeer',
+      ariaKey: 'hud.mutePeerAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-mute (unmute)',
+      visibleKey: 'hud.unmutePeer',
+      ariaKey: 'hud.unmutePeerAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-block (block)',
+      visibleKey: 'roster.block',
+      ariaKey: 'roster.blockAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-block (unblock)',
+      visibleKey: 'roster.unblock',
+      ariaKey: 'roster.unblockAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-locate',
+      visibleKey: 'hud.locate',
+      ariaKey: 'hud.locateAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-jump',
+      visibleKey: 'teleport.jumpTo',
+      ariaKey: 'teleport.jumpToAria',
+      params: { name: 'Mateo' },
+    },
+    {
+      name: '.roster-message',
+      visibleKey: 'roster.message',
+      ariaKey: 'roster.messageAria',
+      params: { name: 'Mateo' },
+      requireStart: true,
+    },
+  ];
+
+  for (const locale of ['en', 'ko']) {
+    const messages = MESSAGES[locale];
+    for (const pair of dynamicPairs) {
+      const visible = normalizeLabelText(
+        interpolateMessage(messages[pair.visibleKey], pair.params),
+      );
+      const aria = normalizeLabelText(interpolateMessage(messages[pair.ariaKey], pair.params));
+      assert.ok(
+        ` ${aria} `.includes(` ${visible} `),
+        `SC 2.5.3 mismatch on dynamic control ${pair.name} (${locale}): visible "${visible}" not found as a standalone phrase in aria "${aria}"`,
+      );
+      if (pair.requireStart) {
+        assert.ok(
+          aria.startsWith(visible),
+          `SC 2.5.3 best practice on ${pair.name} (${locale}): aria "${aria}" should start with visible "${visible}"`,
+        );
+      }
+    }
+
+    // Confirm leading-substring alignment for the static G208 controls as well.
+    const leadingStaticChecks = [
+      ['#arrival-locale-toggle', 'EN / KO', messages['locale.toggleAria']],
+      [
+        '#hud-locale-toggle',
+        `${messages['hud.language']} EN / KO`,
+        messages['hud.languageToggleAria'],
+      ],
+      ['#invite-copy', messages['hud.copyInvite'], messages['hud.copyInviteAria']],
+      ['#photo-shutter', messages['photo.shutter'], messages['photo.shutterAria']],
+      ['#photo-exit', messages['photo.exit'], messages['photo.exitAria']],
+    ];
+    for (const [name, visibleRaw, ariaRaw] of leadingStaticChecks) {
+      const visible = normalizeLabelText(visibleRaw);
+      const aria = normalizeLabelText(ariaRaw);
+      assert.ok(
+        aria.startsWith(visible),
+        `SC 2.5.3 best practice on ${name} (${locale}): aria "${aria}" should start with visible "${visible}"`,
+      );
+    }
   }
 });
 

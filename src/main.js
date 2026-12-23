@@ -1352,7 +1352,6 @@ function updateQuietModeUI() {
   if (settingsQuietButton) {
     settingsQuietButton.dataset.state = state;
     settingsQuietButton.setAttribute('aria-pressed', String(on));
-    settingsQuietButton.setAttribute('aria-label', ariaLabel);
   }
   if (settingsQuietLabel) {
     settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
