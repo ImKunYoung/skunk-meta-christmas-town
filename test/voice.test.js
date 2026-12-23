@@ -86,7 +86,9 @@ function createVoiceTestEnv({
       this.listener = createMockListener();
       this.closed = false;
       this.audioWorklet = {
-        addModule: async () => {},
+        addModule: async (url) => {
+          if (addModuleHook) return addModuleHook(url);
+        },
       };
       ctxInstance = this;
     }
@@ -243,6 +245,9 @@ function createVoiceTestEnv({
     { kind: 'audiooutput', deviceId: 'spk-2', label: '' },
   ];
   let getUserMediaError = null;
+  let getUserMediaHook = null;
+  let addModuleHook = null;
+  let enumerateDevicesError = null;
 
   globalThis.AudioContext = MockAudioContext;
   globalThis.AudioWorkletNode = MockAudioWorkletNode;
@@ -251,9 +256,13 @@ function createVoiceTestEnv({
     configurable: true,
     value: {
       mediaDevices: {
-        enumerateDevices: async () => mockDevices,
+        enumerateDevices: async () => {
+          if (enumerateDevicesError) throw enumerateDevicesError;
+          return mockDevices;
+        },
         getUserMedia: async (constraints) => {
           gumConstraints.push(structuredClone(constraints));
+          if (getUserMediaHook) await getUserMediaHook(constraints);
           if (getUserMediaError) throw getUserMediaError;
           const track = new MockTrack();
           createdTracks.push(track);
@@ -293,8 +302,17 @@ function createVoiceTestEnv({
     setDevices(next) {
       mockDevices = next;
     },
+    setEnumerateDevicesError(error) {
+      enumerateDevicesError = error;
+    },
     setGetUserMediaError(error) {
       getUserMediaError = error;
+    },
+    setGetUserMediaHook(fn) {
+      getUserMediaHook = fn;
+    },
+    setAddModuleHook(fn) {
+      addModuleHook = fn;
     },
     restore,
   };
@@ -1049,4 +1067,280 @@ test('createMicLevelRenderer skips hidden and unchanged DOM writes, uses transfo
   assert.match(fillRule[1], /transform:\s*scaleX\(0\)/);
   assert.match(fillRule[1], /transition:\s*transform\s+60ms\s+linear/);
   assert.doesNotMatch(fillRule[1], /transition:\s*width/);
+});
+
+test('createVoice listInputDevices maps fallback labels and returns [] on error or missing API', async () => {
+  const env = createVoiceTestEnv();
+  try {
+    setLocale('en');
+    env.setDevices([
+      { kind: 'audioinput', deviceId: 'default', label: '' },
+      { kind: 'audioinput', deviceId: 'mic-1', label: 'USB Headset' },
+      { kind: 'audioinput', deviceId: 'mic-2', label: '' },
+      { kind: 'audiooutput', deviceId: 'spk-1', label: 'Ignored Speaker' },
+    ]);
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+
+    const inputs = await voice.listInputDevices();
+    assert.deepEqual(inputs, [
+      { deviceId: 'default', label: t('hud.defaultMic') },
+      { deviceId: 'mic-1', label: 'USB Headset' },
+      { deviceId: 'mic-2', label: t('hud.micNumbered', { index: 3 }) },
+    ]);
+
+    env.setEnumerateDevicesError(new Error('enumerate failed'));
+    assert.deepEqual(await voice.listInputDevices(), []);
+
+    env.setEnumerateDevicesError(null);
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {},
+    });
+    assert.deepEqual(await voice.listInputDevices(), []);
+    assert.deepEqual(await voice.listOutputDevices(), []);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice stops tracks and skips worklet wiring on stale async attempts during openStream and worklet loading', async () => {
+  const env = createVoiceTestEnv();
+  const micStates = [];
+  const testStates = [];
+  const fakeSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send() {},
+  };
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(fakeSocket, (state) => micStates.push(state), {
+      onTestStateChange: (state) => testStates.push(state),
+    });
+
+    // 1. startTest cancelled while openStream is pending.
+    let resolveTestStream;
+    env.setGetUserMediaHook(
+      () =>
+        new Promise((resolve) => {
+          resolveTestStream = resolve;
+        }),
+    );
+    const pendingTest = voice.startTest();
+    assert.equal(voice.testing, true);
+    voice.stopTest();
+    assert.equal(voice.testing, false);
+    resolveTestStream();
+    assert.equal(await pendingTest, false);
+    assert.equal(env.createdTracks.at(-1).readyState, 'ended');
+    assert.equal(env.workletNodes.length, 0);
+    assert.deepEqual(testStates, ['pending', 'off']);
+
+    // 2. startCapture cancelled while openStream is pending.
+    let resolveCaptureStream;
+    env.setGetUserMediaHook(
+      () =>
+        new Promise((resolve) => {
+          resolveCaptureStream = resolve;
+        }),
+    );
+    const pendingCapture = voice.toggle();
+    await voice.toggle(); // stops pending capture
+    resolveCaptureStream();
+    await pendingCapture;
+    assert.equal(env.createdTracks.at(-1).readyState, 'ended');
+    assert.equal(env.workletNodes.length, 0);
+    assert.deepEqual(micStates, ['pending', 'off']);
+
+    // 3. startCapture cancelled while audioWorklet.addModule is pending.
+    env.setGetUserMediaHook(null);
+    let resolveCaptureWorklet;
+    let captureWorkletStarted;
+    const captureWorkletPending = new Promise((resolve) => {
+      captureWorkletStarted = resolve;
+    });
+    env.setAddModuleHook(
+      () =>
+        new Promise((resolve) => {
+          captureWorkletStarted();
+          resolveCaptureWorklet = resolve;
+        }),
+    );
+    const pendingWorkletCapture = voice.toggle();
+    await captureWorkletPending;
+    const captureTrack = env.createdTracks.at(-1);
+    assert.equal(captureTrack.readyState, 'live');
+    voice.disconnect();
+    assert.equal(captureTrack.readyState, 'ended');
+    resolveCaptureWorklet();
+    await pendingWorkletCapture;
+    assert.equal(env.workletNodes.length, 0);
+    assert.equal(micStates.includes('on'), false);
+
+    // 4. startTest cancelled by close() while audioWorklet.addModule is pending.
+    env.setAddModuleHook(null);
+    const voice2 = createVoice(fakeSocket, () => {}, {
+      onTestStateChange: (state) => testStates.push(state),
+    });
+    let resolveTestWorklet;
+    let testWorkletStarted;
+    const testWorkletPending = new Promise((resolve) => {
+      testWorkletStarted = resolve;
+    });
+    env.setAddModuleHook(
+      () =>
+        new Promise((resolve) => {
+          testWorkletStarted();
+          resolveTestWorklet = resolve;
+        }),
+    );
+    const pendingWorkletTest = voice2.startTest();
+    await testWorkletPending;
+    const testTrack = env.createdTracks.at(-1);
+    assert.equal(testTrack.readyState, 'live');
+    voice2.close();
+    assert.equal(testTrack.readyState, 'ended');
+    resolveTestWorklet();
+    assert.equal(await pendingWorkletTest, false);
+    assert.equal(env.workletNodes.length, 0);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice stops active mic test and live capture with voice.disconnected on track ended and ignores stale tracks', async () => {
+  const env = createVoiceTestEnv();
+  const micEvents = [];
+  const testEvents = [];
+  const fakeSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send() {},
+  };
+
+  try {
+    setLocale('en');
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(
+      fakeSocket,
+      (state, message, messageKey) => micEvents.push({ state, message, messageKey }),
+      {
+        onTestStateChange: (state, message, messageKey) =>
+          testEvents.push({ state, message, messageKey }),
+      },
+    );
+
+    // Track ended during mic test stops the test with voice.disconnected.
+    assert.equal(await voice.startTest(), true);
+    const firstTestTrack = env.createdTracks.at(-1);
+    firstTestTrack.listeners.get('ended')();
+    assert.equal(voice.testing, false);
+    assert.equal(firstTestTrack.readyState, 'ended');
+    assert.deepEqual(testEvents.at(-1), {
+      state: 'off',
+      message: t('voice.disconnected'),
+      messageKey: 'voice.disconnected',
+    });
+
+    // Firing ended on a stale test track does not stop a newer test.
+    assert.equal(await voice.startTest(), true);
+    firstTestTrack.listeners.get('ended')();
+    assert.equal(voice.testing, true);
+
+    // Track ended during live capture stops capture with voice.disconnected.
+    await voice.toggle();
+    assert.equal(voice.testing, false);
+    const firstCaptureTrack = env.createdTracks.at(-1);
+    firstCaptureTrack.listeners.get('ended')();
+    assert.equal(firstCaptureTrack.readyState, 'ended');
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.disconnected'),
+      messageKey: 'voice.disconnected',
+    });
+
+    // Firing ended on a stale capture track does not stop a newer live capture.
+    await voice.toggle();
+    const secondCaptureTrack = env.createdTracks.at(-1);
+    firstCaptureTrack.listeners.get('ended')();
+    assert.equal(secondCaptureTrack.readyState, 'live');
+    assert.equal(micEvents.at(-1).state, 'on');
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice startCapture enforces WebSocket pre-flight order and maps NotAllowedError, NotFoundError, and generic errors', async () => {
+  const env = createVoiceTestEnv();
+  const micEvents = [];
+  const fakeSocket = {
+    readyState: 0,
+    bufferedAmount: 0,
+    send() {},
+  };
+
+  try {
+    setLocale('en');
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(fakeSocket, (state, message, messageKey) => {
+      micEvents.push({ state, message, messageKey });
+    });
+
+    // When WebSocket is not OPEN, startCapture stops an active test first and reports unavailableReconnecting.
+    assert.equal(await voice.startTest(), true);
+    const gumCallsBefore = env.gumConstraints.length;
+    await voice.toggle();
+    assert.equal(voice.testing, false);
+    assert.equal(env.gumConstraints.length, gumCallsBefore);
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.unavailableReconnecting'),
+      messageKey: 'voice.unavailableReconnecting',
+    });
+
+    // Once WebSocket is OPEN, capture errors map to voice.denied, voice.noDevice, and voice.failed.
+    fakeSocket.readyState = 1;
+
+    const denied = new Error('Permission denied');
+    denied.name = 'NotAllowedError';
+    env.setGetUserMediaError(denied);
+    await voice.toggle();
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.denied'),
+      messageKey: 'voice.denied',
+    });
+
+    const noDevice = new Error('Requested device not found');
+    noDevice.name = 'NotFoundError';
+    env.setGetUserMediaError(noDevice);
+    await voice.toggle();
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.noDevice'),
+      messageKey: 'voice.noDevice',
+    });
+
+    const generic = new Error('Hardware busy');
+    generic.name = 'NotReadableError';
+    env.setGetUserMediaError(generic);
+    await voice.toggle();
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.failed'),
+      messageKey: 'voice.failed',
+    });
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
 });

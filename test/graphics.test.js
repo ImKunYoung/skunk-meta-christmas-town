@@ -111,6 +111,19 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     bloom: false,
   });
 
+  assert.deepEqual(loadGraphicsSettings(null), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    particleDensity: 1.0,
+    bloom: true,
+  });
+  assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, null), {
+    preset: 'low',
+    pixelRatioCap: 0.75,
+    particleDensity: 0.25,
+    bloom: true,
+  });
+
   const throwingStorage = {
     getItem() {
       throw new Error('SecurityError');
