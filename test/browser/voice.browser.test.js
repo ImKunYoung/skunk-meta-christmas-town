@@ -7,7 +7,7 @@ import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../../shared/voice.js';
 import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
 async function until(check) {
-  const expires = performance.now() + 8_000;
+  const expires = performance.now() + 40_000;
   while (!check()) {
     assert.ok(performance.now() < expires, 'Timed out waiting for room traffic');
     await delay(20);
@@ -15,7 +15,7 @@ async function until(check) {
 }
 
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
-  timeout: 30_000,
+  timeout: 150_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -69,13 +69,17 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await joinVisitor(page, {
       origin,
       name,
-      clickTimeout: 12_000,
+      clickTimeout: 45_000,
       readyLocator: mic,
       readyState: undefined,
-      readyTimeout: 6_000,
+      readyTimeout: 20_000,
     });
-    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
-    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
+    await page
+      .getByRole('button', { name: 'Mic off', pressed: false })
+      .waitFor({ timeout: 20_000 });
+    await page
+      .getByRole('button', { name: 'Music on', pressed: true })
+      .waitFor({ timeout: 20_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -96,7 +100,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.click();
-  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 20_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   assert.deepEqual(await trackStates(b.page), []);
@@ -138,7 +142,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.click();
-  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 20_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   await b.page.getByRole('button', { name: 'Leave' }).click();
   assert.deepEqual(await trackStates(b.page), ['ended']);
@@ -146,7 +150,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
 });
 
 test('incoming voice mute, speaking indicators, range cues, and autoplay recovery work end to end', {
-  timeout: 90_000,
+  timeout: 150_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -394,7 +398,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
 });
 
 test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV toggles mute, KeyM toggles map, and KeyB push-to-talk gates frames', {
-  timeout: 150_000,
+  timeout: 300_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);

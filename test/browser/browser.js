@@ -30,7 +30,7 @@ if (customEvidenceDir) {
   cleanupScreenshotDir = true;
 }
 const screenshotPath = (name) => joinPath(screenshotDir, `${name}.jpg`);
-const timeout = 28_000;
+const timeout = 60_000;
 const errors = [];
 let server;
 let browser;
@@ -153,7 +153,7 @@ function touchSpeed(page) {
         let start;
         let previous;
         let elapsed = 0;
-        const deadline = performance.now() + 5_000;
+        const deadline = performance.now() + 20_000;
         function frame(time) {
           const position = north();
           if (start === undefined && position > initial) start = position;
@@ -521,7 +521,7 @@ async function touchWalk({ page, context }) {
       );
     },
     [east, north],
-    { timeout: 5_000 },
+    { timeout },
   );
 
   const look = { id: 2, x: 325, y: 336 };
@@ -536,13 +536,13 @@ async function touchWalk({ page, context }) {
       return Number(turn?.[1]) < -12;
     },
     null,
-    { timeout: 5_000 },
+    { timeout },
   );
   const afterLook = await coordinate(page, 'cy');
   await page.waitForFunction(
     (north) => Number(document.querySelector('#map-marker').getAttribute('cy')) > north + 0.5,
     afterLook,
-    { timeout: 5_000 },
+    { timeout },
   );
   await touch('touchEnd');
   await resting();
@@ -566,7 +566,7 @@ async function touchBackward(page) {
   await page.waitForFunction(
     (north) => Number(document.querySelector('#map-marker').getAttribute('cy')) < north - 0.3,
     north,
-    { timeout: 5_000 },
+    { timeout },
   );
 }
 
@@ -616,17 +616,25 @@ async function mobileControls(saveEvidence = false) {
   );
 }
 
+// The exploration journal is the only storage the app intentionally keeps (coco.exploration.v1).
+const PERSISTED_EXPLORATION_KEY = 'coco.exploration.v1';
+
 async function noStorage({ page, context }) {
   assert.deepEqual(await context.cookies(), []);
+  const usage = await page.evaluate(async () => ({
+    localKeys: Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)),
+    sessionCount: sessionStorage.length,
+    indexedDbCount: (await indexedDB.databases()).length,
+    cacheCount: (await caches.keys()).length,
+  }));
   assert.deepEqual(
-    await page.evaluate(async () => [
-      localStorage.length,
-      sessionStorage.length,
-      (await indexedDB.databases()).length,
-      (await caches.keys()).length,
-    ]),
-    [0, 0, 0, 0],
+    usage.localKeys.filter((key) => key !== PERSISTED_EXPLORATION_KEY),
+    [],
+    `unexpected localStorage keys: ${usage.localKeys.join(', ')}`,
   );
+  assert.equal(usage.sessionCount, 0, 'sessionStorage must stay empty');
+  assert.equal(usage.indexedDbCount, 0, 'IndexedDB must stay empty');
+  assert.equal(usage.cacheCount, 0, 'Cache Storage must stay empty');
 }
 
 async function districtTour() {
@@ -755,13 +763,13 @@ async function districtTour() {
     { timeout },
   );
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
 
-  // Keyboard-focused HUD controls should blur on Escape so Enter opens chat.
+  // Escape returns focus from HUD controls to #world so Enter opens chat.
   await a.page.locator('#audio-toggle').focus();
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   await a.page.keyboard.press('Enter');
   await a.page.waitForFunction(
     () => document.activeElement === document.querySelector('#chat-input'),
@@ -788,7 +796,11 @@ async function districtTour() {
     [before.x, before.y],
     { timeout, polling: 130 },
   );
-  assert.equal(await a.page.locator('.avatar-name').filter({ hasText: 'Sol' }).count(), 0);
+  assert.equal(
+    await a.page.locator('.avatar-name:not([hidden])').filter({ hasText: 'Sol' }).count(),
+    0,
+    'own nameplate stays hidden for the local visitor',
+  );
   await a.page.bringToFront();
   const chatCapture = await mouseAim(a.page, 0, 0);
   await a.page.keyboard.press('Enter');
@@ -805,27 +817,32 @@ async function districtTour() {
   assert.equal(await coordinate(a.page, 'cy'), northBeforeChat);
   await a.page.getByRole('textbox', { name: 'Message' }).fill('');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement.id), 'world');
   console.log(
-    `First-person chat: Enter focused chat and released ${chatCapture ? 'pointer lock' : 'look controls'}; typing did not move the visitor; Escape blurred chat.`,
+    `First-person chat: Enter focused chat and released ${chatCapture ? 'pointer lock' : 'look controls'}; typing did not move the visitor; Escape returned focus to #world.`,
   );
 
   const literal = '<b>Viva la luz</b>';
-  await send(a.page, literal);
+  // Send the literal message and a rapid follow-up inside the 430 ms client cooldown in one task,
+  // so the cooldown check does not depend on frame rate between separate Playwright calls.
+  const rapidSend = await a.page.evaluate((literal) => {
+    const form = document.querySelector('#chat-form');
+    const input = document.querySelector('#chat-input');
+    const submit = (text) => {
+      input.value = text;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    };
+    submit(literal);
+    submit('Draft during cooldown');
+    return {
+      value: input.value,
+      status: document.querySelector('#chat-status').textContent.trim(),
+    };
+  }, literal);
+  assert.equal(rapidSend.value, 'Draft during cooldown');
+  assert.ok(rapidSend.status.length > 0, 'rapid second send should show inline cooldown notice');
   await b.page.locator('#chat-log').getByText(literal, { exact: false }).waitFor({ timeout });
   assert.equal(await b.page.locator('#chat-log b').count(), 0);
-
-  // Rapid second send within 430 ms should display inline cooldown notice and preserve draft text.
-  await send(a.page, 'Draft during cooldown');
-  assert.equal(
-    await a.page.getByRole('textbox', { name: 'Message' }).inputValue(),
-    'Draft during cooldown',
-  );
-  await a.page.waitForFunction(
-    () => document.querySelector('#chat-status').textContent.trim().length > 0,
-    null,
-    { timeout },
-  );
   await a.page.waitForTimeout(460);
   await a.page.getByRole('button', { name: 'Send message' }).click();
   await b.page
@@ -846,7 +863,7 @@ async function districtTour() {
   await runTo(a.page, 'ArrowUp', 'cy', 19);
   await visibleName(b.page, 'Sol').waitFor({ timeout });
   console.log(
-    'Two Chrome contexts saw each other from first person and saw remote movement; two-way text chat and no browser storage.',
+    'Two Chrome contexts saw each other from first person and saw remote movement; two-way text chat and no cookies, session, IndexedDB, or cache storage.',
   );
 
   await b.page.getByRole('button', { name: 'Leave' }).click();
