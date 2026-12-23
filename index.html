@@ -206,7 +206,7 @@
           </div>
           <div class="presence">
             <details class="plaque presence-card">
-              <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
+              <summary><span id="presence-dot" class="online-dot" data-presence="active"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
               <div class="roster-popover">
                 <p id="hud-room-badge" class="hud-room-badge" hidden></p>
                 <div class="search-field roster-search">
@@ -232,6 +232,23 @@
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
                   </button>
+                </div>
+                <div class="roster-status-bar">
+                  <span id="status-picker-label" class="roster-status-label" data-i18n="presence.yourStatus">Your status</span>
+                  <div id="status-picker" class="status-picker" role="group" aria-labelledby="status-picker-label">
+                    <button type="button" class="status-pill" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
+                      <span class="status-dot status-dot-active" aria-hidden="true"></span>
+                      <span data-i18n="presence.active">Active</span>
+                    </button>
+                    <button type="button" class="status-pill" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
+                      <span class="status-dot status-dot-busy" aria-hidden="true"></span>
+                      <span data-i18n="presence.busy">Busy</span>
+                    </button>
+                    <button type="button" class="status-pill" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
+                      <span class="status-dot status-dot-away" aria-hidden="true"></span>
+                      <span data-i18n="presence.away">Away</span>
+                    </button>
+                  </div>
                 </div>
                 <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
                 <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>

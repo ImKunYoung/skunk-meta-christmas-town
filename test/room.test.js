@@ -2602,6 +2602,95 @@ test('40 sequential connect-join-drop cycles from one IP are rate-limited and re
   assert.equal(latestResumed, true, 'latest token must remain resumable');
 });
 
+test('presence status and AFK sync across room, validate inputs, and rate-limit bursts', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Marisol');
+  assert.equal(a.welcome.self.status, 'active');
+  assert.equal(a.welcome.self.afk, false);
+
+  const b = await connect(origin, 'Mateo');
+  assert.equal(b.welcome.self.status, 'active');
+  assert.equal(b.welcome.self.afk, false);
+  assert.equal(b.welcome.players[0].status, 'active');
+  assert.equal(b.welcome.players[0].afk, false);
+
+  const joinPacket = await a.take('join');
+  assert.equal(joinPacket.player.status, 'active');
+  assert.equal(joinPacket.player.afk, false);
+
+  // Invalid status values and non-boolean afk values are ignored.
+  a.send({ type: 'status', status: 'invisible', afk: false });
+  a.send({ type: 'status', status: 'busy', afk: 'yes' });
+  a.send({ type: 'status' });
+
+  // Valid manual busy update broadcasts to all clients.
+  a.send({ type: 'status', status: 'busy', afk: false });
+  const busyForB = await b.take('status');
+  const busyForA = await a.take('status');
+  assert.deepEqual(busyForB, {
+    type: 'status',
+    id: a.welcome.self.id,
+    status: 'busy',
+    afk: false,
+  });
+  assert.deepEqual(busyForA, busyForB);
+
+  // Automatic AFK update preserves manual busy status.
+  a.send({ type: 'status', afk: true });
+  const afkForB = await b.take('status');
+  assert.deepEqual(afkForB, {
+    type: 'status',
+    id: a.welcome.self.id,
+    status: 'busy',
+    afk: true,
+  });
+
+  // New joiners receive the latest status and afk in welcome.players.
+  const c = await connect(origin, 'Elena');
+  const marisolInC = c.welcome.players.find((p) => p.id === a.welcome.self.id);
+  assert.equal(marisolInC.status, 'busy');
+  assert.equal(marisolInC.afk, true);
+
+  // Rate limiting drops rapid status spam beyond the burst allowance.
+  const states = ['active', 'away', 'busy', 'active', 'away', 'busy', 'active', 'away'];
+  for (const status of states) {
+    c.send({ type: 'status', status, afk: false });
+  }
+  await delay(80);
+  const received = b.inbox.filter((m) => m.type === 'status' && m.id === c.welcome.self.id);
+  assert.ok(received.length >= 1, 'initial status updates should broadcast');
+  assert.ok(received.length <= 4, `expected rate limit to cap burst <= 4, got ${received.length}`);
+});
+
+test('reconnecting with a valid resumeToken preserves manual status and resets afk to false', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  // Set manual busy status and automatic AFK before an unexpected disconnect.
+  a.send({ type: 'status', status: 'busy', afk: true });
+  const updated = await b.take('status');
+  assert.equal(updated.status, 'busy');
+  assert.equal(updated.afk, true);
+
+  const token = a.welcome.resumeToken;
+  const closed = once(a.wire, 'close');
+  a.wire.terminate();
+  await closed;
+  await b.take('leave');
+
+  const resumed = await connect(origin, 'Marisol', undefined, token);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.status, 'busy');
+  assert.equal(resumed.welcome.self.afk, false);
+
+  const rejoinForB = await b.take('join');
+  assert.equal(rejoinForB.player.id, resumed.welcome.self.id);
+  assert.equal(rejoinForB.player.status, 'busy');
+  assert.equal(rejoinForB.player.afk, false);
+});
+
 test('Quiet Mode broadcasts status and rejects incoming DMs, player teleports, and proximity voice', async (t) => {
   const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
   const a = await connect(origin, 'Marisol');

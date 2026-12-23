@@ -17,6 +17,11 @@ import {
   WALK_SPEED,
 } from '../shared/navigation.js';
 import {
+  isValidPresenceStatus,
+  normalizePresenceStatus,
+  resolveEffectivePresence,
+} from '../shared/presence.js';
+import {
   applyRoomParam,
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -76,6 +81,7 @@ import { createLookController } from './look.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
+import { createAfkTracker } from './presence.js';
 import { createReconnectController } from './reconnect.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
@@ -125,6 +131,11 @@ const presenceCard = roster.closest('details');
 const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
+const presenceDot = get('presence-dot');
+const statusPicker = get('status-picker');
+const statusPickerButtons = statusPicker
+  ? Array.from(statusPicker.querySelectorAll('[data-status]'))
+  : [];
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
 const districtMapModal = get('district-map-modal');
@@ -2017,7 +2028,6 @@ function drawMap() {
   renderBaseMapPaths(get('map-regions'), mapGeometry);
   const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
   get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
-  districtMap.initDistrict(mapGeometry);
 }
 
 function requestTeleport(payload) {
@@ -2235,6 +2245,47 @@ function locateVisitor(id) {
   );
 }
 
+function presenceLabelFor(effective) {
+  if (effective === 'busy') return t('presence.busy');
+  if (effective === 'away') return t('presence.away');
+  if (effective === 'afk') return t('presence.afk');
+  return t('presence.active');
+}
+
+function updateStatusPickerUI() {
+  const status = normalizePresenceStatus(self?.status);
+  const afk = Boolean(self?.afk);
+  const effective = resolveEffectivePresence(status, afk);
+  if (presenceDot) {
+    presenceDot.dataset.presence = effective;
+    presenceDot.title = presenceLabelFor(effective);
+  }
+  for (const btn of statusPickerButtons) {
+    const active = btn.dataset.status === status;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.classList.toggle('is-active', active);
+  }
+}
+
+function updateRosterRowPresence(row, player) {
+  const effective = resolveEffectivePresence(player.status, player.afk);
+  row.item.dataset.presence = effective;
+  if (row.dot) row.dot.dataset.presence = effective;
+  if (!row.presenceBadge) return;
+  if (effective === 'active') {
+    row.presenceBadge.hidden = true;
+    row.presenceBadge.textContent = '';
+    row.presenceBadge.removeAttribute('aria-label');
+    delete row.presenceBadge.dataset.presence;
+  } else {
+    const label = presenceLabelFor(effective);
+    row.presenceBadge.hidden = false;
+    row.presenceBadge.dataset.presence = effective;
+    row.presenceBadge.textContent = label;
+    row.presenceBadge.setAttribute('aria-label', t('presence.badgeAria', { status: label }));
+  }
+}
+
 function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
@@ -2335,7 +2386,10 @@ function visitorRow(player, own) {
   const nameEl = document.createElement('span');
   nameEl.className = 'roster-name';
   nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
-  nameRow.append(nameEl);
+  const presenceBadge = document.createElement('span');
+  presenceBadge.className = 'presence-badge';
+  presenceBadge.hidden = true;
+  nameRow.append(nameEl, presenceBadge);
 
   let blockedBadge = null;
   if (!own) {
@@ -2345,7 +2399,6 @@ function visitorRow(player, own) {
     blockedBadge.hidden = true;
     nameRow.append(blockedBadge);
   }
-
   const areaEl = document.createElement('span');
   areaEl.className = 'roster-district';
   areaEl.textContent = areaFor(player, own);
@@ -2431,7 +2484,9 @@ function visitorRow(player, own) {
   }
   const row = {
     item,
+    dot,
     nameEl,
+    presenceBadge,
     areaEl,
     voiceBadge,
     quietBadge,
@@ -2445,6 +2500,7 @@ function visitorRow(player, own) {
     messageBtn,
   };
   updateRosterRowVoice(row, player);
+  updateRosterRowPresence(row, player);
   return row;
 }
 
@@ -2537,6 +2593,7 @@ function updatePresence({ syncMap = true } = {}) {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
+  updateStatusPickerUI();
 
   const activeIds = new Set([self.id, ...others.keys()]);
   for (const [id, row] of rosterRows) {
@@ -2555,6 +2612,7 @@ function updatePresence({ syncMap = true } = {}) {
     selfRow.nameEl.textContent = `${self.name}${t('hud.youSuffix')}`;
     updateRosterRowArea(self, true);
     updateRosterRowVoice(selfRow, self);
+    updateRosterRowPresence(selfRow, self);
   }
 
   for (const player of others.values()) {
@@ -2575,6 +2633,7 @@ function updatePresence({ syncMap = true } = {}) {
       }
       updateRosterRowArea(player, false);
       updateRosterRowVoice(row, player);
+      updateRosterRowPresence(row, player);
       if (row.messageBtn) {
         row.messageBtn.textContent = t('roster.message');
         row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
@@ -2628,6 +2687,58 @@ async function copyInviteLink() {
   } else {
     showToast(t('toast.inviteCopyFallbackTitle'), url);
   }
+}
+
+function applyPresenceState(id, status, afk) {
+  const nextStatus = normalizePresenceStatus(status);
+  const nextAfk = Boolean(afk);
+  if (self && self.id === id) {
+    if (self.status === nextStatus && Boolean(self.afk) === nextAfk) return;
+    self.status = nextStatus;
+    self.afk = nextAfk;
+    world.setLocalPresence(self);
+    updatePresence();
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (peer.status === nextStatus && Boolean(peer.afk) === nextAfk) return;
+  peer.status = nextStatus;
+  peer.afk = nextAfk;
+  world.setPresence(id, { status: peer.status, afk: peer.afk });
+  updatePresence();
+}
+
+function sendPresenceStatus(nextStatus, nextAfk) {
+  if (!self) return;
+  const status = normalizePresenceStatus(nextStatus);
+  const afk = Boolean(nextAfk);
+  const changed = self.status !== status || Boolean(self.afk) !== afk;
+  self.status = status;
+  self.afk = afk;
+  world.setLocalPresence(self);
+  updatePresence();
+  if (changed && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'status', status, afk }));
+  }
+}
+
+let lastPointerActivityAt = 0;
+const afkTracker = createAfkTracker({
+  onAfkChange(nextAfk) {
+    if (!self) return;
+    sendPresenceStatus(self.status, nextAfk);
+  },
+});
+
+function markLocalActivity({ throttle = false } = {}) {
+  if (!self) return;
+  if (throttle) {
+    const now = performance.now();
+    if (now - lastPointerActivityAt < 500) return;
+    lastPointerActivityAt = now;
+  }
+  afkTracker.recordActivity();
 }
 
 function applyVoiceState(id, mic, speaking) {
@@ -2744,6 +2855,7 @@ function sendEmote(emote) {
   const now = performance.now();
   if (now - lastEmote < EMOTE_COOLDOWN) return;
   lastEmote = now;
+  markLocalActivity();
   socket.send(JSON.stringify({ type: 'emote', emote }));
 }
 
@@ -2936,7 +3048,11 @@ function arrive(packet, isReconnect = false) {
     setTouchMode('joystick');
     setNavPadOpen(false);
   }
-  self = packet.self;
+  self = {
+    ...packet.self,
+    status: normalizePresenceStatus(packet.self?.status),
+    afk: Boolean(packet.self?.afk),
+  };
   quietMode = Boolean(self.quietMode);
   blockedPeers.clear();
   if (Array.isArray(packet.blockedIds)) {
@@ -2949,8 +3065,10 @@ function arrive(packet, isReconnect = false) {
   voice?.setQuietMode?.(quietMode);
   voice?.setBlockedPeers?.(blockedPeers);
   world.setLocalPlayer(self);
+  world.setLocalPresence(self);
   world.setLocalQuietMode?.(quietMode);
   updateQuietModeUI();
+  afkTracker.start();
   updateCameraUI();
   updatePhotoUI();
   for (const player of packet.players) {
@@ -3100,6 +3218,7 @@ const reconnect = createReconnectController({
 function returnToLanding(statusKey, rawMessage = null) {
   setPhotoMode(false);
   overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
+  afkTracker.stop();
   districtMap.clearWaypoint();
   reconnect.cancel();
   hideConnectionBanner();
@@ -3199,6 +3318,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
         renderMicStatus();
       },
       onSpeaking(speaking) {
+        if (speaking) markLocalActivity();
         if (self) applyVoiceState(self.id, self.mic, speaking);
       },
       onInputLevel: renderMicLevel,
@@ -3332,6 +3452,9 @@ function connectRoom(name, { isReconnect = false } = {}) {
       }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
+        break;
+      case 'status':
+        applyPresenceState(packet.id, packet.status, packet.afk);
         break;
       case 'quiet_mode':
         applyQuietState(packet.id, packet.enabled);
@@ -3626,6 +3749,7 @@ chatForm.addEventListener('submit', (event) => {
     return;
   }
   lastMessage = now;
+  markLocalActivity();
   clearChatStatus();
   const payload = chatTarget ? { type: 'chat', text, to: chatTarget.id } : { type: 'chat', text };
   socket.send(JSON.stringify(payload));
@@ -3818,7 +3942,24 @@ function handleExtraShortcutKeyDown(event) {
   return false;
 }
 
+statusPicker?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-status]');
+  if (!btn || !self) return;
+  const nextStatus = btn.dataset.status;
+  if (!isValidPresenceStatus(nextStatus)) return;
+  markLocalActivity();
+  sendPresenceStatus(nextStatus, false);
+  announcer.announcePolite(t('presence.announced', { status: presenceLabelFor(nextStatus) }));
+});
+
+window.addEventListener('pointerdown', () => markLocalActivity(), { passive: true });
+window.addEventListener('pointermove', () => markLocalActivity({ throttle: true }), {
+  passive: true,
+});
+window.addEventListener('wheel', () => markLocalActivity({ throttle: true }), { passive: true });
+
 window.addEventListener('keydown', (event) => {
+  markLocalActivity();
   if (handleExtraShortcutKeyDown(event)) return;
   handleShortcutKeyDown(event);
 });
@@ -3832,6 +3973,7 @@ window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearInput();
+  afkTracker.handleVisibilityChange(document.hidden);
 });
 
 function releasePadHold(pointerId) {
@@ -4178,6 +4320,7 @@ function walk(dt, time) {
       self.north = n1;
       self.floor = nextFloor;
       dirty = true;
+      markLocalActivity({ throttle: true });
       positionDirty = true;
       cocoAudio.stepMovement(moved, place, isRunning);
       if (!hasManualMove && navInput.pendingWalk) {
