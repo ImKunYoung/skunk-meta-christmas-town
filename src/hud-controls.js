@@ -209,6 +209,127 @@ export function createHudOverlayManager({
 }
 
 /**
+ * Dedicated controller for photo mode state, focus transitions, and status announcements.
+ * Intentionally kept outside overlayManager.hasOpenOverlay() so canvas pointer drags,
+ * selfie orbit, and character shortcuts stay active while photo mode is enabled.
+ */
+export function createPhotoModeController({
+  doc = typeof document !== 'undefined' ? document : null,
+  canvas = null,
+  trigger = null,
+  photoBar = null,
+  primaryFocus = null,
+  fallbackFocus = [],
+  overlayManager = null,
+  canEnter = () => true,
+  focusWorld = () => {},
+  releaseLook = () => {},
+  onStateChange = () => {},
+  onAnnounce = () => {},
+} = {}) {
+  let active = false;
+  let lastOpener = null;
+
+  function canFocus(el) {
+    return Boolean(
+      el &&
+        !el.disabled &&
+        !el.hidden &&
+        typeof el.focus === 'function' &&
+        (!doc || doc.contains(el)),
+    );
+  }
+
+  function focusFirstEnabledControl() {
+    const candidates = [primaryFocus, ...fallbackFocus];
+    for (const el of candidates) {
+      if (canFocus(el)) {
+        el.focus({ preventScroll: true });
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function restoreElementOrWorld(target) {
+    if (canFocus(target)) {
+      target.focus({ preventScroll: true });
+      return true;
+    }
+    focusWorld();
+    return false;
+  }
+
+  function isActive() {
+    return active;
+  }
+
+  function setActive(nextActive, options = {}) {
+    const { reason = 'programmatic', opener = null, announce = true } = options;
+    const next = Boolean(nextActive && canEnter());
+    if (active === next) return false;
+
+    if (next) {
+      lastOpener = opener ?? (reason === 'keyboard' ? trigger : canvas);
+      overlayManager?.closeAll?.({ reason: 'mutual-exclusion', restoreFocus: false });
+      releaseLook();
+      active = true;
+      onStateChange(true, { reason });
+
+      if (reason === 'keyboard') {
+        if (canvas && opener === canvas) {
+          if (doc?.activeElement !== canvas) {
+            focusWorld();
+          }
+        } else if (!focusFirstEnabledControl()) {
+          focusWorld();
+        }
+      } else if (reason === 'pointer') {
+        focusWorld();
+      }
+
+      if (announce !== false) {
+        onAnnounce(true, { reason });
+      }
+      return true;
+    }
+
+    const wasFocusInPhotoBar = containsTarget(photoBar, doc?.activeElement);
+    const savedOpener = lastOpener;
+    lastOpener = null;
+    active = false;
+    onStateChange(false, { reason });
+
+    if (reason === 'pointer') {
+      focusWorld();
+    } else if (reason === 'keyboard') {
+      if (wasFocusInPhotoBar) {
+        restoreElementOrWorld(trigger);
+      } else if (savedOpener && savedOpener !== canvas) {
+        restoreElementOrWorld(savedOpener);
+      } else {
+        focusWorld();
+      }
+    }
+
+    if (announce !== false) {
+      onAnnounce(false, { reason });
+    }
+    return true;
+  }
+
+  function toggle(options = {}) {
+    return setActive(!active, options);
+  }
+
+  return {
+    isActive,
+    setActive,
+    toggle,
+  };
+}
+
+/**
  * Unified keyboard shortcut dispatcher for world navigation, interactions,
  * emotes, district map (M), microphone mute (V), Q action cycling, and Escape.
  */

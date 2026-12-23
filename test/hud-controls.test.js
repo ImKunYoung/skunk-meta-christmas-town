@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createHudOverlayManager, createShortcutDispatcher } from '../src/hud-controls.js';
+import {
+  createHudOverlayManager,
+  createPhotoModeController,
+  createShortcutDispatcher,
+} from '../src/hud-controls.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
@@ -765,4 +769,183 @@ test('shortcut dispatcher binds ? and H to toggle controls-help, respects editab
   assert.equal(dispatch(makeKeyEvent({ key: 'Escape', code: 'Escape', target: helpClose })), true);
   assert.equal(helpOpen, false);
   assert.deepEqual(calls, ['help-close', 'escape-help']);
+});
+
+test('photo mode controller manages keyboard focus, disabled shutter fallback, KeyP canvas focus, pointer focus, and announcements', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const topBar = createMockElement('header', { id: 'top-bar' });
+  const photoToggle = topBar.addChild(
+    createMockElement('button', { id: 'photo-toggle', interactive: true }),
+  );
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const photoBar = createMockElement('div', { id: 'photo-bar' });
+  photoBar.hidden = true;
+  const photoShutter = photoBar.addChild(
+    createMockElement('button', { id: 'photo-shutter', interactive: true }),
+  );
+  const photoViewToggle = photoBar.addChild(
+    createMockElement('button', { id: 'photo-view-toggle', interactive: true }),
+  );
+  const photoSelfieToggle = photoBar.addChild(
+    createMockElement('button', { id: 'photo-selfie-toggle', interactive: true }),
+  );
+  const photoExit = photoBar.addChild(
+    createMockElement('button', { id: 'photo-exit', interactive: true }),
+  );
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, topBar, audioSettings, photoBar].some((root) => root.contains(target));
+    },
+  };
+
+  let focusWorldCount = 0;
+  let releaseLookCount = 0;
+  let bodyPhotoMode = false;
+  const announcements = [];
+  const stateOrder = [];
+
+  // Track visibility order when focus() is called on photoShutter or photoToggle
+  const origShutterFocus = photoShutter.focus;
+  photoShutter.focus = () => {
+    stateOrder.push(`focus-shutter:barHidden=${photoBar.hidden}`);
+    origShutterFocus();
+  };
+  const origToggleFocus = photoToggle.focus;
+  photoToggle.focus = () => {
+    stateOrder.push(`focus-toggle:bodyPhotoMode=${bodyPhotoMode}`);
+    origToggleFocus();
+  };
+
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+    releaseLook: () => {
+      releaseLookCount += 1;
+    },
+  });
+  overlayManager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+
+  const controller = createPhotoModeController({
+    doc,
+    canvas,
+    trigger: photoToggle,
+    photoBar,
+    primaryFocus: photoShutter,
+    fallbackFocus: [photoViewToggle, photoSelfieToggle, photoExit],
+    overlayManager,
+    canEnter: () => true,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+    releaseLook: () => {
+      releaseLookCount += 1;
+    },
+    onStateChange: (active) => {
+      bodyPhotoMode = active;
+      photoBar.hidden = !active;
+      stateOrder.push(`state:${active}`);
+    },
+    onAnnounce: (active, { reason }) => {
+      announcements.push({ active, reason });
+    },
+  });
+
+  // 1. Keyboard entry from #photo-toggle closes open HUD overlays, unhides #photo-bar before focusing #photo-shutter,
+  //    stays outside overlayManager.hasOpenOverlay(), and announces entry
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(overlayManager.hasOpenOverlay(), true);
+  docState.activeElement = photoToggle;
+
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: photoToggle }), true);
+  assert.equal(controller.isActive(), true);
+  assert.equal(audioSettings.open, false);
+  assert.equal(overlayManager.hasOpenOverlay(), false);
+  assert.equal(photoBar.hidden, false);
+  assert.equal(docState.activeElement, photoShutter);
+  assert.deepEqual(stateOrder, ['state:true', 'focus-shutter:barHidden=false']);
+  assert.deepEqual(announcements, [{ active: true, reason: 'keyboard' }]);
+
+  // 2. Keyboard exit removes body.photo-mode before restoring focus to #photo-toggle and announces exit
+  stateOrder.length = 0;
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(controller.isActive(), false);
+  assert.equal(photoBar.hidden, true);
+  assert.equal(docState.activeElement, photoToggle);
+  assert.deepEqual(stateOrder, ['state:false', 'focus-toggle:bodyPhotoMode=false']);
+  assert.deepEqual(announcements, [
+    { active: true, reason: 'keyboard' },
+    { active: false, reason: 'keyboard' },
+  ]);
+
+  // 3. Disabled #photo-shutter (e.g. WebGL context loss) falls back to #photo-view-toggle, then #photo-exit
+  photoShutter.disabled = true;
+  docState.activeElement = photoToggle;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: photoToggle }), true);
+  assert.equal(docState.activeElement, photoViewToggle);
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, photoToggle);
+
+  photoViewToggle.disabled = true;
+  photoSelfieToggle.disabled = true;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: photoToggle }), true);
+  assert.equal(docState.activeElement, photoExit);
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, photoToggle);
+  photoShutter.disabled = false;
+  photoViewToggle.disabled = false;
+  photoSelfieToggle.disabled = false;
+
+  // 4. KeyP from <canvas> keeps focus on <canvas>; exiting with focus on <canvas> keeps <canvas>
+  docState.activeElement = canvas;
+  const worldFocusBeforeKeyP = focusWorldCount;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+  assert.equal(docState.activeElement, canvas);
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, canvas);
+  assert.equal(focusWorldCount, worldFocusBeforeKeyP + 1);
+
+  // 5. KeyP from <canvas>, then user tabs into #photo-bar, then exits via Escape/#photo-exit -> restores #photo-toggle
+  docState.activeElement = canvas;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+  docState.activeElement = photoExit;
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, photoToggle);
+
+  // 6. Pointer entry and exit call focusWorld() and announce transitions
+  const worldFocusBeforePointer = focusWorldCount;
+  assert.equal(controller.setActive(true, { reason: 'pointer' }), true);
+  assert.equal(focusWorldCount, worldFocusBeforePointer + 1);
+  assert.equal(docState.activeElement, canvas);
+  assert.equal(controller.setActive(false, { reason: 'pointer' }), true);
+  assert.equal(focusWorldCount, worldFocusBeforePointer + 2);
+  assert.equal(docState.activeElement, canvas);
+
+  // 7. Programmatic teardown (e.g. returnToLanding) skips focus changes and skips announcements
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: photoToggle }), true);
+  const announceCountBeforeTeardown = announcements.length;
+  const worldFocusBeforeTeardown = focusWorldCount;
+  const toggleFocusCallsBeforeTeardown = photoToggle.focusCalls;
+  assert.equal(controller.setActive(false, { reason: 'programmatic', announce: false }), true);
+  assert.equal(controller.isActive(), false);
+  assert.equal(announcements.length, announceCountBeforeTeardown);
+  assert.equal(focusWorldCount, worldFocusBeforeTeardown);
+  assert.equal(photoToggle.focusCalls, toggleFocusCallsBeforeTeardown);
+  assert.ok(releaseLookCount > 0);
+
+  overlayManager.destroy();
 });
