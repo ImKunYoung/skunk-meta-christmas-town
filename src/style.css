@@ -1133,6 +1133,7 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
 #chat-body { position: relative; }
 #chat-empty { position: absolute; inset: 0 auto auto 3px; margin: 4px 0; color: #b9a1be; font: italic 13px Georgia, serif; }
 #chat-log { height: min(106px, 19vh); margin: 0 0 9px; padding: 0 3px; overflow: auto; list-style: none; scrollbar-width: thin; }
+#chat-log:focus-visible { outline: 2px solid #ffcf87; outline-offset: -2px; }
 #chat-log li { font-size: 12px; margin: 0 0 6px; line-height: 1.4; overflow-wrap: anywhere; }
 #chat-log li.chat-dm {
   background: #a488e61f; border-left: 2px solid #b89af5; padding: 4px 6px; border-radius: 4px;

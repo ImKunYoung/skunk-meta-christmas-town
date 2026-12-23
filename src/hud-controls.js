@@ -496,7 +496,9 @@ export function createShortcutDispatcher({
     }
 
     if (lookKeys.has(event.code)) {
-      if (hasShortcutModifier(event)) return false;
+      if (hasShortcutModifier(event) || overlayManager.hasOpenOverlay() || isHudFocused()) {
+        return false;
+      }
       event.preventDefault();
       if (event.code === 'Home') {
         if (!event.repeat) resetCameraPitch();
@@ -516,7 +518,14 @@ export function createShortcutDispatcher({
       return true;
     }
 
-    if (!navigationKeys.has(event.code) || hasShortcutModifier(event)) return false;
+    if (
+      !navigationKeys.has(event.code) ||
+      hasShortcutModifier(event) ||
+      overlayManager.hasOpenOverlay() ||
+      isHudFocused()
+    ) {
+      return false;
+    }
     event.preventDefault();
     addKey(event.code);
     return true;

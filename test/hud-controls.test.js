@@ -1657,6 +1657,189 @@ test('solo banner controller manages show, reconnect/occupied suppression, hover
   ctrl.destroy();
 });
 
+test('shortcut dispatcher scopes lookKeys and navigationKeys away from open overlays, HUD focus, and #chat-log focus while keeping them active on #world with Keys off', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const hudButton = createMockElement('button', { id: 'shortcuts-toggle', interactive: true });
+  const chatLog = createMockElement('ol', { id: 'chat-log', interactive: true });
+  const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
+
+  let shortcutsEnabled = false;
+  let pointerLocked = false;
+  let overlayOpen = false;
+  const calls = [];
+  const heldKeys = new Set();
+
+  const overlayManager = {
+    hasOpenOverlay: () => overlayOpen,
+    handleEscape: () => {
+      if (!overlayOpen) return false;
+      overlayOpen = false;
+      calls.push('escape-overlay');
+      return true;
+    },
+  };
+
+  const lookKeys = new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']);
+  const navigationKeys = new Set([
+    'ArrowUp',
+    'ArrowLeft',
+    'ArrowDown',
+    'ArrowRight',
+    'ShiftLeft',
+    'ShiftRight',
+  ]);
+  const allWorldNavKeys = [
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'PageUp',
+    'PageDown',
+    'Home',
+    'ShiftLeft',
+    'ShiftRight',
+  ];
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget: (target) => target === chatInput,
+    hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
+    canUseCharacterShortcuts: (e) => {
+      if (!shortcutsEnabled || e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (overlayManager.hasOpenOverlay()) return false;
+      return docState.activeElement === canvas || pointerLocked;
+    },
+    isCharacterShortcutsEnabled: () => shortcutsEnabled,
+    overlayManager,
+    getActionCount: () => 0,
+    cycleAction: () => {},
+    emoteKeys: {},
+    sendEmote: () => {},
+    toggleMic: () => {},
+    hasActiveAction: () => false,
+    triggerInteraction: () => {},
+    openDistrictMap: () => {},
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    canOpenChatWithEnter: (e) => e.target === canvas,
+    openChat: () => calls.push('open-chat'),
+    lookKeys,
+    resetCameraPitch: () => calls.push('reset-pitch'),
+    handleLookKeyTap: (code) => calls.push(`look:${code}`),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys,
+    addKey: (code) => heldKeys.add(code),
+    hasKey: (code) => heldKeys.has(code),
+    releaseLook: () => calls.push('release-look'),
+    focusWorld: () => {
+      docState.activeElement = canvas;
+      calls.push('focus-world');
+    },
+    isHudFocused: () =>
+      !pointerLocked &&
+      (docState.activeElement === hudButton || docState.activeElement === chatLog),
+  });
+
+  // 1. Open overlay suppresses lookKeys and navigationKeys without preventDefault, even if canvas had focus
+  docState.activeElement = canvas;
+  overlayOpen = true;
+  for (const code of allWorldNavKeys) {
+    const ev = makeKeyEvent({ code, key: code, target: canvas });
+    assert.equal(dispatch(ev), false, `${code} must be ignored while an overlay is open`);
+    assert.equal(ev.defaultPrevented, false, `${code} must not preventDefault while overlay open`);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(heldKeys.size, 0);
+
+  // 2. HUD button focus suppresses lookKeys and navigationKeys without preventDefault
+  overlayOpen = false;
+  docState.activeElement = hudButton;
+  for (const code of allWorldNavKeys) {
+    const ev = makeKeyEvent({ code, key: code, target: hudButton });
+    assert.equal(dispatch(ev), false, `${code} must be ignored while HUD button is focused`);
+    assert.equal(ev.defaultPrevented, false, `${code} must not preventDefault on HUD focus`);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(heldKeys.size, 0);
+
+  // 3. #chat-log focus suppresses lookKeys and navigationKeys so native scrolling works
+  docState.activeElement = chatLog;
+  for (const code of allWorldNavKeys) {
+    const ev = makeKeyEvent({ code, key: code, target: chatLog });
+    assert.equal(dispatch(ev), false, `${code} must be ignored while #chat-log is focused`);
+    assert.equal(ev.defaultPrevented, false, `${code} must not preventDefault on #chat-log focus`);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(heldKeys.size, 0);
+
+  // Escape from #chat-log returns focus to #world without creating a keyboard trap
+  const escFromChatLog = makeKeyEvent({ key: 'Escape', code: 'Escape', target: chatLog });
+  assert.equal(dispatch(escFromChatLog), true);
+  assert.equal(docState.activeElement, canvas);
+  assert.deepEqual(calls, ['release-look', 'focus-world']);
+  calls.length = 0;
+
+  // 4. With #world focused, no overlay open, and Keys off, lookKeys and navigationKeys stay active
+  shortcutsEnabled = false;
+  docState.activeElement = canvas;
+  for (const code of allWorldNavKeys) {
+    const ev = makeKeyEvent({ code, key: code, target: canvas });
+    assert.equal(dispatch(ev), true, `${code} must stay active on #world when Keys is off`);
+    assert.equal(ev.defaultPrevented, true, `${code} must preventDefault on #world`);
+  }
+  assert.deepEqual(calls, [
+    'look:ArrowLeft',
+    'look:ArrowRight',
+    'look:PageUp',
+    'look:PageDown',
+    'reset-pitch',
+  ]);
+  for (const code of [
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'PageUp',
+    'PageDown',
+    'ShiftLeft',
+    'ShiftRight',
+  ]) {
+    assert.equal(heldKeys.has(code), true, `expected ${code} in heldKeys`);
+  }
+  assert.equal(heldKeys.has('Home'), false, 'Home resets pitch without being added to heldKeys');
+
+  // 5. With pointer lock active and Keys off, lookKeys and navigationKeys stay active
+  calls.length = 0;
+  heldKeys.clear();
+  docState.activeElement = hudButton;
+  pointerLocked = true;
+  const upLocked = makeKeyEvent({ code: 'ArrowUp', key: 'ArrowUp', target: canvas });
+  assert.equal(dispatch(upLocked), true);
+  assert.equal(upLocked.defaultPrevented, true);
+  assert.equal(heldKeys.has('ArrowUp'), true);
+
+  const homeLocked = makeKeyEvent({ code: 'Home', key: 'Home', target: canvas });
+  assert.equal(dispatch(homeLocked), true);
+  assert.equal(homeLocked.defaultPrevented, true);
+  assert.deepEqual(calls, ['reset-pitch']);
+});
+
+test('#chat-log is focusable via tabindex="0" and styled with an inset :focus-visible outline', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  const chatLogMatch = html.match(/<ol\b[^>]*id="chat-log"[^>]*>/);
+  assert.ok(chatLogMatch, 'Expected <ol id="chat-log"> in index.html');
+  assert.match(chatLogMatch[0], /\btabindex="0"/);
+  assert.match(chatLogMatch[0], /\baria-label="Chat messages"/);
+  assert.match(chatLogMatch[0], /\baria-live="polite"/);
+
+  assert.match(
+    css,
+    /#chat-log:focus-visible\s*\{\s*outline:\s*2px solid #ffcf87;\s*outline-offset:\s*-2px;\s*\}/,
+  );
+});
+
 test('roster block and mute toggles keep stable localized labels and Label in Name via syncToggleButton', () => {
   function createToggleEl() {
     const attrs = new Map();

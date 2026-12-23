@@ -700,6 +700,17 @@ function releaseHudFocus(event) {
   if (event.detail > 0) focusWorld();
 }
 
+hud.addEventListener('click', (event) => {
+  if (event.detail === 0) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) {
+    return;
+  }
+  if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+    focusWorld();
+  }
+});
+
 function clearChatStatus() {
   clearTimeout(chatStatusTimer);
   chatStatus.textContent = '';
@@ -5296,7 +5307,10 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   releaseLook,
   focusWorld,
   isHudFocused: () =>
-    document.activeElement instanceof HTMLElement && hud.contains(document.activeElement),
+    document.pointerLockElement !== canvas &&
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== hudTitle &&
+    hud.contains(document.activeElement),
 });
 function handleExtraShortcutKeyDown(event) {
   if (!self) return false;
