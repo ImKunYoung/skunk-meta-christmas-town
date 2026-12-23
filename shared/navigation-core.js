@@ -132,7 +132,7 @@ export function createNavigation(initialDistrict = null) {
     let bMinH = Infinity;
     let bMaxH = -Infinity;
 
-    function includeBounds(x0, x1, n0, n1, bottom, top) {
+    function includeBounds(_kind, _item, x0, x1, n0, n1, bottom, top) {
       const cx0 = Math.floor(x0 / CELL_SIZE);
       const cx1 = Math.floor(x1 / CELL_SIZE);
       const cn0 = Math.floor(n0 / CELL_SIZE);
@@ -148,59 +148,69 @@ export function createNavigation(initialDistrict = null) {
       if (high > bMaxH) bMaxH = high;
     }
 
+    function visitPrimitives(visit) {
+      for (let i = 0; i < walks.length; i++) {
+        const w = walks[i];
+        const h0 = w[5];
+        const h1 = w[6] === undefined ? h0 : w[6];
+        visit('surfaces', i, w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
+      }
+      for (let q = 0; q < quads.length; q++) {
+        const quad = quads[q];
+        const x0 = Math.min(quad[1], quad[3], quad[5], quad[7]);
+        const x1 = Math.max(quad[1], quad[3], quad[5], quad[7]);
+        const n0 = Math.min(quad[2], quad[4], quad[6], quad[8]);
+        const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
+        const h0 = quad[9];
+        const h1 = quad[10] === undefined ? h0 : quad[10];
+        visit('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
+      }
+      for (let i = 0; i < boxes.length; i++) {
+        const box = boxes[i];
+        visit(
+          'boxes',
+          box,
+          box[0] - PLAYER_RADIUS,
+          box[1] + PLAYER_RADIUS,
+          box[2] - PLAYER_RADIUS,
+          box[3] + PLAYER_RADIUS,
+          box[4] - PLAYER_HEIGHT,
+          box[5] - STEP_HEIGHT,
+        );
+      }
+      for (let i = 0; i < obbs.length; i++) {
+        const obb = obbs[i];
+        const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
+        const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
+        visit(
+          'obbs',
+          obb,
+          obb[0] - ex,
+          obb[0] + ex,
+          obb[1] - en,
+          obb[1] + en,
+          obb[6] - PLAYER_HEIGHT,
+          obb[7] - STEP_HEIGHT,
+        );
+      }
+      for (let i = 0; i < circles.length; i++) {
+        const circle = circles[i];
+        const reach = circle[2] + PLAYER_RADIUS;
+        visit(
+          'circles',
+          circle,
+          circle[0] - reach,
+          circle[0] + reach,
+          circle[1] - reach,
+          circle[1] + reach,
+          circle[3] - PLAYER_HEIGHT,
+          circle[4] - STEP_HEIGHT,
+        );
+      }
+    }
+
     // Pass 1: compute integer cell bounds and vertical level bounds across all primitives.
-    for (let i = 0; i < walks.length; i++) {
-      const w = walks[i];
-      const h0 = w[5];
-      const h1 = w[6] === undefined ? h0 : w[6];
-      includeBounds(w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
-    }
-    for (let q = 0; q < quads.length; q++) {
-      const quad = quads[q];
-      const x0 = Math.min(quad[1], quad[3], quad[5], quad[7]);
-      const x1 = Math.max(quad[1], quad[3], quad[5], quad[7]);
-      const n0 = Math.min(quad[2], quad[4], quad[6], quad[8]);
-      const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
-      const h0 = quad[9];
-      const h1 = quad[10] === undefined ? h0 : quad[10];
-      includeBounds(x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
-    }
-    for (let i = 0; i < boxes.length; i++) {
-      const box = boxes[i];
-      includeBounds(
-        box[0] - PLAYER_RADIUS,
-        box[1] + PLAYER_RADIUS,
-        box[2] - PLAYER_RADIUS,
-        box[3] + PLAYER_RADIUS,
-        box[4] - PLAYER_HEIGHT,
-        box[5] - STEP_HEIGHT,
-      );
-    }
-    for (let i = 0; i < obbs.length; i++) {
-      const obb = obbs[i];
-      const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
-      const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
-      includeBounds(
-        obb[0] - ex,
-        obb[0] + ex,
-        obb[1] - en,
-        obb[1] + en,
-        obb[6] - PLAYER_HEIGHT,
-        obb[7] - STEP_HEIGHT,
-      );
-    }
-    for (let i = 0; i < circles.length; i++) {
-      const circle = circles[i];
-      const reach = circle[2] + PLAYER_RADIUS;
-      includeBounds(
-        circle[0] - reach,
-        circle[0] + reach,
-        circle[1] - reach,
-        circle[1] + reach,
-        circle[3] - PLAYER_HEIGHT,
-        circle[4] - STEP_HEIGHT,
-      );
-    }
+    visitPrimitives(includeBounds);
 
     if (bMinCx > bMaxCx) {
       cells = [];
@@ -226,64 +236,7 @@ export function createNavigation(initialDistrict = null) {
 
     // Pass 2: populate flat cell grid and compact vertical buckets.
     // Both runtimes use metres, with north matching Blender +Y (negative Three.js Z).
-    for (let i = 0; i < walks.length; i++) {
-      const w = walks[i];
-      const h0 = w[5];
-      const h1 = w[6] === undefined ? h0 : w[6];
-      index('surfaces', i, w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
-    }
-    for (let q = 0; q < quads.length; q++) {
-      const quad = quads[q];
-      const x0 = Math.min(quad[1], quad[3], quad[5], quad[7]);
-      const x1 = Math.max(quad[1], quad[3], quad[5], quad[7]);
-      const n0 = Math.min(quad[2], quad[4], quad[6], quad[8]);
-      const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
-      const h0 = quad[9];
-      const h1 = quad[10] === undefined ? h0 : quad[10];
-      index('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
-    }
-    for (let i = 0; i < boxes.length; i++) {
-      const box = boxes[i];
-      index(
-        'boxes',
-        box,
-        box[0] - PLAYER_RADIUS,
-        box[1] + PLAYER_RADIUS,
-        box[2] - PLAYER_RADIUS,
-        box[3] + PLAYER_RADIUS,
-        box[4] - PLAYER_HEIGHT,
-        box[5] - STEP_HEIGHT,
-      );
-    }
-    for (let i = 0; i < obbs.length; i++) {
-      const obb = obbs[i];
-      const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
-      const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
-      index(
-        'obbs',
-        obb,
-        obb[0] - ex,
-        obb[0] + ex,
-        obb[1] - en,
-        obb[1] + en,
-        obb[6] - PLAYER_HEIGHT,
-        obb[7] - STEP_HEIGHT,
-      );
-    }
-    for (let i = 0; i < circles.length; i++) {
-      const circle = circles[i];
-      const reach = circle[2] + PLAYER_RADIUS;
-      index(
-        'circles',
-        circle,
-        circle[0] - reach,
-        circle[0] + reach,
-        circle[1] - reach,
-        circle[1] + reach,
-        circle[3] - PLAYER_HEIGHT,
-        circle[4] - STEP_HEIGHT,
-      );
-    }
+    visitPrimitives(index);
 
     indexed = true;
   }
