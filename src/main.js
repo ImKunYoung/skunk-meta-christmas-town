@@ -181,6 +181,15 @@ const audioSettings = get('audio-settings');
 const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
+const micTestToggle = get('mic-test-toggle');
+const micTestLabel = get('mic-test-label');
+const micLevelMeter = get('mic-level-meter');
+const micLevelFill = get('mic-level-fill');
+const micTestStatus = get('mic-test-status');
+const speakerDeviceSelect = get('speaker-device');
+const speakerTestButton = get('speaker-test');
+const speakerUnsupported = get('speaker-unsupported');
+const speakerStatus = get('speaker-status');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
@@ -269,6 +278,7 @@ const AUDIO_STORAGE_KEYS = {
   musicVolume: 'coco.musicVolume',
   voiceVolume: 'coco.voiceVolume',
   micDeviceId: 'coco.micDeviceId',
+  speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
 };
 
@@ -300,6 +310,7 @@ function parseSavedMicMode(raw) {
 const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
+let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
 let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
@@ -315,6 +326,11 @@ let self;
 let micState = 'off';
 let micMessage = '';
 let micMessageKey = null;
+let micTestState = 'off';
+let micTestMessage = '';
+let micTestMessageKey = null;
+let speakerStatusKey = null;
+let speakerTestTimer;
 let voiceBlocked = false;
 let dirty = false;
 let positionDirty = false;
@@ -506,6 +522,15 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  if (speakerDeviceSelect.options[0]?.value === '') {
+    speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
+  }
+  renderMicTestUI();
+  renderSpeakerStatus();
+  speakerTestButton.textContent =
+    speakerTestButton.dataset.state === 'playing'
+      ? t('hud.speakerTestPlaying')
+      : t('hud.speakerTest');
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
@@ -984,6 +1009,74 @@ function updateMicHint() {
   micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
 }
 
+function renderMicLevel(level) {
+  const pct = Math.round(Math.max(0, Math.min(1, Number(level) || 0)) * 100);
+  micLevelFill.style.width = `${pct}%`;
+  micLevelMeter.setAttribute('aria-valuenow', String(pct));
+}
+
+function renderMicTestUI() {
+  const active = micTestState === 'on';
+  const pending = micTestState === 'pending';
+  micTestToggle.dataset.state = micTestState;
+  micTestToggle.setAttribute('aria-pressed', String(active));
+  micTestLabel.textContent = pending
+    ? t('hud.micTestPending')
+    : active
+      ? t('hud.micTestStop')
+      : t('hud.micTestStart');
+  const noteText = micTestMessageKey
+    ? t(micTestMessageKey)
+    : micTestMessage || (active ? t('hud.micTestActive') : '');
+  if (!noteText) {
+    micTestStatus.hidden = true;
+    micTestStatus.textContent = '';
+    delete micTestStatus.dataset.tone;
+    return;
+  }
+  micTestStatus.hidden = false;
+  micTestStatus.dataset.tone = active ? 'active' : 'error';
+  micTestStatus.textContent = noteText;
+}
+
+function renderSpeakerStatus() {
+  if (!speakerStatusKey) {
+    speakerStatus.hidden = true;
+    speakerStatus.textContent = '';
+    delete speakerStatus.dataset.tone;
+    return;
+  }
+  speakerStatus.hidden = false;
+  speakerStatus.dataset.tone = 'warning';
+  speakerStatus.textContent = t(speakerStatusKey);
+}
+
+async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
+  const nextId = typeof deviceId === 'string' ? deviceId : '';
+  const [parkResult, voiceResult] = await Promise.all([
+    cocoAudio.setOutputDevice(nextId),
+    voice ? voice.setOutputDevice(nextId) : Promise.resolve(null),
+  ]);
+  const fellBack = Boolean(parkResult?.fallback || voiceResult?.fallback);
+  if (fellBack) {
+    savedSpeakerDeviceId = '';
+    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, '');
+    if (parkResult?.supported && parkResult.deviceId) {
+      await cocoAudio.setOutputDevice('');
+    }
+    if (voice && voiceResult?.supported && voiceResult.deviceId) {
+      await voice.setOutputDevice('');
+    }
+    speakerDeviceSelect.value = '';
+    speakerStatusKey = notifyFallback ? 'hud.speakerFallback' : null;
+  } else {
+    savedSpeakerDeviceId = nextId;
+    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, savedSpeakerDeviceId);
+    speakerStatusKey = null;
+  }
+  renderSpeakerStatus();
+}
+
 async function refreshMicDevices() {
   if (!voice) return;
   const devices = await voice.listInputDevices();
@@ -1003,16 +1096,48 @@ async function refreshMicDevices() {
   }
 }
 
+async function refreshOutputDevices() {
+  const supported = Boolean(voice ? voice.supportsOutputDevice : cocoAudio.supportsOutputDevice);
+  speakerDeviceSelect.hidden = !supported;
+  speakerUnsupported.hidden = supported;
+  if (!supported || !voice) return;
+  const devices = await voice.listOutputDevices();
+  const options = [new Option(t('hud.defaultSpeaker'), '')];
+  const seen = new Set(['', 'default']);
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    options.push(new Option(device.label, device.deviceId));
+  }
+  speakerDeviceSelect.replaceChildren(...options);
+  const activeId = voice.outputDeviceId || savedSpeakerDeviceId;
+  if (activeId && seen.has(activeId)) {
+    speakerDeviceSelect.value = activeId;
+  } else {
+    speakerDeviceSelect.value = '';
+  }
+}
+
+async function refreshAudioDevices() {
+  await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
+}
+
 function syncGraphicsControls() {
   if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
   if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
 }
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
+if (savedSpeakerDeviceId) {
+  void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
+}
+void refreshOutputDevices();
 syncVolumeControls();
 syncCameraControls();
 syncGraphicsControls();
 updateMicHint();
+renderMicTestUI();
+renderSpeakerStatus();
 
 function updateVoiceButton() {
   const on = !(voice?.muted ?? false);
@@ -1919,7 +2044,11 @@ overlayManager.register('audio-settings', {
   trigger: audioSettingsSummary,
   isDetails: true,
   onOpen: () => {
-    void refreshMicDevices();
+    void refreshAudioDevices();
+  },
+  onClose: () => {
+    voice?.stopTest();
+    renderMicLevel(0);
   },
 });
 
@@ -2787,7 +2916,7 @@ function showMic(state, message = '', messageKey = null) {
       savedMicDeviceId = '';
       writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
     }
-    void refreshMicDevices();
+    void refreshAudioDevices();
   }
 }
 
@@ -2855,6 +2984,17 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  clearTimeout(speakerTestTimer);
+  speakerTestTimer = undefined;
+  delete speakerTestButton.dataset.state;
+  speakerTestButton.textContent = t('hud.speakerTest');
+  micTestState = 'off';
+  micTestMessage = '';
+  micTestMessageKey = null;
+  speakerStatusKey = null;
+  renderMicLevel(0);
+  renderMicTestUI();
+  renderSpeakerStatus();
   quietMode = false;
   blockedPeers.clear();
   micMessage = '';
@@ -2930,6 +3070,20 @@ function connectRoom(name, { isReconnect = false } = {}) {
       onSpeaking(speaking) {
         if (self) applyVoiceState(self.id, self.mic, speaking);
       },
+      onInputLevel: renderMicLevel,
+      onTestStateChange(state, message = '', messageKey = null) {
+        micTestState = state;
+        micTestMessage = message;
+        micTestMessageKey = messageKey;
+        renderMicTestUI();
+        if (state === 'on') {
+          if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+            savedMicDeviceId = '';
+            writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+          }
+          void refreshAudioDevices();
+        }
+      },
       onPermissionChange(state) {
         if (state === 'granted' && micMessageKey === 'voice.denied') {
           micMessage = '';
@@ -2944,7 +3098,10 @@ function connectRoom(name, { isReconnect = false } = {}) {
     voice.setVolume(voiceVolume);
     voice.setMode(savedMicMode);
     if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
-    void refreshMicDevices();
+    if (savedSpeakerDeviceId) {
+      void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
+    }
+    void refreshAudioDevices();
   }
   updateVoiceButton();
 
@@ -3265,6 +3422,22 @@ micDeviceSelect.addEventListener('change', () => {
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   void voice?.setInputDevice(savedMicDeviceId);
 });
+micTestToggle.addEventListener('click', () => {
+  void voice?.toggleTest();
+});
+speakerDeviceSelect.addEventListener('change', () => {
+  void applyOutputDevice(speakerDeviceSelect.value);
+});
+speakerTestButton.addEventListener('click', async () => {
+  clearTimeout(speakerTestTimer);
+  speakerTestButton.dataset.state = 'playing';
+  speakerTestButton.textContent = t('hud.speakerTestPlaying');
+  await cocoAudio.playTestTone();
+  speakerTestTimer = setTimeout(() => {
+    delete speakerTestButton.dataset.state;
+    speakerTestButton.textContent = t('hud.speakerTest');
+  }, 650);
+});
 graphicsPresetSelect?.addEventListener('change', () => {
   const preset = parseGraphicsPreset(graphicsPresetSelect.value);
   graphicsSettings = resolveGraphicsSettings({ preset });
@@ -3283,7 +3456,7 @@ graphicsBloomInput?.addEventListener('change', () => {
   world?.setGraphicsQuality(graphicsSettings);
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-  void refreshMicDevices();
+  void refreshAudioDevices();
 });
 motionButton.addEventListener('click', () => {
   motion.toggle();

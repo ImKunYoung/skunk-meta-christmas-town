@@ -270,6 +270,35 @@
                     <select id="mic-device" name="mic-device">
                       <option value="" data-i18n="hud.defaultMic">Default microphone</option>
                     </select>
+                    <div class="mic-test-row">
+                      <button id="mic-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false">
+                        <span id="mic-test-label" data-i18n="hud.micTestStart">Test mic</span>
+                      </button>
+                      <div
+                        id="mic-level-meter"
+                        class="mic-meter"
+                        role="meter"
+                        aria-label="Microphone input level"
+                        data-i18n-aria-label="hud.micLevelAria"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow="0"
+                      >
+                        <div id="mic-level-fill" class="mic-meter-fill"></div>
+                      </div>
+                    </div>
+                    <p id="mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+                  </div>
+                  <div class="audio-field" id="speaker-field">
+                    <div class="audio-field-head">
+                      <label for="speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
+                      <button id="speaker-test" type="button" class="button-quiet audio-action-btn audio-action-compact" data-i18n="hud.speakerTest">Test speaker</button>
+                    </div>
+                    <select id="speaker-device" name="speaker-device">
+                      <option value="" data-i18n="hud.defaultSpeaker">Default speaker</option>
+                    </select>
+                    <p id="speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
+                    <p id="speaker-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
                   </div>
                   <div class="audio-field">
                     <div class="audio-field-head">

@@ -440,11 +440,42 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .audio-field label { font-size: 11px; font-weight: 650; color: var(--cream); letter-spacing: .03em; }
 .audio-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .audio-field output { font-size: 11px; color: var(--gold); font-variant-numeric: tabular-nums; }
-#mic-device, #mic-mode, #graphics-preset {
+#mic-device, #mic-mode, #speaker-device, #graphics-preset {
   width: 100%; min-width: 0; padding: 6px 8px; font-size: 12px;
   background: #140e20; color: var(--cream); border: 1px solid #e5ab794f; border-radius: 5px;
   overflow: hidden; text-overflow: ellipsis;
 }
+.mic-test-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 2px;
+}
+.audio-popover .audio-action-btn {
+  flex: none; justify-content: center; padding: 5px 9px; border-radius: 6px;
+  background: #140e20c4; border: 1px solid #e9b2863d; color: var(--cream);
+  font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.audio-popover .audio-action-btn:hover { border-color: #f6ba7088; background: #26193be0; color: #fff4dd; }
+.audio-popover .audio-action-btn[aria-pressed="true"], .audio-popover .audio-action-btn[data-state="playing"] {
+  color: #9de0bd; border-color: #9de0bd88; background: #132824d9;
+}
+.audio-popover .audio-action-btn[data-state="pending"] {
+  color: #ffda98; border-color: #f6ba7088;
+}
+.audio-popover .audio-action-compact { padding: 3px 8px; font-size: 10.5px; }
+.mic-meter {
+  flex: 1; min-width: 60px; height: 8px; border-radius: 999px;
+  background: #140e20; border: 1px solid #e5ab793d; overflow: hidden;
+}
+.mic-meter-fill {
+  width: 0%; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #45dfa4 0%, #f6ba70 72%, #ff7b6b 100%);
+  transition: width 60ms linear;
+}
+.audio-field-note {
+  margin: 0; font-size: 11px; line-height: 1.35; color: var(--dim);
+}
+.audio-field-note[data-tone="error"] { color: #ffaba2; }
+.audio-field-note[data-tone="active"] { color: #9de0bd; }
+.audio-field-note[data-tone="warning"] { color: #ffdf9f; }
 .graphics-checkbox {
   display: flex; align-items: center; gap: 8px; cursor: pointer;
 }
