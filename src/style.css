@@ -1122,12 +1122,12 @@ body.in-world .webgl-notice { top: 76px; }
   padding: 20px;
 }
 .map-modal-backdrop {
-  position: absolute; inset: 0; background: #120b1ab8; backdrop-filter: blur(8px);
+  position: absolute; inset: 0; background: #120b1ad9;
 }
 .map-modal-shell {
   position: relative; z-index: 1; width: min(1200px, 100%); height: min(700px, calc(100dvh - 40px));
   display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
-  background: #241c2ce6; backdrop-filter: blur(18px);
+  background: #241c2cfa;
   border: 1px solid #534434; box-shadow: 0 24px 64px #090514b8;
   color: #ebdef4;
 }
@@ -1227,7 +1227,7 @@ body.in-world .webgl-notice { top: 76px; }
 
 .map-zoom-controls {
   position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 3px;
-  padding: 5px; border-radius: 10px; background: #241c2cd9; backdrop-filter: blur(8px);
+  padding: 5px; border-radius: 10px; background: #241c2cf5;
   border: 1px solid #534434b3; box-shadow: 0 6px 18px #09051480;
 }
 .map-zoom-btn {
@@ -1245,7 +1245,7 @@ body.in-world .webgl-notice { top: 76px; }
 .map-detail-card {
   position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px);
   display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 12px;
-  background: #241c2ceb; backdrop-filter: blur(12px);
+  background: #241c2cfa;
   border: 1px solid #534434; box-shadow: 0 10px 28px #090514a6;
 }
 .map-detail-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

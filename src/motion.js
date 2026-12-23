@@ -75,3 +75,46 @@ export function createMotionController({
     },
   };
 }
+
+export function executeTickStep({
+  dt,
+  time,
+  motion,
+  self,
+  riding,
+  mapOpen,
+  world,
+  districtMap,
+  cocoAudio,
+  applyContinuousLook,
+  walk,
+  shouldCheckInteractions,
+  checkInteractions,
+}) {
+  const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
+  if (mapOpen) {
+    world.stepTransit(simTime, simDt, ambientTime);
+    world.resetRenderInfo?.();
+    if (self) {
+      if (riding) walk(dt, time);
+      districtMap?.flushVisitorMoves();
+    }
+  } else {
+    if (self) {
+      applyContinuousLook(dt);
+      walk(dt, time);
+      districtMap?.flushVisitorMoves();
+      if (shouldCheckInteractions(time)) {
+        checkInteractions();
+      }
+    }
+    world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
+  }
+  if (self) {
+    cocoAudio.update(
+      dt,
+      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
+      world.npcs?.getAgents() ?? [],
+    );
+  }
+}
