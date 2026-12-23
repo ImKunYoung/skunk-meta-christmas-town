@@ -221,6 +221,20 @@ function computeWorldMatrices(gltf) {
   return { worldMatrices, parentOf };
 }
 
+function extractDracoFloat3Attribute(decModule, decoder, mesh, attr, numPoints) {
+  const dracoArr = new decModule.DracoFloat32Array();
+  try {
+    decoder.GetAttributeFloatForAllPoints(mesh, attr, dracoArr);
+    const out = new Float32Array(numPoints * 3);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = dracoArr.GetValue(i);
+    }
+    return out;
+  } finally {
+    decModule.destroy(dracoArr);
+  }
+}
+
 function decodeDracoPrimitive(decModule, dracoBytes, dracoExt) {
   const decoder = new decModule.Decoder();
   const decBuf = new decModule.DecoderBuffer();
@@ -242,32 +256,13 @@ function decodeDracoPrimitive(decModule, dracoBytes, dracoExt) {
     if (!posAttr) {
       throw new Error('Draco primitive missing POSITION attribute');
     }
-    const posArr = new decModule.DracoFloat32Array();
-    let positions;
-    try {
-      decoder.GetAttributeFloatForAllPoints(mesh, posAttr, posArr);
-      positions = new Float32Array(numPoints * 3);
-      for (let i = 0; i < positions.length; i++) {
-        positions[i] = posArr.GetValue(i);
-      }
-    } finally {
-      decModule.destroy(posArr);
-    }
+    const positions = extractDracoFloat3Attribute(decModule, decoder, mesh, posAttr, numPoints);
 
     let normals = null;
     if (dracoExt.attributes.NORMAL !== undefined) {
       const normAttr = decoder.GetAttributeByUniqueId(mesh, dracoExt.attributes.NORMAL);
       if (normAttr) {
-        const normArr = new decModule.DracoFloat32Array();
-        try {
-          decoder.GetAttributeFloatForAllPoints(mesh, normAttr, normArr);
-          normals = new Float32Array(numPoints * 3);
-          for (let i = 0; i < normals.length; i++) {
-            normals[i] = normArr.GetValue(i);
-          }
-        } finally {
-          decModule.destroy(normArr);
-        }
+        normals = extractDracoFloat3Attribute(decModule, decoder, mesh, normAttr, numPoints);
       }
     }
 
@@ -566,6 +561,33 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     return index;
   }
 
+  function buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes) {
+    const newBvIndex = internBufferView(dracoBytes);
+    const newAttributes = {};
+    for (const attrName of Object.keys(prim.attributes).sort()) {
+      newAttributes[attrName] = internAccessor(gltf.accessors[prim.attributes[attrName]]);
+    }
+    const newPrim = {
+      attributes: newAttributes,
+      extensions: {
+        [DRACO_EXT]: {
+          bufferView: newBvIndex,
+          attributes: { ...dracoExt.attributes },
+        },
+      },
+    };
+    if (prim.indices !== undefined) {
+      newPrim.indices = internAccessor(gltf.accessors[prim.indices]);
+    }
+    if (prim.material !== undefined) {
+      newPrim.material = prim.material;
+    }
+    if (prim.mode !== undefined && prim.mode !== 4) {
+      newPrim.mode = prim.mode;
+    }
+    return newPrim;
+  }
+
   // 1. Rebuild instanced meshes (preserving order, names, materials, and deduplicating Draco buffers/accessors).
   const outMeshes = [];
   const oldMeshToNewMesh = new Map();
@@ -584,33 +606,7 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
         oldBv.byteOffset ?? 0,
         (oldBv.byteOffset ?? 0) + oldBv.byteLength,
       );
-      const newBvIndex = internBufferView(dracoBytes);
-
-      const newAttributes = {};
-      for (const attrName of Object.keys(prim.attributes).sort()) {
-        const oldAcc = gltf.accessors[prim.attributes[attrName]];
-        newAttributes[attrName] = internAccessor(oldAcc);
-      }
-
-      const newPrim = {
-        attributes: newAttributes,
-        extensions: {
-          [DRACO_EXT]: {
-            bufferView: newBvIndex,
-            attributes: { ...dracoExt.attributes },
-          },
-        },
-      };
-      if (prim.indices !== undefined) {
-        newPrim.indices = internAccessor(gltf.accessors[prim.indices]);
-      }
-      if (prim.material !== undefined) {
-        newPrim.material = prim.material;
-      }
-      if (prim.mode !== undefined && prim.mode !== 4) {
-        newPrim.mode = prim.mode;
-      }
-      newPrimitives.push(newPrim);
+      newPrimitives.push(buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes));
     }
 
     const newMeshDef = { primitives: newPrimitives };
@@ -630,30 +626,7 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     for (const bucket of sortedBuckets) {
       if (bucket.sources.length === 1 && bucket.sources[0].worldMatrix.equals(identityMatrix)) {
         const { prim, dracoExt, dracoBytes } = bucket.sources[0];
-        const newBvIndex = internBufferView(dracoBytes);
-        const newAttributes = {};
-        for (const attrName of Object.keys(prim.attributes).sort()) {
-          newAttributes[attrName] = internAccessor(gltf.accessors[prim.attributes[attrName]]);
-        }
-        const newPrim = {
-          attributes: newAttributes,
-          extensions: {
-            [DRACO_EXT]: {
-              bufferView: newBvIndex,
-              attributes: { ...dracoExt.attributes },
-            },
-          },
-        };
-        if (prim.indices !== undefined) {
-          newPrim.indices = internAccessor(gltf.accessors[prim.indices]);
-        }
-        if (bucket.material !== undefined) {
-          newPrim.material = bucket.material;
-        }
-        if (bucket.mode !== 4) {
-          newPrim.mode = bucket.mode;
-        }
-        consolidatedPrimitives.push(newPrim);
+        consolidatedPrimitives.push(buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes));
         continue;
       }
 
