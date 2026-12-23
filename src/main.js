@@ -49,6 +49,12 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoice } from './voice.js';
+import {
+  applyVoiceDataset,
+  createVoiceIcon,
+  createVoiceIconGroup,
+  syncVoiceBadgeA11y,
+} from './voice-badge.js';
 import { createWorld, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
@@ -297,8 +303,6 @@ let loadingDistrict = false;
 let pendingInvite = parseInviteSearch(window.location.search);
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
@@ -1471,17 +1475,6 @@ routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
 
-function voiceBadgeIcon(symbolId, className) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `voice-icon ${className}`);
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
-  svg.append(use);
-  return svg;
-}
-
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
   const area = districtOf(player.x, player.north, player.floor);
@@ -1522,31 +1515,22 @@ function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
-  const speaking = Boolean(micOn && player.speaking && !muted);
-  row.item.dataset.mic = String(micOn);
-  row.item.dataset.speaking = String(speaking);
-  row.item.dataset.muted = String(muted);
-  if (muted) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
-  } else if (speaking) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
-  } else if (micOn) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.micOn'));
-  } else {
-    row.voiceBadge.removeAttribute('aria-label');
-    row.voiceBadge.setAttribute('aria-hidden', 'true');
-  }
+  const state = applyVoiceDataset(row.item, {
+    mic: micOn,
+    speaking: Boolean(player.speaking),
+    muted,
+  });
+  syncVoiceBadgeA11y(row.voiceBadge, state, {
+    mutedLabel: t('voice.mutedLocally'),
+    speakingLabel: t('voice.speaking'),
+    micOnLabel: t('voice.micOn'),
+  });
   if (row.muteButton) {
-    const label = muted
-      ? t('hud.unmutePeerAria', { name: player.name })
-      : t('hud.mutePeerAria', { name: player.name });
-    row.muteButton.setAttribute('aria-pressed', String(muted));
+    const label = t('hud.mutePeerAria', { name: player.name });
+    row.muteButton.setAttribute('aria-pressed', String(state.muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
+    if (row.muteLabel) row.muteLabel.textContent = t('hud.mutePeer');
   }
   if (row.locateBtn) {
     row.locateBtn.textContent = t('hud.locate');
@@ -1595,21 +1579,23 @@ function visitorRow(player, own) {
 
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
-  voiceBadge.append(
-    voiceBadgeIcon('icon-mic', 'voice-icon-mic'),
-    voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
-  );
+  voiceBadge.append(...createVoiceIconGroup());
 
   item.append(btn, voiceBadge);
 
   let muteButton = null;
+  let muteLabel = null;
   let locateBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
   if (!own) {
     muteButton = document.createElement('button');
     muteButton.type = 'button';
-    muteButton.className = 'roster-mute';
+    muteButton.className = 'roster-action roster-mute';
+    const muteIcon = createVoiceIcon('icon-mic-muted', 'roster-mute-icon');
+    muteLabel = document.createElement('span');
+    muteLabel.className = 'roster-mute-label';
+    muteButton.append(muteIcon, muteLabel);
     muteButton.addEventListener('click', () => {
       voice?.togglePeerMuted?.(player.id);
       syncVisitorMute(player.id);
@@ -1617,14 +1603,14 @@ function visitorRow(player, own) {
 
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
-    locateBtn.className = 'roster-locate';
+    locateBtn.className = 'roster-action roster-locate';
     locateBtn.textContent = t('hud.locate');
     locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
 
     jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
-    jumpBtn.className = 'roster-jump';
+    jumpBtn.className = 'roster-action roster-jump';
     jumpBtn.textContent = t('teleport.jumpTo');
     jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
     jumpBtn.addEventListener('click', () => {
@@ -1634,14 +1620,24 @@ function visitorRow(player, own) {
 
     messageBtn = document.createElement('button');
     messageBtn.type = 'button';
-    messageBtn.className = 'roster-message';
+    messageBtn.className = 'roster-action roster-message';
     messageBtn.textContent = t('roster.message');
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
     item.append(muteButton, locateBtn, jumpBtn, messageBtn);
   }
-  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn, jumpBtn, messageBtn };
+  const row = {
+    item,
+    nameEl,
+    areaEl,
+    voiceBadge,
+    muteButton,
+    muteLabel,
+    locateBtn,
+    jumpBtn,
+    messageBtn,
+  };
   updateRosterRowVoice(row, player);
   return row;
 }

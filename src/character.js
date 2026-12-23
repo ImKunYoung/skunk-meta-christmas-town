@@ -25,6 +25,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
+import { applyVoiceDataset, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
 const ringTone = new MeshStandardMaterial({
@@ -34,19 +35,6 @@ const ringTone = new MeshStandardMaterial({
 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function voiceIcon(symbolId, className) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `voice-icon ${className}`);
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
-  svg.append(use);
-  return svg;
-}
 
 const EMOTE_BADGES = {
   wave: '👋',
@@ -141,16 +129,6 @@ const AVATAR_PIECES = [];
   registerPiece(SLOT_ROOT, ring, ringTone, 0, 0.027, 0, 1, 1, 1, -Math.PI / 2, 0, 0);
 }
 
-function applyVoiceDataset(label, { mic = false, speaking = false, muted = false } = {}) {
-  if (!label.dataset) return;
-  const nextMic = String(Boolean(mic));
-  const nextMuted = String(Boolean(muted));
-  const nextSpeaking = String(Boolean(mic && speaking && !muted));
-  if (label.dataset.mic !== nextMic) label.dataset.mic = nextMic;
-  if (label.dataset.muted !== nextMuted) label.dataset.muted = nextMuted;
-  if (label.dataset.speaking !== nextSpeaking) label.dataset.speaking = nextSpeaking;
-}
-
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -160,11 +138,7 @@ function createNameplateLabel(names, player) {
     const nameText = document.createElement('span');
     nameText.className = 'avatar-name-text';
     nameText.textContent = player.name;
-    label.append(
-      nameText,
-      voiceIcon('icon-mic', 'voice-icon-mic'),
-      voiceIcon('icon-speaking', 'voice-icon-speaking'),
-    );
+    label.append(nameText, ...createVoiceIconGroup());
   } else {
     label.textContent = player.name;
   }
