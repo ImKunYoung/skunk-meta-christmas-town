@@ -86,6 +86,8 @@ export function executeTickStep({
   world,
   districtMap,
   cocoAudio,
+  voice,
+  others,
   applyContinuousLook,
   walk,
   shouldCheckInteractions,
@@ -111,10 +113,8 @@ export function executeTickStep({
     world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
   }
   if (self) {
-    cocoAudio.update(
-      dt,
-      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
-      world.npcs?.getAgents() ?? [],
-    );
+    const listener = { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw };
+    cocoAudio.update(dt, listener, world.npcs?.getAgents() ?? []);
+    voice?.updateSpatial?.(listener, others);
   }
 }

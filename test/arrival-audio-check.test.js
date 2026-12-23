@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+import { MESSAGES } from '../src/i18n.js';
+
+const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+test('arrival screen includes collapsible #arrival-audio-check drawer between #room-panel and #join-form', () => {
+  const roomIdx = indexHtml.indexOf('id="room-panel"');
+  const audioIdx = indexHtml.indexOf('id="arrival-audio-check"');
+  const joinIdx = indexHtml.indexOf('id="join-form"');
+
+  assert.ok(roomIdx > 0, 'expected #room-panel in index.html');
+  assert.ok(audioIdx > roomIdx, '#arrival-audio-check must appear after #room-panel');
+  assert.ok(joinIdx > audioIdx, '#arrival-audio-check must appear before #join-form');
+
+  const drawerMatch = indexHtml.match(
+    /<details id="arrival-audio-check"[^>]*>([\s\S]*?)<\/details>/,
+  );
+  assert.ok(drawerMatch, 'expected <details id="arrival-audio-check"> in index.html');
+  const drawerHtml = drawerMatch[0];
+
+  // Collapsed by default (no open attribute)
+  assert.doesNotMatch(
+    drawerHtml.match(/<details[^>]*>/)[0],
+    /\bopen\b/,
+    '#arrival-audio-check must be collapsed by default',
+  );
+
+  // Summary exposes visible title and badge without overriding aria-label
+  const summaryMatch = drawerHtml.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/);
+  assert.ok(summaryMatch, 'expected <summary> inside #arrival-audio-check');
+  assert.doesNotMatch(summaryMatch[0].match(/<summary\b[^>]*>/)[0], /\baria-label=/);
+  assert.match(summaryMatch[0], /data-i18n="arrival\.audioCheck"/);
+  assert.match(summaryMatch[0], /id="arrival-mic-state-badge"/);
+
+  // Controls inside drawer body
+  assert.match(drawerHtml, /id="arrival-mic-device"/);
+  assert.match(drawerHtml, /id="arrival-mic-test-toggle"/);
+  assert.match(
+    drawerHtml,
+    /id="arrival-mic-level-meter"[^>]*role="meter"[^>]*aria-valuemin="0"[^>]*aria-valuemax="100"/,
+  );
+  assert.match(drawerHtml, /id="arrival-mic-test-status"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.match(
+    drawerHtml,
+    /id="arrival-mic-recovery-note"[^>]*role="status"[^>]*aria-live="polite"/,
+  );
+  assert.match(drawerHtml, /id="arrival-mic-mode"/);
+  assert.match(
+    drawerHtml,
+    /id="arrival-join-muted"[^>]*role="switch"[^>]*aria-checked="true"[^>]*aria-labelledby="arrival-join-muted-label"/,
+  );
+  assert.match(drawerHtml, /id="arrival-speaker-device"/);
+  assert.match(drawerHtml, /id="arrival-speaker-test"/);
+  assert.match(drawerHtml, /id="arrival-speaker-unsupported"/);
+  assert.match(drawerHtml, /id="arrival-speaker-status"[^>]*role="status"[^>]*aria-live="polite"/);
+});
+
+test('arrival audio check EN and KO i18n keys exist and match expectations', () => {
+  const keys = [
+    'arrival.audioCheck',
+    'arrival.joinMuted',
+    'arrival.joinMutedBadge',
+    'arrival.micOnBadge',
+    'arrival.testMic',
+    'arrival.stopTest',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `missing EN key ${key}`);
+    assert.ok(MESSAGES.ko[key], `missing KO key ${key}`);
+  }
+});
+
+test('src/main.js lazily initializes voice on drawer toggle, stops loopback on collapse/join, and applies joinMuted after welcome', () => {
+  assert.match(mainSrc, /joinMuted:\s*'coco\.joinMuted'/);
+  assert.match(mainSrc, /function ensurePrejoinVoice\(\)/);
+  assert.match(
+    mainSrc,
+    /arrivalAudioCheck\?\.addEventListener\('toggle',\s*\(\)\s*=>\s*\{[\s\S]*?ensurePrejoinVoice\(\)[\s\S]*?voice\?\.testing[\s\S]*?voice\.stopTest\(\)/,
+  );
+
+  const submitMatch = mainSrc.match(
+    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+  );
+  assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
+  assert.match(
+    submitMatch[0],
+    /if \(voice\?\.testing\)\s*\{\s*voice\.stopTest\(\);/,
+    '#join-form submit must stop any active loopback test before connecting',
+  );
+
+  assert.match(
+    mainSrc,
+    /if \(!savedJoinMuted\)\s*\{\s*requestMicToggle\(\);/,
+    'handleWelcome must start live capture when visitor chose to join unmuted',
+  );
+  assert.match(
+    mainSrc,
+    /if \(arrivalAudioCheck\)\s*\{\s*arrivalAudioCheck\.open = false;/,
+    'returnToLanding must collapse #arrival-audio-check',
+  );
+});
+
+test('src/style.css preserves .entry 29.125rem max width and caps .entry-audio-body height with scroll', () => {
+  assert.match(styleCss, /\.entry\s*\{\s*width:\s*min\(100%,\s*29\.125rem\)/);
+  const bodyBlock = styleCss.match(/\.entry-audio-body\s*\{[^}]*\}/);
+  assert.ok(bodyBlock, 'expected .entry-audio-body rule in src/style.css');
+  assert.match(bodyBlock[0], /max-height:/);
+  assert.match(bodyBlock[0], /overflow-y:\s*auto/);
+});
