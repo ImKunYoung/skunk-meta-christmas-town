@@ -12,6 +12,7 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
+import { isValidPresenceStatus, normalizePresenceStatus } from '../shared/presence.js';
 import {
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -47,6 +48,8 @@ const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
 const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
+const STATUS_INTERVAL = 400;
+const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
 const MAX_BLOCKED_PEERS = 64;
@@ -528,6 +531,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         north: peer.player.north,
         floor: peer.player.floor,
         angle: peer.player.angle,
+        status: normalizePresenceStatus(peer.player.status),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
         blockedIds: [...peer.blockedIds],
@@ -567,6 +571,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let pose;
       let playerId;
       let color;
+      let status = 'active';
       let quietMode = false;
       const blockedIds = new Set();
       if (record) {
@@ -575,6 +580,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         pose = resolveResumePose(record, existing);
         playerId = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
         color = record.color || pickVisitorColor(existing);
+        status = normalizePresenceStatus(record.status);
         quietMode = Boolean(record.quietMode);
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
@@ -600,6 +606,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         angle: pose.angle,
         mic: false,
         speaking: false,
+        status,
+        afk: false,
         quietMode,
       };
       const idBytes = Buffer.from(player.id, 'ascii');
@@ -620,6 +628,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           speaking: createTokenBucket(SPEAKING_BURST, SPEAKING_INTERVAL, now),
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
+          status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
@@ -1134,6 +1143,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;
         broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
+      }
+      if (message.type === 'status') {
+        const hasStatus = Object.hasOwn(message, 'status') && message.status !== undefined;
+        const hasAfk = Object.hasOwn(message, 'afk') && message.afk !== undefined;
+        if (!hasStatus && !hasAfk) return;
+        if (hasStatus && !isValidPresenceStatus(message.status)) return;
+        if (hasAfk && typeof message.afk !== 'boolean') return;
+        const nextStatus = hasStatus ? message.status : peer.player.status;
+        const nextAfk = hasAfk ? message.afk : peer.player.afk;
+        if (peer.player.status === nextStatus && peer.player.afk === nextAfk) return;
+        if (!consumeToken(peer.rateLimits.status)) return;
+        peer.player.status = nextStatus;
+        peer.player.afk = nextAfk;
+        broadcast({
+          type: 'status',
+          id: peer.player.id,
+          status: peer.player.status,
+          afk: peer.player.afk,
+        });
       }
     }
 

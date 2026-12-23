@@ -1220,6 +1220,12 @@ export function createWorld(canvas, names, initialGraphics) {
     setVoice(id, state) {
       actors.setVoice(id, state);
     },
+    setPresence(id, state) {
+      actors.setPresence(id, state);
+    },
+    setLocalPresence(state) {
+      localAvatar?.setPresence?.(state);
+    },
     setQuietMode(id, enabled) {
       actors.setQuietMode(id, enabled);
     },

@@ -41,13 +41,38 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
 #world:focus-visible { outline: 3px solid #ffcf87; outline-offset: -3px; }
 #names { pointer-events: none; overflow: hidden; }
 .avatar-name, .npc-tag {
-  position: absolute; inset: 0 auto auto 0; max-width: 210px;
+  position: absolute; inset: 0 auto auto 0; max-width: 244px;
   display: inline-flex; align-items: center; gap: 6px;
   white-space: nowrap; padding: 4px 10px; font-size: 12px; font-weight: 650; border-radius: 20px;
   background: #181224e6; color: #fff4dd; border: 1px solid var(--avatar-color); box-shadow: 0 2px 8px #110d22a0;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+.avatar-presence-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: #4de082; box-shadow: 0 0 6px #4de082a6;
+}
+.avatar-name[data-presence="busy"] .avatar-presence-dot {
+  background: #ffb554; box-shadow: 0 0 6px #ffb554a6;
+}
+.avatar-name[data-presence="away"] .avatar-presence-dot,
+.avatar-name[data-presence="afk"] .avatar-presence-dot {
+  background: #a99b8c; box-shadow: none;
 }
 .avatar-name-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.avatar-presence-tag {
+  flex: none; font-size: 11px; font-weight: 600; color: #ffd9b0;
+}
+.avatar-name[data-presence="busy"] { border-color: #ffb55499; }
+.avatar-name[data-presence="away"],
+.avatar-name[data-presence="afk"] {
+  opacity: 0.78;
+  border-color: #9d8e7e88;
+  color: #e6d9c8;
+}
+.avatar-name[data-presence="away"] .avatar-presence-tag,
+.avatar-name[data-presence="afk"] .avatar-presence-tag {
+  color: #d8c8b6;
+}
 .avatar-name[data-mic="true"][data-speaking="false"] { border-color: #f59e0b99; }
 .avatar-name[data-speaking="true"] {
   border-color: #45dfa4;
@@ -274,11 +299,14 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .presence-card summary { display: flex; gap: 6px; align-items: center; padding: 9px 12px; cursor: pointer; font-size: 12px; }
 .presence-card summary::-webkit-details-marker { display: none; }
 .audio-quick-group { display: flex; align-items: center; gap: 5px; flex: none; }
-.online-dot { width: 6px; height: 6px; border-radius: 50%; background: #9de0bd; box-shadow: 0 0 8px #7feab9a6; flex: none; }
+.online-dot { width: 7px; height: 7px; border-radius: 50%; background: #4de082; box-shadow: 0 0 8px #4de082a6; flex: none; transition: background-color 140ms ease, box-shadow 140ms ease; }
+.online-dot[data-presence="busy"] { background: #ffb554; box-shadow: 0 0 8px #ffb554a6; }
+.online-dot[data-presence="away"],
+.online-dot[data-presence="afk"] { background: #a99b8c; box-shadow: none; }
 .chevron { color: var(--gold); align-self: center; }
 .roster-popover {
-  position: absolute; z-index: 3; top: 100%; left: 0; min-width: 276px; max-width: min(392px, calc(100vw - 24px));
-  margin-top: 6px; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--glass);
+  position: absolute; z-index: 3; top: 100%; right: 0; min-width: min(420px, calc(100vw - 24px)); max-width: min(468px, calc(100vw - 24px));
+  margin-top: 6px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--glass);
   box-shadow: 0 10px 28px #0b082480;
 }
 .hud-room-badge {
@@ -286,6 +314,52 @@ input::placeholder { color: #a993aa; opacity: 1; }
   background: #271a3de0; border: 1px solid #f6ba7055;
   color: #ffdc9e; font-size: 11px; font-weight: 650;
 }
+.roster-status-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 2px 2px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--edge);
+}
+.roster-status-label {
+  font-size: 11px; font-weight: 600; color: var(--dim); white-space: nowrap; flex: none;
+}
+.status-picker {
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0;
+}
+.status-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px;
+  border-radius: 999px; border: 1px solid transparent; background: transparent;
+  color: var(--dim); font-size: 11px; font-weight: 600; white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.status-pill:hover { background: #3a314288; color: var(--cream); }
+.status-pill:focus-visible { outline: 2px solid #ffcf87; outline-offset: 1px; }
+.status-pill[data-status="active"][aria-pressed="true"] {
+  background: #4de08224; border-color: #4de08280; color: #7ef2a6;
+}
+.status-pill[data-status="busy"][aria-pressed="true"] {
+  background: #ffb55424; border-color: #ffb55488; color: #ffd9b0;
+}
+.status-pill[data-status="away"][aria-pressed="true"] {
+  background: #3a3448; border-color: #a99b8c88; color: #ece3d8;
+}
+.status-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.status-dot-active { background: #4de082; }
+.status-dot-busy { background: #ffb554; }
+.status-dot-away { background: #a99b8c; }
+.presence-badge {
+  flex: none; display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; line-height: 1.4; white-space: nowrap;
+}
+.presence-badge[data-presence="busy"] {
+  background: #ffb55426; border: 1px solid #ffb55470; color: #ffd9b0;
+}
+.presence-badge[data-presence="away"],
+.presence-badge[data-presence="afk"] {
+  background: #322c42; border: 1px solid #9d8e7e66; color: #d8c8b6;
+}
+#roster li[data-presence="away"] .roster-name,
+#roster li[data-presence="afk"] .roster-name { color: #d8c8b6; }
+#roster li[data-presence="away"] .roster-dot,
+#roster li[data-presence="afk"] .roster-dot { opacity: 0.65; }
 .search-field { position: relative; display: flex; align-items: center; }
 .search-field-icon {
   position: absolute; left: 9px; width: 15px; height: 15px; color: #a08e7a; pointer-events: none; flex: none;
@@ -857,6 +931,8 @@ body.in-world .webgl-notice { top: 76px; }
     position: fixed; top: 62px; left: 10px; right: 10px; margin: 0;
     min-width: 0; max-width: none; width: auto;
   }
+  .roster-status-bar { flex-wrap: wrap; gap: 6px; }
+  .status-picker { flex-wrap: wrap; }
   #leave svg { display: none; }
 }
 @media (pointer: coarse) {
@@ -1149,6 +1225,9 @@ body.in-world .webgl-notice { top: 76px; }
 .detail-status-undiscovered { color: #a08e7a; }
 .detail-status-transit { color: #e879f9; font-weight: 600; }
 .detail-status-visitor { color: #45e3ce; font-weight: 600; }
+.detail-status-visitor-busy { color: #ffd9b0; font-weight: 600; }
+.detail-status-visitor-away,
+.detail-status-visitor-afk { color: #d8c8b6; font-weight: 600; }
 .map-detail-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .map-warp-btn {
   flex: none; padding: 7px 13px; border-radius: 8px; border: 1px solid #45e3ce;
@@ -1254,7 +1333,12 @@ body.in-world .webgl-notice { top: 76px; }
 .visitor-card-jump:hover { background: #45e3ce3d; color: #eafffc; border-color: #45e3ce; }
 .visitor-card-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .visitor-card-info { display: flex; flex-direction: column; min-width: 0; }
+.visitor-card-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .visitor-card-name { font-size: 12.5px; font-weight: 600; color: #ebdef4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visitor-card-btn[data-presence="away"] .visitor-card-name,
+.visitor-card-btn[data-presence="afk"] .visitor-card-name { color: #d8c8b6; }
+.visitor-card-btn[data-presence="away"] .roster-dot,
+.visitor-card-btn[data-presence="afk"] .roster-dot { opacity: 0.65; }
 .visitor-card-sub { font-size: 10.5px; color: #d8c3ad; }
 .visitor-card-status { font-size: 11px; color: #45e3ce; font-weight: 500; flex: none; }
 
