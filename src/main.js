@@ -727,29 +727,45 @@ function chatMessageKey(entry) {
 
 function renderChatTarget() {
   if (chatTarget) {
+    const dmLabel = t('chat.dmTarget', { name: chatTarget.name });
     chatTargetBar.hidden = false;
     chatTargetBar.style.setProperty('--avatar-color', chatTarget.color);
-    chatTargetLabel.textContent = t('chat.dmTarget', { name: chatTarget.name });
+    chatTargetLabel.textContent = dmLabel;
     chatInput.placeholder = t('chat.dmInputPlaceholder', { name: chatTarget.name });
+    chatInput.setAttribute('aria-label', dmLabel);
   } else {
     chatTargetBar.hidden = true;
     chatTargetLabel.textContent = '';
     chatInput.placeholder = t('chat.inputPlaceholder');
+    chatInput.setAttribute('aria-label', t('chat.inputAria'));
   }
 }
 
-function setChatTarget(player) {
+function setChatTarget(player, { announce = false } = {}) {
   if (!player) {
-    clearChatTarget();
+    clearChatTarget({ announce });
     return;
   }
   chatTarget = { id: player.id, name: player.name, color: player.color };
   renderChatTarget();
+  if (announce) {
+    announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    });
+  }
 }
 
-function clearChatTarget() {
+function clearChatTarget({ announce = false } = {}) {
+  const hadTarget = chatTarget !== null;
   chatTarget = null;
   renderChatTarget();
+  if (announce && hadTarget) {
+    announcer.announcePolite(t('chat.returnedToPublic'), {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    });
+  }
 }
 
 function startDirectMessage(id) {
@@ -757,7 +773,7 @@ function startDirectMessage(id) {
   if (!target) return;
   const availability = projectVisitorAvailability(target, { blockedPeers });
   if (!availability.canMessage) return;
-  setChatTarget(target);
+  setChatTarget(target, { announce: true });
   setChatOpen(true);
   const details = roster.closest('details');
   if (details) details.open = false;
@@ -4189,7 +4205,7 @@ function arrive(packet, options = false) {
     chatTarget &&
     (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
   ) {
-    clearChatTarget();
+    clearChatTarget({ announce: true });
   }
   if (Array.isArray(packet.history)) {
     for (const entry of packet.history) {
@@ -5075,7 +5091,7 @@ get('leave').addEventListener('click', () => {
 });
 
 chatTargetClear.addEventListener('click', () => {
-  clearChatTarget();
+  clearChatTarget({ announce: true });
   chatInput.focus();
 });
 chatForm.addEventListener('submit', (event) => {
@@ -5292,7 +5308,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
     event.preventDefault();
-    clearChatTarget();
+    clearChatTarget({ announce: true });
     return true;
   }
   if (
