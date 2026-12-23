@@ -258,7 +258,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function resolveInvitePose(invite, existingPeers, existingPlayers) {
     if (invite.hostId) {
       const hostPeer = existingPeers.find((peer) => peer.player.id === invite.hostId);
-      if (hostPeer) {
+      if (hostPeer && !hostPeer.player.quietMode) {
         if (hostPeer.riding?.vehicle) {
           const plat = findNearestStandablePlatform(
             hostPeer.riding.vehicle,
