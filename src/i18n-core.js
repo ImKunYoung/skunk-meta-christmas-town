@@ -2,6 +2,9 @@ export const STORAGE_KEY = 'coco-locale';
 
 let localeData = null;
 let localeDataPromise = null;
+let districtKoData = null;
+let districtKoPromise = null;
+let districtKoUrl = null;
 
 export function registerLocaleData(data) {
   localeData = data ?? null;
@@ -34,6 +37,51 @@ export function loadLocaleData(loader = () => import('./locale-data.js')) {
       });
   }
   return localeDataPromise;
+}
+
+export function registerDistrictKoUrl(url) {
+  districtKoUrl = typeof url === 'string' && url.length > 0 ? url : null;
+}
+
+export function registerDistrictKoData(data) {
+  districtKoData = data ?? null;
+  if (!districtKoData) {
+    districtKoPromise = null;
+  }
+}
+
+export function hasDistrictKoData() {
+  return districtKoData !== null;
+}
+
+export function loadDistrictKo(loader) {
+  if (districtKoData) return Promise.resolve(districtKoData);
+  const resolveData =
+    typeof loader === 'function'
+      ? loader
+      : districtKoUrl && typeof globalThis.fetch === 'function'
+        ? async () => {
+            const response = await globalThis.fetch(districtKoUrl);
+            if (!response.ok) {
+              throw new Error(`Failed to fetch Korean district data (${response.status})`);
+            }
+            return response.json();
+          }
+        : null;
+  if (!resolveData) return Promise.resolve(null);
+  if (!districtKoPromise) {
+    districtKoPromise = Promise.resolve()
+      .then(() => resolveData())
+      .then((data) => {
+        registerDistrictKoData(data);
+        return data;
+      })
+      .catch((error) => {
+        districtKoPromise = null;
+        throw error;
+      });
+  }
+  return districtKoPromise;
 }
 
 export function hasSpotLocale(spotId) {
@@ -1230,6 +1278,15 @@ export function setLocale(next) {
   }
   syncDocumentLang();
   for (const fn of listeners) fn(currentLocale);
+  if (next === 'ko' && !districtKoData) {
+    void loadDistrictKo()
+      .then((data) => {
+        if (data && currentLocale === 'ko') {
+          for (const fn of listeners) fn(currentLocale);
+        }
+      })
+      .catch(() => {});
+  }
   return currentLocale;
 }
 
@@ -1282,36 +1339,50 @@ export function localizeNpc(def, locale = currentLocale) {
       return { name: def.name, role: overlay.role, lines: overlay.lines };
     }
   }
-  return { name: def.name, role: def.role, lines: def.lines };
+  const ko = districtKoData?.npcs?.[def.id];
+  const role = ko?.role ?? def.role ?? localeData?.NPC_EN?.[def.id]?.role ?? '';
+  const lines = ko?.lines ?? def.lines ?? localeData?.NPC_EN?.[def.id]?.lines ?? [];
+  return { name: def.name, role, lines };
 }
 
 export function localizeEvent(ev, locale = currentLocale) {
+  const ko = districtKoData?.events?.[ev.id];
+  const rawTitle = ko?.title ?? ev.title ?? '';
+  const rawDetail = ko?.detail ?? ev.detail ?? '';
   if (locale === 'en') {
     const overlay = localeData?.EVENT_EN?.[ev.id];
     if (overlay) return overlay;
-    return { title: stripKoreanSuffix(ev.title), detail: ev.detail };
+    return { title: stripKoreanSuffix(rawTitle), detail: rawDetail };
   }
   if (localeData?.EVENT_KO_TITLE?.[ev.id]) {
-    return { title: localeData.EVENT_KO_TITLE[ev.id], detail: ev.detail };
+    return { title: localeData.EVENT_KO_TITLE[ev.id], detail: rawDetail };
   }
   // Remove mixed "Spanish · Korean" concatenation in Korean locale by keeping the Korean title.
-  const parts = ev.title.split(' · ');
+  const parts = rawTitle.split(' · ');
   const koTitle =
     parts.length > 1 && /[가-힣]/.test(parts[parts.length - 1])
       ? parts[parts.length - 1].trim()
-      : ev.title;
-  return { title: koTitle, detail: ev.detail };
+      : rawTitle;
+  return { title: koTitle, detail: rawDetail };
 }
 
 export function localizeSpot(spot, locale = currentLocale) {
   if (locale === 'en') {
     const overlay = localeData?.SPOT_EN?.[spot.id];
     if (overlay) return overlay;
-    return { name: stripKoreanSuffix(spot.name), subtitle: spot.subtitle, action: spot.action };
+    return {
+      name: stripKoreanSuffix(spot.name ?? ''),
+      subtitle: spot.subtitle ?? '',
+      action: spot.action ?? '',
+    };
   }
   const overlay = localeData?.SPOT_KO?.[spot.id];
   if (overlay) return overlay;
-  return { name: spot.name, subtitle: spot.subtitle, action: spot.action };
+  return {
+    name: spot.name ?? '',
+    subtitle: spot.subtitle ?? '',
+    action: spot.action ?? '',
+  };
 }
 
 const KO_SEAT_SUFFIXES = [
