@@ -4921,7 +4921,10 @@ function updateLoadProgress(progress) {
       `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? GLB_BYTES)} MB`,
     );
   } else if (progress.stage === 'optimize') {
-    showProgress(92, 'status.optimizing');
+    const ratio = Number.isFinite(progress.ratio)
+      ? Math.max(0.92, Math.min(0.96, progress.ratio))
+      : 0.92;
+    showProgress(Math.round(ratio * 100), 'status.optimizing');
   } else if (progress.stage === 'compile') {
     showProgress(97, 'status.compiling');
   } else if (progress.stage === 'ready') {

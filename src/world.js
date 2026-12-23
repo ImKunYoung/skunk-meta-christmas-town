@@ -45,7 +45,11 @@ const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
 const GLB_URL = '/assets/ciudad.glb?v=20261222-coco-consolidated';
 export const GLB_BYTES = 3_584_380;
-const nextPaint = () => new Promise((resolve) => requestAnimationFrame(resolve));
+const DEFAULT_OPTIMIZE_FRAME_BUDGET_MS = 12;
+const nextPaint = () =>
+  typeof globalThis.requestAnimationFrame === 'function'
+    ? new Promise((resolve) => globalThis.requestAnimationFrame(resolve))
+    : new Promise((resolve) => setTimeout(resolve, 0));
 
 export function getDracoWorkerLimit(
   hardwareConcurrency = globalThis.navigator?.hardwareConcurrency,
@@ -251,21 +255,35 @@ function collectStaticMeshes(node, out) {
   }
 }
 
-/**
- * Groups static GLTF meshes by material and compatible vertex-attribute layout into
- * THREE.BatchedMesh batches (one draw call per material), detaches replaced meshes,
- * and prunes empty ancestor container nodes from the static city scene graph.
- */
-export function optimizeInstancing(root) {
-  root.updateMatrixWorld(true);
+function getCachedGeometryBoundingSphere(geometry) {
+  if (geometry.boundingSphere === null) {
+    geometry.computeBoundingSphere();
+  }
+  return geometry.boundingSphere;
+}
+
+function unionInstanceBoundingSphere(targetSphere, geometry, matrix, scratchSphere) {
+  const geoSphere = getCachedGeometryBoundingSphere(geometry);
+  if (!geoSphere || geoSphere.isEmpty()) return;
+  scratchSphere.copy(geoSphere).applyMatrix4(matrix);
+  targetSphere.union(scratchSphere);
+}
+
+function collectInstancingBuckets(root) {
   const meshes = [];
   collectStaticMeshes(root, meshes);
-  if (meshes.length === 0) return;
+  if (meshes.length === 0) return null;
 
+  const signatureCache = new Map();
   const buckets = new Map();
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
-    const sig = geometryAttributeSignature(mesh.geometry);
+    const geo = mesh.geometry;
+    let sig = signatureCache.get(geo.uuid);
+    if (sig === undefined) {
+      sig = geometryAttributeSignature(geo);
+      signatureCache.set(geo.uuid, sig);
+    }
     if (!sig) continue;
     const key = `${mesh.material.uuid}|${sig}`;
     let list = buckets.get(key);
@@ -279,79 +297,173 @@ export function optimizeInstancing(root) {
   const rootIsIdentity = root.matrixWorld.equals(IDENTITY_MATRIX);
   const invRootMatrix = rootIsIdentity ? null : root.matrixWorld.clone().invert();
   const tempMatrix = invRootMatrix ? new THREE.Matrix4() : null;
+  const tempSphere = new THREE.Sphere();
   const replaced = [];
 
-  for (const list of buckets.values()) {
-    const { material } = list[0];
-    const uniqueGeos = new Map();
-    let maxVertexCount = 0;
-    let maxIndexCount = 0;
+  return {
+    buckets: Array.from(buckets.values()),
+    rootIsIdentity,
+    invRootMatrix,
+    tempMatrix,
+    tempSphere,
+    replaced,
+  };
+}
 
-    for (let i = 0; i < list.length; i++) {
-      const geo = list[i].geometry;
-      if (!uniqueGeos.has(geo.uuid)) {
-        uniqueGeos.set(geo.uuid, geo);
-        maxVertexCount += geo.getAttribute('position').count;
-        const index = geo.getIndex();
-        if (index) maxIndexCount += index.count;
-      }
-    }
+function buildMaterialBatch(list, root, state) {
+  const { rootIsIdentity, invRootMatrix, tempMatrix, tempSphere, replaced } = state;
+  const { material } = list[0];
+  const uniqueGeos = new Map();
+  let maxVertexCount = 0;
+  let maxIndexCount = 0;
 
-    const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
-    batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
-    batch.frustumCulled = true;
-    batch.perObjectFrustumCulled = false;
-    batch.sortObjects = Boolean(material.transparent);
-
-    const geoIds = new Map();
-    for (const [uuid, geo] of uniqueGeos) {
-      try {
-        geoIds.set(uuid, batch.addGeometry(geo));
-      } catch {
-        // Incompatible geometry stays attached as a standard fallback mesh.
-      }
-    }
-
-    let addedInstances = 0;
-    for (let i = 0; i < list.length; i++) {
-      const mesh = list[i];
-      const geoId = geoIds.get(mesh.geometry.uuid);
-      if (geoId === undefined) continue;
-      const instanceId = batch.addInstance(geoId);
-      if (rootIsIdentity) {
-        batch.setMatrixAt(instanceId, mesh.matrixWorld);
-      } else {
-        tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
-        batch.setMatrixAt(instanceId, tempMatrix);
-      }
-      replaced.push(mesh);
-      addedInstances++;
-    }
-
-    if (addedInstances > 0) {
-      batch.computeBoundingSphere();
-      root.add(batch);
-    } else {
-      batch.dispose();
+  for (let i = 0; i < list.length; i++) {
+    const geo = list[i].geometry;
+    if (!uniqueGeos.has(geo.uuid)) {
+      uniqueGeos.set(geo.uuid, geo);
+      maxVertexCount += geo.getAttribute('position').count;
+      const index = geo.getIndex();
+      if (index) maxIndexCount += index.count;
     }
   }
 
+  const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
+  batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
+  batch.frustumCulled = true;
+  batch.perObjectFrustumCulled = false;
+  batch.sortObjects = Boolean(material.transparent);
+
+  const geoIds = new Map();
+  for (const [uuid, geo] of uniqueGeos) {
+    try {
+      geoIds.set(uuid, batch.addGeometry(geo));
+      getCachedGeometryBoundingSphere(geo);
+    } catch {
+      // Incompatible geometry stays attached as a standard fallback mesh.
+    }
+  }
+
+  const batchBoundingSphere = new THREE.Sphere().makeEmpty();
+  let addedInstances = 0;
+  for (let i = 0; i < list.length; i++) {
+    const mesh = list[i];
+    const geoId = geoIds.get(mesh.geometry.uuid);
+    if (geoId === undefined) continue;
+    const instanceId = batch.addInstance(geoId);
+    const instanceMatrix = rootIsIdentity
+      ? mesh.matrixWorld
+      : tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
+    batch.setMatrixAt(instanceId, instanceMatrix);
+    unionInstanceBoundingSphere(batchBoundingSphere, mesh.geometry, instanceMatrix, tempSphere);
+    replaced.push(mesh);
+    addedInstances++;
+  }
+
+  if (addedInstances > 0) {
+    if (batchBoundingSphere.isEmpty()) {
+      batchBoundingSphere.set(new THREE.Vector3(), 0);
+    }
+    batch.boundingSphere = batchBoundingSphere;
+    root.add(batch);
+  } else {
+    batch.dispose();
+  }
+}
+
+function detachReplacedMesh(mesh, root) {
+  let node = mesh;
+  const parent = node.parent;
+  if (parent) parent.remove(node);
+  node = parent;
+  while (
+    node &&
+    node !== root &&
+    node.children.length === 0 &&
+    !node.isMesh &&
+    !node.isLight &&
+    !node.isCamera
+  ) {
+    const next = node.parent;
+    if (next) next.remove(node);
+    node = next;
+  }
+}
+
+/**
+ * Groups static GLTF meshes by material and compatible vertex-attribute layout into
+ * THREE.BatchedMesh batches (one draw call per material), detaches replaced meshes,
+ * and prunes empty ancestor container nodes from the static city scene graph.
+ */
+export function optimizeInstancing(root) {
+  root.updateMatrixWorld(true);
+  const state = collectInstancingBuckets(root);
+  if (!state) return;
+
+  for (let i = 0; i < state.buckets.length; i++) {
+    buildMaterialBatch(state.buckets[i], root, state);
+  }
+
+  for (let i = 0; i < state.replaced.length; i++) {
+    detachReplacedMesh(state.replaced[i], root);
+  }
+}
+
+/**
+ * Time-sliced async version of optimizeInstancing that yields between slices
+ * whenever elapsed work reaches `frameBudgetMs` and reports bucket completion.
+ */
+export async function optimizeInstancingAsync(
+  root,
+  {
+    frameBudgetMs = DEFAULT_OPTIMIZE_FRAME_BUDGET_MS,
+    onProgress = null,
+    yieldFrame = nextPaint,
+  } = {},
+) {
+  const budget =
+    Number.isFinite(frameBudgetMs) && frameBudgetMs >= 0
+      ? frameBudgetMs
+      : DEFAULT_OPTIMIZE_FRAME_BUDGET_MS;
+  const now = () => globalThis.performance?.now?.() ?? Date.now();
+
+  let sliceStart = now();
+  root.updateMatrixWorld(true);
+  if (now() - sliceStart >= budget) {
+    await yieldFrame();
+    sliceStart = now();
+  }
+
+  const state = collectInstancingBuckets(root);
+  if (!state) return;
+
+  const totalBuckets = state.buckets.length;
+  if (totalBuckets > 0 && now() - sliceStart >= budget) {
+    await yieldFrame();
+    sliceStart = now();
+  }
+
+  for (let i = 0; i < totalBuckets; i++) {
+    buildMaterialBatch(state.buckets[i], root, state);
+    const completed = i + 1;
+    if (completed < totalBuckets && now() - sliceStart >= budget) {
+      onProgress?.({ completed, total: totalBuckets, ratio: completed / totalBuckets });
+      await yieldFrame();
+      sliceStart = now();
+    }
+  }
+
+  onProgress?.({ completed: totalBuckets, total: totalBuckets, ratio: 1 });
+  if (now() - sliceStart >= budget) {
+    await yieldFrame();
+    sliceStart = now();
+  }
+
+  const { replaced } = state;
   for (let i = 0; i < replaced.length; i++) {
-    let node = replaced[i];
-    const parent = node.parent;
-    if (parent) parent.remove(node);
-    node = parent;
-    while (
-      node &&
-      node !== root &&
-      node.children.length === 0 &&
-      !node.isMesh &&
-      !node.isLight &&
-      !node.isCamera
-    ) {
-      const next = node.parent;
-      if (next) next.remove(node);
-      node = next;
+    detachReplacedMesh(replaced[i], root);
+    if ((i & 511) === 511 && i + 1 < replaced.length && now() - sliceStart >= budget) {
+      await yieldFrame();
+      sliceStart = now();
     }
   }
 }
@@ -1161,7 +1273,11 @@ export function createWorld(canvas, names, initialGraphics) {
         setProgressListener?.(null);
         report({ stage: 'optimize', ratio: 0.92 });
         await nextPaint();
-        optimizeInstancing(city);
+        await optimizeInstancingAsync(city, {
+          onProgress: ({ ratio }) => {
+            report({ stage: 'optimize', ratio: 0.92 + 0.04 * ratio });
+          },
+        });
         freezeStaticMatrices(city);
         let batches = 0;
         let nodes = 0;
