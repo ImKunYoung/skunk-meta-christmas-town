@@ -122,6 +122,11 @@ const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
 const micStatus = get('mic-status');
+const micRecovery = get('mic-recovery');
+const micRecoveryTitle = get('mic-recovery-title');
+const micRecoverySteps = get('mic-recovery-steps');
+const micRetryButton = get('mic-retry');
+const micDismissButton = get('mic-dismiss');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
@@ -682,9 +687,18 @@ function updateVoiceButton() {
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
 }
 
+const MIC_RECOVERY_GUIDES = {
+  'voice.denied': 'voice.deniedGuide',
+  'voice.noDevice': 'voice.noDeviceGuide',
+  'voice.failed': 'voice.failedGuide',
+  'voice.disconnected': 'voice.disconnectedGuide',
+  'voice.unsupported': 'voice.unsupportedGuide',
+};
+
 function renderMicStatus() {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -692,11 +706,26 @@ function renderMicStatus() {
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
+    const guideKey = micMessageKey ? MIC_RECOVERY_GUIDES[micMessageKey] : null;
+    if (guideKey) {
+      const steps = t(guideKey);
+      delete micStatus.dataset.tone;
+      micStatus.textContent = '';
+      micRecoveryTitle.textContent = activeMicMessage;
+      micRecoverySteps.textContent = steps;
+      micRetryButton.hidden = micMessageKey === 'voice.unsupported';
+      micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
+      micRecovery.hidden = false;
+      announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
+      return;
+    }
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
+  micRecovery.hidden = true;
   if (micState === 'on') {
     const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
@@ -2241,6 +2270,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  micMessage = '';
+  micMessageKey = null;
   updateVoiceButton();
   renderMicStatus();
   sessionName = '';
@@ -2295,6 +2326,16 @@ function connectRoom(name, { isReconnect = false } = {}) {
       },
       onSpeaking(speaking) {
         if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+      onPermissionChange(state) {
+        if (state === 'granted' && micMessageKey === 'voice.denied') {
+          micMessage = '';
+          micMessageKey = null;
+          renderMicStatus();
+          announcer.announcePolite(t('voice.permissionRestored'), {
+            dedupeKey: 'mic-permission',
+          });
+        }
       },
     });
     voice.setVolume(voiceVolume);
@@ -2518,6 +2559,16 @@ get('join-form').addEventListener('submit', (event) => {
 
 micButton.addEventListener('click', (event) => {
   void voice?.toggle();
+  releaseHudFocus(event);
+});
+micRetryButton.addEventListener('click', (event) => {
+  void voice?.toggle();
+  releaseHudFocus(event);
+});
+micDismissButton.addEventListener('click', (event) => {
+  micMessage = '';
+  micMessageKey = null;
+  renderMicStatus();
   releaseHudFocus(event);
 });
 audioButton.addEventListener('click', (event) => {
