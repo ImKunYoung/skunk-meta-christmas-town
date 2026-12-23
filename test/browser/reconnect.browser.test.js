@@ -158,7 +158,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // Enable mic to verify pause on disconnect and rebind on reconnect
   const micA = pageA.getByRole('button', { name: /^Mic/ });
   await clickFast(micA);
-  await pageA.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 30_000 });
+  await pageA.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 30_000 });
 
   // Close remote visitor Luna cleanly before server stop
   luna.ws.close();
@@ -235,7 +235,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 
   // Voice rebinds cleanly
   await clickFast(micA);
-  await pageA.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 15_000 });
+  await pageA.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 15_000 });
   await clickFast(micA);
   assert.equal(await micA.getAttribute('aria-pressed'), 'false');
 

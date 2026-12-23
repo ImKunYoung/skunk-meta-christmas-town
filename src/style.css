@@ -598,6 +598,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .locale-sep { opacity: .4; }
 #leave, #camera-toggle, #photo-toggle, #invite-copy, #mic-toggle, #audio-toggle, #voice-toggle, #motion-toggle, #shortcuts-toggle, #nav-pad-toggle, #controls-help-toggle { position: relative; white-space: nowrap; }
 #camera-toggle[aria-pressed="true"], #photo-toggle[aria-pressed="true"], #mic-toggle[aria-pressed="true"], #audio-toggle[aria-pressed="true"], #voice-toggle[aria-pressed="true"], #motion-toggle[aria-pressed="true"], #shortcuts-toggle[aria-pressed="true"], #nav-pad-toggle[aria-expanded="true"], #controls-help-toggle[aria-expanded="true"] { color: #ffda98; border-color: #f6ba7080; }
+#camera-toggle[aria-pressed="true"] { background: #2b1e3d; border-color: #ffcf87; }
 #mic-toggle[aria-pressed="true"] { color: #9de0bd; border-color: #9de0bd80; }
 #mic-toggle[data-state="standby"] { color: #ffda98; border-color: #f6ba7080; }
 #mic-toggle:not([data-state="off"]) .mic-slash { display: none; }
@@ -1038,8 +1039,9 @@ body.in-world .webgl-notice { top: 76px; }
   }
   .touch-controls[data-mode="pad"] #joystick,
   .touch-controls[data-mode="pad"] .touch-hint { display: none; }
-  .touch-controls[data-mode="pad"] .touch-mode-toggle {
-    width: auto; min-width: 112px; color: #ffda98; border-color: #f6ba7080;
+  .touch-controls[data-mode="pad"] .touch-mode-toggle,
+  .touch-mode-toggle[aria-pressed="true"] {
+    width: auto; min-width: 112px; color: #ffda98; border-color: #ffcf87; background: #2b1e3d;
   }
   .nav-pad {
     grid-row: 5; grid-column: 1 / -1; justify-self: stretch; align-self: end;
