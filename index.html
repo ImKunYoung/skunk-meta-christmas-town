@@ -291,10 +291,35 @@
             <div><h1 id="hud-title" class="brand-title" tabindex="-1" data-i18n="hud.brandTitle">Land of the Dead</h1><div class="eyebrow world-label" lang="es">TIERRA DE LOS MUERTOS</div></div>
           </div>
           <div class="presence">
+            <details id="hud-room-switcher" class="plaque hud-room-switcher">
+              <summary id="hud-room-trigger">
+                <span id="hud-room-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+                <span id="hud-room-label" class="hud-room-label" data-i18n="room.mainName">Main District</span>
+                <svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+              </summary>
+              <div class="hud-room-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
+                <div class="hud-room-popover-head">
+                  <strong id="hud-room-popover-title" class="hud-room-title" data-i18n="room.mainName">Main District</strong>
+                  <span id="hud-room-total-meta" class="room-total-meta" hidden></span>
+                </div>
+                <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
+                <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
+                <p id="hud-room-status" class="hud-room-status" role="status" aria-live="polite" hidden></p>
+                <p id="hud-room-error" class="room-slug-error" role="alert" hidden></p>
+                <div class="hud-room-divider" aria-hidden="true"></div>
+                <form id="hud-room-custom-form" class="room-custom-group" novalidate>
+                  <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
+                  <div class="room-custom-row">
+                    <input id="hud-room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
+                    <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
+                  </div>
+                </form>
+                <p class="hud-room-note" data-i18n="room.voicePersistNote">Voice and audio settings stay active when switching.</p>
+              </div>
+            </details>
             <details id="presence-menu" class="plaque presence-card">
               <summary><span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span> <span id="presence-status-sr" class="sr-only">Status: Active</span><span class="chevron" aria-hidden="true">⌄</span></summary>
               <div class="roster-popover">
-                <p id="hud-room-badge" class="hud-room-badge" hidden></p>
                 <div class="search-field roster-search">
                   <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
                   <input

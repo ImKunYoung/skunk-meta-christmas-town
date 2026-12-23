@@ -88,7 +88,6 @@ import {
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
-import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 import {
@@ -135,7 +134,10 @@ const roomList = get('room-list');
 const roomSlugInput = get('room-slug-input');
 const roomSlugApply = get('room-slug-apply');
 const roomSlugError = get('room-slug-error');
-const hudRoomBadge = get('hud-room-badge');
+const hudRoomSwitcher = get('hud-room-switcher');
+const hudRoomSummary = get('hud-room-trigger');
+const hudRoomLabel = get('hud-room-label');
+const hudRoomPopoverTitle = get('hud-room-popover-title');
 const visitorName = get('visitor-name');
 const roster = get('roster');
 const rosterSearchInput = get('roster-search');
@@ -675,6 +677,8 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
+let hudRoomController = null;
+let hudRoomInitPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let rosterRefreshTimer = null;
@@ -899,6 +903,28 @@ function applyLocale() {
   }
 }
 
+function setRoomSlugErrorState({ input, errorEl, message }) {
+  if (message) {
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    }
+    if (input) {
+      input.setAttribute('aria-invalid', 'true');
+      if (errorEl?.id) input.setAttribute('aria-describedby', errorEl.id);
+    }
+    return;
+  }
+  if (errorEl) {
+    errorEl.hidden = true;
+    errorEl.textContent = '';
+  }
+  if (input) {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  }
+}
+
 function formatRoomName(roomId) {
   if (!roomId || roomId === DEFAULT_ROOM_ID) return t('room.mainName');
   if (isOverflowRoomId(roomId)) {
@@ -915,14 +941,51 @@ function syncRoomUrl(roomId) {
   }
 }
 
+function ensureHudRoomSwitcher() {
+  if (hudRoomController) return Promise.resolve(hudRoomController);
+  if (hudRoomInitPromise) return hudRoomInitPromise;
+  hudRoomInitPromise = import('./hud-room-switcher.js')
+    .then(({ createHudRoomSwitcherController }) => {
+      hudRoomController = createHudRoomSwitcherController({
+        switcherEl: hudRoomSwitcher,
+        summaryEl: hudRoomSummary,
+        labelEl: hudRoomLabel,
+        titleEl: hudRoomPopoverTitle,
+        formatRoomName,
+        findNextOpenOverflowRoom,
+        onCancelReconnect: () => reconnect.cancel(),
+        onClosePopover: () =>
+          overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+        onPromoteSocket: promoteRoomSocket,
+        onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+        onShowToast: showToast,
+        onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+        getState: () => ({
+          hasSelf: Boolean(self),
+          sessionName,
+          activeRoomId,
+          roomSummary,
+          roomFetchFailed,
+        }),
+      });
+      return hudRoomController;
+    })
+    .catch(() => {
+      hudRoomInitPromise = null;
+      return null;
+    });
+  return hudRoomInitPromise;
+}
+
 function updateHudRoomBadge() {
-  if (!hudRoomBadge) return;
-  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
-    hudRoomBadge.textContent = t('room.hudBadge', { room: formatRoomName(activeRoomId) });
-    hudRoomBadge.hidden = false;
-  } else {
-    hudRoomBadge.hidden = true;
+  if (hudRoomController) {
+    hudRoomController.render();
+    return;
   }
+  const label = formatRoomName(activeRoomId);
+  if (hudRoomLabel) hudRoomLabel.textContent = label;
+  if (hudRoomPopoverTitle) hudRoomPopoverTitle.textContent = label;
+  hudRoomSummary?.setAttribute('aria-label', t('room.hudTriggerAria', { room: label }));
 }
 
 function findNextOpenOverflowRoom(summary) {
@@ -943,13 +1006,22 @@ function findNextOpenOverflowRoom(summary) {
   return null;
 }
 
-const roomChipReconciler = createRoomChipReconciler({
-  roomList,
-  focusFallback: roomSwitcherSummary,
-  onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
-  formatRoomName,
-  getFullLabel: () => t('room.chipFull'),
-});
+let roomChipReconciler = null;
+
+async function ensureRoomChipReconciler() {
+  if (roomChipReconciler) return roomChipReconciler;
+  const { createRoomChipReconciler } = await import('./room-switcher.js');
+  if (!roomChipReconciler) {
+    roomChipReconciler = createRoomChipReconciler({
+      roomList,
+      focusFallback: roomSwitcherSummary,
+      onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
+      formatRoomName,
+      getFullLabel: () => t('room.chipFull'),
+    });
+  }
+  return roomChipReconciler;
+}
 
 function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
@@ -977,6 +1049,7 @@ function renderRoomOccupancy() {
       roomOverflowNotice.hidden = true;
     }
     roomTotalMeta.hidden = true;
+    hudRoomController?.render();
     return;
   }
 
@@ -1056,13 +1129,23 @@ function renderRoomOccupancy() {
   if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
     chipRooms.push(nextOverflow);
   }
-  roomChipReconciler.render(chipRooms, activeRoomId);
+  if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
+  hudRoomController?.render();
+}
+
+function shouldPollRoomOccupancy() {
+  const arrivalOpen = !self && !arrival.hidden;
+  const hudPopoverOpen = Boolean(self && !hud.hidden && hudRoomSwitcher?.open);
+  return arrivalOpen || hudPopoverOpen;
 }
 
 async function fetchRoomOccupancy() {
-  if (self || arrival.hidden) return;
+  if (!shouldPollRoomOccupancy()) return;
   try {
-    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    const [res] = await Promise.all([
+      fetch('/api/rooms', { cache: 'no-store' }),
+      !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
+    ]);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
@@ -1083,17 +1166,17 @@ function stopOccupancyPolling() {
 }
 
 function scheduleOccupancyPoll(delayMs, token) {
-  if (token !== roomPollToken || self || arrival.hidden) return;
+  if (token !== roomPollToken || !shouldPollRoomOccupancy()) return;
   roomPollTimer = setTimeout(() => {
     roomPollTimer = null;
-    if (token !== roomPollToken || self || arrival.hidden) return;
+    if (token !== roomPollToken || !shouldPollRoomOccupancy()) return;
     void pollRoomOccupancy(token);
   }, delayMs);
 }
 
 async function pollRoomOccupancy(token) {
   await fetchRoomOccupancy();
-  if (token !== roomPollToken || self || arrival.hidden) return;
+  if (token !== roomPollToken || !shouldPollRoomOccupancy()) return;
   scheduleOccupancyPoll(roomFetchFailed ? ROOM_POLL_RETRY_MS : ROOM_POLL_INTERVAL_MS, token);
 }
 
@@ -2678,6 +2761,23 @@ const photoModeController = createPhotoModeController({
   },
 });
 
+overlayManager.register('room-switcher', {
+  element: hudRoomSwitcher,
+  trigger: hudRoomSummary,
+  isDetails: true,
+  onOpen: () => {
+    void ensureHudRoomSwitcher().then((ctrl) => {
+      if (!ctrl?.isSwitching()) ctrl?.clearError();
+      ctrl?.render();
+    });
+    startOccupancyPolling({ immediate: true });
+  },
+  onClose: () => {
+    stopOccupancyPolling();
+    if (!hudRoomController?.isSwitching()) hudRoomController?.clearError();
+  },
+});
+
 const soloBannerController = createSoloBannerController({
   element: soloWelcomeBanner,
 });
@@ -3994,7 +4094,9 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
   setNavPadOpen(false);
 }
 
-function arrive(packet, isReconnect = false) {
+function arrive(packet, options = false) {
+  const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
+  const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
   stopOccupancyPolling();
   void ensureWayfinding();
   resumeToken = packet.resumeToken ?? null;
@@ -4004,13 +4106,15 @@ function arrive(packet, isReconnect = false) {
     !isReconnect && requestedRoomOnJoin !== assignedRoomId && isOverflowRoomId(assignedRoomId);
   activeRoomId = assignedRoomId;
   syncRoomUrl(activeRoomId);
-  updateHudRoomBadge();
   setChatEnabled(true);
-  if (isReconnect) {
+  const preservedQuietMode = isRoomSwitch ? quietMode : false;
+  const preservedMicActive = isRoomSwitch && micState === 'on';
+  if (isReconnect || isRoomSwitch) {
     resetSessionState({ preserveCameraMode: true });
     if (
-      micMessageKey === 'voice.pausedReconnecting' ||
-      micMessageKey === 'voice.unavailableReconnecting'
+      isReconnect &&
+      (micMessageKey === 'voice.pausedReconnecting' ||
+        micMessageKey === 'voice.unavailableReconnecting')
     ) {
       showMic('off', '', null);
     }
@@ -4019,19 +4123,44 @@ function arrive(packet, isReconnect = false) {
     setTouchMode('joystick');
     setNavPadOpen(false);
   }
+  if (isRoomSwitch) {
+    rosterRows.clear();
+    clearRosterSearch();
+    roster.replaceChildren();
+    clearChatTarget();
+    renderedChatKeys.clear();
+    clearChatStatus();
+    chatLog.replaceChildren();
+    chatEmpty.hidden = false;
+    resetUnread();
+    districtMap?.clearWaypoint();
+  }
   self = {
     ...packet.self,
     status: normalizePresenceStatus(packet.self?.status),
     afk: Boolean(packet.self?.afk),
   };
-  quietMode = Boolean(self.quietMode);
+  if (!isRoomSwitch) {
+    quietMode = Boolean(self.quietMode);
+    blockedPeers.clear();
+  } else {
+    quietMode = preservedQuietMode;
+    self.quietMode = preservedQuietMode;
+    if (preservedMicActive) self.mic = true;
+  }
   void ensureChatFormat();
-  blockedPeers.clear();
   if (Array.isArray(packet.blockedIds)) {
     for (const blockedId of packet.blockedIds) {
       if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
         blockedPeers.add(blockedId);
       }
+    }
+  }
+  if (isRoomSwitch && socket?.readyState === WebSocket.OPEN) {
+    if (quietMode) socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
+    if (preservedMicActive) socket.send(JSON.stringify({ type: 'mic', enabled: true }));
+    for (const blockedId of blockedPeers) {
+      socket.send(JSON.stringify({ type: 'block_peer', targetId: blockedId, blocked: true }));
     }
   }
   voice?.setQuietMode?.(quietMode);
@@ -4075,7 +4204,15 @@ function arrive(packet, isReconnect = false) {
   updatePlace();
   void ensureDistrictMap();
   districtMap?.syncProgress();
-  if (!isReconnect) {
+  if (isRoomSwitch) {
+    world.setYaw(self.angle);
+    hideConnectionBanner();
+    overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
+    hudRoomController?.handleRoomSwitched({ roomId: activeRoomId, autoOverflowed });
+    districtMap?.syncVisitors();
+  } else if (!isReconnect) {
+    void ensureHudRoomSwitcher();
+    updateHudRoomBadge();
     world.setYaw(self.angle);
     if (pendingInvite) {
       pendingInvite = null;
@@ -4106,6 +4243,7 @@ function arrive(packet, isReconnect = false) {
       requestMicToggle();
     }
   } else {
+    updateHudRoomBadge();
     showConnectionBanner(
       'reconnected',
       { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
@@ -4143,6 +4281,7 @@ function showMic(state, message = '', messageKey = null) {
 }
 
 function disconnectSocket(sendLeave = false) {
+  hudRoomController?.cancelPendingSwitch();
   const current = socket;
   socket = undefined;
   if (!current) return;
@@ -4199,6 +4338,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearInput();
   releaseLook();
   disconnectSocket(false);
+  hudRoomController?.clearError();
+  hudRoomController?.clearInput();
   setPadRun(false);
   setTouchMode('joystick');
   resumeToken = null;
@@ -4408,6 +4549,32 @@ function ensurePrejoinVoice() {
   return initVoiceForConnection(null, { prejoin: true });
 }
 
+function promoteRoomSocket(connection, targetRoomId, packet) {
+  const previousSocket = socket;
+  socket = connection;
+  resumeToken = null;
+  requestedRoomOnJoin = targetRoomId;
+  activeRoomId = targetRoomId;
+  syncRoomUrl(activeRoomId);
+  if (previousSocket && previousSocket !== connection) {
+    if (previousSocket.readyState === WebSocket.OPEN) {
+      previousSocket.send(JSON.stringify({ type: 'leave' }));
+    }
+    if (
+      previousSocket.readyState === WebSocket.OPEN ||
+      previousSocket.readyState === WebSocket.CONNECTING
+    ) {
+      previousSocket.close(1000);
+    }
+  }
+  bindRoomSocketEvents(connection);
+  if (voice) voice.rebind(connection);
+  else void initVoiceForConnection(connection);
+  updateVoiceButton();
+  reconnect.markConnected();
+  arrive(packet, { isReconnect: false, isRoomSwitch: true });
+}
+
 function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
@@ -4439,6 +4606,10 @@ function connectRoom(name, { isReconnect = false } = {}) {
     connection.send(JSON.stringify(payload));
   });
 
+  bindRoomSocketEvents(connection, { isReconnect });
+}
+
+function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
   connection.addEventListener('close', () => {
     if (connection !== socket) return;
     socket = undefined;

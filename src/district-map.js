@@ -24,7 +24,6 @@ export function isLiveRegionElement(el) {
   return role === 'status' || role === 'alert';
 }
 
-export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
 export {
   matchesEventSearch,
   matchesSearchFields,
@@ -34,6 +33,7 @@ export {
   normalizeSearchQuery,
   resolveJournalEmptyKey,
 } from './search.js';
+export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
