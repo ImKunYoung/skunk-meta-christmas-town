@@ -537,6 +537,7 @@ let micMessageKey = null;
 let micTestState = 'off';
 let micTestMessage = '';
 let micTestMessageKey = null;
+let micRecoverySource = null;
 let speakerStatusKey = null;
 let speakerTestTimer;
 let voiceBlocked = false;
@@ -1328,7 +1329,10 @@ function renderMicTestUI() {
     return;
   }
   micTestStatus.hidden = false;
-  micTestStatus.dataset.tone = active ? 'active' : pending ? 'warning' : 'error';
+  if (active) micTestStatus.dataset.tone = 'active';
+  else if (pending) micTestStatus.dataset.tone = 'warning';
+  else if (micTestMessageKey === 'hud.micTestTimedOut') delete micTestStatus.dataset.tone;
+  else micTestStatus.dataset.tone = 'error';
   micTestStatus.textContent = noteText;
 }
 
@@ -1553,13 +1557,40 @@ function syncMicDescribedBy() {
 function hideMicRecovery() {
   const active = document.activeElement;
   if (!micRecovery.hidden && active && micRecovery.contains(active)) {
-    if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
+    if (
+      micRecoverySource === 'test' &&
+      audioSettings?.open &&
+      !micTestToggle.hidden &&
+      !micTestToggle.disabled
+    ) {
+      micTestToggle.focus({ preventScroll: true });
+    } else if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
       micButton.focus({ preventScroll: true });
     } else {
       focusWorld();
     }
   }
+  micRecoverySource = null;
   micRecovery.hidden = true;
+}
+
+function showMicRecoveryCard(messageKey, message, source) {
+  const guideKey = MIC_RECOVERY_GUIDES[messageKey];
+  const steps = t(guideKey);
+  delete micStatus.dataset.tone;
+  micStatus.textContent = '';
+  micRecoveryTitle.textContent = message;
+  micRecoverySteps.textContent = steps;
+  const hideRetry = messageKey === 'voice.unsupported';
+  if (hideRetry && document.activeElement === micRetryButton) {
+    micDismissButton.focus({ preventScroll: true });
+  }
+  micRetryButton.hidden = hideRetry;
+  micRecovery.dataset.reason = messageKey.slice('voice.'.length);
+  micRecoverySource = source;
+  micRecovery.hidden = false;
+  announcer.announceAssertive(`${message} ${steps}`, { dedupeKey: 'mic-status' });
+  syncMicDescribedBy();
 }
 
 function renderMicStatus() {
@@ -1574,22 +1605,8 @@ function renderMicStatus() {
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
-    const guideKey = micMessageKey ? MIC_RECOVERY_GUIDES[micMessageKey] : null;
-    if (guideKey) {
-      const steps = t(guideKey);
-      delete micStatus.dataset.tone;
-      micStatus.textContent = '';
-      micRecoveryTitle.textContent = activeMicMessage;
-      micRecoverySteps.textContent = steps;
-      const hideRetry = micMessageKey === 'voice.unsupported';
-      if (hideRetry && document.activeElement === micRetryButton) {
-        micDismissButton.focus({ preventScroll: true });
-      }
-      micRetryButton.hidden = hideRetry;
-      micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
-      micRecovery.hidden = false;
-      announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
-      syncMicDescribedBy();
+    if (micMessageKey && MIC_RECOVERY_GUIDES[micMessageKey]) {
+      showMicRecoveryCard(micMessageKey, activeMicMessage, 'live');
       return;
     }
     hideMicRecovery();
@@ -1597,6 +1614,10 @@ function renderMicStatus() {
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
+    return;
+  }
+  if (micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
+    showMicRecoveryCard(micTestMessageKey, t(micTestMessageKey), 'test');
     return;
   }
   hideMicRecovery();
@@ -3729,6 +3750,7 @@ function initVoiceForConnection(connection) {
           micTestMessage = message;
           micTestMessageKey = messageKey;
           renderMicTestUI();
+          renderMicStatus();
           if (state === 'on') {
             if (voice && savedMicDeviceId && !voice.inputDeviceId) {
               savedMicDeviceId = '';
@@ -3738,9 +3760,20 @@ function initVoiceForConnection(connection) {
           }
         },
         onPermissionChange(state) {
-          if (state === 'granted' && micMessageKey === 'voice.denied') {
+          if (state !== 'granted') return;
+          let cleared = false;
+          if (micMessageKey === 'voice.denied') {
             micMessage = '';
             micMessageKey = null;
+            cleared = true;
+          }
+          if (micTestMessageKey === 'voice.denied') {
+            micTestMessage = '';
+            micTestMessageKey = null;
+            renderMicTestUI();
+            cleared = true;
+          }
+          if (cleared) {
             renderMicStatus();
             announcer.announcePolite(t('voice.permissionRestored'), {
               dedupeKey: 'mic-permission',
@@ -4047,12 +4080,24 @@ micButton.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 micRetryButton.addEventListener('click', (event) => {
-  void voice?.toggle();
+  if (micRecoverySource === 'test') {
+    if (audioSettings && !audioSettings.open) overlayManager.open('audio-settings');
+    void voice?.startTest();
+  } else {
+    void voice?.toggle();
+  }
   releaseHudFocus(event);
 });
 micDismissButton.addEventListener('click', (event) => {
-  micMessage = '';
-  micMessageKey = null;
+  if (micRecoverySource !== 'test') {
+    micMessage = '';
+    micMessageKey = null;
+  }
+  if (micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
+    micTestMessage = '';
+    micTestMessageKey = null;
+    renderMicTestUI();
+  }
   renderMicStatus();
   releaseHudFocus(event);
 });
