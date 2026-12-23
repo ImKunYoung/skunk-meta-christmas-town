@@ -328,7 +328,9 @@ let requestedRoomOnJoin = activeRoomId;
 let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
+let roomPollToken = 0;
 const ROOM_POLL_INTERVAL_MS = 5_000;
+const ROOM_POLL_RETRY_MS = 15_000;
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
 
@@ -692,22 +694,36 @@ async function fetchRoomOccupancy() {
 }
 
 function stopOccupancyPolling() {
+  roomPollToken += 1;
   if (roomPollTimer !== null) {
-    clearInterval(roomPollTimer);
+    clearTimeout(roomPollTimer);
     roomPollTimer = null;
   }
 }
 
-function startOccupancyPolling() {
+function scheduleOccupancyPoll(delayMs, token) {
+  if (token !== roomPollToken || self || arrival.hidden) return;
+  roomPollTimer = setTimeout(() => {
+    roomPollTimer = null;
+    if (token !== roomPollToken || self || arrival.hidden) return;
+    void pollRoomOccupancy(token);
+  }, delayMs);
+}
+
+async function pollRoomOccupancy(token) {
+  await fetchRoomOccupancy();
+  if (token !== roomPollToken || self || arrival.hidden) return;
+  scheduleOccupancyPoll(roomFetchFailed ? ROOM_POLL_RETRY_MS : ROOM_POLL_INTERVAL_MS, token);
+}
+
+function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_INTERVAL_MS } = {}) {
   stopOccupancyPolling();
-  void fetchRoomOccupancy();
-  roomPollTimer = setInterval(() => {
-    if (self || arrival.hidden) {
-      stopOccupancyPolling();
-      return;
-    }
-    void fetchRoomOccupancy();
-  }, ROOM_POLL_INTERVAL_MS);
+  const token = roomPollToken;
+  if (immediate) {
+    void pollRoomOccupancy(token);
+  } else {
+    scheduleOccupancyPoll(initialDelayMs, token);
+  }
 }
 
 function hasStandableNear(x, north, nearFloor) {
@@ -2535,7 +2551,16 @@ function returnToLanding(statusKey, rawMessage = null) {
   entryButton.disabled = !worldLoaded;
   entryStatus.classList.remove('is-error');
   setEntryStatus(statusKey, rawMessage);
-  startOccupancyPolling();
+  const serverUnavailable =
+    statusKey === 'status.connectionLost' || statusKey === 'status.unreachable';
+  if (serverUnavailable) {
+    roomSummary = null;
+    roomFetchFailed = true;
+    renderRoomOccupancy();
+    startOccupancyPolling({ immediate: false, initialDelayMs: ROOM_POLL_RETRY_MS });
+  } else {
+    startOccupancyPolling();
+  }
   visitorName.focus({ preventScroll: true });
 }
 
