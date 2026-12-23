@@ -96,8 +96,9 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
 
   const bannerA = pageA.locator('#connection-banner');
   await bannerA.waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal(await bannerA.getAttribute('role'), 'status');
-  assert.equal(await bannerA.getAttribute('aria-live'), 'polite');
+  assert.equal(await bannerA.getAttribute('role'), 'region');
+  assert.equal(await bannerA.getAttribute('aria-label'), 'Connection status');
+  assert.equal(await bannerA.getAttribute('aria-live'), null);
   assert.equal(await pageA.locator('#hud').isVisible(), true);
   assert.equal(await pageA.locator('#arrival').isVisible(), false);
   assert.equal(
@@ -179,7 +180,10 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
       () => {
         const b = document.querySelector('#connection-banner');
         const btn = document.querySelector('#retry-connect');
-        return b?.dataset.state === 'offline' || (btn && !btn.disabled);
+        return (
+          b?.dataset.state === 'offline' ||
+          (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true')
+        );
       },
       null,
       { timeout: 20_000 },
