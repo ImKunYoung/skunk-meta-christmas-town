@@ -30,6 +30,11 @@ import {
   createWonderlandFireflies,
 } from './particles.js';
 import { createTransitSystem } from './transit.js';
+import {
+  shouldShowVoiceRangeHalo,
+  VOICE_HALO_INNER_RADIUS,
+  VOICE_HALO_OUTER_RADIUS,
+} from './voice-range.js';
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;
@@ -1118,6 +1123,7 @@ export function createWorld(canvas, names, initialGraphics) {
     pixelRatio: renderer.getPixelRatio(),
     graphicsPreset: graphics.preset,
     bloom: graphics.bloom,
+    voiceRangeHalo: getVoiceRangeHaloState(),
   });
 
   const scene = new THREE.Scene();
@@ -1152,6 +1158,38 @@ export function createWorld(canvas, names, initialGraphics) {
 
   const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
+  let voiceRangeHalo = null;
+  let voiceRangeHaloPromise = null;
+  let voiceRangeState = {
+    micState: 'off',
+    photoMode: false,
+    reducedMotion: false,
+  };
+  const emptyVoiceRangeState = () => ({
+    visible: false,
+    standby: voiceRangeState.micState === 'standby',
+    reducedMotion: voiceRangeState.reducedMotion,
+    innerRadius: VOICE_HALO_INNER_RADIUS,
+    outerRadius: VOICE_HALO_OUTER_RADIUS,
+    x: 0,
+    y: 0,
+    z: 0,
+    innerScale: 1,
+  });
+  function getVoiceRangeHaloState() {
+    return voiceRangeHalo ? voiceRangeHalo.getState() : emptyVoiceRangeState();
+  }
+  function ensureVoiceRangeHalo() {
+    if (voiceRangeHalo || voiceRangeHaloPromise) return;
+    voiceRangeHaloPromise = import('./voice-range-halo.js')
+      .then(({ createVoiceRangeHalo }) => {
+        voiceRangeHalo = createVoiceRangeHalo();
+        scene.add(voiceRangeHalo.group);
+      })
+      .catch(() => {
+        voiceRangeHaloPromise = null;
+      });
+  }
   let fountainSparkles = null;
   let transitSystem = null;
   let npcSystem = null;
@@ -1335,6 +1373,28 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalQuietMode(enabled) {
       localAvatar?.setQuietMode?.(enabled);
     },
+    setVoiceRangeHalo({ micState, photoMode, reducedMotion } = {}) {
+      if (micState !== undefined) voiceRangeState.micState = micState;
+      if (photoMode !== undefined) voiceRangeState.photoMode = Boolean(photoMode);
+      if (reducedMotion !== undefined) voiceRangeState.reducedMotion = Boolean(reducedMotion);
+      const visible = shouldShowVoiceRangeHalo({
+        micState: voiceRangeState.micState,
+        photoMode: voiceRangeState.photoMode,
+        hasPlayer: hadPlayer,
+      });
+      if (visible) {
+        ensureVoiceRangeHalo();
+      } else if (voiceRangeHalo) {
+        voiceRangeHalo.update({
+          player: null,
+          visible: false,
+          standby: voiceRangeState.micState === 'standby',
+          reducedMotion: voiceRangeState.reducedMotion,
+        });
+      }
+      return getVoiceRangeHaloState();
+    },
+    getVoiceRangeHaloState,
     captureFrame() {
       if (contextLost) return Promise.resolve(null);
       renderer.info.reset();
@@ -1476,6 +1536,17 @@ export function createWorld(canvas, names, initialGraphics) {
       actors.clear();
       localAvatar?.dispose();
       localAvatar = null;
+      voiceRangeState = {
+        ...voiceRangeState,
+        micState: 'off',
+        photoMode: false,
+      };
+      voiceRangeHalo?.update({
+        player: null,
+        visible: false,
+        standby: false,
+        reducedMotion: voiceRangeState.reducedMotion,
+      });
       yaw = 0;
       pitch = START_PITCH;
       sitting = false;
@@ -1684,6 +1755,19 @@ export function createWorld(canvas, names, initialGraphics) {
         localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
         localAvatar.animate(camera, width, height, dt);
       }
+      const haloVisible = shouldShowVoiceRangeHalo({
+        micState: voiceRangeState.micState,
+        photoMode: voiceRangeState.photoMode,
+        hasPlayer: Boolean(player),
+      });
+      if (haloVisible) ensureVoiceRangeHalo();
+      voiceRangeHalo?.update({
+        player,
+        visible: haloVisible,
+        standby: voiceRangeState.micState === 'standby',
+        ambientTime,
+        reducedMotion: voiceRangeState.reducedMotion || ambientDt === 0,
+      });
       actors.animate(camera, width, height, dt);
       renderer.info.reset();
       renderScene(dt);
