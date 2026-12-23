@@ -23,3 +23,26 @@ export function isPresenceDimmed(status, afk = false) {
   const effective = resolveEffectivePresence(status, afk);
   return effective === 'away' || effective === 'afk';
 }
+
+export function projectVisitorAvailability(
+  player,
+  { own = false, blocked = false, isBlocked = null, blockedPeers = null } = {},
+) {
+  const peerId = player?.id;
+  const isPeerBlocked =
+    !own &&
+    Boolean(
+      blocked ||
+        (typeof isBlocked === 'function' ? isBlocked(peerId) : false) ||
+        (peerId !== undefined && peerId !== null && blockedPeers?.has?.(peerId)),
+    );
+  const quiet = Boolean(player?.quietMode);
+  const actionable = Boolean(player) && !own && !isPeerBlocked;
+  return {
+    blocked: isPeerBlocked,
+    quiet,
+    canLocate: actionable,
+    canJump: actionable && !quiet,
+    canMessage: actionable && !quiet,
+  };
+}

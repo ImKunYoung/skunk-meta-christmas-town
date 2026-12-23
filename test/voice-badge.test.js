@@ -142,7 +142,7 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
   assert.match(css, /\.roster-action\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/);
   assert.match(
     css,
-    /@media \(pointer: coarse\)[\s\S]*?\.roster-action\s*\{[^}]*min-height:\s*36px;/,
+    /@media \(pointer: coarse\)[\s\S]*?\.roster-action\s*\{[^}]*min-height:\s*44px;/,
   );
 
   assert.match(mainJs, /from '\.\/voice-badge\.js'/);
