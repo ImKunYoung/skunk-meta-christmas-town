@@ -356,7 +356,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .settings-actions > button {
   width: 100%; justify-content: flex-start; gap: 8px;
   padding: 8px 10px; border-radius: 8px;
-  background: #140e20c4; border: 1px solid #e9b2862e;
+  background: #140e20; border: 1px solid #e9b2862e;
   box-shadow: none; color: var(--cream); font-size: 12px;
   white-space: nowrap;
 }
@@ -715,6 +715,7 @@ body.in-world .webgl-notice { top: 76px; }
   .controls, #nav-pad-toggle, #shortcuts-toggle { display: none; }
   .presence-card summary,
   .audio-quick-group > button,
+  #quiet-toggle,
   .audio-settings summary,
   #leave {
     min-width: 44px; min-height: 44px; justify-content: center;

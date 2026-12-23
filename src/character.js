@@ -166,7 +166,12 @@ function applyVoiceDataset(label, { mic = false, speaking = false, muted = false
 
 function applyQuietDataset(label, quietMode = false) {
   if (!label.dataset) return;
-  const nextQuiet = String(Boolean(quietMode));
+  const active = Boolean(quietMode);
+  const nextQuiet = String(active);
+  const badge = label.querySelector?.('.avatar-quiet-badge');
+  const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
+  if (badge) badge.hidden = !active;
+  if (badgeText) badgeText.textContent = active ? t('hud.quietBadge') : '';
   if (label.dataset.quiet !== nextQuiet) {
     label.dataset.quiet = nextQuiet;
     invalidateNameplateSize(label);
@@ -175,7 +180,7 @@ function applyQuietDataset(label, quietMode = false) {
 
 function refreshQuietBadgeLocale(label) {
   const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
-  if (badgeText) {
+  if (badgeText && label.dataset?.quiet === 'true') {
     badgeText.textContent = t('hud.quietBadge');
     invalidateNameplateSize(label);
   }
@@ -192,9 +197,10 @@ function createNameplateLabel(names, player) {
     nameText.textContent = player.name;
     const quietBadge = document.createElement('span');
     quietBadge.className = 'avatar-quiet-badge';
+    quietBadge.hidden = !player.quietMode;
     const quietText = document.createElement('span');
     quietText.className = 'avatar-quiet-badge-text';
-    quietText.textContent = t('hud.quietBadge');
+    quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
     quietBadge.append(voiceIcon('icon-quiet', 'quiet-icon'), quietText);
     label.append(
       nameText,

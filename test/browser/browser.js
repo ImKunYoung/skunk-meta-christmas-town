@@ -370,6 +370,9 @@ async function localeOptionContrast() {
       [1280, 800, 'desktop-1280x800'],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = true;
+      });
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
       await page.locator('#hud-locale-toggle').dispatchEvent('click');
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'ko', tag);
@@ -755,13 +758,13 @@ async function districtTour() {
     { timeout },
   );
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
 
-  // Keyboard-focused HUD controls should blur on Escape so Enter opens chat.
+  // Keyboard-focused HUD controls should return focus to #world on Escape so Enter opens chat.
   await a.page.locator('#audio-toggle').focus();
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   await a.page.keyboard.press('Enter');
   await a.page.waitForFunction(
     () => document.activeElement === document.querySelector('#chat-input'),
@@ -805,7 +808,7 @@ async function districtTour() {
   assert.equal(await coordinate(a.page, 'cy'), northBeforeChat);
   await a.page.getByRole('textbox', { name: 'Message' }).fill('');
   await a.page.keyboard.press('Escape');
-  assert.equal(await a.page.evaluate(() => document.activeElement.id), '');
+  assert.equal(await a.page.evaluate(() => document.activeElement.id), 'world');
   console.log(
     `First-person chat: Enter focused chat and released ${chatCapture ? 'pointer lock' : 'look controls'}; typing did not move the visitor; Escape blurred chat.`,
   );
