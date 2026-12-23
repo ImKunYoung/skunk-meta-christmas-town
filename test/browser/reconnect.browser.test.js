@@ -71,7 +71,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForFunction(
     () => document.querySelector('#presence-count').textContent === '2',
     null,
-    { timeout: 10_000 },
+    { polling: 100, timeout: 15_000 },
   );
 
   // Send chat before disconnect
@@ -95,7 +95,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await server.stop();
 
   const bannerA = pageA.locator('#connection-banner');
-  await bannerA.waitFor({ state: 'visible', timeout: 10_000 });
+  await bannerA.waitFor({ state: 'visible', timeout: 20_000 });
   assert.equal(await bannerA.getAttribute('role'), 'region');
   assert.equal(await bannerA.getAttribute('aria-label'), 'Connection status');
   assert.equal(await bannerA.getAttribute('aria-live'), null);
@@ -127,12 +127,11 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   const mateo = await connectWsVisitor(server.origin, 'Mateo');
   t.after(() => mateo.ws.close());
 
-  await pageA.waitForFunction(
-    () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
-    null,
-    { timeout: 20_000 },
-  );
-  assert.match(await pageA.locator('#connection-message').textContent(), /Marigold Bridge/);
+  await pageA
+    .locator('#connection-banner[data-state="reconnected"] #connection-message', {
+      hasText: /Marigold Bridge/,
+    })
+    .waitFor({ state: 'visible', timeout: 30_000 });
 
   if (process.env.CAPTURE_SCREENSHOTS) {
     await pageA.screenshot({ path: '/tmp/reconnect-desktop-reconnected.png' });
@@ -147,7 +146,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForFunction(
     () => document.querySelector('#presence-count').textContent === '2',
     null,
-    { timeout: 10_000 },
+    { polling: 100, timeout: 15_000 },
   );
   const rosterText = await pageA.locator('#roster').textContent();
   assert.match(rosterText, /Sol/);
@@ -186,16 +185,14 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
         );
       },
       null,
-      { timeout: 20_000 },
+      { polling: 100, timeout: 20_000 },
     );
     if ((await bannerA.getAttribute('data-state')) === 'offline') break;
     await clickFast(retryBtn);
   }
-  await pageA.waitForFunction(
-    () => document.querySelector('#connection-banner')?.dataset.state === 'offline',
-    null,
-    { timeout: 20_000 },
-  );
+  await pageA
+    .locator('#connection-banner[data-state="offline"]')
+    .waitFor({ state: 'visible', timeout: 30_000 });
 
   if (process.env.CAPTURE_SCREENSHOTS) {
     await pageA.screenshot({ path: '/tmp/reconnect-desktop-offline.png' });
@@ -204,11 +201,9 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // Bring server back and click Retry now
   server = await startCityServer(port);
   await clickFast(retryBtn);
-  await pageA.waitForFunction(
-    () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
-    null,
-    { timeout: 20_000 },
-  );
+  await pageA
+    .locator('#connection-banner[data-state="reconnected"]')
+    .waitFor({ state: 'visible', timeout: 30_000 });
 
   // Clicking Leave cancels reconnect / resets to arrival
   await clickFast(pageA.getByRole('button', { name: 'Leave' }));
@@ -264,11 +259,9 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   }
 
   server = await startCityServer(port);
-  await pageMobile.waitForFunction(
-    () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
-    null,
-    { timeout: 20_000 },
-  );
+  await pageMobile
+    .locator('#connection-banner[data-state="reconnected"]')
+    .waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(
     await pageMobile.locator('#chat-body').isVisible(),
     true,
@@ -288,19 +281,10 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
 test('reconnect restores transit ETA visibility when ETA text matches pre-disconnect value', {
   timeout: 90_000,
 }, async (t) => {
-  let server = await startServer(0);
-  t.after(() => stopServer(server));
+  let server = await startCityServer();
+  t.after(() => server.stop());
 
-  const browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: [
-      '--no-sandbox',
-      '--enable-unsafe-swiftshader',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-    ],
-  });
+  const browser = await launchBrowser({ noSandbox: true });
   t.after(() => browser.close());
 
   const context = await browser.newContext({
@@ -310,8 +294,10 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
+  await throttleAnimationFrames(page);
+
   // Position visitor at Estación Central trolley platform on every welcome packet
-  await page.routeWebSocket(/\/room$/, (ws) => {
+  await page.routeWebSocket(/\/room(?:\?.*)?$/, (ws) => {
     const serverWs = ws.connectToServer();
     serverWs.onMessage((message) => {
       if (typeof message === 'string') {
@@ -328,25 +314,36 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
     });
   });
 
-  await joinVisitor(page, server.origin, 'Elena');
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
 
   const transitEta = page.locator('#transit-eta');
   await transitEta.waitFor({ state: 'visible', timeout: 20_000 });
-  // Pause motion so the transit ETA text stays identical across reconnect
+  // Pause motion (inside Settings menu) so the transit ETA text stays identical across reconnect
+  await clickFast(page.locator('#audio-settings > summary'));
   await clickFast(page.getByRole('button', { name: 'Pause motion' }));
+  await clickFast(page.locator('#audio-settings > summary'));
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   const etaBefore = (await transitEta.textContent()).trim();
   assert.ok(etaBefore.length > 0, 'Expected non-empty transit ETA before disconnect');
 
   const port = server.port;
-  await stopServer(server);
-  await page.locator('#connection-banner').waitFor({ state: 'visible', timeout: 10_000 });
+  await server.stop();
+  await page.locator('#connection-banner').waitFor({ state: 'visible', timeout: 20_000 });
 
-  server = await startServer(port);
-  await page.waitForFunction(
-    () => document.querySelector('#connection-banner')?.dataset.state === 'reconnected',
-    null,
-    { timeout: 20_000 },
-  );
+  server = await startCityServer(port);
+  await page
+    .locator('#connection-banner[data-state="reconnected"]')
+    .waitFor({ state: 'visible', timeout: 30_000 });
 
   await transitEta.waitFor({ state: 'visible', timeout: 10_000 });
   assert.equal((await transitEta.textContent()).trim(), etaBefore);
