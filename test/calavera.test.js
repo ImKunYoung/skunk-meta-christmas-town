@@ -15,6 +15,7 @@ import {
   torsoGeo,
 } from '../src/calavera.js';
 import { createCharacter, createCharacterSystem } from '../src/character.js';
+import { invalidateNameplateSize, positionNameplate } from '../src/nameplate.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
@@ -761,5 +762,231 @@ test('createCharacterSystem initializes and updates voice dataset attributes via
     assert.doesNotThrow(() =>
       sys.setVoice('missing-id', { mic: true, speaking: true, muted: false }),
     );
+  });
+});
+
+test('cached nameplate dimensions eliminate steady-state layout reads and forced reflows across moving frames', () => {
+  withMockDom({ offsetWidth: 140, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const npcSys = createNpcSystem(scene, dom.namesContainer);
+    const charSys = createCharacterSystem(scene, dom.namesContainer);
+
+    // Pick 4 stationary NPCs and place them at an isolated cluster within 15m in front of camera
+    const agents = npcSys.getAgents();
+    const stationaryAgents = agents.filter((a) => a.def.path.length < 2 || a.def.speed <= 0.05);
+    assert.ok(stationaryAgents.length >= 4, 'expected at least 4 stationary NPCs');
+    const visibleNpcs = new Set(stationaryAgents.slice(0, 4));
+    const camBaseX = 500;
+    const camBaseY = 1.64;
+    const camBaseZ = 500;
+
+    let visibleIdx = 0;
+    for (const a of visibleNpcs) {
+      a.x = camBaseX + (visibleIdx - 1.5) * 1.4;
+      a.north = -(camBaseZ - 6);
+      a.floor = 0;
+      visibleIdx += 1;
+    }
+
+    // Add 12 remote visitors within 30m in front of camera, 4 with active chat bubbles
+    for (let i = 0; i < 12; i++) {
+      charSys.add({
+        id: `plaza-v-${i}`,
+        name: `Visitor ${i}`,
+        color: '#f59e0b',
+        x: camBaseX + ((i % 4) - 1.5) * 1.5,
+        north: -(camBaseZ - 8 - Math.floor(i / 4) * 2),
+        floor: 0,
+        angle: 0,
+      });
+      if (i < 4) {
+        charSys.showBubble(`plaza-v-${i}`, `Hola ${i}`, 'chat');
+      }
+    }
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(camBaseX, camBaseY, camBaseZ);
+    camera.lookAt(camBaseX, 1.5, camBaseZ - 10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // Frame 1: first visible frame measures each of the 16 visible nameplates once
+    dom.resetLayoutMetrics();
+    dom.resetDomWrites();
+    npcSys.update(0.016, 0, camera, 1280, 720);
+    charSys.animate(camera, 1280, 720, 1 / 60);
+
+    const visibleNpcLabels = agents.filter((a) => !a.label.hidden).length;
+    const visibleVisitorLabels = [...charSys.getActors().values()].filter(
+      (a) => !a.label.hidden,
+    ).length;
+    assert.equal(visibleNpcLabels, 4, 'expected 4 visible NPC nameplates');
+    assert.equal(visibleVisitorLabels, 12, 'expected 12 visible visitor nameplates');
+    assert.equal(dom.getLayoutReads(), 32, 'Frame 1 should measure 16 visible labels (32 reads)');
+    assert.equal(dom.getForcedReflows(), 16, 'Frame 1 should trigger 16 initial forced reflows');
+
+    // Frames 2..10: camera moves every frame so transforms are actively rewritten,
+    // yet cached dimensions must produce 0 layout reads and 0 forced reflows.
+    dom.resetLayoutMetrics();
+    dom.resetDomWrites();
+    for (let f = 1; f <= 9; f++) {
+      camera.position.set(camBaseX + f * 0.15, camBaseY, camBaseZ - f * 0.05);
+      camera.lookAt(camBaseX, 1.5, camBaseZ - 10);
+      camera.updateMatrixWorld();
+      npcSys.update(0.016 * (f + 1), 0, camera, 1280, 720);
+      charSys.animate(camera, 1280, 720, 1 / 60);
+    }
+
+    assert.ok(
+      dom.getTransformWrites() > 0,
+      'moving camera frames must still update nameplate transforms',
+    );
+    assert.equal(
+      dom.getLayoutReads(),
+      0,
+      'steady moving frames must perform 0 offsetWidth/offsetHeight reads',
+    );
+    assert.equal(
+      dom.getForcedReflows(),
+      0,
+      'steady moving frames must trigger 0 forced synchronous layouts',
+    );
+  });
+});
+
+test('NPC refreshLocale() invalidates cached nameplate dimensions and re-measures on next visible frame', () => {
+  withMockDom({ offsetWidth: 100, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const npcSys = createNpcSystem(scene, dom.namesContainer);
+    const target = npcSys.getAgents().find((a) => a.def.path.length < 2 || a.def.speed <= 0.05);
+    assert.ok(target, 'expected a stationary NPC');
+
+    // Place target at an isolated coordinate so only this NPC is within 15m of the camera
+    target.x = 500;
+    target.north = -500;
+    target.floor = 0;
+
+    // Place camera so target is near the left edge of the viewport where width affects clamping
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(target.x + 5.4, target.floor + 1.64, -target.north + 5);
+    camera.lookAt(target.x + 5.4, target.floor + 1.64, -target.north);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // Frame 1: measure initial 100x24 width -> clamped minX = 8 + 50 = 58
+    dom.resetLayoutMetrics();
+    npcSys.update(0.016, 0, camera, 1280, 720);
+    assert.equal(target.label.hidden, false);
+    assert.match(target.label.style.transform, /^translate3d\(58px,/);
+
+    // Subsequent frame without locale refresh -> 0 reads
+    dom.resetLayoutMetrics();
+    npcSys.update(0.032, 0, camera, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 0);
+
+    // Locale refresh invalidates cached dimensions; simulate wider translated label (180px)
+    npcSys.refreshLocale();
+    target.label.offsetWidth = 180;
+    dom.resetLayoutMetrics();
+    npcSys.update(0.048, 0, camera, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2, 'expected re-measurement after refreshLocale()');
+    // New clamped minX = 8 + 90 = 98
+    assert.match(target.label.style.transform, /^translate3d\(98px,/);
+
+    // Following frame uses newly cached 180px width with 0 reads
+    dom.resetLayoutMetrics();
+    npcSys.update(0.064, 0, camera, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 0);
+  });
+});
+
+test('visitor setVoice() invalidates cached nameplate dimensions only when voice dataset changes', () => {
+  withMockDom({ offsetWidth: 100, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const charSys = createCharacterSystem(scene, dom.namesContainer);
+    const singleChar = createCharacter(
+      scene,
+      dom.namesContainer,
+      makeVisitor(1, { id: 'solo', x: -5.4, north: 5, floor: 0 }),
+    );
+    charSys.add(makeVisitor(0, { id: 'batched', x: -5.4, north: 5, floor: 0 }));
+
+    const batchedLabel = charSys.getActors().get('batched').label;
+    const soloLabel = dom.appended[0];
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 0);
+    camera.lookAt(0, 1.64, -5);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // Frame 1: measure both labels (100x24 -> left-edge clamped minX = 8 + 50 = 58)
+    dom.resetLayoutMetrics();
+    charSys.animate(camera, 1280, 720, 1 / 60);
+    singleChar.animate(camera, 1280, 720, 1 / 60);
+    assert.equal(dom.getLayoutReads(), 4);
+    assert.match(batchedLabel.style.transform, /^translate3d\(58px,/);
+    assert.match(soloLabel.style.transform, /^translate3d\(58px,/);
+
+    // Calling setVoice() with unchanged state must NOT invalidate cached sizes
+    charSys.setVoice('batched', { mic: false, speaking: false, muted: false });
+    singleChar.setVoice({ mic: false, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    charSys.animate(camera, 1280, 720, 1 / 60);
+    singleChar.animate(camera, 1280, 720, 1 / 60);
+    assert.equal(dom.getLayoutReads(), 0, 'no-op setVoice() must not invalidate cached size');
+
+    // Enabling mic changes dataset.mic -> invalidates cache -> re-measures wider label (140px)
+    batchedLabel.offsetWidth = 140;
+    soloLabel.offsetWidth = 140;
+    charSys.setVoice('batched', { mic: true, speaking: false, muted: false });
+    singleChar.setVoice({ mic: true, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    charSys.animate(camera, 1280, 720, 1 / 60);
+    singleChar.animate(camera, 1280, 720, 1 / 60);
+    assert.equal(dom.getLayoutReads(), 4, 'changed setVoice() must re-measure both labels');
+    // New clamped minX = 8 + 70 = 78
+    assert.match(batchedLabel.style.transform, /^translate3d\(78px,/);
+    assert.match(soloLabel.style.transform, /^translate3d\(78px,/);
+
+    // Subsequent frame reuses newly cached 140px width with 0 reads
+    dom.resetLayoutMetrics();
+    charSys.animate(camera, 1280, 720, 1 / 60);
+    singleChar.animate(camera, 1280, 720, 1 / 60);
+    assert.equal(dom.getLayoutReads(), 0);
+  });
+});
+
+test('positionNameplate does not cache zero dimensions and preserves fallback and edge clamping', () => {
+  withMockDom((dom) => {
+    const label = document.createElement('span');
+
+    // With 0x0 mock metrics, fallback 190x24 applies: minX = 8 + 95 = 103, minY = 8 + 24 = 32
+    positionNameplate(label, { x: -0.99, y: 0.99, z: 0 }, 1280, 720);
+    assert.equal(label.style.transform, 'translate3d(103px,32px,0) translate(-50%,-100%)');
+
+    // Because 0x0 was NOT cached, once real positive dimensions appear they are measured and cached
+    label.offsetWidth = 120;
+    label.offsetHeight = 28;
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0.99, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2);
+    // Clamped with 120x28: minX = 8 + 60 = 68, minY = 8 + 28 = 36
+    assert.equal(label.style.transform, 'translate3d(68px,36px,0) translate(-50%,-100%)');
+
+    // Bottom-right clamping with cached 120x28: maxX = 1280 - 8 - 60 = 1212, maxY = 720 - 8 = 712
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: 0.99, y: -0.99, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 0, 'cached positive dimensions should not re-read layout');
+    assert.equal(label.style.transform, 'translate3d(1212px,712px,0) translate(-50%,-100%)');
+
+    // Explicit invalidation forces a single re-measurement on next visible frame
+    invalidateNameplateSize(label);
+    label.offsetWidth = 160;
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: 0.99, y: -0.99, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2);
+    // maxX = 1280 - 8 - 80 = 1192
+    assert.equal(label.style.transform, 'translate3d(1192px,712px,0) translate(-50%,-100%)');
   });
 });

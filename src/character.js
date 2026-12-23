@@ -25,6 +25,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
+import { invalidateNameplateSize } from './nameplate.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
 const ringTone = new MeshStandardMaterial({
@@ -146,9 +147,20 @@ function applyVoiceDataset(label, { mic = false, speaking = false, muted = false
   const nextMic = String(Boolean(mic));
   const nextMuted = String(Boolean(muted));
   const nextSpeaking = String(Boolean(mic && speaking && !muted));
-  if (label.dataset.mic !== nextMic) label.dataset.mic = nextMic;
-  if (label.dataset.muted !== nextMuted) label.dataset.muted = nextMuted;
-  if (label.dataset.speaking !== nextSpeaking) label.dataset.speaking = nextSpeaking;
+  let changed = false;
+  if (label.dataset.mic !== nextMic) {
+    label.dataset.mic = nextMic;
+    changed = true;
+  }
+  if (label.dataset.muted !== nextMuted) {
+    label.dataset.muted = nextMuted;
+    changed = true;
+  }
+  if (label.dataset.speaking !== nextSpeaking) {
+    label.dataset.speaking = nextSpeaking;
+    changed = true;
+  }
+  if (changed) invalidateNameplateSize(label);
 }
 
 function createNameplateLabel(names, player) {
