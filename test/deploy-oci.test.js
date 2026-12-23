@@ -79,15 +79,21 @@ async function createHarness({ curlScript = 'exit 0', extraStubs = {} } = {}) {
     binDir,
     releasesDir,
     currentLink: path.join(homeDir, 'coco', 'current'),
-    async run(sha, expectedSha256, envOverrides = {}) {
+    orderFile: path.join(homeDir, 'coco', 'current-release-order'),
+    async run(sha, expectedSha256, envOverrides = {}, releaseOrder = undefined) {
       const env = {
         ...process.env,
         HOME: homeDir,
         PATH: `${binDir}:${process.env.PATH}`,
         ...envOverrides,
       };
-      const args =
-        expectedSha256 === undefined ? [deployScript, sha] : [deployScript, sha, expectedSha256];
+      const args = [deployScript, sha];
+      if (expectedSha256 !== undefined) {
+        args.push(expectedSha256);
+      }
+      if (releaseOrder !== undefined) {
+        args.push(String(releaseOrder));
+      }
       try {
         const { stdout, stderr } = await execFileAsync('bash', args, { env });
         return { code: 0, stdout, stderr };
@@ -370,4 +376,189 @@ test('aborts before extraction and cleans up when archive SHA-256 does not match
   } finally {
     await harness.cleanup();
   }
+});
+
+test('enforces monotonic release order progression and equal-order idempotency', async () => {
+  const harness = await createHarness();
+  try {
+    const sha1 = makeSha('1');
+    const { sha256: digest1 } = await createReleaseArchive(harness.homeDir, sha1);
+    const res1 = await harness.run(sha1, digest1, {}, '100');
+    assert.equal(res1.code, 0, res1.stderr);
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '100');
+
+    // Equal order re-deploy is idempotent and succeeds
+    const { sha256: digest1Retry } = await createReleaseArchive(harness.homeDir, sha1);
+    const resRetry = await harness.run(sha1, digest1Retry, {}, '100');
+    assert.equal(resRetry.code, 0, resRetry.stderr);
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '100');
+
+    // Higher order advances active release and persists the new order
+    const sha2 = makeSha('2');
+    const { sha256: digest2 } = await createReleaseArchive(harness.homeDir, sha2);
+    const res2 = await harness.run(sha2, digest2, {}, '105');
+    assert.equal(res2.code, 0, res2.stderr);
+    assert.match(
+      path.basename(await readlink(harness.currentLink)),
+      new RegExp(`^${sha2}\\..{6}$`),
+    );
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '105');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('rejects stale release with lower order without changing current symlink or restarting service', async () => {
+  const systemctlLog = 'systemctl.log';
+  const harness = await createHarness({
+    extraStubs: {
+      systemctl: `echo "$@" >> "$HOME/${systemctlLog}"\nexit 0`,
+    },
+  });
+  try {
+    const shaNew = makeSha('b');
+    const { sha256: digestNew } = await createReleaseArchive(harness.homeDir, shaNew);
+    const initial = await harness.run(shaNew, digestNew, {}, '200');
+    assert.equal(initial.code, 0, initial.stderr);
+
+    const activeTarget = await readlink(harness.currentLink);
+    const releasesBefore = (await readdir(harness.releasesDir)).sort();
+    const logBefore = await readFile(path.join(harness.homeDir, systemctlLog), 'utf8');
+
+    // Reject via 3rd positional argument
+    const shaOld = makeSha('a');
+    const { sha256: digestOld } = await createReleaseArchive(harness.homeDir, shaOld);
+    const stalePositional = await harness.run(shaOld, digestOld, {}, '199');
+    assert.notEqual(stalePositional.code, 0);
+    assert.match(stalePositional.stderr, /Refusing stale release/);
+
+    // Reject via RELEASE_ORDER environment variable
+    const staleEnv = await harness.run(shaOld, digestOld, { RELEASE_ORDER: '150' });
+    assert.notEqual(staleEnv.code, 0);
+    assert.match(staleEnv.stderr, /Refusing stale release/);
+
+    // Host state, active symlink, persisted order, and systemctl invocation count must be unchanged
+    assert.equal(await readlink(harness.currentLink), activeTarget);
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '200');
+    assert.deepEqual((await readdir(harness.releasesDir)).sort(), releasesBefore);
+    assert.equal(await readFile(path.join(harness.homeDir, systemctlLog), 'utf8'), logBefore);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('allows lower release order when ALLOW_ROLLBACK=1 is set and updates persisted order', async () => {
+  const harness = await createHarness();
+  try {
+    const shaNew = makeSha('d');
+    const { sha256: digestNew } = await createReleaseArchive(harness.homeDir, shaNew);
+    const initial = await harness.run(shaNew, digestNew, {}, '300');
+    assert.equal(initial.code, 0, initial.stderr);
+
+    const shaRollback = makeSha('c');
+    const { sha256: digestRollback } = await createReleaseArchive(harness.homeDir, shaRollback);
+    const rollback = await harness.run(shaRollback, digestRollback, { ALLOW_ROLLBACK: '1' }, '250');
+    assert.equal(rollback.code, 0, rollback.stderr);
+    assert.match(rollback.stderr, /ALLOW_ROLLBACK=1/);
+    assert.match(
+      path.basename(await readlink(harness.currentLink)),
+      new RegExp(`^${shaRollback}\\..{6}$`),
+    );
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '250');
+
+    // Subsequent forward release above the rolled-back order succeeds without ALLOW_ROLLBACK
+    const shaForward = makeSha('e');
+    const { sha256: digestForward } = await createReleaseArchive(harness.homeDir, shaForward);
+    const forward = await harness.run(shaForward, digestForward, {}, '251');
+    assert.equal(forward.code, 0, forward.stderr);
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '251');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('does not advance persisted release order when health check fails and rolls back', async () => {
+  const harness = await createHarness({
+    curlScript: `if [[ "$(readlink -f "$HOME/coco/current")" == */${makeSha('2')}.* ]]; then exit 22; fi\nexit 0`,
+  });
+  try {
+    const sha1 = makeSha('1');
+    const { sha256: digest1 } = await createReleaseArchive(harness.homeDir, sha1);
+    const res1 = await harness.run(sha1, digest1, {}, '400');
+    assert.equal(res1.code, 0, res1.stderr);
+    const active1 = await readlink(harness.currentLink);
+
+    const sha2 = makeSha('2');
+    const { sha256: digest2 } = await createReleaseArchive(harness.homeDir, sha2);
+    const res2 = await harness.run(sha2, digest2, {}, '401');
+    assert.notEqual(res2.code, 0);
+
+    assert.equal(await readlink(harness.currentLink), active1);
+    assert.equal((await readFile(harness.orderFile, 'utf8')).trim(), '400');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails fast with exit status 2 on invalid release order or ALLOW_ROLLBACK without modifying host', async () => {
+  const harness = await createHarness();
+  try {
+    const sha = makeSha('9');
+    const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
+
+    for (const invalidOrder of ['0', '-1', 'abc', '01', '1.2']) {
+      const res = await harness.run(sha, digest, {}, invalidOrder);
+      assert.equal(
+        res.code,
+        2,
+        `expected exit 2 for release_order=${JSON.stringify(invalidOrder)}`,
+      );
+    }
+
+    for (const invalidRollback of ['true', 'yes', '2', '-1']) {
+      const res = await harness.run(sha, digest, { ALLOW_ROLLBACK: invalidRollback }, '10');
+      assert.equal(
+        res.code,
+        2,
+        `expected exit 2 for ALLOW_ROLLBACK=${JSON.stringify(invalidRollback)}`,
+      );
+    }
+
+    const homeEntries = await readdir(harness.homeDir);
+    assert.equal(homeEntries.includes('coco'), false);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('coco.yml deploy-oci enforces commit freshness before artifact download and preserves minimal permissions', async () => {
+  const workflow = await readFile(path.join(rootDir, '.github', 'workflows', 'coco.yml'), 'utf8');
+  const deployStart = workflow.indexOf('\n  deploy-oci:\n');
+  assert.notEqual(deployStart, -1, 'Expected deploy-oci job in coco.yml');
+  const deployJob = workflow.slice(deployStart);
+
+  assert.match(deployJob, /permissions:\n\s+contents:\s*read\s*\n/);
+  assert.doesNotMatch(deployJob, /:\s*write\b/);
+  assert.match(
+    deployJob,
+    /concurrency:\n\s+group:\s*coco-oci-production\n\s+cancel-in-progress:\s*false/,
+  );
+  assert.match(deployJob, /fetch-depth:\s*0/);
+  assert.match(deployJob, /git merge-base --is-ancestor "\$GITHUB_SHA" "\$active_sha"/);
+  assert.match(deployJob, /GITHUB_STEP_SUMMARY/);
+
+  const freshnessIdx = deployJob.indexOf('id: freshness');
+  const downloadIdx = deployJob.indexOf('actions/download-artifact@');
+  const installIdx = deployJob.indexOf('name: Install verified release on OCI');
+  assert.ok(freshnessIdx > 0 && downloadIdx > freshnessIdx && installIdx > downloadIdx);
+
+  assert.match(
+    deployJob,
+    /actions\/download-artifact@[0-9a-f]{40}[^\n]*\n\s+if:\s*steps\.freshness\.outputs\.should_deploy == 'true'/,
+  );
+  assert.match(
+    deployJob,
+    /name: Install verified release on OCI\n\s+if:\s*steps\.freshness\.outputs\.should_deploy == 'true'/,
+  );
+  assert.match(deployJob, /bash -s -- \$\{GITHUB_SHA\} \$\{expected_sha256\} \$\{RELEASE_ORDER\}/);
 });
