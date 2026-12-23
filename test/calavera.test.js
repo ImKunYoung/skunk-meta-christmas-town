@@ -6,9 +6,12 @@ import {
   boneMat,
   boxGeo,
   buildCalaveraRig,
+  CALAVERA_ARM_PIVOT,
+  CALAVERA_LEG_PIVOT,
   cheekMat,
   createInstancedBatcher,
   eyeMat,
+  getCalaveraRigDescriptors,
   headGeo,
   makePieceMatrix,
   pantsMat,
@@ -53,6 +56,84 @@ test('buildCalaveraRig assembles torso, head, and symmetric limbs using shared p
   assert.ok(materials.has(cheekMat));
 
   coat.dispose();
+});
+
+test('getCalaveraRigDescriptors and limb pivot constants expose all 18 pieces, pivots, and material overrides', () => {
+  assert.deepEqual(CALAVERA_LEG_PIVOT, { x: 0.106, y: 0.741, z: 0 });
+  assert.deepEqual(CALAVERA_ARM_PIVOT, { x: 0.229, y: 1.227, z: 0 });
+
+  const coat = new MeshStandardMaterial({ color: 0xee4488 });
+  const customBone = new MeshStandardMaterial({ color: 0xffffff });
+  const customPants = new MeshStandardMaterial({ color: 0x111111 });
+  const customEye = new MeshStandardMaterial({ color: 0x222222 });
+  const customShoe = new MeshStandardMaterial({ color: 0x333333 });
+  const customCheek = new MeshStandardMaterial({ color: 0x444444 });
+
+  try {
+    const defaults = getCalaveraRigDescriptors(coat);
+    assert.equal(defaults.length, 18);
+
+    const slotCounts = { body: 0, legL: 0, legR: 0, armL: 0, armR: 0 };
+    for (const d of defaults) {
+      assert.ok(d.slot in slotCounts, `unexpected slot ${d.slot}`);
+      slotCounts[d.slot] += 1;
+      assert.ok(d.geo === headGeo || d.geo === boxGeo || d.geo === torsoGeo);
+      assert.ok(d.mat);
+      assert.equal(d.position.length, 3);
+      assert.equal(d.scale.length, 3);
+    }
+    assert.deepEqual(slotCounts, { body: 10, legL: 2, legR: 2, armL: 2, armR: 2 });
+
+    const overrides = {
+      bone: customBone,
+      pants: customPants,
+      eye: customEye,
+      shoe: customShoe,
+      cheek: customCheek,
+    };
+    const overriddenDescriptors = getCalaveraRigDescriptors(coat, overrides);
+    const overriddenMaterials = new Set(overriddenDescriptors.map((d) => d.mat));
+    assert.deepEqual(
+      overriddenMaterials,
+      new Set([coat, customBone, customPants, customEye, customShoe, customCheek]),
+    );
+
+    const { root, limbs } = buildCalaveraRig(coat, overrides);
+    const rigMaterials = new Set();
+    let meshCount = 0;
+    root.traverse((obj) => {
+      if (obj.isMesh) {
+        meshCount += 1;
+        rigMaterials.add(obj.material);
+      }
+    });
+    assert.equal(meshCount, 18);
+    assert.deepEqual(
+      rigMaterials,
+      new Set([coat, customBone, customPants, customEye, customShoe, customCheek]),
+    );
+
+    for (const [leg, arm, side] of limbs) {
+      assert.deepEqual(leg.position.toArray(), [
+        side * CALAVERA_LEG_PIVOT.x,
+        CALAVERA_LEG_PIVOT.y,
+        CALAVERA_LEG_PIVOT.z,
+      ]);
+      assert.deepEqual(arm.position.toArray(), [
+        side * CALAVERA_ARM_PIVOT.x,
+        CALAVERA_ARM_PIVOT.y,
+        CALAVERA_ARM_PIVOT.z,
+      ]);
+      assert.equal(arm.rotation.z, side * 0.12);
+    }
+  } finally {
+    coat.dispose();
+    customBone.dispose();
+    customPants.dispose();
+    customEye.dispose();
+    customShoe.dispose();
+    customCheek.dispose();
+  }
 });
 
 test('addPiece applies default scale of 1 and attaches mesh to parent', () => {

@@ -1,19 +1,18 @@
-import { Color, Euler, Matrix4, Mesh, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
+import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
 import { normalizePresenceStatus, resolveEffectivePresence } from '../shared/presence.js';
 import {
   addPiece,
   boneMat,
   boxGeo,
   buildCalaveraRig,
+  CALAVERA_ARM_PIVOT,
+  CALAVERA_LEG_PIVOT,
   cheekMat,
   createInstancedBatcher,
-  eyeMat,
+  getCalaveraRigDescriptors,
   headGeo,
   makePieceMatrix,
-  pantsMat,
   projectNameplate,
-  shoeMat,
-  torsoGeo,
 } from './calavera.js';
 import { t } from './i18n-core.js';
 import { invalidateNameplateSize } from './nameplate.js';
@@ -51,51 +50,72 @@ const SLOT_LEG_R = 3;
 const SLOT_ARM_L = 4;
 const SLOT_ARM_R = 5;
 
+const SLOT_BY_NAME = {
+  root: SLOT_ROOT,
+  body: SLOT_BODY,
+  legL: SLOT_LEG_L,
+  legR: SLOT_LEG_R,
+  armL: SLOT_ARM_L,
+  armR: SLOT_ARM_R,
+};
+
+function getVisitorAccessoryDescriptors(coatMaterial) {
+  return [
+    {
+      slot: 'body',
+      geo: boxGeo,
+      mat: cheekMat,
+      position: [0, 1.205, -0.13],
+      scale: [0.113, 0.105, 0.087],
+    },
+    {
+      slot: 'body',
+      geo: boxGeo,
+      mat: boneMat,
+      position: [-0.07, 1.427, -0.136],
+      scale: [0.065, 0.041, 0.028],
+    },
+    {
+      slot: 'body',
+      geo: boxGeo,
+      mat: boneMat,
+      position: [0.07, 1.427, -0.136],
+      scale: [0.065, 0.041, 0.028],
+    },
+    {
+      slot: 'body',
+      geo: headGeo,
+      mat: coatMaterial,
+      position: [0, 1.677, -0.112],
+      scale: [0.039, 0.043, 0.024],
+    },
+    {
+      slot: 'root',
+      geo: ring,
+      mat: ringTone,
+      position: [0, 0.027, 0],
+      scale: [1, 1, 1],
+      rotation: [-Math.PI / 2, 0, 0],
+    },
+  ];
+}
+
 // Build 23-piece remote visitor descriptor grouped into 11 (geometry, material) buckets
 function buildVisitorPieces(registerBucket) {
-  const pieces = [];
-  function registerPiece(slot, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
-    pieces.push({
+  const descriptors = [
+    ...getCalaveraRigDescriptors(sharedCoatMat),
+    ...getVisitorAccessoryDescriptors(sharedCoatMat),
+  ];
+  return descriptors.map(({ slot, geo, mat, position, scale, rotation }) => {
+    const [x, y, z] = position;
+    const [sx, sy, sz] = scale;
+    const [rx, ry, rz] = rotation ?? [0, 0, 0];
+    return {
       bucketIndex: registerBucket(geo, mat),
-      slot,
+      slot: SLOT_BY_NAME[slot],
       localMatrix: makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz),
-    });
-  }
-
-  // Body pieces from buildCalaveraRig() (10 pieces)
-  registerPiece(SLOT_BODY, torsoGeo, sharedCoatMat, 0, 1.022, 0, 1, 1, 0.72);
-  registerPiece(SLOT_BODY, boxGeo, pantsMat, 0, 0.785, 0, 0.34, 0.17, 0.24);
-  registerPiece(SLOT_BODY, boxGeo, boneMat, 0, 1.319, 0, 0.091, 0.15, 0.083);
-  registerPiece(SLOT_BODY, headGeo, boneMat, 0, 1.541, 0, 0.204, 0.223, 0.158);
-  registerPiece(SLOT_BODY, headGeo, boneMat, 0, 1.408, -0.026, 0.133, 0.108, 0.122);
-  for (const side of [-1, 1]) {
-    registerPiece(SLOT_BODY, headGeo, eyeMat, side * 0.091, 1.554, -0.142, 0.065, 0.074, 0.034);
-    registerPiece(SLOT_BODY, headGeo, cheekMat, side * 0.132, 1.464, -0.125, 0.039, 0.035, 0.019);
-  }
-  registerPiece(SLOT_BODY, headGeo, eyeMat, 0, 1.493, -0.157, 0.028, 0.033, 0.019);
-
-  // Additional visitor body pieces from createCharacter() (4 pieces)
-  registerPiece(SLOT_BODY, boxGeo, cheekMat, 0, 1.205, -0.13, 0.113, 0.105, 0.087);
-  for (const side of [-1, 1]) {
-    registerPiece(SLOT_BODY, boxGeo, boneMat, side * 0.07, 1.427, -0.136, 0.065, 0.041, 0.028);
-  }
-  registerPiece(SLOT_BODY, headGeo, sharedCoatMat, 0, 1.677, -0.112, 0.039, 0.043, 0.024);
-
-  // Limbs from buildCalaveraRig() (8 pieces)
-  for (const side of [-1, 1]) {
-    const legSlot = side < 0 ? SLOT_LEG_L : SLOT_LEG_R;
-    registerPiece(legSlot, boxGeo, pantsMat, 0, -0.312, 0, 0.15, 0.627, 0.16);
-    registerPiece(legSlot, boxGeo, shoeMat, 0, -0.682, -0.057, 0.181, 0.102, 0.27);
-
-    const armSlot = side < 0 ? SLOT_ARM_L : SLOT_ARM_R;
-    registerPiece(armSlot, boxGeo, sharedCoatMat, side * 0.022, -0.222, 0, 0.124, 0.49, 0.141);
-    registerPiece(armSlot, headGeo, boneMat, side * 0.025, -0.505, 0, 0.071, 0.101, 0.063);
-  }
-
-  // Floor ring marker from createCharacter() (1 piece)
-  registerPiece(SLOT_ROOT, ring, ringTone, 0, 0.027, 0, 1, 1, 1, -Math.PI / 2, 0, 0);
-
-  return pieces;
+    };
+  });
 }
 
 function presenceTagText(effective) {
@@ -549,13 +569,21 @@ export function createCharacterSystem(scene, names, options = {}) {
 
         // Leg world matrix
         tmpLocalMat.makeRotationX(poseScratch.legX[li]);
-        tmpLocalMat.setPosition(side * 0.106, 0.741, 0);
+        tmpLocalMat.setPosition(
+          side * CALAVERA_LEG_PIVOT.x,
+          CALAVERA_LEG_PIVOT.y,
+          CALAVERA_LEG_PIVOT.z,
+        );
         slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
 
         // Arm world matrix
         tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
         tmpLocalMat.makeRotationFromEuler(tmpEuler);
-        tmpLocalMat.setPosition(side * 0.229, 1.227, 0);
+        tmpLocalMat.setPosition(
+          side * CALAVERA_ARM_PIVOT.x,
+          CALAVERA_ARM_PIVOT.y,
+          CALAVERA_ARM_PIVOT.z,
+        );
         slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
       }
 
@@ -618,16 +646,17 @@ export function createCharacter(scene, names, player) {
   root.position.set(player.x, player.floor, -player.north);
   scene.add(root);
 
-  addPiece(body, boxGeo, cheekMat, 0, 1.205, -0.13, 0.113, 0.105, 0.087);
-  for (const side of [-1, 1]) {
-    addPiece(body, boxGeo, boneMat, side * 0.07, 1.427, -0.136, 0.065, 0.041, 0.028);
+  const accessoryParents = { root, body };
+  for (const { slot, geo, mat, position, scale, rotation } of getVisitorAccessoryDescriptors(
+    coat,
+  )) {
+    const [x, y, z] = position;
+    const [sx, sy, sz] = scale;
+    const mesh = addPiece(accessoryParents[slot], geo, mat, x, y, z, sx, sy, sz);
+    if (rotation) {
+      mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+    }
   }
-  addPiece(body, headGeo, coat, 0, 1.677, -0.112, 0.039, 0.043, 0.024);
-
-  const marker = new Mesh(ring, ringTone);
-  marker.rotation.x = -Math.PI / 2;
-  marker.position.y = 0.027;
-  root.add(marker);
 
   const label = createNameplateLabel(names, player);
   const presenceState = {
