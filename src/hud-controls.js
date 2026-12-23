@@ -9,6 +9,33 @@ function containsTarget(container, target) {
   return Boolean(container && target && isNode(container) && container.contains(target));
 }
 
+function getParentNode(node) {
+  return node?.parentElement ?? node?.parent ?? null;
+}
+
+function isFocusableElement(target, doc) {
+  if (!target || typeof target.focus !== 'function') return false;
+  if (target.disabled || target.hidden || target.inert) return false;
+  if (target.isConnected === false) return false;
+  if (doc && typeof doc.contains === 'function' && !doc.contains(target)) return false;
+
+  let child = target;
+  let parent = getParentNode(target);
+  while (parent) {
+    if (parent.hidden || parent.inert) return false;
+    if (
+      String(parent.tagName ?? '').toUpperCase() === 'DETAILS' &&
+      !parent.open &&
+      String(child.tagName ?? '').toUpperCase() !== 'SUMMARY'
+    ) {
+      return false;
+    }
+    child = parent;
+    parent = getParentNode(parent);
+  }
+  return true;
+}
+
 function isInteractiveOutsideTarget(target, canvas) {
   if (!target || target === canvas) return false;
   if (typeof target.closest !== 'function') return false;
@@ -57,12 +84,14 @@ export function createHudOverlayManager({
       return;
     }
     if (reason === 'keyboard') {
-      const target = customTarget ?? entry.lastOpener ?? entry.trigger;
-      if (target && typeof target.focus === 'function' && (!doc || doc.contains(target))) {
-        target.focus({ preventScroll: true });
-      } else {
-        focusWorld();
+      const candidates = [customTarget, entry.lastOpener, entry.trigger, entry.fallbackTrigger];
+      for (const target of candidates) {
+        if (isFocusableElement(target, doc)) {
+          target.focus({ preventScroll: true });
+          return;
+        }
       }
+      focusWorld();
     }
   }
 
@@ -136,6 +165,7 @@ export function createHudOverlayManager({
       id,
       element: config.element ?? null,
       trigger: triggers[0] ?? null,
+      fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
       isDetails: Boolean(config.isDetails),
       isOpen: config.isOpen ?? null,

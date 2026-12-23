@@ -2282,10 +2282,14 @@ overlayManager.register('audio-settings', {
 overlayManager.register('nav-pad', {
   element: navPad,
   trigger: navPadToggle,
+  fallbackTrigger: audioSettingsSummary,
   isOpen: () => !navPad.hidden,
-  open: () => {
+  open: (options) => {
     navPad.hidden = false;
     navPadToggle.setAttribute('aria-expanded', 'true');
+    if (options?.reason === 'keyboard') {
+      navPadClose.focus({ preventScroll: true });
+    }
   },
   close: () => {
     navPad.hidden = true;
@@ -4053,7 +4057,7 @@ spotCycle.addEventListener('click', (event) => {
 navPadToggle.addEventListener('click', (event) => {
   const reason = event.detail > 0 ? 'pointer' : 'keyboard';
   if (navPad.hidden) {
-    overlayManager.open('nav-pad');
+    overlayManager.open('nav-pad', { reason });
     releaseHudFocus(event);
   } else {
     overlayManager.close('nav-pad', { reason });
