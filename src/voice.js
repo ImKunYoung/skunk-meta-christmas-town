@@ -17,6 +17,9 @@ const SPEAKING_THROTTLE_MS = 150;
 const MAX_LOOPBACK_GAIN = 0.45;
 const LOOPBACK_DELAY_SECONDS = 0.15;
 const MAX_TEST_DURATION_MS = 10_000;
+const MIN_PEER_VOLUME = 0;
+const MAX_PEER_VOLUME = 2;
+const DEFAULT_PEER_VOLUME = 1;
 
 export function supportsAudioOutputSelection() {
   return (
@@ -57,6 +60,8 @@ export function createVoice(
   let closed = false;
   const mutedPeers = new Set();
   const blockedPeers = new Set();
+  const peerGains = new Map();
+  const peerGainNodes = new Map();
 
   if (
     typeof onPermissionChange === 'function' &&
@@ -95,6 +100,43 @@ export function createVoice(
 
   function togglePeerMuted(id) {
     return setPeerMuted(id, !mutedPeers.has(id));
+  }
+
+  function getPeerVolume(id) {
+    if (typeof id !== 'string' || !id) return DEFAULT_PEER_VOLUME;
+    return peerGains.get(id) ?? DEFAULT_PEER_VOLUME;
+  }
+
+  function setPeerVolume(id, level) {
+    if (typeof id !== 'string' || !id) return DEFAULT_PEER_VOLUME;
+    const num = Number(level);
+    const next = Number.isFinite(num)
+      ? Math.max(MIN_PEER_VOLUME, Math.min(MAX_PEER_VOLUME, num))
+      : num === Infinity
+        ? MAX_PEER_VOLUME
+        : num === -Infinity
+          ? MIN_PEER_VOLUME
+          : getPeerVolume(id);
+    if (next === DEFAULT_PEER_VOLUME) {
+      peerGains.delete(id);
+    } else {
+      peerGains.set(id, next);
+    }
+    const node = peerGainNodes.get(id);
+    if (node) node.gain.value = next;
+    return next;
+  }
+
+  function getOrCreatePeerGainNode(id) {
+    if (!context) return null;
+    let node = peerGainNodes.get(id);
+    if (!node) {
+      node = context.createGain();
+      node.gain.value = getPeerVolume(id);
+      node.connect(voiceGain ?? context.destination);
+      peerGainNodes.set(id, node);
+    }
+    return node;
   }
 
   function setPeerBlocked(id, nextBlocked) {
@@ -608,7 +650,8 @@ export function createVoice(
       samples[i] = decodeSample(frame[VOICE_HEADER_BYTES + i]) * scale;
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(voiceGain ?? context.destination);
+    const peerGain = getOrCreatePeerGainNode(id);
+    source.connect(peerGain ?? voiceGain ?? context.destination);
     source.start(at);
     scheduled.set(id, at + FRAME_SECONDS);
   }
@@ -622,6 +665,8 @@ export function createVoice(
     isPeerMuted,
     setPeerMuted,
     togglePeerMuted,
+    getPeerVolume,
+    setPeerVolume,
     setPeerBlocked,
     setBlockedPeers,
     setQuietMode,
@@ -661,6 +706,12 @@ export function createVoice(
     forget(id) {
       scheduled.delete(id);
       mutedPeers.delete(id);
+      peerGains.delete(id);
+      const node = peerGainNodes.get(id);
+      if (node) {
+        node.disconnect();
+        peerGainNodes.delete(id);
+      }
     },
     close() {
       closed = true;
@@ -675,6 +726,11 @@ export function createVoice(
       scheduled.clear();
       mutedPeers.clear();
       blockedPeers.clear();
+      for (const node of peerGainNodes.values()) {
+        node.disconnect();
+      }
+      peerGainNodes.clear();
+      peerGains.clear();
       quietMode = false;
       if (context) void context.close();
     },
