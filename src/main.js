@@ -34,21 +34,11 @@ import {
 } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
-import {
-  CAMERA_STORAGE_KEYS,
-  clampLookSensitivity,
-  parseSavedInvertY,
-  parseSavedLookSensitivity,
-} from './camera-settings.js';
+import { clampLookSensitivity, loadCameraSettings, saveCameraSettings } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { wireFocusTrap } from './focus.js';
-import {
-  GRAPHICS_STORAGE_KEYS,
-  parseGraphicsBloom,
-  parseGraphicsPreset,
-  resolveGraphicsSettings,
-} from './graphics.js';
+import { loadGraphicsSettings, saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
@@ -384,6 +374,14 @@ const AUDIO_STORAGE_KEYS = {
   chatAlerts: 'coco.chatAlerts',
 };
 
+function getLocalStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 function readStorage(key) {
   try {
     return window.localStorage.getItem(key);
@@ -606,13 +604,10 @@ let voiceMuted = false;
 let voiceModulePromise = null;
 let voiceInitPromise = null;
 let pendingMicToggle = false;
-let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
-let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
-const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
-let graphicsSettings = resolveGraphicsSettings({
-  preset: savedGraphicsPreset,
-  bloom: parseGraphicsBloom(readStorage(GRAPHICS_STORAGE_KEYS.bloom), savedGraphicsPreset),
-});
+const savedCameraSettings = loadCameraSettings(getLocalStorage());
+let lookSensitivity = savedCameraSettings.sensitivity;
+let invertY = savedCameraSettings.invertY;
+let graphicsSettings = loadGraphicsSettings(getLocalStorage());
 let world;
 let socket;
 let voice;
@@ -4986,12 +4981,12 @@ lookSensitivityInput?.addEventListener('input', () => {
   world?.setLookConfig({ sensitivity: lookSensitivity });
   const pct = Math.round(lookSensitivity * 100);
   if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
-  writeStorage(CAMERA_STORAGE_KEYS.lookSensitivity, String(lookSensitivity));
+  saveCameraSettings(getLocalStorage(), { sensitivity: lookSensitivity });
 });
 invertYInput?.addEventListener('change', () => {
   invertY = Boolean(invertYInput.checked);
   world?.setLookConfig({ invertY });
-  writeStorage(CAMERA_STORAGE_KEYS.invertY, String(invertY));
+  saveCameraSettings(getLocalStorage(), { invertY });
 });
 function applyMicModeSelection(value) {
   savedMicMode = parseSavedMicMode(value);
@@ -5088,20 +5083,22 @@ arrivalAudioCheck?.addEventListener('toggle', () => {
   }
 });
 graphicsPresetSelect?.addEventListener('change', () => {
-  const preset = parseGraphicsPreset(graphicsPresetSelect.value);
-  graphicsSettings = resolveGraphicsSettings({ preset });
+  graphicsSettings = saveGraphicsSettings(
+    { preset: graphicsPresetSelect.value },
+    getLocalStorage(),
+  );
   syncGraphicsControls();
-  writeStorage(GRAPHICS_STORAGE_KEYS.preset, graphicsSettings.preset);
-  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
   world?.setGraphicsQuality(graphicsSettings);
 });
 graphicsBloomInput?.addEventListener('change', () => {
-  graphicsSettings = resolveGraphicsSettings({
-    preset: graphicsSettings.preset,
-    bloom: graphicsBloomInput.checked,
-  });
+  graphicsSettings = saveGraphicsSettings(
+    {
+      preset: graphicsSettings.preset,
+      bloom: graphicsBloomInput.checked,
+    },
+    getLocalStorage(),
+  );
   syncGraphicsControls();
-  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
   world?.setGraphicsQuality(graphicsSettings);
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
