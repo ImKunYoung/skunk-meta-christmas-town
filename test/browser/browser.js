@@ -573,6 +573,85 @@ async function labelInNameAccessibility() {
   );
 }
 
+async function assertNarrowSettingsMenuLabels(page, { touch }) {
+  const settings = page.locator('#audio-settings');
+  await page.locator('#audio-settings summary').click({ timeout });
+  await page.waitForFunction(() => document.querySelector('#audio-settings')?.open === true, null, {
+    timeout,
+  });
+  try {
+    const visibleLabels = touch
+      ? ['#motion-label', '#invite-label']
+      : ['#motion-label', '#invite-label', '#shortcuts-label', '#nav-pad-label'];
+    for (const selector of visibleLabels) {
+      const metrics = await page.locator(selector).evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return {
+          text: el.textContent?.trim() ?? '',
+          width: rect.width,
+          height: rect.height,
+          clipPath: style.clipPath,
+        };
+      });
+      assert.ok(
+        metrics.text.length > 0 &&
+          metrics.width > 4 &&
+          metrics.height > 8 &&
+          metrics.clipPath === 'none',
+        `Expected visible Settings label ${selector} at 390x844 (touch=${touch}), got ${JSON.stringify(metrics)}`,
+      );
+    }
+
+    if (touch) {
+      for (const selector of ['#shortcuts-toggle', '#nav-pad-toggle']) {
+        assert.equal(
+          await page.locator(selector).isVisible(),
+          false,
+          `Expected ${selector} to stay hidden on coarse pointer devices`,
+        );
+      }
+    }
+
+    for (const selector of [
+      '#camera-label',
+      '#photo-label',
+      '#audio-label',
+      '#voice-label',
+      '#mic-label',
+      '#quiet-label',
+      '.audio-settings-label',
+    ]) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(
+        box && box.width <= 1.5 && box.height <= 1.5,
+        `Expected top-bar label ${selector} to remain visually hidden at 390x844 (touch=${touch}), got ${JSON.stringify(box)}`,
+      );
+    }
+
+    const popover = await page.locator('.audio-popover').evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      };
+    });
+    assertInViewport(popover, 390, 844, `.audio-popover (390x844, touch=${touch})`);
+    assert.ok(
+      popover.scrollWidth <= popover.clientWidth + 1,
+      `Expected no horizontal overflow in .audio-popover at 390x844 (touch=${touch}): ${JSON.stringify(popover)}`,
+    );
+  } finally {
+    await settings.evaluate((el) => {
+      el.open = false;
+    });
+  }
+}
+
 async function responsiveHud(mode = 'all') {
   if (mode === 'all' || mode === 'pointer') {
     const nonTouch = await visit(390, 844, false);
@@ -606,6 +685,7 @@ async function responsiveHud(mode = 'all') {
         chevron && chevron.width > 0 && chevron.height > 0,
         'Expected visible .presence .chevron at 390x844',
       );
+      await assertNarrowSettingsMenuLabels(page, { touch: false });
 
       // Walk north on Marigold Bridge until Héctor's interaction prompt appears. The prompt is
       // sampled and triggered in the same page task that sees it, so the roaming guitarist
@@ -653,6 +733,7 @@ async function responsiveHud(mode = 'all') {
     try {
       const { page } = touchCtx;
       await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
+      await assertNarrowSettingsMenuLabels(page, { touch: true });
       // Sample (and trigger) the prompt in the same page task that sees it: the roaming guitarist
       // can walk out of range after a few slow frames.
       const touchPrompt = await walkToPrompt(page, { sprint: false, trigger: true });
