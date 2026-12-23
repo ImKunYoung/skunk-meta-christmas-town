@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { inspectGlb } from '../scripts/optimize-city-glb.js';
 import { freezeStaticMatrices, optimizeInstancing } from '../src/world.js';
 
 const rootDir = new URL('../', import.meta.url);
@@ -114,10 +115,10 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     initialNodes++;
     if (obj.isMesh) initialMeshes++;
   });
-  assert.equal(initialMeshes, 17_053, 'expected 17,053 static mesh instances in ciudad.glb');
+  assert.equal(initialMeshes, 16_735, 'expected 16,735 static mesh instances in ciudad.glb');
   assert.ok(
-    initialNodes > 18_000,
-    `expected >18,000 static nodes before batching, got ${initialNodes}`,
+    initialNodes > 17_000,
+    `expected >17,000 static nodes before batching, got ${initialNodes}`,
   );
 
   optimizeInstancing(city);
@@ -148,8 +149,8 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
       assert.equal(obj.frustumCulled, true, `expected frustumCulled === true on ${obj.name}`);
       assert.equal(
         obj.perObjectFrustumCulled,
-        true,
-        `expected perObjectFrustumCulled === true on ${obj.name}`,
+        false,
+        `expected perObjectFrustumCulled === false on ${obj.name}`,
       );
       assert.equal(
         obj.sortObjects,
@@ -180,8 +181,8 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`,
   );
   assert.equal(hiddenMeshes, 0, 'expected zero hidden replaced meshes');
-  assert.equal(totalInstances, 17_053, 'expected all 17,053 instances preserved');
-  assert.equal(totalPooledVertices, 1_780_526, 'expected 1,780,526 pooled unique vertices');
+  assert.equal(totalInstances, 16_735, 'expected all 16,735 instances preserved');
+  assert.equal(totalPooledVertices, 1_773_466, 'expected 1,773,466 pooled unique vertices');
 
   // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
   for (let i = 0; i < 20; i++) city.updateMatrixWorld();
@@ -263,13 +264,15 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
     true,
     'transparent BatchedMesh must keep sortObjects === true',
   );
+  assert.equal(glassBatch.frustumCulled, true);
+  assert.equal(glassBatch.perObjectFrustumCulled, false);
 
   const opaqueBatches = batches.filter((b) => b.material === opaqueMat);
   assert.equal(opaqueBatches.length, 2);
   for (const b of opaqueBatches) {
     assert.equal(b.sortObjects, false, 'opaque BatchedMesh must set sortObjects === false');
     assert.equal(b.frustumCulled, true);
-    assert.equal(b.perObjectFrustumCulled, true);
+    assert.equal(b.perObjectFrustumCulled, false);
     assert.ok(b.boundingSphere !== null);
   }
 
@@ -289,6 +292,70 @@ test('optimizeInstancing handles transparent materials, mixed attribute layouts,
   assert.ok(actualFallback.distanceTo(expectedFallback) < 1e-5);
 });
 
+test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture uploads across consecutive frames', () => {
+  const { city } = reconstructCiudadScene();
+  optimizeInstancing(city);
+  freezeStaticMatrices(city);
+
+  const batches = [];
+  city.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+  assert.equal(batches.length, 73, 'expected 73 static city BatchedMesh batches');
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.25, 1600);
+  camera.position.set(16, 12, 130);
+  camera.lookAt(0, 6, 0);
+  camera.updateMatrixWorld(true);
+  const mockRenderer = {};
+
+  // Initial render populates draw parameters and uploads _indirectTexture once.
+  for (const batch of batches) {
+    batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
+  }
+  const initialVersions = batches.map((batch) => batch._indirectTexture.version);
+
+  // Warm-up frames (stationary + moving camera).
+  for (let f = 0; f < 20; f++) {
+    camera.position.x = 16 + Math.sin(f * 0.1) * 4;
+    camera.updateMatrixWorld(true);
+    for (const batch of batches) {
+      batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
+    }
+  }
+
+  // Benchmark 200 consecutive frames and verify zero _indirectTexture uploads.
+  const frames = 200;
+  const t0 = performance.now();
+  for (let f = 0; f < frames; f++) {
+    for (const batch of batches) {
+      batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
+    }
+  }
+  const msPerFrame = (performance.now() - t0) / frames;
+
+  let totalVersionIncrements = 0;
+  for (let i = 0; i < batches.length; i++) {
+    const delta = batches[i]._indirectTexture.version - initialVersions[i];
+    totalVersionIncrements += delta;
+    assert.equal(
+      delta,
+      0,
+      `expected zero _indirectTexture.version increments on ${batches[i].name}, got ${delta}`,
+    );
+  }
+  assert.equal(
+    totalVersionIncrements,
+    0,
+    `expected 0 total _indirectTexture uploads across consecutive frames, got ${totalVersionIncrements}`,
+  );
+  assert.ok(
+    msPerFrame < 0.05,
+    `expected BatchedMesh onBeforeRender < 0.05 ms/frame, got ${msPerFrame.toFixed(4)} ms/frame`,
+  );
+});
+
 test('src/world.js load() invokes optimizeInstancing(city) followed by freezeStaticMatrices(city)', () => {
   const worldSource = readFileSync(new URL('src/world.js', rootDir), 'utf8');
   const loadMatch = worldSource.match(/async load\([\s\S]*?finally\s*\{/);
@@ -303,4 +370,36 @@ test('src/world.js load() invokes optimizeInstancing(city) followed by freezeSta
     optIdx < freezeIdx && freezeIdx < addIdx,
     'expected load() to call optimizeInstancing(city), then freezeStaticMatrices(city), then scene.add(city)',
   );
+});
+
+test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated single-use meshes, and preserved instancing', () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const stats = inspectGlb(buf);
+
+  assert.equal(
+    stats.duplicateBufferViews,
+    0,
+    `expected 0 duplicate Draco bufferViews in ciudad.glb, got ${stats.duplicateBufferViews}`,
+  );
+  assert.ok(
+    stats.totalPrimitives <= 962,
+    `expected consolidated primitive count <= 962 (down from 1,280), got ${stats.totalPrimitives}`,
+  );
+  assert.equal(
+    stats.totalDracoPrimitives,
+    stats.totalPrimitives,
+    'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
+  );
+  assert.ok(
+    stats.jsonBytes < 813_152,
+    `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
+  );
+  assert.ok(
+    stats.brotliBytes < 3_848_708,
+    `expected Brotli size smaller than 3,848,708 B baseline, got ${stats.brotliBytes} B`,
+  );
+  assert.equal(stats.materials, 73, 'expected all 73 materials preserved');
+  assert.equal(stats.instancedMeshes, 47, 'expected all 47 instanced meshes preserved');
+  assert.equal(stats.singleUseMeshes, 1, 'expected single-use meshes consolidated into 1 mesh');
+  assert.equal(stats.nodes, 1_014, 'expected 1,013 instanced nodes + 1 consolidated static node');
 });

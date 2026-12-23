@@ -5,6 +5,8 @@ import { transit } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   CABLE_CYCLE,
+  getTransitVehicle,
+  isPositionOnVehicleRoute,
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPECS,
 } from '../shared/transit.js';
@@ -417,4 +419,217 @@ test('reduced-motion fallback disembark and next-station teleport always land on
   assert.ok(
     validPlatforms.has([fallbackTrolley.x, fallbackTrolley.north, fallbackTrolley.floor].join(',')),
   );
+});
+
+test('importing shared/transit.js and running createTransitSystem perform zero polyline sampling and zero spatial indexing', async () => {
+  // 1. Cold module import must not eagerly construct vehicles or arc-length/polyline tables.
+  const originalHypot = Math.hypot;
+  let hypotCalls = 0;
+  Math.hypot = (...args) => {
+    hypotCalls += 1;
+    return originalHypot(...args);
+  };
+  let freshTransit;
+  try {
+    freshTransit = await import('../shared/transit.js?lazy-import-check=1');
+  } finally {
+    Math.hypot = originalHypot;
+  }
+  assert.equal(
+    hypotCalls,
+    0,
+    'importing shared/transit.js must not eagerly run ensureVehicles or sample routes',
+  );
+
+  // 2. Client startup (createTransitSystem + update) must build zero polyline samples and zero grid cells.
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+  sys.update(0, 0.016, null, 0);
+
+  const allVehicleIds = [
+    ...TROLLEY_SPECS.map((spec) => spec.id),
+    ...(transit.cablecars ?? []).flatMap((line) => [`${line.id}-0`, `${line.id}-1`]),
+  ];
+  for (const id of allVehicleIds) {
+    const vehicle = getTransitVehicle(id);
+    assert.ok(vehicle, `expected transit vehicle ${id}`);
+    assert.deepEqual(
+      vehicle.sampler.getRouteIndexStats(),
+      { indexed: false, samplePointCount: 0, gridCellCount: 0 },
+      `${id} must have zero polyline samples and zero spatial grid cells after client startup`,
+    );
+  }
+
+  // 3. First route check lazily indexes only the queried route while other routes stay unindexed.
+  const trolleyFresh = freshTransit.getTransitVehicle('trolley-red');
+  const northFresh = freshTransit.getTransitVehicle('teleferico-norte-0');
+  const eastFresh = freshTransit.getTransitVehicle('teleferico-este-0');
+  assert.deepEqual(trolleyFresh.sampler.getRouteIndexStats(), {
+    indexed: false,
+    samplePointCount: 0,
+    gridCellCount: 0,
+  });
+
+  freshTransit.isPositionOnVehicleRoute('trolley-red', 0, 0, 0);
+  const trolleyStats = trolleyFresh.sampler.getRouteIndexStats();
+  assert.equal(trolleyStats.indexed, true);
+  assert.ok(trolleyStats.samplePointCount > 0, 'trolley sampler should populate polyline points');
+  assert.ok(trolleyStats.gridCellCount > 0, 'trolley sampler should populate spatial grid cells');
+  assert.deepEqual(
+    northFresh.sampler.getRouteIndexStats(),
+    { indexed: false, samplePointCount: 0, gridCellCount: 0 },
+    'unqueried cable car route must remain unindexed',
+  );
+  assert.deepEqual(
+    eastFresh.sampler.getRouteIndexStats(),
+    { indexed: false, samplePointCount: 0, gridCellCount: 0 },
+    'unqueried cable car route must remain unindexed',
+  );
+});
+
+test('spatial grid isPositionOnVehicleRoute and distanceToRoute match brute-force 3D projection across all routes', () => {
+  function bruteForceDistanceToRoute(pts, x, north, floor, floorOffset) {
+    let bestSq = Infinity;
+    let bestH = Infinity;
+    let bestV = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const af = a[2] + floorOffset;
+      const bf = b[2] + floorOffset;
+      const abx = b[0] - a[0];
+      const abn = b[1] - a[1];
+      const abf = bf - af;
+      const lenSq = abx * abx + abn * abn + abf * abf;
+      let s =
+        lenSq > 0 ? ((x - a[0]) * abx + (north - a[1]) * abn + (floor - af) * abf) / lenSq : 0;
+      if (s < 0) s = 0;
+      else if (s > 1) s = 1;
+      const dx = x - (a[0] + abx * s);
+      const dn = north - (a[1] + abn * s);
+      const df = floor - (af + abf * s);
+      const dSq = dx * dx + dn * dn + df * df;
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestH = Math.hypot(dx, dn);
+        bestV = Math.abs(df);
+      }
+    }
+    return { distance: Math.sqrt(bestSq), horizontal: bestH, vertical: bestV };
+  }
+
+  // Deterministic PRNG for reproducible test points.
+  let seed = 0x5eed1234;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+
+  const routeVehicleIds = ['trolley-red', 'teleferico-norte-0', 'teleferico-este-0'];
+  for (const id of routeVehicleIds) {
+    const vehicle = getTransitVehicle(id);
+    assert.ok(vehicle, `expected vehicle ${id}`);
+    const sampleCount = Math.max(64, Math.ceil(vehicle.sampler.length / 1.5));
+    const pts = [];
+    for (let i = 0; i <= sampleCount; i++) {
+      pts.push(vehicle.sampler.getPointAt(i / sampleCount));
+    }
+
+    const testPoints = [];
+    const hTol = vehicle.horizontalTolerance;
+    const vTol = vehicle.verticalTolerance;
+
+    // On-route, tight tolerance-boundary, near-route, and far off-route points.
+    for (let i = 0; i < 600; i++) {
+      const base = vehicle.sampler.getPointAt(rand());
+      const mode = i % 5;
+      if (mode === 0) {
+        // Strictly on-route
+        testPoints.push([
+          base[0] + (rand() - 0.5) * hTol,
+          base[1] + (rand() - 0.5) * hTol,
+          base[2] + vehicle.floorOffset + (rand() - 0.5) * vTol,
+        ]);
+      } else if (mode === 1) {
+        // Horizontal boundary (just inside / just outside horizontalTolerance)
+        const angle = rand() * Math.PI * 2;
+        const radius = hTol + (rand() - 0.5) * 0.08;
+        testPoints.push([
+          base[0] + Math.cos(angle) * radius,
+          base[1] + Math.sin(angle) * radius,
+          base[2] + vehicle.floorOffset + (rand() - 0.5) * vTol * 1.8,
+        ]);
+      } else if (mode === 2) {
+        // Vertical boundary (just inside / just outside verticalTolerance)
+        const sign = rand() < 0.5 ? -1 : 1;
+        testPoints.push([
+          base[0] + (rand() - 0.5) * hTol * 1.5,
+          base[1] + (rand() - 0.5) * hTol * 1.5,
+          base[2] + vehicle.floorOffset + sign * (vTol + (rand() - 0.5) * 0.08),
+        ]);
+      } else if (mode === 3) {
+        // Near-route off-route (same or neighboring 8m grid cell, outside tolerance)
+        const angle = rand() * Math.PI * 2;
+        const radius = hTol + 0.2 + rand() * 8;
+        testPoints.push([
+          base[0] + Math.cos(angle) * radius,
+          base[1] + Math.sin(angle) * radius,
+          base[2] + vehicle.floorOffset + (rand() - 0.5) * 4,
+        ]);
+      } else {
+        // Far off-route (empty grid cells / outside grid bounds)
+        testPoints.push([(rand() - 0.5) * 500, (rand() - 0.5) * 500, rand() * 50]);
+      }
+    }
+
+    // Explicit edge cases: exact endpoints, far out-of-bounds, and NaN coordinates.
+    const startPt = pts[0];
+    const endPt = pts[pts.length - 1];
+    testPoints.push(
+      [startPt[0], startPt[1], startPt[2] + vehicle.floorOffset],
+      [endPt[0], endPt[1], endPt[2] + vehicle.floorOffset],
+      [startPt[0] + hTol - 1e-4, startPt[1], startPt[2] + vehicle.floorOffset + vTol - 1e-4],
+      [startPt[0] + hTol + 1e-4, startPt[1], startPt[2] + vehicle.floorOffset],
+      [startPt[0], startPt[1], startPt[2] + vehicle.floorOffset + vTol + 1e-4],
+      [9999, -9999, 0],
+      [Number.NaN, startPt[1], startPt[2] + vehicle.floorOffset],
+      [startPt[0], Number.NaN, startPt[2] + vehicle.floorOffset],
+      [startPt[0], startPt[1], Number.NaN],
+    );
+
+    let mismatches = 0;
+    for (const [x, north, floor] of testPoints) {
+      const expectedDist = bruteForceDistanceToRoute(pts, x, north, floor, vehicle.floorOffset);
+      const expectedOnRoute = expectedDist.horizontal <= hTol && expectedDist.vertical <= vTol;
+      const actualOnRoute = isPositionOnVehicleRoute(vehicle, x, north, floor);
+      if (actualOnRoute !== expectedOnRoute) {
+        mismatches += 1;
+      }
+
+      const actualDist = vehicle.sampler.distanceToRoute(x, north, floor, vehicle.floorOffset);
+      if (!Number.isFinite(expectedDist.distance)) {
+        assert.equal(actualDist.distance, Infinity);
+        assert.equal(actualDist.horizontal, Infinity);
+        assert.equal(actualDist.vertical, Infinity);
+      } else {
+        assert.ok(
+          Math.abs(actualDist.distance - expectedDist.distance) <= 1e-12,
+          `${id} distance mismatch at (${x}, ${north}, ${floor}): ${actualDist.distance} vs ${expectedDist.distance}`,
+        );
+        assert.ok(
+          Math.abs(actualDist.horizontal - expectedDist.horizontal) <= 1e-12,
+          `${id} horizontal mismatch at (${x}, ${north}, ${floor}): ${actualDist.horizontal} vs ${expectedDist.horizontal}`,
+        );
+        assert.ok(
+          Math.abs(actualDist.vertical - expectedDist.vertical) <= 1e-12,
+          `${id} vertical mismatch at (${x}, ${north}, ${floor}): ${actualDist.vertical} vs ${expectedDist.vertical}`,
+        );
+      }
+    }
+    assert.equal(
+      mismatches,
+      0,
+      `expected 0 isPositionOnVehicleRoute mismatches against brute-force scan on ${id}`,
+    );
+  }
 });
