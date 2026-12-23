@@ -3441,11 +3441,15 @@ function applyContinuousLook(dt) {
   }
 }
 
+// The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
+// refilled at RUN_SPEED + 0.3 per second). Allowing up to 0.21 s per frame keeps movement
+// within that budget while still advancing at full speed when frames are slow.
+const MAX_FRAME_STEP_SECONDS = 0.21;
 let previous;
 function tick(time) {
   rafId = null;
   if (renderPaused) return;
-  const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
+  const dt = Math.min((time - (previous ?? time)) / 1_000, MAX_FRAME_STEP_SECONDS);
   previous = time;
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (self) {
