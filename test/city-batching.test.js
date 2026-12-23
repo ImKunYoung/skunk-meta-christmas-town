@@ -17,6 +17,25 @@ import { freezeStaticMatrices, optimizeInstancing, optimizeInstancingAsync } fro
 const rootDir = new URL('../', import.meta.url);
 
 /**
+ * Measures per-frame wall-clock time across multiple independent samples and
+ * returns the median so a single OS scheduler preemption or V8 GC pause during
+ * parallel `node --test` execution does not flake micro-benchmark assertions,
+ * while genuine regressions still fail consistently across every sample.
+ */
+function measureMedianMsPerFrame(runFrame, frames, samples = 5) {
+  const results = [];
+  for (let s = 0; s < samples; s++) {
+    const t0 = performance.now();
+    for (let f = 0; f < frames; f++) {
+      runFrame();
+    }
+    results.push((performance.now() - t0) / frames);
+  }
+  results.sort((a, b) => a - b);
+  return results[Math.floor(results.length / 2)];
+}
+
+/**
  * Reconstructs the static scene graph of public/assets/ciudad.glb directly from
  * its GLB JSON chunk (preserving exact node hierarchy, transforms, unique
  * primitives, vertex/index counts, and unique materials).
@@ -189,12 +208,9 @@ test('optimizeInstancing + freezeStaticMatrices spatially batch ciudad.glb into 
 
   // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
   for (let i = 0; i < 20; i++) city.updateMatrixWorld();
-  const frames = 500;
-  const t0 = performance.now();
-  for (let i = 0; i < frames; i++) {
+  const msPerFrame = measureMedianMsPerFrame(() => {
     city.updateMatrixWorld();
-  }
-  const msPerFrame = (performance.now() - t0) / frames;
+  }, 500);
   assert.ok(
     msPerFrame < 0.05,
     `expected city.updateMatrixWorld() < 0.05 ms/frame, got ${msPerFrame.toFixed(4)} ms/frame`,
@@ -331,15 +347,12 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
     }
   }
 
-  // Benchmark 200 consecutive frames and verify zero _indirectTexture uploads.
-  const frames = 200;
-  const t0 = performance.now();
-  for (let f = 0; f < frames; f++) {
+  // Benchmark 200 consecutive frames (median of 5 samples) and verify zero _indirectTexture uploads.
+  const msPerFrame = measureMedianMsPerFrame(() => {
     for (const batch of batches) {
       batch.onBeforeRender(mockRenderer, scene, camera, batch.geometry, batch.material);
     }
-  }
-  const msPerFrame = (performance.now() - t0) / frames;
+  }, 200);
 
   let totalVersionIncrements = 0;
   for (let i = 0; i < batches.length; i++) {

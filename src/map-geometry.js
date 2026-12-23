@@ -76,13 +76,17 @@ export function getTransitLabelLayout(platform, bounds) {
 
 export function renderBaseMapPaths(container, geometry) {
   container.replaceChildren();
-  const layers = [
-    [geometry.streetPath, 'walk-route'],
-    [geometry.raisedPath, 'walk-route high-route'],
-  ];
-  for (const [d, cls] of layers) {
-    if (!d) continue;
-    container.append(svgEl('path', { d, class: cls }));
+  if (geometry.streetPath) {
+    container.append(svgEl('path', { d: geometry.streetPath, class: 'walk-route' }));
+  }
+  if (geometry.raisedPath) {
+    container.append(
+      svgEl('path', {
+        d: geometry.raisedPath,
+        class: 'walk-route high-route',
+        'data-pattern': 'map-skyway-hatch',
+      }),
+    );
   }
   if (geometry.trolleyPath) {
     container.append(svgEl('path', { d: geometry.trolleyPath, class: 'transit-route' }));

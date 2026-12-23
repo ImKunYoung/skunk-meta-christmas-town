@@ -732,14 +732,35 @@ export function createDistrictMap({
     }
   }
 
+  function transitPinAriaLabel(p) {
+    const locName = localizeStation(p);
+    const locDistrict = localizedDistrict(p.district);
+    const stationType = p.isCable ? t('map.cableCarTerminal') : t('map.trolleyStation');
+    return `${locName}, ${stationType}, ${locDistrict}`;
+  }
+
+  function spotPinAriaLabel(s) {
+    const locSpot = localizeSpot(s);
+    const locDistrict = localizedDistrict(s.district);
+    const status = discoveredSpots.has(s.id) ? t('map.discovered') : t('map.undiscovered');
+    return `${locSpot.name}, ${status}, ${locDistrict}`;
+  }
+
   function renderStaticPins() {
     modalTransitLayer.replaceChildren();
     transitPinEls.clear();
     for (const p of platforms) {
       const locName = localizeStation(p);
-      const locDistrict = localizedDistrict(p.district);
+      const symbolId = p.isCable ? '#map-pin-cable' : '#map-pin-trolley';
       const children = [
-        svgEl('polygon', { class: 'pin-shape', points: '0,-6.5 6.5,0 0,6.5 -6.5,0' }),
+        svgEl('use', {
+          class: 'pin-shape',
+          href: symbolId,
+          x: '-10',
+          y: '-10',
+          width: '20',
+          height: '20',
+        }),
       ];
       if (p.showLabel) {
         const layout = getTransitLabelLayout(p, mapBounds);
@@ -759,7 +780,7 @@ export function createDistrictMap({
         category: 'transit',
         idAttr: 'data-pin-id',
         idValue: p.id,
-        ariaLabel: `${locName}, ${locDistrict}`,
+        ariaLabel: transitPinAriaLabel(p),
         hitRadius: 12,
         children,
         onActivate: (el) => selectTransitPlatform(p, { trigger: el }),
@@ -772,7 +793,7 @@ export function createDistrictMap({
     spotPinEls.clear();
     for (const s of enrichedSpots) {
       const locSpot = localizeSpot(s);
-      const locDistrict = localizedDistrict(s.district);
+      const isDiscovered = discoveredSpots.has(s.id);
       const label = svgEl('text', { class: 'pin-label', x: '8', y: '3' });
       label.textContent = locSpot.name;
       const g = createInteractivePin({
@@ -782,11 +803,18 @@ export function createDistrictMap({
         category: s.category,
         idAttr: 'data-pin-id',
         idValue: s.id,
-        ariaLabel: `${locSpot.name}, ${locDistrict}`,
+        ariaLabel: spotPinAriaLabel(s),
         hitRadius: 11,
         children: [
           svgEl('circle', { class: 'pin-halo', r: '10', cx: '0', cy: '0' }),
-          svgEl('circle', { class: 'pin-dot', r: '5', cx: '0', cy: '0' }),
+          svgEl('use', {
+            class: 'pin-dot',
+            href: isDiscovered ? '#map-pin-landmark-discovered' : '#map-pin-landmark-undiscovered',
+            x: '-10',
+            y: '-10',
+            width: '20',
+            height: '20',
+          }),
           label,
         ],
         onActivate: (el) => selectSpot(s, { center: false, trigger: el }),
@@ -809,8 +837,7 @@ export function createDistrictMap({
       const g = transitPinEls.get(p.id);
       if (!g) continue;
       const locName = localizeStation(p);
-      const locDistrict = localizedDistrict(p.district);
-      g.setAttribute('aria-label', `${locName}, ${locDistrict}`);
+      g.setAttribute('aria-label', transitPinAriaLabel(p));
       if (p.showLabel) {
         const label = g.querySelector('.pin-label');
         if (label) label.textContent = locName;
@@ -820,8 +847,7 @@ export function createDistrictMap({
       const g = spotPinEls.get(s.id);
       if (!g) continue;
       const locSpot = localizeSpot(s);
-      const locDistrict = localizedDistrict(s.district);
-      g.setAttribute('aria-label', `${locSpot.name}, ${locDistrict}`);
+      g.setAttribute('aria-label', spotPinAriaLabel(s));
       const label = g.querySelector('.pin-label');
       if (label) label.textContent = locSpot.name;
     }
@@ -838,7 +864,17 @@ export function createDistrictMap({
     for (const s of enrichedSpots) {
       const el = spotPinEls.get(s.id);
       if (!el) continue;
-      el.classList.toggle('is-discovered', discoveredSpots.has(s.id));
+      const found = discoveredSpots.has(s.id);
+      el.classList.toggle('is-discovered', found);
+      const pinDot = el.querySelector('.pin-dot');
+      if (pinDot) {
+        setAttrIfChanged(
+          pinDot,
+          'href',
+          found ? '#map-pin-landmark-discovered' : '#map-pin-landmark-undiscovered',
+        );
+      }
+      setAttrIfChanged(el, 'aria-label', spotPinAriaLabel(s));
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
       const visible =
         (activeFilter === 'all' || activeFilter === s.category) &&
@@ -1329,12 +1365,14 @@ export function createDistrictMap({
     const elevation = formatLocalizedElevation(player.floor);
 
     if (!entry.modalGroup) {
-      const modalDot = svgEl('circle', {
+      const modalDot = svgEl('use', {
         class: 'visitor-dot',
-        r: '5.5',
-        cx: '0',
-        cy: '0',
-        fill: player.color,
+        href: '#map-pin-visitor',
+        x: '-10',
+        y: '-10',
+        width: '20',
+        height: '20',
+        color: player.color,
       });
       const tagText = svgEl('text', {
         class: 'visitor-tag-text',
@@ -1386,8 +1424,8 @@ export function createDistrictMap({
       entry.lastAriaLabel = ariaLabel;
       entry.modalGroup.setAttribute('aria-label', ariaLabel);
     }
-    if (entry.modalDot.getAttribute('fill') !== player.color) {
-      entry.modalDot.setAttribute('fill', player.color);
+    if (entry.modalDot.getAttribute('color') !== player.color) {
+      entry.modalDot.setAttribute('color', player.color);
       entry.modalTagText.setAttribute('fill', player.color);
       sidebarChanged = true;
     }
