@@ -82,7 +82,8 @@ export function executeTickStep({
   motion,
   self,
   riding,
-  mapOpen,
+  modalOpen = false,
+  mapOpen = false,
   world,
   districtMap,
   cocoAudio,
@@ -94,7 +95,7 @@ export function executeTickStep({
   checkInteractions,
 }) {
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
-  if (mapOpen) {
+  if (modalOpen || mapOpen) {
     world.stepTransit(simTime, simDt, ambientTime);
     world.resetRenderInfo?.();
     if (self) {

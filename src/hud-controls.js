@@ -77,6 +77,13 @@ export function createHudOverlayManager({
     return getOpenEntry() !== null;
   }
 
+  function hasRenderPausingOverlay() {
+    for (const entry of overlays.values()) {
+      if (entry.pausesWorldRender && isOverlayOpen(entry)) return true;
+    }
+    return false;
+  }
+
   function restoreFocusFor(entry, reason, customTarget = null) {
     if (reason === 'mutual-exclusion' || reason === 'programmatic') return;
     if (reason === 'pointer') {
@@ -168,6 +175,7 @@ export function createHudOverlayManager({
       fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
       isDetails: Boolean(config.isDetails),
+      pausesWorldRender: Boolean(config.pausesWorldRender),
       isOpen: config.isOpen ?? null,
       open: config.open ?? null,
       close: config.close ?? null,
@@ -232,6 +240,7 @@ export function createHudOverlayManager({
     closeAll,
     getOpenId,
     hasOpenOverlay,
+    hasRenderPausingOverlay,
     handleEscape,
     handlePointerDown,
     destroy,

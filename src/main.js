@@ -2853,6 +2853,7 @@ overlayManager.register('district-map', {
   element: districtMapModal,
   trigger: mapToggle,
   triggers: [mapToggle, routeCard],
+  pausesWorldRender: true,
   isOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
   open: (options) => {
     if (districtMap) {
@@ -2894,6 +2895,7 @@ overlayManager.register('controls-help', {
   element: controlsHelpModal,
   trigger: audioSettingsSummary,
   triggers: [audioSettingsSummary, controlsHelpToggle],
+  pausesWorldRender: true,
   isOpen: isControlsHelpOpen,
   open: ({ tab } = {}) => {
     clearInput();
@@ -5884,7 +5886,7 @@ function tick(time) {
     motion,
     self,
     riding,
-    mapOpen: Boolean(districtMap?.isOpen()),
+    modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
     cocoAudio,

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { createHudOverlayManager } from '../src/hud-controls.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const worldSrc = fs.readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
 
@@ -20,12 +22,23 @@ function parseHexAlpha(ruleBody, selector) {
   return Number.parseInt(match[1].slice(6, 8), 16) / 255;
 }
 
-test('District Map modal removes all four stacked backdrop-filter blur passes and preserves dark surface contrast', () => {
+function extractOverlayRegistration(src, id) {
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = src.match(
+    new RegExp(`overlayManager\\.register\\('${escaped}',\\s*\\{([\\s\\S]*?)\\n\\}\\);`),
+  );
+  assert.ok(match, `expected overlayManager.register('${id}', ...) in src/main.js`);
+  return match[1];
+}
+
+test('Full-screen modals (District Map and Controls Help) remove all backdrop-filter blur passes and preserve dark surface contrast', () => {
   const selectors = [
-    { name: '.map-modal-backdrop', minAlpha: 0.8 },
-    { name: '.map-modal-shell', minAlpha: 0.94 },
+    { name: '.map-modal-backdrop', minAlpha: 0.85 },
+    { name: '.map-modal-shell', minAlpha: 0.98 },
     { name: '.map-zoom-controls', minAlpha: 0.92 },
     { name: '.map-detail-card', minAlpha: 0.94 },
+    { name: '.help-modal-backdrop', minAlpha: 0.85 },
+    { name: '.help-modal-shell', minAlpha: 0.98 },
   ];
 
   for (const { name, minAlpha } of selectors) {
@@ -41,9 +54,20 @@ test('District Map modal removes all four stacked backdrop-filter blur passes an
       `expected ${name} background opacity >= ${minAlpha}, got ${alpha.toFixed(2)}`,
     );
   }
+
+  assert.doesNotMatch(
+    styleCss,
+    /\bbackdrop-filter\s*:/i,
+    'src/style.css must not declare backdrop-filter on any modal or overlay',
+  );
+  assert.doesNotMatch(
+    indexHtml,
+    /\bbackdrop-filter\s*:/i,
+    'index.html must not declare backdrop-filter on any modal or overlay',
+  );
 });
 
-test('world exposes stepTransit and resetRenderInfo, and main gates ticks on districtMap.isOpen without altering renderPaused', () => {
+test('world exposes stepTransit and resetRenderInfo, and main gates ticks on overlayManager.hasRenderPausingOverlay without altering renderPaused', () => {
   assert.match(
     worldSrc,
     /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*\)\s*\{\s*transitSystem\?\.update\(simTime,\s*simDt,\s*stationChimeCb,\s*ambientTime\);\s*\}/,
@@ -54,10 +78,26 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on dis
     /resetRenderInfo\s*\(\s*\)\s*\{\s*renderer\.info\.reset\(\);\s*\}/,
     'src/world.js must expose resetRenderInfo()',
   );
+  for (const modalId of ['district-map', 'controls-help']) {
+    const configBody = extractOverlayRegistration(mainSrc, modalId);
+    assert.match(
+      configBody,
+      /\bpausesWorldRender:\s*true\b/,
+      `overlayManager.register('${modalId}') must set pausesWorldRender: true`,
+    );
+  }
+  for (const popoverId of ['room-switcher', 'presence', 'audio-settings', 'nav-pad']) {
+    const configBody = extractOverlayRegistration(mainSrc, popoverId);
+    assert.doesNotMatch(
+      configBody,
+      /\bpausesWorldRender:\s*true\b/,
+      `overlayManager.register('${popoverId}') must keep world rendering active`,
+    );
+  }
   assert.match(
     mainSrc,
-    /mapOpen:\s*Boolean\(districtMap\?\.isOpen\(\)\)/,
-    'src/main.js tick() must gate 3D rendering on districtMap?.isOpen()',
+    /modalOpen:\s*overlayManager\.hasRenderPausingOverlay\(\)/,
+    'src/main.js tick() must gate 3D rendering on overlayManager.hasRenderPausingOverlay()',
   );
   assert.match(
     mainSrc,
@@ -66,7 +106,7 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on dis
   );
 });
 
-function createTickHarness({ riding = null, mapOpen = false } = {}) {
+function createTickHarness({ riding = null, modalOpen = false, mapOpen = false } = {}) {
   const calls = [];
   const motion = createMotionController({ matchMedia: null });
   const self = { x: 10, north: 20, floor: 0.9 };
@@ -95,7 +135,7 @@ function createTickHarness({ riding = null, mapOpen = false } = {}) {
     },
   };
 
-  let state = { riding, mapOpen };
+  let state = { riding, modalOpen, mapOpen };
   function step(dt, time, checkDue = true) {
     executeTickStep({
       dt,
@@ -103,6 +143,7 @@ function createTickHarness({ riding = null, mapOpen = false } = {}) {
       motion,
       self,
       riding: state.riding,
+      modalOpen: state.modalOpen,
       mapOpen: state.mapOpen,
       world,
       districtMap,
@@ -135,9 +176,9 @@ test('executeTickStep skips world.frame, continuous look, walk, and interactions
   assert.equal(names.includes('checkInteractions'), false);
 });
 
-test('executeTickStep keeps walk() active while District Map is open and player is riding transit', () => {
+test('executeTickStep keeps walk() active while full-screen modal is open and player is riding transit', () => {
   const harness = createTickHarness({
-    mapOpen: true,
+    modalOpen: true,
     riding: { kind: 'trolley', vehicle: 0, stopRequested: false },
   });
   harness.step(0.02, 2000);
@@ -149,8 +190,8 @@ test('executeTickStep keeps walk() active while District Map is open and player 
   assert.equal(names.includes('checkInteractions'), false);
 });
 
-test('executeTickStep resumes world.frame immediately when District Map closes', () => {
-  const harness = createTickHarness({ mapOpen: true, riding: null });
+test('executeTickStep resumes world.frame immediately when full-screen modal closes', () => {
+  const harness = createTickHarness({ modalOpen: true, riding: null });
   harness.step(0.016, 1000);
   assert.equal(
     harness.calls.some(([name]) => name === 'frame'),
@@ -158,7 +199,7 @@ test('executeTickStep resumes world.frame immediately when District Map closes',
   );
 
   harness.calls.length = 0;
-  harness.setState({ mapOpen: false });
+  harness.setState({ modalOpen: false });
   harness.step(0.016, 1200);
 
   const names = harness.calls.map(([name]) => name);
@@ -170,4 +211,79 @@ test('executeTickStep resumes world.frame immediately when District Map closes',
     'frame',
     'audio',
   ]);
+});
+
+test('executeTickStep invokes world.frame on 0 of 60 ticks while any render-pausing overlay is open and 60 of 60 for non-pausing popovers', () => {
+  let mapIsOpen = false;
+  let helpIsOpen = false;
+  let navPadIsOpen = false;
+  const presenceDetails = { open: false };
+  const audioDetails = { open: false };
+
+  const overlayManager = createHudOverlayManager({ doc: null });
+  overlayManager.register('presence', { element: presenceDetails, isDetails: true });
+  overlayManager.register('audio-settings', { element: audioDetails, isDetails: true });
+  overlayManager.register('nav-pad', {
+    isOpen: () => navPadIsOpen,
+    open: () => {
+      navPadIsOpen = true;
+    },
+    close: () => {
+      navPadIsOpen = false;
+    },
+  });
+  overlayManager.register('district-map', {
+    pausesWorldRender: true,
+    isOpen: () => mapIsOpen,
+    open: () => {
+      mapIsOpen = true;
+    },
+    close: () => {
+      mapIsOpen = false;
+    },
+  });
+  overlayManager.register('controls-help', {
+    pausesWorldRender: true,
+    isOpen: () => helpIsOpen,
+    open: () => {
+      helpIsOpen = true;
+    },
+    close: () => {
+      helpIsOpen = false;
+    },
+  });
+
+  const harness = createTickHarness({ riding: null });
+  const run60Ticks = () => {
+    harness.calls.length = 0;
+    for (let i = 0; i < 60; i += 1) {
+      harness.setState({ modalOpen: overlayManager.hasRenderPausingOverlay() });
+      harness.step(1 / 60, i * 16.67, true);
+    }
+    return {
+      frames: harness.calls.filter(([name]) => name === 'frame').length,
+      transitSteps: harness.calls.filter(([name]) => name === 'stepTransit').length,
+      audioUpdates: harness.calls.filter(([name]) => name === 'audio').length,
+    };
+  };
+
+  overlayManager.open('controls-help');
+  assert.deepEqual(run60Ticks(), { frames: 0, transitSteps: 60, audioUpdates: 60 });
+
+  overlayManager.open('district-map');
+  assert.deepEqual(run60Ticks(), { frames: 0, transitSteps: 60, audioUpdates: 60 });
+
+  overlayManager.open('nav-pad');
+  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+
+  overlayManager.open('presence');
+  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+
+  overlayManager.open('audio-settings');
+  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+
+  overlayManager.closeAll();
+  assert.deepEqual(run60Ticks(), { frames: 60, transitSteps: 0, audioUpdates: 60 });
+
+  overlayManager.destroy();
 });

@@ -2113,12 +2113,12 @@ body.in-world .webgl-notice { top: 76px; }
   padding: 20px;
 }
 .help-modal-backdrop {
-  position: absolute; inset: 0; background: #120b1ab8; backdrop-filter: blur(8px);
+  position: absolute; inset: 0; background: #120b1ad9;
 }
 .help-modal-shell {
   position: relative; z-index: 1; width: min(760px, 100%); max-height: calc(100dvh - 40px);
   display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
-  background: #241c2ce6; backdrop-filter: blur(18px);
+  background: #241c2cfa;
   border: 1px solid #534434; box-shadow: 0 24px 64px #090514b8;
   color: #ebdef4;
 }
