@@ -1290,6 +1290,46 @@ async function districtTour({ includeExtras = true } = {}) {
     3,
     'rejoin replays the recent room chat history',
   );
+
+  await b.page.bringToFront();
+  await b.page.locator('#camera-toggle').dispatchEvent('click');
+  await b.page.waitForFunction(
+    () => document.querySelector('#camera-toggle')?.dataset.mode === 'third-person',
+    null,
+    { timeout },
+  );
+  await b.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await b.page.locator('#roster .roster-message').first().dispatchEvent('click');
+  await b.page.locator('#chat-target:not([hidden])').waitFor({ timeout });
+  const dmText = 'Secret marigold whisper';
+  await send(b.page, dmText);
+  await b.page
+    .locator('#chat-log li.chat-dm[data-dm="true"]')
+    .getByText(dmText, { exact: false })
+    .waitFor({ timeout });
+  await a.page
+    .locator('#chat-log li.chat-dm[data-dm="true"]')
+    .getByText(dmText, { exact: false })
+    .waitFor({ timeout });
+  await b.page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.equal(
+    await b.page.locator('#names .avatar-bubble').count(),
+    0,
+    'private DMs and replayed history must not render an overhead bubble in #names for the third-person sender',
+  );
+  assert.equal(
+    await a.page.locator('#names .avatar-bubble').filter({ hasText: dmText }).count(),
+    0,
+    'private DMs must not render an overhead bubble in #names for the recipient',
+  );
+  console.log(
+    'Third-person DM: private message rendered in #chat-log without showing a local or remote bubble in #names.',
+  );
+
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
