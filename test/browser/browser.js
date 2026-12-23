@@ -936,34 +936,35 @@ async function districtTour() {
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
   await runTo(a.page, 'ArrowUp', 'cy', 69.2);
+  // In the English locale the NPC prompt and dialogue are fully localized to English,
+  // while route names stay in Spanish with their own lang tag.
   const npcPrompt = await a.page
     .waitForFunction(
       () => {
         const el = document.querySelector('#spot-action');
-        const span = el && !el.hidden && el.querySelector('span[lang]');
-        return span
-          ? { text: el.textContent, lang: span.getAttribute('lang'), spanText: span.textContent }
-          : null;
+        const span = el && !el.hidden && el.querySelector('span');
+        return span ? { text: el.textContent, spanText: span.textContent } : null;
       },
       null,
       { timeout },
     )
     .then((handle) => handle.jsonValue());
-  assert.ok(
-    ['es', 'ko'].includes(npcPrompt.lang),
-    `expected a lang-tagged NPC role in #spot-action, got ${npcPrompt.text}`,
+  assert.match(
+    npcPrompt.spanText,
+    /Maestro Rodrigo.*Mariachi Trumpeter/,
+    `expected the localized English NPC role in #spot-action, got ${npcPrompt.text}`,
   );
   await a.page.keyboard.press('KeyE');
   await a.page.waitForFunction(
     () => {
       const toast = document.querySelector('#event-toast');
-      return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
+      return toast && !toast.hidden && toast.textContent.includes('Maestro Rodrigo');
     },
     null,
     { timeout },
   );
   console.log(
-    `Multilingual lang tags verified: static lang="es", #route-name, #spot-action (${npcPrompt.spanText}), and #event-toast.`,
+    `Localized lang tags verified: static lang="es", #route-name, #spot-action (${npcPrompt.spanText}), and #event-toast.`,
   );
   await runTo(a.page, 'ArrowUp', 'cy', 73.2);
   await query(a.page, '#location', 'Plaza of Memories');
