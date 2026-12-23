@@ -1149,6 +1149,43 @@ function syncCameraControls() {
 }
 
 let touchPttPointerId = null;
+let touchPttKeyHeld = false;
+let touchPttToggled = false;
+let suppressTouchPttClick = false;
+let suppressTouchPttClickTimer = null;
+let lastTouchPttLive = false;
+
+function clearTouchPttClickSuppression() {
+  if (suppressTouchPttClickTimer !== null) {
+    clearTimeout(suppressTouchPttClickTimer);
+    suppressTouchPttClickTimer = null;
+  }
+  suppressTouchPttClick = false;
+}
+
+function scheduleTouchPttClickSuppressionReset() {
+  if (suppressTouchPttClickTimer !== null) {
+    clearTimeout(suppressTouchPttClickTimer);
+  }
+  suppressTouchPttClickTimer = setTimeout(() => {
+    suppressTouchPttClickTimer = null;
+    suppressTouchPttClick = false;
+  }, 0);
+}
+
+function activateTouchPtt(isStillActive) {
+  if (voice) {
+    voice.setPushToTalk(true);
+  } else {
+    void voiceInitPromise?.then((v) => {
+      if (v && isStillActive()) v.setPushToTalk(true);
+    });
+  }
+}
+
+function isTouchPttKey(event) {
+  return event.code === 'Space' || event.key === ' ' || event.key === 'Enter';
+}
 
 function syncMicModeOptionLabel() {
   const pttOption = micModeSelect.querySelector('option[value="ptt"]');
@@ -1156,29 +1193,71 @@ function syncMicModeOptionLabel() {
   pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
 }
 
-function releaseTouchPttHold(pointerId = touchPttPointerId) {
-  if (touchPttPointerId === null) return;
-  if (pointerId !== null && pointerId !== touchPttPointerId) return;
-  const activeId = touchPttPointerId;
-  touchPttPointerId = null;
-  try {
-    if (touchPttButton.hasPointerCapture?.(activeId)) {
-      touchPttButton.releasePointerCapture(activeId);
+function releaseTouchPttHold(scope = 'all', pointerId = touchPttPointerId) {
+  const releasePointer = scope === 'all' || scope === 'pointer';
+  const releaseKeyboard = scope === 'all' || scope === 'keyboard';
+  const releaseToggle = scope === 'all' || scope === 'toggle';
+  let released = false;
+
+  if (releasePointer && touchPttPointerId !== null) {
+    if (pointerId === null || pointerId === touchPttPointerId) {
+      const activeId = touchPttPointerId;
+      touchPttPointerId = null;
+      released = true;
+      try {
+        if (touchPttButton.hasPointerCapture?.(activeId)) {
+          touchPttButton.releasePointerCapture(activeId);
+        }
+      } catch {}
     }
-  } catch {}
-  voice?.setPushToTalk(false);
+  }
+
+  if (releaseKeyboard && touchPttKeyHeld) {
+    touchPttKeyHeld = false;
+    released = true;
+  }
+
+  if (releaseToggle && touchPttToggled) {
+    touchPttToggled = false;
+    released = true;
+  }
+
+  if (scope === 'all') {
+    clearTouchPttClickSuppression();
+  } else if (released && suppressTouchPttClick) {
+    scheduleTouchPttClickSuppressionReset();
+  }
+
+  if (!released) return;
+  if (touchPttPointerId === null && !touchPttKeyHeld && !touchPttToggled) {
+    voice?.setPushToTalk(false);
+  }
 }
 
 function syncTouchPttUI() {
   const visible = coarsePointer.matches && savedMicMode === 'ptt';
   touchPttButton.hidden = !visible;
-  if (!visible && touchPttPointerId !== null) {
-    releaseTouchPttHold();
+  if (!visible) {
+    if (touchPttPointerId !== null || touchPttKeyHeld || touchPttToggled || suppressTouchPttClick) {
+      releaseTouchPttHold('all');
+    }
+    lastTouchPttLive = false;
+    announcer.resetKey('touch-ptt');
   }
   const isLive = micState === 'on';
   touchPttButton.dataset.state = micState;
   touchPttButton.setAttribute('aria-pressed', String(isLive));
-  touchPttLabel.textContent = isLive ? t('touch.pttLive') : t('touch.pttHold');
+  touchPttLabel.textContent = t('touch.pttHold');
+  if (visible && isLive !== lastTouchPttLive) {
+    lastTouchPttLive = isLive;
+    if (isLive) {
+      announcer.announcePolite(t('touch.pttLive'), { dedupeKey: 'touch-ptt' });
+    } else if (micState === 'standby') {
+      announcer.announcePolite(t('voice.pttStandbyTouch'), { dedupeKey: 'touch-ptt' });
+    } else {
+      announcer.resetKey('touch-ptt');
+    }
+  }
 }
 
 function updateMicHint() {
@@ -3939,7 +4018,7 @@ invertYInput?.addEventListener('change', () => {
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
-  if (savedMicMode !== 'ptt') releaseTouchPttHold();
+  if (savedMicMode !== 'ptt') releaseTouchPttHold('all');
   voice?.setMode(savedMicMode);
   updateMicHint();
   syncTouchPttUI();
@@ -4180,7 +4259,10 @@ const handleShortcutKeyDown = createShortcutDispatcher({
 });
 function handleExtraShortcutKeyDown(event) {
   if (!self) return false;
-  if (event.key === 'Escape') voice?.setPushToTalk(false);
+  if (event.key === 'Escape') {
+    releaseTouchPttHold('all');
+    voice?.setPushToTalk(false);
+  }
   if (event.key === 'Escape' && photoMode) {
     event.preventDefault();
     setPhotoMode(false);
@@ -4355,23 +4437,54 @@ touchPttButton.addEventListener('pointerdown', (event) => {
   if (!self || savedMicMode !== 'ptt' || touchPttPointerId !== null || event.button !== 0) return;
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
+  clearTouchPttClickSuppression();
+  suppressTouchPttClick = true;
+  touchPttToggled = false;
   touchPttPointerId = event.pointerId;
   try {
     touchPttButton.setPointerCapture?.(event.pointerId);
   } catch {}
-  if (voice) {
-    voice.setPushToTalk(true);
-  } else {
-    void voiceInitPromise?.then((v) => {
-      if (v && touchPttPointerId === event.pointerId) v.setPushToTalk(true);
-    });
-  }
+  activateTouchPtt(() => touchPttPointerId === event.pointerId);
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   touchPttButton.addEventListener(type, (event) => {
-    releaseTouchPttHold(event.pointerId);
+    releaseTouchPttHold('pointer', event.pointerId);
   });
 }
+touchPttButton.addEventListener('keydown', (event) => {
+  if (!self || savedMicMode !== 'ptt' || hasShortcutModifier(event) || !isTouchPttKey(event)) {
+    return;
+  }
+  event.preventDefault();
+  if (event.repeat || touchPttKeyHeld) return;
+  clearTouchPttClickSuppression();
+  suppressTouchPttClick = true;
+  touchPttToggled = false;
+  touchPttKeyHeld = true;
+  activateTouchPtt(() => touchPttKeyHeld);
+});
+touchPttButton.addEventListener('keyup', (event) => {
+  if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
+  event.preventDefault();
+  releaseTouchPttHold('keyboard');
+});
+touchPttButton.addEventListener('blur', () => {
+  releaseTouchPttHold('keyboard');
+});
+touchPttButton.addEventListener('click', () => {
+  if (suppressTouchPttClick) {
+    clearTouchPttClickSuppression();
+    return;
+  }
+  if (!self || savedMicMode !== 'ptt') return;
+  if (touchPttPointerId !== null || touchPttKeyHeld) return;
+  touchPttToggled = !touchPttToggled;
+  if (touchPttToggled) {
+    activateTouchPtt(() => touchPttToggled);
+  } else {
+    voice?.setPushToTalk(false);
+  }
+});
 touchPttButton.addEventListener('contextmenu', (event) => {
   event.preventDefault();
 });
@@ -4381,7 +4494,7 @@ function clearInput() {
   releasePadHolds();
   releaseStick();
   releaseLook();
-  releaseTouchPttHold();
+  releaseTouchPttHold('all');
   voice?.setPushToTalk(false);
 }
 
