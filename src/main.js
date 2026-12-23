@@ -4705,11 +4705,11 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.angle = entry.angle;
           wayfinding?.handleRemoteMove(remote);
           world.update(entry);
+          districtMap?.markVisitorDirty(entry.id);
           updated = true;
         }
         if (updated) {
           scheduleRosterRefresh();
-          districtMap?.syncVisitors();
         }
         break;
       }

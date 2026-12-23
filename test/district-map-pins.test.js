@@ -17,10 +17,16 @@ function createMockDom() {
     addEventListener: 0,
     replaceChildren: 0,
     setAttribute: 0,
+    removeAttribute: 0,
+    classListToggle: 0,
     modalPinSetAttribute: new Map(),
+    modalPinRemoveAttribute: new Map(),
+    modalPinClassListToggle: 0,
     sidebarReplaceChildren: 0,
     detailMetaReplaceChildren: 0,
     waypointReplaceChildren: 0,
+    detailCardOffsetHeightReads: 0,
+    detailCardHeightWrites: 0,
   };
 
   function resetCounters() {
@@ -29,10 +35,16 @@ function createMockDom() {
     counters.addEventListener = 0;
     counters.replaceChildren = 0;
     counters.setAttribute = 0;
+    counters.removeAttribute = 0;
+    counters.classListToggle = 0;
     counters.modalPinSetAttribute.clear();
+    counters.modalPinRemoveAttribute.clear();
+    counters.modalPinClassListToggle = 0;
     counters.sidebarReplaceChildren = 0;
     counters.detailMetaReplaceChildren = 0;
     counters.waypointReplaceChildren = 0;
+    counters.detailCardOffsetHeightReads = 0;
+    counters.detailCardHeightWrites = 0;
   }
 
   const byId = new Map();
@@ -49,6 +61,10 @@ function createMockDom() {
         for (const n of names) set.delete(n);
       },
       toggle(name, force) {
+        counters.classListToggle += 1;
+        if (el.classList.contains('visitor-pin')) {
+          counters.modalPinClassListToggle += 1;
+        }
         if (force === undefined) {
           if (set.has(name)) {
             set.delete(name);
@@ -93,10 +109,20 @@ function createMockDom() {
       parentElement: null,
       children,
       removedCount: 0,
+      get offsetHeight() {
+        if (el.id === 'map-detail-card') counters.detailCardOffsetHeightReads += 1;
+        return el.hidden ? 0 : 120;
+      },
       style: {
         width: '',
         setProperty(k, v) {
+          if (el.id === 'district-map-stage' && k === '--detail-card-height') {
+            counters.detailCardHeightWrites += 1;
+          }
           styleProps.set(k, String(v));
+        },
+        removeProperty(k) {
+          styleProps.delete(k);
         },
         getPropertyValue(k) {
           return styleProps.get(k) ?? '';
@@ -132,6 +158,13 @@ function createMockDom() {
         return attrs.has(name);
       },
       removeAttribute(name) {
+        counters.removeAttribute += 1;
+        if (el.classList.contains('visitor-pin')) {
+          counters.modalPinRemoveAttribute.set(
+            name,
+            (counters.modalPinRemoveAttribute.get(name) ?? 0) + 1,
+          );
+        }
         attrs.delete(name);
       },
       append(...nodes) {
@@ -550,7 +583,13 @@ test('tracked visitor waypoint and detail card update only for the tracked visit
       'unrelated move must not re-render detail card',
     );
 
-    // Moving tracked visitor v1 (including elevation change) updates waypoint and detail card
+    // Moving tracked visitor v1 (including elevation change) updates waypoint in place and refreshes detail card
+    const modalWaypointGroup = byId.get('modal-map-waypoint').children[0];
+    const [miniWaypointRing, miniWaypointDot] = byId.get('map-waypoint').children;
+    assert.ok(modalWaypointGroup);
+    assert.ok(miniWaypointRing);
+    assert.ok(miniWaypointDot);
+
     resetCounters();
     const v1 = others.get('v1');
     v1.x += 3;
@@ -562,13 +601,40 @@ test('tracked visitor waypoint and detail card update only for the tracked visit
     assert.equal(map.getWaypoint().x, v1.x);
     assert.equal(map.getWaypoint().north, v1.north);
     assert.equal(map.getWaypoint().floor, v1.floor);
-    assert.ok(counters.waypointReplaceChildren > 0);
+    assert.equal(
+      counters.waypointReplaceChildren,
+      0,
+      'waypoint coordinate update must not clear and rebuild waypoint layers',
+    );
+    assert.equal(
+      counters.createElementNS,
+      0,
+      'waypoint coordinate update must reuse existing SVG elements',
+    );
+    assert.equal(byId.get('modal-map-waypoint').children[0], modalWaypointGroup);
+    assert.equal(byId.get('map-waypoint').children[0], miniWaypointRing);
+    assert.equal(byId.get('map-waypoint').children[1], miniWaypointDot);
+    assert.equal(
+      modalWaypointGroup.getAttribute('transform'),
+      `translate(${v1.x.toFixed(2)} ${(-v1.north).toFixed(2)})`,
+    );
+    assert.equal(miniWaypointRing.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(miniWaypointRing.getAttribute('cy'), v1.north.toFixed(2));
+    assert.equal(miniWaypointDot.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(miniWaypointDot.getAttribute('cy'), v1.north.toFixed(2));
     assert.ok(counters.detailMetaReplaceChildren > 0);
+    assert.equal(
+      counters.detailCardOffsetHeightReads,
+      1,
+      'detail card height refresh must read offsetHeight at most once',
+    );
 
     // Tracked visitor leaves -> clears waypoint, hides detail card, removes pins
     others.delete('v1');
     map.syncVisitors();
     assert.equal(map.getWaypoint(), null);
+    assert.equal(byId.get('modal-map-waypoint').children.length, 0);
+    assert.equal(byId.get('map-waypoint').children.length, 0);
     assert.equal(byId.get('map-detail-card').hidden, true);
     assert.equal(byId.get('map-visitors').children.length, 1);
     assert.equal(byId.get('modal-map-visitors').children.length, 1);
@@ -675,4 +741,156 @@ test('applyVoiceStateUpdate updates only the affected roster row and never calls
     'applyVoiceState must not call updatePresence',
   );
   assert.ok(!applyVoiceFn.includes('syncVisitors'), 'applyVoiceState must not call syncVisitors');
+});
+
+test("src/main.js case 'moves' coalesces moved remote visitors via markVisitorDirty and never calls syncVisitors", () => {
+  const mainSource = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const movesBranch = mainSource.match(/case 'moves': \{[\s\S]*?break;\n\s*\}/)?.[0] ?? '';
+  assert.ok(movesBranch.length > 0, "expected case 'moves' handler in src/main.js");
+  assert.ok(
+    movesBranch.includes('districtMap?.markVisitorDirty(entry.id)'),
+    "case 'moves' must mark each updated remote visitor dirty via markVisitorDirty(entry.id)",
+  );
+  assert.ok(
+    !movesBranch.includes('syncVisitors'),
+    "case 'moves' must not call districtMap.syncVisitors()",
+  );
+  assert.ok(
+    movesBranch.includes('world.update(entry)'),
+    "case 'moves' must preserve world.update(entry)",
+  );
+  assert.ok(
+    movesBranch.includes('scheduleRosterRefresh()'),
+    "case 'moves' must preserve scheduleRosterRefresh()",
+  );
+});
+
+test('modal-open 25 Hz movement of 1 visitor in a 24-player room executes O(moved) DOM ops without rewriting unchanged pin state', () => {
+  const { doc, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const { self, others } = makeRoomPlayers(23);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    map.open({ tab: 'journal' });
+    resetCounters();
+
+    const v1 = others.get('v1');
+    const baseX = v1.x;
+    const baseNorth = v1.north;
+    for (let i = 0; i < 25; i++) {
+      v1.x = baseX + (i % 2 === 0 ? 0.05 : -0.05);
+      v1.north = baseNorth + (i % 2 === 0 ? 0.05 : -0.05);
+      map.markVisitorDirty('v1');
+      map.flushVisitorMoves();
+    }
+
+    const totalDomOps =
+      counters.createElementNS +
+      counters.createElement +
+      counters.replaceChildren +
+      counters.setAttribute +
+      counters.removeAttribute +
+      counters.classListToggle;
+    assert.ok(
+      totalDomOps < 100,
+      `expected < 100 DOM ops/sec for 1 moving visitor in a 24-player room, got ${totalDomOps}`,
+    );
+    assert.equal(
+      counters.modalPinSetAttribute.get('tabindex') ?? 0,
+      0,
+      'unchanged visitor pin must not rewrite tabindex on move flush',
+    );
+    assert.equal(
+      counters.modalPinRemoveAttribute.get('aria-hidden') ?? 0,
+      0,
+      'unchanged visitor pin must not remove aria-hidden repeatedly on move flush',
+    );
+    assert.equal(
+      counters.modalPinClassListToggle,
+      0,
+      'unchanged visitor pin must not toggle selection/filter classes on move flush',
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('tracked moving visitor with waypoint and open detail card triggers 0 replaceChildren, 0 createElementNS, and 0 offsetHeight reads when card content is unchanged', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const { self, others } = makeRoomPlayers(23);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    map.open({ focusVisitorId: 'v1', tab: 'visitors' });
+    byId.get('map-detail-waypoint').click();
+
+    const modalWaypointGroup = byId.get('modal-map-waypoint').children[0];
+    const [miniWaypointRing, miniWaypointDot] = byId.get('map-waypoint').children;
+    assert.ok(modalWaypointGroup);
+    assert.ok(miniWaypointRing);
+    assert.ok(miniWaypointDot);
+
+    resetCounters();
+
+    const v1 = others.get('v1');
+    const baseX = v1.x;
+    const baseNorth = v1.north;
+    for (let i = 0; i < 25; i++) {
+      v1.x = baseX + (i % 2 === 0 ? 0.05 : -0.05);
+      v1.north = baseNorth + (i % 2 === 0 ? 0.05 : -0.05);
+      map.markVisitorDirty('v1');
+      map.flushVisitorMoves();
+    }
+
+    assert.equal(counters.replaceChildren, 0, 'tracked move must trigger 0 replaceChildren calls');
+    assert.equal(counters.createElementNS, 0, 'tracked move must trigger 0 createElementNS calls');
+    assert.equal(
+      counters.detailCardOffsetHeightReads,
+      0,
+      'unchanged tracked detail card must trigger 0 offsetHeight forced layout reads',
+    );
+    assert.equal(
+      counters.detailCardHeightWrites,
+      0,
+      'unchanged tracked detail card must trigger 0 --detail-card-height writes',
+    );
+    assert.equal(byId.get('modal-map-waypoint').children[0], modalWaypointGroup);
+    assert.equal(byId.get('map-waypoint').children[0], miniWaypointRing);
+    assert.equal(byId.get('map-waypoint').children[1], miniWaypointDot);
+    assert.equal(
+      modalWaypointGroup.getAttribute('transform'),
+      `translate(${v1.x.toFixed(2)} ${(-v1.north).toFixed(2)})`,
+    );
+    assert.equal(miniWaypointRing.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(miniWaypointRing.getAttribute('cy'), v1.north.toFixed(2));
+    assert.equal(miniWaypointDot.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(miniWaypointDot.getAttribute('cy'), v1.north.toFixed(2));
+
+    // Clearing the waypoint removes mounted SVG nodes cleanly
+    map.clearWaypoint();
+    assert.equal(byId.get('modal-map-waypoint').children.length, 0);
+    assert.equal(byId.get('map-waypoint').children.length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

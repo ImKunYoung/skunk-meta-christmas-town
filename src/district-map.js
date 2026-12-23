@@ -310,6 +310,15 @@ export function createDistrictMap({
   let returnFocusTo = null;
   let detailReturnFocusTo = null;
   let lastDetailMetaKey = '';
+  let lastDetailRenderKey = '';
+  let lastHasDetailCard = null;
+  let lastDetailCardHeight = '';
+  let waypointModalGroup = null;
+  let waypointMiniRing = null;
+  let waypointMiniDot = null;
+  let lastWaypointModalTransform = '';
+  let lastWaypointMiniX = '';
+  let lastWaypointMiniY = '';
   let inertElements = [];
 
   const spotPinEls = new Map();
@@ -854,9 +863,34 @@ export function createDistrictMap({
   }
 
   function setPinInteractive(el, interactive) {
-    el.setAttribute('tabindex', interactive ? '0' : '-1');
-    if (interactive) el.removeAttribute('aria-hidden');
-    else el.setAttribute('aria-hidden', 'true');
+    const nextTabindex = interactive ? '0' : '-1';
+    if (el.getAttribute('tabindex') !== nextTabindex) {
+      el.setAttribute('tabindex', nextTabindex);
+    }
+    if (interactive) {
+      if (el.hasAttribute('aria-hidden')) el.removeAttribute('aria-hidden');
+    } else if (el.getAttribute('aria-hidden') !== 'true') {
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function syncModalVisitorPinState(entry, { selected, interactive, dimmed, searchMatch }) {
+    if (entry.lastSelected !== selected) {
+      entry.lastSelected = selected;
+      entry.modalGroup.classList.toggle('is-selected', selected);
+    }
+    if (entry.lastInteractive !== interactive) {
+      entry.lastInteractive = interactive;
+      setPinInteractive(entry.modalGroup, interactive);
+    }
+    if (entry.lastDimmed !== dimmed) {
+      entry.lastDimmed = dimmed;
+      entry.modalGroup.classList.toggle('is-dimmed', dimmed);
+    }
+    if (entry.lastSearchMatch !== searchMatch) {
+      entry.lastSearchMatch = searchMatch;
+      entry.modalGroup.classList.toggle('is-search-match', searchMatch);
+    }
   }
 
   function updatePinStates() {
@@ -910,13 +944,12 @@ export function createDistrictMap({
         visitorsVisible &&
         (!player ||
           matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
-      entry.modalGroup.classList.toggle(
-        'is-selected',
-        selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
-      );
-      entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
-      entry.modalGroup.classList.toggle('is-search-match', hasSearch && pinVisible);
-      setPinInteractive(entry.modalGroup, pinVisible);
+      syncModalVisitorPinState(entry, {
+        selected: selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
+        interactive: pinVisible,
+        dimmed: !pinVisible,
+        searchMatch: hasSearch && pinVisible,
+      });
     }
   }
 
@@ -940,31 +973,111 @@ export function createDistrictMap({
     );
   }
 
-  function syncDetailCardOffset() {
+  function syncDetailCardOffset({ forceMeasure = false } = {}) {
     const hasCard = Boolean(selectedPin) && !detailCard.hidden;
-    mapStage.classList.toggle('has-detail-card', hasCard);
-    if (hasCard && detailCard.offsetHeight > 0) {
-      mapStage.style.setProperty('--detail-card-height', `${detailCard.offsetHeight}px`);
-    } else {
+    if (lastHasDetailCard !== hasCard) {
+      lastHasDetailCard = hasCard;
+      mapStage.classList.toggle('has-detail-card', hasCard);
+    }
+    if (!hasCard) {
+      if (lastDetailCardHeight !== '') {
+        lastDetailCardHeight = '';
+        mapStage.style.removeProperty?.('--detail-card-height');
+      }
+      return;
+    }
+    if (!forceMeasure && lastDetailCardHeight !== '') return;
+    const height = detailCard.offsetHeight;
+    if (height > 0) {
+      const nextHeight = `${height}px`;
+      if (lastDetailCardHeight !== nextHeight) {
+        lastDetailCardHeight = nextHeight;
+        mapStage.style.setProperty('--detail-card-height', nextHeight);
+      }
+    } else if (lastDetailCardHeight !== '') {
+      lastDetailCardHeight = '';
       mapStage.style.removeProperty?.('--detail-card-height');
     }
   }
 
-  function renderDetailCard() {
+  function renderDetailCard({ forceMeasure = false } = {}) {
     if (!selectedPin) {
-      detailCard.hidden = true;
-      syncDetailCardOffset();
-      lastDetailMetaKey = '';
+      if (!detailCard.hidden || lastDetailRenderKey !== '' || lastHasDetailCard !== false) {
+        detailCard.hidden = true;
+        lastDetailMetaKey = '';
+        lastDetailRenderKey = '';
+        syncDetailCardOffset();
+      }
       return;
     }
-    detailCard.hidden = false;
-    setTextIfChanged(detailTitle, selectedPin.title);
 
     const elevText = formatLocalizedElevation(selectedPin.floor);
     const statusTone = selectedPin.statusTone || 'muted';
     const isQuietVisitor = selectedPin.kind === 'visitor' && Boolean(selectedPin.quiet);
     const quietBadgeText = isQuietVisitor ? t('hud.quietBadge') : '';
     const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}`;
+
+    const extraText = isQuietVisitor
+      ? selectedPin.extra
+        ? `${t('quiet.unavailableTitle')} · ${selectedPin.extra}`
+        : t('quiet.unavailableTitle')
+      : (selectedPin.extra ?? '');
+
+    const isCurrentWaypoint = Boolean(
+      waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id,
+    );
+    const waypointBtnText = isCurrentWaypoint ? t('map.clearWaypoint') : t('map.setWaypoint');
+
+    const followVisible = Boolean(
+      detailFollowBtn && selectedPin.kind === 'visitor' && !isBlocked(selectedPin.id),
+    );
+    const following = followVisible ? Boolean(isFollowingVisitor?.(selectedPin.id)) : false;
+    const followBtnText = followVisible
+      ? following
+        ? t('follow.active')
+        : t('follow.action')
+      : '';
+    const followBtnAria = followVisible
+      ? following
+        ? t('follow.activeAria', { name: selectedPin.title })
+        : t('follow.actionAria', { name: selectedPin.title })
+      : '';
+
+    const canJump =
+      selectedPin.kind === 'visitor'
+        ? selectedPin.canJump !== false && !isQuietVisitor
+        : selectedPin.kind === 'spot';
+    const warpBtnText = detailWarpBtn
+      ? selectedPin.kind === 'spot'
+        ? t('teleport.warpHere')
+        : selectedPin.kind === 'visitor'
+          ? t('teleport.jumpTo')
+          : ''
+      : '';
+    const warpBtnTitle =
+      detailWarpBtn && selectedPin.kind === 'visitor' && !canJump
+        ? t('quiet.unavailableTitle')
+        : '';
+    const warpBtnAria = detailWarpBtn
+      ? selectedPin.kind === 'spot'
+        ? t('teleport.warpToAria', { name: selectedPin.title })
+        : selectedPin.kind === 'visitor'
+          ? canJump
+            ? t('teleport.jumpToAria', { name: selectedPin.title })
+            : t('teleport.jumpToQuietAria', { name: selectedPin.title })
+          : ''
+      : '';
+
+    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${followBtnText}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}`;
+    if (!detailCard.hidden && detailRenderKey === lastDetailRenderKey) {
+      if (forceMeasure) syncDetailCardOffset({ forceMeasure: true });
+      return;
+    }
+    lastDetailRenderKey = detailRenderKey;
+
+    if (detailCard.hidden) detailCard.hidden = false;
+    setTextIfChanged(detailTitle, selectedPin.title);
+
     if (metaKey !== lastDetailMetaKey) {
       lastDetailMetaKey = metaKey;
       detailMeta.replaceChildren();
@@ -983,11 +1096,6 @@ export function createDistrictMap({
       }
     }
 
-    const extraText = isQuietVisitor
-      ? selectedPin.extra
-        ? `${t('quiet.unavailableTitle')} · ${selectedPin.extra}`
-        : t('quiet.unavailableTitle')
-      : selectedPin.extra;
     if (extraText) {
       setTextIfChanged(detailExtra, extraText);
       detailExtra.hidden = false;
@@ -996,28 +1104,16 @@ export function createDistrictMap({
       detailExtra.hidden = true;
     }
 
-    const isCurrentWaypoint =
-      waypoint && waypoint.kind === selectedPin.kind && waypoint.id === selectedPin.id;
-    setTextIfChanged(
-      detailWaypointBtn,
-      isCurrentWaypoint ? t('map.clearWaypoint') : t('map.setWaypoint'),
-    );
-    detailWaypointBtn.classList.toggle('is-active', Boolean(isCurrentWaypoint));
+    setTextIfChanged(detailWaypointBtn, waypointBtnText);
+    detailWaypointBtn.classList.toggle('is-active', isCurrentWaypoint);
 
     if (detailFollowBtn) {
-      if (selectedPin.kind === 'visitor' && !isBlocked(selectedPin.id)) {
-        const following = Boolean(isFollowingVisitor?.(selectedPin.id));
+      if (followVisible) {
         detailFollowBtn.hidden = false;
         detailFollowBtn.classList.toggle('is-active', following);
         setAttrIfChanged(detailFollowBtn, 'aria-pressed', String(following));
-        setTextIfChanged(detailFollowBtn, following ? t('follow.active') : t('follow.action'));
-        setAttrIfChanged(
-          detailFollowBtn,
-          'aria-label',
-          following
-            ? t('follow.activeAria', { name: selectedPin.title })
-            : t('follow.actionAria', { name: selectedPin.title }),
-        );
+        setTextIfChanged(detailFollowBtn, followBtnText);
+        setAttrIfChanged(detailFollowBtn, 'aria-label', followBtnAria);
       } else {
         detailFollowBtn.hidden = true;
         detailFollowBtn.classList.remove('is-active');
@@ -1030,31 +1126,18 @@ export function createDistrictMap({
         detailWarpBtn.hidden = false;
         detailWarpBtn.disabled = false;
         detailWarpBtn.removeAttribute('title');
-        setTextIfChanged(detailWarpBtn, t('teleport.warpHere'));
-        setAttrIfChanged(
-          detailWarpBtn,
-          'aria-label',
-          t('teleport.warpToAria', { name: selectedPin.title }),
-        );
+        setTextIfChanged(detailWarpBtn, warpBtnText);
+        setAttrIfChanged(detailWarpBtn, 'aria-label', warpBtnAria);
       } else if (selectedPin.kind === 'visitor') {
-        const canJump = selectedPin.canJump !== false && !isQuietVisitor;
         detailWarpBtn.hidden = false;
         detailWarpBtn.disabled = !canJump;
-        setTextIfChanged(detailWarpBtn, t('teleport.jumpTo'));
+        setTextIfChanged(detailWarpBtn, warpBtnText);
         if (!canJump) {
-          setAttrIfChanged(detailWarpBtn, 'title', t('quiet.unavailableTitle'));
-          setAttrIfChanged(
-            detailWarpBtn,
-            'aria-label',
-            t('teleport.jumpToQuietAria', { name: selectedPin.title }),
-          );
+          setAttrIfChanged(detailWarpBtn, 'title', warpBtnTitle);
+          setAttrIfChanged(detailWarpBtn, 'aria-label', warpBtnAria);
         } else {
           detailWarpBtn.removeAttribute('title');
-          setAttrIfChanged(
-            detailWarpBtn,
-            'aria-label',
-            t('teleport.jumpToAria', { name: selectedPin.title }),
-          );
+          setAttrIfChanged(detailWarpBtn, 'aria-label', warpBtnAria);
         }
       } else {
         detailWarpBtn.hidden = true;
@@ -1062,7 +1145,7 @@ export function createDistrictMap({
         detailWarpBtn.removeAttribute('title');
       }
     }
-    syncDetailCardOffset();
+    syncDetailCardOffset({ forceMeasure: true });
   }
 
   function dismissDetailCard({ restoreFocus = true } = {}) {
@@ -1225,41 +1308,74 @@ export function createDistrictMap({
   }
 
   function renderWaypoint() {
-    modalWaypointLayer.replaceChildren();
-    miniWaypoint.replaceChildren();
     if (!waypoint) {
+      if (waypointModalGroup) {
+        modalWaypointLayer.replaceChildren();
+        waypointModalGroup = null;
+      }
+      if (waypointMiniRing || waypointMiniDot) {
+        miniWaypoint.replaceChildren();
+        waypointMiniRing = null;
+        waypointMiniDot = null;
+      }
+      lastWaypointModalTransform = '';
+      lastWaypointMiniX = '';
+      lastWaypointMiniY = '';
       syncRouteWaypointLabel();
       return;
     }
-    const { x, north } = waypoint;
+    const xStr = waypoint.x.toFixed(2);
+    const northStr = waypoint.north.toFixed(2);
+    const modalTransform = `translate(${xStr} ${(-waypoint.north).toFixed(2)})`;
+
     // Modal waypoint beacon (non-flipped coordinates)
-    const modalGroup = svgEl('g', {
-      class: 'map-waypoint-marker',
-      transform: `translate(${x.toFixed(2)} ${(-north).toFixed(2)})`,
-    });
-    const inner = svgEl('g', { class: 'pin-scale-group' });
-    inner.append(
-      svgEl('circle', { class: 'waypoint-pulse', r: '12', cx: '0', cy: '0' }),
-      svgEl('polygon', { class: 'waypoint-diamond', points: '0,-8 6,0 0,8 -6,0' }),
-    );
-    modalGroup.append(inner);
-    modalWaypointLayer.append(modalGroup);
+    if (!waypointModalGroup) {
+      waypointModalGroup = svgEl('g', {
+        class: 'map-waypoint-marker',
+        transform: modalTransform,
+      });
+      const inner = svgEl('g', { class: 'pin-scale-group' });
+      inner.append(
+        svgEl('circle', { class: 'waypoint-pulse', r: '12', cx: '0', cy: '0' }),
+        svgEl('polygon', { class: 'waypoint-diamond', points: '0,-8 6,0 0,8 -6,0' }),
+      );
+      waypointModalGroup.append(inner);
+      modalWaypointLayer.append(waypointModalGroup);
+      lastWaypointModalTransform = modalTransform;
+    } else if (lastWaypointModalTransform !== modalTransform) {
+      lastWaypointModalTransform = modalTransform;
+      waypointModalGroup.setAttribute('transform', modalTransform);
+    }
 
     // Minimap waypoint marker (inside scale(1 -1) group, so y = +north)
-    miniWaypoint.append(
-      svgEl('circle', {
+    if (!waypointMiniRing || !waypointMiniDot) {
+      waypointMiniRing = svgEl('circle', {
         class: 'mini-waypoint-ring',
-        cx: x.toFixed(2),
-        cy: north.toFixed(2),
+        cx: xStr,
+        cy: northStr,
         r: '10',
-      }),
-      svgEl('circle', {
+      });
+      waypointMiniDot = svgEl('circle', {
         class: 'mini-waypoint-dot',
-        cx: x.toFixed(2),
-        cy: north.toFixed(2),
+        cx: xStr,
+        cy: northStr,
         r: '4.5',
-      }),
-    );
+      });
+      miniWaypoint.append(waypointMiniRing, waypointMiniDot);
+      lastWaypointMiniX = xStr;
+      lastWaypointMiniY = northStr;
+    } else {
+      if (lastWaypointMiniX !== xStr) {
+        lastWaypointMiniX = xStr;
+        waypointMiniRing.setAttribute('cx', xStr);
+        waypointMiniDot.setAttribute('cx', xStr);
+      }
+      if (lastWaypointMiniY !== northStr) {
+        lastWaypointMiniY = northStr;
+        waypointMiniRing.setAttribute('cy', northStr);
+        waypointMiniDot.setAttribute('cy', northStr);
+      }
+    }
     syncRouteWaypointLabel();
   }
 
@@ -1321,9 +1437,15 @@ export function createDistrictMap({
       modalDot: null,
       modalTagText: null,
       lastModalTransform: '',
+      lastModalColor: '',
+      lastModalName: '',
       lastAriaLabel: '',
       lastDistrict: '',
       lastElevation: '',
+      lastSelected: false,
+      lastInteractive: true,
+      lastDimmed: false,
+      lastSearchMatch: false,
     };
     visitorPins.set(player.id, entry);
     return entry;
@@ -1364,6 +1486,10 @@ export function createDistrictMap({
     const ariaLabel = `${player.name}, ${localizedDistrict(district)}`;
     const elevation = formatLocalizedElevation(player.floor);
 
+    const isSelected = selectedPin?.kind === 'visitor' && selectedPin.id === player.id;
+    const isDimmed = !pinVisible;
+    const isSearchMatch = searchQuery.length > 0 && pinVisible;
+
     if (!entry.modalGroup) {
       const modalDot = svgEl('use', {
         class: 'visitor-dot',
@@ -1394,7 +1520,7 @@ export function createDistrictMap({
         idValue: player.id,
         ariaLabel,
         hitRadius: 12,
-        selected: selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
+        selected: isSelected,
         interactive: pinVisible,
         children: [modalDot, tagText],
         onActivate: (el) => {
@@ -1402,16 +1528,22 @@ export function createDistrictMap({
           if (live && !isBlocked(live.id)) selectVisitor(live, { center: false, trigger: el });
         },
       });
-      g.classList.toggle('is-dimmed', !pinVisible);
-      g.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
+      if (isDimmed) g.classList.add('is-dimmed');
+      if (isSearchMatch) g.classList.add('is-search-match');
       modalVisitorsLayer.append(g);
       entry.modalGroup = g;
       entry.modalDot = modalDot;
       entry.modalTagText = tagText;
       entry.lastModalTransform = modalTransform;
+      entry.lastModalColor = player.color;
+      entry.lastModalName = player.name;
       entry.lastAriaLabel = ariaLabel;
       entry.lastDistrict = district;
       entry.lastElevation = elevation;
+      entry.lastSelected = isSelected;
+      entry.lastInteractive = pinVisible;
+      entry.lastDimmed = isDimmed;
+      entry.lastSearchMatch = isSearchMatch;
       return true;
     }
 
@@ -1424,22 +1556,23 @@ export function createDistrictMap({
       entry.lastAriaLabel = ariaLabel;
       entry.modalGroup.setAttribute('aria-label', ariaLabel);
     }
-    if (entry.modalDot.getAttribute('color') !== player.color) {
+    if (entry.lastModalColor !== player.color) {
+      entry.lastModalColor = player.color;
       entry.modalDot.setAttribute('color', player.color);
       entry.modalTagText.setAttribute('fill', player.color);
       sidebarChanged = true;
     }
-    if (entry.modalTagText.textContent !== player.name) {
+    if (entry.lastModalName !== player.name) {
+      entry.lastModalName = player.name;
       entry.modalTagText.textContent = player.name;
       sidebarChanged = true;
     }
-    entry.modalGroup.classList.toggle(
-      'is-selected',
-      selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
-    );
-    setPinInteractive(entry.modalGroup, pinVisible);
-    entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
-    entry.modalGroup.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
+    syncModalVisitorPinState(entry, {
+      selected: isSelected,
+      interactive: pinVisible,
+      dimmed: isDimmed,
+      searchMatch: isSearchMatch,
+    });
     if (entry.lastDistrict !== district || entry.lastElevation !== elevation) {
       entry.lastDistrict = district;
       entry.lastElevation = elevation;
@@ -1471,12 +1604,24 @@ export function createDistrictMap({
     const nextDistrict = localizedDistrict(districtOf(player.x, player.north, player.floor));
     const nextExtra = formatNearestTransit(player.x, player.north, player.floor, '');
     const availability = projectVisitorAvailability(player, { isBlocked });
-    selectedPin.title = player.name;
+    const presenceInfo = visitorPresenceInfo(player);
+    const prevElevation = formatLocalizedElevation(selectedPin.floor);
+    const nextElevation = formatLocalizedElevation(player.floor);
+    const changed =
+      selectedPin.title !== player.name ||
+      selectedPin.district !== nextDistrict ||
+      prevElevation !== nextElevation ||
+      selectedPin.status !== presenceInfo.detailText ||
+      selectedPin.statusTone !== presenceInfo.detailTone ||
+      Boolean(selectedPin.quiet) !== Boolean(availability.quiet) ||
+      Boolean(selectedPin.canJump) !== Boolean(availability.canJump) ||
+      (selectedPin.extra ?? '') !== (nextExtra ?? '');
     selectedPin.x = player.x;
     selectedPin.north = player.north;
     selectedPin.floor = player.floor;
+    if (!changed) return;
+    selectedPin.title = player.name;
     selectedPin.district = nextDistrict;
-    const presenceInfo = visitorPresenceInfo(player);
     selectedPin.status = presenceInfo.detailText;
     selectedPin.statusTone = presenceInfo.detailTone;
     selectedPin.quiet = availability.quiet;
@@ -2096,7 +2241,7 @@ export function createDistrictMap({
       renderDetailCard();
     } else {
       applyViewBox();
-      renderDetailCard();
+      renderDetailCard({ forceMeasure: true });
     }
     closeBtn.focus({ preventScroll: true });
   }
@@ -2111,6 +2256,7 @@ export function createDistrictMap({
     cancelScheduledViewBox();
     panDrag = null;
     cachedMapRect = null;
+    lastDetailCardHeight = '';
     modal.hidden = true;
     setBackgroundInert(false);
     const opener = returnFocusTo;
@@ -2565,7 +2711,7 @@ export function createDistrictMap({
   });
 
   globalThis.window?.addEventListener?.('resize', () => {
-    if (!modal.hidden && selectedPin) syncDetailCardOffset();
+    if (!modal.hidden && selectedPin) syncDetailCardOffset({ forceMeasure: true });
   });
 
   // Initialize static map pins and default viewBox if geometry was provided eagerly
