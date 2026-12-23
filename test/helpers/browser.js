@@ -54,6 +54,22 @@ export function resolveBrowserChannel({ channel, env = process.env } = {}) {
   return 'chrome';
 }
 
+export function buildChromiumLaunchArgs({
+  fakeMediaDevice = false,
+  noSandbox = false,
+  args = [],
+} = {}) {
+  const launchArgs = [
+    ...(noSandbox ? ['--no-sandbox'] : []),
+    ...(fakeMediaDevice
+      ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+      : []),
+    ...args,
+    ...DEFAULT_CHROMIUM_ARGS,
+  ];
+  return Array.from(new Set(launchArgs));
+}
+
 export function launchBrowser({
   channel,
   fakeMediaDevice = false,
@@ -62,12 +78,7 @@ export function launchBrowser({
   ...launchOptions
 } = {}) {
   const resolvedChannel = resolveBrowserChannel({ channel });
-  const launchArgs = [
-    ...(noSandbox ? ['--no-sandbox'] : []),
-    ...(fakeMediaDevice ? ['--use-fake-device-for-media-stream'] : []),
-    ...args,
-    ...DEFAULT_CHROMIUM_ARGS,
-  ];
+  const launchArgs = buildChromiumLaunchArgs({ fakeMediaDevice, noSandbox, args });
   return chromium.launch({
     ...launchOptions,
     ...(resolvedChannel !== undefined ? { channel: resolvedChannel } : {}),

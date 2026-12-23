@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveBrowserChannel } from './helpers/browser.js';
+import {
+  buildChromiumLaunchArgs,
+  DEFAULT_CHROMIUM_ARGS,
+  resolveBrowserChannel,
+} from './helpers/browser.js';
 
 test('resolveBrowserChannel defaults to chrome for local runs', () => {
   assert.equal(resolveBrowserChannel({ env: {} }), 'chrome');
@@ -40,5 +44,23 @@ test('resolveBrowserChannel prioritizes explicit channel argument over env', () 
   assert.equal(
     resolveBrowserChannel({ channel: null, env: { BROWSER_CHANNEL: 'msedge' } }),
     undefined,
+  );
+});
+
+test('buildChromiumLaunchArgs enables fake media UI alongside fake media device and deduplicates', () => {
+  assert.deepEqual(buildChromiumLaunchArgs(), [...DEFAULT_CHROMIUM_ARGS]);
+  assert.deepEqual(
+    buildChromiumLaunchArgs({
+      fakeMediaDevice: true,
+      noSandbox: true,
+      args: ['--use-fake-ui-for-media-stream', '--mute-audio'],
+    }),
+    [
+      '--no-sandbox',
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+      '--mute-audio',
+      ...DEFAULT_CHROMIUM_ARGS,
+    ],
   );
 });
