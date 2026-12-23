@@ -1701,3 +1701,208 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   await page.evaluate(() => document.getElementById('leave').click());
   assert.deepEqual(errors, []);
 });
+
+test('mic test surfaces recovery card for denied/missing mic, retries locally, clears on permission grant, and shows neutral timeout status', {
+  timeout: 120_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 480 },
+    deviceScaleFactor: 0.25,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { binarySent: 0, micPackets: [] };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) {
+        traffic.binarySent++;
+      } else {
+        try {
+          const packet = JSON.parse(payload);
+          if (packet.type === 'mic') traffic.micPackets.push(packet.enabled);
+        } catch {}
+      }
+    });
+  });
+
+  await page.addInitScript(() => {
+    window.micTestProbe = {
+      mode: 'noDevice',
+      fastTimeout: false,
+      permissionStatus: { state: 'denied', onchange: null },
+    };
+    const probe = window.micTestProbe;
+    const origSetTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...args) => {
+      const adjusted = probe.fastTimeout && ms === 10_000 ? 150 : ms;
+      return origSetTimeout(fn, adjusted, ...args);
+    };
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      if (probe.mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (probe.mode === 'noDevice') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return origGetUserMedia(constraints);
+    };
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: {
+        query: async (desc) => {
+          if (desc?.name === 'microphone') return probe.permissionStatus;
+          return { state: 'granted', onchange: null };
+        },
+      },
+    });
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-test-toggle')),
+    null,
+    { timeout: 15_000 },
+  );
+
+  const readState = () =>
+    page.evaluate(() => ({
+      cardHidden: document.getElementById('mic-recovery').hidden,
+      reason: document.getElementById('mic-recovery').dataset.reason,
+      title: document.getElementById('mic-recovery-title').textContent,
+      steps: document.getElementById('mic-recovery-steps').textContent,
+      retryHidden: document.getElementById('mic-retry').hidden,
+      testPressed: document.getElementById('mic-test-toggle').getAttribute('aria-pressed'),
+      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+      testStatusHidden: document.getElementById('mic-test-status').hidden,
+      testStatusText: document.getElementById('mic-test-status').textContent,
+      testStatusTone: document.getElementById('mic-test-status').dataset.tone ?? null,
+      livePolite: document.getElementById('hud-live-polite')?.textContent ?? '',
+    }));
+
+  // Open Settings and trigger NotFoundError during mic test.
+  await page.evaluate(() => {
+    document.getElementById('audio-settings').open = true;
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const noDeviceState = await readState();
+  assert.equal(noDeviceState.reason, 'noDevice');
+  assert.equal(noDeviceState.title, 'No microphone found.');
+  assert.match(noDeviceState.steps, /Connect a microphone/i);
+  assert.equal(noDeviceState.retryHidden, false);
+  assert.equal(noDeviceState.testStatusHidden, false);
+  assert.equal(noDeviceState.testStatusText, 'No microphone found.');
+  assert.equal(noDeviceState.testStatusTone, 'error');
+
+  if (process.env.MIC_TEST_RECOVERY_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.MIC_TEST_RECOVERY_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
+
+  // Dismissing the recovery card clears both #mic-recovery and recoverable #mic-test-status.
+  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-status').hidden,
+    null,
+    { timeout: 6_000 },
+  );
+
+  // Trigger NotAllowedError during mic test -> permission grant clears both card and status note.
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'denied';
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-recovery').dataset.reason === 'denied',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    window.micTestProbe.permissionStatus.state = 'granted';
+    window.micTestProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-status').hidden,
+    null,
+    { timeout: 6_000 },
+  );
+  assert.match((await readState()).livePolite, /permission restored/i);
+
+  // Trigger NotFoundError again, then click #mic-retry -> restarts local test (not live mic) and shows neutral timeout note.
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'noDevice';
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const binaryBefore = traffic.binarySent;
+  const micPacketsBefore = traffic.micPackets.length;
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'allow';
+    window.micTestProbe.fastTimeout = true;
+    document.getElementById('mic-retry').click();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-toggle').getAttribute('aria-pressed') === 'false' &&
+      !document.getElementById('mic-test-status').hidden &&
+      /10 seconds/i.test(document.getElementById('mic-test-status').textContent),
+    null,
+    { timeout: 25_000, polling: 100 },
+  );
+  const timeoutState = await readState();
+  assert.equal(timeoutState.cardHidden, true);
+  assert.equal(timeoutState.micPressed, 'false');
+  assert.equal(timeoutState.testPressed, 'false');
+  assert.equal(timeoutState.testStatusText, 'Mic test ended after 10 seconds.');
+  assert.equal(timeoutState.testStatusTone, null);
+  assert.equal(traffic.binarySent, binaryBefore);
+  assert.equal(traffic.micPackets.length, micPacketsBefore);
+
+  if (process.env.MIC_TEST_TIMEOUT_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.MIC_TEST_TIMEOUT_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
+
+  // Switching locale to Korean translates timeout copy while keeping neutral tone.
+  await page.evaluate(() => document.getElementById('hud-locale-toggle').click());
+  const koTimeout = await readState();
+  assert.equal(koTimeout.testStatusText, '10초가 지나 마이크 테스트가 종료되었습니다.');
+  assert.equal(koTimeout.testStatusTone, null);
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
+});

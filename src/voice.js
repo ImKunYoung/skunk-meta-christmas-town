@@ -407,13 +407,18 @@ export function createVoice(
       Object.assign(attempt, { input, node, loopbackDelay, loopbackGain });
       clearTimeout(testTimer);
       testTimer = setTimeout(() => {
-        if (testCapture === attempt) stopTest();
+        if (testCapture === attempt) stopTest(t('hud.micTestTimedOut'), 'hud.micTestTimedOut');
       }, MAX_TEST_DURATION_MS);
       onTestStateChange?.('on', '', null);
       return true;
     } catch (error) {
       if (testCapture === attempt) {
-        const key = error?.name === 'NotAllowedError' ? 'voice.denied' : 'voice.failed';
+        const key =
+          error?.name === 'NotAllowedError'
+            ? 'voice.denied'
+            : error?.name === 'NotFoundError'
+              ? 'voice.noDevice'
+              : 'voice.failed';
         stopTest(t(key), key);
       }
       return false;
