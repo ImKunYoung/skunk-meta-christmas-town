@@ -38,6 +38,8 @@ import {
   buildMapGeometry,
   createDistrictMap,
   getFocusableWithin,
+  matchesSearchFields,
+  normalizeSearchQuery,
   renderBaseMapPaths,
 } from './district-map.js';
 import {
@@ -106,6 +108,9 @@ const roomSlugError = get('room-slug-error');
 const hudRoomBadge = get('hud-room-badge');
 const visitorName = get('visitor-name');
 const roster = get('roster');
+const rosterSearchInput = get('roster-search');
+const rosterSearchClear = get('roster-search-clear');
+const rosterEmpty = get('roster-empty');
 const presenceCard = roster.closest('details');
 const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
@@ -2051,6 +2056,9 @@ overlayManager.register('presence', {
   element: presenceCard,
   trigger: presenceSummary,
   isDetails: true,
+  onClose: () => {
+    clearRosterSearch();
+  },
 });
 
 overlayManager.register('audio-settings', {
@@ -2455,6 +2463,58 @@ function updateRosterRowArea(player, own = false, resolvedArea = undefined) {
   if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
 }
 
+let rosterQuery = '';
+
+function applyRosterFilter() {
+  const normalized = normalizeSearchQuery(rosterQuery);
+  if (rosterSearchClear) rosterSearchClear.hidden = normalized.length === 0;
+  let visibleCount = 0;
+  for (const [id, row] of rosterRows) {
+    const player = id === self?.id ? self : others.get(id);
+    const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+    const enRegion = rawDistrict ? localizeRegion(rawDistrict, 'en') : null;
+    const koRegion = rawDistrict ? localizeRegion(rawDistrict, 'ko') : null;
+    const matched = matchesSearchFields(normalized, [
+      player?.name,
+      row.nameEl.textContent,
+      row.areaEl.textContent,
+      rawDistrict,
+      enRegion?.location,
+      enRegion?.caption,
+      koRegion?.location,
+      koRegion?.caption,
+    ]);
+    row.item.hidden = !matched;
+    if (matched) visibleCount += 1;
+  }
+  if (rosterEmpty) {
+    rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
+  }
+}
+
+function clearRosterSearch() {
+  rosterQuery = '';
+  if (rosterSearchInput) rosterSearchInput.value = '';
+  applyRosterFilter();
+}
+
+rosterSearchInput?.addEventListener('input', () => {
+  rosterQuery = rosterSearchInput.value;
+  applyRosterFilter();
+});
+rosterSearchInput?.addEventListener('focus', clearInput);
+rosterSearchInput?.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && normalizeSearchQuery(rosterQuery)) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearRosterSearch();
+  }
+});
+rosterSearchClear?.addEventListener('click', () => {
+  clearRosterSearch();
+  rosterSearchInput?.focus();
+});
+
 function refreshRosterAreas() {
   rosterRefreshTimer = null;
   lastRosterRefresh = performance.now();
@@ -2462,6 +2522,7 @@ function refreshRosterAreas() {
   for (const player of others.values()) {
     updateRosterRowArea(player, false);
   }
+  applyRosterFilter();
 }
 
 function scheduleRosterRefresh() {
@@ -2528,6 +2589,7 @@ function updatePresence({ syncMap = true } = {}) {
       }
     }
   }
+  applyRosterFilter();
   if (syncMap) districtMap.syncVisitors();
 }
 
@@ -3108,6 +3170,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastEmote = -Infinity;
   resetUnread();
   rosterRows.clear();
+  clearRosterSearch();
   districtMap.syncVisitors();
   roster.replaceChildren();
   chatInput.value = '';
