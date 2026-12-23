@@ -47,9 +47,9 @@ test('CSS unifies all select borders onto --input-border with WCAG 2.2 SC 1.4.11
   }
 
   const settingsSelectRule = styleCss.match(
-    /#mic-device,\s*#mic-mode,\s*#speaker-device,\s*#graphics-preset\s*\{([^}]+)\}/,
+    /#mic-device,\s*#mic-mode,\s*#speaker-device,\s*#graphics-preset,\s*#arrival-mic-device,\s*#arrival-mic-mode,\s*#arrival-speaker-device\s*\{([^}]+)\}/,
   );
-  assert.ok(settingsSelectRule, 'expected Settings select CSS rule in src/style.css');
+  assert.ok(settingsSelectRule, 'expected Settings and Arrival select CSS rule in src/style.css');
   assert.match(settingsSelectRule[1], /border:\s*1px solid var\(--input-border\)/);
 
   const journalSelectRule = styleCss.match(/\.journal-select\s*\{([^}]+)\}/);
@@ -72,9 +72,17 @@ test('CSS unifies all select borders onto --input-border with WCAG 2.2 SC 1.4.11
 
 test('all select elements in index.html are covered by --input-border CSS rules', () => {
   const selectTags = [...indexHtml.matchAll(/<select\b([^>]*)>/g)];
-  assert.equal(selectTags.length, 5, 'expected all five <select> elements in index.html');
+  assert.equal(selectTags.length, 8, 'expected all eight <select> elements in index.html');
 
-  const coveredIds = new Set(['mic-mode', 'mic-device', 'speaker-device', 'graphics-preset']);
+  const coveredIds = new Set([
+    'mic-mode',
+    'mic-device',
+    'speaker-device',
+    'graphics-preset',
+    'arrival-mic-mode',
+    'arrival-mic-device',
+    'arrival-speaker-device',
+  ]);
   for (const [, attrs] of selectTags) {
     const idMatch = attrs.match(/\bid="([^"]+)"/);
     const classMatch = attrs.match(/\bclass="([^"]+)"/);

@@ -251,6 +251,22 @@ const speakerDeviceSelect = get('speaker-device');
 const speakerTestButton = get('speaker-test');
 const speakerUnsupported = get('speaker-unsupported');
 const speakerStatus = get('speaker-status');
+const arrivalAudioCheck = get('arrival-audio-check');
+const arrivalMicStateBadge = get('arrival-mic-state-badge');
+const arrivalMicDeviceSelect = get('arrival-mic-device');
+const arrivalMicTestToggle = get('arrival-mic-test-toggle');
+const arrivalMicTestLabel = get('arrival-mic-test-label');
+const arrivalMicLevelMeter = get('arrival-mic-level-meter');
+const arrivalMicLevelFill = get('arrival-mic-level-fill');
+const arrivalMicTestStatus = get('arrival-mic-test-status');
+const arrivalMicRecoveryNote = get('arrival-mic-recovery-note');
+const arrivalMicModeSelect = get('arrival-mic-mode');
+const arrivalJoinMutedLabel = get('arrival-join-muted-label');
+const arrivalJoinMutedSwitch = get('arrival-join-muted');
+const arrivalSpeakerDeviceSelect = get('arrival-speaker-device');
+const arrivalSpeakerTestButton = get('arrival-speaker-test');
+const arrivalSpeakerUnsupported = get('arrival-speaker-unsupported');
+const arrivalSpeakerStatus = get('arrival-speaker-status');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
@@ -341,6 +357,7 @@ const AUDIO_STORAGE_KEYS = {
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
+  joinMuted: 'coco.joinMuted',
 };
 
 function readStorage(key) {
@@ -367,6 +384,10 @@ function parseSavedVolume(raw) {
 
 function parseSavedMicMode(raw) {
   return raw === 'ptt' ? 'ptt' : 'toggle';
+}
+
+function parseSavedJoinMuted(raw) {
+  return raw !== 'false';
 }
 function createLazyCocoAudio() {
   let engine = null;
@@ -529,6 +550,7 @@ let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+let savedJoinMuted = parseSavedJoinMuted(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
 let voiceMuted = false;
 let voiceModulePromise = null;
 let voiceInitPromise = null;
@@ -743,15 +765,24 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  if (arrivalMicDeviceSelect?.options[0]?.value === '') {
+    arrivalMicDeviceSelect.options[0].textContent = t('hud.defaultMic');
+  }
   if (speakerDeviceSelect.options[0]?.value === '') {
     speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
   }
+  if (arrivalSpeakerDeviceSelect?.options[0]?.value === '') {
+    arrivalSpeakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
+  }
   renderMicTestUI();
   renderSpeakerStatus();
-  speakerTestButton.textContent =
+  renderArrivalJoinMuteUI();
+  const speakerTestText =
     speakerTestButton.dataset.state === 'playing'
       ? t('hud.speakerTestPlaying')
       : t('hud.speakerTest');
+  speakerTestButton.textContent = speakerTestText;
+  if (arrivalSpeakerTestButton) arrivalSpeakerTestButton.textContent = speakerTestText;
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
@@ -1178,6 +1209,21 @@ function syncVolumeControls() {
   voiceVolumeInput.value = String(voicePct);
   voiceVolumeValue.textContent = `${voicePct}%`;
   micModeSelect.value = savedMicMode;
+  if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
+}
+
+function renderArrivalJoinMuteUI() {
+  const muted = Boolean(savedJoinMuted);
+  if (arrivalJoinMutedSwitch) {
+    arrivalJoinMutedSwitch.setAttribute('aria-checked', String(muted));
+    arrivalJoinMutedSwitch.dataset.state = muted ? 'muted' : 'on';
+  }
+  if (arrivalMicStateBadge) {
+    arrivalMicStateBadge.dataset.state = muted ? 'muted' : 'on';
+    arrivalMicStateBadge.textContent = muted
+      ? t('arrival.joinMutedBadge')
+      : t('arrival.micOnBadge');
+  }
 }
 
 function syncCameraControls() {
@@ -1227,9 +1273,11 @@ function isTouchPttKey(event) {
 }
 
 function syncMicModeOptionLabel() {
-  const pttOption = micModeSelect.querySelector('option[value="ptt"]');
-  if (!pttOption) return;
-  pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+  const label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+  for (const select of [micModeSelect, arrivalMicModeSelect]) {
+    const pttOption = select?.querySelector('option[value="ptt"]');
+    if (pttOption) pttOption.textContent = label;
+  }
 }
 
 function releaseTouchPttHold(scope = 'all', pointerId = touchPttPointerId) {
@@ -1320,6 +1368,8 @@ function renderMicLevel(level) {
   const pct = Math.round(Math.max(0, Math.min(1, Number(level) || 0)) * 100);
   micLevelFill.style.width = `${pct}%`;
   micLevelMeter.setAttribute('aria-valuenow', String(pct));
+  if (arrivalMicLevelFill) arrivalMicLevelFill.style.width = `${pct}%`;
+  if (arrivalMicLevelMeter) arrivalMicLevelMeter.setAttribute('aria-valuenow', String(pct));
 }
 
 function renderMicTestUI() {
@@ -1336,30 +1386,62 @@ function renderMicTestUI() {
     ariaLabel: null,
     describedBy: noteText ? 'mic-test-status' : null,
   });
-  if (!noteText) {
-    micTestStatus.hidden = true;
-    micTestStatus.textContent = '';
-    delete micTestStatus.dataset.tone;
-    return;
+  if (arrivalMicTestToggle) {
+    syncToggleButton(arrivalMicTestToggle, {
+      pressed: active,
+      state: micTestState,
+      label: active ? t('arrival.stopTest') : t('arrival.testMic'),
+      labelEl: arrivalMicTestLabel,
+      ariaLabel: null,
+      describedBy: noteText ? 'arrival-mic-test-status' : null,
+    });
   }
-  micTestStatus.hidden = false;
-  if (active) micTestStatus.dataset.tone = 'active';
-  else if (pending) micTestStatus.dataset.tone = 'warning';
-  else if (micTestMessageKey === 'hud.micTestTimedOut') delete micTestStatus.dataset.tone;
-  else micTestStatus.dataset.tone = 'error';
-  micTestStatus.textContent = noteText;
+  const tone = active
+    ? 'active'
+    : pending
+      ? 'warning'
+      : micTestMessageKey === 'hud.micTestTimedOut'
+        ? null
+        : 'error';
+  for (const statusEl of [micTestStatus, arrivalMicTestStatus]) {
+    if (!statusEl) continue;
+    if (!noteText) {
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+      delete statusEl.dataset.tone;
+      continue;
+    }
+    statusEl.hidden = false;
+    if (tone) statusEl.dataset.tone = tone;
+    else delete statusEl.dataset.tone;
+    statusEl.textContent = noteText;
+  }
+  if (arrivalMicRecoveryNote) {
+    const guideKey =
+      !active && !pending && micTestMessageKey ? MIC_RECOVERY_GUIDES[micTestMessageKey] : null;
+    if (guideKey) {
+      arrivalMicRecoveryNote.hidden = false;
+      arrivalMicRecoveryNote.textContent = t(guideKey);
+    } else {
+      arrivalMicRecoveryNote.hidden = true;
+      arrivalMicRecoveryNote.textContent = '';
+    }
+  }
 }
 
 function renderSpeakerStatus() {
-  if (!speakerStatusKey) {
-    speakerStatus.hidden = true;
-    speakerStatus.textContent = '';
-    delete speakerStatus.dataset.tone;
-    return;
+  for (const statusEl of [speakerStatus, arrivalSpeakerStatus]) {
+    if (!statusEl) continue;
+    if (!speakerStatusKey) {
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+      delete statusEl.dataset.tone;
+      continue;
+    }
+    statusEl.hidden = false;
+    statusEl.dataset.tone = 'warning';
+    statusEl.textContent = t(speakerStatusKey);
   }
-  speakerStatus.hidden = false;
-  speakerStatus.dataset.tone = 'warning';
-  speakerStatus.textContent = t(speakerStatusKey);
 }
 
 async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
@@ -1379,53 +1461,64 @@ async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
       await voice.setOutputDevice('');
     }
     speakerDeviceSelect.value = '';
+    if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.value = '';
     speakerStatusKey = notifyFallback ? 'hud.speakerFallback' : null;
   } else {
     savedSpeakerDeviceId = nextId;
     writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, savedSpeakerDeviceId);
+    speakerDeviceSelect.value = savedSpeakerDeviceId;
+    if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.value = savedSpeakerDeviceId;
     speakerStatusKey = null;
   }
   renderSpeakerStatus();
 }
 
 async function refreshMicDevices() {
-  if (!voice) return;
-  const devices = await voice.listInputDevices();
-  const options = [new Option(t('hud.defaultMic'), '')];
+  const activeVoice = voice;
+  if (!activeVoice) return;
+  const devices = await activeVoice.listInputDevices();
+  if (voice !== activeVoice) return;
+  const entries = [{ label: t('hud.defaultMic'), deviceId: '' }];
   const seen = new Set(['', 'default']);
   for (const device of devices) {
     if (seen.has(device.deviceId)) continue;
     seen.add(device.deviceId);
-    options.push(new Option(device.label, device.deviceId));
+    entries.push({ label: device.label, deviceId: device.deviceId });
   }
-  micDeviceSelect.replaceChildren(...options);
-  const activeId = voice.inputDeviceId || savedMicDeviceId;
-  if (activeId && seen.has(activeId)) {
-    micDeviceSelect.value = activeId;
-  } else {
-    micDeviceSelect.value = '';
+  const activeId = activeVoice.inputDeviceId || savedMicDeviceId;
+  const resolvedValue = activeId && seen.has(activeId) ? activeId : '';
+  for (const select of [micDeviceSelect, arrivalMicDeviceSelect]) {
+    if (!select) continue;
+    select.replaceChildren(...entries.map((e) => new Option(e.label, e.deviceId)));
+    select.value = resolvedValue;
   }
 }
 
 async function refreshOutputDevices() {
-  const supported = Boolean(voice ? voice.supportsOutputDevice : cocoAudio.supportsOutputDevice);
+  const activeVoice = voice;
+  const supported = Boolean(
+    activeVoice ? activeVoice.supportsOutputDevice : cocoAudio.supportsOutputDevice,
+  );
   speakerDeviceSelect.hidden = !supported;
   speakerUnsupported.hidden = supported;
-  if (!supported || !voice) return;
-  const devices = await voice.listOutputDevices();
-  const options = [new Option(t('hud.defaultSpeaker'), '')];
+  if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.hidden = !supported;
+  if (arrivalSpeakerUnsupported) arrivalSpeakerUnsupported.hidden = supported;
+  if (!supported || !activeVoice) return;
+  const devices = await activeVoice.listOutputDevices();
+  if (voice !== activeVoice) return;
+  const entries = [{ label: t('hud.defaultSpeaker'), deviceId: '' }];
   const seen = new Set(['', 'default']);
   for (const device of devices) {
     if (seen.has(device.deviceId)) continue;
     seen.add(device.deviceId);
-    options.push(new Option(device.label, device.deviceId));
+    entries.push({ label: device.label, deviceId: device.deviceId });
   }
-  speakerDeviceSelect.replaceChildren(...options);
-  const activeId = voice.outputDeviceId || savedSpeakerDeviceId;
-  if (activeId && seen.has(activeId)) {
-    speakerDeviceSelect.value = activeId;
-  } else {
-    speakerDeviceSelect.value = '';
+  const activeId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
+  const resolvedValue = activeId && seen.has(activeId) ? activeId : '';
+  for (const select of [speakerDeviceSelect, arrivalSpeakerDeviceSelect]) {
+    if (!select) continue;
+    select.replaceChildren(...entries.map((e) => new Option(e.label, e.deviceId)));
+    select.value = resolvedValue;
   }
 }
 
@@ -1449,6 +1542,7 @@ syncGraphicsControls();
 updateMicHint();
 renderMicTestUI();
 renderSpeakerStatus();
+renderArrivalJoinMuteUI();
 
 function updateVoiceButton() {
   const on = !(voice ? voice.muted : voiceMuted);
@@ -1632,7 +1726,7 @@ function renderMicStatus() {
     syncMicDescribedBy();
     return;
   }
-  if (micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
+  if (self && micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
     showMicRecoveryCard(micTestMessageKey, t(micTestMessageKey), 'test');
     return;
   }
@@ -3692,6 +3786,9 @@ function arrive(packet, isReconnect = false) {
     updateAudioButton();
     hideConnectionBanner();
     hudTitle.focus({ preventScroll: true });
+    if (!savedJoinMuted) {
+      requestMicToggle();
+    }
   } else {
     showConnectionBanner(
       'reconnected',
@@ -3799,6 +3896,13 @@ function returnToLanding(statusKey, rawMessage = null) {
   speakerTestTimer = undefined;
   delete speakerTestButton.dataset.state;
   speakerTestButton.textContent = t('hud.speakerTest');
+  if (arrivalSpeakerTestButton) {
+    delete arrivalSpeakerTestButton.dataset.state;
+    arrivalSpeakerTestButton.textContent = t('hud.speakerTest');
+  }
+  if (arrivalAudioCheck) {
+    arrivalAudioCheck.open = false;
+  }
   micTestState = 'off';
   micTestMessage = '';
   micTestMessageKey = null;
@@ -3806,6 +3910,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   renderMicLevel(0);
   renderMicTestUI();
   renderSpeakerStatus();
+  renderArrivalJoinMuteUI();
+  syncVolumeControls();
   quietMode = false;
   blockedPeers.clear();
   micMessage = '';
@@ -3870,7 +3976,7 @@ function requestMicToggle() {
   }
 }
 
-function initVoiceForConnection(connection) {
+function initVoiceForConnection(connection, { prejoin = false } = {}) {
   if (voice) {
     if (socket) voice.rebind(socket);
     return Promise.resolve(voice);
@@ -3890,7 +3996,7 @@ function initVoiceForConnection(connection) {
         return voice;
       }
       const activeSocket = socket ?? connection;
-      if (!activeSocket && !self) {
+      if (!activeSocket && !self && !prejoin) {
         voiceInitPromise = null;
         pendingMicToggle = false;
         return null;
@@ -3977,6 +4083,10 @@ function initVoiceForConnection(connection) {
     });
   voiceInitPromise = initPromise;
   return initPromise;
+}
+
+function ensurePrejoinVoice() {
+  return initVoiceForConnection(null, { prejoin: true });
 }
 
 function connectRoom(name, { isReconnect = false } = {}) {
@@ -4233,6 +4343,15 @@ get('join-form').addEventListener('submit', (event) => {
       return;
     }
   }
+  if (voice?.testing) {
+    voice.stopTest();
+  }
+  if (micTestMessage || micTestMessageKey) {
+    micTestMessage = '';
+    micTestMessageKey = null;
+    renderMicTestUI();
+    renderMicStatus();
+  }
   cocoAudio.unlock();
   sessionName = name;
   resumeToken = null;
@@ -4328,39 +4447,95 @@ invertYInput?.addEventListener('change', () => {
   world?.setLookConfig({ invertY });
   writeStorage(CAMERA_STORAGE_KEYS.invertY, String(invertY));
 });
-micModeSelect.addEventListener('change', () => {
-  savedMicMode = parseSavedMicMode(micModeSelect.value);
+function applyMicModeSelection(value) {
+  savedMicMode = parseSavedMicMode(value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  micModeSelect.value = savedMicMode;
+  if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
   if (savedMicMode !== 'ptt') releaseTouchPttHold('all');
   voice?.setMode(savedMicMode);
   updateMicHint();
   syncTouchPttUI();
+}
+
+function applyMicDeviceSelection(deviceId) {
+  savedMicDeviceId = typeof deviceId === 'string' ? deviceId : '';
+  writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
+  micDeviceSelect.value = savedMicDeviceId;
+  if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = savedMicDeviceId;
+  void voice?.setInputDevice(savedMicDeviceId);
+}
+
+function setSpeakerTestButtonsState(playing) {
+  const label = playing ? t('hud.speakerTestPlaying') : t('hud.speakerTest');
+  for (const btn of [speakerTestButton, arrivalSpeakerTestButton]) {
+    if (!btn) continue;
+    if (playing) btn.dataset.state = 'playing';
+    else delete btn.dataset.state;
+    btn.textContent = label;
+  }
+}
+
+async function runSpeakerTest() {
+  clearTimeout(speakerTestTimer);
+  setSpeakerTestButtonsState(true);
+  const played = await cocoAudio.playTestTone();
+  if (!played) {
+    setSpeakerTestButtonsState(false);
+    return;
+  }
+  speakerTestTimer = setTimeout(() => {
+    setSpeakerTestButtonsState(false);
+  }, 650);
+}
+
+function toggleJoinMuted() {
+  savedJoinMuted = !savedJoinMuted;
+  writeStorage(AUDIO_STORAGE_KEYS.joinMuted, String(savedJoinMuted));
+  renderArrivalJoinMuteUI();
+}
+
+micModeSelect.addEventListener('change', () => {
+  applyMicModeSelection(micModeSelect.value);
+});
+arrivalMicModeSelect?.addEventListener('change', () => {
+  applyMicModeSelection(arrivalMicModeSelect.value);
 });
 micDeviceSelect.addEventListener('change', () => {
-  savedMicDeviceId = micDeviceSelect.value;
-  writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
-  void voice?.setInputDevice(savedMicDeviceId);
+  applyMicDeviceSelection(micDeviceSelect.value);
+});
+arrivalMicDeviceSelect?.addEventListener('change', () => {
+  applyMicDeviceSelection(arrivalMicDeviceSelect.value);
 });
 micTestToggle.addEventListener('click', () => {
   void voice?.toggleTest();
 });
+arrivalMicTestToggle?.addEventListener('click', async () => {
+  const controller = voice ?? (await ensurePrejoinVoice());
+  if (controller) void controller.toggleTest();
+});
 speakerDeviceSelect.addEventListener('change', () => {
   void applyOutputDevice(speakerDeviceSelect.value);
 });
-speakerTestButton.addEventListener('click', async () => {
-  clearTimeout(speakerTestTimer);
-  speakerTestButton.dataset.state = 'playing';
-  speakerTestButton.textContent = t('hud.speakerTestPlaying');
-  const played = await cocoAudio.playTestTone();
-  if (!played) {
-    delete speakerTestButton.dataset.state;
-    speakerTestButton.textContent = t('hud.speakerTest');
-    return;
+arrivalSpeakerDeviceSelect?.addEventListener('change', () => {
+  void applyOutputDevice(arrivalSpeakerDeviceSelect.value);
+});
+speakerTestButton.addEventListener('click', () => {
+  void runSpeakerTest();
+});
+arrivalSpeakerTestButton?.addEventListener('click', () => {
+  void runSpeakerTest();
+});
+arrivalJoinMutedSwitch?.addEventListener('click', toggleJoinMuted);
+arrivalJoinMutedLabel?.addEventListener('click', toggleJoinMuted);
+arrivalAudioCheck?.addEventListener('toggle', () => {
+  if (arrivalAudioCheck.open) {
+    void ensurePrejoinVoice().then((controller) => {
+      if (controller) void refreshAudioDevices();
+    });
+  } else if (voice?.testing) {
+    voice.stopTest();
   }
-  speakerTestTimer = setTimeout(() => {
-    delete speakerTestButton.dataset.state;
-    speakerTestButton.textContent = t('hud.speakerTest');
-  }, 650);
 });
 graphicsPresetSelect?.addEventListener('change', () => {
   const preset = parseGraphicsPreset(graphicsPresetSelect.value);
