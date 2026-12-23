@@ -110,3 +110,39 @@ test('world.js captures frames synchronously without enabling preserveDrawingBuf
   );
   assert.ok(worldSrc.includes('canvas.toBlob'), 'captureFrame must use canvas.toBlob');
 });
+
+test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape overlay priority in main.js', async () => {
+  const [css, mainSrc] = await Promise.all([
+    readFile(new URL('../src/style.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+  ]);
+
+  const photoHideBlock = css.match(
+    /\/\* Photo Mode \*\/[\s\S]*?display:\s*none\s*!important;\s*\}/,
+  );
+  assert.ok(photoHideBlock, 'Expected Photo Mode display: none !important rule block in style.css');
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode\s+\.emote-bar\b/,
+    'body.photo-mode must hide .emote-bar with display: none !important',
+  );
+
+  assert.match(
+    mainSrc,
+    /createShortcutDispatcher\(\{[\s\S]*?isPhotoMode:\s*\(\)\s*=>\s*photoMode\b/,
+    'createShortcutDispatcher in main.js must receive isPhotoMode getter',
+  );
+
+  const escapeBlock = mainSrc.match(
+    /if\s*\(\s*event\.key\s*===\s*'Escape'\s*&&\s*photoMode\s*\)\s*\{[\s\S]*?setPhotoMode\(false[\s\S]*?return\s+true;\s*\}/,
+  );
+  assert.ok(escapeBlock, 'Expected Escape photoMode handler in main.js');
+  const overlayIdx = escapeBlock[0].indexOf('overlayManager.handleEscape()');
+  const exitIdx = escapeBlock[0].indexOf('setPhotoMode(false');
+  assert.ok(overlayIdx !== -1, 'Escape photoMode handler must call overlayManager.handleEscape()');
+  assert.ok(exitIdx !== -1, 'Escape photoMode handler must call setPhotoMode(false)');
+  assert.ok(
+    overlayIdx < exitIdx,
+    'overlayManager.handleEscape() must run before setPhotoMode(false)',
+  );
+});

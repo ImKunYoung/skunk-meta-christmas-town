@@ -4294,6 +4294,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
+  isPhotoMode: () => photoMode,
   overlayManager,
   getActionCount: () => actionCandidates.length,
   cycleAction,
@@ -4348,6 +4349,10 @@ function handleExtraShortcutKeyDown(event) {
     voice?.setPushToTalk(false);
   }
   if (event.key === 'Escape' && photoMode) {
+    if (overlayManager.handleEscape()) {
+      event.preventDefault();
+      return true;
+    }
     event.preventDefault();
     setPhotoMode(false, { reason: 'keyboard' });
     return true;
@@ -4370,6 +4375,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (
     photoMode &&
+    !overlayManager.hasOpenOverlay() &&
     !event.repeat &&
     !hasShortcutModifier(event) &&
     (event.code === 'Space' || event.key === 'Enter') &&
