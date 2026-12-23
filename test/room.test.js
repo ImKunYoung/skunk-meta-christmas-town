@@ -2542,3 +2542,202 @@ test('40 sequential connect-join-drop cycles from one IP are rate-limited and re
   assert.equal(earliestResumed, false, 'earliest token must be evicted');
   assert.equal(latestResumed, true, 'latest token must remain resumable');
 });
+
+test('Quiet Mode broadcasts status and rejects incoming DMs, player teleports, and proximity voice', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  assert.equal(a.welcome.self.quietMode, false);
+  assert.equal(b.welcome.players[0].quietMode, false);
+
+  // Enable Quiet Mode for Marisol.
+  a.send({ type: 'quiet_mode', enabled: true });
+  const quietForA = await a.take('quiet_mode');
+  const quietForB = await b.take('quiet_mode');
+  assert.deepEqual(quietForA, { type: 'quiet_mode', id: a.welcome.self.id, enabled: true });
+  assert.deepEqual(quietForB, { type: 'quiet_mode', id: a.welcome.self.id, enabled: true });
+
+  // Newly joining visitors also see Marisol's Quiet Mode status on welcome.
+  const c = await connect(origin, 'Elena');
+  const marisolInWelcome = c.welcome.players.find((p) => p.id === a.welcome.self.id);
+  assert.equal(marisolInWelcome?.quietMode, true);
+  await a.take('join');
+  await b.take('join');
+
+  // Mateo tries to DM Marisol -> rejected with neutral recipient_unavailable.
+  b.send({ type: 'chat', to: a.welcome.self.id, text: 'Are you there?' });
+  const dmErr = await b.take('chat_error');
+  assert.equal(dmErr.code, 'recipient_unavailable');
+  assert.ok(!/block|quiet/i.test(dmErr.message), 'rejection copy must remain neutral');
+
+  // Mateo tries to teleport to Marisol -> rejected with neutral target_unavailable.
+  b.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  const tpErr = await b.take('teleport_rejected');
+  assert.equal(tpErr.reason, 'target_unavailable');
+
+  // Mateo speaks nearby: Elena hears voice frames, Marisol (Quiet Mode) does not.
+  b.send({ type: 'mic', enabled: true });
+  await a.take('voice');
+  await b.take('voice');
+  await c.take('voice');
+  const pcm = Buffer.alloc(VOICE_SAMPLES, 0x44);
+  b.wire.send(pcm);
+  await delay(60);
+  assert.equal(a.voiceFrames.length, 0, 'Quiet Mode listener must not receive voice frames');
+  assert.ok(c.voiceFrames.length >= 1, 'non-quiet listener nearby should receive voice frames');
+
+  // Disabling Quiet Mode restores DMs, teleports, and voice.
+  a.send({ type: 'quiet_mode', enabled: false });
+  await a.take('quiet_mode');
+  await b.take('quiet_mode');
+  await c.take('quiet_mode');
+
+  b.send({ type: 'chat', to: a.welcome.self.id, text: 'Welcome back!' });
+  const dm = await a.take('chat');
+  assert.equal(dm.dm, true);
+  assert.equal(dm.text, 'Welcome back!');
+
+  b.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  const tp = await b.take('teleport');
+  assert.equal(tp.targetType, 'player');
+  assert.equal(tp.playerId, a.welcome.self.id);
+
+  b.wire.send(pcm);
+  await delay(60);
+  assert.ok(a.voiceFrames.length >= 1, 'disabling Quiet Mode should restore voice frames');
+});
+
+test('blocking a peer stays private and rejects their DMs, teleports, and voice with identical neutral notices', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Elena');
+  const c = await connect(origin, 'Mateo');
+  await a.take('join');
+  await a.take('join');
+  await b.take('join');
+
+  // Marisol blocks Elena.
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: true });
+  const ack = await a.take('block_peer');
+  assert.deepEqual(ack, { type: 'block_peer', targetId: b.welcome.self.id, blocked: true });
+
+  // Neither Elena nor Mateo receives any block_peer broadcast or blockedIds field.
+  await delay(40);
+  assert.equal(
+    b.inbox.some((m) => m.type === 'block_peer'),
+    false,
+    'blocked peer must never receive block_peer broadcast',
+  );
+  assert.equal(
+    c.inbox.some((m) => m.type === 'block_peer'),
+    false,
+    'other peers must never receive block_peer broadcast',
+  );
+  assert.equal('blockedIds' in a.welcome.self, false, 'player object must not expose blockedIds');
+
+  // Elena tries to DM Marisol -> neutral recipient_unavailable.
+  b.send({ type: 'chat', to: a.welcome.self.id, text: 'Hey!' });
+  const dmErr = await b.take('chat_error');
+  assert.equal(dmErr.code, 'recipient_unavailable');
+  assert.ok(!/block|quiet/i.test(dmErr.message), 'DM rejection copy must remain neutral');
+
+  // Elena tries to teleport to Marisol -> neutral target_unavailable.
+  b.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  const tpErr = await b.take('teleport_rejected');
+  assert.equal(tpErr.reason, 'target_unavailable');
+
+  // Mateo (not blocked) can still DM and teleport to Marisol.
+  c.send({ type: 'chat', to: a.welcome.self.id, text: 'Hi Marisol' });
+  const dmFromMateo = await a.take('chat');
+  assert.equal(dmFromMateo.dm, true);
+  assert.equal(dmFromMateo.text, 'Hi Marisol');
+
+  // Elena speaks nearby: Mateo hears Elena, Marisol does not.
+  b.send({ type: 'mic', enabled: true });
+  await a.take('voice');
+  await b.take('voice');
+  await c.take('voice');
+  const pcm = Buffer.alloc(VOICE_SAMPLES, 0x55);
+  b.wire.send(pcm);
+  await delay(60);
+  assert.equal(
+    a.voiceFrames.length,
+    0,
+    'blocking visitor must not receive voice from blocked peer',
+  );
+  assert.ok(c.voiceFrames.length >= 1, 'unblocked peer should still hear Elena');
+
+  // Unblocking Elena restores DMs, teleports, and voice.
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  const unblockedAck = await a.take('block_peer');
+  assert.deepEqual(unblockedAck, {
+    type: 'block_peer',
+    targetId: b.welcome.self.id,
+    blocked: false,
+  });
+
+  b.send({ type: 'chat', to: a.welcome.self.id, text: 'Can you see this now?' });
+  const dmAfterUnblock = await a.take('chat');
+  assert.equal(dmAfterUnblock.dm, true);
+  assert.equal(dmAfterUnblock.text, 'Can you see this now?');
+
+  b.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  const tpAfterUnblock = await b.take('teleport');
+  assert.equal(tpAfterUnblock.playerId, a.welcome.self.id);
+
+  b.wire.send(pcm);
+  await delay(60);
+  assert.ok(a.voiceFrames.length >= 1, 'unblocking peer should restore voice relay');
+});
+
+test('reconnecting with resumeToken preserves quietMode and blockedIds across disconnects', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Elena');
+  await a.take('join');
+
+  const resumeToken = a.welcome.resumeToken;
+  const originalId = a.welcome.self.id;
+
+  // Enable Quiet Mode and block Elena.
+  a.send({ type: 'quiet_mode', enabled: true });
+  await a.take('quiet_mode');
+  await b.take('quiet_mode');
+
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: true });
+  await a.take('block_peer');
+
+  // Simulate abrupt disconnect (not explicit leave).
+  const closed = once(a.wire, 'close');
+  a.wire.terminate();
+  await closed;
+  await b.take('leave');
+
+  // Reconnect with the saved resumeToken.
+  const resumed = await connect(origin, 'Marisol', undefined, resumeToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.id, originalId);
+  assert.equal(resumed.welcome.self.quietMode, true);
+  assert.deepEqual(resumed.welcome.blockedIds, [b.welcome.self.id]);
+
+  // Elena sees Marisol rejoin with quietMode: true and no blockedIds leaked.
+  const rejoinPacket = await b.take('join');
+  assert.equal(rejoinPacket.player.id, originalId);
+  assert.equal(rejoinPacket.player.quietMode, true);
+  assert.equal('blockedIds' in rejoinPacket.player, false);
+
+  // Even after turning off Quiet Mode, Elena remains blocked after reconnect.
+  resumed.send({ type: 'quiet_mode', enabled: false });
+  await resumed.take('quiet_mode');
+  await b.take('quiet_mode');
+
+  b.send({ type: 'chat', to: originalId, text: 'Still blocked?' });
+  const dmErr = await b.take('chat_error');
+  assert.equal(dmErr.code, 'recipient_unavailable');
+
+  b.send({ type: 'teleport', targetType: 'player', playerId: originalId });
+  const tpErr = await b.take('teleport_rejected');
+  assert.equal(tpErr.reason, 'target_unavailable');
+});

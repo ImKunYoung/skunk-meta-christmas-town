@@ -88,6 +88,9 @@
         <path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         <circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
       </symbol>
+      <symbol id="icon-quiet" viewBox="0 0 24 24">
+        <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -195,6 +198,7 @@
                 <p id="hud-room-badge" class="hud-room-badge" hidden></p>
                 <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
                 <p id="voice-range-hint" class="roster-footer"></p>
+                <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
               </div>
             </details>
             <button id="camera-toggle" type="button" class="plaque button-quiet" data-mode="first-person" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
@@ -219,6 +223,10 @@
                 <span id="mic-label">Mic off</span>
               </button>
             </div>
+            <button id="quiet-toggle" type="button" class="plaque button-quiet quiet-toggle" data-state="off" aria-pressed="false" aria-label="Enable Quiet mode" data-i18n-aria-label="hud.quietModeEnableAria" title="Enable Quiet mode" data-i18n-title="hud.quietModeEnableAria">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+              <span id="quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+            </button>
             <details id="audio-settings" class="plaque audio-settings settings-menu">
               <summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
@@ -226,6 +234,10 @@
               </summary>
               <div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
                 <div id="settings-actions" class="settings-actions">
+                  <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle" data-state="off" aria-pressed="false" aria-label="Enable Quiet mode" data-i18n-aria-label="hud.quietModeEnableAria">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+                    <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+                  </button>
                   <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
                     <span class="settings-item-label" data-i18n="hud.language">Language</span>
                     <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
@@ -273,7 +285,24 @@
                     </div>
                     <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
-              
+                </div>
+                <div class="settings-divider" role="separator"></div>
+                <div class="settings-graphics">
+                  <div class="settings-section-title" data-i18n="hud.graphics">Graphics</div>
+                  <div class="audio-field">
+                    <label for="graphics-preset" data-i18n="hud.graphicsQuality">Quality</label>
+                    <select id="graphics-preset" name="graphics-preset">
+                      <option value="low" data-i18n="hud.graphicsLow">Low</option>
+                      <option value="medium" data-i18n="hud.graphicsMedium">Medium</option>
+                      <option value="high" data-i18n="hud.graphicsHigh" selected>High</option>
+                    </select>
+                  </div>
+                  <div class="audio-field">
+                    <label class="graphics-checkbox" for="graphics-bloom">
+                      <input id="graphics-bloom" name="graphics-bloom" type="checkbox" checked />
+                      <span data-i18n="hud.graphicsBloom">Bloom glow</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </details>
@@ -284,6 +313,16 @@
         <div class="hud-stack">
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
           <p id="mic-status" class="plaque"></p>
+          <div id="mic-recovery" class="mic-recovery plaque" role="region" aria-label="Microphone recovery" data-i18n-aria-label="voice.recoveryRegionAria" hidden>
+            <div class="mic-recovery-copy">
+              <p id="mic-recovery-title" class="mic-recovery-title"></p>
+              <p id="mic-recovery-steps" class="mic-recovery-steps"></p>
+            </div>
+            <div class="mic-recovery-actions">
+              <button id="mic-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
+              <button id="mic-retry" type="button" class="mic-retry" data-i18n="voice.retry">Retry microphone</button>
+            </div>
+          </div>
           <div id="event-toast" class="event-toast plaque" hidden></div>
           <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
             <span id="connection-message" class="connection-message"></span>
@@ -298,10 +337,11 @@
       <div class="hud-bottom-center">
         <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
         <div id="prompt-stack" class="prompt-stack">
+          <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
           <div id="transit-eta" class="transit-eta plaque" hidden></div>
           <div id="prompt-bar" class="prompt-bar" hidden>
             <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-            <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
+            <button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
           </div>
         </div>
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
@@ -385,6 +425,10 @@
         </div>
       </section>
       <div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">
+        <button id="touch-ptt" type="button" class="plaque touch-ptt" data-state="off" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
+          <span id="touch-ptt-label" data-i18n="touch.pttHold">Hold to talk</span>
+        </button>
         <button id="touch-mode-toggle" type="button" class="plaque button-quiet touch-mode-toggle" aria-pressed="false" data-i18n="touch.modeTapPad">Tap pad</button>
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint" id="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
@@ -482,9 +526,9 @@
             </div>
 
             <aside class="map-sidebar" aria-label="Exploration journal and visitors" data-i18n-aria-label="map.sidebarAria">
-              <div class="map-sidebar-tabs" role="tablist">
-                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" data-i18n="map.tabJournal">Journal</button>
-                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors">Visitors (1)</button>
+              <div class="map-sidebar-tabs" role="tablist" aria-label="District map sidebar" data-i18n-aria-label="map.sidebarTabsAria">
+                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" tabindex="0" data-i18n="map.tabJournal">Journal</button>
+                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors" tabindex="-1">Visitors (1)</button>
               </div>
 
               <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">

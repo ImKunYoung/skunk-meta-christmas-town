@@ -29,11 +29,54 @@ async function clickFast(locator) {
   await locator.dispatchEvent('click');
 }
 
-async function throttleAnimationFrames(page) {
-  await page.addInitScript(() => {
+async function throttleAnimationFrames(page, { controllable = false } = {}) {
+  await page.addInitScript((enableControl) => {
     const origRAF = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (cb) => window.setTimeout(() => origRAF(cb), 350);
-  });
+    let paused = false;
+    let stepBudget = 0;
+    const pending = [];
+    const flush = () => {
+      while (pending.length > 0 && (!paused || stepBudget > 0)) {
+        const cb = pending.shift();
+        if (paused) stepBudget -= 1;
+        origRAF((ts) => {
+          cb(ts);
+        });
+      }
+    };
+    if (enableControl) {
+      window.__setRafPaused = (next) => {
+        paused = Boolean(next);
+        if (!paused) flush();
+      };
+      window.__stepOneRaf = () => {
+        stepBudget += 1;
+        flush();
+      };
+    }
+    window.requestAnimationFrame = (cb) => {
+      if (paused) {
+        pending.push(cb);
+        flush();
+        return 0;
+      }
+      return window.setTimeout(() => {
+        if (paused) {
+          pending.push(cb);
+          flush();
+          return;
+        }
+        origRAF((ts) => {
+          if (paused) {
+            pending.push(cb);
+            flush();
+            return;
+          }
+          cb(ts);
+        });
+      }, 350);
+    };
+  }, controllable);
 }
 
 test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/rebind, offline retry, and Leave teardown', {
@@ -294,8 +337,6 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
-  await throttleAnimationFrames(page);
-
   // Position visitor at Estación Central trolley platform on every welcome packet
   await page.routeWebSocket(/\/room(?:\?.*)?$/, (ws) => {
     const serverWs = ws.connectToServer();
@@ -314,6 +355,7 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
     });
   });
 
+  await throttleAnimationFrames(page, { controllable: true });
   await joinVisitor(page, {
     origin: server.origin,
     name: 'Elena',
@@ -325,15 +367,13 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   });
 
   const transitEta = page.locator('#transit-eta');
-  await transitEta.waitFor({ state: 'visible', timeout: 20_000 });
-  // Pause motion (inside Settings menu) so the transit ETA text stays identical across reconnect
-  await clickFast(page.locator('#audio-settings > summary'));
-  await clickFast(page.getByRole('button', { name: 'Pause motion' }));
-  await clickFast(page.locator('#audio-settings > summary'));
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-  const etaBefore = (await transitEta.textContent()).trim();
+  await transitEta.waitFor({ state: 'visible', timeout: 30_000 });
+  // Freeze simulation frames atomically with reading the ETA so the trolley cannot dock or
+  // tick into a different 1-second bucket while the server stops and restarts.
+  const etaBefore = await page.evaluate(() => {
+    window.__setRafPaused(true);
+    return document.querySelector('#transit-eta')?.textContent?.trim() ?? '';
+  });
   assert.ok(etaBefore.length > 0, 'Expected non-empty transit ETA before disconnect');
 
   const port = server.port;
@@ -345,9 +385,21 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
     .locator('#connection-banner[data-state="reconnected"]')
     .waitFor({ state: 'visible', timeout: 30_000 });
 
-  await transitEta.waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal((await transitEta.textContent()).trim(), etaBefore);
+  // Step a single animation frame so checkInteractions() runs with the exact pre-disconnect
+  // transit state and verifies #transit-eta becomes visible again despite identical ETA text.
+  await page.evaluate(() => window.__stepOneRaf());
+  const etaAfter = await page.waitForFunction(
+    () => {
+      const el = document.querySelector('#transit-eta');
+      if (!el || el.hidden) return false;
+      return el.textContent?.trim() ?? '';
+    },
+    null,
+    { polling: 100, timeout: 10_000 },
+  );
+  assert.equal(await etaAfter.jsonValue(), etaBefore);
 
+  await page.evaluate(() => window.__setRafPaused(false));
   if (process.env.CAPTURE_SCREENSHOTS) {
     await page.screenshot({ path: '/tmp/reconnect-transit-eta.png' });
   }
