@@ -112,6 +112,8 @@ const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
 const touchControls = get('touch-controls');
+const touchPttButton = get('touch-ptt');
+const touchPttLabel = get('touch-ptt-label');
 const touchModeToggle = get('touch-mode-toggle');
 const navPad = get('nav-pad');
 const navPadToggle = get('nav-pad-toggle');
@@ -437,6 +439,7 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
@@ -659,6 +662,39 @@ function syncVolumeControls() {
   micModeSelect.value = savedMicMode;
 }
 
+let touchPttPointerId = null;
+
+function syncMicModeOptionLabel() {
+  const pttOption = micModeSelect.querySelector('option[value="ptt"]');
+  if (!pttOption) return;
+  pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+}
+
+function releaseTouchPttHold(pointerId = touchPttPointerId) {
+  if (touchPttPointerId === null) return;
+  if (pointerId !== null && pointerId !== touchPttPointerId) return;
+  const activeId = touchPttPointerId;
+  touchPttPointerId = null;
+  try {
+    if (touchPttButton.hasPointerCapture?.(activeId)) {
+      touchPttButton.releasePointerCapture(activeId);
+    }
+  } catch {}
+  voice?.setPushToTalk(false);
+}
+
+function syncTouchPttUI() {
+  const visible = coarsePointer.matches && savedMicMode === 'ptt';
+  touchPttButton.hidden = !visible;
+  if (!visible && touchPttPointerId !== null) {
+    releaseTouchPttHold();
+  }
+  const isLive = micState === 'on';
+  touchPttButton.dataset.state = micState;
+  touchPttButton.setAttribute('aria-pressed', String(isLive));
+  touchPttLabel.textContent = isLive ? t('touch.pttLive') : t('touch.pttHold');
+}
+
 function updateMicHint() {
   if (!micHint) return;
   micHint.replaceChildren();
@@ -729,7 +765,7 @@ function renderMicStatus() {
     return;
   }
   if (micState === 'standby') {
-    const message = t('voice.pttStandby');
+    const message = coarsePointer.matches ? t('voice.pttStandbyTouch') : t('voice.pttStandby');
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -955,6 +991,9 @@ function cycleAction(delta = 1) {
 }
 
 coarsePointer.addEventListener?.('change', () => {
+  syncMicModeOptionLabel();
+  syncTouchPttUI();
+  renderMicStatus();
   if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 });
 
@@ -2179,6 +2218,7 @@ function showMic(state, message = '', messageKey = null) {
     }
   }
   renderMicStatus();
+  syncTouchPttUI();
   if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
@@ -2568,8 +2608,10 @@ voiceVolumeInput.addEventListener('input', () => {
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  if (savedMicMode !== 'ptt') releaseTouchPttHold();
   voice?.setMode(savedMicMode);
   updateMicHint();
+  syncTouchPttUI();
 });
 micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
@@ -2910,11 +2952,31 @@ for (const btn of navPadButtons) {
   });
 }
 
+touchPttButton.addEventListener('pointerdown', (event) => {
+  if (!self || savedMicMode !== 'ptt' || touchPttPointerId !== null || event.button !== 0) return;
+  event.preventDefault();
+  if (document.activeElement === chatInput) chatInput.blur();
+  touchPttPointerId = event.pointerId;
+  try {
+    touchPttButton.setPointerCapture?.(event.pointerId);
+  } catch {}
+  voice?.setPushToTalk(true);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  touchPttButton.addEventListener(type, (event) => {
+    releaseTouchPttHold(event.pointerId);
+  });
+}
+touchPttButton.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+});
+
 function clearInput() {
   keys.clear();
   releasePadHolds();
   releaseStick();
   releaseLook();
+  releaseTouchPttHold();
   voice?.setPushToTalk(false);
 }
 
@@ -2939,7 +3001,9 @@ function releaseStick() {
   const { id } = stick;
   stick = undefined;
   joystickThumb.style.translate = '';
-  if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  try {
+    if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  } catch {}
 }
 
 joystick.addEventListener('pointerdown', (event) => {
@@ -2947,7 +3011,9 @@ joystick.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
   const rect = joystick.getBoundingClientRect();
-  joystick.setPointerCapture(event.pointerId);
+  try {
+    joystick.setPointerCapture?.(event.pointerId);
+  } catch {}
   stick = {
     id: event.pointerId,
     x: rect.left + rect.width / 2,
