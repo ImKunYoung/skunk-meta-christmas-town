@@ -2114,7 +2114,10 @@ function disembarkRider(dest) {
       }),
     );
   }
-  showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
+  showToast(
+    t('toast.disembarkTitle', { station: localizeStation(dest) }),
+    t('toast.disembarkDetail'),
+  );
   updatePlace();
 }
 
@@ -4716,8 +4719,16 @@ function walk(dt, time) {
           ? localizeStation(pose.nextStation)
           : pose.nearStation
             ? localizeStation(pose.nearStation)
-            : 'the next station';
-        showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
+            : t('transit.nextStationFallback');
+        showToast(
+          t('toast.reducedMotionTitle'),
+          t(
+            characterShortcutsEnabled && !coarsePointer.matches
+              ? 'toast.reducedMotionTransitDetail'
+              : 'toast.reducedMotionTransitPromptDetail',
+            { station: nextName },
+          ),
+        );
       } else if (pose.nearStation) {
         showToast(
           t('toast.rideAtPlatformTitle'),
