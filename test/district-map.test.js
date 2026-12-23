@@ -358,7 +358,7 @@ test('interactive SVG pins preserve attributes, hit radii, and click/Enter/Space
     assert.equal(firstLandmark.classList.contains('is-selected'), false);
 
     // Visitor pin uses data-visitor-id, hit radius 12, and inline is-selected
-    map.syncVisitors();
+    map.open();
     const visitorPin = byId.get('modal-map-visitors').children[0];
     assert.equal(visitorPin.getAttribute('data-visitor-id'), 'v-1');
     assert.equal(visitorPin.getAttribute('data-pin-id'), null);
@@ -469,7 +469,7 @@ test('nearest-transit formatting handles platform matches and fallbacks for spot
   // 1. With no platforms initialized yet, visitor selection and syncVisitors fall back to ""
   const noPlatformHarness = setupDistrictMapHarness({ withGeometry: false, others });
   try {
-    noPlatformHarness.map.syncVisitors();
+    noPlatformHarness.map.open();
     const visitorPin = noPlatformHarness.byId.get('modal-map-visitors').children[0];
     visitorPin.dispatchEvent({ type: 'click' });
     assert.equal(noPlatformHarness.byId.get('map-detail-extra').textContent, '');
@@ -511,7 +511,7 @@ test('nearest-transit formatting handles platform matches and fallbacks for spot
     firstLandmark.dispatchEvent({ type: 'click' });
     assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);
 
-    fullHarness.map.syncVisitors();
+    fullHarness.map.open();
     const visitorPin = fullHarness.byId.get('modal-map-visitors').children[0];
     visitorPin.dispatchEvent({ type: 'click' });
     assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);
