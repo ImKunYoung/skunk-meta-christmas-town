@@ -903,8 +903,295 @@ async function responsiveHud(mode = 'all') {
       await touchCtx.context.close();
     }
   }
+  if (mode === 'all' || mode === 'reflow') {
+    await reflowAndTextSpacing();
+  }
   console.log(
-    `Responsive HUD (${mode}): verified non-overlapping flow bands, touch prompt, tooltips/chevron, stacked entry, and clamped nameplates.`,
+    `Responsive HUD (${mode}): verified non-overlapping flow bands, touch prompt, tooltips/chevron, stacked entry, clamped nameplates, and 320px reflow/text-spacing.`,
+  );
+}
+
+async function setWcagTextSpacing(page, enabled) {
+  await page.evaluate((apply) => {
+    const props = [
+      ['line-height', '1.5'],
+      ['letter-spacing', '0.12em'],
+      ['word-spacing', '0.16em'],
+    ];
+    for (const el of document.querySelectorAll('body, body *')) {
+      if (el instanceof SVGElement) continue;
+      for (const [prop, value] of props) {
+        if (apply) {
+          el.style.setProperty(prop, value, 'important');
+        } else {
+          el.style.removeProperty(prop);
+        }
+      }
+      if (el.tagName === 'P') {
+        if (apply) {
+          el.style.setProperty('margin-bottom', '2em', 'important');
+        } else {
+          el.style.removeProperty('margin-bottom');
+        }
+      }
+    }
+  }, enabled);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+async function assertReflowControls(
+  page,
+  selector,
+  { label, viewportWidth = 320, minHeight = 0, checkVerticalClip = false } = {},
+) {
+  const result = await page.evaluate((sel) => {
+    const items = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || el.hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      items.push({
+        id: el.id || el.className || el.tagName,
+        text: (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+        rect: {
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+          right: r.right,
+          bottom: r.bottom,
+        },
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      });
+    }
+    return {
+      docScrollWidth: document.documentElement.scrollWidth,
+      items,
+    };
+  }, selector);
+
+  assert.ok(
+    result.docScrollWidth <= viewportWidth + 1,
+    `Expected no horizontal page overflow (${label}): documentElement.scrollWidth=${result.docScrollWidth} > ${viewportWidth}`,
+  );
+  assert.ok(
+    result.items.length > 0,
+    `Expected at least one visible control matching "${selector}" (${label})`,
+  );
+
+  for (const item of result.items) {
+    assert.ok(
+      item.scrollWidth <= item.clientWidth + 1,
+      `Expected no horizontal text clipping (${label}) on ${item.id} ("${item.text}"): scrollWidth=${item.scrollWidth}, clientWidth=${item.clientWidth}`,
+    );
+    if (checkVerticalClip) {
+      assert.ok(
+        item.scrollHeight <= item.clientHeight + 1,
+        `Expected no vertical text clipping (${label}) on ${item.id} ("${item.text}"): scrollHeight=${item.scrollHeight}, clientHeight=${item.clientHeight}`,
+      );
+    }
+    if (minHeight > 0) {
+      assert.ok(
+        item.rect.height >= minHeight - 0.1,
+        `Expected ${item.id} height >= ${minHeight}px (${label}), got ${item.rect.height}`,
+      );
+    }
+    assert.ok(
+      item.rect.x >= -0.5 && item.rect.right <= viewportWidth + 0.5,
+      `Expected ${item.id} inside ${viewportWidth}px viewport (${label}), got ${JSON.stringify(item.rect)}`,
+    );
+  }
+
+  for (let i = 0; i < result.items.length; i++) {
+    for (let j = i + 1; j < result.items.length; j++) {
+      const a = result.items[i];
+      const b = result.items[j];
+      assert.equal(
+        boxesOverlap(a.rect, b.rect),
+        false,
+        `Expected zero overlap (${label}) between ${a.id} (${JSON.stringify(a.rect)}) and ${b.id} (${JSON.stringify(b.rect)})`,
+      );
+    }
+  }
+}
+
+async function reflowAndTextSpacing() {
+  const width = 320;
+  const height = 700;
+  const session = await visit(width, height, false);
+  try {
+    const { page } = session;
+
+    // 1. Arrival screen at 320px in EN and KO, with and without WCAG 2.2 SC 1.4.12 text spacing.
+    for (const locale of ['en', 'ko']) {
+      if (locale === 'ko') {
+        await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+      }
+      for (const spacing of [false, true]) {
+        await setWcagTextSpacing(page, spacing);
+        const tag = `Arrival 320px (${locale}, spacing=${spacing})`;
+        await assertReflowControls(page, '#motion-toggle, #arrival-locale-toggle', {
+          label: tag,
+          viewportWidth: width,
+        });
+        await maybeCapture(page, `reflow-arrival-320-${locale}${spacing ? '-spacing' : ''}`);
+      }
+      await setWcagTextSpacing(page, false);
+    }
+    // Reset Arrival to English before joining.
+    await page.locator('#arrival-locale-toggle').dispatchEvent('click');
+    await page.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout });
+
+    // 2. Join the world and verify Settings, Chat unread badge, Emotes, Photo Mode, and District Map.
+    await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
+
+    for (const locale of ['en', 'ko']) {
+      if (locale === 'ko') {
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#hud-locale-toggle').dispatchEvent('click');
+        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = false;
+        });
+      }
+
+      for (const spacing of [false, true]) {
+        await setWcagTextSpacing(page, spacing);
+        const suffix = `${locale}${spacing ? '-spacing' : ''}`;
+
+        // Settings popover: tabs and action buttons
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#settings-actions').waitFor({ state: 'visible', timeout });
+        await assertReflowControls(page, '.settings-tab', {
+          label: `Settings tabs 320px (${suffix})`,
+          viewportWidth: width,
+        });
+        await assertReflowControls(page, '#settings-actions > button', {
+          label: `Settings actions 320px (${suffix})`,
+          viewportWidth: width,
+        });
+        if (spacing) await maybeCapture(page, `reflow-settings-320-${suffix}`);
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = false;
+        });
+
+        // Chat unread badge and Emote bar
+        await page.evaluate(() => {
+          const badge = document.querySelector('#chat-unread');
+          if (badge) {
+            badge.textContent = '12';
+            badge.hidden = false;
+          }
+        });
+        await assertReflowControls(page, '#chat-unread, .chat-header-actions', {
+          label: `Chat unread 320px (${suffix})`,
+          viewportWidth: width,
+          checkVerticalClip: true,
+        });
+        await page.evaluate(() => {
+          const badge = document.querySelector('#chat-unread');
+          if (badge) {
+            badge.textContent = '0';
+            badge.hidden = true;
+          }
+        });
+        await assertReflowControls(page, '#emote-bar .emote-btn', {
+          label: `Emote bar 320px (${suffix})`,
+          viewportWidth: width,
+          checkVerticalClip: true,
+        });
+
+        // Photo Mode toolbar: both 1st-person and 3rd-person view toggle labels
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#settings-photo-toggle').dispatchEvent('click');
+        await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
+        await setWcagTextSpacing(page, spacing);
+        await assertReflowControls(page, '#photo-bar .photo-btn', {
+          label: `Photo bar 1st-person 320px (${suffix})`,
+          viewportWidth: width,
+          minHeight: 44,
+        });
+        await maybeCapture(page, `reflow-photo-320-${suffix}`);
+        await page.locator('#photo-view-toggle').dispatchEvent('click');
+        await page.waitForFunction(
+          () =>
+            document.querySelector('#photo-view-toggle')?.getAttribute('aria-pressed') === 'true',
+          null,
+          { timeout },
+        );
+        await assertReflowControls(page, '#photo-bar .photo-btn', {
+          label: `Photo bar 3rd-person 320px (${suffix})`,
+          viewportWidth: width,
+          minHeight: 44,
+        });
+        await page.locator('#photo-view-toggle').dispatchEvent('click');
+        await page.waitForFunction(
+          () =>
+            document.querySelector('#photo-view-toggle')?.getAttribute('aria-pressed') === 'false',
+          null,
+          { timeout },
+        );
+        await page.locator('#photo-exit').dispatchEvent('click');
+        await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+
+        // District Map modal: detail card actions & journal filter row
+        await page.locator('#map-toggle').dispatchEvent('click');
+        await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout });
+        await page.locator('#journal-list .journal-item-btn').first().waitFor({
+          state: 'visible',
+          timeout,
+        });
+        await page.locator('#journal-list .journal-item-btn').first().dispatchEvent('click');
+        await page.locator('#map-detail-card').waitFor({ state: 'visible', timeout });
+        await setWcagTextSpacing(page, spacing);
+        await assertReflowControls(page, '.map-detail-actions > button', {
+          label: `Map detail actions 320px (${suffix})`,
+          viewportWidth: width,
+        });
+        await assertReflowControls(page, '.journal-filter-row > *', {
+          label: `Journal filter row 320px (${suffix})`,
+          viewportWidth: width,
+        });
+        if (spacing) await maybeCapture(page, `reflow-map-320-${suffix}`);
+        await page.locator('#district-map-close').dispatchEvent('click');
+        await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout });
+      }
+      await setWcagTextSpacing(page, false);
+    }
+
+    // 3. Leave the world and verify #motion-toggle reattaches cleanly inside #arrival-controls.
+    await page.locator('#leave').dispatchEvent('click');
+    await page.locator('#arrival').waitFor({ state: 'visible', timeout });
+    const reattached = await page.evaluate(
+      () => document.querySelector('#motion-toggle')?.parentElement?.id === 'arrival-controls',
+    );
+    assert.equal(
+      reattached,
+      true,
+      'Expected leaving the world to reattach #motion-toggle inside #arrival-controls',
+    );
+    await assertReflowControls(page, '#motion-toggle, #arrival-locale-toggle', {
+      label: 'Arrival after Leave 320px',
+      viewportWidth: width,
+    });
+  } finally {
+    await session.context.close();
+  }
+  console.log(
+    'Reflow & text spacing (SC 1.4.10 / 1.4.12): verified zero overlap and zero clipping at 320px across Arrival, Settings, Chat unread, Emotes, Photo Mode, District Map, and Leave in en/ko.',
   );
 }
 
@@ -1679,6 +1966,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--a11y')) {
     await labelInNameAccessibility();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--reflow')) {
+    await reflowAndTextSpacing();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
