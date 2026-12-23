@@ -1004,16 +1004,23 @@ async function districtTour() {
     .then((handle) => handle.jsonValue());
   assert.match(
     npcPrompt.spanText,
-    /Maestro Rodrigo.*Mariachi Trumpeter/,
-    `expected the localized English NPC role in #spot-action, got ${npcPrompt.text}`,
+    /^Talk to .+ \(.+\)$/,
+    `expected the localized English NPC prompt in #spot-action, got ${npcPrompt.text}`,
   );
+  assert.doesNotMatch(
+    npcPrompt.spanText,
+    /[\u3131-\ud79d]/,
+    `expected English NPC prompt text in the English locale, got ${npcPrompt.spanText}`,
+  );
+  // The nearest NPC may be the stationary mariachi or a strolling neighbour.
+  const npcName = npcPrompt.spanText.replace(/^Talk to /, '').replace(/ \(.*$/, '');
   await a.page.keyboard.press('KeyE');
   await a.page.waitForFunction(
-    () => {
+    (name) => {
       const toast = document.querySelector('#event-toast');
-      return toast && !toast.hidden && toast.textContent.includes('Maestro Rodrigo');
+      return toast && !toast.hidden && toast.textContent.includes(name);
     },
-    null,
+    npcName,
     { timeout },
   );
   console.log(
