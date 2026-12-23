@@ -2904,6 +2904,22 @@ function updateRosterRowVoice(row, player) {
       row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     }
   }
+  if (row.volumeRow && row.volumeSlider && row.volumeValue && row.volumeReset) {
+    row.volumeRow.hidden = blocked;
+    const savedLevel = voice?.getPeerVolume?.(player.id) ?? 1;
+    const savedPercent = Math.round(Math.max(0, Math.min(2, savedLevel)) * 100);
+    const displayPercent = state.muted ? 0 : savedPercent;
+    row.volumeSlider.value = String(displayPercent);
+    row.volumeSlider.style.setProperty('--volume-pct', `${displayPercent / 2}%`);
+    row.volumeSlider.setAttribute('aria-label', t('roster.volumeAria', { name: player.name }));
+    row.volumeSlider.setAttribute('aria-valuetext', `${displayPercent}%`);
+    row.volumeValue.textContent = `${displayPercent}%`;
+    row.volumeReset.textContent = t('roster.volumeReset');
+    const resetAria = t('roster.volumeResetAria', { name: player.name });
+    row.volumeReset.setAttribute('aria-label', resetAria);
+    row.volumeReset.title = resetAria;
+    row.volumeReset.disabled = !state.muted && displayPercent === 100;
+  }
 }
 
 function syncVisitorMute(id) {
@@ -2991,6 +3007,10 @@ function visitorRow(player, own) {
   let locateBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
+  let volumeRow = null;
+  let volumeSlider = null;
+  let volumeValue = null;
+  let volumeReset = null;
   if (!own) {
     const actions = document.createElement('div');
     actions.className = 'roster-actions';
@@ -3055,6 +3075,41 @@ function visitorRow(player, own) {
     safetyActionsRow.append(muteButton, blockButton);
     actions.append(socialActionsRow, quietNote, safetyActionsRow);
     item.append(actions);
+
+    volumeRow = document.createElement('div');
+    volumeRow.className = 'roster-volume';
+
+    const volumeIcon = createVoiceIcon('icon-voice', 'roster-volume-icon');
+
+    const volumeTrack = document.createElement('div');
+    volumeTrack.className = 'roster-volume-track';
+    const volumeTick = document.createElement('span');
+    volumeTick.className = 'roster-volume-tick';
+    volumeTick.setAttribute('aria-hidden', 'true');
+
+    volumeSlider = document.createElement('input');
+    volumeSlider.type = 'range';
+    volumeSlider.className = 'roster-volume-slider';
+    volumeSlider.min = '0';
+    volumeSlider.max = '200';
+    volumeSlider.step = '5';
+    volumeSlider.value = '100';
+    volumeSlider.setAttribute('aria-label', t('roster.volumeAria', { name: player.name }));
+    volumeSlider.setAttribute('aria-valuetext', '100%');
+    volumeTrack.append(volumeTick, volumeSlider);
+
+    volumeValue = document.createElement('output');
+    volumeValue.className = 'roster-volume-value';
+    volumeValue.textContent = '100%';
+
+    volumeReset = document.createElement('button');
+    volumeReset.type = 'button';
+    volumeReset.className = 'roster-volume-reset';
+    volumeReset.textContent = t('roster.volumeReset');
+    volumeReset.setAttribute('aria-label', t('roster.volumeResetAria', { name: player.name }));
+
+    volumeRow.append(volumeIcon, volumeTrack, volumeValue, volumeReset);
+    item.append(volumeRow);
   }
   const row = {
     item,
@@ -3075,7 +3130,32 @@ function visitorRow(player, own) {
     locateBtn,
     jumpBtn,
     messageBtn,
+    volumeRow,
+    volumeSlider,
+    volumeValue,
+    volumeReset,
   };
+  if (volumeSlider && volumeReset) {
+    volumeSlider.addEventListener('input', () => {
+      const percent = Math.max(0, Math.min(200, Math.round(Number(volumeSlider.value) || 0)));
+      voice?.setPeerVolume?.(player.id, percent / 100);
+      if (percent > 0 && voice?.isPeerMuted?.(player.id)) {
+        voice.setPeerMuted(player.id, false);
+        syncVisitorMute(player.id);
+      } else {
+        updateRosterRowVoice(row, others.get(player.id) ?? player);
+      }
+    });
+    volumeReset.addEventListener('click', () => {
+      voice?.setPeerVolume?.(player.id, 1);
+      if (voice?.isPeerMuted?.(player.id)) {
+        voice.setPeerMuted(player.id, false);
+        syncVisitorMute(player.id);
+      } else {
+        updateRosterRowVoice(row, others.get(player.id) ?? player);
+      }
+    });
+  }
   updateRosterRowVoice(row, player);
   updateRosterRowPresence(row, player);
   return row;
