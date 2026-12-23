@@ -1126,7 +1126,7 @@ body.in-world .webgl-notice { top: 76px; }
 }
 .map-modal-shell {
   position: relative; z-index: 1; width: min(1200px, 100%); height: min(700px, calc(100dvh - 40px));
-  display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
+  display: flex; flex-direction: column; overflow: clip; border-radius: 14px;
   background: #241c2cfa;
   border: 1px solid #534434; box-shadow: 0 24px 64px #090514b8;
   color: #ebdef4;
@@ -1170,11 +1170,12 @@ body.in-world .webgl-notice { top: 76px; }
 }
 
 .map-stage {
-  position: relative; flex: 1; min-height: 220px; border-radius: 12px; overflow: hidden;
+  position: relative; flex: 1; min-height: 220px; border-radius: 12px; overflow: clip;
   background: #120b1a; border: 1px solid #534434b3; box-shadow: inset 0 2px 14px #08040fb0;
   cursor: grab; touch-action: none;
 }
 .map-stage.is-dragging { cursor: grabbing; }
+.map-stage:focus-visible { outline: 2px solid #ffc174; outline-offset: -2px; }
 .map-canvas-svg { width: 100%; height: 100%; display: block; --pin-scale: 1; }
 .map-canvas-svg .walk-route { fill: #d9777f36; stroke: #d9777faa; stroke-width: 1.1; vector-effect: non-scaling-stroke; }
 .map-canvas-svg .high-route { fill: #45e3ce30; stroke: #45e3ceb8; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
@@ -1226,20 +1227,43 @@ body.in-world .webgl-notice { top: 76px; }
 .waypoint-diamond { fill: #45e3ce; stroke: #120b1a; stroke-width: 1.5; }
 
 .map-zoom-controls {
-  position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 3px;
-  padding: 5px; border-radius: 10px; background: #241c2cf5;
+  position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px; border-radius: 11px; background: #241c2cf5;
   border: 1px solid #534434b3; box-shadow: 0 6px 18px #09051480;
 }
-.map-zoom-btn {
-  width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent;
-  color: #d8c3ad; display: grid; place-items: center;
+.map-pan-pad {
+  display: grid; grid-template-columns: repeat(3, 28px); grid-template-rows: repeat(3, 28px);
+  gap: 3px; place-items: center;
 }
-.map-zoom-btn:hover, .map-zoom-reset:hover { background: #2f2737; color: #ffc174; }
+.map-pan-north { grid-column: 2; grid-row: 1; }
+.map-pan-west { grid-column: 1; grid-row: 2; }
+.map-pan-center {
+  grid-column: 2; grid-row: 2; width: 5px; height: 5px; border-radius: 50%;
+  background: #534434cc; pointer-events: none;
+}
+.map-pan-east { grid-column: 3; grid-row: 2; }
+.map-pan-south { grid-column: 2; grid-row: 3; }
+.map-zoom-btn {
+  width: 28px; height: 28px; min-width: 24px; min-height: 24px;
+  border: 1px solid #53443499; border-radius: 6px; background: #1c1424;
+  color: #ebdef4; display: grid; place-items: center;
+  transition: background .15s, color .15s, border-color .15s, opacity .15s;
+}
+.map-zoom-action { width: 100%; }
+.map-zoom-btn:hover:not([aria-disabled="true"]),
+.map-zoom-reset:hover { background: #2f2737; color: #ffc174; border-color: #ffc17488; }
+.map-zoom-btn:focus-visible,
+.map-zoom-reset:focus-visible { outline: 2px solid #ffc174; outline-offset: 1px; }
+.map-zoom-btn[aria-disabled="true"] {
+  opacity: 0.36; color: #a08e7a; background: #17101fcc; border-color: #53443455;
+  cursor: not-allowed;
+}
 .map-zoom-btn svg { width: 15px; height: 15px; }
-.map-zoom-divider { height: 1px; background: #53443480; margin: 2px 3px; }
+.map-zoom-divider { height: 1px; background: #53443480; margin: 2px 2px; }
 .map-zoom-reset {
-  border: 0; border-radius: 6px; background: transparent; color: #d8c3ad;
-  font-size: 11px; padding: 4px 6px;
+  width: 100%; min-height: 26px; border: 1px solid #53443499; border-radius: 6px;
+  background: #1c1424; color: #d8c3ad; font-size: 11px; font-weight: 500; padding: 4px 6px;
+  transition: background .15s, color .15s, border-color .15s;
 }
 
 .map-detail-card {
@@ -1397,12 +1421,15 @@ body.in-world .webgl-notice { top: 76px; }
     flex-direction: row; align-items: center; gap: 2px;
     padding: 3px 5px; border-radius: 999px;
   }
+  .map-pan-pad { display: flex; flex-direction: row; align-items: center; gap: 2px; }
+  .map-pan-center { display: none; }
   .map-stage.has-detail-card .map-zoom-controls {
     bottom: calc(var(--detail-card-height, 86px) + 16px);
   }
   .map-zoom-divider { width: 1px; height: 16px; margin: 0 3px; }
-  .map-zoom-btn { width: 26px; height: 26px; }
-  .map-zoom-reset { font-size: 10.5px; padding: 4px 7px; }
+  .map-zoom-btn { width: 26px; height: 26px; border-color: transparent; background: transparent; }
+  .map-zoom-action { width: 26px; }
+  .map-zoom-reset { width: auto; font-size: 10.5px; padding: 4px 7px; border-color: transparent; background: transparent; }
   .map-detail-card { left: 10px; right: 10px; bottom: 10px; max-width: none; flex-wrap: wrap; gap: 8px; padding: 9px 11px; }
   .map-legend-hint { display: none; }
   .map-sidebar { width: 100%; flex: 1; min-height: 260px; }

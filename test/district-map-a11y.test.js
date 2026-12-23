@@ -729,9 +729,16 @@ function createMockDom() {
   filterAll.dataset.filter = 'all';
   filterBar.append(filterAll);
 
+  const zoomControls = new MockElement('div');
+  zoomControls.className = 'map-zoom-controls';
+  const panNorth = new MockElement('button', 'map-pan-north');
+  const panSouth = new MockElement('button', 'map-pan-south');
+  const panWest = new MockElement('button', 'map-pan-west');
+  const panEast = new MockElement('button', 'map-pan-east');
   const zoomIn = new MockElement('button', 'map-zoom-in');
   const zoomOut = new MockElement('button', 'map-zoom-out');
   const zoomReset = new MockElement('button', 'map-zoom-reset');
+  zoomControls.append(panNorth, panWest, panEast, panSouth, zoomIn, zoomOut, zoomReset);
 
   const detailCard = new MockElement('div', 'map-detail-card');
   detailCard.hidden = true;
@@ -790,16 +797,13 @@ function createMockDom() {
   const miniWaypoint = new MockElement('g', 'map-waypoint');
   const routeWaypoint = new MockElement('span', 'route-waypoint');
 
+  mapStage.append(mapSvg, zoomControls, detailCard);
+
   modal.append(
     backdrop,
     closeBtn,
     filterBar,
     mapStage,
-    mapSvg,
-    zoomIn,
-    zoomOut,
-    zoomReset,
-    detailCard,
     tablist,
     mapSearch,
     mapSearchClear,
@@ -825,6 +829,16 @@ function createMockDom() {
     elements: {
       modal,
       closeBtn,
+      mapStage,
+      mapSvg,
+      zoomControls,
+      panNorth,
+      panSouth,
+      panWest,
+      panEast,
+      zoomIn,
+      zoomOut,
+      zoomReset,
       detailCard,
       detailClose,
       detailWarp,
@@ -1280,6 +1294,316 @@ test('District Map preserves live regions when opening modal and announces bilin
     assert.equal(elements.worldCanvas.inert, false);
     assert.equal(elements.livePolite.inert, false);
     assert.equal(elements.liveAssertive.inert, false);
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('District Map pan controls, stage focusability, CSS target sizes, and bilingual i18n strings meet WCAG 2.2 requirements', () => {
+  const stageMatch = indexHtml.match(/<div\b[^>]*id="district-map-stage"[^>]*>/);
+  assert.ok(stageMatch, 'expected #district-map-stage in index.html');
+  assert.match(stageMatch[0], /\btabindex="0"/);
+  assert.match(stageMatch[0], /\bdata-i18n-aria-label="map\.canvasAria"/);
+  assert.match(stageMatch[0], /\baria-describedby="map-legend-hint"/);
+
+  for (const [id, key] of [
+    ['map-pan-north', 'map.panNorth'],
+    ['map-pan-south', 'map.panSouth'],
+    ['map-pan-west', 'map.panWest'],
+    ['map-pan-east', 'map.panEast'],
+  ]) {
+    const btnMatch = indexHtml.match(new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`));
+    assert.ok(btnMatch, `expected #${id} button in index.html`);
+    assert.match(btnMatch[0], new RegExp(`\\bdata-i18n-aria-label="${key.replace('.', '\\.')}"`));
+    assert.match(btnMatch[0], new RegExp(`\\bdata-i18n-title="${key.replace('.', '\\.')}"`));
+    assert.match(btnMatch[0], /\baria-label="[^"]+"/);
+  }
+
+  const hintMatch = indexHtml.match(/<span\b[^>]*class="map-legend-hint"[^>]*>([^<]+)<\/span>/);
+  assert.ok(hintMatch, 'expected .map-legend-hint in index.html');
+  assert.match(hintMatch[1], /arrows/i);
+  assert.match(hintMatch[1], /buttons/i);
+
+  const hangul = /[가-힣]/;
+  for (const key of [
+    'map.panNorth',
+    'map.panSouth',
+    'map.panWest',
+    'map.panEast',
+    'map.zoomGroupAria',
+    'map.legendHint',
+  ]) {
+    assert.ok(MESSAGES.en[key], `missing EN i18n key ${key}`);
+    assert.ok(MESSAGES.ko[key], `missing KO i18n key ${key}`);
+    assert.doesNotMatch(MESSAGES.en[key], hangul, `EN key ${key} must not contain Hangul`);
+  }
+  assert.match(MESSAGES.en['map.legendHint'], /arrows/i);
+  assert.match(MESSAGES.en['map.legendHint'], /buttons/i);
+  assert.match(MESSAGES.ko['map.legendHint'], /방향키/);
+  assert.match(MESSAGES.ko['map.legendHint'], /버튼/);
+
+  assert.match(styleCss, /\.map-stage:focus-visible\s*\{[^}]*outline:/);
+  assert.match(styleCss, /\.map-zoom-btn\[aria-disabled="true"\]\s*\{/);
+
+  const zoomBtnRule = styleCss.match(/\.map-zoom-btn\s*\{([^}]+)\}/);
+  assert.ok(zoomBtnRule, 'expected .map-zoom-btn rule in src/style.css');
+  const deskW = zoomBtnRule[1].match(/\bwidth:\s*(\d+)px/);
+  const deskH = zoomBtnRule[1].match(/\bheight:\s*(\d+)px/);
+  assert.ok(deskW && Number(deskW[1]) >= 24, 'desktop .map-zoom-btn width must be >= 24px');
+  assert.ok(deskH && Number(deskH[1]) >= 24, 'desktop .map-zoom-btn height must be >= 24px');
+});
+
+function parseViewBox(svgEl) {
+  const raw = svgEl.getAttribute('viewBox');
+  assert.ok(raw, 'expected viewBox attribute on #district-map-svg');
+  const [x, y, w, h] = raw.split(/\s+/).map(Number);
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+}
+
+test('District Map directional pan buttons, keyboard panning, boundary clamping, and disabled states work without intercepting sidebar inputs', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#ffc174',
+    };
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => new Map(),
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    districtMap.open();
+
+    // At MIN_ZOOM (1), all four pan buttons are aria-disabled="true" (preserving keyboard reachability)
+    for (const btn of [elements.panNorth, elements.panSouth, elements.panWest, elements.panEast]) {
+      assert.equal(btn.getAttribute('aria-disabled'), 'true');
+      assert.equal(btn.hasAttribute('disabled'), false);
+    }
+    const baseVb = parseViewBox(elements.mapSvg);
+    elements.panNorth.click();
+    assert.deepEqual(parseViewBox(elements.mapSvg), baseVb);
+
+    // Zoom in -> all four pan buttons become enabled
+    elements.zoomIn.click();
+    elements.zoomIn.click();
+    for (const btn of [elements.panNorth, elements.panSouth, elements.panWest, elements.panEast]) {
+      assert.equal(btn.getAttribute('aria-disabled'), null);
+    }
+    const zoomedVb = parseViewBox(elements.mapSvg);
+    assert.ok(zoomedVb.w < baseVb.w, 'expected narrower viewBox after zooming in');
+
+    // Directional pan button clicks shift viewBox in the expected direction
+    elements.panNorth.click();
+    const afterNorth = parseViewBox(elements.mapSvg);
+    assert.ok(afterNorth.cy < zoomedVb.cy, 'Pan north must decrease viewBox centerY');
+    assert.equal(afterNorth.cx, zoomedVb.cx);
+
+    elements.panSouth.click();
+    const afterSouth = parseViewBox(elements.mapSvg);
+    assert.ok(Math.abs(afterSouth.cy - zoomedVb.cy) < 0.05, 'Pan south must reverse Pan north');
+
+    elements.panWest.click();
+    const afterWest = parseViewBox(elements.mapSvg);
+    assert.ok(afterWest.cx < zoomedVb.cx, 'Pan west must decrease viewBox centerX');
+
+    elements.panEast.click();
+    const afterEast = parseViewBox(elements.mapSvg);
+    assert.ok(Math.abs(afterEast.cx - zoomedVb.cx) < 0.05, 'Pan east must reverse Pan west');
+
+    // Repeated panning stops cleanly at clamped boundary and sets aria-disabled="true"
+    for (let i = 0; i < 25; i++) elements.panNorth.click();
+    const clampedNorth = parseViewBox(elements.mapSvg);
+    assert.equal(elements.panNorth.getAttribute('aria-disabled'), 'true');
+    assert.equal(elements.panSouth.getAttribute('aria-disabled'), null);
+    elements.panNorth.click();
+    assert.deepEqual(parseViewBox(elements.mapSvg), clampedNorth);
+
+    // Keyboard shortcuts on #district-map-stage: 0/Home resets, + zooms in, Arrow pans, Shift+Arrow pans 2x, - zooms out
+    elements.mapStage.focus();
+    elements.mapStage.dispatch('keydown', { key: '0', target: elements.mapStage });
+    assert.equal(parseViewBox(elements.mapSvg).w, baseVb.w);
+    assert.equal(elements.panNorth.getAttribute('aria-disabled'), 'true');
+
+    elements.mapStage.dispatch('keydown', { key: '+', target: elements.mapStage });
+    elements.mapStage.dispatch('keydown', { key: '=', target: elements.mapStage });
+    const kbZoomed = parseViewBox(elements.mapSvg);
+    assert.ok(kbZoomed.w < baseVb.w, '+ and = on stage must zoom in');
+
+    elements.mapStage.dispatch('keydown', { key: 'ArrowRight', target: elements.mapStage });
+    const step1 = parseViewBox(elements.mapSvg).cx - kbZoomed.cx;
+    assert.ok(step1 > 0, 'ArrowRight on stage must pan east');
+
+    elements.mapStage.dispatch('keydown', {
+      key: 'ArrowLeft',
+      shiftKey: true,
+      target: elements.mapStage,
+    });
+    const step2 = kbZoomed.cx + step1 - parseViewBox(elements.mapSvg).cx;
+    assert.ok(
+      Math.abs(step2 - step1 * 2) < 0.1,
+      `Shift+ArrowLeft must pan 2x step (got ${step2} vs ${step1 * 2})`,
+    );
+
+    elements.mapStage.dispatch('keydown', { key: '-', target: elements.mapStage });
+    assert.ok(parseViewBox(elements.mapSvg).w > kbZoomed.w, '- on stage must zoom out');
+
+    elements.mapStage.dispatch('keydown', { key: 'Home', target: elements.mapStage });
+    assert.equal(parseViewBox(elements.mapSvg).w, baseVb.w, 'Home on stage must reset view');
+
+    // Keyboard shortcuts must NOT fire when focus is on sidebar search, district filter, or tabs
+    elements.zoomIn.click();
+    const beforeSidebarKey = parseViewBox(elements.mapSvg);
+    for (const el of [elements.mapSearch, elements.districtSelect, elements.tabJournal]) {
+      el.focus();
+      el.dispatch('keydown', { key: 'ArrowRight', target: el });
+      el.dispatch('keydown', { key: '+', target: el });
+      el.dispatch('keydown', { key: '0', target: el });
+    }
+    assert.deepEqual(parseViewBox(elements.mapSvg), beforeSidebarKey);
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('District Map auto-pans viewBox when off-screen or overlay-obscured pins receive keyboard focus', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#ffc174',
+    };
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Hector', x: 90, north: 180, floor: 0.9, color: '#45e3ce' }],
+    ]);
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    districtMap.open();
+    // Zoom in deeply so peripheral pins are outside the current viewBox
+    elements.zoomIn.click();
+    elements.zoomIn.click();
+    elements.zoomIn.click();
+    elements.zoomIn.click();
+
+    const extractPinCoords = (pin) => {
+      const m = pin.getAttribute('transform')?.match(/translate\(([-\d.]+)\s+([-\d.]+)\)/);
+      assert.ok(m, 'expected translate transform on pin');
+      return { x: Number(m[1]), y: Number(m[2]) };
+    };
+
+    const isInsideVb = (coords, vb) =>
+      coords.x >= vb.x && coords.x <= vb.x + vb.w && coords.y >= vb.y && coords.y <= vb.y + vb.h;
+
+    // 1. Off-screen landmark pin auto-pans into view on focus
+    const landmarkPins = Array.from(elements.modalLandmarks.childNodes);
+    const initialVb = parseViewBox(elements.mapSvg);
+    const offscreenLandmark = landmarkPins.find(
+      (pin) => !isInsideVb(extractPinCoords(pin), initialVb),
+    );
+    assert.ok(offscreenLandmark, 'expected at least one off-screen landmark pin when zoomed in');
+    const lmCoords = extractPinCoords(offscreenLandmark);
+    offscreenLandmark.focus();
+    offscreenLandmark.dispatch('focus');
+    const afterLmFocus = parseViewBox(elements.mapSvg);
+    assert.ok(
+      isInsideVb(lmCoords, afterLmFocus),
+      'focusing an off-screen landmark pin must pan viewBox to reveal it',
+    );
+
+    // 2. Focusing the same already-visible unobstructed pin does not move viewBox
+    offscreenLandmark.dispatch('focus');
+    assert.deepEqual(parseViewBox(elements.mapSvg), afterLmFocus);
+
+    // 3. Off-screen transit pin auto-pans into view on focus
+    const transitPins = Array.from(elements.modalTransit.childNodes);
+    const offscreenTransit = transitPins.find(
+      (pin) => !isInsideVb(extractPinCoords(pin), afterLmFocus),
+    );
+    assert.ok(offscreenTransit, 'expected at least one off-screen transit pin when zoomed in');
+    const trCoords = extractPinCoords(offscreenTransit);
+    offscreenTransit.focus();
+    offscreenTransit.dispatch('focus');
+    assert.ok(
+      isInsideVb(trCoords, parseViewBox(elements.mapSvg)),
+      'focusing an off-screen transit pin must pan viewBox to reveal it',
+    );
+
+    // 4. Off-screen visitor pin auto-pans into view on focus using live coordinates
+    const visitorPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(visitorPin, 'expected visitor pin');
+    others.get('p1').x = -60;
+    others.get('p1').north = 40;
+    districtMap.syncVisitors();
+    visitorPin.focus();
+    visitorPin.dispatch('focus');
+    assert.ok(
+      isInsideVb({ x: -60, y: -40 }, parseViewBox(elements.mapSvg)),
+      'focusing an off-screen visitor pin must pan viewBox to its live coordinates',
+    );
+
+    // 5. Pin inside viewBox but obscured behind #map-detail-card auto-pans to center
+    elements.detailCard.hidden = false;
+    elements.mapSvg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 600 });
+    elements.zoomControls.getBoundingClientRect = () => ({
+      left: 500,
+      top: 12,
+      right: 588,
+      bottom: 180,
+      width: 88,
+      height: 168,
+    });
+    // Pan slightly away from the focused visitor pin so it stays inside viewBox, then place detailCard directly over its projected screen position
+    elements.panEast.click();
+    const shiftedVb = parseViewBox(elements.mapSvg);
+    const scale = Math.min(600 / shiftedVb.w, 600 / shiftedVb.h);
+    const screenX = (-60 - shiftedVb.x) * scale;
+    const screenY = (-40 - shiftedVb.y) * scale;
+    elements.detailCard.getBoundingClientRect = () => ({
+      left: screenX - 30,
+      top: screenY - 30,
+      right: screenX + 30,
+      bottom: screenY + 30,
+      width: 60,
+      height: 60,
+    });
+    assert.ok(isInsideVb({ x: -60, y: -40 }, shiftedVb), 'pin should still be inside viewBox');
+    visitorPin.dispatch('focus');
+    const afterObscuredFocus = parseViewBox(elements.mapSvg);
+    assert.notEqual(
+      afterObscuredFocus.cx,
+      shiftedVb.cx,
+      'focusing a pin obscured behind #map-detail-card must pan viewBox to reveal it',
+    );
   } finally {
     setLocale(prevLocale);
     globalThis.document = prevDoc;
