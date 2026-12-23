@@ -67,7 +67,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
           probe.audibleChunks++;
       };
     });
-    const mic = page.getByRole('button', { name: /^Mic/ });
+    const mic = page.getByRole('button', { name: 'Mic', exact: true });
     await joinVisitor(page, {
       origin,
       name,
@@ -78,8 +78,12 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       readyState: undefined,
       readyTimeout: 90_000,
     });
-    await page.getByRole('button', { name: 'Mic', pressed: false }).waitFor({ timeout: 60_000 });
-    await page.getByRole('button', { name: 'Music', pressed: true }).waitFor({ timeout: 60_000 });
+    await page
+      .getByRole('button', { name: 'Mic', exact: true, pressed: false })
+      .waitFor({ timeout: 60_000 });
+    await page
+      .getByRole('button', { name: 'Music', exact: true, pressed: true })
+      .waitFor({ timeout: 60_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -105,7 +109,9 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.dispatchEvent('click');
-  await a.page.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 60_000 });
+  await a.page
+    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
+    .waitFor({ timeout: 60_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
     timeout: 60_000,
@@ -151,7 +157,9 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.dispatchEvent('click');
-  await b.page.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 60_000 });
+  await b.page
+    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
+    .waitFor({ timeout: 60_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
     timeout: 60_000,
     polling: 100,
@@ -491,7 +499,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     ];
   });
 
-  const mic = page.getByRole('button', { name: /^Mic/ });
+  const mic = page.getByRole('button', { name: 'Mic', exact: true });
   await joinVisitor(page, {
     origin,
     name: 'Elena',
@@ -528,7 +536,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(await page.locator('#district-map-modal').isHidden(), true);
   // KeyV toggles microphone on without releasing pointer lock.
   await page.keyboard.press('KeyV');
-  await page.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 25_000 });
+  await page
+    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
+    .waitFor({ timeout: 25_000 });
   assert.equal(await page.evaluate(() => window.mixerProbe.exitPointerLockCalls), 0);
 
   // Repeated KeyV events and select-focused KeyV events must be ignored; sliders update state and storage.
@@ -583,7 +593,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 2, null, {
     timeout: 25_000,
   });
-  await page.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 25_000 });
+  await page
+    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
+    .waitFor({ timeout: 25_000 });
   const afterUsb = await page.evaluate(() => ({
     lastConstraint: window.mixerProbe.constraints.at(-1),
     trackStates: window.mixerProbe.tracks.map((track) => track.readyState),
@@ -596,7 +608,9 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, {
     timeout: 25_000,
   });
-  await page.getByRole('button', { name: 'Mic', pressed: true }).waitFor({ timeout: 25_000 });
+  await page
+    .getByRole('button', { name: 'Mic', exact: true, pressed: true })
+    .waitFor({ timeout: 25_000 });
   const afterFallback = await page.evaluate(() => ({
     lastTwo: window.mixerProbe.constraints.slice(-2),
     selectedValue: document.querySelector('#mic-device').value,
