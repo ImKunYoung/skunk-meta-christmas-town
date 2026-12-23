@@ -192,30 +192,10 @@ function buildTrolleyTemplateGeometries() {
   };
 }
 
-function buildVintageTrolley(templates, sharedMats, bodyHex, trimHex, stripeHex) {
-  /**
-   * Vintage Coco elevated streetcar with open front & rear observation decks,
-   * glowing stained interior windows, brass headlamp, roof pantograph & conductor!
-   * Local forward is +Z (we align to track tangent).
-   */
-  const group = new THREE.Group();
-  const bodyMat = makeMat(bodyHex, 0, 0, 0.52);
-  const trimMat = makeMat(trimHex, 0, 0, 0.45);
-  const stripeMat = makeMat(stripeHex, stripeHex, 0.65, 0.35);
-
-  group.add(
-    new THREE.Mesh(templates.body, bodyMat),
-    new THREE.Mesh(templates.trim, trimMat),
-    new THREE.Mesh(templates.stripe, stripeMat),
-    new THREE.Mesh(templates.iron, sharedMats.iron),
-    new THREE.Mesh(templates.roof, sharedMats.roof),
-    new THREE.Mesh(templates.winGlow, sharedMats.winGlow),
-    new THREE.Mesh(templates.lampGlow, sharedMats.lampGlow),
-    new THREE.Mesh(templates.ivory, sharedMats.ivory),
-    new THREE.Mesh(templates.wood, sharedMats.wood),
-  );
-
-  return group;
+function makeInstancedMesh(geometry, material, count) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 function buildGondolaTemplateGeometries() {
@@ -265,58 +245,74 @@ function buildGondolaTemplateGeometries() {
   };
 }
 
-function buildGondolaCabin(templates, sharedMats, accentMat) {
-  /**
-   * Vintage Coco suspended Sky Cable Car (Teleférico) cabin hanging cleanly beneath the cable!
-   * Local y = 0 is the cable attachment point; cabin floor hangs at y = -4.2m.
-   */
-  const group = new THREE.Group();
-  group.add(
-    new THREE.Mesh(templates.iron, sharedMats.iron),
-    new THREE.Mesh(templates.gold, sharedMats.gold),
-    new THREE.Mesh(templates.accent, accentMat),
-    new THREE.Mesh(templates.cabin, sharedMats.cabin),
-    new THREE.Mesh(templates.glow, sharedMats.glow),
-  );
-  return group;
-}
-
 export function createTransitSystem(scene) {
   const trolleys = [];
   const cablecars = [];
+  const trolleyInstancedMeshes = [];
+  const gondolaSharedInstancedMeshes = [];
+  const gondolaAccentInstancedMeshes = [];
   const trolleyStations = transit.trolley?.stations ?? [];
 
   if (transit.trolley?.points?.length >= 4) {
-    const trolleyTemplates = buildTrolleyTemplateGeometries();
-    const trolleySharedMats = {
-      iron: makeMat(0x1f2d3d, 0, 0, 0.48),
-      roof: makeMat(0x3a2648, 0, 0, 0.6),
-      winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
-      lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
-      ivory: makeMat(0xfff0cc, 0, 0, 0.7),
-      wood: makeMat(0x5d3028, 0, 0, 0.65),
-    };
+    const activeSpecs = [];
     for (const s of TROLLEY_SPECS) {
       const meta = getTransitVehicle(s.id);
-      if (!meta) continue;
-      const mesh = buildVintageTrolley(
-        trolleyTemplates,
-        trolleySharedMats,
-        s.body,
-        s.trim,
-        s.stripe,
+      if (meta) activeSpecs.push({ spec: s, meta });
+    }
+    if (activeSpecs.length > 0) {
+      const trolleyTemplates = buildTrolleyTemplateGeometries();
+      const trolleySharedMats = {
+        iron: makeMat(0x1f2d3d, 0, 0, 0.48),
+        roof: makeMat(0x3a2648, 0, 0, 0.6),
+        winGlow: makeMat(0xffe19c, 0xffc14d, 2.3, 0.2),
+        lampGlow: makeMat(0xfff4c8, 0xffdb7a, 3.2, 0.2),
+        ivory: makeMat(0xfff0cc, 0, 0, 0.7),
+        wood: makeMat(0x5d3028, 0, 0, 0.65),
+      };
+      const count = activeSpecs.length;
+      const bodyMat = makeMat(0xffffff, 0, 0, 0.52);
+      const trimMat = makeMat(0xffffff, 0, 0, 0.45);
+      const bodyInstanced = makeInstancedMesh(trolleyTemplates.body, bodyMat, count);
+      const trimInstanced = makeInstancedMesh(trolleyTemplates.trim, trimMat, count);
+      trolleyInstancedMeshes.push(
+        bodyInstanced,
+        trimInstanced,
+        makeInstancedMesh(trolleyTemplates.iron, trolleySharedMats.iron, count),
+        makeInstancedMesh(trolleyTemplates.roof, trolleySharedMats.roof, count),
+        makeInstancedMesh(trolleyTemplates.winGlow, trolleySharedMats.winGlow, count),
+        makeInstancedMesh(trolleyTemplates.lampGlow, trolleySharedMats.lampGlow, count),
+        makeInstancedMesh(trolleyTemplates.ivory, trolleySharedMats.ivory, count),
+        makeInstancedMesh(trolleyTemplates.wood, trolleySharedMats.wood, count),
       );
-      scene.add(mesh);
-      trolleys.push({
-        ...s,
-        sampler: meta.sampler,
-        mesh,
-        t: s.offset,
-        dwell: 0,
-        lastStationIdx: -1,
-        pos: new THREE.Vector3(),
-        stoppedAt: null,
-      });
+      for (const im of trolleyInstancedMeshes) {
+        scene.add(im);
+      }
+
+      const tmpColor = new THREE.Color();
+      for (let i = 0; i < activeSpecs.length; i++) {
+        const { spec: s, meta } = activeSpecs[i];
+        bodyInstanced.setColorAt(i, tmpColor.setHex(s.body));
+        trimInstanced.setColorAt(i, tmpColor.setHex(s.trim));
+
+        const mesh = new THREE.Group();
+        const stripeMat = makeMat(s.stripe, s.stripe, 0.65, 0.35);
+        mesh.add(new THREE.Mesh(trolleyTemplates.stripe, stripeMat));
+        scene.add(mesh);
+
+        trolleys.push({
+          ...s,
+          sampler: meta.sampler,
+          mesh,
+          instanceIndex: i,
+          t: s.offset,
+          dwell: 0,
+          lastStationIdx: -1,
+          pos: new THREE.Vector3(),
+          stoppedAt: null,
+        });
+      }
+      if (bodyInstanced.instanceColor) bodyInstanced.instanceColor.needsUpdate = true;
+      if (trimInstanced.instanceColor) trimInstanced.instanceColor.needsUpdate = true;
     }
   }
 
@@ -324,35 +320,63 @@ export function createTransitSystem(scene) {
     (line) => line.points && line.points.length >= 2,
   );
   if (cableLines.length > 0) {
-    const gondolaTemplates = buildGondolaTemplateGeometries();
-    const gondolaSharedMats = {
-      iron: makeMat(0x1f3042, 0, 0, 0.45),
-      gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
-      cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
-      glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
-    };
+    const lineEntries = [];
     for (const line of cableLines) {
-      const accentHex = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
-      const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+      const cars = [];
       for (let k = 0; k < 2; k++) {
         const id = `${line.id}-${k}`;
         const meta = getTransitVehicle(id);
-        if (!meta) continue;
-        const mesh = buildGondolaCabin(gondolaTemplates, gondolaSharedMats, accentMat);
-        scene.add(mesh);
-        cablecars.push({
-          id,
-          lineId: line.id,
-          name: line.name,
-          start: line.start,
-          end: line.end,
-          sampler: meta.sampler,
-          mesh,
-          phase: k * Math.PI,
-          cycle: (k * 0.5) % 2,
-          u: k,
-          pos: new THREE.Vector3(),
-        });
+        if (meta) cars.push({ id, k, meta });
+      }
+      if (cars.length > 0) lineEntries.push({ line, cars });
+    }
+    const totalCars = lineEntries.reduce((sum, entry) => sum + entry.cars.length, 0);
+    if (totalCars > 0) {
+      const gondolaTemplates = buildGondolaTemplateGeometries();
+      const gondolaSharedMats = {
+        iron: makeMat(0x1f3042, 0, 0, 0.45),
+        gold: makeMat(0xf0ad58, 0xf0ad58, 0.35, 0.4),
+        cabin: makeMat(0x8e2a5c, 0, 0, 0.55),
+        glow: makeMat(0xffe7a8, 0xffbf48, 2.4, 0.2),
+      };
+      gondolaSharedInstancedMeshes.push(
+        makeInstancedMesh(gondolaTemplates.iron, gondolaSharedMats.iron, totalCars),
+        makeInstancedMesh(gondolaTemplates.gold, gondolaSharedMats.gold, totalCars),
+        makeInstancedMesh(gondolaTemplates.cabin, gondolaSharedMats.cabin, totalCars),
+        makeInstancedMesh(gondolaTemplates.glow, gondolaSharedMats.glow, totalCars),
+      );
+      for (const im of gondolaSharedInstancedMeshes) {
+        scene.add(im);
+      }
+
+      let sharedIndex = 0;
+      for (const { line, cars } of lineEntries) {
+        const accentHex = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
+        const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
+        const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
+        gondolaAccentInstancedMeshes.push(accentMesh);
+        scene.add(accentMesh);
+
+        for (let lineIndex = 0; lineIndex < cars.length; lineIndex++) {
+          const { id, k, meta } = cars[lineIndex];
+          const mesh = new THREE.Object3D();
+          cablecars.push({
+            id,
+            lineId: line.id,
+            name: line.name,
+            start: line.start,
+            end: line.end,
+            sampler: meta.sampler,
+            mesh,
+            sharedIndex: sharedIndex++,
+            accentMesh,
+            lineIndex,
+            phase: k * Math.PI,
+            cycle: (k * 0.5) % 2,
+            u: k,
+            pos: new THREE.Vector3(),
+          });
+        }
       }
     }
   }
@@ -396,6 +420,14 @@ export function createTransitSystem(scene) {
       // Orient trolley smoothly along 3D tangent (nose facing +Z)
       tmpLookTarget.copy(tmpPos).add(tmpTan);
       tr.mesh.lookAt(tmpLookTarget);
+      tr.mesh.updateMatrix();
+      tr.mesh.matrixWorld.copy(tr.mesh.matrix);
+      for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
+        trolleyInstancedMeshes[i].setMatrixAt(tr.instanceIndex, tr.mesh.matrix);
+      }
+    }
+    for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
+      trolleyInstancedMeshes[i].instanceMatrix.needsUpdate = true;
     }
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
@@ -419,6 +451,18 @@ export function createTransitSystem(scene) {
         yaw,
         Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
       );
+      cc.mesh.updateMatrix();
+      cc.mesh.matrixWorld.copy(cc.mesh.matrix);
+      for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
+        gondolaSharedInstancedMeshes[i].setMatrixAt(cc.sharedIndex, cc.mesh.matrix);
+      }
+      cc.accentMesh.setMatrixAt(cc.lineIndex, cc.mesh.matrix);
+    }
+    for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
+      gondolaSharedInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+    }
+    for (let i = 0; i < gondolaAccentInstancedMeshes.length; i++) {
+      gondolaAccentInstancedMeshes[i].instanceMatrix.needsUpdate = true;
     }
   }
 
