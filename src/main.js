@@ -17,6 +17,14 @@ import {
   spots,
   WALK_SPEED,
 } from '../shared/navigation.js';
+import {
+  applyRoomParam,
+  DEFAULT_ROOM_ID,
+  isAutoOverflowRoom,
+  isOverflowRoomId,
+  normalizeRoomId,
+  parseRoomSearch,
+} from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createCocoAudio } from './audio.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
@@ -67,6 +75,16 @@ const joinButtonLabel = get('join-button-label');
 const entryCopy = get('entry-copy');
 const invitePreview = get('invite-preview');
 const inviteDestination = get('invite-destination');
+const roomStatusDot = get('room-status-dot');
+const roomCurrentLabel = get('room-current-label');
+const roomOccupancyCount = get('room-occupancy-count');
+const roomOverflowNotice = get('room-overflow-notice');
+const roomTotalMeta = get('room-total-meta');
+const roomList = get('room-list');
+const roomSlugInput = get('room-slug-input');
+const roomSlugApply = get('room-slug-apply');
+const roomSlugError = get('room-slug-error');
+const hudRoomBadge = get('hud-room-badge');
 const visitorName = get('visitor-name');
 const roster = get('roster');
 const presenceCard = roster.closest('details');
@@ -295,6 +313,14 @@ let worldLoaded = false;
 let districtLoaded = false;
 let loadingDistrict = false;
 let pendingInvite = parseInviteSearch(window.location.search);
+const initialRoomSearch = parseRoomSearch(window.location.search);
+let activeRoomId = initialRoomSearch.roomId ?? DEFAULT_ROOM_ID;
+let invalidRoomUrlNotice = initialRoomSearch.invalid;
+let requestedRoomOnJoin = activeRoomId;
+let roomSummary = null;
+let roomFetchFailed = false;
+let roomPollTimer = null;
+const ROOM_POLL_INTERVAL_MS = 5_000;
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
 
@@ -467,6 +493,213 @@ function applyLocale() {
   world?.refreshLocale?.();
   districtMap?.refreshLocale?.();
   updateInvitePreview();
+  renderRoomOccupancy();
+  updateHudRoomBadge();
+  if (!roomSlugError.hidden) {
+    roomSlugError.textContent = t('room.customInvalid');
+  }
+}
+
+function formatRoomName(roomId) {
+  if (!roomId || roomId === DEFAULT_ROOM_ID) return t('room.mainName');
+  if (isOverflowRoomId(roomId)) {
+    return t('room.overflowName', { index: roomId.slice(5) });
+  }
+  return t('room.customName', { room: roomId });
+}
+
+function syncRoomUrl(roomId) {
+  try {
+    window.history.replaceState(null, '', applyRoomParam(window.location.href, roomId));
+  } catch {
+    // Ignore history errors in restricted browsing contexts.
+  }
+}
+
+function updateHudRoomBadge() {
+  if (!hudRoomBadge) return;
+  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
+    hudRoomBadge.textContent = t('room.hudBadge', { room: formatRoomName(activeRoomId) });
+    hudRoomBadge.hidden = false;
+  } else {
+    hudRoomBadge.hidden = true;
+  }
+}
+
+function findNextOpenOverflowRoom(summary) {
+  if (!summary) return null;
+  const byId = new Map(summary.rooms.map((r) => [r.id, r]));
+  const maxSearch = (summary.maxRooms ?? 8) + 16;
+  for (let n = 2; n <= maxSearch; n++) {
+    const id = `${DEFAULT_ROOM_ID}-${n}`;
+    const existing = byId.get(id);
+    if (existing) {
+      if (existing.players < existing.capacity) return existing;
+      continue;
+    }
+    if (summary.rooms.length < (summary.maxRooms ?? 8)) {
+      return { id, players: 0, capacity: summary.capacityPerRoom ?? 24, isOverflow: true };
+    }
+  }
+  return null;
+}
+
+function selectRoom(nextRoomId) {
+  if (!nextRoomId) return;
+  activeRoomId = nextRoomId;
+  invalidRoomUrlNotice = false;
+  roomSlugError.hidden = true;
+  syncRoomUrl(activeRoomId);
+  renderRoomOccupancy();
+}
+
+function renderRoomOccupancy() {
+  if (!roomCurrentLabel || !roomOccupancyCount) return;
+  roomCurrentLabel.textContent = formatRoomName(activeRoomId);
+  if (!roomSummary) {
+    roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
+    roomStatusDot.dataset.state = 'open';
+    if (invalidRoomUrlNotice) {
+      roomOverflowNotice.textContent = t('room.invalidUrlNotice');
+      roomOverflowNotice.classList.add('is-warning');
+      roomOverflowNotice.hidden = false;
+    } else {
+      roomOverflowNotice.hidden = true;
+    }
+    roomTotalMeta.hidden = true;
+    return;
+  }
+
+  const capacity = roomSummary.capacityPerRoom ?? 24;
+  const byId = new Map(roomSummary.rooms.map((r) => [r.id, r]));
+  const current = byId.get(activeRoomId) ?? {
+    id: activeRoomId,
+    players: 0,
+    capacity,
+    isOverflow: isOverflowRoomId(activeRoomId),
+  };
+  roomOccupancyCount.textContent = t('room.occupancyOnline', {
+    players: current.players,
+    capacity: current.capacity,
+  });
+
+  if (current.players >= current.capacity) {
+    roomStatusDot.dataset.state = 'full';
+  } else if (current.players >= Math.ceil(current.capacity * 0.75)) {
+    roomStatusDot.dataset.state = 'busy';
+  } else {
+    roomStatusDot.dataset.state = 'open';
+  }
+
+  let nextOverflow = null;
+  if (invalidRoomUrlNotice) {
+    roomOverflowNotice.textContent = t('room.invalidUrlNotice');
+    roomOverflowNotice.classList.add('is-warning');
+    roomOverflowNotice.hidden = false;
+  } else if (current.players >= current.capacity) {
+    if (isAutoOverflowRoom(activeRoomId)) {
+      nextOverflow = findNextOpenOverflowRoom(roomSummary);
+      if (nextOverflow) {
+        roomOverflowNotice.textContent = t('room.overflowAutoNotice', {
+          room: formatRoomName(activeRoomId),
+          players: current.players,
+          capacity: current.capacity,
+          next: formatRoomName(nextOverflow.id),
+          nextPlayers: nextOverflow.players,
+        });
+        roomOverflowNotice.classList.remove('is-warning');
+        roomOverflowNotice.hidden = false;
+      } else {
+        roomOverflowNotice.textContent = t('room.allFullNotice', {
+          total: roomSummary.totalPlayers,
+        });
+        roomOverflowNotice.classList.add('is-warning');
+        roomOverflowNotice.hidden = false;
+      }
+    } else {
+      roomOverflowNotice.textContent = t('room.customFullNotice', {
+        room: formatRoomName(activeRoomId),
+        players: current.players,
+        capacity: current.capacity,
+      });
+      roomOverflowNotice.classList.add('is-warning');
+      roomOverflowNotice.hidden = false;
+    }
+  } else {
+    roomOverflowNotice.hidden = true;
+  }
+
+  if (roomSummary.rooms.length > 1) {
+    roomTotalMeta.textContent = t('room.totalOnline', {
+      total: roomSummary.totalPlayers,
+      rooms: roomSummary.rooms.length,
+    });
+    roomTotalMeta.hidden = false;
+  } else {
+    roomTotalMeta.hidden = true;
+  }
+
+  const chipRooms = [...roomSummary.rooms];
+  if (!byId.has(activeRoomId)) {
+    chipRooms.push(current);
+  }
+  if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
+    chipRooms.push(nextOverflow);
+  }
+  roomList.replaceChildren();
+  for (const r of chipRooms) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'room-chip';
+    if (r.id === activeRoomId) chip.classList.add('is-active');
+    if (r.players >= r.capacity) chip.classList.add('is-full');
+    chip.setAttribute('aria-pressed', String(r.id === activeRoomId));
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = formatRoomName(r.id);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'room-chip-count';
+    countSpan.textContent =
+      r.players >= r.capacity
+        ? `${r.players}/${r.capacity} · ${t('room.chipFull')}`
+        : `${r.players}/${r.capacity}`;
+    chip.append(labelSpan, countSpan);
+    chip.addEventListener('click', () => selectRoom(r.id));
+    roomList.append(chip);
+  }
+}
+
+async function fetchRoomOccupancy() {
+  if (self || arrival.hidden) return;
+  try {
+    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+    roomSummary = data;
+    roomFetchFailed = false;
+  } catch {
+    roomFetchFailed = true;
+  }
+  renderRoomOccupancy();
+}
+
+function stopOccupancyPolling() {
+  if (roomPollTimer !== null) {
+    clearInterval(roomPollTimer);
+    roomPollTimer = null;
+  }
+}
+
+function startOccupancyPolling() {
+  stopOccupancyPolling();
+  void fetchRoomOccupancy();
+  roomPollTimer = setInterval(() => {
+    if (self || arrival.hidden) {
+      stopOccupancyPolling();
+      return;
+    }
+    void fetchRoomOccupancy();
+  }, ROOM_POLL_INTERVAL_MS);
 }
 
 function hasStandableNear(x, north, nearFloor) {
@@ -1735,6 +1968,7 @@ async function copyInviteLink() {
     ? buildInviteUrl({
         origin: window.location.origin,
         pathname: window.location.pathname,
+        roomId: activeRoomId,
         hostId: self.id,
         x: self.x,
         north: self.north,
@@ -2050,7 +2284,15 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
 }
 
 function arrive(packet, isReconnect = false) {
+  stopOccupancyPolling();
   resumeToken = packet.resumeToken ?? null;
+  const assignedRoomId =
+    typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : activeRoomId;
+  const autoOverflowed =
+    !isReconnect && requestedRoomOnJoin !== assignedRoomId && isOverflowRoomId(assignedRoomId);
+  activeRoomId = assignedRoomId;
+  syncRoomUrl(activeRoomId);
+  updateHudRoomBadge();
   setChatEnabled(true);
   if (isReconnect) {
     resetSessionState({ preserveCameraMode: true });
@@ -2097,6 +2339,12 @@ function arrive(packet, isReconnect = false) {
       } catch {
         // Ignore history errors in restricted browsing contexts.
       }
+    }
+    if (autoOverflowed) {
+      showToast(
+        t('toast.overflowJoinedTitle', { room: formatRoomName(activeRoomId) }),
+        t('toast.overflowJoinedDetail'),
+      );
     }
     setChatOpen(!coarsePointer.matches);
     inviteCopy.before(motionButton);
@@ -2251,13 +2499,19 @@ function returnToLanding(statusKey, rawMessage = null) {
   entryButton.disabled = !worldLoaded;
   entryStatus.classList.remove('is-error');
   setEntryStatus(statusKey, rawMessage);
+  startOccupancyPolling();
   visitorName.focus({ preventScroll: true });
 }
 
 function connectRoom(name, { isReconnect = false } = {}) {
-  const connection = new WebSocket(
-    new URL('/room', window.location.href).href.replace(/^http/, 'ws'),
-  );
+  if (!isReconnect) {
+    requestedRoomOnJoin = activeRoomId;
+  }
+  const wsUrl = new URL('/room', window.location.href);
+  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
+    wsUrl.searchParams.set('room', activeRoomId);
+  }
+  const connection = new WebSocket(wsUrl.href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
   if (voice) {
@@ -3327,8 +3581,28 @@ async function openDistrict() {
   }
 }
 
+function applyCustomRoomSlug() {
+  const normalized = normalizeRoomId(roomSlugInput.value);
+  if (!normalized) {
+    roomSlugError.textContent = t('room.customInvalid');
+    roomSlugError.hidden = false;
+    return;
+  }
+  roomSlugInput.value = normalized;
+  selectRoom(normalized);
+}
+
+roomSlugApply.addEventListener('click', applyCustomRoomSlug);
+roomSlugInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    applyCustomRoomSlug();
+  }
+});
+
 retryLoadButton.addEventListener('click', () => {
   void openDistrict();
 });
 
+startOccupancyPolling();
 void openDistrict();

@@ -382,6 +382,32 @@ export const MESSAGES = {
     'toast.locatingTitle': 'Locating {name}',
     'toast.locatingDetail': '{area} · {distance}m away ({elevation})',
     'toast.inviteFallbackTitle': 'Copy room URL',
+    'room.mainName': 'Main District',
+    'room.overflowName': 'Overflow #{index}',
+    'room.customName': 'Room {room}',
+    'room.checking': 'Checking live occupancy…',
+    'room.unavailable': 'Live occupancy unavailable',
+    'room.occupancyOnline': '{players} / {capacity} visitors online',
+    'room.totalOnline': '{total} online across {rooms} rooms',
+    'room.overflowAutoNotice':
+      '{room} is full ({players} / {capacity}). Joining will route you to {next} ({nextPlayers} / {capacity}).',
+    'room.allFullNotice':
+      'All districts are currently full ({total} visitors online). Try again shortly.',
+    'room.customFullNotice':
+      '{room} is full ({players} / {capacity}). Choose an open room or enter another room name.',
+    'room.invalidUrlNotice': 'Invalid room name in URL. Showing Main District instead.',
+    'room.switchSummary': 'Switch room',
+    'room.switchAria': 'Switch room or enter a custom room name',
+    'room.activeRoomsLabel': 'Active rooms',
+    'room.customLabel': 'Custom room URL',
+    'room.customPlaceholder': 'e.g. team-fiesta',
+    'room.customApply': 'Select',
+    'room.customInvalid': 'Use 1–32 lowercase letters, numbers, or hyphens.',
+    'room.chipFull': 'Full',
+    'room.hudBadge': 'Room · {room}',
+    'toast.overflowJoinedTitle': 'Joined {room}',
+    'toast.overflowJoinedDetail':
+      'Main District was full, so you arrived in an open overflow room.',
   },
   ko: {
     'doc.title': '코코 · 죽은 자들의 땅',
@@ -749,6 +775,32 @@ export const MESSAGES = {
     'toast.locatingTitle': '{name} 위치 확인',
     'toast.locatingDetail': '{area} · {distance}m 거리 ({elevation})',
     'toast.inviteFallbackTitle': '방 주소 복사',
+    'room.mainName': '메인 광장',
+    'room.overflowName': '보조 광장 #{index}',
+    'room.customName': '{room} 방',
+    'room.checking': '실시간 접속 인원 확인 중…',
+    'room.unavailable': '실시간 접속 인원을 불러올 수 없습니다',
+    'room.occupancyOnline': '{players} / {capacity}명 접속 중',
+    'room.totalOnline': '{rooms}개 방 · 총 {total}명 접속 중',
+    'room.overflowAutoNotice':
+      '{room} 정원이 가득 찼습니다 ({players} / {capacity}). 입장 시 {next} ({nextPlayers} / {capacity})으로 자동 안내됩니다.',
+    'room.allFullNotice':
+      '현재 모든 방이 가득 찼습니다 (총 {total}명 접속 중). 잠시 후 다시 시도해 주세요.',
+    'room.customFullNotice':
+      '{room} 정원이 가득 찼습니다 ({players} / {capacity}). 열려 있는 방을 선택하거나 다른 방 이름을 입력하세요.',
+    'room.invalidUrlNotice': 'URL의 방 이름이 올바르지 않아 메인 광장으로 전환했습니다.',
+    'room.switchSummary': '방 변경',
+    'room.switchAria': '방 변경 또는 사용자 지정 방 이름 입력',
+    'room.activeRoomsLabel': '열려 있는 방',
+    'room.customLabel': '사용자 지정 방 주소',
+    'room.customPlaceholder': '예: team-fiesta',
+    'room.customApply': '선택',
+    'room.customInvalid': '영문 소문자, 숫자, 하이픈(-)으로 1~32자까지 입력하세요.',
+    'room.chipFull': '만석',
+    'room.hudBadge': '현재 방 · {room}',
+    'toast.overflowJoinedTitle': '{room}에 입장했습니다',
+    'toast.overflowJoinedDetail':
+      '메인 광장이 가득 차서 열려 있는 보조 광장으로 자동 안내되었습니다.',
   },
 };
 

@@ -30,14 +30,19 @@ async function start(t, port = 0, publicOrigin, options) {
   return { origin: `http://127.0.0.1:${http.address().port}`, port: http.address().port, stop };
 }
 
-async function openRaw(origin, options = {}) {
-  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...options });
+function roomWsUrl(origin, roomId) {
+  const base = origin.replace('http:', 'ws:') + '/room';
+  return roomId !== undefined ? `${base}?room=${encodeURIComponent(roomId)}` : base;
+}
+
+async function openRaw(origin, options = {}, roomId) {
+  const wire = new WebSocket(roomWsUrl(origin, roomId), { origin, ...options });
   await once(wire, 'open');
   return wire;
 }
 
-async function expectUpgradeStatus(origin, status, options = {}) {
-  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...options });
+async function expectUpgradeStatus(origin, status, options = {}, roomId) {
+  const wire = new WebSocket(roomWsUrl(origin, roomId), { origin, ...options });
   const [error] = await once(wire, 'error');
   assert.match(error.message, new RegExp(`\\b${status}\\b`));
 }
@@ -54,8 +59,8 @@ async function expectRejectedJoin(wire, name, expectedCode) {
   return errorPacket;
 }
 
-async function connect(origin, name, headers, resumeToken, invite) {
-  const wire = new WebSocket(origin.replace('http:', 'ws:') + '/room', { origin, ...headers });
+async function connect(origin, name, headers, resumeToken, invite, roomId) {
+  const wire = new WebSocket(roomWsUrl(origin, roomId), { origin, ...headers });
   const inbox = [];
   const voiceFrames = [];
   wire.on('message', (data, binary) => {
@@ -862,9 +867,9 @@ test('one IP cannot claim all 24 slots and rejected joins close the socket after
   for (const p of players) p.wire.terminate();
 });
 
-test('room-full join delivers an error packet and closes the rejected socket', async (t) => {
+test('room-full join delivers an error packet and closes the rejected socket when no overflow room is available', async (t) => {
   const front = new URL('https://district.example:8443');
-  const { origin } = await start(t, 0, front);
+  const { origin } = await start(t, 0, front, { maxRooms: 1 });
   const joined = [];
 
   // Fill all 24 room slots across 6 distinct proxied IPs (4 players each).
@@ -1897,4 +1902,207 @@ test('invalid invite links fall back to Marigold Bridge and resumeToken always t
   assert.equal(resumed.welcome.self.x, moved.x);
   assert.equal(resumed.welcome.self.north, moved.north);
   assert.equal(resumed.welcome.self.floor, moved.floor);
+});
+
+test('GET /api/rooms reports live room occupancy without PII and disables caching', async (t) => {
+  const { origin } = await start(t);
+
+  const initialRes = await fetch(`${origin}/api/rooms`);
+  assert.equal(initialRes.status, 200);
+  assert.equal(initialRes.headers.get('cache-control'), 'no-store');
+  const initialBody = await initialRes.json();
+  assert.deepEqual(initialBody.rooms, [
+    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+  ]);
+  assert.equal(initialBody.totalPlayers, 0);
+  assert.equal(initialBody.capacityPerRoom, spawns.length);
+
+  const a = await connect(origin, 'SecretNameA');
+  const b = await connect(origin, 'SecretNameB', undefined, undefined, undefined, 'party-1');
+  assert.equal(a.welcome.roomId, 'main');
+  assert.equal(b.welcome.roomId, 'party-1');
+
+  const liveRes = await fetch(`${origin}/api/rooms`);
+  const liveText = await liveRes.text();
+  assert.equal(liveText.includes('SecretNameA'), false, 'must not leak visitor names');
+  assert.equal(liveText.includes('SecretNameB'), false, 'must not leak visitor names');
+  assert.equal(liveText.includes(a.welcome.resumeToken), false, 'must not leak resumeToken');
+  assert.equal(liveText.includes('127.0.0.1'), false, 'must not leak client IP');
+
+  const liveBody = JSON.parse(liveText);
+  assert.equal(liveBody.totalPlayers, 2);
+  assert.deepEqual(liveBody.rooms, [
+    { id: 'main', players: 1, capacity: spawns.length, isOverflow: false },
+    { id: 'party-1', players: 1, capacity: spawns.length, isOverflow: false },
+  ]);
+
+  a.wire.terminate();
+  b.wire.terminate();
+});
+
+test('25th visitor to main automatically overflows into main-2 with roomId in welcome', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front);
+  const joined = [];
+
+  for (let i = 0; i < 24; i++) {
+    const ip = `203.0.113.${10 + Math.floor(i / 4)}`;
+    const client = await connect(origin, `Visitor-${i + 1}`, {
+      origin: front.origin,
+      headers: { Host: front.host, 'X-Forwarded-For': ip },
+    });
+    assert.equal(client.welcome.roomId, 'main');
+    joined.push(client);
+  }
+
+  // 25th visitor requesting default main overflows automatically to main-2 instead of 1013.
+  const overflowVisitor = await connect(origin, 'Visitor-25', {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.99' },
+  });
+  assert.equal(overflowVisitor.welcome.roomId, 'main-2');
+  assert.deepEqual(overflowVisitor.welcome.players, []);
+
+  const res = await fetch(`${origin}/api/rooms`);
+  const body = await res.json();
+  assert.equal(body.totalPlayers, 25);
+  assert.deepEqual(body.rooms, [
+    { id: 'main', players: 24, capacity: spawns.length, isOverflow: false },
+    { id: 'main-2', players: 1, capacity: spawns.length, isOverflow: true },
+  ]);
+
+  for (const p of joined) p.wire.terminate();
+  overflowVisitor.wire.terminate();
+});
+
+test('custom rooms isolate players, chat, emotes, voice, and resumeSessions and reject invalid slugs with 400', async (t) => {
+  const { origin } = await start(t, 0, null, {
+    maxConnectionsPerIp: 10,
+    maxPlayersPerIp: 10,
+    resumeTtlMs: 5_000,
+  });
+
+  // Invalid room slugs return HTTP 400 during WebSocket upgrade.
+  await expectUpgradeStatus(origin, 400, {}, 'BAD_SLUG');
+  await expectUpgradeStatus(origin, 400, {}, '../etc');
+  await expectUpgradeStatus(origin, 400, {}, '');
+  await expectUpgradeStatus(origin, 400, {}, 'a'.repeat(33));
+
+  const mainA = await connect(origin, 'MainAlma');
+  const partyA = await connect(origin, 'PartyBeto', undefined, undefined, undefined, 'party-1');
+  const partyB = await connect(origin, 'PartyCora', undefined, undefined, undefined, 'party-1');
+  await partyA.take('join');
+
+  assert.equal(mainA.welcome.roomId, 'main');
+  assert.equal(partyA.welcome.roomId, 'party-1');
+  assert.equal(partyB.welcome.roomId, 'party-1');
+  assert.deepEqual(mainA.welcome.players, []);
+  assert.equal(partyB.welcome.players.length, 1);
+  assert.equal(partyB.welcome.players[0].id, partyA.welcome.self.id);
+
+  // Chat, emotes, and voice in party-1 never leak to main.
+  partyA.send({ type: 'chat', text: 'Fiesta only!' });
+  partyA.send({ type: 'emote', emote: 'cheer' });
+  partyA.send({ type: 'mic', enabled: true });
+  partyA.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x42));
+  assert.equal((await partyB.take('chat')).text, 'Fiesta only!');
+  assert.equal((await partyB.take('emote')).emote, 'cheer');
+  await partyB.take('voice');
+
+  // Sync mainA with a self-chat to confirm nothing from party-1 arrived.
+  mainA.send({ type: 'chat', text: 'Main ping' });
+  const mainChat = await mainA.take('chat');
+  assert.equal(mainChat.text, 'Main ping');
+  assert.equal(mainA.inbox.length, 0);
+  assert.equal(mainA.voiceFrames.length, 0);
+  assert.equal(partyB.voiceFrames.length, 1);
+
+  // Move partyA, disconnect, and verify resumeToken works in party-1 but NOT in main.
+  const startPose = partyA.welcome.self;
+  const targetX = startPose.x + 0.3;
+  const targetNorth = startPose.north + 0.2;
+  partyA.send({ type: 'move', x: targetX, north: targetNorth, angle: 0.4 });
+  await partyB.take('move');
+  const partyToken = partyA.welcome.resumeToken;
+  partyA.wire.terminate();
+  await partyB.take('leave');
+
+  // Trying to use party-1's resumeToken in main does not resume.
+  const wrongRoom = await connect(origin, 'WrongRoom', undefined, partyToken, undefined, 'main');
+  assert.equal(wrongRoom.welcome.resumed, false);
+  wrongRoom.wire.terminate();
+
+  // Reconnecting to party-1 with partyToken restores pose.
+  const resumedParty = await connect(
+    origin,
+    'PartyBeto',
+    undefined,
+    partyToken,
+    undefined,
+    'party-1',
+  );
+  assert.equal(resumedParty.welcome.roomId, 'party-1');
+  assert.equal(resumedParty.welcome.resumed, true);
+  assert.ok(Math.abs(resumedParty.welcome.self.x - targetX) < 1e-6);
+  assert.ok(Math.abs(resumedParty.welcome.self.north - targetNorth) < 1e-6);
+
+  mainA.wire.terminate();
+  partyB.wire.terminate();
+  resumedParty.wire.terminate();
+});
+
+test('empty custom and overflow rooms are reclaimed after resumeSessions expire and maxRooms is enforced', async (t) => {
+  const { origin } = await start(t, 0, null, {
+    maxRooms: 2,
+    resumeTtlMs: 80,
+    roomIdleTtlMs: 40,
+    maxConnectionsPerIp: 10,
+    maxPlayersPerIp: 10,
+  });
+
+  // Create custom room (now 2 active rooms: main + temp-room).
+  const visitor = await connect(origin, 'TempGuest', undefined, undefined, undefined, 'temp-room');
+  assert.equal(visitor.welcome.roomId, 'temp-room');
+
+  // Attempting to create a 3rd room exceeds maxRooms=2 and rejects with 1013.
+  const thirdSocket = await openRaw(origin, {}, 'third-room');
+  const limitErr = await expectRejectedJoin(thirdSocket, 'BlockedGuest', 1013);
+  assert.match(limitErr.message, /full/i);
+
+  // Disconnect unexpectedly: room stays alive while resumeSession is active.
+  visitor.wire.terminate();
+  await delay(20);
+  const duringResume = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.ok(
+    duringResume.rooms.some((r) => r.id === 'temp-room'),
+    'room should remain allocated during resume TTL window',
+  );
+
+  // Wait for resumeTtlMs (80ms) + roomIdleTtlMs (40ms) + buffer.
+  await delay(180);
+  const afterReclaim = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.deepEqual(afterReclaim.rooms, [
+    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+  ]);
+
+  // Now that temp-room was reclaimed, creating third-room succeeds!
+  const thirdOk = await connect(
+    origin,
+    'ThirdGuest',
+    undefined,
+    undefined,
+    undefined,
+    'third-room',
+  );
+  assert.equal(thirdOk.welcome.roomId, 'third-room');
+
+  // Explicit leave clears resumeSession immediately and reclaims after roomIdleTtlMs.
+  const closed = once(thirdOk.wire, 'close');
+  thirdOk.send({ type: 'leave' });
+  await closed;
+  await delay(90);
+  const afterLeave = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.deepEqual(afterLeave.rooms, [
+    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+  ]);
 });
