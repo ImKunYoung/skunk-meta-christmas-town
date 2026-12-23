@@ -399,6 +399,116 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   );
 });
 
+test('transit vehicles, gondola sway, and station chimes stay frozen when simTime is frozen and simDt is 0, then resume smoothly', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  // Advance to a mid-route state where trolleys and cable cars are moving
+  let simTime = 0;
+  let ambientTime = 0;
+  for (let i = 0; i < 300; i++) {
+    simTime += 0.05;
+    ambientTime += 0.05;
+    sys.update(simTime, 0.05, null, ambientTime);
+  }
+  scene.updateMatrixWorld(true);
+
+  const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
+  const gondolaInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 4);
+  assert.equal(trolleyGroups.length, 3, 'expected 3 trolley groups');
+  assert.ok(gondolaInstanced, 'expected shared gondola InstancedMesh with count 4');
+
+  const pausedTrolleyPositions = trolleyGroups.map((g) => g.position.clone());
+  const cableMatrix = new THREE.Matrix4();
+  const pausedCableStates = [];
+  for (let i = 0; i < 4; i++) {
+    gondolaInstanced.getMatrixAt(i, cableMatrix);
+    pausedCableStates.push({
+      pos: new THREE.Vector3().setFromMatrixPosition(cableMatrix),
+      euler: new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix),
+    });
+  }
+
+  // Call update across multiple frames with frozen simTime, simDt = 0, and frozen ambientTime
+  const chimes = [];
+  const onStationChime = (tr, st) => chimes.push({ tr, st });
+  for (let i = 0; i < 60; i++) {
+    sys.update(simTime, 0, onStationChime, ambientTime);
+  }
+  scene.updateMatrixWorld(true);
+
+  assert.equal(chimes.length, 0, 'station chimes must not fire while transit simulation is paused');
+  for (let i = 0; i < trolleyGroups.length; i++) {
+    assert.ok(
+      trolleyGroups[i].position.distanceTo(pausedTrolleyPositions[i]) < 1e-9,
+      `trolley ${i} position must remain frozen while simDt is 0`,
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    gondolaInstanced.getMatrixAt(i, cableMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+    const euler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
+    assert.ok(
+      pos.distanceTo(pausedCableStates[i].pos) < 1e-9,
+      `cable car ${i} position must remain frozen while simTime is frozen`,
+    );
+    assert.ok(
+      Math.abs(euler.x - pausedCableStates[i].euler.x) < 1e-9,
+      `cable car ${i} pitch sway must remain frozen while ambientTime is frozen`,
+    );
+    assert.ok(
+      Math.abs(euler.z - pausedCableStates[i].euler.z) < 1e-9,
+      `cable car ${i} roll sway must remain frozen while ambientTime is frozen`,
+    );
+  }
+
+  // Resume advancing simTime, simDt, and ambientTime and verify smooth continuation without jumping
+  simTime += 0.05;
+  ambientTime += 0.05;
+  sys.update(simTime, 0.05, onStationChime, ambientTime);
+  scene.updateMatrixWorld(true);
+
+  for (let i = 0; i < trolleyGroups.length; i++) {
+    const stepDist = trolleyGroups[i].position.distanceTo(pausedTrolleyPositions[i]);
+    assert.ok(
+      stepDist < 2,
+      `trolley ${i} must resume smoothly without jumping (moved ${stepDist})`,
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    gondolaInstanced.getMatrixAt(i, cableMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+    const stepDist = pos.distanceTo(pausedCableStates[i].pos);
+    assert.ok(
+      stepDist < 2,
+      `cable car ${i} must resume smoothly without jumping (moved ${stepDist})`,
+    );
+  }
+
+  for (let i = 0; i < 60; i++) {
+    simTime += 0.05;
+    ambientTime += 0.05;
+    sys.update(simTime, 0.05, onStationChime, ambientTime);
+  }
+  scene.updateMatrixWorld(true);
+
+  const anyTrolleyMoved = trolleyGroups.some(
+    (g, i) => g.position.distanceTo(pausedTrolleyPositions[i]) > 1,
+  );
+  assert.ok(anyTrolleyMoved, 'trolleys must resume advancing once simDt is positive again');
+
+  let anyCableMoved = false;
+  for (let i = 0; i < 4; i++) {
+    gondolaInstanced.getMatrixAt(i, cableMatrix);
+    const pos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+    if (pos.distanceTo(pausedCableStates[i].pos) > 1) {
+      anyCableMoved = true;
+      break;
+    }
+  }
+  assert.ok(anyCableMoved, 'cable cars must resume advancing once simTime advances again');
+});
+
 test('reduced-motion fallback disembark and next-station teleport always land on validated station platforms', () => {
   const scene = new THREE.Scene();
   const sys = createTransitSystem(scene);

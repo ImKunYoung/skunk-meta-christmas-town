@@ -42,15 +42,15 @@ test('initializes paused when prefers-reduced-motion: reduce matches', () => {
   assert.deepEqual(controller.step(0.016), {
     ambientTime: 0,
     ambientDt: 0,
-    simTime: 0.016,
-    simDt: 0.016,
+    simTime: 0,
+    simDt: 0,
   });
   const second = controller.step(0.05);
   assert.equal(second.ambientTime, 0);
   assert.equal(second.ambientDt, 0);
-  assert.ok(Math.abs(second.simTime - 0.066) < 1e-9);
-  assert.equal(second.simDt, 0.05);
-  assert.ok(Math.abs(controller.simTime - 0.066) < 1e-9);
+  assert.equal(second.simTime, 0);
+  assert.equal(second.simDt, 0);
+  assert.equal(controller.simTime, 0);
   controller.dispose();
   assert.equal(mql.listenerCount, 0);
 });
@@ -96,7 +96,7 @@ test('follows OS reduced-motion changes until an explicit in-session override is
   controller.dispose();
 });
 
-test('freezes ambientTime when paused while simTime keeps advancing, then resumes ambientTime smoothly', () => {
+test('freezes ambientTime and simTime when paused, then resumes both smoothly', () => {
   const mql = createMockMediaQuery(false);
   const controller = createMotionController({ matchMedia: () => mql });
 
@@ -118,27 +118,28 @@ test('freezes ambientTime when paused while simTime keeps advancing, then resume
   const paused1 = controller.step(0.05);
   assert.equal(paused1.ambientTime, 0.1);
   assert.equal(paused1.ambientDt, 0);
-  assert.ok(Math.abs(paused1.simTime - 0.15) < 1e-9);
-  assert.equal(paused1.simDt, 0.05);
+  assert.equal(paused1.simTime, 0.1);
+  assert.equal(paused1.simDt, 0);
 
   const paused2 = controller.step(0.05);
   assert.equal(paused2.ambientTime, 0.1);
   assert.equal(paused2.ambientDt, 0);
-  assert.ok(Math.abs(paused2.simTime - 0.2) < 1e-9);
-  assert.equal(paused2.simDt, 0.05);
+  assert.equal(paused2.simTime, 0.1);
+  assert.equal(paused2.simDt, 0);
+  assert.equal(controller.simTime, 0.1);
 
   // Invalid or non-positive dt values are clamped to 0 for both clocks.
   const invalid = controller.step(-0.1);
   assert.equal(invalid.ambientDt, 0);
   assert.equal(invalid.simDt, 0);
-  assert.ok(Math.abs(invalid.simTime - 0.2) < 1e-9);
+  assert.equal(invalid.simTime, 0.1);
 
   controller.toggle();
   assert.equal(controller.paused, false);
   const resumed = controller.step(0.025);
   assert.ok(Math.abs(resumed.ambientTime - 0.125) < 1e-9);
   assert.equal(resumed.ambientDt, 0.025);
-  assert.ok(Math.abs(resumed.simTime - 0.225) < 1e-9);
+  assert.ok(Math.abs(resumed.simTime - 0.125) < 1e-9);
   assert.equal(resumed.simDt, 0.025);
   controller.dispose();
 });
