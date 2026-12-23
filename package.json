@@ -15,7 +15,8 @@
     "prepare": "node -e \"import('node:fs').then(async fs => { if (fs.existsSync('.git') && fs.existsSync('node_modules/lefthook')) { const { execFileSync } = await import('node:child_process'); execFileSync('lefthook', ['install'], { stdio: 'inherit', shell: process.platform === 'win32' }); } })\"",
     "test": "node --test 'test/*.test.js'",
     "test:browser": "npm run build && node test/browser/browser.js",
-    "test:voice": "npm run build && node --test test/browser/voice.browser.test.js"
+    "test:voice": "npm run build && node --test test/browser/voice.browser.test.js",
+    "test:reconnect": "npm run build && node --test test/browser/reconnect.browser.test.js"
   },
   "dependencies": {
     "express": "^5.3.0",

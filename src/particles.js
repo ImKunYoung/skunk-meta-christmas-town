@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
+import { scaleParticleCount } from './graphics.js';
 
 const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uOpacity;
@@ -119,16 +120,24 @@ export function createSkyLanterns() {
 
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
+  let activeCount = count;
   let burstCursor = 0;
   let currentTime = 0;
 
   return {
     points,
+    setDensity(density) {
+      activeCount = scaleParticleCount(count, density);
+      geo.setDrawRange(0, activeCount);
+      burstCursor = activeCount > 0 ? burstCursor % activeCount : 0;
+      return activeCount;
+    },
     release(x, north, floor, amount = 22) {
-      if (amount <= 0) return;
-      const start = burstCursor % count;
+      const limit = activeCount;
+      if (amount <= 0 || limit <= 0) return;
+      const start = burstCursor % limit;
       for (let k = 0; k < amount; k++) {
-        const i = burstCursor++ % count;
+        const i = burstCursor++ % limit;
         positions[i * 3] = x + (Math.random() - 0.5) * 10;
         positions[i * 3 + 1] = floor + 1.4 + Math.random() * 2.8;
         positions[i * 3 + 2] = -north + (Math.random() - 0.5) * 10;
@@ -136,17 +145,17 @@ export function createSkyLanterns() {
         params[i * 4 + 2] = currentTime;
       }
 
-      const written = Math.min(amount, count);
+      const written = Math.min(amount, limit);
       posAttr.clearUpdateRanges();
       paramsAttr.clearUpdateRanges();
-      if (written >= count) {
-        posAttr.addUpdateRange(0, count * 3);
-        paramsAttr.addUpdateRange(0, count * 4);
-      } else if (start + written <= count) {
+      if (written >= limit) {
+        posAttr.addUpdateRange(0, limit * 3);
+        paramsAttr.addUpdateRange(0, limit * 4);
+      } else if (start + written <= limit) {
         posAttr.addUpdateRange(start * 3, written * 3);
         paramsAttr.addUpdateRange(start * 4, written * 4);
       } else {
-        const first = count - start;
+        const first = limit - start;
         const second = written - first;
         posAttr.addUpdateRange(start * 3, first * 3);
         posAttr.addUpdateRange(0, second * 3);
@@ -187,7 +196,8 @@ export function createFountainSparkles() {
     const base = palette[ft.color] ?? palette.aqua;
     const gold = palette.amber;
     for (let k = 0; k < perFountain; k++) {
-      const idx = f * perFountain + k;
+      // Interleave droplet rounds across fountains so reduced drawRange keeps every fountain active.
+      const idx = k * fountainDefs.length + f;
       positions[idx * 3] = ft.x;
       positions[idx * 3 + 1] = ft.floor;
       positions[idx * 3 + 2] = -ft.north;
@@ -242,6 +252,15 @@ export function createFountainSparkles() {
 
   return {
     points,
+    setDensity(density) {
+      if (!fountainDefs.length) {
+        geo.setDrawRange(0, 0);
+        return 0;
+      }
+      const activeCount = scaleParticleCount(total, density);
+      geo.setDrawRange(0, activeCount);
+      return activeCount;
+    },
     update(time) {
       mat.uniforms.uTime.value = time;
     },
@@ -319,6 +338,11 @@ export function createWonderlandFireflies() {
 
   return {
     points,
+    setDensity(density) {
+      const activeCount = scaleParticleCount(count, density);
+      geo.setDrawRange(0, activeCount);
+      return activeCount;
+    },
     update(time) {
       mat.uniforms.uTime.value = time;
     },

@@ -202,6 +202,10 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'ko');
     assert.equal(globalThis.document.documentElement.lang, 'ko');
     assert.equal(t('hud.leave'), '나가기');
+    assert.equal(t('touch.pttHold'), '누르고 말하기');
+    assert.equal(t('touch.pttLive'), '말하는 중');
+    assert.equal(t('hud.micModePttTouch'), '누르고 말하기 (버튼 누르기)');
+    assert.equal(t('voice.pttStandbyTouch'), '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기');
     assert.equal(t('teleport.jumpTo'), '이동');
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
@@ -212,6 +216,10 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'en');
     assert.equal(globalThis.document.documentElement.lang, 'en');
     assert.equal(t('hud.leave'), 'Leave');
+    assert.equal(t('touch.pttHold'), 'Hold to talk');
+    assert.equal(t('touch.pttLive'), 'Talking');
+    assert.equal(t('hud.micModePttTouch'), 'Push-to-talk (Hold button)');
+    assert.equal(t('voice.pttStandbyTouch'), 'Push-to-talk ready · Hold the mic button to speak');
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
@@ -331,6 +339,10 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<section[^>]*id="nav-pad"[^>]*data-i18n-aria-label="navPad\.ariaLabel"/,
     },
     { name: '#nav-run-toggle', re: /<button[^>]*id="nav-run-toggle"[^>]*data-i18n="navPad\.run"/ },
+    {
+      name: '#touch-ptt-label',
+      re: /<span[^>]*id="touch-ptt-label"[^>]*data-i18n="touch\.pttHold"/,
+    },
     {
       name: '#touch-mode-toggle',
       re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
@@ -569,6 +581,23 @@ test('guarded HUD source files do not regress to hardcoded English or mixed-lang
   assert.ok(
     mainSrc.includes('districtMap?.refreshLocale?.()'),
     'applyLocale() must refresh districtMap locale state',
+  );
+  const applyLocaleMatch = mainSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(applyLocaleMatch, 'expected applyLocale() function in src/main.js');
+  const applyLocaleBody = applyLocaleMatch[0];
+  assert.equal(
+    (applyLocaleBody.match(/districtMap\?\.refreshLocale\?\.\(\)/g) ?? []).length,
+    1,
+    'applyLocale() must call districtMap?.refreshLocale?.() exactly once',
+  );
+  assert.equal(
+    (applyLocaleBody.match(/\bupdateMotionButton\(\)/g) ?? []).length,
+    1,
+    'applyLocale() must call updateMotionButton() exactly once',
+  );
+  assert.ok(
+    applyLocaleBody.includes('updatePresence({ syncMap: false })'),
+    'applyLocale() must call updatePresence({ syncMap: false }) so refreshLocale() owns visitor sync',
   );
   assert.ok(
     !mainSrc.includes('nameEl: name'),
