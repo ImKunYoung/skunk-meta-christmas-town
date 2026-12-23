@@ -72,11 +72,16 @@ async function connect(origin, name, headers, resumeToken, invite) {
       await once(wire, 'message', { signal });
     }
   }
+  async function takeMove(id) {
+    const packet = await take('moves');
+    assert.ok(Array.isArray(packet.moves) && packet.moves.length > 0);
+    return id ? packet.moves.find((entry) => entry.id === id) : packet.moves[0];
+  }
   const joinPacket = { type: 'join', name };
   if (resumeToken) joinPacket.resumeToken = resumeToken;
   if (invite) joinPacket.invite = invite;
   send(joinPacket);
-  return { wire, inbox, voiceFrames, send, take, welcome: await take('welcome') };
+  return { wire, inbox, voiceFrames, send, take, takeMove, welcome: await take('welcome') };
 }
 
 test('visitors see live positions, do not receive old chat, and are removed on both exits', async (t) => {
@@ -92,7 +97,7 @@ test('visitors see live positions, do not receive old chat, and are removed on b
   assert.deepEqual(b.welcome.players, [aSelf]);
   assert.deepEqual((await a.take('join')).player, b.welcome.self);
   a.send({ type: 'move', x: 0.25, north: aSelf.north + 0.2, floor: 12, angle: 0.9 });
-  const moved = await b.take('move');
+  const moved = await b.takeMove(aSelf.id);
   assert.equal(moved.id, aSelf.id);
   assert.equal(moved.x, 0.25);
   assert.equal(moved.north, aSelf.north + 0.2);
@@ -145,7 +150,7 @@ test('the room relays only valid microphone frames while enabled, never back to 
     // Both binary and position messages traverse the same ordered connection.
     syncAngle += 0.1;
     a.send({ type: 'move', x, north, angle: syncAngle });
-    await b.take('move');
+    await b.takeMove(id);
   }
 
   a.wire.send(frame);
@@ -229,7 +234,7 @@ test('the room relays identical full-volume voice frames to multiple clustered l
   speaker.wire.send(frame1);
   speaker.wire.send(frame2);
   speaker.send({ type: 'move', x, north, angle: 0.1 });
-  await Promise.all(listeners.map((l) => l.take('move')));
+  await Promise.all(listeners.map((l) => l.takeMove(id)));
 
   assert.equal(speaker.voiceFrames.length, 0);
   for (const listener of listeners) {
@@ -280,7 +285,7 @@ test('the room relays mixed full-volume, attenuated, and silent voice frames wit
   speaker.send({ type: 'mic', enabled: true });
   speaker.wire.send(frame1);
   speaker.send({ type: 'move', x, north, angle: 0.1 });
-  await Promise.all(others.map((v) => v.take('move')));
+  await Promise.all(others.map((v) => v.takeMove(id)));
 
   assert.equal(speaker.voiceFrames.length, 0);
   for (const listener of others) {
@@ -309,7 +314,7 @@ test('the room relays mixed full-volume, attenuated, and silent voice frames wit
   const frame2 = Buffer.alloc(VOICE_SAMPLES, 0x3c);
   speaker.wire.send(frame2);
   speaker.send({ type: 'move', x, north, angle: 0.2 });
-  await Promise.all(remaining.map((v) => v.take('move')));
+  await Promise.all(remaining.map((v) => v.takeMove(id)));
 
   for (const listener of attenuatedListeners) {
     assert.equal(listener.voiceFrames.length, 2);
@@ -449,7 +454,7 @@ async function walkWaypoints(walker, observer, waypoints, advanceClock) {
       const nn = i === steps ? tn : north + ((tn - north) * i) / steps;
       advanceClock(250);
       walker.send({ type: 'move', x: nx, north: nn, angle: 0 });
-      const moved = await observer.take('move');
+      const moved = await observer.takeMove(walker.welcome.self.id);
       assert.equal(moved.id, walker.welcome.self.id);
       floor = moved.floor;
     }
@@ -466,7 +471,7 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
     fakeNow += ms;
   };
 
-  const { origin } = await start(t);
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 1 });
   const victim = await connect(origin, 'Victim');
   const attacker = await connect(origin, 'Attacker');
   await victim.take('join');
@@ -492,7 +497,7 @@ test('transit rejects unknown vehicles and mismatched platforms and prevents voi
       north: victim.welcome.self.north,
       angle: syncAngle,
     });
-    await attacker.take('move');
+    await attacker.takeMove(victim.welcome.self.id);
   }
 
   // Baseline: attacker is >150m away and receives 0 voice frames.
@@ -542,7 +547,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     fakeNow += ms;
   };
 
-  const { origin } = await start(t);
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 1 });
   const observer = await connect(origin, 'Observer');
   const rider = await connect(origin, 'Rider');
   await observer.take('join');
@@ -583,7 +588,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
   rider.send({ type: 'transit', mode: 'disembark', x: 0, north: 464, floor: 18.9, angle: 0 });
   const disembarkedStart = await rider.take('position');
   assert.deepEqual(disembarkedStart, { type: 'position', x: -24, north: 158, floor: 8.1 });
-  await observer.take('move');
+  await observer.takeMove(rider.welcome.self.id);
 
   // Re-board and perform a legitimate incremental ride along the cable route.
   rider.send({ type: 'transit', mode: 'board', vehicle: cable.id });
@@ -592,7 +597,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     const [cx, cn, cf] = cable.sampler.getPointAt(u);
     const cabinFloor = cf + CABLE_CABIN_OFFSET_Y;
     rider.send({ type: 'transit', mode: 'ride', x: cx, north: cn, floor: cabinFloor, angle: 0.25 });
-    const moved = await observer.take('move');
+    const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
     assert.ok(Math.abs(moved.x - cx) < 1e-6);
     assert.ok(Math.abs(moved.north - cn) < 1e-6);
@@ -607,7 +612,7 @@ test('transit ride enforces route geometry, speed limits, and line-scoped disemb
     north: 158,
     floor: 8.1,
   });
-  await observer.take('move');
+  await observer.takeMove(rider.welcome.self.id);
 });
 
 test('zero-distance move bursts are deduplicated and rapid move bursts are rate-limited', async (t) => {
@@ -623,7 +628,8 @@ test('zero-distance move bursts are deduplicated and rapid move bursts are rate-
   }
   sender.send({ type: 'chat', text: 'noop-barrier' });
   await observer.take('chat');
-  const noopMoves = observer.inbox.filter((m) => m.type === 'move');
+  await delay(60);
+  const noopMoves = observer.inbox.filter((m) => m.type === 'moves');
   assert.equal(noopMoves.length, 0, 'zero-distance no-op moves must not broadcast');
 
   // 50 rapid distinct angle updates in a tight burst should be capped to the burst allowance (3).
@@ -635,10 +641,15 @@ test('zero-distance move bursts are deduplicated and rapid move bursts are rate-
   await delay(420);
   sender.send({ type: 'chat', text: 'burst-barrier' });
   await observer.take('chat');
-  const burstMoves = observer.inbox.filter((m) => m.type === 'move');
+  const burstMoves = observer.inbox.filter((m) => m.type === 'moves');
   assert.ok(
     burstMoves.length >= 1 && burstMoves.length <= 4,
     `expected rapid burst to be capped, got ${burstMoves.length}`,
+  );
+  const lastEntry = burstMoves.at(-1).moves.at(-1);
+  assert.ok(
+    lastEntry.angle <= 0.25,
+    `expected rate-limited final angle <= 0.25, got ${lastEntry.angle}`,
   );
 });
 
@@ -653,7 +664,7 @@ test('legitimate 55ms movement cadence broadcasts every update normally', async 
   for (let i = 1; i <= steps; i++) {
     north += 0.1;
     walker.send({ type: 'move', x, north, angle: i * 0.1 });
-    const received = await observer.take('move');
+    const received = await observer.takeMove(walker.welcome.self.id);
     assert.equal(received.id, walker.welcome.self.id);
     assert.ok(Math.abs(received.north - north) < 1e-6);
     if (i < steps) await delay(55);
@@ -667,7 +678,7 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
     fakeNow += ms;
   };
 
-  const { origin } = await start(t);
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 5 });
   const rider = await connect(origin, 'Rider');
   const observer = await connect(origin, 'Observer');
   await rider.take('join');
@@ -699,7 +710,7 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
       floor: cabinFloor,
       angle: i * 0.1,
     });
-    const moved = await observer.take('move');
+    const moved = await observer.takeMove(rider.welcome.self.id);
     assert.equal(moved.id, rider.welcome.self.id);
     assert.ok(Math.abs(moved.x - rx) < 1e-6);
     assert.ok(Math.abs(moved.north - rn) < 1e-6);
@@ -716,13 +727,15 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
   advanceClock(500);
   rider.send({ type: 'chat', text: 'ride-noop-barrier' });
   await observer.take('chat');
+  await delay(20);
   assert.equal(
-    observer.inbox.filter((m) => m.type === 'move').length,
+    observer.inbox.filter((m) => m.type === 'moves').length,
     0,
     'identical ride frames must not broadcast',
   );
 
-  // Rapid burst of 50 distinct on-route ride frames at the same timestamp should be throttled to burst limit (3).
+  // Rapid burst of 50 distinct on-route ride frames at the same timestamp should be throttled to burst limit (3)
+  // and coalesced into a single moves frame with the 3rd accepted pose.
   for (let i = 1; i <= 50; i++) {
     const [rx, rn, rf] = cable.sampler.getPointAt(0.005 + i * 0.0002);
     rider.send({
@@ -737,8 +750,12 @@ test('transit ride frames are deduplicated, rate-limited on bursts, and broadcas
   advanceClock(500);
   rider.send({ type: 'chat', text: 'ride-burst-barrier' });
   await observer.take('chat');
-  const rideBurstMoves = observer.inbox.filter((m) => m.type === 'move');
-  assert.equal(rideBurstMoves.length, 3, 'rapid ride burst must be capped to burst allowance');
+  const rideBurstBatch = await observer.take('moves');
+  const [expectedX, expectedN, expectedF] = cable.sampler.getPointAt(0.005 + 3 * 0.0002);
+  assert.equal(rideBurstBatch.moves.length, 1);
+  assert.ok(Math.abs(rideBurstBatch.moves[0].x - expectedX) < 1e-6);
+  assert.ok(Math.abs(rideBurstBatch.moves[0].north - expectedN) < 1e-6);
+  assert.ok(Math.abs(rideBurstBatch.moves[0].floor - (expectedF + CABLE_CABIN_OFFSET_Y)) < 1e-6);
 });
 
 test('a backpressured victim stays connected during a sender burst', async (t) => {
@@ -989,6 +1006,60 @@ test('room exposes public mic and speaking state, broadcasts transitions, and th
   );
 });
 
+test('room throttles rapid mic toggle bursts, stops relay on throttled mute, and recovers after interval', async (t) => {
+  const { origin } = await start(t);
+  const speaker = await connect(origin, 'Mateo');
+  const listener = await connect(origin, 'Elena');
+  await speaker.take('join');
+
+  // 30 alternating mic toggles must be throttled by the token bucket instead of broadcasting 30/30.
+  for (let i = 0; i < 30; i++) {
+    speaker.send({ type: 'mic', enabled: i % 2 === 0 });
+  }
+  speaker.send({ type: 'chat', text: 'mic-burst-barrier' });
+  await listener.take('chat');
+  const burstVoices = listener.inbox.filter(
+    (m) => m.type === 'voice' && m.id === speaker.welcome.self.id,
+  );
+  assert.ok(
+    burstVoices.length >= 1 && burstVoices.length <= 5,
+    `expected mic burst to be throttled to 1..5 broadcasts, got ${burstVoices.length}`,
+  );
+
+  // After MIC_INTERVAL elapses, normal mic toggling recovers and broadcasts again.
+  await delay(280);
+  listener.inbox.length = 0;
+  const lastMic = burstVoices.at(-1).mic;
+  const nextMic = !lastMic;
+  speaker.send({ type: 'mic', enabled: nextMic });
+  const recovered = await listener.take('voice');
+  assert.deepEqual(recovered, {
+    type: 'voice',
+    id: speaker.welcome.self.id,
+    mic: nextMic,
+    speaking: false,
+  });
+
+  // If mic is currently on with exhausted tokens, muting still clears server mic state to stop audio relay.
+  if (!nextMic) {
+    await delay(280);
+    speaker.send({ type: 'mic', enabled: true });
+    await listener.take('voice');
+  }
+  listener.inbox.length = 0;
+  listener.voiceFrames.length = 0;
+  speaker.send({ type: 'mic', enabled: false });
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x55));
+  const { x, north } = speaker.welcome.self;
+  speaker.send({ type: 'move', x, north, angle: 0.25 });
+  await listener.takeMove(speaker.welcome.self.id);
+  assert.equal(listener.voiceFrames.length, 0);
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice' && m.id === speaker.welcome.self.id).length,
+    0,
+  );
+});
+
 test('disconnected visitor can resume at prior coordinates within TTL and rotates resumeToken', async (t) => {
   const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000 });
   const observer = await connect(origin, 'Observer');
@@ -1003,7 +1074,7 @@ test('disconnected visitor can resume at prior coordinates within TTL and rotate
   const targetX = startPose.x + 0.3;
   const targetNorth = startPose.north + 0.6;
   visitor.send({ type: 'move', x: targetX, north: targetNorth, angle: 0.75 });
-  await observer.take('move');
+  await observer.takeMove(startPose.id);
 
   const oldToken = visitor.welcome.resumeToken;
   visitor.wire.terminate();
@@ -1031,7 +1102,7 @@ test('interrupted transit ride resumes safely at the nearest standable platform'
     fakeNow += ms;
   };
 
-  const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000 });
+  const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000, moveFlushIntervalMs: 1 });
   const observer = await connect(origin, 'Observer');
   const rider = await connect(origin, 'Rider');
   await observer.take('join');
@@ -1051,7 +1122,7 @@ test('interrupted transit ride resumes safely at the nearest standable platform'
     floor: cf + CABLE_CABIN_OFFSET_Y,
     angle: 0.2,
   });
-  await observer.take('move');
+  await observer.takeMove(rider.welcome.self.id);
 
   const token = rider.welcome.resumeToken;
   rider.wire.terminate();
@@ -1170,6 +1241,7 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
 
   let moveFloorCalls = 0;
   const { origin } = await start(t, 0, null, {
+    moveFlushIntervalMs: 5,
     moveFloor: (...args) => {
       moveFloorCalls += 1;
       return moveFloor(...args);
@@ -1199,8 +1271,9 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
     sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0 });
   }
   await syncBarrier('dup-move-barrier');
+  await delay(20);
   assert.equal(moveFloorCalls, 0, 'duplicate poses must return before moveFloor');
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'moves').length, 0);
   assert.equal(sender.inbox.filter((m) => m.type === 'position').length, 0);
 
   // 2. 50 rapid distinct valid moves at a fixed timestamp only run moveFloor for the MOVE_BURST (3) allowance.
@@ -1211,7 +1284,9 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
   }
   await syncBarrier('rate-limited-move-barrier');
   assert.equal(moveFloorCalls, 3, 'rate-limited moves must skip moveFloor after burst exhaustion');
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 3);
+  const rateLimitedBatch = await observer.take('moves');
+  assert.equal(rateLimitedBatch.moves.length, 1);
+  assert.ok(Math.abs(rateLimitedBatch.moves[0].angle - 0.15) < 1e-9);
 
   // 3. Credit-violating moves (> MAX_CREDIT) reject before moveFloor and cap position corrections to MOVE_BURST (3).
   moveFloorCalls = 0;
@@ -1237,6 +1312,7 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
   }
   // Advance only 40ms (1 correction token refilled), then verify all 3 moveTokens are still available via 1 valid move.
   await syncBarrier('wall-flood-barrier');
+  await delay(20);
   assert.equal(
     moveFloorCalls,
     3,
@@ -1247,7 +1323,7 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
     3,
     'invalid wall flood must emit at most MOVE_BURST corrections',
   );
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'moves').length, 0);
 
   // Verify 2 rejected wall moves at a fixed timestamp still preserve all 3 moveTokens for immediate valid moves.
   moveFloorCalls = 0;
@@ -1260,9 +1336,10 @@ test('move floods skip moveFloor on duplicate poses, rate limits, credit violati
   sender.send({ type: 'move', x: pos.x, north: pos.north, angle: 0.6 });
   await syncBarrier('preserved-tokens-barrier');
   assert.equal(sender.inbox.filter((m) => m.type === 'position').length, 2);
-  assert.equal(
-    observer.inbox.filter((m) => m.type === 'move').length,
-    3,
+  const preservedBatch = await observer.take('moves');
+  assert.equal(preservedBatch.moves.length, 1);
+  assert.ok(
+    Math.abs(preservedBatch.moves[0].angle - 0.6) < 1e-9,
     'rejected moves must not drain moveTokens',
   );
   assert.equal(moveFloorCalls, 5);
@@ -1277,6 +1354,7 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
 
   let routeChecks = 0;
   const { origin } = await start(t, 0, null, {
+    moveFlushIntervalMs: 5,
     isPositionOnVehicleRoute: (...args) => {
       routeChecks += 1;
       return isPositionOnVehicleRoute(...args);
@@ -1308,7 +1386,7 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
     floor: startFloor,
     angle: 0.1,
   });
-  await observer.take('move');
+  await observer.takeMove(rider.welcome.self.id);
   await syncBarrier('boarded-barrier');
 
   // 1. 100 duplicate ride frames must not call isPositionOnVehicleRoute.
@@ -1326,8 +1404,9 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
     });
   }
   await syncBarrier('dup-ride-barrier');
+  await delay(20);
   assert.equal(routeChecks, 0, 'duplicate ride frames must return before isPositionOnVehicleRoute');
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'moves').length, 0);
 
   // 2. 50 rapid distinct on-route ride frames at fixed timestamp only validate MOVE_BURST (3) frames.
   routeChecks = 0;
@@ -1349,7 +1428,11 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
     3,
     'rate-limited ride flood must skip isPositionOnVehicleRoute after burst exhaustion',
   );
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 3);
+  const rideFloodBatch = await observer.take('moves');
+  const [expectedRideX, expectedRideN] = cable.sampler.getPointAt(0.001 + 3 * 0.0002);
+  assert.equal(rideFloodBatch.moves.length, 1);
+  assert.ok(Math.abs(rideFloodBatch.moves[0].x - expectedRideX) < 1e-6);
+  assert.ok(Math.abs(rideFloodBatch.moves[0].north - expectedRideN) < 1e-6);
 
   // 3. Speed-credit-violating teleport ride frames reject before isPositionOnVehicleRoute and cap corrections to MOVE_BURST (3).
   routeChecks = 0;
@@ -1388,13 +1471,14 @@ test('transit ride floods skip route validation on duplicate poses, rate limits,
     });
   }
   await syncBarrier('off-route-ride-barrier');
+  await delay(20);
   assert.equal(
     routeChecks,
     3,
     'off-route ride flood must gate isPositionOnVehicleRoute after correctionTokens are exhausted',
   );
   assert.equal(rider.inbox.filter((m) => m.type === 'position').length, 3);
-  assert.equal(observer.inbox.filter((m) => m.type === 'move').length, 0);
+  assert.equal(observer.inbox.filter((m) => m.type === 'moves').length, 0);
 });
 
 test('landmark teleport validates spotId, resolves standable offsets, ignores client coordinates, and broadcasts move', async (t) => {
@@ -1557,7 +1641,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
     floor: vStartFloor,
     angle: 0.2,
   });
-  await friend.take('move');
+  await friend.takeMove(rider.welcome.self.id);
 
   // Friend teleports to the riding player -> must land on a standable platform of that vehicle
   friend.send({ type: 'teleport', targetType: 'player', playerId: rider.welcome.self.id });
@@ -1589,7 +1673,7 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
   const nextFloor = moveFloor(riderArrival.x, riderArrival.north, stepX, stepN, riderArrival.floor);
   if (nextFloor !== undefined) {
     rider.send({ type: 'move', x: stepX, north: stepN, angle: 0.5 });
-    const walked = await friend.take('move');
+    const walked = await friend.takeMove(rider.welcome.self.id);
     assert.equal(walked.id, rider.welcome.self.id);
     assert.equal(walked.x, stepX);
     assert.equal(
@@ -1739,7 +1823,11 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
     fakeNow += ms;
   };
 
-  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 12, maxPlayersPerIp: 12 });
+  const { origin } = await start(t, 0, null, {
+    maxConnectionsPerIp: 12,
+    maxPlayersPerIp: 12,
+    moveFlushIntervalMs: 1,
+  });
   const host = await connect(origin, 'Host', undefined, undefined, { spotId: 'starlight-summit' });
   const hostPose = host.welcome.self;
   assert.ok(canStand(hostPose.x, hostPose.north, hostPose.floor));
@@ -1801,7 +1889,7 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
     floor: rf + CABLE_CABIN_OFFSET_Y,
     angle: 0.2,
   });
-  await observer.take('move');
+  await observer.takeMove(rider.welcome.self.id);
 
   const transitGuest = await connect(origin, 'TransitGuest', undefined, undefined, {
     hostId: rider.welcome.self.id,
@@ -1858,7 +1946,11 @@ test('invalid invite links fall back to Marigold Bridge and resumeToken always t
     fakeNow += ms;
   };
 
-  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 10, maxPlayersPerIp: 10 });
+  const { origin } = await start(t, 0, null, {
+    maxConnectionsPerIp: 10,
+    maxPlayersPerIp: 10,
+    moveFlushIntervalMs: 1,
+  });
 
   const invalidCases = [
     { spotId: 'nonexistent-landmark' },
@@ -1897,4 +1989,348 @@ test('invalid invite links fall back to Marigold Bridge and resumeToken always t
   assert.equal(resumed.welcome.self.x, moved.x);
   assert.equal(resumed.welcome.self.north, moved.north);
   assert.equal(resumed.welcome.self.floor, moved.floor);
+});
+
+test('concurrent moves from multiple players within one tick arrive in a single moves frame per observer', async (t) => {
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 40 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  const c = await connect(origin, 'Carla');
+  await a.take('join');
+  await a.take('join');
+  await b.take('join');
+
+  const aStart = a.welcome.self;
+  const bStart = b.welcome.self;
+
+  // 1. Sole mover: only Alma moves -> Beto and Carla receive one moves frame, Alma receives none.
+  a.send({ type: 'move', x: aStart.x, north: aStart.north + 0.2, angle: 0.35 });
+  const [bSole, cSole] = await Promise.all([b.take('moves'), c.take('moves')]);
+  assert.deepEqual(bSole, {
+    type: 'moves',
+    moves: [
+      {
+        id: aStart.id,
+        x: aStart.x,
+        north: aStart.north + 0.2,
+        floor: aStart.floor,
+        angle: 0.35,
+      },
+    ],
+  });
+  assert.deepEqual(cSole, bSole);
+  await delay(60);
+  assert.equal(
+    a.inbox.filter((m) => m.type === 'moves').length,
+    0,
+    'sole mover must not receive its own single-mover batch',
+  );
+
+  // 2. Multiple concurrent movers in the same tick: Alma and Beto both move -> all 3 receive 1 shared moves frame.
+  a.inbox.length = 0;
+  b.inbox.length = 0;
+  c.inbox.length = 0;
+  a.send({ type: 'move', x: aStart.x, north: aStart.north + 0.45, angle: 0.7 });
+  b.send({ type: 'move', x: bStart.x, north: bStart.north + 0.3, angle: -0.4 });
+
+  const [aBatch, bBatch, cBatch] = await Promise.all([
+    a.take('moves'),
+    b.take('moves'),
+    c.take('moves'),
+  ]);
+  assert.equal(cBatch.moves.length, 2, 'concurrent moves must coalesce into one moves frame');
+  assert.deepEqual(aBatch, cBatch);
+  assert.deepEqual(bBatch, cBatch);
+  const byId = new Map(cBatch.moves.map((entry) => [entry.id, entry]));
+  assert.deepEqual(byId.get(aStart.id), {
+    id: aStart.id,
+    x: aStart.x,
+    north: aStart.north + 0.45,
+    floor: aStart.floor,
+    angle: 0.7,
+  });
+  assert.deepEqual(byId.get(bStart.id), {
+    id: bStart.id,
+    x: bStart.x,
+    north: bStart.north + 0.3,
+    floor: bStart.floor,
+    angle: -0.4,
+  });
+  await delay(60);
+  assert.equal(c.inbox.filter((m) => m.type === 'moves').length, 0);
+});
+
+test('a player who leaves or disconnects before a tick flushes does not appear in the subsequent moves batch', async (t) => {
+  const { origin } = await start(t, 0, null, { moveFlushIntervalMs: 50 });
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  const observer = await connect(origin, 'Carla');
+  await a.take('join');
+  await a.take('join');
+  await b.take('join');
+
+  // 1. Alma moves and immediately sends explicit leave before the 50ms tick flushes, while Beto also moves.
+  const aStart = a.welcome.self;
+  const bStart = b.welcome.self;
+  a.send({ type: 'move', x: aStart.x, north: aStart.north + 0.25, angle: 0.5 });
+  b.send({ type: 'move', x: bStart.x, north: bStart.north + 0.25, angle: 0.6 });
+  const aClosed = once(a.wire, 'close');
+  a.send({ type: 'leave' });
+  await aClosed;
+  const leavePacket = await observer.take('leave');
+  assert.equal(leavePacket.id, aStart.id);
+
+  const batch = await observer.take('moves');
+  assert.deepEqual(batch.moves, [
+    {
+      id: bStart.id,
+      x: bStart.x,
+      north: bStart.north + 0.25,
+      floor: bStart.floor,
+      angle: 0.6,
+    },
+  ]);
+
+  // 2. Sole mover disconnects abruptly before the tick flushes -> observer receives leave and zero moves frames.
+  observer.inbox.length = 0;
+  b.send({ type: 'move', x: bStart.x, north: bStart.north + 0.5, angle: 0.9 });
+  b.wire.terminate();
+  assert.equal((await observer.take('leave')).id, bStart.id);
+  await delay(80);
+  assert.equal(
+    observer.inbox.filter((m) => m.type === 'moves').length,
+    0,
+    'departed sole mover must not flush a stale moves batch',
+  );
+});
+
+test('resume sessions enforce per-IP cap, evict oldest tokens, clear evicted timers, and fall back cleanly', async (t) => {
+  const { origin } = await start(t, 0, null, {
+    resumeTtlMs: 60_000,
+    maxResumeSessionsPerIp: 3,
+    maxResumeSessions: 10,
+    joinRateBurst: 20,
+  });
+
+  const clearedTimers = [];
+  const origClearTimeout = globalThis.clearTimeout;
+  t.mock.method(globalThis, 'clearTimeout', (timer) => {
+    clearedTimers.push(timer);
+    return origClearTimeout(timer);
+  });
+
+  // Connect an observer so we can reliably wait for each abrupt disconnect to be processed server-side.
+  const observer = await connect(origin, 'Observer');
+
+  const captured = [];
+  for (let i = 0; i < 6; i++) {
+    const client = await connect(origin, `Visitor-${i}`);
+    await observer.take('join');
+    const token = client.welcome.resumeToken;
+    const id = client.welcome.self.id;
+    client.wire.terminate();
+    await observer.take('leave');
+    captured.push({ token, id, index: i });
+  }
+
+  // Disconnecting 6 times with maxResumeSessionsPerIp=3 must evict the 3 oldest sessions and clear their timers.
+  assert.ok(
+    clearedTimers.length >= 3,
+    `expected at least 3 evicted resume timers to be cleared, got ${clearedTimers.length}`,
+  );
+
+  // Earliest 3 tokens (0, 1, 2) were evicted and must fall back cleanly to a fresh spawn without error.
+  for (let i = 0; i < 3; i++) {
+    const retry = await connect(origin, `Visitor-${i}`, undefined, captured[i].token);
+    await observer.take('join');
+    assert.equal(retry.welcome.resumed, false, `token ${i} should have been evicted`);
+    assert.notEqual(retry.welcome.self.id, captured[i].id);
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+
+  // Latest 3 tokens (3, 4, 5) remain resumable and restore prior visitor ID.
+  for (let i = 3; i < 6; i++) {
+    const retry = await connect(origin, `Visitor-${i}`, undefined, captured[i].token);
+    await observer.take('join');
+    assert.equal(retry.welcome.resumed, true, `token ${i} should still be resumable`);
+    assert.equal(retry.welcome.self.id, captured[i].id);
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+});
+
+test('resume sessions enforce global cap across distinct proxied IPs by evicting oldest entries first', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    resumeTtlMs: 60_000,
+    maxResumeSessionsPerIp: 4,
+    maxResumeSessions: 5,
+    joinRateBurst: 20,
+  });
+
+  const observer = await connect(origin, 'Observer', {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.1' },
+  });
+
+  // 8 distinct IPs each join and disconnect abruptly (none exceed maxResumeSessionsPerIp=4).
+  const captured = [];
+  for (let i = 0; i < 8; i++) {
+    const ip = `203.0.113.${10 + i}`;
+    const headers = { origin: front.origin, headers: { Host: front.host, 'X-Forwarded-For': ip } };
+    const client = await connect(origin, `Guest-${i}`, headers);
+    await observer.take('join');
+    captured.push({ token: client.welcome.resumeToken, id: client.welcome.self.id, headers });
+    client.wire.terminate();
+    await observer.take('leave');
+  }
+
+  // Only the 5 most recent sessions (indices 3..7) should remain resumable; indices 0..2 were evicted.
+  let resumedCount = 0;
+  for (let i = 0; i < captured.length; i++) {
+    const retry = await connect(origin, `Guest-${i}`, captured[i].headers, captured[i].token);
+    await observer.take('join');
+    if (retry.welcome.resumed) {
+      resumedCount += 1;
+      assert.equal(retry.welcome.self.id, captured[i].id);
+    }
+    assert.equal(
+      retry.welcome.resumed,
+      i >= 3,
+      `expected token ${i} resumed=${i >= 3}, got ${retry.welcome.resumed}`,
+    );
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+  assert.equal(resumedCount, 5);
+});
+
+test('per-IP join rate limiter rejects rapid join bursts with 1013, recovers after refill, and isolates distinct IPs', async (t) => {
+  let fakeNow = 400_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    joinRateBurst: 4,
+    joinRateIntervalMs: 1_000,
+    maxJoinRateEntries: 4,
+  });
+
+  const ipHeaders = (ip) => ({
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': ip },
+  });
+
+  // Burst of 4 rapid join+leave cycles from 203.0.113.50 succeeds.
+  for (let i = 0; i < 4; i++) {
+    const client = await connect(origin, `Burst-${i}`, ipHeaders('203.0.113.50'));
+    const closed = once(client.wire, 'close');
+    client.send({ type: 'leave' });
+    await closed;
+  }
+
+  // 5th immediate join from the same IP is rate-limited with 1013 and an error packet.
+  const throttled = await openRaw(origin, ipHeaders('203.0.113.50'));
+  const rateErr = await expectRejectedJoin(throttled, 'Burst-5', 1013);
+  assert.match(rateErr.message, /too many join/i);
+
+  // Another IP is unaffected and can join immediately.
+  const other = await connect(origin, 'OtherIp', ipHeaders('203.0.113.51'));
+  assert.equal(other.welcome.self.name, 'OtherIp');
+  const otherClosed = once(other.wire, 'close');
+  other.send({ type: 'leave' });
+  await otherClosed;
+
+  // Advancing time by 1 refill interval (1000ms) restores 1 join token for 203.0.113.50.
+  fakeNow += 1_000;
+  const recovered = await connect(origin, 'Recovered', ipHeaders('203.0.113.50'));
+  assert.equal(recovered.welcome.self.name, 'Recovered');
+  const recClosed = once(recovered.wire, 'close');
+  recovered.send({ type: 'leave' });
+  await recClosed;
+
+  // Capacity bound on joinRateByIp handles more distinct IPs than maxJoinRateEntries without error.
+  for (let i = 0; i < 8; i++) {
+    const peer = await connect(origin, `Cap-${i}`, ipHeaders(`203.0.113.${60 + i}`));
+    const closed = once(peer.wire, 'close');
+    peer.send({ type: 'leave' });
+    await closed;
+  }
+});
+
+test('40 sequential connect-join-drop cycles from one IP are rate-limited and retain at most maxResumeSessionsPerIp tokens', async (t) => {
+  let fakeNow = 500_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+
+  const tokens = [];
+  let rejectedCount = 0;
+
+  for (let i = 0; i < 40; i++) {
+    const wire = await openRaw(origin);
+    const inbox = [];
+    wire.on('message', (data) => inbox.push(JSON.parse(data.toString())));
+    const closed = once(wire, 'close');
+    wire.send(JSON.stringify({ type: 'join', name: `probe-${i}` }));
+
+    const outcome = await new Promise((resolve) => {
+      const onMsg = (data) => {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'welcome') {
+          wire.off('message', onMsg);
+          resolve({ ok: true, welcome: msg });
+        }
+      };
+      wire.on('message', onMsg);
+      closed.then(([code]) => {
+        wire.off('message', onMsg);
+        resolve({ ok: false, code });
+      });
+    });
+
+    if (outcome.ok) {
+      tokens.push({ index: i, token: outcome.welcome.resumeToken, id: outcome.welcome.self.id });
+      wire.terminate();
+      await closed;
+    } else {
+      assert.equal(outcome.code, 1013);
+      assert.ok(inbox.some((m) => m.type === 'error'));
+      rejectedCount += 1;
+    }
+  }
+
+  assert.ok(rejectedCount > 0, 'expected rapid 40-cycle burst to reject excess joins');
+  assert.equal(tokens.length, 8, 'default join burst should allow 8 rapid joins before throttling');
+
+  // Advance clock so rate-limit bucket refills, then test every captured token.
+  fakeNow += 60_000;
+  let resumedCount = 0;
+  let earliestResumed = false;
+  let latestResumed = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    fakeNow += 3_000;
+    const retry = await connect(origin, `probe-${tokens[i].index}`, undefined, tokens[i].token);
+    if (retry.welcome.resumed) {
+      resumedCount += 1;
+      if (i === 0) earliestResumed = true;
+      if (i === tokens.length - 1) latestResumed = true;
+    }
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+  }
+
+  assert.ok(resumedCount <= 4, `expected resumedCount <= 4, got ${resumedCount}`);
+  assert.equal(resumedCount, 4);
+  assert.equal(earliestResumed, false, 'earliest token must be evicted');
+  assert.equal(latestResumed, true, 'latest token must remain resumable');
 });
