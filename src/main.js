@@ -180,6 +180,7 @@ const chatSubmit = chatForm.querySelector('button[type="submit"]');
 const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
 const chatToggle = get('chat-toggle');
+const chatAlertToggle = get('chat-alert-toggle');
 const chatUnread = get('chat-unread');
 const emoteBar = get('emote-bar');
 const emoteSelfBadge = get('emote-self-badge');
@@ -341,6 +342,7 @@ const AUDIO_STORAGE_KEYS = {
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
+  chatAlerts: 'coco.chatAlerts',
 };
 
 function readStorage(key) {
@@ -367,6 +369,30 @@ function parseSavedVolume(raw) {
 
 function parseSavedMicMode(raw) {
   return raw === 'ptt' ? 'ptt' : 'toggle';
+}
+
+function parseSavedChatAlerts(raw) {
+  return raw !== 'off';
+}
+
+let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
+let chatFormatMod = null;
+let chatFormatPromise = null;
+
+function ensureChatFormat() {
+  if (chatFormatMod) return Promise.resolve(chatFormatMod);
+  if (!chatFormatPromise) {
+    chatFormatPromise = import('./chat-format.js')
+      .then((mod) => {
+        chatFormatMod = mod;
+        return mod;
+      })
+      .catch(() => {
+        chatFormatPromise = null;
+        return null;
+      });
+  }
+  return chatFormatPromise;
 }
 function createLazyCocoAudio() {
   let engine = null;
@@ -449,6 +475,9 @@ function createLazyCocoAudio() {
     },
     playBell() {
       engine?.playBell();
+    },
+    playChatAlert(kind) {
+      return engine ? engine.playChatAlert(kind) : false;
     },
     async playTestTone() {
       const loaded = await ensureEngine();
@@ -692,6 +721,30 @@ function startDirectMessage(id) {
   chatInput.focus();
 }
 
+function updateChatAlertButton() {
+  const on = Boolean(chatAlertsEnabled);
+  chatAlertToggle.setAttribute('aria-pressed', String(on));
+  chatAlertToggle.dataset.state = on ? 'on' : 'off';
+  chatAlertToggle.setAttribute(
+    'aria-label',
+    on ? t('chat.alertMuteAria') : t('chat.alertUnmuteAria'),
+  );
+  chatAlertToggle.title = on ? t('chat.alertOnTitle') : t('chat.alertOffTitle');
+}
+
+function setChatAlertsEnabled(enabled, { persist = false, announce = false } = {}) {
+  chatAlertsEnabled = Boolean(enabled);
+  if (persist) {
+    writeStorage(AUDIO_STORAGE_KEYS.chatAlerts, chatAlertsEnabled ? 'on' : 'off');
+  }
+  updateChatAlertButton();
+  if (announce) {
+    announcer.announcePolite(
+      chatAlertsEnabled ? t('chat.alertEnabledAnnounce') : t('chat.alertDisabledAnnounce'),
+    );
+  }
+}
+
 function refreshChatLocale() {
   const locale = getLocale();
   for (const timeEl of chatLog.querySelectorAll('.chat-time[data-ts]')) {
@@ -704,6 +757,16 @@ function refreshChatLocale() {
         ? t('chat.dmBadgeTo', { name: badge.dataset.dmPeer ?? '' })
         : t('chat.dmBadgeFrom');
   }
+  for (const replyBtn of chatLog.querySelectorAll('.chat-reply-btn')) {
+    const peerName = replyBtn.dataset.dmSenderName ?? '';
+    replyBtn.textContent = t('chat.reply');
+    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+  for (const authorBtn of chatLog.querySelectorAll('.chat-author-btn')) {
+    const peerName = authorBtn.dataset.dmSenderName ?? '';
+    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+  updateChatAlertButton();
   renderChatTarget();
 }
 
@@ -3396,7 +3459,13 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
   timeEl.dateTime = new Date(timestamp).toISOString();
   timeEl.dataset.ts = String(timestamp);
   timeEl.textContent = formatChatTime(timestamp);
-  line.append(timeEl);
+
+  const isIncomingDm = Boolean(dm && (!self || id !== self.id));
+  const contentContainer = isIncomingDm ? document.createElement('div') : line;
+  if (isIncomingDm) {
+    contentContainer.className = 'chat-line-body';
+  }
+  contentContainer.append(timeEl);
 
   if (dm) {
     line.classList.add('chat-dm');
@@ -3411,13 +3480,84 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
       badge.dataset.dmDir = 'in';
       badge.textContent = t('chat.dmBadgeFrom');
     }
-    line.append(badge);
+    contentContainer.append(badge);
   }
 
-  const author = document.createElement('strong');
-  author.textContent = name;
-  author.style.setProperty('--avatar-color', color);
-  line.append(author, ': ', text);
+  const handleIncomingDmReply = () => {
+    if (!id || !others.has(id) || blockedPeers.has(id)) return;
+    startDirectMessage(id);
+  };
+
+  if (isIncomingDm) {
+    line.classList.add('chat-dm-in');
+    const authorBtn = document.createElement('button');
+    authorBtn.type = 'button';
+    authorBtn.className = 'chat-author-btn';
+    authorBtn.dataset.dmSenderId = id ?? '';
+    authorBtn.dataset.dmSenderName = name ?? '';
+    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
+    authorBtn.style.setProperty('--avatar-color', color);
+    authorBtn.append(document.createTextNode(name ?? ''));
+    authorBtn.addEventListener('click', handleIncomingDmReply);
+    contentContainer.append(authorBtn, document.createTextNode(': '));
+  } else {
+    const author = document.createElement('strong');
+    author.textContent = name;
+    author.style.setProperty('--avatar-color', color);
+    contentContainer.append(author, document.createTextNode(': '));
+  }
+
+  const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
+  const triggerMentionOrPublicFeedback = (isSelfMention) => {
+    if (!isRemoteLive) return;
+    if (!chatBody.hidden && !dm && isSelfMention) {
+      announcer.announcePolite(t('chat.mentionAnnounce', { name: name ?? '' }));
+    }
+    if (!dm && chatAlertsEnabled && !quietMode) {
+      if (isSelfMention) {
+        cocoAudio.playChatAlert('mention');
+      } else if (chatBody.hidden) {
+        cocoAudio.playChatAlert('public');
+      }
+    }
+  };
+
+  const activeNames = [];
+  for (const peer of others.values()) {
+    if (peer?.name) activeNames.push(peer.name);
+  }
+  const selfName = self?.name ?? '';
+  let formatReady = false;
+  let hasSelfMention = false;
+  if (chatFormatMod) {
+    formatReady = true;
+    const formatted = chatFormatMod.tokenizeChatText(text, { selfName, activeNames });
+    hasSelfMention = formatted.hasSelfMention;
+    contentContainer.append(chatFormatMod.renderChatTokens(formatted.tokens, document));
+  } else {
+    const textSpan = document.createElement('span');
+    textSpan.append(document.createTextNode(text));
+    contentContainer.append(textSpan);
+    void ensureChatFormat().then((mod) => {
+      if (!mod || !textSpan.isConnected) return;
+      const formatted = mod.tokenizeChatText(text, { selfName, activeNames });
+      textSpan.replaceChildren(mod.renderChatTokens(formatted.tokens, document));
+      triggerMentionOrPublicFeedback(formatted.hasSelfMention);
+    });
+  }
+
+  if (isIncomingDm) {
+    const replyBtn = document.createElement('button');
+    replyBtn.type = 'button';
+    replyBtn.className = 'chat-reply-btn';
+    replyBtn.dataset.dmSenderId = id ?? '';
+    replyBtn.dataset.dmSenderName = name ?? '';
+    replyBtn.textContent = t('chat.reply');
+    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
+    replyBtn.addEventListener('click', handleIncomingDmReply);
+    line.append(contentContainer, replyBtn);
+  }
+
   chatLog.append(line);
   if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
   chatEmpty.hidden = true;
@@ -3428,9 +3568,18 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
   } else if (bubbleTarget === 'local') {
     world.showLocalBubble(text, 'chat');
   }
-  if (!fromHistory && id && self && id !== self.id && chatBody.hidden) {
-    unreadCount += 1;
-    updateUnread();
+  if (isRemoteLive) {
+    if (chatBody.hidden) {
+      unreadCount += 1;
+      updateUnread();
+    } else if (dm) {
+      announcer.announcePolite(t('chat.dmReceivedAnnounce', { name: name ?? '' }));
+    }
+    if (dm) {
+      if (chatAlertsEnabled && !quietMode) cocoAudio.playChatAlert('dm');
+    } else if (formatReady) {
+      triggerMentionOrPublicFeedback(hasSelfMention);
+    }
   }
 }
 
@@ -3537,6 +3686,7 @@ function arrive(packet, isReconnect = false) {
     afk: Boolean(packet.self?.afk),
   };
   quietMode = Boolean(self.quietMode);
+  void ensureChatFormat();
   blockedPeers.clear();
   if (Array.isArray(packet.blockedIds)) {
     for (const blockedId of packet.blockedIds) {
@@ -4341,6 +4491,10 @@ chatForm.addEventListener('submit', (event) => {
 });
 chatToggle.addEventListener('click', (event) => {
   setChatOpen(chatBody.hidden);
+  releaseHudFocus(event);
+});
+chatAlertToggle.addEventListener('click', (event) => {
+  setChatAlertsEnabled(!chatAlertsEnabled, { persist: true, announce: true });
   releaseHudFocus(event);
 });
 emoteBar.addEventListener('click', (event) => {

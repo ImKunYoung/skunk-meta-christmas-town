@@ -557,13 +557,13 @@ test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, 
     }
     assert.ok(sendGains.size > 0, 'expected connected reverb-send gain nodes');
 
-    // Every ephemeral voice node (excluding 7 static graph nodes + 2 * pooled panners) must be disconnected
+    // Every ephemeral voice node (excluding 8 static graph nodes + 2 * pooled panners) must be disconnected
     const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
     const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
     assert.ok(totalDisconnects > 0, 'expected non-zero .disconnect() calls');
     assert.equal(
       env.nodes.length - totalDisconnects,
-      7 + 2 * livePanners,
+      8 + 2 * livePanners,
       'every finished voice node and overflow panner-send pair must be disconnected',
     );
   });
@@ -1241,4 +1241,60 @@ test('createVoice degrades safely when Permissions API is missing, throws, or re
       );
     },
   );
+});
+
+test('playChatAlert routes through alertBus bypassing park music mute and respects autoplay policy', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+
+    // Must not construct AudioContext or play before unlock (autoplay policy)
+    assert.equal(audio.playChatAlert('dm'), false);
+    assert.equal(env.instances.length, 0);
+
+    audio.unlock();
+    assert.equal(env.instances.length, 1);
+
+    // alertBus is connected directly to the compressor, bypassing master
+    const comp = env.nodes.find((n) => n.kind === 'DynamicsCompressorNode');
+    const master = env.gainNodes[0];
+    const alertBus = env.gainNodes[4];
+    assert.ok(comp && master && alertBus, 'expected compressor, master, and alertBus');
+    assert.ok(alertBus.connections.has(comp), 'alertBus must connect directly to compressor');
+    assert.ok(!alertBus.connections.has(master), 'alertBus must bypass master gain');
+
+    // Mute park music and zero music volume; chat alerts must still play
+    audio.setMuted(true);
+    audio.setMusicVolume(0);
+    assert.equal(master.gain.targets.at(-1).target, 0);
+
+    const startsBeforeDm = env.ctx.oscillatorStarts;
+    assert.equal(audio.playChatAlert('dm'), true);
+    // Two-note celesta chime = 2 notes * 2 oscillators (fundamental + 3rd harmonic) = 4
+    assert.equal(env.ctx.oscillatorStarts - startsBeforeDm, 4);
+
+    const startsBeforeMention = env.ctx.oscillatorStarts;
+    assert.equal(audio.playChatAlert('mention'), true);
+    assert.equal(env.ctx.oscillatorStarts - startsBeforeMention, 4);
+
+    const startsBeforePublic = env.ctx.oscillatorStarts;
+    assert.equal(audio.playChatAlert('public'), true);
+    // Single soft ping = 1 note * 2 oscillators = 2
+    assert.equal(env.ctx.oscillatorStarts - startsBeforePublic, 2);
+
+    // Drain all alert voices and confirm every ephemeral node disconnects
+    env.advanceTo(2.0);
+    const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
+    assert.equal(
+      env.nodes.length - totalDisconnects,
+      8,
+      'all ephemeral chat alert voice nodes must disconnect onended',
+    );
+
+    // Suspending AudioContext suppresses chat alerts until resumed
+    audio.suspend();
+    const startsWhileSuspended = env.ctx.oscillatorStarts;
+    assert.equal(audio.playChatAlert('dm'), false);
+    assert.equal(env.ctx.oscillatorStarts, startsWhileSuspended);
+  });
 });
