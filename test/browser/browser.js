@@ -142,7 +142,8 @@ async function mouseAim(page, dx, dy) {
 }
 
 // The map publishes position periodically. Measure between two publications using
-// capped frame time so a slow software renderer doesn't look like a slower stick.
+// the same capped frame time as the render loop (0.21 s) so a slow software renderer
+// doesn't look like a slower stick.
 function touchSpeed(page) {
   return page.evaluate(
     () =>
@@ -158,7 +159,7 @@ function touchSpeed(page) {
           const position = north();
           if (start === undefined && position > initial) start = position;
           else if (start !== undefined) {
-            elapsed += Math.min((time - previous) / 1000, 0.05);
+            elapsed += Math.min((time - previous) / 1000, 0.21);
             if (position - start >= 0.85) return resolve((position - start) / elapsed);
           }
           if (time >= deadline)
