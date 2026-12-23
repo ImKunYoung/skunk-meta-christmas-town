@@ -1786,6 +1786,68 @@ export function createDistrictMap({
     renderVisitorsSidebar(counts);
   }
 
+  function syncVisitorBlock(id) {
+    if (!id) return;
+    const modalReady = districtInitialized && !modal.hidden;
+    const blocked = isBlocked(id);
+
+    let previousPinIds = null;
+    let focusedPinId = null;
+    if (modalReady && blocked) {
+      const entry = visitorPins.get(id);
+      const activeEl = document.activeElement;
+      if (
+        entry?.modalGroup &&
+        activeEl &&
+        (entry.modalGroup === activeEl || entry.modalGroup.contains(activeEl))
+      ) {
+        previousPinIds = Array.from(visitorPins.keys());
+        focusedPinId = id;
+      }
+    }
+
+    if (blocked) {
+      removeVisitorPin(id);
+      if (waypoint?.kind === 'visitor' && waypoint.id === id) {
+        clearWaypoint();
+      }
+      if (selectedPin?.kind === 'visitor' && selectedPin.id === id) {
+        if (!modal.hidden) dismissDetailCard({ restoreFocus: true });
+        else selectedPin = null;
+      }
+    } else {
+      const player = getOthers().get(id);
+      if (player) {
+        let entry = visitorPins.get(id);
+        if (!entry) {
+          entry = createVisitorEntry(player);
+        } else {
+          const x = player.x.toFixed(2);
+          const north = player.north.toFixed(2);
+          entry.lastTransform = `translate(${x} ${north})`;
+          updateVisitorMiniPin(entry, player, x, north);
+        }
+        if (modalReady) {
+          const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+          ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
+        }
+      }
+    }
+
+    if (!modalReady) return;
+
+    if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
+      const adjacentPin =
+        findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
+      const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
+      target?.focus({ preventScroll: true });
+    }
+
+    const counts = computeSearchCounts();
+    updateSearchTabCounts(counts);
+    renderVisitorsSidebar(counts);
+  }
+
   function renderVisitorsSidebar(searchCounts = null) {
     const self = getSelf();
     const others = getOthers();
@@ -2742,6 +2804,7 @@ export function createDistrictMap({
     isOpen,
     syncSelf,
     syncVisitors,
+    syncVisitorBlock,
     markVisitorDirty,
     flushVisitorMoves,
     syncProgress,
