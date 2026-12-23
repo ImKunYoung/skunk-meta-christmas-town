@@ -206,6 +206,18 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('touch.pttLive'), '말하는 중');
     assert.equal(t('hud.micModePttTouch'), '누르고 말하기 (버튼 누르기)');
     assert.equal(t('voice.pttStandbyTouch'), '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기');
+    assert.equal(t('toast.reducedMotionTitle'), '모션 감소 중');
+    assert.equal(
+      t('toast.reducedMotionTransitDetail', { station: '마리골드 다리역' }),
+      '마리골드 다리역로 바로 이동하려면 [E] 키를 누르세요.',
+    );
+    assert.equal(
+      t('toast.reducedMotionTransitPromptDetail', { station: '다음 승강장' }),
+      '다음 승강장로 바로 이동하려면 안내 버튼을 누르세요.',
+    );
+    assert.ok(
+      !t('toast.reducedMotionTransitPromptDetail', { station: '다음 승강장' }).includes('[E]'),
+    );
     assert.equal(t('teleport.jumpTo'), '이동');
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
@@ -220,6 +232,18 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('touch.pttLive'), 'Talking');
     assert.equal(t('hud.micModePttTouch'), 'Push-to-talk (Hold button)');
     assert.equal(t('voice.pttStandbyTouch'), 'Push-to-talk ready · Hold the mic button to speak');
+    assert.equal(t('toast.reducedMotionTitle'), 'Reduced motion');
+    assert.equal(
+      t('toast.reducedMotionTransitDetail', { station: 'Marigold Bridge Station' }),
+      'Press [E] to go directly to Marigold Bridge Station.',
+    );
+    assert.equal(
+      t('toast.reducedMotionTransitPromptDetail', { station: 'the next station' }),
+      'Use the on-screen prompt to go directly to the next station.',
+    );
+    assert.ok(
+      !t('toast.reducedMotionTransitPromptDetail', { station: 'the next station' }).includes('[E]'),
+    );
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
@@ -830,6 +854,10 @@ test('guarded HUD source files do not regress to hardcoded English or mixed-lang
         'Stop request canceled · 하차',
         'At platform · 승강장',
         'Riding transit · 탑승',
+        'Reduced motion · 모션 감소 중',
+        "'the next station'",
+        'Press [E] to go directly to',
+        'station: dest.name',
         'Request stop · Next:',
         'Microphone paused while reconnecting.',
         'Microphone unavailable while reconnecting.',
@@ -901,6 +929,17 @@ test('guarded HUD source files do not regress to hardcoded English or mixed-lang
     !mainSrc.includes('nameEl: name'),
     'visitorRow() must store the nameEl DOM element, not global window.name',
   );
+  assert.ok(
+    mainSrc.includes("t('toast.disembarkTitle', { station: localizeStation(dest) })"),
+    'disembarkRider() must localize dest via localizeStation(dest)',
+  );
+  assert.ok(
+    mainSrc.includes("t('toast.reducedMotionTitle')") &&
+      mainSrc.includes('characterShortcutsEnabled && !coarsePointer.matches') &&
+      mainSrc.includes("'toast.reducedMotionTransitDetail'") &&
+      mainSrc.includes("'toast.reducedMotionTransitPromptDetail'"),
+    'reduced-motion transit toast must localize title/detail and gate [E] hint on shortcuts + pointer',
+  );
 });
 
 test('transit wait ETA labels localize cleanly in both EN and KO', async () => {
@@ -940,6 +979,34 @@ test('transit wait ETA labels localize cleanly in both EN and KO', async () => {
       !koWait.label.includes('Next trolley in'),
       `English leaked in KO trolley ETA: ${koWait.label}`,
     );
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('District Map cross-tab, transit, and filter search hint keys have EN and KO parity', () => {
+  const keys = [
+    'map.searchNoMatchesOther',
+    'map.visitorsNoMatchesOther',
+    'map.searchNoMatchesFilteredSingular',
+    'map.searchNoMatchesFilteredPlural',
+    'map.searchMatchTransitSingular',
+    'map.searchMatchTransitPlural',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing MESSAGES.en['${key}']`);
+    assert.ok(MESSAGES.ko[key], `Missing MESSAGES.ko['${key}']`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en['${key}']`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Korean copy in MESSAGES.ko['${key}']`);
+  }
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    assert.ok(t('map.searchNoMatchesOther', { targets: 'Visitors (2)' }).includes('Visitors (2)'));
+    assert.ok(t('map.searchMatchTransitPlural', { count: 3 }).includes('3'));
+    setLocale('ko');
+    assert.ok(t('map.searchNoMatchesOther', { targets: '방문자 (2)' }).includes('방문자 (2)'));
+    assert.ok(t('map.searchMatchTransitPlural', { count: 3 }).includes('3'));
   } finally {
     setLocale(prevLocale);
   }

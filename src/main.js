@@ -832,15 +832,18 @@ function findNextOpenOverflowRoom(summary) {
 const roomChipReconciler = createRoomChipReconciler({
   roomList,
   focusFallback: roomSwitcherSummary,
-  onSelect: selectRoom,
+  onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
   formatRoomName,
   getFullLabel: () => t('room.chipFull'),
 });
 
-function selectRoom(nextRoomId) {
+function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
+  if (clearCustomInput && roomSlugInput) {
+    roomSlugInput.value = '';
+  }
   setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
@@ -851,7 +854,7 @@ function renderRoomOccupancy() {
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
-    roomStatusDot.dataset.state = 'open';
+    roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     if (invalidRoomUrlNotice) {
       roomOverflowNotice.textContent = t('room.invalidUrlNotice');
       roomOverflowNotice.classList.add('is-warning');
@@ -2118,7 +2121,10 @@ function disembarkRider(dest) {
       }),
     );
   }
-  showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
+  showToast(
+    t('toast.disembarkTitle', { station: localizeStation(dest) }),
+    t('toast.disembarkDetail'),
+  );
   updatePlace();
 }
 
@@ -4051,6 +4057,13 @@ get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  if (roomSlugInput?.value.trim()) {
+    if (!applyCustomRoomSlug()) {
+      if (roomSwitcher) roomSwitcher.open = true;
+      roomSlugInput.focus();
+      return;
+    }
+  }
   cocoAudio.unlock();
   sessionName = name;
   resumeToken = null;
@@ -4332,6 +4345,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
+  isPhotoMode: () => photoMode,
   overlayManager,
   getActionCount: () => actionCandidates.length,
   cycleAction,
@@ -4386,6 +4400,10 @@ function handleExtraShortcutKeyDown(event) {
     voice?.setPushToTalk(false);
   }
   if (event.key === 'Escape' && photoMode) {
+    if (overlayManager.handleEscape()) {
+      event.preventDefault();
+      return true;
+    }
     event.preventDefault();
     setPhotoMode(false, { reason: 'keyboard' });
     return true;
@@ -4408,6 +4426,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (
     photoMode &&
+    !overlayManager.hasOpenOverlay() &&
     !event.repeat &&
     !hasShortcutModifier(event) &&
     (event.code === 'Space' || event.key === 'Enter') &&
@@ -4754,8 +4773,16 @@ function walk(dt, time) {
           ? localizeStation(pose.nextStation)
           : pose.nearStation
             ? localizeStation(pose.nearStation)
-            : 'the next station';
-        showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
+            : t('transit.nextStationFallback');
+        showToast(
+          t('toast.reducedMotionTitle'),
+          t(
+            characterShortcutsEnabled && !coarsePointer.matches
+              ? 'toast.reducedMotionTransitDetail'
+              : 'toast.reducedMotionTransitPromptDetail',
+            { station: nextName },
+          ),
+        );
       } else if (pose.nearStation) {
         showToast(
           t('toast.rideAtPlatformTitle'),
@@ -5104,10 +5131,11 @@ function applyCustomRoomSlug() {
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
     });
-    return;
+    return false;
   }
   roomSlugInput.value = normalized;
   selectRoom(normalized);
+  return true;
 }
 
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);

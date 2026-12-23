@@ -1260,3 +1260,276 @@ test('controls-help tab panels are keyboard-focusable with inset focus ring and 
     globalThis.window = prevWin;
   }
 });
+
+test('shortcut dispatcher blocks HUD shortcuts while photo mode is active while preserving movement and look keys', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
+
+  let photoMode = true;
+  let mapOpen = false;
+  let helpOpen = false;
+  const calls = [];
+  const heldKeys = new Set();
+
+  const overlayManager = {
+    hasOpenOverlay: () => mapOpen || helpOpen,
+    handleEscape: () => {
+      if (helpOpen) {
+        helpOpen = false;
+        calls.push('escape-help');
+        return true;
+      }
+      if (mapOpen) {
+        mapOpen = false;
+        calls.push('escape-map');
+        return true;
+      }
+      return false;
+    },
+  };
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget: (target) => target === chatInput,
+    hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
+    canUseCharacterShortcuts: (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (overlayManager.hasOpenOverlay()) return false;
+      return docState.activeElement === canvas;
+    },
+    isCharacterShortcutsEnabled: () => true,
+    isPhotoMode: () => photoMode,
+    overlayManager,
+    getActionCount: () => 2,
+    cycleAction: (dir) => calls.push(`cycle:${dir}`),
+    emoteKeys: { Digit1: 'wave', Digit2: 'clap', Digit3: 'cheer', Digit4: 'heart' },
+    sendEmote: (emote) => calls.push(`emote:${emote}`),
+    toggleMic: () => calls.push('mic-toggle'),
+    hasActiveAction: () => true,
+    triggerInteraction: () => calls.push('interact'),
+    openDistrictMap: () => {
+      mapOpen = true;
+      calls.push('map-open');
+    },
+    isDistrictMapOpen: () => mapOpen,
+    closeDistrictMap: () => {
+      mapOpen = false;
+      calls.push('map-close');
+    },
+    openControlsHelp: () => {
+      helpOpen = true;
+      calls.push('help-open');
+    },
+    isControlsHelpOpen: () => helpOpen,
+    closeControlsHelp: () => {
+      helpOpen = false;
+      calls.push('help-close');
+    },
+    canOpenChatWithEnter: (e) => e.target === canvas,
+    openChat: () => calls.push('open-chat'),
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => calls.push('reset-pitch'),
+    handleLookKeyTap: (code) => calls.push(`look:${code}`),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown', 'ShiftLeft']),
+    addKey: (code) => heldKeys.add(code),
+    hasKey: (code) => heldKeys.has(code),
+    releaseLook: () => calls.push('release-look'),
+    focusWorld: () => {
+      docState.activeElement = canvas;
+      calls.push('focus-world');
+    },
+  });
+
+  docState.activeElement = canvas;
+
+  // Non-photo HUD shortcuts are blocked while photoMode is true
+  for (const ev of [
+    makeKeyEvent({ code: 'KeyM', key: 'm', target: canvas }),
+    makeKeyEvent({ code: 'Digit1', key: '1', target: canvas }),
+    makeKeyEvent({ code: 'Digit2', key: '2', target: canvas }),
+    makeKeyEvent({ code: 'Digit3', key: '3', target: canvas }),
+    makeKeyEvent({ code: 'Digit4', key: '4', target: canvas }),
+    makeKeyEvent({ code: 'KeyV', key: 'v', target: canvas }),
+    makeKeyEvent({ code: 'KeyE', key: 'e', target: canvas }),
+    makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas }),
+    makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas }),
+    makeKeyEvent({ code: 'KeyH', key: 'h', target: canvas }),
+    makeKeyEvent({ code: 'Slash', key: '?', shiftKey: true, target: canvas }),
+    makeKeyEvent({ code: 'Enter', key: 'Enter', target: canvas }),
+  ]) {
+    assert.equal(dispatch(ev), false, `${ev.code} (${ev.key}) must be blocked in photo mode`);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(mapOpen, false);
+  assert.equal(helpOpen, false);
+
+  // Movement (WASD, arrows) and camera look keys remain functional during photo mode
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown']) {
+    const ev = makeKeyEvent({ code, target: canvas });
+    assert.equal(dispatch(ev), true, `${code} must remain active in photo mode`);
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(heldKeys.has(code), true);
+  }
+
+  for (const code of ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown']) {
+    const ev = makeKeyEvent({ code, target: canvas });
+    assert.equal(dispatch(ev), true, `${code} must remain active in photo mode`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  const homeEv = makeKeyEvent({ code: 'Home', key: 'Home', target: canvas });
+  assert.equal(dispatch(homeEv), true);
+  assert.deepEqual(calls, [
+    'look:ArrowLeft',
+    'look:ArrowRight',
+    'look:PageUp',
+    'look:PageDown',
+    'reset-pitch',
+  ]);
+  calls.length = 0;
+
+  // Exiting photo mode restores HUD shortcuts
+  photoMode = false;
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyM', key: 'm', target: canvas })), true);
+  assert.equal(mapOpen, true);
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyM', key: 'm', target: canvas })), true);
+  assert.equal(mapOpen, false);
+  assert.equal(dispatch(makeKeyEvent({ code: 'Digit1', key: '1', target: canvas })), true);
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyV', key: 'v', target: canvas })), true);
+  assert.equal(dispatch(makeKeyEvent({ code: 'KeyE', key: 'e', target: canvas })), true);
+  assert.equal(dispatch(makeKeyEvent({ code: 'Enter', key: 'Enter', target: canvas })), true);
+  assert.deepEqual(calls, [
+    'map-open',
+    'map-close',
+    'emote:wave',
+    'mic-toggle',
+    'interact',
+    'open-chat',
+  ]);
+});
+
+test('entering photo mode closes every registered overlay via overlayManager.closeAll() and Escape dismisses open overlays before exiting photo mode', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const photoToggle = createMockElement('button', { id: 'photo-toggle', interactive: true });
+  const photoBar = createMockElement('div', { id: 'photo-bar' });
+  photoBar.hidden = true;
+  const photoShutter = photoBar.addChild(
+    createMockElement('button', { id: 'photo-shutter', interactive: true }),
+  );
+  const presenceCard = createMockElement('details', { id: 'presence-card' });
+  const presenceSummary = presenceCard.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = createMockElement('button', { id: 'nav-pad-toggle', interactive: true });
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [
+        canvas,
+        photoToggle,
+        photoBar,
+        presenceCard,
+        audioSettings,
+        navPad,
+        navPadToggle,
+        mapModal,
+        mapToggle,
+      ].some((root) => root.contains(target));
+    },
+  };
+
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  overlayManager.register('presence', {
+    element: presenceCard,
+    trigger: presenceSummary,
+    isDetails: true,
+  });
+  overlayManager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+  overlayManager.register('nav-pad', {
+    element: navPad,
+    trigger: navPadToggle,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+  overlayManager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+
+  const controller = createPhotoModeController({
+    doc,
+    canvas,
+    trigger: photoToggle,
+    photoBar,
+    primaryFocus: photoShutter,
+    overlayManager,
+    focusWorld: () => canvas.focus(),
+    onStateChange: (active) => {
+      photoBar.hidden = !active;
+    },
+  });
+
+  // Entering photo mode closes each registered overlay via overlayManager.closeAll()
+  for (const overlayId of ['presence', 'audio-settings', 'nav-pad', 'district-map']) {
+    overlayManager.open(overlayId);
+    assert.equal(overlayManager.getOpenId(), overlayId);
+    assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+    assert.equal(overlayManager.hasOpenOverlay(), false, `${overlayId} must close on photo entry`);
+    assert.equal(controller.isActive(), true);
+    assert.equal(controller.setActive(false, { reason: 'programmatic', announce: false }), true);
+  }
+
+  // Escape priority: if an overlay is open while photo mode is active, first Escape closes the overlay
+  // and second Escape exits photo mode.
+  docState.activeElement = canvas;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+  overlayManager.open('district-map', { opener: mapToggle });
+  assert.equal(overlayManager.getOpenId(), 'district-map');
+  assert.equal(controller.isActive(), true);
+
+  const handlePhotoEscape = () => {
+    if (overlayManager.handleEscape()) return 'overlay-closed';
+    controller.setActive(false, { reason: 'keyboard' });
+    return 'photo-exited';
+  };
+
+  assert.equal(handlePhotoEscape(), 'overlay-closed');
+  assert.equal(overlayManager.hasOpenOverlay(), false);
+  assert.equal(controller.isActive(), true);
+
+  assert.equal(handlePhotoEscape(), 'photo-exited');
+  assert.equal(controller.isActive(), false);
+
+  overlayManager.destroy();
+});

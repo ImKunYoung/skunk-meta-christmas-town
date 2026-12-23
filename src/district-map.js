@@ -1467,7 +1467,6 @@ export function createDistrictMap({
   }
 
   function syncVisitors() {
-    const self = getSelf();
     const others = getOthers();
     const modalReady = districtInitialized && !modal.hidden;
 
@@ -1515,10 +1514,8 @@ export function createDistrictMap({
     }
 
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-    let visibleOthersCount = 0;
     for (const player of others.values()) {
       if (isBlocked(player.id)) continue;
-      visibleOthersCount += 1;
       let entry = visitorPins.get(player.id);
       if (!entry) {
         entry = createVisitorEntry(player);
@@ -1545,12 +1542,12 @@ export function createDistrictMap({
     }
 
     // Update Visitors tab count and grouped list
-    const totalVisitors = (self ? 1 : 0) + visibleOthersCount;
-    setTextIfChanged(tabVisitorsBtn, t('map.tabVisitors', { count: totalVisitors }));
-    renderVisitorsSidebar();
+    const counts = computeSearchCounts();
+    updateSearchTabCounts(counts);
+    renderVisitorsSidebar(counts);
   }
 
-  function renderVisitorsSidebar() {
+  function renderVisitorsSidebar(searchCounts = null) {
     const self = getSelf();
     const others = getOthers();
     const all = [];
@@ -1576,14 +1573,18 @@ export function createDistrictMap({
     const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
     const summary = { count: filtered.length, total: all.length };
     if (filtered.length === 0 && searchQuery) {
-      const emptyKey = `empty:${searchQuery}:${t('map.visitorsNoMatches')}`;
+      const emptyMessage = formatSearchEmptyMessage(
+        'visitors',
+        searchCounts ?? computeSearchCounts(),
+      );
+      const emptyKey = `empty:${searchQuery}:${emptyMessage}`;
       if (emptyKey === lastSidebarKey) return summary;
       lastSidebarKey = emptyKey;
       if (!visitorsEmptyEl) {
         visitorsEmptyEl = document.createElement('p');
         visitorsEmptyEl.className = 'journal-empty';
       }
-      setTextIfChanged(visitorsEmptyEl, t('map.visitorsNoMatches'));
+      setTextIfChanged(visitorsEmptyEl, emptyMessage);
       reconcileChildren(visitorsList, [visitorsEmptyEl]);
       visitorGroupEls.clear();
       visitorRowEls.clear();
@@ -1791,7 +1792,7 @@ export function createDistrictMap({
     return summary;
   }
 
-  function renderJournalSidebar() {
+  function renderJournalSidebar(searchCounts = null) {
     const foundSpots = discoveredSpots.size;
     const totalSpots = enrichedSpots.length;
     const foundEvents = triggeredEvents.size;
@@ -1803,11 +1804,8 @@ export function createDistrictMap({
     eventBarEl.style.width = `${totalEvents ? Math.round((foundEvents / totalEvents) * 100) : 0}%`;
 
     const isLandmarks = journalView === 'landmarks';
-    setTextIfChanged(
-      journalViewLandmarksBtn,
-      t('map.journalLandmarksCount', { count: totalSpots }),
-    );
-    setTextIfChanged(journalViewEventsBtn, t('map.journalEventsCount', { count: totalEvents }));
+    const counts = searchCounts ?? computeSearchCounts();
+    updateSearchTabCounts(counts);
     journalViewLandmarksBtn.classList.toggle('is-active', isLandmarks);
     setAttrIfChanged(journalViewLandmarksBtn, 'aria-pressed', isLandmarks);
     journalViewEventsBtn.classList.toggle('is-active', !isLandmarks);
@@ -1838,10 +1836,10 @@ export function createDistrictMap({
         journalEmptyEl = document.createElement('p');
         journalEmptyEl.className = 'journal-empty';
       }
-      setTextIfChanged(
-        journalEmptyEl,
-        t(resolveJournalEmptyKey({ undiscoveredOnly, hasSearchQuery: Boolean(searchQuery) })),
-      );
+      const emptyText = searchQuery
+        ? formatSearchEmptyMessage(journalView, counts)
+        : t(resolveJournalEmptyKey({ undiscoveredOnly, hasSearchQuery: false }));
+      setTextIfChanged(journalEmptyEl, emptyText);
       reconcileChildren(journalList, [journalEmptyEl]);
       journalGroupEls.clear();
       journalItemEls.clear();
@@ -1978,7 +1976,7 @@ export function createDistrictMap({
     updatePinStates();
   }
 
-  function setTab(tab) {
+  function syncTabUI(tab) {
     activeTab = tab;
     const isJournal = tab === 'journal';
     tabJournalBtn.classList.toggle('is-active', isJournal);
@@ -1989,7 +1987,11 @@ export function createDistrictMap({
     tabVisitorsBtn.setAttribute('tabindex', isJournal ? '-1' : '0');
     panelJournal.hidden = !isJournal;
     panelVisitors.hidden = isJournal;
-    if (isJournal) renderJournalSidebar();
+  }
+
+  function setTab(tab) {
+    syncTabUI(tab);
+    if (tab === 'journal') renderJournalSidebar();
     else renderVisitorsSidebar();
   }
 
@@ -2027,7 +2029,11 @@ export function createDistrictMap({
 
   function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
-    mapSearchController.cancel();
+    if (searchQuery || mapSearchInput?.value) {
+      mapSearchController.clear({ focusInput: false, announce: false });
+    } else {
+      mapSearchController.cancel();
+    }
     cancelScheduledViewBox();
     panDrag = null;
     cachedMapRect = null;
@@ -2252,6 +2258,136 @@ export function createDistrictMap({
     onSelect: (tabEl) => setTab(tabEl === tabJournalBtn ? 'journal' : 'visitors'),
   });
 
+  function computeSearchCounts() {
+    const self = getSelf();
+    const others = getOthers();
+    let visibleOthersCount = 0;
+    for (const p of others.values()) {
+      if (!isBlocked(p.id)) visibleOthersCount += 1;
+    }
+    const totalVisitors = (self ? 1 : 0) + visibleOthersCount;
+    const totalLandmarks = enrichedSpots.length;
+    const totalEvents = enrichedEvents.length;
+
+    if (!searchQuery) {
+      return {
+        landmarks: totalLandmarks,
+        events: totalEvents,
+        visitors: totalVisitors,
+        transit: platforms.length,
+        unfilteredLandmarks: totalLandmarks,
+        unfilteredEvents: totalEvents,
+        totalLandmarks,
+        totalEvents,
+        totalVisitors,
+      };
+    }
+
+    let landmarks = 0;
+    let unfilteredLandmarks = 0;
+    for (const item of enrichedSpots) {
+      if (!matchesSpotSearch(item, searchQuery)) continue;
+      unfilteredLandmarks += 1;
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (undiscoveredOnly && discoveredSpots.has(item.id)) continue;
+      landmarks += 1;
+    }
+
+    let eventsCount = 0;
+    let unfilteredEvents = 0;
+    for (const item of enrichedEvents) {
+      if (!matchesEventSearch(item, searchQuery)) continue;
+      unfilteredEvents += 1;
+      if (selectedDistrictFilter !== 'all' && item.district !== selectedDistrictFilter) continue;
+      if (undiscoveredOnly && triggeredEvents.has(item.id)) continue;
+      eventsCount += 1;
+    }
+
+    let visitors = 0;
+    if (self) {
+      const selfDistrict = districtOf(self.x, self.north, self.floor);
+      if (matchesVisitorSearch({ name: self.name, district: selfDistrict }, searchQuery)) {
+        visitors += 1;
+      }
+    }
+    for (const p of others.values()) {
+      if (isBlocked(p.id)) continue;
+      const pDistrict = districtOf(p.x, p.north, p.floor);
+      if (matchesVisitorSearch({ name: p.name, district: pDistrict }, searchQuery)) {
+        visitors += 1;
+      }
+    }
+
+    let transitCount = 0;
+    for (const p of platforms) {
+      if (matchesStationSearch(p, searchQuery)) transitCount += 1;
+    }
+
+    return {
+      landmarks,
+      events: eventsCount,
+      visitors,
+      transit: transitCount,
+      unfilteredLandmarks,
+      unfilteredEvents,
+      totalLandmarks,
+      totalEvents,
+      totalVisitors,
+    };
+  }
+
+  function updateSearchTabCounts(counts = computeSearchCounts()) {
+    const hasSearch = searchQuery.length > 0;
+    setTextIfChanged(
+      tabVisitorsBtn,
+      t('map.tabVisitors', { count: hasSearch ? counts.visitors : counts.totalVisitors }),
+    );
+    setTextIfChanged(
+      journalViewLandmarksBtn,
+      t('map.journalLandmarksCount', {
+        count: hasSearch ? counts.landmarks : counts.totalLandmarks,
+      }),
+    );
+    setTextIfChanged(
+      journalViewEventsBtn,
+      t('map.journalEventsCount', { count: hasSearch ? counts.events : counts.totalEvents }),
+    );
+  }
+
+  function formatSearchEmptyMessage(view, counts = computeSearchCounts()) {
+    const targets = [];
+    if (view !== 'landmarks' && counts.landmarks > 0) {
+      targets.push(t('map.journalLandmarksCount', { count: counts.landmarks }));
+    }
+    if (view !== 'events' && counts.events > 0) {
+      targets.push(t('map.journalEventsCount', { count: counts.events }));
+    }
+    if (view !== 'visitors' && counts.visitors > 0) {
+      targets.push(t('map.tabVisitors', { count: counts.visitors }));
+    }
+    if (counts.transit > 0) {
+      targets.push(
+        counts.transit === 1
+          ? t('map.searchMatchTransitSingular')
+          : t('map.searchMatchTransitPlural', { count: counts.transit }),
+      );
+    }
+    if (targets.length > 0) {
+      const joined = targets.join(', ');
+      return view === 'visitors'
+        ? t('map.visitorsNoMatchesOther', { targets: joined })
+        : t('map.searchNoMatchesOther', { targets: joined });
+    }
+    const hiddenJournalMatches =
+      counts.unfilteredLandmarks - counts.landmarks + (counts.unfilteredEvents - counts.events);
+    if (view !== 'visitors' && hiddenJournalMatches > 0) {
+      return hiddenJournalMatches === 1
+        ? t('map.searchNoMatchesFilteredSingular')
+        : t('map.searchNoMatchesFilteredPlural', { count: hiddenJournalMatches });
+    }
+    return view === 'visitors' ? t('map.visitorsNoMatches') : t('map.searchNoMatches');
+  }
+
   function setSearchQuery(nextValue) {
     searchQuery = normalizeSearchQuery(nextValue);
     if (mapSearchInput && mapSearchInput.value !== nextValue) {
@@ -2260,9 +2396,43 @@ export function createDistrictMap({
     if (mapSearchClearBtn) {
       mapSearchClearBtn.hidden = searchQuery.length === 0;
     }
+
+    const counts = computeSearchCounts();
+    if (searchQuery) {
+      if (activeTab === 'journal') {
+        const activeCount = journalView === 'landmarks' ? counts.landmarks : counts.events;
+        if (activeCount === 0) {
+          if (journalView === 'landmarks' && counts.events > 0) {
+            journalView = 'events';
+            populateDistrictOptions();
+          } else if (journalView === 'events' && counts.landmarks > 0) {
+            journalView = 'landmarks';
+            populateDistrictOptions();
+          } else if (counts.visitors > 0) {
+            syncTabUI('visitors');
+          }
+        }
+      } else if (counts.visitors === 0) {
+        if (counts.landmarks > 0) {
+          if (journalView !== 'landmarks') {
+            journalView = 'landmarks';
+            populateDistrictOptions();
+          }
+          syncTabUI('journal');
+        } else if (counts.events > 0) {
+          if (journalView !== 'events') {
+            journalView = 'events';
+            populateDistrictOptions();
+          }
+          syncTabUI('journal');
+        }
+      }
+    }
+
     updatePinStates();
-    if (activeTab === 'journal') return renderJournalSidebar();
-    return renderVisitorsSidebar();
+    updateSearchTabCounts(counts);
+    if (activeTab === 'journal') return renderJournalSidebar(counts);
+    return renderVisitorsSidebar(counts);
   }
 
   const mapSearchController = createSearchFieldController({
@@ -2278,7 +2448,7 @@ export function createDistrictMap({
             ? t('roster.searchClearedSingular')
             : t('roster.searchClearedPlural', { count });
         }
-        if (count === 0) return t('map.visitorsNoMatches');
+        if (count === 0) return formatSearchEmptyMessage('visitors');
         return count === 1
           ? t('roster.searchResultsSingular')
           : t('roster.searchResultsPlural', { count });
@@ -2288,7 +2458,7 @@ export function createDistrictMap({
           ? t('map.searchClearedSingular')
           : t('map.searchClearedPlural', { count });
       }
-      if (count === 0) return t('map.searchNoMatches');
+      if (count === 0) return formatSearchEmptyMessage(journalView);
       return count === 1 ? t('map.searchResultsSingular') : t('map.searchResultsPlural', { count });
     },
   });

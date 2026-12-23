@@ -6,6 +6,7 @@ import { createRoomChipReconciler, setRoomSlugErrorState } from '../src/room-swi
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
 function createMockDom({ blurOnInsertBefore = false } = {}) {
   const doc = {
@@ -338,4 +339,66 @@ test('setRoomSlugErrorState toggles aria-invalid, aria-describedby, and hidden s
   assert.equal(errorEl.textContent, '');
   assert.equal(input.getAttribute('aria-invalid'), null);
   assert.equal(input.getAttribute('aria-describedby'), null);
+});
+
+test('#room-status-dot uses checking and offline states with non-green styling when occupancy is unavailable', () => {
+  assert.match(
+    indexHtml,
+    /id="room-status-dot"[^>]*data-state="checking"/,
+    '#room-status-dot should default to data-state="checking" before first occupancy response',
+  );
+  assert.match(
+    mainSrc,
+    /roomStatusDot\.dataset\.state\s*=\s*roomFetchFailed\s*\?\s*['"]offline['"]\s*:\s*['"]checking['"]/,
+    'renderRoomOccupancy must set roomStatusDot.dataset.state to offline on fetch failure and checking before first response',
+  );
+  assert.match(
+    styleCss,
+    /\.room-dot\[data-state="offline"\][^}]*background:\s*#[0-9a-f]{3,8}/i,
+    'src/style.css must style .room-dot[data-state="offline"]',
+  );
+  assert.match(
+    styleCss,
+    /\.room-dot\[data-state="checking"\][^}]*background:\s*#[0-9a-f]{3,8}/i,
+    'src/style.css must style .room-dot[data-state="checking"]',
+  );
+  assert.doesNotMatch(
+    styleCss,
+    /\.room-dot\[data-state="offline"\][^}]*#7ee3b3/i,
+    'offline dot must not use the green open color',
+  );
+});
+
+test('#join-form auto-applies pending custom room slug and aborts with error + focus when invalid', () => {
+  const submitMatch = mainSrc.match(
+    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+  );
+  assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
+  const handlerBody = submitMatch[0];
+  const applyIdx = handlerBody.indexOf('applyCustomRoomSlug()');
+  const connectIdx = handlerBody.indexOf('connectRoom(');
+  assert.ok(applyIdx !== -1, 'join-form submit handler must call applyCustomRoomSlug()');
+  assert.ok(connectIdx !== -1, 'join-form submit handler must call connectRoom()');
+  assert.ok(
+    applyIdx < connectIdx,
+    'applyCustomRoomSlug() must run before connectRoom() on join submit',
+  );
+  assert.match(handlerBody, /roomSlugInput\?\.value\.trim\(\)/);
+  assert.match(handlerBody, /roomSwitcher\.open\s*=\s*true/);
+  assert.match(handlerBody, /roomSlugInput\.focus\(\)/);
+
+  assert.match(indexHtml, /data-i18n="room\.customHint"/);
+  assert.ok(MESSAGES.en['room.customHint'], 'expected EN room.customHint translation');
+  assert.ok(MESSAGES.ko['room.customHint'], 'expected KO room.customHint translation');
+});
+
+test('.room-switcher-body caps height with internal vertical scroll so footer badges stay visible', () => {
+  const bodyBlock = styleCss.match(/\.room-switcher-body\s*\{[^}]*\}/);
+  assert.ok(bodyBlock, 'expected .room-switcher-body rule in src/style.css');
+  assert.match(bodyBlock[0], /max-height:/, '.room-switcher-body must cap max-height');
+  assert.match(
+    bodyBlock[0],
+    /overflow-y:\s*auto/,
+    '.room-switcher-body must enable internal vertical scrolling',
+  );
 });

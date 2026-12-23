@@ -369,6 +369,7 @@ export function createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled,
+  isPhotoMode = () => false,
   overlayManager,
   getActionCount,
   cycleAction,
@@ -424,14 +425,14 @@ export function createShortcutDispatcher({
         closeControlsHelp();
         return true;
       }
-      if (isDistrictMapOpen() || !canUseCharacterShortcuts(event)) return false;
+      if (isPhotoMode() || isDistrictMapOpen() || !canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       openControlsHelp();
       return true;
     }
 
     if (event.code === 'KeyM' && !event.repeat && !hasShortcutModifier(event)) {
-      if (isControlsHelpOpen()) return false;
+      if (isPhotoMode() || isControlsHelpOpen()) return false;
       if (isDistrictMapOpen()) {
         if (!isCharacterShortcutsEnabled()) return false;
         event.preventDefault();
@@ -447,7 +448,12 @@ export function createShortcutDispatcher({
     if (isDistrictMapOpen() || isControlsHelpOpen()) return false;
 
     if (event.code === 'KeyQ') {
-      if (!event.repeat && getActionCount() >= 2 && canUseCharacterShortcuts(event)) {
+      if (
+        !isPhotoMode() &&
+        !event.repeat &&
+        getActionCount() >= 2 &&
+        canUseCharacterShortcuts(event)
+      ) {
         event.preventDefault();
         cycleAction(event.shiftKey ? -1 : 1);
         return true;
@@ -456,21 +462,21 @@ export function createShortcutDispatcher({
     }
 
     if (emoteKeys[event.code]) {
-      if (!canUseCharacterShortcuts(event)) return false;
+      if (isPhotoMode() || !canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       sendEmote(emoteKeys[event.code]);
       return true;
     }
 
     if (event.code === 'KeyV') {
-      if (event.repeat || !canUseCharacterShortcuts(event)) return false;
+      if (isPhotoMode() || event.repeat || !canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       toggleMic();
       return true;
     }
 
     if (event.code === 'KeyE') {
-      if (hasActiveAction() && canUseCharacterShortcuts(event)) {
+      if (!isPhotoMode() && hasActiveAction() && canUseCharacterShortcuts(event)) {
         event.preventDefault();
         triggerInteraction();
         return true;
@@ -478,7 +484,12 @@ export function createShortcutDispatcher({
       return false;
     }
 
-    if (event.key === 'Enter' && !overlayManager.hasOpenOverlay() && canOpenChatWithEnter(event)) {
+    if (
+      event.key === 'Enter' &&
+      !isPhotoMode() &&
+      !overlayManager.hasOpenOverlay() &&
+      canOpenChatWithEnter(event)
+    ) {
       event.preventDefault();
       openChat();
       return true;

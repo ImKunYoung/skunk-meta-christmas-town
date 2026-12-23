@@ -150,7 +150,7 @@
         <div id="room-panel" class="entry-room">
           <div class="room-occupancy-row">
             <div class="room-occupancy-main">
-              <span id="room-status-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+              <span id="room-status-dot" class="room-dot" data-state="checking" aria-hidden="true"></span>
               <strong id="room-current-label" class="room-current-label" data-i18n="room.mainName">Main District</strong>
               <span id="room-occupancy-count" class="room-occupancy-count" role="status" aria-live="polite" data-i18n="room.checking">Checking live occupancy…</span>
             </div>
@@ -171,6 +171,7 @@
                   <input id="room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
                   <button id="room-slug-apply" type="button" class="room-custom-apply" data-i18n="room.customApply">Select</button>
                 </div>
+                <p id="room-slug-hint" class="room-slug-hint" data-i18n="room.customHint">Typing a room URL also applies automatically when you join.</p>
                 <p id="room-slug-error" class="room-slug-error" role="alert" hidden></p>
               </div>
             </div>
