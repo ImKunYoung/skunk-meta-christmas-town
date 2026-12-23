@@ -39,6 +39,7 @@ import {
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
+import { createSearchFieldController } from './search-field.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
@@ -2212,6 +2213,7 @@ function ensureDistrictMap() {
             showToast(t('toast.waypointReachedTitle'), target.title);
           },
           onTeleport: requestTeleport,
+          announcer,
         });
         districtMap.syncProgress();
         districtMap.syncVisitors();
@@ -2742,29 +2744,30 @@ function applyRosterFilter() {
   if (rosterEmpty) {
     rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
   }
+  return { count: visibleCount, total: rosterRows.size };
 }
 
-function clearRosterSearch() {
-  rosterQuery = '';
-  if (rosterSearchInput) rosterSearchInput.value = '';
-  applyRosterFilter();
-}
-
-rosterSearchInput?.addEventListener('input', () => {
-  rosterQuery = rosterSearchInput.value;
-  applyRosterFilter();
-});
-rosterSearchInput?.addEventListener('focus', clearInput);
-rosterSearchInput?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && normalizeSearchQuery(rosterQuery)) {
-    event.preventDefault();
-    event.stopPropagation();
-    clearRosterSearch();
-  }
-});
-rosterSearchClear?.addEventListener('click', () => {
-  clearRosterSearch();
-  rosterSearchInput?.focus();
+createSearchFieldController({
+  input: rosterSearchInput,
+  clearBtn: rosterSearchClear,
+  announcer,
+  dedupeKey: 'roster-search',
+  onFocus: clearInput,
+  onQueryChange: (nextValue) => {
+    rosterQuery = nextValue;
+    return applyRosterFilter();
+  },
+  formatStatus: ({ count, cleared }) => {
+    if (cleared) {
+      return count === 1
+        ? t('roster.searchClearedSingular')
+        : t('roster.searchClearedPlural', { count });
+    }
+    if (count === 0) return t('roster.noMatches');
+    return count === 1
+      ? t('roster.searchResultsSingular')
+      : t('roster.searchResultsPlural', { count });
+  },
 });
 
 function refreshRosterAreas() {
