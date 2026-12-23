@@ -14,6 +14,18 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 html, body { width: 100%; min-height: 100%; margin: 0; overflow-x: hidden; overflow-y: auto; }
 body.in-world { position: relative; height: 100vh; height: 100dvh; overflow: hidden; }
 button, input, select { font: inherit; }
@@ -401,7 +413,8 @@ input::placeholder { color: #a993aa; opacity: 1; }
   padding: 6px 11px; border: 1px solid #ffcf8f; border-radius: 6px;
   background: #edac70; color: #2d1730; font-size: 12px; font-weight: 750; white-space: nowrap;
 }
-.connection-retry:hover:not(:disabled) { background: #ffca88; }
+.connection-retry:hover:not(:disabled):not([aria-disabled="true"]) { background: #ffca88; }
+.connection-retry[aria-disabled="true"] { cursor: wait; opacity: .52; }
 .connection-return {
   padding: 6px 10px; border: 1px solid var(--edge); border-radius: 6px;
   background: #140e20cc; white-space: nowrap;

@@ -1,23 +1,58 @@
-export function installMockDom() {
+export function installMockDom(options = {}) {
+  const { offsetWidth: defaultOffsetWidth = 0, offsetHeight: defaultOffsetHeight = 0 } = options;
   let hiddenWrites = 0;
   let transformWrites = 0;
   let opacityWrites = 0;
+  let layoutReads = 0;
+  let forcedReflows = 0;
+  let layoutDirty = false;
   let restored = false;
   const labels = [];
   const appended = [];
   const prevDocument = globalThis.document;
+
+  function recordLayoutRead() {
+    layoutReads += 1;
+    if (layoutDirty) {
+      forcedReflows += 1;
+      layoutDirty = false;
+    }
+  }
 
   globalThis.document = {
     createElement(tag) {
       let _hidden = false;
       let _transform = '';
       let _opacity = '';
+      let _textContent = '';
+      let _offsetWidth = defaultOffsetWidth;
+      let _offsetHeight = defaultOffsetHeight;
       const el = {
         tagName: String(tag).toUpperCase(),
         className: '',
-        textContent: '',
         dataset: {},
         removed: false,
+        get textContent() {
+          return _textContent;
+        },
+        set textContent(v) {
+          layoutDirty = true;
+          _textContent = String(v);
+        },
+        get offsetWidth() {
+          recordLayoutRead();
+          return _offsetWidth;
+        },
+        set offsetWidth(v) {
+          _offsetWidth = Number(v);
+        },
+        get offsetHeight() {
+          recordLayoutRead();
+          return _offsetHeight;
+        },
+        set offsetHeight(v) {
+          _offsetHeight = Number(v);
+        },
         style: {
           props: new Map(),
           get transform() {
@@ -25,6 +60,7 @@ export function installMockDom() {
           },
           set transform(v) {
             transformWrites += 1;
+            layoutDirty = true;
             _transform = String(v);
           },
           get opacity() {
@@ -32,6 +68,7 @@ export function installMockDom() {
           },
           set opacity(v) {
             opacityWrites += 1;
+            layoutDirty = true;
             _opacity = String(v);
           },
           setProperty(k, v) {
@@ -43,6 +80,7 @@ export function installMockDom() {
         },
         set hidden(v) {
           hiddenWrites += 1;
+          layoutDirty = true;
           _hidden = Boolean(v);
         },
         remove() {
@@ -69,6 +107,8 @@ export function installMockDom() {
     getTransformWrites: () => transformWrites,
     getOpacityWrites: () => opacityWrites,
     getTotalDomWrites: () => hiddenWrites + transformWrites + opacityWrites,
+    getLayoutReads: () => layoutReads,
+    getForcedReflows: () => forcedReflows,
     resetHiddenWrites: () => {
       hiddenWrites = 0;
     },
@@ -76,6 +116,11 @@ export function installMockDom() {
       hiddenWrites = 0;
       transformWrites = 0;
       opacityWrites = 0;
+    },
+    resetLayoutMetrics: () => {
+      layoutReads = 0;
+      forcedReflows = 0;
+      layoutDirty = false;
     },
     restore: () => {
       if (restored) return;
@@ -86,8 +131,11 @@ export function installMockDom() {
   };
 }
 
-export function withMockDom(fn) {
-  const dom = installMockDom();
+export function withMockDom(optionsOrFn, maybeFn) {
+  const hasOptions = typeof optionsOrFn !== 'function';
+  const options = hasOptions ? optionsOrFn : {};
+  const fn = hasOptions ? maybeFn : optionsOrFn;
+  const dom = installMockDom(options);
   try {
     return fn(dom);
   } finally {
