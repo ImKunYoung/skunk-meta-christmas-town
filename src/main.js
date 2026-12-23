@@ -830,15 +830,18 @@ function findNextOpenOverflowRoom(summary) {
 const roomChipReconciler = createRoomChipReconciler({
   roomList,
   focusFallback: roomSwitcherSummary,
-  onSelect: selectRoom,
+  onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
   formatRoomName,
   getFullLabel: () => t('room.chipFull'),
 });
 
-function selectRoom(nextRoomId) {
+function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
+  if (clearCustomInput && roomSlugInput) {
+    roomSlugInput.value = '';
+  }
   setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
@@ -849,7 +852,7 @@ function renderRoomOccupancy() {
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
-    roomStatusDot.dataset.state = 'open';
+    roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     if (invalidRoomUrlNotice) {
       roomOverflowNotice.textContent = t('room.invalidUrlNotice');
       roomOverflowNotice.classList.add('is-warning');
@@ -4013,6 +4016,13 @@ get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  if (roomSlugInput?.value.trim()) {
+    if (!applyCustomRoomSlug()) {
+      if (roomSwitcher) roomSwitcher.open = true;
+      roomSlugInput.focus();
+      return;
+    }
+  }
   cocoAudio.unlock();
   sessionName = name;
   resumeToken = null;
@@ -5066,10 +5076,11 @@ function applyCustomRoomSlug() {
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
     });
-    return;
+    return false;
   }
   roomSlugInput.value = normalized;
   selectRoom(normalized);
+  return true;
 }
 
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
