@@ -13,6 +13,12 @@ import {
   spots,
 } from '../shared/navigation.js';
 import {
+  DEFAULT_ROOM_ID,
+  isAutoOverflowRoom,
+  isOverflowRoomId,
+  isValidRoomId,
+} from '../shared/rooms.js';
+import {
   findVehiclePlatform,
   getTransitVehicle,
   isPositionOnVehicleRoute,
@@ -49,7 +55,9 @@ const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
-const MAX_CONNECTIONS = 48;
+const MAX_ROOMS = 8;
+const ROOM_CAPACITY = spawns.length;
+const MAX_CONNECTIONS = ROOM_CAPACITY * MAX_ROOMS + 32;
 const MAX_CONNECTIONS_PER_IP = 6;
 const MAX_PLAYERS_PER_IP = 4;
 // Allow slow clients (e.g. software WebGL blocking the main thread around the join click)
@@ -58,6 +66,7 @@ const PRE_JOIN_TIMEOUT_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
+const ROOM_IDLE_TTL_MS = 5_000;
 const JOIN_RATE_INTERVAL_MS = 2_000;
 const JOIN_RATE_BURST = 8;
 const MAX_JOIN_RATE_ENTRIES = 1_024;
@@ -180,7 +189,10 @@ function decrement(map, key) {
 }
 
 export function attachRoom(http, publicOrigin, options = {}) {
-  const maxConnections = options.maxConnections ?? MAX_CONNECTIONS;
+  const maxRooms = Math.max(1, options.maxRooms ?? MAX_ROOMS);
+  const maxConnections =
+    options.maxConnections ??
+    (maxRooms === MAX_ROOMS ? MAX_CONNECTIONS : ROOM_CAPACITY * maxRooms + 32);
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? MAX_CONNECTIONS_PER_IP;
   const maxPlayersPerIp = options.maxPlayersPerIp ?? MAX_PLAYERS_PER_IP;
   const maxResumeSessions = options.maxResumeSessions ?? spawns.length;
@@ -191,6 +203,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
+  const roomIdleTtlMs = options.roomIdleTtlMs ?? ROOM_IDLE_TTL_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const forwardedIpHeader = (
@@ -199,78 +212,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const resolveMoveFloor = options.moveFloor ?? moveFloor;
   const checkVehicleRoute = options.isPositionOnVehicleRoute ?? isPositionOnVehicleRoute;
 
-  const room = new WebSocketServer({ noServer: true, maxPayload: 2048 });
-  const players = new Map();
-  const chatHistory = [];
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+  const rooms = new Map();
+  const socketToRoom = new Map();
   const connectionsByIp = new Map();
   const playersByIp = new Map();
   const joinRateByIp = new Map();
   const preJoinTimers = new Map();
-  const resumeSessions = new Map();
   const missedPongs = new WeakMap();
-  const dirtyMoves = new Map();
-  let moveFlushTimer = null;
-
-  function clearMoveFlushTimer() {
-    if (!moveFlushTimer) return;
-    clearTimeout(moveFlushTimer);
-    moveFlushTimer = null;
-  }
-
-  function clearDirtyMove(socket) {
-    if (!dirtyMoves.delete(socket)) return;
-    if (dirtyMoves.size === 0) clearMoveFlushTimer();
-  }
-
-  function flushMoves() {
-    moveFlushTimer = null;
-    if (dirtyMoves.size === 0) return;
-    const soleMover = dirtyMoves.size === 1 ? dirtyMoves.keys().next().value : null;
-    if (soleMover && players.size <= 1) {
-      dirtyMoves.clear();
-      return;
-    }
-    const data = JSON.stringify({ type: 'moves', moves: [...dirtyMoves.values()] });
-    dirtyMoves.clear();
-    for (const socket of players.keys()) {
-      if (socket === soleMover) continue;
-      if (socket.readyState !== WebSocket.OPEN) continue;
-      if (socket.bufferedAmount > MAX_BACKLOG) {
-        socket.terminate();
-        continue;
-      }
-      if (socket.bufferedAmount >= MOVE_BACKLOG) continue;
-      socket.send(data);
-    }
-  }
-
-  function queueMove(socket, player) {
-    dirtyMoves.set(socket, {
-      id: player.id,
-      x: player.x,
-      north: player.north,
-      floor: player.floor,
-      angle: player.angle,
-    });
-    if (!moveFlushTimer) {
-      moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
-      moveFlushTimer.unref?.();
-    }
-  }
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount > MAX_BACKLOG) socket.terminate();
     else socket.send(data);
-  }
-
-  function broadcast(message, except, { droppable = false } = {}) {
-    const data = JSON.stringify(message);
-    for (const socket of players.keys()) {
-      if (socket === except) continue;
-      if (droppable && socket.bufferedAmount >= MOVE_BACKLOG) continue;
-      send(socket, data);
-    }
   }
 
   function clearPreJoinTimer(socket) {
@@ -472,564 +426,600 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
-  function evictOldestResumeSessionForIp(ip) {
-    for (const [token, record] of resumeSessions) {
-      if (record.ip === ip) {
-        clearTimeout(record.timer);
-        resumeSessions.delete(token);
-        return true;
+  function createRoomInstance(id) {
+    const players = new Map();
+    const chatHistory = [];
+    const resumeSessions = new Map();
+    const dirtyMoves = new Map();
+    const isOverflow = isOverflowRoomId(id);
+    let moveFlushTimer = null;
+    let idleTimer = null;
+
+    function clearMoveFlushTimer() {
+      if (!moveFlushTimer) return;
+      clearTimeout(moveFlushTimer);
+      moveFlushTimer = null;
+    }
+
+    function clearDirtyMove(socket) {
+      if (!dirtyMoves.delete(socket)) return;
+      if (dirtyMoves.size === 0) clearMoveFlushTimer();
+    }
+
+    function flushMoves() {
+      moveFlushTimer = null;
+      if (dirtyMoves.size === 0) return;
+      const soleMover = dirtyMoves.size === 1 ? dirtyMoves.keys().next().value : null;
+      if (soleMover && players.size <= 1) {
+        dirtyMoves.clear();
+        return;
       }
-    }
-    return false;
-  }
-
-  function evictOldestResumeSession() {
-    const oldest = resumeSessions.entries().next().value;
-    if (!oldest) return false;
-    const [token, record] = oldest;
-    clearTimeout(record.timer);
-    resumeSessions.delete(token);
-    return true;
-  }
-
-  function storeResumeSession(peer) {
-    const token = peer.resumeToken;
-    if (!token) return;
-    clearResumeSession(token);
-    if (maxResumeSessions <= 0 || maxResumeSessionsPerIp <= 0) return;
-
-    let ipCount = 0;
-    for (const record of resumeSessions.values()) {
-      if (record.ip === peer.ip) ipCount += 1;
-    }
-    while (ipCount >= maxResumeSessionsPerIp) {
-      if (!evictOldestResumeSessionForIp(peer.ip)) break;
-      ipCount -= 1;
-    }
-    while (resumeSessions.size >= maxResumeSessions) {
-      if (!evictOldestResumeSession()) break;
-    }
-
-    const timer = setTimeout(() => {
-      resumeSessions.delete(token);
-    }, resumeTtlMs);
-    timer.unref?.();
-    resumeSessions.set(token, {
-      ip: peer.ip,
-      id: peer.player.id,
-      name: peer.player.name,
-      color: peer.player.color,
-      x: peer.player.x,
-      north: peer.player.north,
-      floor: peer.player.floor,
-      angle: peer.player.angle,
-      ridingVehicleId: peer.riding?.vehicle?.id ?? null,
-      quietMode: Boolean(peer.player.quietMode),
-      blockedIds: [...peer.blockedIds],
-      timer,
-    });
-  }
-
-  function clearResumeSession(token) {
-    if (!token) return;
-    const record = resumeSessions.get(token);
-    if (!record) return;
-    clearTimeout(record.timer);
-    resumeSessions.delete(token);
-  }
-
-  function remove(socket, { explicitLeave = false } = {}) {
-    clearDirtyMove(socket);
-    const peer = players.get(socket);
-    if (!peer) return;
-    players.delete(socket);
-    decrement(playersByIp, peer.ip);
-    if (explicitLeave) clearResumeSession(peer.resumeToken);
-    else storeResumeSession(peer);
-    broadcast({ type: 'leave', id: peer.player.id });
-  }
-
-  function join(socket, name, ip, resumeToken, invite = null) {
-    const existingPeers = [...players.values()];
-    const existing = existingPeers.map((peer) => peer.player);
-    if (!name) {
-      rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
-      return;
-    }
-    if (existing.length >= spawns.length) {
-      rejectJoin(socket, 1013, 'The district is full. Try again shortly.');
-      return;
-    }
-    if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
-      rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
-      return;
-    }
-    if (!consumeJoinToken(ip)) {
-      rejectJoin(socket, 1013, 'Too many join attempts from your network. Try again shortly.');
-      return;
-    }
-    clearPreJoinTimer(socket);
-    const record =
-      typeof resumeToken === 'string' && resumeToken ? resumeSessions.get(resumeToken) : null;
-    let resumed = false;
-    let pose;
-    let id;
-    let color;
-    let quietMode = false;
-    const blockedIds = new Set();
-    if (record) {
-      clearResumeSession(resumeToken);
-      resumed = true;
-      pose = resolveResumePose(record, existing);
-      id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
-      color = record.color || pickVisitorColor(existing);
-      quietMode = Boolean(record.quietMode);
-      if (Array.isArray(record.blockedIds)) {
-        for (const blockedId of record.blockedIds) {
-          if (typeof blockedId === 'string' && blockedId && blockedId !== id) {
-            blockedIds.add(blockedId);
-          }
+      const data = JSON.stringify({ type: 'moves', moves: [...dirtyMoves.values()] });
+      dirtyMoves.clear();
+      for (const socket of players.keys()) {
+        if (socket === soleMover) continue;
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        if (socket.bufferedAmount > MAX_BACKLOG) {
+          socket.terminate();
+          continue;
         }
-      }
-    } else {
-      pose = invite ? resolveInvitePose(invite, existingPeers, existing) : pickSpawnPose(existing);
-      id = randomUUID();
-      color = pickVisitorColor(existing);
-    }
-    const player = {
-      id,
-      name,
-      color,
-      x: pose.x,
-      north: pose.north,
-      floor: pose.floor,
-      angle: pose.angle,
-      mic: false,
-      speaking: false,
-      quietMode,
-    };
-    const idBytes = Buffer.from(player.id, 'ascii');
-    const nextResumeToken = randomUUID();
-    const now = performance.now();
-    players.set(socket, {
-      player,
-      idBytes,
-      ip,
-      resumeToken: nextResumeToken,
-      moveAt: now,
-      moveRateAt: now,
-      moveTokens: MOVE_BURST,
-      correctionRateAt: now,
-      correctionTokens: MOVE_BURST,
-      credit: MAX_CREDIT,
-      chatAt: -Infinity,
-      emoteAt: -Infinity,
-      teleportAt: -Infinity,
-      speakingRateAt: now,
-      speakingTokens: SPEAKING_BURST,
-      micRateAt: now,
-      micTokens: MIC_BURST,
-      quietRateAt: now,
-      quietTokens: QUIET_BURST,
-      blockedIds,
-      mic: false,
-      voiceAt: -Infinity,
-      voiceCredit: 0,
-      riding: null,
-    });
-    increment(playersByIp, ip);
-    send(
-      socket,
-      JSON.stringify({
-        type: 'welcome',
-        self: player,
-        players: existing,
-        blockedIds: [...blockedIds],
-        history: chatHistory,
-        resumeToken: nextResumeToken,
-        resumed,
-      }),
-    );
-    broadcast({ type: 'join', player }, socket);
-  }
-
-  function sendPosition(socket, player) {
-    send(
-      socket,
-      JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
-    );
-  }
-
-  function sendCorrection(socket, peer, now) {
-    if (consumeCorrectionToken(peer, now)) {
-      sendPosition(socket, peer.player);
-    }
-  }
-
-  function move(socket, peer, { x, north, angle }) {
-    if (peer.riding) return;
-    if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
-    const { player } = peer;
-    const nextAngle = normalizeAngle(angle);
-    if (samePose(player, x, north, player.floor, nextAngle)) return;
-    const now = performance.now();
-    if (!hasMoveToken(peer, now)) return;
-    peer.credit = Math.min(
-      MAX_CREDIT,
-      peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
-    );
-    peer.moveAt = now;
-    const distance = Math.hypot(x - player.x, north - player.north);
-    if (distance > peer.credit) {
-      sendCorrection(socket, peer, now);
-      return;
-    }
-    if (!hasCorrectionToken(peer, now)) return;
-    const floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
-    if (floor === undefined) {
-      peer.correctionTokens -= 1;
-      sendPosition(socket, player);
-      return;
-    }
-    peer.moveTokens -= 1;
-    peer.credit -= distance;
-    player.x = x;
-    player.north = north;
-    player.floor = floor;
-    player.angle = nextAngle;
-    queueMove(socket, player);
-  }
-
-  function handleTransit(socket, peer, msg) {
-    const { player } = peer;
-    const mode = msg.mode;
-
-    if (mode === 'board') {
-      if (peer.riding) return;
-      const vehicle = getTransitVehicle(msg.vehicle);
-      if (!vehicle) return;
-      const plat = findVehiclePlatform(vehicle, player.x, player.north, player.floor, 16, 4.5);
-      if (!plat) return;
-      const now = performance.now();
-      if (!consumeMoveToken(peer, now)) return;
-      peer.riding = {
-        vehicle,
-        platform: plat,
-        at: now,
-        credit: vehicle.boardCredit,
-        started: false,
-      };
-      return;
-    }
-    if (mode === 'ride') {
-      if (!peer.riding) {
-        sendCorrection(socket, peer, performance.now());
-        return;
-      }
-      const { x, north, floor, angle } = msg;
-      if (
-        !Number.isFinite(x) ||
-        !Number.isFinite(north) ||
-        !Number.isFinite(floor) ||
-        !Number.isFinite(angle)
-      ) {
-        sendCorrection(socket, peer, performance.now());
-        return;
-      }
-      const nextAngle = normalizeAngle(angle);
-      if (samePose(player, x, north, floor, nextAngle)) return;
-      const now = performance.now();
-      if (!hasMoveToken(peer, now)) return;
-      const { vehicle } = peer.riding;
-      const dt = Math.max(0, (now - peer.riding.at) / 1000);
-      const maxCredit = Math.max(4.0, vehicle.maxSpeed * 0.6);
-      const cap = peer.riding.started ? maxCredit : vehicle.boardCredit;
-      peer.riding.credit = Math.min(cap, peer.riding.credit + dt * (vehicle.maxSpeed + 1.0));
-      peer.riding.at = now;
-      const distance = Math.hypot(x - player.x, north - player.north, floor - player.floor);
-      if (distance > peer.riding.credit) {
-        sendCorrection(socket, peer, now);
-        return;
-      }
-      if (!hasCorrectionToken(peer, now)) return;
-      if (!checkVehicleRoute(vehicle, x, north, floor)) {
-        peer.correctionTokens -= 1;
-        sendPosition(socket, player);
-        return;
-      }
-      peer.moveTokens -= 1;
-      peer.riding.credit = peer.riding.started
-        ? peer.riding.credit - distance
-        : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
-      peer.riding.started = true;
-      player.x = x;
-      player.north = north;
-      player.floor = floor;
-      player.angle = nextAngle;
-      queueMove(socket, player);
-      return;
-    }
-    if (mode === 'disembark') {
-      if (!peer.riding) return;
-      const now = performance.now();
-      if (!consumeMoveToken(peer, now)) return;
-      const { vehicle } = peer.riding;
-      peer.riding = null;
-      peer.moveAt = now;
-      peer.credit = MAX_CREDIT;
-      const nearestPlat = findNearestStandablePlatform(vehicle, player.x, player.north);
-      const { x, north, floor, angle = player.angle } = msg;
-      let dest = null;
-      if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
-        const plat = findVehiclePlatform(vehicle, x, north, floor, 12, 4.5);
-        const nearRider =
-          plat &&
-          (plat === nearestPlat || Math.hypot(player.x - plat.x, player.north - plat.north) <= 28);
-        if (nearRider && canStand(x, north, floor)) dest = { x, north, floor };
-        else if (nearRider && canStand(plat.x, plat.north, plat.floor)) dest = plat;
-      }
-      if (!dest) dest = nearestPlat;
-      if (dest) {
-        const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : 0;
-        const changed = !samePose(player, dest.x, dest.north, dest.floor, nextAngle);
-        player.x = dest.x;
-        player.north = dest.north;
-        player.floor = dest.floor;
-        player.angle = nextAngle;
-        sendPosition(socket, player);
-        if (changed) {
-          queueMove(socket, player);
-        }
+        if (socket.bufferedAmount >= MOVE_BACKLOG) continue;
+        socket.send(data);
       }
     }
-  }
 
-  function sendTeleportRejected(socket, reason, retryAfterMs) {
-    const payload = { type: 'teleport_rejected', reason };
-    if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
-    send(socket, JSON.stringify(payload));
-  }
-
-  function handleTeleport(socket, peer, message) {
-    const { targetType } = message;
-    if (targetType !== 'spot' && targetType !== 'player') {
-      sendTeleportRejected(socket, 'invalid_target');
-      return;
-    }
-    const now = performance.now();
-    const remaining = teleportIntervalMs - (now - peer.teleportAt);
-    if (remaining > 0) {
-      sendTeleportRejected(socket, 'cooldown', Math.ceil(remaining));
-      return;
-    }
-
-    let pose = null;
-    let targetX = 0;
-    let targetNorth = 0;
-    let label = '';
-    let spotId;
-    let playerId;
-
-    if (targetType === 'spot') {
-      const spot = typeof message.spotId === 'string' ? SPOTS_BY_ID.get(message.spotId) : null;
-      if (!spot) {
-        sendTeleportRejected(socket, 'unknown_spot');
-        return;
-      }
-      pose = findStandableOffset(spot.x, spot.north, spot.floor, {
-        radii: SPOT_TELEPORT_RADII,
-      });
-      if (!pose) {
-        sendTeleportRejected(socket, 'no_landing');
-        return;
-      }
-      targetX = spot.x;
-      targetNorth = spot.north;
-      label = spot.name;
-      spotId = spot.id;
-    } else {
-      if (typeof message.playerId !== 'string' || !message.playerId) {
-        sendTeleportRejected(socket, 'player_not_found');
-        return;
-      }
-      if (message.playerId === peer.player.id) {
-        sendTeleportRejected(socket, 'self_target');
-        return;
-      }
-      let targetPeer = null;
-      for (const candidate of players.values()) {
-        if (candidate.player.id === message.playerId) {
-          targetPeer = candidate;
-          break;
-        }
-      }
-      if (!targetPeer) {
-        sendTeleportRejected(socket, 'player_not_found');
-        return;
-      }
-      if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
-        sendTeleportRejected(socket, 'target_unavailable');
-        return;
-      }
-      const target = targetPeer.player;
-      if (targetPeer.riding) {
-        const plat = findNearestStandablePlatform(
-          targetPeer.riding.vehicle,
-          target.x,
-          target.north,
-        );
-        if (!plat) {
-          sendTeleportRejected(socket, 'target_in_transit');
-          return;
-        }
-        pose = { x: plat.x, north: plat.north, floor: plat.floor };
-      } else {
-        pose = findStandableOffset(target.x, target.north, target.floor, {
-          radii: PLAYER_TELEPORT_RADII,
-        });
-        if (!pose) {
-          sendTeleportRejected(socket, 'no_landing');
-          return;
-        }
-      }
-      targetX = target.x;
-      targetNorth = target.north;
-      label = target.name;
-      playerId = target.id;
-    }
-
-    const { player } = peer;
-    const dx = targetX - pose.x;
-    const dn = targetNorth - pose.north;
-    const angle = normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
-
-    peer.riding = null;
-    peer.credit = MAX_CREDIT;
-    peer.moveAt = now;
-    peer.teleportAt = now;
-    player.x = pose.x;
-    player.north = pose.north;
-    player.floor = pose.floor;
-    player.angle = angle;
-
-    const response = {
-      type: 'teleport',
-      x: player.x,
-      north: player.north,
-      floor: player.floor,
-      angle: player.angle,
-      label,
-      targetType,
-      targetX,
-      targetNorth,
-    };
-    if (spotId) response.spotId = spotId;
-    if (playerId) response.playerId = playerId;
-
-    clearDirtyMove(socket);
-    send(socket, JSON.stringify(response));
-    broadcast(
-      {
-        type: 'move',
+    function queueMove(socket, player) {
+      dirtyMoves.set(socket, {
         id: player.id,
         x: player.x,
         north: player.north,
         floor: player.floor,
         angle: player.angle,
-      },
-      socket,
-    );
-  }
+      });
+      if (!moveFlushTimer) {
+        moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
+        moveFlushTimer.unref?.();
+      }
+    }
 
-  function relayVoice(socket, peer, data) {
-    if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
-    const now = performance.now();
-    peer.voiceCredit = Math.min(
-      VOICE_BURST,
-      peer.voiceCredit + (now - peer.voiceAt) / VOICE_FRAME_MS,
-    );
-    peer.voiceAt = now;
-    if (peer.voiceCredit < 1) return;
-    peer.voiceCredit--;
+    function cancelIdleReclaim() {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    }
 
-    let fullFrame = null;
-    for (const [target, listener] of players) {
-      if (
-        target === socket ||
-        target.readyState !== WebSocket.OPEN ||
-        target.bufferedAmount >= VOICE_BACKLOG ||
-        listener.player.quietMode ||
-        listener.blockedIds.has(peer.player.id)
-      )
-        continue;
-      const volume = voiceVolume(
-        peer.player,
-        listener.player,
-        peer.player.floor - listener.player.floor,
-      );
-      if (!volume) continue;
-      if (volume === 255) {
-        if (!fullFrame) {
-          fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-          peer.idBytes.copy(fullFrame, 0);
-          fullFrame[VOICE_ID_BYTES] = 255;
-          data.copy(fullFrame, VOICE_HEADER_BYTES);
+    function scheduleIdleReclaim() {
+      if (id === DEFAULT_ROOM_ID) return;
+      if (players.size > 0 || resumeSessions.size > 0) return;
+      cancelIdleReclaim();
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (players.size === 0 && resumeSessions.size === 0 && rooms.get(id) === instance) {
+          dispose();
+          rooms.delete(id);
         }
-        target.send(fullFrame);
-        continue;
-      }
-      const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-      peer.idBytes.copy(frame, 0);
-      frame[VOICE_ID_BYTES] = volume;
-      data.copy(frame, VOICE_HEADER_BYTES);
-      target.send(frame);
-    }
-  }
-
-  room.on('connection', (socket, ip = 'unknown') => {
-    increment(connectionsByIp, ip);
-    let released = false;
-    function release() {
-      if (released) return;
-      released = true;
-      clearPreJoinTimer(socket);
-      decrement(connectionsByIp, ip);
-      remove(socket);
+      }, roomIdleTtlMs);
+      idleTimer.unref?.();
     }
 
-    const preJoinTimer = setTimeout(() => {
-      preJoinTimers.delete(socket);
-      if (!players.has(socket) && socket.readyState === WebSocket.OPEN) {
-        socket.close(1008, 'Join timeout.');
+    function broadcast(message, except, { droppable = false } = {}) {
+      const data = JSON.stringify(message);
+      for (const socket of players.keys()) {
+        if (socket === except) continue;
+        if (droppable && socket.bufferedAmount >= MOVE_BACKLOG) continue;
+        send(socket, data);
       }
-    }, preJoinTimeoutMs);
-    preJoinTimers.set(socket, preJoinTimer);
+    }
 
-    socket.on('pong', () => missedPongs.set(socket, 0));
-    socket.on('error', () => socket.terminate());
-    socket.on('close', release);
-    socket.on('message', (data, binary) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
+    function evictOldestResumeSessionForIp(ip) {
+      for (const [token, record] of resumeSessions) {
+        if (record.ip === ip) {
+          clearTimeout(record.timer);
+          resumeSessions.delete(token);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function evictOldestResumeSession() {
+      const oldest = resumeSessions.entries().next().value;
+      if (!oldest) return false;
+      const [token, record] = oldest;
+      clearTimeout(record.timer);
+      resumeSessions.delete(token);
+      return true;
+    }
+
+    function storeResumeSession(peer) {
+      const token = peer.resumeToken;
+      if (!token) return;
+      clearResumeSession(token);
+      if (maxResumeSessions <= 0 || maxResumeSessionsPerIp <= 0) return;
+
+      let ipCount = 0;
+      for (const record of resumeSessions.values()) {
+        if (record.ip === peer.ip) ipCount += 1;
+      }
+      while (ipCount >= maxResumeSessionsPerIp) {
+        if (!evictOldestResumeSessionForIp(peer.ip)) break;
+        ipCount -= 1;
+      }
+      while (resumeSessions.size >= maxResumeSessions) {
+        if (!evictOldestResumeSession()) break;
+      }
+
+      const timer = setTimeout(() => {
+        resumeSessions.delete(token);
+        scheduleIdleReclaim();
+      }, resumeTtlMs);
+      timer.unref?.();
+      resumeSessions.set(token, {
+        ip: peer.ip,
+        id: peer.player.id,
+        name: peer.player.name,
+        color: peer.player.color,
+        x: peer.player.x,
+        north: peer.player.north,
+        floor: peer.player.floor,
+        angle: peer.player.angle,
+        ridingVehicleId: peer.riding?.vehicle?.id ?? null,
+        quietMode: Boolean(peer.player.quietMode),
+        blockedIds: [...peer.blockedIds],
+        timer,
+      });
+    }
+
+    function clearResumeSession(token) {
+      if (!token) return;
+      const record = resumeSessions.get(token);
+      if (!record) return;
+      clearTimeout(record.timer);
+      resumeSessions.delete(token);
+    }
+
+    function remove(socket, { explicitLeave = false } = {}) {
+      clearDirtyMove(socket);
       const peer = players.get(socket);
-      if (binary) {
-        relayVoice(socket, peer, data);
-        return;
-      }
-      let message;
-      try {
-        message = JSON.parse(data);
-      } catch {
-        return;
-      }
-      if (!message || typeof message !== 'object') return;
-      if (!peer) {
-        if (message.type === 'join') {
-          const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
-          const invite = sanitizeInvitePayload(message.invite);
-          join(socket, text(message.name, 24), ip, token, invite);
+      if (!peer) return;
+      players.delete(socket);
+      socketToRoom.delete(socket);
+      decrement(playersByIp, peer.ip);
+      if (explicitLeave) clearResumeSession(peer.resumeToken);
+      else storeResumeSession(peer);
+      broadcast({ type: 'leave', id: peer.player.id });
+      scheduleIdleReclaim();
+    }
+
+    function join(socket, name, ip, resumeToken, invite = null) {
+      cancelIdleReclaim();
+      const existingPeers = [...players.values()];
+      const existing = existingPeers.map((peer) => peer.player);
+      clearPreJoinTimer(socket);
+      const record =
+        typeof resumeToken === 'string' && resumeToken ? resumeSessions.get(resumeToken) : null;
+      let resumed = false;
+      let pose;
+      let playerId;
+      let color;
+      let quietMode = false;
+      const blockedIds = new Set();
+      if (record) {
+        clearResumeSession(resumeToken);
+        resumed = true;
+        pose = resolveResumePose(record, existing);
+        playerId = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
+        color = record.color || pickVisitorColor(existing);
+        quietMode = Boolean(record.quietMode);
+        if (Array.isArray(record.blockedIds)) {
+          for (const blockedId of record.blockedIds) {
+            if (typeof blockedId === 'string' && blockedId && blockedId !== playerId) {
+              blockedIds.add(blockedId);
+            }
+          }
         }
+      } else {
+        pose = invite
+          ? resolveInvitePose(invite, existingPeers, existing)
+          : pickSpawnPose(existing);
+        playerId = randomUUID();
+        color = pickVisitorColor(existing);
+      }
+      const player = {
+        id: playerId,
+        name,
+        color,
+        x: pose.x,
+        north: pose.north,
+        floor: pose.floor,
+        angle: pose.angle,
+        mic: false,
+        speaking: false,
+        quietMode,
+      };
+      const idBytes = Buffer.from(player.id, 'ascii');
+      const nextResumeToken = randomUUID();
+      const now = performance.now();
+      players.set(socket, {
+        player,
+        idBytes,
+        ip,
+        resumeToken: nextResumeToken,
+        moveAt: now,
+        moveRateAt: now,
+        moveTokens: MOVE_BURST,
+        correctionRateAt: now,
+        correctionTokens: MOVE_BURST,
+        credit: MAX_CREDIT,
+        chatAt: -Infinity,
+        emoteAt: -Infinity,
+        teleportAt: -Infinity,
+        speakingRateAt: now,
+        speakingTokens: SPEAKING_BURST,
+        micRateAt: now,
+        micTokens: MIC_BURST,
+        quietRateAt: now,
+        quietTokens: QUIET_BURST,
+        blockedIds,
+        mic: false,
+        voiceAt: -Infinity,
+        voiceCredit: 0,
+        riding: null,
+      });
+      socketToRoom.set(socket, instance);
+      increment(playersByIp, ip);
+      send(
+        socket,
+        JSON.stringify({
+          type: 'welcome',
+          roomId: id,
+          self: player,
+          players: existing,
+          blockedIds: [...blockedIds],
+          history: chatHistory,
+          resumeToken: nextResumeToken,
+          resumed,
+        }),
+      );
+      broadcast({ type: 'join', player }, socket);
+    }
+
+    function sendPosition(socket, player) {
+      send(
+        socket,
+        JSON.stringify({ type: 'position', x: player.x, north: player.north, floor: player.floor }),
+      );
+    }
+
+    function sendCorrection(socket, peer, now) {
+      if (consumeCorrectionToken(peer, now)) {
+        sendPosition(socket, peer.player);
+      }
+    }
+
+    function move(socket, peer, { x, north, angle }) {
+      if (peer.riding) return;
+      if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
+      const { player } = peer;
+      const nextAngle = normalizeAngle(angle);
+      if (samePose(player, x, north, player.floor, nextAngle)) return;
+      const now = performance.now();
+      if (!hasMoveToken(peer, now)) return;
+      peer.credit = Math.min(
+        MAX_CREDIT,
+        peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
+      );
+      peer.moveAt = now;
+      const distance = Math.hypot(x - player.x, north - player.north);
+      if (distance > peer.credit) {
+        sendCorrection(socket, peer, now);
         return;
       }
+      if (!hasCorrectionToken(peer, now)) return;
+      const floor = resolveMoveFloor(player.x, player.north, x, north, player.floor);
+      if (floor === undefined) {
+        peer.correctionTokens -= 1;
+        sendPosition(socket, player);
+        return;
+      }
+      peer.moveTokens -= 1;
+      peer.credit -= distance;
+      player.x = x;
+      player.north = north;
+      player.floor = floor;
+      player.angle = nextAngle;
+      queueMove(socket, player);
+    }
+
+    function handleTransit(socket, peer, msg) {
+      const { player } = peer;
+      const mode = msg.mode;
+
+      if (mode === 'board') {
+        if (peer.riding) return;
+        const vehicle = getTransitVehicle(msg.vehicle);
+        if (!vehicle) return;
+        const plat = findVehiclePlatform(vehicle, player.x, player.north, player.floor, 16, 4.5);
+        if (!plat) return;
+        const now = performance.now();
+        if (!consumeMoveToken(peer, now)) return;
+        peer.riding = {
+          vehicle,
+          platform: plat,
+          at: now,
+          credit: vehicle.boardCredit,
+          started: false,
+        };
+        return;
+      }
+      if (mode === 'ride') {
+        if (!peer.riding) {
+          sendCorrection(socket, peer, performance.now());
+          return;
+        }
+        const { x, north, floor, angle } = msg;
+        if (
+          !Number.isFinite(x) ||
+          !Number.isFinite(north) ||
+          !Number.isFinite(floor) ||
+          !Number.isFinite(angle)
+        ) {
+          sendCorrection(socket, peer, performance.now());
+          return;
+        }
+        const nextAngle = normalizeAngle(angle);
+        if (samePose(player, x, north, floor, nextAngle)) return;
+        const now = performance.now();
+        if (!hasMoveToken(peer, now)) return;
+        const { vehicle } = peer.riding;
+        const dt = Math.max(0, (now - peer.riding.at) / 1000);
+        const maxCredit = Math.max(4.0, vehicle.maxSpeed * 0.6);
+        const cap = peer.riding.started ? maxCredit : vehicle.boardCredit;
+        peer.riding.credit = Math.min(cap, peer.riding.credit + dt * (vehicle.maxSpeed + 1.0));
+        peer.riding.at = now;
+        const distance = Math.hypot(x - player.x, north - player.north, floor - player.floor);
+        if (distance > peer.riding.credit) {
+          sendCorrection(socket, peer, now);
+          return;
+        }
+        if (!hasCorrectionToken(peer, now)) return;
+        if (!checkVehicleRoute(vehicle, x, north, floor)) {
+          peer.correctionTokens -= 1;
+          sendPosition(socket, player);
+          return;
+        }
+        peer.moveTokens -= 1;
+        peer.riding.credit = peer.riding.started
+          ? peer.riding.credit - distance
+          : Math.min(maxCredit, Math.max(0, peer.riding.credit - distance));
+        peer.riding.started = true;
+        player.x = x;
+        player.north = north;
+        player.floor = floor;
+        player.angle = nextAngle;
+        queueMove(socket, player);
+        return;
+      }
+      if (mode === 'disembark') {
+        if (!peer.riding) return;
+        const now = performance.now();
+        if (!consumeMoveToken(peer, now)) return;
+        const { vehicle } = peer.riding;
+        peer.riding = null;
+        peer.moveAt = now;
+        peer.credit = MAX_CREDIT;
+        const nearestPlat = findNearestStandablePlatform(vehicle, player.x, player.north);
+        const { x, north, floor, angle = player.angle } = msg;
+        let dest = null;
+        if (Number.isFinite(x) && Number.isFinite(north) && Number.isFinite(floor)) {
+          const plat = findVehiclePlatform(vehicle, x, north, floor, 12, 4.5);
+          const nearRider =
+            plat &&
+            (plat === nearestPlat ||
+              Math.hypot(player.x - plat.x, player.north - plat.north) <= 28);
+          if (nearRider && canStand(x, north, floor)) dest = { x, north, floor };
+          else if (nearRider && canStand(plat.x, plat.north, plat.floor)) dest = plat;
+        }
+        if (!dest) dest = nearestPlat;
+        if (dest) {
+          const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : 0;
+          const changed = !samePose(player, dest.x, dest.north, dest.floor, nextAngle);
+          player.x = dest.x;
+          player.north = dest.north;
+          player.floor = dest.floor;
+          player.angle = nextAngle;
+          sendPosition(socket, player);
+          if (changed) {
+            queueMove(socket, player);
+          }
+        }
+      }
+    }
+
+    function sendTeleportRejected(socket, reason, retryAfterMs) {
+      const payload = { type: 'teleport_rejected', reason };
+      if (retryAfterMs !== undefined) payload.retryAfterMs = retryAfterMs;
+      send(socket, JSON.stringify(payload));
+    }
+
+    function handleTeleport(socket, peer, message) {
+      const { targetType } = message;
+      if (targetType !== 'spot' && targetType !== 'player') {
+        sendTeleportRejected(socket, 'invalid_target');
+        return;
+      }
+      const now = performance.now();
+      const remaining = teleportIntervalMs - (now - peer.teleportAt);
+      if (remaining > 0) {
+        sendTeleportRejected(socket, 'cooldown', Math.ceil(remaining));
+        return;
+      }
+
+      let pose = null;
+      let targetX = 0;
+      let targetNorth = 0;
+      let label = '';
+      let spotId;
+      let playerId;
+
+      if (targetType === 'spot') {
+        const spot = typeof message.spotId === 'string' ? SPOTS_BY_ID.get(message.spotId) : null;
+        if (!spot) {
+          sendTeleportRejected(socket, 'unknown_spot');
+          return;
+        }
+        pose = findStandableOffset(spot.x, spot.north, spot.floor, {
+          radii: SPOT_TELEPORT_RADII,
+        });
+        if (!pose) {
+          sendTeleportRejected(socket, 'no_landing');
+          return;
+        }
+        targetX = spot.x;
+        targetNorth = spot.north;
+        label = spot.name;
+        spotId = spot.id;
+      } else {
+        if (typeof message.playerId !== 'string' || !message.playerId) {
+          sendTeleportRejected(socket, 'player_not_found');
+          return;
+        }
+        if (message.playerId === peer.player.id) {
+          sendTeleportRejected(socket, 'self_target');
+          return;
+        }
+        let targetPeer = null;
+        for (const candidate of players.values()) {
+          if (candidate.player.id === message.playerId) {
+            targetPeer = candidate;
+            break;
+          }
+        }
+        if (!targetPeer) {
+          sendTeleportRejected(socket, 'player_not_found');
+          return;
+        }
+        if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
+          sendTeleportRejected(socket, 'target_unavailable');
+          return;
+        }
+        const target = targetPeer.player;
+        if (targetPeer.riding) {
+          const plat = findNearestStandablePlatform(
+            targetPeer.riding.vehicle,
+            target.x,
+            target.north,
+          );
+          if (!plat) {
+            sendTeleportRejected(socket, 'target_in_transit');
+            return;
+          }
+          pose = { x: plat.x, north: plat.north, floor: plat.floor };
+        } else {
+          pose = findStandableOffset(target.x, target.north, target.floor, {
+            radii: PLAYER_TELEPORT_RADII,
+          });
+          if (!pose) {
+            sendTeleportRejected(socket, 'no_landing');
+            return;
+          }
+        }
+        targetX = target.x;
+        targetNorth = target.north;
+        label = target.name;
+        playerId = target.id;
+      }
+
+      const { player } = peer;
+      const dx = targetX - pose.x;
+      const dn = targetNorth - pose.north;
+      const angle = normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
+
+      peer.riding = null;
+      peer.credit = MAX_CREDIT;
+      peer.moveAt = now;
+      peer.teleportAt = now;
+      player.x = pose.x;
+      player.north = pose.north;
+      player.floor = pose.floor;
+      player.angle = angle;
+
+      const response = {
+        type: 'teleport',
+        x: player.x,
+        north: player.north,
+        floor: player.floor,
+        angle: player.angle,
+        label,
+        targetType,
+        targetX,
+        targetNorth,
+      };
+      if (spotId) response.spotId = spotId;
+      if (playerId) response.playerId = playerId;
+
+      clearDirtyMove(socket);
+      send(socket, JSON.stringify(response));
+      broadcast(
+        {
+          type: 'move',
+          id: player.id,
+          x: player.x,
+          north: player.north,
+          floor: player.floor,
+          angle: player.angle,
+        },
+        socket,
+      );
+    }
+
+    function relayVoice(socket, peer, data) {
+      if (!peer?.player.mic || data.length !== VOICE_SAMPLES) return;
+      const now = performance.now();
+      peer.voiceCredit = Math.min(
+        VOICE_BURST,
+        peer.voiceCredit + (now - peer.voiceAt) / VOICE_FRAME_MS,
+      );
+      peer.voiceAt = now;
+      if (peer.voiceCredit < 1) return;
+      peer.voiceCredit--;
+
+      let fullFrame = null;
+      for (const [target, listener] of players) {
+        if (
+          target === socket ||
+          target.readyState !== WebSocket.OPEN ||
+          target.bufferedAmount >= VOICE_BACKLOG ||
+          listener.player.quietMode ||
+          listener.blockedIds.has(peer.player.id)
+        )
+          continue;
+        const volume = voiceVolume(
+          peer.player,
+          listener.player,
+          peer.player.floor - listener.player.floor,
+        );
+        if (!volume) continue;
+        if (volume === 255) {
+          if (!fullFrame) {
+            fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+            peer.idBytes.copy(fullFrame, 0);
+            fullFrame[VOICE_ID_BYTES] = 255;
+            data.copy(fullFrame, VOICE_HEADER_BYTES);
+          }
+          target.send(fullFrame);
+          continue;
+        }
+        const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+        peer.idBytes.copy(frame, 0);
+        frame[VOICE_ID_BYTES] = volume;
+        data.copy(frame, VOICE_HEADER_BYTES);
+        target.send(frame);
+      }
+    }
+
+    function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
@@ -1192,12 +1182,172 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.emoteAt = now;
         broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
       }
+    }
+
+    function dispose() {
+      cancelIdleReclaim();
+      clearMoveFlushTimer();
+      dirtyMoves.clear();
+      for (const record of resumeSessions.values()) clearTimeout(record.timer);
+      resumeSessions.clear();
+    }
+
+    const instance = {
+      id,
+      isOverflow,
+      players,
+      resumeSessions,
+      join,
+      remove,
+      relayVoice,
+      handleMessage,
+      dispose,
+    };
+    rooms.set(id, instance);
+    return instance;
+  }
+
+  createRoomInstance(DEFAULT_ROOM_ID);
+
+  function resolveTargetRoom(requestedRoomId) {
+    if (isAutoOverflowRoom(requestedRoomId)) {
+      const requested = rooms.get(requestedRoomId);
+      if (requested) {
+        if (requested.players.size < ROOM_CAPACITY) return { room: requested };
+      } else if (rooms.size < maxRooms) {
+        return { room: createRoomInstance(requestedRoomId) };
+      }
+      // Requested main/overflow room is full (or unavailable): pick next open main-N room.
+      const maxSearch = maxRooms + 16;
+      for (let n = 2; n <= maxSearch; n++) {
+        const candidateId = `${DEFAULT_ROOM_ID}-${n}`;
+        const existing = rooms.get(candidateId);
+        if (existing) {
+          if (existing.players.size < ROOM_CAPACITY) return { room: existing };
+          continue;
+        }
+        if (rooms.size < maxRooms) {
+          return { room: createRoomInstance(candidateId) };
+        }
+      }
+      return { room: null, error: 'The district is full. Try again shortly.' };
+    }
+
+    const existing = rooms.get(requestedRoomId);
+    if (existing) {
+      if (existing.players.size >= ROOM_CAPACITY) {
+        return { room: null, error: 'This room is full. Try again shortly.' };
+      }
+      return { room: existing };
+    }
+    if (rooms.size >= maxRooms) {
+      return { room: null, error: 'The district is full. Try again shortly.' };
+    }
+    return { room: createRoomInstance(requestedRoomId) };
+  }
+
+  function compareRoomIds(a, b) {
+    if (a.id === DEFAULT_ROOM_ID) return -1;
+    if (b.id === DEFAULT_ROOM_ID) return 1;
+    if (a.isOverflow && b.isOverflow) {
+      return Number(a.id.slice(5)) - Number(b.id.slice(5));
+    }
+    if (a.isOverflow) return -1;
+    if (b.isOverflow) return 1;
+    return a.id.localeCompare(b.id);
+  }
+
+  function getRoomsSummary() {
+    const list = [...rooms.values()].sort(compareRoomIds).map((r) => ({
+      id: r.id,
+      players: r.players.size,
+      capacity: ROOM_CAPACITY,
+      isOverflow: r.isOverflow,
+    }));
+    const totalPlayers = list.reduce((sum, r) => sum + r.players, 0);
+    return {
+      rooms: list,
+      totalPlayers,
+      capacityPerRoom: ROOM_CAPACITY,
+      maxRooms,
+    };
+  }
+
+  wss.on('connection', (socket, ip = 'unknown', requestedRoomId = DEFAULT_ROOM_ID) => {
+    increment(connectionsByIp, ip);
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      clearPreJoinTimer(socket);
+      decrement(connectionsByIp, ip);
+      const activeRoom = socketToRoom.get(socket);
+      if (activeRoom) activeRoom.remove(socket);
+    }
+
+    const preJoinTimer = setTimeout(() => {
+      preJoinTimers.delete(socket);
+      if (!socketToRoom.has(socket) && socket.readyState === WebSocket.OPEN) {
+        socket.close(1008, 'Join timeout.');
+      }
+    }, preJoinTimeoutMs);
+    preJoinTimers.set(socket, preJoinTimer);
+
+    socket.on('pong', () => missedPongs.set(socket, 0));
+    socket.on('error', () => socket.terminate());
+    socket.on('close', release);
+    socket.on('message', (data, binary) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const activeRoom = socketToRoom.get(socket);
+      const peer = activeRoom?.players.get(socket);
+      if (binary) {
+        if (activeRoom && peer) activeRoom.relayVoice(socket, peer, data);
+        return;
+      }
+      let message;
+      try {
+        message = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (!message || typeof message !== 'object') return;
+      if (!peer) {
+        if (message.type === 'join') {
+          const name = text(message.name, 24);
+          if (!name) {
+            rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
+            return;
+          }
+          if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
+            rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
+            return;
+          }
+          if (!consumeJoinToken(ip)) {
+            rejectJoin(
+              socket,
+              1013,
+              'Too many join attempts from your network. Try again shortly.',
+            );
+            return;
+          }
+          const { room: targetRoom, error } = resolveTargetRoom(requestedRoomId);
+          if (!targetRoom) {
+            rejectJoin(socket, 1013, error);
+            return;
+          }
+          const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
+          const invite = sanitizeInvitePayload(message.invite);
+          targetRoom.join(socket, name, ip, token, invite);
+        }
+        return;
+      }
+      activeRoom.handleMessage(socket, peer, message);
     });
   });
 
   const heartbeat = setInterval(() => {
     pruneJoinRateEntries();
-    for (const socket of room.clients) {
+    for (const socket of wss.clients) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const missed = missedPongs.get(socket) ?? 0;
       if (missed >= MAX_MISSED_PONGS) {
@@ -1213,11 +1363,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const { host, origin } = req.headers;
     const proxied = publicOrigin && host === publicOrigin.host && origin === publicOrigin.origin;
     const direct = origin === `http://${host}` && listenerAuthorities(socket).includes(host);
-    if (req.url !== '/room' || (!proxied && !direct)) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url ?? '', 'http://localhost');
+    } catch {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (parsedUrl.pathname !== '/room' || (!proxied && !direct)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    if (room.clients.size >= maxConnections) {
+    const hasRoomParam = parsedUrl.searchParams.has('room');
+    const requestedRoomId = hasRoomParam
+      ? (parsedUrl.searchParams.get('room') ?? '')
+      : DEFAULT_ROOM_ID;
+    if (hasRoomParam && !isValidRoomId(requestedRoomId)) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (wss.clients.size >= maxConnections) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -1226,19 +1391,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
       socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
       return;
     }
-    room.handleUpgrade(req, socket, head, (connection) => room.emit('connection', connection, ip));
+    wss.handleUpgrade(req, socket, head, (connection) =>
+      wss.emit('connection', connection, ip, requestedRoomId),
+    );
   });
 
-  return () => {
+  function close() {
     clearInterval(heartbeat);
-    clearMoveFlushTimer();
-    dirtyMoves.clear();
     joinRateByIp.clear();
     for (const timer of preJoinTimers.values()) clearTimeout(timer);
     preJoinTimers.clear();
-    for (const record of resumeSessions.values()) clearTimeout(record.timer);
-    resumeSessions.clear();
-    for (const socket of room.clients) socket.terminate();
-    room.close();
+    for (const roomInstance of rooms.values()) roomInstance.dispose();
+    rooms.clear();
+    socketToRoom.clear();
+    for (const socket of wss.clients) socket.terminate();
+    wss.close();
+  }
+
+  return {
+    close,
+    getRoomsSummary,
   };
 }
