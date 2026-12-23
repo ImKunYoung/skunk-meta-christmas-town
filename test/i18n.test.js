@@ -354,15 +354,15 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
       `locale.toggleAria in ${locale} should start with visible label "EN / KO": ${toggleAria}`,
     );
 
-    const mixerLabel = messages['hud.mixer'];
-    const mixerAria = messages['hud.mixerAria'];
+    const settingsLabel = messages['hud.settings'];
+    const settingsAria = messages['hud.settingsAria'];
     assert.ok(
-      mixerAria.includes(mixerLabel),
-      `hud.mixerAria in ${locale} must include hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.includes(settingsLabel),
+      `hud.settingsAria in ${locale} must include hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
     assert.ok(
-      mixerAria.startsWith(mixerLabel),
-      `hud.mixerAria in ${locale} should start with hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.startsWith(settingsLabel),
+      `hud.settingsAria in ${locale} should start with hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
 
     const emotes = [
