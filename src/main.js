@@ -1,4 +1,5 @@
 import './style.css';
+import districtKoUrl from 'virtual:district-ko-url';
 import {
   buildInviteUrl,
   findNearestSpot,
@@ -60,6 +61,7 @@ import {
 import {
   getLocale,
   hasSpotLocale,
+  loadDistrictKo,
   loadLocaleData,
   localizeBench,
   localizeCableCar,
@@ -69,6 +71,7 @@ import {
   localizeSpot,
   localizeStation,
   localizeTrolley,
+  registerDistrictKoUrl,
   subscribe as subscribeLocale,
   t,
   toggleLocale,
@@ -2875,6 +2878,7 @@ overlayManager.register('district-map', {
   element: districtMapModal,
   trigger: mapToggle,
   triggers: [mapToggle, routeCard],
+  pausesWorldRender: true,
   isOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
   open: (options) => {
     if (districtMap) {
@@ -2916,6 +2920,7 @@ overlayManager.register('controls-help', {
   element: controlsHelpModal,
   trigger: audioSettingsSummary,
   triggers: [audioSettingsSummary, controlsHelpToggle],
+  pausesWorldRender: true,
   isOpen: isControlsHelpOpen,
   open: ({ tab } = {}) => {
     clearInput();
@@ -4732,11 +4737,11 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.angle = entry.angle;
           wayfinding?.handleRemoteMove(remote);
           world.update(entry);
+          districtMap?.markVisitorDirty(entry.id);
           updated = true;
         }
         if (updated) {
           scheduleRosterRefresh();
-          districtMap?.syncVisitors();
         }
         break;
       }
@@ -5913,7 +5918,7 @@ function tick(time) {
     motion,
     self,
     riding,
-    mapOpen: Boolean(districtMap?.isOpen()),
+    modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
     cocoAudio,
@@ -6058,12 +6063,13 @@ async function openDistrict() {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
     const localeDataPromise = loadLocaleData();
+    const districtKoPromise = getLocale() === 'ko' ? loadDistrictKo() : null;
     districtPromise.catch(() => {});
     localeDataPromise.catch(() => {});
+    districtKoPromise?.catch(() => {});
     if (!world) {
-      world = createWorld(canvas, names);
+      world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
-      world.setGraphicsQuality(graphicsSettings);
       syncVoiceRangeHalo();
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
@@ -6082,7 +6088,8 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(() => {
+    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(async () => {
+      if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
       applyLocale();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
@@ -6144,5 +6151,6 @@ retryLoadButton.addEventListener('click', () => {
   void openDistrict();
 });
 
+registerDistrictKoUrl(districtKoUrl);
 startOccupancyPolling();
 void openDistrict();

@@ -23,6 +23,11 @@ function getPreloadLinks(html) {
   return links.filter((tag) => /\brel=["']preload["']/i.test(tag));
 }
 
+function getModulePreloadLinks(html) {
+  const links = html.match(/<link\b[^>]*>/gi) ?? [];
+  return links.filter((tag) => /\brel=["']modulepreload["']/i.test(tag));
+}
+
 function assertPreloadLink(html, href, label) {
   const preload = getPreloadLinks(html).find(
     (tag) =>
@@ -34,6 +39,13 @@ function assertPreloadLink(html, href, label) {
     preload,
     `expected ${label} to preload ${href} with as="fetch" and crossorigin="anonymous"`,
   );
+}
+
+function assertModulePreloadLink(html, href, label) {
+  const preload = getModulePreloadLinks(html).find(
+    (tag) => tag.includes(`href="${href}"`) && /\bcrossorigin\b/i.test(tag),
+  );
+  assert.ok(preload, `expected ${label} to modulepreload ${href} with crossorigin`);
 }
 
 function readEmittedJsChunks(assetsDir, assetFiles) {
@@ -85,10 +97,15 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
     (name) => /^draco_/.test(name) && !/\.(br|gz)$/.test(name) && !gltfDracoFileNames.has(name),
   );
 
+  const localeDataFileName = assetFiles.find((name) => /^locale-data-.*\.js$/.test(name));
+  assert.ok(localeDataFileName, 'expected emitted locale-data-*.js chunk in assets dir');
+  const localeDataUrl = `${base}assets/${localeDataFileName}`;
+
   return {
     districtUrl,
     dracoWasmUrl,
     dracoWrapperUrl,
+    localeDataUrl,
     nonGltfDracoFiles,
   };
 }
@@ -96,13 +113,14 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
   const glbUrl = extractGlbUrl(read('src/world.js'));
   const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
-  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
+  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, localeDataUrl, nonGltfDracoFiles } =
     extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
   assertPreloadLink(html, expectedGlbUrl, label);
   assertPreloadLink(html, districtUrl, label);
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
+  assertModulePreloadLink(html, localeDataUrl, label);
 
   assert.deepEqual(
     nonGltfDracoFiles,
@@ -171,7 +189,7 @@ test('vite production build injects hashed district JSON and glTF Draco preloads
   }
 });
 
-test('vite dev server skips hashed district and Draco preload injection', async () => {
+test('vite dev server skips hashed district, Draco, and locale-data preload injection', async () => {
   const server = await createServer({
     root: rootDir,
     configFile: path.join(rootDir, 'vite.config.js'),
@@ -180,11 +198,11 @@ test('vite dev server skips hashed district and Draco preload injection', async 
   });
   try {
     const devHtml = await server.transformIndexHtml('/', read('index.html'));
-    const preloadTags = getPreloadLinks(devHtml);
+    const preloadTags = [...getPreloadLinks(devHtml), ...getModulePreloadLinks(devHtml)];
     assert.equal(
-      preloadTags.some((tag) => /district-client-|draco_/.test(tag)),
+      preloadTags.some((tag) => /district-client-|draco_|locale-data-/.test(tag)),
       false,
-      'dev server HTML must not inject hashed district or Draco preload links',
+      'dev server HTML must not inject hashed district, Draco, or locale-data preload links',
     );
   } finally {
     await server.close();
@@ -245,10 +263,14 @@ test('src/main.js starts city preload before createWorld() and passes it to worl
   assert.ok(openDistrictMatch, 'expected openDistrict() in src/main.js');
   const body = openDistrictMatch[0];
   const preloadIdx = body.indexOf('preloadCity()');
-  const createWorldIdx = body.indexOf('createWorld(canvas, names)');
+  const createWorldIdx = body.indexOf('createWorld(canvas, names, graphicsSettings)');
   assert.ok(
     preloadIdx !== -1 && createWorldIdx !== -1 && preloadIdx < createWorldIdx,
-    'expected preloadCity() to run before createWorld(canvas, names)',
+    'expected preloadCity() to run before createWorld(canvas, names, graphicsSettings)',
+  );
+  assert.ok(
+    !body.includes('world.setGraphicsQuality(graphicsSettings)'),
+    'expected openDistrict() to pass graphicsSettings into createWorld() without a redundant setGraphicsQuality() call',
   );
   assert.match(body, /await world\.load\([^)]+\)/);
 });

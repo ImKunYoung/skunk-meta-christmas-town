@@ -9,6 +9,8 @@ import {
   detectLocale,
   EVENT_EN,
   getLocale,
+  hasDistrictKoData,
+  loadDistrictKo,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -20,6 +22,7 @@ import {
   localizeTrolley,
   MESSAGES,
   NPC_EN,
+  registerDistrictKoData,
   SPOT_EN,
   SPOT_KO,
   STATION_LABELS,
@@ -29,6 +32,7 @@ import {
   t,
   toggleLocale,
 } from '../src/i18n.js';
+import { matchesEventSearch } from '../src/search.js';
 
 const HANGUL = /[가-힣]/;
 
@@ -1077,5 +1081,89 @@ test('chat DM target and returned-to-public status keys have EN and KO parity', 
     assert.ok(HANGUL.test(t('chat.returnedToPublic')));
   } finally {
     setLocale(prevLocale);
+  }
+});
+
+test('compacted spots, NPCs, and events localize cleanly in EN before loadDistrictKo() and in KO after loadDistrictKo()', async () => {
+  const koPayload = {
+    npcs: Object.fromEntries(district.npcs.map((n) => [n.id, { role: n.role, lines: n.lines }])),
+    events: Object.fromEntries(
+      district.events.map((e) => [e.id, { title: e.title, detail: e.detail }]),
+    ),
+  };
+  const strippedSpots = district.spots.map(
+    ({ name: _n, subtitle: _s, action: _a, ...rest }) => rest,
+  );
+  const strippedNpcs = district.npcs.map(({ role: _r, lines: _l, ...rest }) => rest);
+  const strippedEvents = district.events.map(({ title: _t, detail: _d, ...rest }) => rest);
+
+  registerDistrictKoData(null);
+  assert.equal(hasDistrictKoData(), false);
+
+  try {
+    // Before Korean district copy loads: EN localization works and KO event/search lookups never throw.
+    for (const spot of strippedSpots) {
+      assert.ok(localizeSpot(spot, 'en').name.length > 0);
+      assert.ok(localizeSpot(spot, 'ko').name.length > 0);
+    }
+    for (const npc of strippedNpcs) {
+      const en = localizeNpc(npc, 'en');
+      assert.ok(en.role.length > 0 && en.lines.length > 0);
+      const koFallback = localizeNpc(npc, 'ko');
+      assert.equal(typeof koFallback.role, 'string');
+      assert.equal(Array.isArray(koFallback.lines), true);
+    }
+    for (const ev of strippedEvents) {
+      const en = localizeEvent(ev, 'en');
+      assert.ok(en.title.length > 0 && en.detail.length > 0);
+      assert.equal(matchesEventSearch(ev, en.title), true);
+      const koBefore = localizeEvent(ev, 'ko');
+      assert.equal(typeof koBefore.title, 'string');
+      assert.equal(typeof koBefore.detail, 'string');
+    }
+
+    // loadDistrictKo clears failed promise cache so a subsequent retry succeeds.
+    let attempts = 0;
+    await assert.rejects(
+      () =>
+        loadDistrictKo(async () => {
+          attempts += 1;
+          throw new Error('simulated district-ko failure');
+        }),
+      /simulated district-ko failure/,
+    );
+    assert.equal(attempts, 1);
+    assert.equal(hasDistrictKoData(), false);
+
+    const loaded = await loadDistrictKo(async () => {
+      attempts += 1;
+      return koPayload;
+    });
+    assert.equal(attempts, 2);
+    assert.equal(loaded, koPayload);
+    assert.equal(hasDistrictKoData(), true);
+
+    // Subsequent call returns cached data without re-invoking loader.
+    const cached = await loadDistrictKo(async () => {
+      attempts += 1;
+      throw new Error('should not re-fetch cached district-ko');
+    });
+    assert.equal(attempts, 2);
+    assert.equal(cached, koPayload);
+
+    // After loadDistrictKo(): every stripped NPC and event matches full Korean copy.
+    for (let i = 0; i < strippedNpcs.length; i++) {
+      const ko = localizeNpc(strippedNpcs[i], 'ko');
+      assert.equal(ko.role, district.npcs[i].role);
+      assert.deepEqual(ko.lines, district.npcs[i].lines);
+    }
+    for (let i = 0; i < strippedEvents.length; i++) {
+      const ko = localizeEvent(strippedEvents[i], 'ko');
+      assert.ok(HANGUL.test(ko.title), `Expected Korean title for ${strippedEvents[i].id}`);
+      assert.equal(ko.detail, district.events[i].detail);
+      assert.equal(matchesEventSearch(strippedEvents[i], ko.title), true);
+    }
+  } finally {
+    registerDistrictKoData(null);
   }
 });

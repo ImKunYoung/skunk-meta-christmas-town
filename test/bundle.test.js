@@ -61,9 +61,34 @@ test('production build emits a pruned district JSON asset and excludes district.
     );
     assert.ok(districtAssetName, `expected hashed district-client-*.json asset in ${assetsDir}`);
 
+    const districtKoAssetName = assetFiles.find((name) =>
+      /^district-ko-[0-9a-f]+\.json$/.test(name),
+    );
+    assert.ok(districtKoAssetName, `expected hashed district-ko-*.json asset in ${assetsDir}`);
+
+    const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
     const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
     const threeJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
     const districtJsonText = await readFile(path.join(assetsDir, districtAssetName), 'utf8');
+    const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
+
+    // Compacted district-client JSON must stay under the 320 KB raw budget.
+    const districtBytes = Buffer.byteLength(districtJsonText, 'utf8');
+    assert.ok(
+      districtBytes < 320_000,
+      `district-client JSON (${districtBytes} bytes) exceeds 320,000 B raw budget`,
+    );
+
+    // district-ko-*.json must be referenced by index bundle for lazy loading, never preloaded in index.html.
+    assert.ok(
+      indexJs.includes(districtKoAssetName),
+      `expected index bundle to reference emitted ${districtKoAssetName}`,
+    );
+    assert.equal(
+      indexHtml.includes(districtKoAssetName),
+      false,
+      `index.html must not preload deferred ${districtKoAssetName}`,
+    );
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features).
     // Headroom (~4 KB after PR #197/#198/#199/#201/#202/#204/#206/#207/#208/#210/#211; 3D halo is lazy-loaded in voice-range-halo-*.js) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.
@@ -99,6 +124,7 @@ test('production build emits a pruned district JSON asset and excludes district.
     }
 
     const parsed = JSON.parse(districtJsonText);
+    const parsedKo = JSON.parse(districtKoJsonText);
     for (const key of DEAD_CLIENT_KEYS) {
       assert.equal(Object.hasOwn(parsed, key), false, `parsed client JSON must not have "${key}"`);
     }
@@ -110,6 +136,75 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(parsed.npcs.length, district.npcs.length);
     assert.equal(parsed.speakers.length, district.speakers.length);
     assert.equal(parsed.fountains.length, district.fountains.length);
+
+    // Interned region table: walks[i][0] and quads[q][0] store integer indices into parsed.regions.
+    assert.ok(
+      Array.isArray(parsed.regions) && parsed.regions.length > 0,
+      'expected top-level regions string table in compacted client JSON',
+    );
+    for (let i = 0; i < parsed.walks.length; i++) {
+      const idx = parsed.walks[i][0];
+      assert.equal(Number.isInteger(idx), true, `walks[${i}][0] must be an integer region index`);
+      assert.equal(parsed.regions[idx], district.walks[i][0]);
+    }
+    for (let q = 0; q < parsed.quads.length; q++) {
+      const idx = parsed.quads[q][0];
+      assert.equal(Number.isInteger(idx), true, `quads[${q}][0] must be an integer region index`);
+      assert.equal(parsed.regions[idx], district.quads[q][0]);
+    }
+
+    // Inline copy is omitted from spots, npcs, and events in client JSON and moved to district-ko-*.json.
+    for (const spot of parsed.spots) {
+      assert.equal(Object.hasOwn(spot, 'name'), false, `spot ${spot.id} must omit inline name`);
+      assert.equal(
+        Object.hasOwn(spot, 'subtitle'),
+        false,
+        `spot ${spot.id} must omit inline subtitle`,
+      );
+      assert.equal(Object.hasOwn(spot, 'action'), false, `spot ${spot.id} must omit inline action`);
+    }
+    for (const npc of parsed.npcs) {
+      assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
+      assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
+      assert.ok(parsedKo.npcs[npc.id], `district-ko must include NPC ${npc.id}`);
+    }
+    assert.equal(Object.keys(parsedKo.npcs).length, district.npcs.length);
+    for (const ev of parsed.events) {
+      assert.equal(Object.hasOwn(ev, 'title'), false, `event ${ev.id} must omit inline title`);
+      assert.equal(Object.hasOwn(ev, 'detail'), false, `event ${ev.id} must omit inline detail`);
+      assert.ok(parsedKo.events[ev.id], `district-ko must include event ${ev.id}`);
+    }
+    assert.equal(Object.keys(parsedKo.events).length, district.events.length);
+
+    // OBB rotation cos/sin (indices 4 and 5) keep 4-decimal precision while coordinates round to 2 decimals.
+    let sawFourDecimalObb = false;
+    for (let i = 0; i < parsed.obbs.length; i++) {
+      const orig = district.obbs[i];
+      const comp = parsed.obbs[i];
+      assert.equal(comp[4], Math.round(orig[4] * 10_000) / 10_000);
+      assert.equal(comp[5], Math.round(orig[5] * 10_000) / 10_000);
+      if (
+        Math.round(comp[4] * 100) / 100 !== comp[4] ||
+        Math.round(comp[5] * 100) / 100 !== comp[5]
+      ) {
+        sawFourDecimalObb = true;
+      }
+      for (const idx of [0, 1, 2, 3, 6, 7]) {
+        assert.equal(comp[idx], Math.round(orig[idx] * 100) / 100);
+      }
+    }
+    assert.equal(sawFourDecimalObb, true, 'expected 4-decimal OBB cos/sin values to be preserved');
+
+    // Expanding interned regions restores full navigation behavior.
+    const expanded = {
+      ...parsed,
+      walks: parsed.walks.map((w) => [parsed.regions[w[0]], ...w.slice(1)]),
+      quads: parsed.quads.map((q) => [parsed.regions[q[0]], ...q.slice(1)]),
+    };
+    const expandedNav = createNavigation(expanded);
+    assert.equal(expandedNav.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
+    assert.equal(expandedNav.floorAt(0, 74, 0.9), 0.9);
+    assert.equal(expandedNav.canStand(0, 74, 0.9), true);
 
     // Only the two glTF Draco decoder assets should be emitted (no standalone non-glTF decoders)
     const dracoWasmFiles = assetFiles.filter((name) => /^draco_decoder-.*\.wasm$/.test(name));

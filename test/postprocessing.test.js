@@ -116,3 +116,173 @@ test('createPostProcessing never upscales bloom above the drawing buffer when de
   assert.equal(bloomPass.renderTargetBright.width, 180);
   assert.equal(bloomPass.renderTargetBright.height, 113);
 });
+
+test('createPostProcessing syncs EffectComposer pixelRatio across high, medium, low, and low-to-high preset transitions', () => {
+  const renderer = createMockRenderer(1.4);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+
+  const { post, bloomPass, setSize } = createPostProcessing(renderer, scene, camera);
+
+  // Start at high (1.4 DPR)
+  setSize(1920, 1080);
+  assert.equal(post.renderTarget1.width, 2688);
+  assert.equal(post.renderTarget1.height, 1512);
+  assert.equal(post.renderTarget2.width, 2688);
+  assert.equal(post.renderTarget2.height, 1512);
+  assert.equal(bloomPass.renderTargetBright.width, 960);
+  assert.equal(bloomPass.renderTargetBright.height, 540);
+
+  // high -> medium (1.0 DPR): composer shrinks from 2688x1512 to 1920x1080, bloom stays 960x540
+  renderer.setPixelRatio(1.0);
+  setSize(1920, 1080);
+  assert.equal(post.renderTarget1.width, 1920);
+  assert.equal(post.renderTarget1.height, 1080);
+  assert.equal(post.renderTarget2.width, 1920);
+  assert.equal(post.renderTarget2.height, 1080);
+  assert.equal(bloomPass.renderTargetBright.width, 960);
+  assert.equal(bloomPass.renderTargetBright.height, 540);
+  assert.equal(bloomPass.renderTargetsHorizontal[0].width, 960);
+  assert.equal(bloomPass.renderTargetsHorizontal[0].height, 540);
+  assert.equal(bloomPass.renderTargetsVertical[0].width, 960);
+  assert.equal(bloomPass.renderTargetsVertical[0].height, 540);
+
+  // medium -> low (0.75 DPR, e.g. low preset with bloom override): composer 1440x810, bloom 720x405
+  renderer.setPixelRatio(0.75);
+  setSize(1920, 1080);
+  assert.equal(post.renderTarget1.width, 1440);
+  assert.equal(post.renderTarget1.height, 810);
+  assert.equal(post.renderTarget2.width, 1440);
+  assert.equal(post.renderTarget2.height, 810);
+  assert.equal(bloomPass.renderTargetBright.width, 720);
+  assert.equal(bloomPass.renderTargetBright.height, 405);
+  assert.equal(bloomPass.renderTargetsHorizontal[0].width, 720);
+  assert.equal(bloomPass.renderTargetsHorizontal[0].height, 405);
+  assert.equal(bloomPass.renderTargetsVertical[0].width, 720);
+  assert.equal(bloomPass.renderTargetsVertical[0].height, 405);
+  const lowInvSize = bloomPass.separableBlurMaterials[0].uniforms.invSize.value;
+  assert.ok(Math.abs(lowInvSize.x - 1 / 720) < 1e-9);
+  assert.ok(Math.abs(lowInvSize.y - 1 / 405) < 1e-9);
+
+  // low -> high (1.4 DPR): composer scales back up to 2688x1512, bloom restores to 960x540
+  renderer.setPixelRatio(1.4);
+  setSize(1920, 1080);
+  assert.equal(post.renderTarget1.width, 2688);
+  assert.equal(post.renderTarget1.height, 1512);
+  assert.equal(post.renderTarget2.width, 2688);
+  assert.equal(post.renderTarget2.height, 1512);
+  assert.equal(bloomPass.renderTargetBright.width, 960);
+  assert.equal(bloomPass.renderTargetBright.height, 540);
+
+  // Direct EffectComposer.setSize still must not re-scale bloom targets by pixelRatio
+  post.setSize(1920, 1080);
+  assert.equal(bloomPass.renderTargetBright.width, 960);
+  assert.equal(bloomPass.renderTargetBright.height, 540);
+});
+
+test('createPostProcessing.dispose frees composer, passes, and all 13 render targets', () => {
+  const renderer = createMockRenderer(1.4);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+
+  const pp = createPostProcessing(renderer, scene, camera);
+  const { post, renderPass, bloomPass, outputPass, setSize, dispose } = pp;
+  assert.equal(typeof dispose, 'function');
+
+  setSize(1920, 1080);
+
+  const allTargets = [
+    post.renderTarget1,
+    post.renderTarget2,
+    bloomPass.renderTargetBright,
+    ...bloomPass.renderTargetsHorizontal,
+    ...bloomPass.renderTargetsVertical,
+  ];
+  assert.equal(allTargets.length, 13);
+
+  let disposedTargets = 0;
+  for (const rt of allTargets) {
+    rt.addEventListener('dispose', () => {
+      disposedTargets += 1;
+    });
+  }
+
+  const calls = [];
+  const origPostDispose = post.dispose.bind(post);
+  post.dispose = () => {
+    calls.push('post');
+    origPostDispose();
+  };
+  const origBloomDispose = bloomPass.dispose.bind(bloomPass);
+  bloomPass.dispose = () => {
+    calls.push('bloomPass');
+    origBloomDispose();
+  };
+  const origOutputDispose = outputPass.dispose.bind(outputPass);
+  outputPass.dispose = () => {
+    calls.push('outputPass');
+    origOutputDispose();
+  };
+  const origRenderDispose = renderPass.dispose?.bind(renderPass);
+  renderPass.dispose = () => {
+    calls.push('renderPass');
+    origRenderDispose?.();
+  };
+
+  dispose();
+
+  assert.deepEqual(calls, ['post', 'bloomPass', 'outputPass', 'renderPass']);
+  assert.equal(disposedTargets, 13, 'all 13 post-processing render targets must be disposed');
+});
+
+test('createWorld manages postProcessing lazily and disposes targets when bloom is disabled', () => {
+  const source = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const createWorldStart = source.indexOf('export function createWorld(');
+  assert.ok(createWorldStart !== -1, 'expected createWorld in src/world.js');
+  const createWorldBody = source.slice(createWorldStart);
+
+  // Must not eagerly allocate postProcessing on startup
+  assert.doesNotMatch(
+    createWorldBody,
+    /const\s+postProcessing\s*=\s*createPostProcessing\(/,
+    'createWorld must not eagerly construct postProcessing unconditionally',
+  );
+  assert.match(createWorldBody, /let\s+postProcessing\s*=\s*null;/);
+
+  // resize() must guard postProcessing creation/sizing behind graphics.bloom
+  const resizeMatch = createWorldBody.match(/function resize\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(resizeMatch, 'expected resize() in createWorld');
+  assert.match(
+    resizeMatch[0],
+    /if\s*\(\s*graphics\.bloom\s*\)\s*\{[\s\S]*?postProcessing\.setSize\(width,\s*height\)/,
+    'resize() must only size postProcessing when graphics.bloom is true',
+  );
+
+  // setGraphicsQuality() must dispose postProcessing when bloom is turned off
+  const setQualityMatch = createWorldBody.match(
+    /setGraphicsQuality\(next = \{\}\)\s*\{[\s\S]*?\n {4}\},/,
+  );
+  assert.ok(setQualityMatch, 'expected setGraphicsQuality() in createWorld');
+  assert.match(
+    setQualityMatch[0],
+    /if\s*\(\s*!graphics\.bloom\s*\)\s*\{[\s\S]*?disposePostProcessing\(\)/,
+    'setGraphicsQuality() must dispose postProcessing when bloom is disabled',
+  );
+
+  // renderScene() and captureFrame() must lazily ensure postProcessing when bloom is true
+  const renderSceneMatch = createWorldBody.match(/function renderScene\(dt\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(renderSceneMatch, 'expected renderScene() in createWorld');
+  assert.match(
+    renderSceneMatch[0],
+    /if\s*\(\s*graphics\.bloom\s*\)\s*\{\s*ensurePostProcessing\(\)\.post\.render\(dt\);/,
+  );
+  assert.match(renderSceneMatch[0], /renderer\.render\(scene,\s*camera\)/);
+
+  const captureFrameMatch = createWorldBody.match(/captureFrame\(\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(captureFrameMatch, 'expected captureFrame() in createWorld');
+  assert.match(
+    captureFrameMatch[0],
+    /if\s*\(\s*graphics\.bloom\s*\)\s*\{\s*ensurePostProcessing\(\)\.post\.render\(0\);/,
+  );
+  assert.match(captureFrameMatch[0], /renderer\.render\(scene,\s*camera\)/);
+});

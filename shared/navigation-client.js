@@ -29,6 +29,28 @@ export const {
 
 let loadPromise = null;
 
+export function expandDistrictRegions(district) {
+  const regions = district?.regions;
+  if (!Array.isArray(regions)) return district;
+  if (Array.isArray(district.walks)) {
+    for (let i = 0; i < district.walks.length; i++) {
+      const walk = district.walks[i];
+      if (typeof walk[0] === 'number') {
+        walk[0] = regions[walk[0]];
+      }
+    }
+  }
+  if (Array.isArray(district.quads)) {
+    for (let q = 0; q < district.quads.length; q++) {
+      const quad = district.quads[q];
+      if (typeof quad[0] === 'number') {
+        quad[0] = regions[quad[0]];
+      }
+    }
+  }
+  return district;
+}
+
 export function loadDistrict() {
   if (!loadPromise) {
     loadPromise = fetch(districtUrl)
@@ -39,6 +61,7 @@ export function loadDistrict() {
         return response.json();
       })
       .then((district) => {
+        expandDistrictRegions(district);
         walks = district.walks ?? [];
         quads = district.quads ?? [];
         benches = district.benches ?? [];

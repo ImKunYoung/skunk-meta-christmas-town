@@ -8,14 +8,53 @@ const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const districtJsonPath = path.resolve(rootDir, 'shared/district.json');
 const navigationNodePath = path.resolve(rootDir, 'shared/navigation.js');
 const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js');
+const localeDataModulePath = path.resolve(rootDir, 'src/locale-data.js').replace(/\\/g, '/');
 
 const VIRTUAL_DISTRICT_URL_ID = 'virtual:district-client-url';
 const RESOLVED_VIRTUAL_DISTRICT_URL_ID = '\0virtual:district-client-url';
 const DEV_DISTRICT_PATH = '/assets/district-client.json';
+const VIRTUAL_DISTRICT_KO_URL_ID = 'virtual:district-ko-url';
+const RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID = '\0virtual:district-ko-url';
+const DEV_DISTRICT_KO_PATH = '/assets/district-ko.json';
+const NPC_PROP_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'coffee']);
 const GLTF_DRACO_SUFFIXES = [
   'libs/draco/gltf/draco_decoder.wasm',
   'libs/draco/gltf/draco_wasm_wrapper.js',
 ];
+
+function roundNumber(value, decimals = 2) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return value;
+  const factor = 10 ** decimals;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function roundNumbersDeep(value, decimals = 2) {
+  if (typeof value === 'number') return roundNumber(value, decimals);
+  if (Array.isArray(value)) {
+    return value.map((item) => roundNumbersDeep(item, decimals));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = roundNumbersDeep(v, decimals);
+    }
+    return out;
+  }
+  return value;
+}
+
+function inferNpcRoleSound(role) {
+  if (typeof role !== 'string') return null;
+  if (role.includes('가수')) return 'singer';
+  if (role.includes('기관사') || role.includes('역무원') || role.includes('안내원')) {
+    return 'conductor';
+  }
+  if (role.includes('마트') || role.includes('슈퍼')) return 'market';
+  if (role.includes('코치')) return 'coach';
+  if (role.includes('동굴') || role.includes('천문학자')) return 'crystal';
+  return null;
+}
 
 function findGltfDracoAssetFileNames(bundle) {
   const found = new Map();
@@ -34,6 +73,17 @@ function findGltfDracoAssetFileNames(bundle) {
   return GLTF_DRACO_SUFFIXES.map((suffix) => found.get(suffix)).filter(Boolean);
 }
 
+function findLocaleDataChunkFileName(bundle) {
+  for (const item of Object.values(bundle)) {
+    if (item.type !== 'chunk') continue;
+    const facadeId = item.facadeModuleId?.replace(/\\/g, '/');
+    if (facadeId === localeDataModulePath || item.name === 'locale-data') {
+      return item.fileName;
+    }
+  }
+  return null;
+}
+
 function buildPrunedDistrictAsset() {
   const data = JSON.parse(readFileSync(districtJsonPath, 'utf8'));
   const doorwayCount = Array.isArray(data.entrances) ? data.entrances.length : 0;
@@ -41,10 +91,105 @@ function buildPrunedDistrictAsset() {
   delete data.interiors;
   delete data.spawns;
   data.doorwayCount = doorwayCount;
+
+  const regions = [];
+  const regionIndex = new Map();
+  const internRegion = (name) => {
+    if (typeof name !== 'string') return name;
+    let idx = regionIndex.get(name);
+    if (idx === undefined) {
+      idx = regions.length;
+      regions.push(name);
+      regionIndex.set(name, idx);
+    }
+    return idx;
+  };
+
+  if (Array.isArray(data.walks)) {
+    data.walks = data.walks.map((w) => [
+      internRegion(w[0]),
+      ...w.slice(1).map((v) => roundNumber(v, 2)),
+    ]);
+  }
+  if (Array.isArray(data.quads)) {
+    data.quads = data.quads.map((q) => [
+      internRegion(q[0]),
+      ...q.slice(1).map((v) => roundNumber(v, 2)),
+    ]);
+  }
+  data.regions = regions;
+
+  if (Array.isArray(data.boxes)) {
+    data.boxes = data.boxes.map((box) => box.map((v) => roundNumber(v, 2)));
+  }
+  if (Array.isArray(data.obbs)) {
+    data.obbs = data.obbs.map((obb) =>
+      obb.map((v, idx) => roundNumber(v, idx === 4 || idx === 5 ? 4 : 2)),
+    );
+  }
+  if (Array.isArray(data.circles)) {
+    data.circles = data.circles.map((circle) => circle.map((v) => roundNumber(v, 2)));
+  }
+  if (Array.isArray(data.benches)) {
+    data.benches = roundNumbersDeep(data.benches, 2);
+  }
+  if (Array.isArray(data.spots)) {
+    data.spots = data.spots.map((spot) => {
+      const { name: _name, subtitle: _subtitle, action: _action, ...rest } = spot;
+      return roundNumbersDeep(rest, 2);
+    });
+  }
+
+  const koEvents = {};
+  if (Array.isArray(data.events)) {
+    data.events = data.events.map((ev) => {
+      const { title, detail, ...rest } = ev;
+      if (ev.id !== undefined) {
+        koEvents[ev.id] = { title, detail };
+      }
+      return roundNumbersDeep(rest, 2);
+    });
+  }
+
+  const koNpcs = {};
+  if (Array.isArray(data.npcs)) {
+    data.npcs = data.npcs.map((npc) => {
+      const { role, lines, ...rest } = npc;
+      if (!rest.sound && !NPC_PROP_SOUNDS.has(rest.prop)) {
+        const inferred = inferNpcRoleSound(role);
+        if (inferred) rest.sound = inferred;
+      }
+      if (npc.id !== undefined) {
+        koNpcs[npc.id] = { role, lines };
+      }
+      return roundNumbersDeep(rest, 2);
+    });
+  }
+
+  if (Array.isArray(data.speakers)) {
+    data.speakers = roundNumbersDeep(data.speakers, 2);
+  }
+  if (Array.isArray(data.fountains)) {
+    data.fountains = roundNumbersDeep(data.fountains, 2);
+  }
+  if (data.transit) {
+    data.transit = roundNumbersDeep(data.transit, 2);
+  }
+
   const source = JSON.stringify(data);
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 8);
   const fileName = `assets/district-client-${hash}.json`;
-  return { source, hash, fileName };
+
+  const koSource = JSON.stringify({ npcs: koNpcs, events: koEvents });
+  const koHash = createHash('sha256').update(koSource).digest('hex').slice(0, 8);
+  const koFileName = `assets/district-ko-${koHash}.json`;
+
+  return {
+    source,
+    hash,
+    fileName,
+    ko: { source: koSource, hash: koHash, fileName: koFileName },
+  };
 }
 
 function districtClientPlugin() {
@@ -67,11 +212,19 @@ function districtClientPlugin() {
           fileName: emittedAsset.fileName,
           source: emittedAsset.source,
         });
+        this.emitFile({
+          type: 'asset',
+          fileName: emittedAsset.ko.fileName,
+          source: emittedAsset.ko.source,
+        });
       }
     },
     resolveId(source, importer) {
       if (source === VIRTUAL_DISTRICT_URL_ID) {
         return RESOLVED_VIRTUAL_DISTRICT_URL_ID;
+      }
+      if (source === VIRTUAL_DISTRICT_KO_URL_ID) {
+        return RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID;
       }
       if (importer && !importer.startsWith('\0') && source.includes('navigation.js')) {
         const resolved = path.resolve(path.dirname(importer), source);
@@ -89,6 +242,13 @@ function districtClientPlugin() {
             : DEV_DISTRICT_PATH;
         return `export default ${JSON.stringify(url)};`;
       }
+      if (id === RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID) {
+        const url =
+          command === 'build' && emittedAsset
+            ? `${base}${emittedAsset.ko.fileName}`
+            : DEV_DISTRICT_KO_PATH;
+        return `export default ${JSON.stringify(url)};`;
+      }
       return null;
     },
     configureServer(server) {
@@ -98,6 +258,13 @@ function districtClientPlugin() {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.end(source);
+      });
+      server.middlewares.use(DEV_DISTRICT_KO_PATH, (_req, res) => {
+        const { ko } = buildPrunedDistrictAsset();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(ko.source);
       });
     },
     transformIndexHtml: {
@@ -110,7 +277,7 @@ function districtClientPlugin() {
           emittedAsset?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
-        return preloadFileNames.map((fileName) => ({
+        const tags = preloadFileNames.map((fileName) => ({
           tag: 'link',
           attrs: {
             rel: 'preload',
@@ -120,6 +287,19 @@ function districtClientPlugin() {
           },
           injectTo: 'head',
         }));
+        const localeDataFileName = findLocaleDataChunkFileName(ctx.bundle);
+        if (localeDataFileName) {
+          tags.push({
+            tag: 'link',
+            attrs: {
+              rel: 'modulepreload',
+              crossorigin: true,
+              href: `${base}${localeDataFileName}`,
+            },
+            injectTo: 'head',
+          });
+        }
+        return tags;
       },
     },
   };

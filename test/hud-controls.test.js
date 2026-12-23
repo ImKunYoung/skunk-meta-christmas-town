@@ -1937,3 +1937,97 @@ test('updateRosterRowVoice in src/main.js routes muteButton and blockButton thro
     'updateRosterRowVoice must not swap row.blockButton labels to Unblock alongside aria-pressed',
   );
 });
+
+test('overlayManager.hasRenderPausingOverlay returns true only when a pausesWorldRender overlay is open', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
+  const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const presence = createMockElement('details', { id: 'presence-card' });
+  const presenceSummary = presence.addChild(createMockElement('summary', { interactive: true }));
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const navPad = createMockElement('div', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+
+  const doc = createMockDoc([
+    canvas,
+    roomSwitcher,
+    presence,
+    audioSettings,
+    navPad,
+    mapModal,
+    helpModal,
+  ]);
+  const manager = createHudOverlayManager({ doc, canvas });
+
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    isDetails: true,
+  });
+  manager.register('presence', { element: presence, trigger: presenceSummary, isDetails: true });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+  manager.register('nav-pad', {
+    element: navPad,
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+  manager.register('district-map', {
+    element: mapModal,
+    pausesWorldRender: true,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+  manager.register('controls-help', {
+    element: helpModal,
+    pausesWorldRender: true,
+    isOpen: () => !helpModal.hidden,
+    open: () => {
+      helpModal.hidden = false;
+    },
+    close: () => {
+      helpModal.hidden = true;
+    },
+  });
+
+  assert.equal(manager.hasRenderPausingOverlay(), false);
+
+  for (const popoverId of ['room-switcher', 'presence', 'audio-settings', 'nav-pad']) {
+    manager.open(popoverId);
+    assert.equal(manager.hasOpenOverlay(), true);
+    assert.equal(
+      manager.hasRenderPausingOverlay(),
+      false,
+      `${popoverId} must not pause world rendering`,
+    );
+  }
+
+  manager.open('district-map');
+  assert.equal(manager.hasRenderPausingOverlay(), true);
+
+  manager.open('controls-help');
+  assert.equal(manager.hasRenderPausingOverlay(), true);
+
+  manager.close('controls-help', { reason: 'keyboard' });
+  assert.equal(manager.hasRenderPausingOverlay(), false);
+
+  manager.destroy();
+});
