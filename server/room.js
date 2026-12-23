@@ -12,6 +12,7 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
+import { isValidPresenceStatus, normalizePresenceStatus } from '../shared/presence.js';
 import {
   findVehiclePlatform,
   getTransitVehicle,
@@ -41,6 +42,8 @@ const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
 const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
+const STATUS_INTERVAL = 400;
+const STATUS_BURST = 4;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
@@ -119,6 +122,17 @@ function consumeMicToken(peer, now = performance.now()) {
   peer.micRateAt = now;
   if (peer.micTokens < 1) return false;
   peer.micTokens -= 1;
+  return true;
+}
+
+function consumeStatusToken(peer, now = performance.now()) {
+  peer.statusTokens = Math.min(
+    STATUS_BURST,
+    peer.statusTokens + (now - peer.statusRateAt) / STATUS_INTERVAL,
+  );
+  peer.statusRateAt = now;
+  if (peer.statusTokens < 1) return false;
+  peer.statusTokens -= 1;
   return true;
 }
 
@@ -532,6 +546,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       north: peer.player.north,
       floor: peer.player.floor,
       angle: peer.player.angle,
+      status: normalizePresenceStatus(peer.player.status),
       ridingVehicleId: peer.riding?.vehicle?.id ?? null,
       timer,
     });
@@ -582,12 +597,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let pose;
     let id;
     let color;
+    let status = 'active';
     if (record) {
       clearResumeSession(resumeToken);
       resumed = true;
       pose = resolveResumePose(record, existing);
       id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
       color = record.color || pickVisitorColor(existing);
+      status = normalizePresenceStatus(record.status);
     } else {
       pose = invite ? resolveInvitePose(invite, existingPeers, existing) : pickSpawnPose(existing);
       id = randomUUID();
@@ -603,6 +620,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       angle: pose.angle,
       mic: false,
       speaking: false,
+      status,
+      afk: false,
     };
     const idBytes = Buffer.from(player.id, 'ascii');
     const nextResumeToken = randomUUID();
@@ -625,6 +644,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       speakingTokens: SPEAKING_BURST,
       micRateAt: now,
       micTokens: MIC_BURST,
+      statusRateAt: now,
+      statusTokens: STATUS_BURST,
       mic: false,
       voiceAt: -Infinity,
       voiceCredit: 0,
@@ -1135,6 +1156,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;
         broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
+      }
+      if (message.type === 'status') {
+        const hasStatus = Object.hasOwn(message, 'status') && message.status !== undefined;
+        const hasAfk = Object.hasOwn(message, 'afk') && message.afk !== undefined;
+        if (!hasStatus && !hasAfk) return;
+        if (hasStatus && !isValidPresenceStatus(message.status)) return;
+        if (hasAfk && typeof message.afk !== 'boolean') return;
+        const nextStatus = hasStatus ? message.status : peer.player.status;
+        const nextAfk = hasAfk ? message.afk : peer.player.afk;
+        if (peer.player.status === nextStatus && peer.player.afk === nextAfk) return;
+        if (!consumeStatusToken(peer)) return;
+        peer.player.status = nextStatus;
+        peer.player.afk = nextAfk;
+        broadcast({
+          type: 'status',
+          id: peer.player.id,
+          status: peer.player.status,
+          afk: peer.player.afk,
+        });
       }
     });
   });

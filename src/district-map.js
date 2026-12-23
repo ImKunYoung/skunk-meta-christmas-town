@@ -1,4 +1,5 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
+import { resolveEffectivePresence } from '../shared/presence.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 
@@ -15,6 +16,40 @@ function formatLocalizedElevation(floor) {
   const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
   const sign = rounded > 0 ? '+' : '';
   return t('map.elevation', { value: `${sign}${rounded.toFixed(1)}` });
+}
+
+function visitorPresenceInfo(player) {
+  const effective = resolveEffectivePresence(player?.status, player?.afk);
+  if (effective === 'busy') {
+    return {
+      effective,
+      badgeText: t('presence.busy'),
+      detailText: t('map.visitorStatusBusy'),
+      detailTone: 'visitor-busy',
+    };
+  }
+  if (effective === 'away') {
+    return {
+      effective,
+      badgeText: t('presence.away'),
+      detailText: t('map.visitorStatusAway'),
+      detailTone: 'visitor-away',
+    };
+  }
+  if (effective === 'afk') {
+    return {
+      effective,
+      badgeText: t('presence.afk'),
+      detailText: t('map.visitorStatusAfk'),
+      detailTone: 'visitor-afk',
+    };
+  }
+  return {
+    effective: 'active',
+    badgeText: '',
+    detailText: t('map.visitorStatusActive'),
+    detailTone: 'visitor',
+  };
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -589,6 +624,7 @@ export function createDistrictMap({
   function selectVisitor(player, { center = true } = {}) {
     const dist = localizedDistrict(districtOf(player.x, player.north, player.floor));
     const near = nearestTransitPlatform(player.x, player.north, player.floor, platforms);
+    const presenceInfo = visitorPresenceInfo(player);
     selectPin(
       {
         kind: 'visitor',
@@ -598,8 +634,8 @@ export function createDistrictMap({
         floor: player.floor,
         x: player.x,
         north: player.north,
-        status: t('map.onlineVisitor'),
-        statusTone: 'visitor',
+        status: presenceInfo.detailText,
+        statusTone: presenceInfo.detailTone,
         extra: near
           ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
           : '',
@@ -720,6 +756,9 @@ export function createDistrictMap({
         selectedPin.district = localizedDistrict(
           districtOf(tracked.x, tracked.north, tracked.floor),
         );
+        const presenceInfo = visitorPresenceInfo(tracked);
+        selectedPin.status = presenceInfo.detailText;
+        selectedPin.statusTone = presenceInfo.detailTone;
         const near = nearestTransitPlatform(tracked.x, tracked.north, tracked.floor, platforms);
         selectedPin.extra = near
           ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
@@ -826,24 +865,42 @@ export function createDistrictMap({
       const ul = document.createElement('ul');
       ul.className = 'sidebar-items';
       for (const player of group.entries) {
+        const presenceInfo = visitorPresenceInfo(player);
         const li = document.createElement('li');
+        li.dataset.presence = presenceInfo.effective;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'visitor-card-btn';
+        btn.dataset.presence = presenceInfo.effective;
         const left = document.createElement('span');
         left.className = 'visitor-card-main';
         const dot = document.createElement('span');
         dot.className = 'roster-dot';
+        dot.dataset.presence = presenceInfo.effective;
         dot.style.setProperty('--avatar-color', player.color);
         const info = document.createElement('span');
         info.className = 'visitor-card-info';
+        const nameRow = document.createElement('span');
+        nameRow.className = 'visitor-card-name-row';
         const nameEl = document.createElement('span');
         nameEl.className = 'visitor-card-name';
         nameEl.textContent = `${player.name}${player.own ? t('hud.youSuffix') : ''}`;
+        nameRow.append(nameEl);
+        if (presenceInfo.badgeText) {
+          const badge = document.createElement('span');
+          badge.className = 'presence-badge';
+          badge.dataset.presence = presenceInfo.effective;
+          badge.textContent = presenceInfo.badgeText;
+          badge.setAttribute(
+            'aria-label',
+            t('presence.badgeAria', { status: presenceInfo.badgeText }),
+          );
+          nameRow.append(badge);
+        }
         const elevEl = document.createElement('span');
         elevEl.className = 'visitor-card-sub';
         elevEl.textContent = formatLocalizedElevation(player.floor);
-        info.append(nameEl, elevEl);
+        info.append(nameRow, elevEl);
         left.append(dot, info);
         const status = document.createElement('span');
         status.className = 'visitor-card-status';

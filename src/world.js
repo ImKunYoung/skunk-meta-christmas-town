@@ -1028,6 +1028,8 @@ export function createWorld(canvas, names) {
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
+      actors.refreshLocale();
+      localAvatar?.refreshLocale?.();
     },
     async load(pendingCity = preloadCity(), onProgress) {
       const { draco, promise, setProgressListener } = pendingCity;
@@ -1096,6 +1098,12 @@ export function createWorld(canvas, names) {
     },
     setVoice(id, state) {
       actors.setVoice(id, state);
+    },
+    setPresence(id, state) {
+      actors.setPresence(id, state);
+    },
+    setLocalPresence(state) {
+      localAvatar?.setPresence?.(state);
     },
     showBubble(id, text, kind = 'chat') {
       actors.showBubble(id, text, kind);
