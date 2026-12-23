@@ -750,3 +750,429 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
 });
+
+test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
+  timeout: 90_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 400 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    window.micRecoveryProbe = {
+      mode: 'denied',
+      attempts: 0,
+      permissionStatus: { state: 'denied', onchange: null },
+    };
+    const probe = window.micRecoveryProbe;
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      probe.attempts++;
+      if (probe.mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (probe.mode === 'noDevice') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return origGetUserMedia(constraints);
+    };
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: {
+        query: async (desc) => {
+          if (desc?.name === 'microphone') return probe.permissionStatus;
+          return { state: 'granted', onchange: null };
+        },
+      },
+    });
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Hector',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    null,
+    { timeout: 15_000 },
+  );
+
+  const readCardState = () =>
+    page.evaluate(() => ({
+      cardHidden: document.getElementById('mic-recovery').hidden,
+      reason: document.getElementById('mic-recovery').dataset.reason,
+      title: document.getElementById('mic-recovery-title').textContent,
+      steps: document.getElementById('mic-recovery-steps').textContent,
+      retryHidden: document.getElementById('mic-retry').hidden,
+      retryText: document.getElementById('mic-retry').textContent,
+      dismissText: document.getElementById('mic-dismiss').textContent,
+      micStatusText: document.getElementById('mic-status').textContent,
+      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+    }));
+
+  assert.equal((await readCardState()).cardHidden, true);
+
+  // 1. Trigger NotAllowedError -> inline recovery card appears with unlock guide, Retry, and Dismiss.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const deniedState = await readCardState();
+  assert.equal(deniedState.reason, 'denied');
+  assert.equal(deniedState.title, 'Microphone permission denied.');
+  assert.match(deniedState.steps, /address bar/i);
+  assert.equal(deniedState.retryHidden, false);
+  assert.equal(deniedState.micStatusText, '');
+
+  if (process.env.MIC_RECOVERY_SCREENSHOT) {
+    await page.screenshot({ path: process.env.MIC_RECOVERY_SCREENSHOT });
+  }
+
+  // 2. Switching locale to Korean re-renders recovery card copy and buttons cleanly.
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  const koState = await readCardState();
+  assert.equal(koState.title, '마이크 권한이 거부되었습니다.');
+  assert.match(koState.steps, /주소창/);
+  assert.equal(koState.retryText, '마이크 다시 시도');
+  assert.equal(koState.dismissText, '닫기');
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  assert.equal((await readCardState()).title, 'Microphone permission denied.');
+
+  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'granted';
+    window.micRecoveryProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 4. NotFoundError shows distinct noDevice guidance, and Dismiss clears it.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'noDevice';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const noDeviceState = await readCardState();
+  assert.equal(noDeviceState.reason, 'noDevice');
+  assert.equal(noDeviceState.title, 'No microphone found.');
+  assert.match(noDeviceState.steps, /Connect a microphone/i);
+  assert.equal(noDeviceState.retryHidden, false);
+  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 5. Retry microphone button re-attempts capture and recovers to Mic on once available.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'denied';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'allow';
+    document.getElementById('mic-retry').click();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+
+  // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(
+    () => document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const unsupportedState = await readCardState();
+  assert.equal(unsupportedState.reason, 'unsupported');
+  assert.equal(unsupportedState.retryHidden, true);
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
+});
+
+test('touch push-to-talk button transmits while held, survives joystick drag, and returns to standby on release or pointercancel', {
+  timeout: 120_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({ fakeMediaDevice: true });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { sent: 0, micPackets: [], moves: 0 };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) {
+        traffic.sent++;
+      } else {
+        try {
+          const packet = JSON.parse(payload);
+          if (packet.type === 'mic') traffic.micPackets.push(packet.enabled);
+          else if (packet.type === 'move') traffic.moves++;
+        } catch {}
+      }
+    });
+  });
+
+  await page.addInitScript(() => {
+    window.touchPttProbe = { tracks: [] };
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await origGetUserMedia(constraints);
+      window.touchPttProbe.tracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+  });
+
+  const touchPtt = page.locator('#touch-ptt');
+  const micModeSelect = page.locator('#mic-mode');
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Sofia',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 28_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    null,
+    { timeout: 25_000 },
+  );
+
+  // In default toggle mode on a touch viewport, #touch-ptt must stay hidden.
+  assert.equal(await touchPtt.isVisible(), false);
+
+  // Open Settings, verify touch-specific PTT option copy, and select push-to-talk.
+  await page.evaluate(() => {
+    document.getElementById('audio-settings').open = true;
+  });
+  const pttOptionText = await micModeSelect.locator('option[value="ptt"]').textContent();
+  assert.match(pttOptionText, /Hold button/i);
+  assert.doesNotMatch(pttOptionText, /Hold B\b/);
+  await page.evaluate(() => {
+    const select = document.getElementById('mic-mode');
+    select.value = 'ptt';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    document.getElementById('audio-settings').open = false;
+  });
+
+  // #touch-ptt should now be visible with >= 44px touch target.
+  await touchPtt.waitFor({ state: 'visible', timeout: 10_000 });
+  const pttBox = await touchPtt.boundingBox();
+  assert.ok(pttBox.width >= 44 && pttBox.height >= 44, 'touch PTT button must be at least 44x44px');
+  assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
+
+  // Press and hold #touch-ptt -> transitions to live and transmits audio frames.
+  const sentBeforeHold = traffic.sent;
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    const rect = btn.getBoundingClientRect();
+    btn.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 11,
+        pointerType: 'touch',
+        button: 0,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+  assert.equal(await touchPtt.getAttribute('data-state'), 'on');
+  assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Talking');
+  await until(() => traffic.sent >= sentBeforeHold + 3);
+  assert.equal(traffic.micPackets.at(-1), true);
+
+  // Simultaneous joystick drag with a second pointerId moves without dropping PTT.
+  const movesBeforeDrag = traffic.moves;
+  await page.evaluate(() => {
+    const stick = document.getElementById('joystick');
+    const rect = stick.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    stick.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 22,
+        pointerType: 'touch',
+        button: 0,
+        clientX: cx,
+        clientY: cy,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    stick.dispatchEvent(
+      new PointerEvent('pointermove', {
+        pointerId: 22,
+        pointerType: 'touch',
+        button: 0,
+        clientX: cx,
+        clientY: cy - 45,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await until(() => traffic.moves > movesBeforeDrag);
+  assert.equal(
+    await touchPtt.getAttribute('aria-pressed'),
+    'true',
+    'joystick drag must not drop touch PTT hold',
+  );
+  await page.evaluate(() => {
+    const stick = document.getElementById('joystick');
+    stick.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 22,
+        pointerType: 'touch',
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  assert.equal(
+    await touchPtt.getAttribute('aria-pressed'),
+    'true',
+    'releasing joystick must not drop touch PTT hold',
+  );
+
+  // Releasing #touch-ptt returns to standby, gates audio frames, and shows touch standby copy.
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 11,
+        pointerType: 'touch',
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
+  assert.equal(traffic.micPackets.at(-1), false);
+  const statusText = await page.locator('#mic-status').textContent();
+  assert.match(statusText, /Hold the mic button to speak/i);
+  assert.doesNotMatch(statusText, /Hold B\b/);
+  const sentAfterRelease = traffic.sent;
+  await delay(200);
+  assert.equal(traffic.sent, sentAfterRelease, 'releasing #touch-ptt must gate outgoing frames');
+
+  // Holding #touch-ptt again and firing pointercancel returns cleanly to standby.
+  const sentBeforeCancelHold = traffic.sent;
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 33,
+        pointerType: 'touch',
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await until(() => traffic.sent >= sentBeforeCancelHold + 2);
+  await page.evaluate(() => {
+    const btn = document.getElementById('touch-ptt');
+    btn.dispatchEvent(
+      new PointerEvent('pointercancel', {
+        pointerId: 33,
+        pointerType: 'touch',
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
+    null,
+    { timeout: 10_000 },
+  );
+  assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
+  const sentAfterCancel = traffic.sent;
+  await delay(200);
+  assert.equal(traffic.sent, sentAfterCancel, 'pointercancel must stop transmitting audio frames');
+
+  // Switching to pad touch mode keeps #touch-ptt visible.
+  await page.evaluate(() => document.getElementById('touch-mode-toggle').click());
+  assert.equal(await page.locator('#touch-controls').getAttribute('data-mode'), 'pad');
+  assert.equal(await touchPtt.isVisible(), true);
+
+  // Switching #mic-mode back to toggle hides #touch-ptt and tears down audio tracks.
+  await page.evaluate(() => {
+    const select = document.getElementById('mic-mode');
+    select.value = 'toggle';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  assert.equal(await touchPtt.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.touchPttProbe.tracks.at(-1)?.readyState), 'ended');
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
+});
