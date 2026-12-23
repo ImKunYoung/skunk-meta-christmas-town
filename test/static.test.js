@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  gunzipSync,
+  constants as zlibConstants,
+} from 'node:zlib';
 import { compressDist } from '../scripts/compress-dist.js';
 import { createCityServer } from '../server/index.js';
 
@@ -109,6 +114,63 @@ test('compressDist creates .br and .gz sidecars only when smaller than raw files
     false,
     'incompressible file should not have .gz sidecar',
   );
+});
+
+test('compressDist compresses text assets at maximum Brotli quality (11)', async (t) => {
+  const distDir = await mkdtemp(join(tmpdir(), 'coco-brotli-quality-test-'));
+  t.after(() => rm(distDir, { recursive: true, force: true }));
+
+  const districts = [
+    'Santa Cecilia Plaza',
+    'Marigold Grand Bridge',
+    'Rivera Workshop',
+    'Ernesto Concert Tower',
+    'Alebrije Courtyard',
+    'Trolley Station North',
+  ];
+  const lines = [];
+  for (let i = 0; i < 160; i += 1) {
+    const district = districts[i % districts.length];
+    const x = ((i * 37) % 240) - 120;
+    const z = ((i * 53) % 180) - 90;
+    const height = 4 + ((i * 19) % 28);
+    lines.push(
+      `export function buildLandmark${i}(scene, options = {}) {`,
+      `  const label = "${district} Sector ${i}";`,
+      `  const coords = { x: ${x}, y: ${(i % 7) * 1.5}, z: ${z}, height: ${height} };`,
+      `  const palette = options.warm ? ["#ffbe55", "#f26b3a", "#3c1b52"] : ["#7ad0f5", "#f5d76e", "#2b1644"];`,
+      `  return scene.register({ id: "landmark-${i}", label, coords, palette, walkable: ${i % 3 !== 0} });`,
+      `}`,
+    );
+  }
+  const raw = Buffer.from(`${lines.join('\n')}\n`);
+  const assetPath = join(distDir, 'bundle.js');
+  await writeFile(assetPath, raw);
+
+  await compressDist(distDir);
+
+  const actualBr = await readFile(`${assetPath}.br`);
+  const expectedQ11 = brotliCompressSync(raw, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY,
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+    },
+  });
+  const q9Br = brotliCompressSync(raw, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+    },
+  });
+
+  assert.deepEqual(actualBr, expectedQ11, 'generated .br should match BROTLI_MAX_QUALITY (11)');
+  assert.ok(
+    actualBr.length < q9Br.length,
+    `expected quality 11 (${actualBr.length} B) to be smaller than quality 9 (${q9Br.length} B)`,
+  );
+  assert.deepEqual(brotliDecompressSync(actualBr), raw);
 });
 
 test('negotiates br, gzip, and identity with original Content-Type and Vary: Accept-Encoding', async (t) => {

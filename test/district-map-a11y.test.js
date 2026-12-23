@@ -316,6 +316,7 @@ function createMockDom() {
         setProperty: (k, v) => props.set(k, String(v)),
         getPropertyValue: (k) => props.get(k) ?? '',
       };
+      this.replaceChildrenCount = 0;
       if (id) byId.set(id, this);
     }
     get parentElement() {
@@ -440,6 +441,7 @@ function createMockDom() {
       this.parentNode?.removeChild(this);
     }
     replaceChildren(...nodes) {
+      this.replaceChildrenCount += 1;
       for (const child of Array.from(this.childNodes)) {
         this.removeChild(child);
       }
@@ -597,13 +599,19 @@ function createMockDom() {
 
   return {
     doc,
+    byId,
     elements: {
       modal,
       closeBtn,
       detailCard,
       detailClose,
       detailWarp,
+      detailWaypoint,
+      modalTransit,
+      modalLandmarks,
       modalVisitors,
+      districtSelect,
+      routeWaypoint,
       tablist,
       tabJournal,
       tabVisitors,
@@ -817,5 +825,140 @@ test('District Map keyed reconciliation preserves focus, exposes .sr-only discov
   } finally {
     setLocale(prevLocale);
     globalThis.document = prevDoc;
+  }
+});
+
+test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, and caps replaceChildren to once per active container', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLocale = getLocale();
+  const { doc, byId, elements } = createMockDom();
+  globalThis.document = doc;
+  globalThis.window = {
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  };
+
+  const resetReplaceCounters = () => {
+    for (const el of byId.values()) {
+      el.replaceChildrenCount = 0;
+    }
+  };
+
+  try {
+    setLocale('en');
+    const selfPlayer = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#f90',
+    };
+    const otherPlayers = new Map([
+      ['p2', { id: 'p2', name: 'Hector', x: 20, north: 30, floor: 0, color: '#0cf' }],
+    ]);
+
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => selfPlayer,
+      getOthers: () => otherPlayers,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    const {
+      modal,
+      modalTransit: transitLayer,
+      modalLandmarks: landmarksLayer,
+      districtSelect,
+      journalList,
+      visitorsList,
+      routeWaypoint,
+      detailWaypoint,
+    } = elements;
+
+    assert.ok(transitLayer.children.length > 0, 'expected transit pins to be rendered');
+    assert.ok(landmarksLayer.children.length > 0, 'expected landmark pins to be rendered');
+
+    const initialTransitPins = [...transitLayer.children];
+    const initialLandmarkPins = [...landmarksLayer.children];
+
+    // Select a landmark pin and set it as the active waypoint so both paths are exercised.
+    initialLandmarkPins[0].click();
+    detailWaypoint.click();
+    const enPinLabel = initialLandmarkPins[0].querySelector('.pin-label').textContent;
+    const enPinAria = initialLandmarkPins[0].getAttribute('aria-label');
+    const enWaypointText = routeWaypoint.textContent;
+
+    // 1. Modal hidden: static pins preserved, labels updated in place, hidden sidebars skipped.
+    modal.hidden = true;
+    resetReplaceCounters();
+    setLocale('ko');
+    map.refreshLocale();
+
+    assert.equal(transitLayer.replaceChildrenCount, 0, 'modal-map-transit must not be rebuilt');
+    assert.equal(landmarksLayer.replaceChildrenCount, 0, 'modal-map-landmarks must not be rebuilt');
+    assert.deepEqual(transitLayer.children, initialTransitPins);
+    assert.deepEqual(landmarksLayer.children, initialLandmarkPins);
+    assert.notEqual(
+      initialLandmarkPins[0].querySelector('.pin-label').textContent,
+      enPinLabel,
+      'landmark pin label should update in place for KO',
+    );
+    assert.notEqual(
+      initialLandmarkPins[0].getAttribute('aria-label'),
+      enPinAria,
+      'landmark pin aria-label should update in place for KO',
+    );
+    assert.notEqual(
+      routeWaypoint.textContent,
+      enWaypointText,
+      'visible corner HUD waypoint label must localize even when modal is hidden',
+    );
+    assert.equal(districtSelect.replaceChildrenCount, 0, 'hidden district filter must be skipped');
+    assert.equal(journalList.replaceChildrenCount, 0, 'hidden journal list must be skipped');
+    assert.equal(visitorsList.replaceChildrenCount, 0, 'hidden visitors list must be skipped');
+    for (const [id, el] of byId) {
+      assert.ok(
+        el.replaceChildrenCount <= 1,
+        `expected at most 1 replaceChildren() on #${id} when modal is hidden, got ${el.replaceChildrenCount}`,
+      );
+    }
+
+    // 2. Modal open: static pins and keyed sidebars preserved in place, active containers cap replaceChildren <= 1.
+    modal.hidden = false;
+    resetReplaceCounters();
+    setLocale('en');
+    map.refreshLocale();
+
+    assert.equal(transitLayer.replaceChildrenCount, 0, 'modal-map-transit must not be rebuilt');
+    assert.equal(landmarksLayer.replaceChildrenCount, 0, 'modal-map-landmarks must not be rebuilt');
+    assert.deepEqual(transitLayer.children, initialTransitPins);
+    assert.deepEqual(landmarksLayer.children, initialLandmarkPins);
+    assert.equal(initialLandmarkPins[0].querySelector('.pin-label').textContent, enPinLabel);
+    assert.equal(initialLandmarkPins[0].getAttribute('aria-label'), enPinAria);
+    assert.equal(routeWaypoint.textContent, enWaypointText);
+    assert.equal(districtSelect.replaceChildrenCount, 1);
+    assert.equal(
+      journalList.replaceChildrenCount,
+      0,
+      'journal list uses keyed reconciliation without replaceChildren()',
+    );
+    assert.equal(
+      visitorsList.replaceChildrenCount,
+      0,
+      'visitors list uses keyed reconciliation without replaceChildren()',
+    );
+    for (const [id, el] of byId) {
+      assert.ok(
+        el.replaceChildrenCount <= 1,
+        `expected at most 1 replaceChildren() on #${id} when modal is open, got ${el.replaceChildrenCount}`,
+      );
+    }
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
