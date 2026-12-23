@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { MESSAGES } from '../src/i18n.js';
-import { createRoomChipReconciler, setRoomSlugErrorState } from '../src/room-switcher.js';
+import {
+  createRoomChipReconciler,
+  setFieldErrorState,
+  setRoomSlugErrorState,
+} from '../src/room-switcher.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -401,4 +405,95 @@ test('.room-switcher-body caps height with internal vertical scroll so footer ba
     /overflow-y:\s*auto/,
     '.room-switcher-body must enable internal vertical scrolling',
   );
+});
+
+test('#join-form provides novalidate, required #visitor-name, and hidden role="alert" #visitor-name-error', () => {
+  const formMatch = indexHtml.match(/<form\b[^>]*id="join-form"[^>]*>[\s\S]*?<\/form>/);
+  assert.ok(formMatch, 'expected #join-form in index.html');
+  const formOpenTag = formMatch[0].match(/<form\b[^>]*>/)[0];
+  assert.match(formOpenTag, /\bnovalidate\b/, '#join-form must include novalidate');
+
+  const inputMatch = formMatch[0].match(/<input\b[^>]*id="visitor-name"[^>]*>/);
+  assert.ok(inputMatch, 'expected #visitor-name inside #join-form');
+  assert.match(inputMatch[0], /\brequired\b/, '#visitor-name must keep required attribute');
+
+  const errorMatch = formMatch[0].match(/<p\b[^>]*id="visitor-name-error"[^>]*>/);
+  assert.ok(errorMatch, 'expected #visitor-name-error inside #join-form');
+  assert.match(errorMatch[0], /\brole="alert"/, '#visitor-name-error must have role="alert"');
+  assert.match(errorMatch[0], /\bhidden\b/, '#visitor-name-error must start hidden');
+
+  assert.match(
+    styleCss,
+    /\.entry-field-error\s*\{[^}]*color:\s*#ffb9a8/i,
+    'src/style.css must style .entry-field-error with #ffb9a8 text',
+  );
+  assert.match(
+    styleCss,
+    /\.entry-field input\[aria-invalid="true"\]\s*\{[^}]*border-color:/,
+    'src/style.css must add an aria-invalid border accent on .entry-field input',
+  );
+});
+
+test('src/main.js wires setFieldErrorState and input-clear listener for #visitor-name', () => {
+  const submitMatch = mainSrc.match(
+    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+  );
+  assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
+  const handlerBody = submitMatch[0];
+
+  const guardIdx = handlerBody.indexOf('if (socket || entryButton.disabled) return;');
+  const emptyCheckIdx = handlerBody.indexOf('if (!name)');
+  assert.ok(guardIdx !== -1, 'submit handler must guard socket || entryButton.disabled');
+  assert.ok(emptyCheckIdx !== -1, 'submit handler must check !name');
+  assert.ok(
+    guardIdx < emptyCheckIdx,
+    'socket || entryButton.disabled guard must run before empty name validation',
+  );
+
+  assert.match(handlerBody, /setFieldErrorState\(\s*\{[\s\S]*?input:\s*visitorName/);
+  assert.match(handlerBody, /errorEl:\s*visitorNameError/);
+  assert.match(handlerBody, /t\('arrival\.nameRequired'\)/);
+  assert.match(handlerBody, /visitorName\.focus\(\)/);
+  assert.match(mainSrc, /visitorName\.addEventListener\(\s*['"]input['"]/);
+
+  assert.ok(MESSAGES.en['arrival.nameRequired'], 'expected EN arrival.nameRequired translation');
+  assert.ok(MESSAGES.ko['arrival.nameRequired'], 'expected KO arrival.nameRequired translation');
+});
+
+test('setFieldErrorState toggles aria-invalid, aria-describedby, and hidden state cleanly', () => {
+  assert.equal(
+    setRoomSlugErrorState,
+    setFieldErrorState,
+    'setRoomSlugErrorState should alias setFieldErrorState',
+  );
+  const { makeEl } = createMockDom();
+  const input = makeEl('input', 'visitor-name');
+  const errorEl = makeEl('p', 'visitor-name-error');
+  errorEl.hidden = true;
+
+  setFieldErrorState({
+    input,
+    errorEl,
+    message: MESSAGES.en['arrival.nameRequired'],
+  });
+  assert.equal(errorEl.hidden, false);
+  assert.equal(errorEl.textContent, MESSAGES.en['arrival.nameRequired']);
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(input.getAttribute('aria-describedby'), 'visitor-name-error');
+
+  setFieldErrorState({
+    input,
+    errorEl,
+    message: MESSAGES.ko['arrival.nameRequired'],
+  });
+  assert.equal(errorEl.hidden, false);
+  assert.equal(errorEl.textContent, MESSAGES.ko['arrival.nameRequired']);
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(input.getAttribute('aria-describedby'), 'visitor-name-error');
+
+  setFieldErrorState({ input, errorEl, message: null });
+  assert.equal(errorEl.hidden, true);
+  assert.equal(errorEl.textContent, '');
+  assert.equal(input.getAttribute('aria-invalid'), null);
+  assert.equal(input.getAttribute('aria-describedby'), null);
 });

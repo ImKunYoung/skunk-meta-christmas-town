@@ -250,12 +250,13 @@
             </div>
           </div>
         </details>
-        <form id="join-form" autocomplete="off">
+        <form id="join-form" autocomplete="off" novalidate>
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
             <input id="visitor-name" name="visitor-name" placeholder="e.g. Marisol" data-i18n-placeholder="arrival.namePlaceholder" maxlength="24" required />
             <button id="join-button" type="submit" disabled><span id="join-button-label" data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
           </div>
+          <p id="visitor-name-error" class="entry-field-error" role="alert" hidden></p>
         </form>
         <div class="entry-loading" id="entry-loading">
           <div class="entry-status-row">
@@ -830,7 +831,7 @@
                 </div>
               </div>
 
-              <div class="map-legend" aria-label="Map legend" data-i18n-aria-label="map.legendAria">
+              <div class="map-legend" role="group" aria-label="Map legend" data-i18n-aria-label="map.legendAria">
                 <div class="map-legend-items">
                   <span class="legend-item"><span class="legend-swatch swatch-walk"></span><span data-i18n="map.legendWalkways">Walkways</span></span>
                   <span class="legend-item"><span class="legend-swatch swatch-sky"></span><span data-i18n="map.legendSkyways">Skyways</span></span>

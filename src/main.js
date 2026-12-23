@@ -88,6 +88,7 @@ import {
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
+import { setFieldErrorState, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 import {
@@ -139,6 +140,7 @@ const hudRoomSummary = get('hud-room-trigger');
 const hudRoomLabel = get('hud-room-label');
 const hudRoomPopoverTitle = get('hud-room-popover-title');
 const visitorName = get('visitor-name');
+const visitorNameError = get('visitor-name-error');
 const roster = get('roster');
 const rosterSearchInput = get('roster-search');
 const rosterSearchClear = get('roster-search-clear');
@@ -727,29 +729,45 @@ function chatMessageKey(entry) {
 
 function renderChatTarget() {
   if (chatTarget) {
+    const dmLabel = t('chat.dmTarget', { name: chatTarget.name });
     chatTargetBar.hidden = false;
     chatTargetBar.style.setProperty('--avatar-color', chatTarget.color);
-    chatTargetLabel.textContent = t('chat.dmTarget', { name: chatTarget.name });
+    chatTargetLabel.textContent = dmLabel;
     chatInput.placeholder = t('chat.dmInputPlaceholder', { name: chatTarget.name });
+    chatInput.setAttribute('aria-label', dmLabel);
   } else {
     chatTargetBar.hidden = true;
     chatTargetLabel.textContent = '';
     chatInput.placeholder = t('chat.inputPlaceholder');
+    chatInput.setAttribute('aria-label', t('chat.inputAria'));
   }
 }
 
-function setChatTarget(player) {
+function setChatTarget(player, { announce = false } = {}) {
   if (!player) {
-    clearChatTarget();
+    clearChatTarget({ announce });
     return;
   }
   chatTarget = { id: player.id, name: player.name, color: player.color };
   renderChatTarget();
+  if (announce) {
+    announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    });
+  }
 }
 
-function clearChatTarget() {
+function clearChatTarget({ announce = false } = {}) {
+  const hadTarget = chatTarget !== null;
   chatTarget = null;
   renderChatTarget();
+  if (announce && hadTarget) {
+    announcer.announcePolite(t('chat.returnedToPublic'), {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    });
+  }
 }
 
 function startDirectMessage(id) {
@@ -757,7 +775,7 @@ function startDirectMessage(id) {
   if (!target) return;
   const availability = projectVisitorAvailability(target, { blockedPeers });
   if (!availability.canMessage) return;
-  setChatTarget(target);
+  setChatTarget(target, { announce: true });
   setChatOpen(true);
   const details = roster.closest('details');
   if (details) details.open = false;
@@ -901,27 +919,12 @@ function applyLocale() {
       message: t('room.customInvalid'),
     });
   }
-}
-
-function setRoomSlugErrorState({ input, errorEl, message }) {
-  if (message) {
-    if (errorEl) {
-      errorEl.textContent = message;
-      errorEl.hidden = false;
-    }
-    if (input) {
-      input.setAttribute('aria-invalid', 'true');
-      if (errorEl?.id) input.setAttribute('aria-describedby', errorEl.id);
-    }
-    return;
-  }
-  if (errorEl) {
-    errorEl.hidden = true;
-    errorEl.textContent = '';
-  }
-  if (input) {
-    input.removeAttribute('aria-invalid');
-    input.removeAttribute('aria-describedby');
+  if (visitorNameError && !visitorNameError.hidden) {
+    setFieldErrorState({
+      input: visitorName,
+      errorEl: visitorNameError,
+      message: t('arrival.nameRequired'),
+    });
   }
 }
 
@@ -3148,21 +3151,24 @@ function updateRosterRowVoice(row, player) {
     row.quietNote.textContent = t('quiet.unavailableTitle');
   }
   if (row.muteButton) {
-    const label = t('hud.mutePeerAria', { name: player.name });
+    const muteAria = t('hud.mutePeerAria', { name: player.name });
     row.muteButton.hidden = blocked;
-    row.muteButton.setAttribute('aria-pressed', String(state.muted));
-    row.muteButton.setAttribute('aria-label', label);
-    row.muteButton.title = label;
-    if (row.muteLabel) row.muteLabel.textContent = t('hud.mutePeer');
+    syncToggleButton(row.muteButton, {
+      pressed: state.muted,
+      label: row.muteLabel ? t('hud.mutePeer') : undefined,
+      labelEl: row.muteLabel,
+      ariaLabel: muteAria,
+      title: muteAria,
+    });
   }
   if (row.blockButton) {
-    const label = blocked
-      ? t('roster.unblockAria', { name: player.name })
-      : t('roster.blockAria', { name: player.name });
-    row.blockButton.setAttribute('aria-pressed', String(blocked));
-    row.blockButton.setAttribute('aria-label', label);
-    row.blockButton.title = label;
-    row.blockButton.textContent = blocked ? t('roster.unblock') : t('roster.block');
+    const blockAria = t('roster.blockAria', { name: player.name });
+    syncToggleButton(row.blockButton, {
+      pressed: blocked,
+      label: t('roster.block'),
+      ariaLabel: blockAria,
+      title: blockAria,
+    });
   }
   if (row.locateBtn) {
     row.locateBtn.hidden = !canLocate;
@@ -4189,7 +4195,7 @@ function arrive(packet, options = false) {
     chatTarget &&
     (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
   ) {
-    clearChatTarget();
+    clearChatTarget({ announce: true });
   }
   if (Array.isArray(packet.history)) {
     for (const entry of packet.history) {
@@ -4423,6 +4429,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   } else {
     startOccupancyPolling();
   }
+  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
   visitorName.focus({ preventScroll: true });
 }
 
@@ -4828,8 +4835,18 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
 
 get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (socket || entryButton.disabled) return;
   const name = visitorName.value.trim();
-  if (!name || socket || entryButton.disabled) return;
+  if (!name) {
+    setFieldErrorState({
+      input: visitorName,
+      errorEl: visitorNameError,
+      message: t('arrival.nameRequired'),
+    });
+    visitorName.focus();
+    return;
+  }
+  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
   if (roomSlugInput?.value.trim()) {
     if (!applyCustomRoomSlug()) {
       if (roomSwitcher) roomSwitcher.open = true;
@@ -4852,6 +4869,12 @@ get('join-form').addEventListener('submit', (event) => {
   entryButton.disabled = true;
   setEntryStatus('status.openingGate');
   connectRoom(name, { isReconnect: false });
+});
+
+visitorName.addEventListener('input', () => {
+  if ((visitorNameError && !visitorNameError.hidden) || visitorName.hasAttribute('aria-invalid')) {
+    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
+  }
 });
 
 micButton.addEventListener('click', (event) => {
@@ -5075,7 +5098,7 @@ get('leave').addEventListener('click', () => {
 });
 
 chatTargetClear.addEventListener('click', () => {
-  clearChatTarget();
+  clearChatTarget({ announce: true });
   chatInput.focus();
 });
 chatForm.addEventListener('submit', (event) => {
@@ -5295,7 +5318,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
     event.preventDefault();
-    clearChatTarget();
+    clearChatTarget({ announce: true });
     return true;
   }
   if (

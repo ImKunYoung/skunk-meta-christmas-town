@@ -9,6 +9,7 @@ import {
   createSoloBannerController,
   syncToggleButton,
 } from '../src/hud-controls.js';
+import { t } from '../src/i18n-core.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
@@ -1836,5 +1837,103 @@ test('#chat-log is focusable via tabindex="0" and styled with an inset :focus-vi
   assert.match(
     css,
     /#chat-log:focus-visible\s*\{\s*outline:\s*2px solid #ffcf87;\s*outline-offset:\s*-2px;\s*\}/,
+  );
+});
+
+test('roster block and mute toggles keep stable localized labels and Label in Name via syncToggleButton', () => {
+  function createToggleEl() {
+    const attrs = new Map();
+    return {
+      dataset: {},
+      title: '',
+      textContent: '',
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+  }
+
+  for (const locale of ['en', 'ko']) {
+    const playerName = 'Marisol';
+    const blockButton = createToggleEl();
+    const blockLabel = t('roster.block', null, locale);
+    const blockAria = t('roster.blockAria', { name: playerName }, locale);
+
+    for (const blocked of [false, true, false]) {
+      syncToggleButton(blockButton, {
+        pressed: blocked,
+        label: blockLabel,
+        ariaLabel: blockAria,
+        title: blockAria,
+      });
+      assert.equal(blockButton.getAttribute('aria-pressed'), String(blocked));
+      assert.equal(blockButton.textContent, blockLabel);
+      assert.equal(blockButton.getAttribute('aria-label'), blockAria);
+      assert.equal(blockButton.title, blockAria);
+      assert.ok(
+        blockAria.toLowerCase().includes(blockLabel.toLowerCase()),
+        `WCAG 2.5.3 Label in Name: "${blockAria}" must contain "${blockLabel}" (${locale})`,
+      );
+    }
+
+    const muteButton = createToggleEl();
+    const muteLabelEl = { textContent: '' };
+    const muteLabel = t('hud.mutePeer', null, locale);
+    const muteAria = t('hud.mutePeerAria', { name: playerName }, locale);
+
+    for (const muted of [false, true, false]) {
+      syncToggleButton(muteButton, {
+        pressed: muted,
+        label: muteLabel,
+        labelEl: muteLabelEl,
+        ariaLabel: muteAria,
+        title: muteAria,
+      });
+      assert.equal(muteButton.getAttribute('aria-pressed'), String(muted));
+      assert.equal(muteLabelEl.textContent, muteLabel);
+      assert.equal(muteButton.getAttribute('aria-label'), muteAria);
+      assert.equal(muteButton.title, muteAria);
+    }
+  }
+});
+
+test('updateRosterRowVoice in src/main.js routes muteButton and blockButton through syncToggleButton without swapping block labels', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const fnMatch = mainSrc.match(
+    /function updateRosterRowVoice\(row, player\)\s*\{([\s\S]*?)\nfunction syncVisitorMute\(/,
+  );
+  assert.ok(fnMatch, 'expected updateRosterRowVoice in src/main.js');
+  const body = fnMatch[1];
+
+  assert.match(
+    body,
+    /if\s*\(row\.muteButton\)\s*\{[\s\S]*?syncToggleButton\(\s*row\.muteButton,/,
+    'row.muteButton must be updated via syncToggleButton',
+  );
+  assert.match(
+    body,
+    /if\s*\(row\.blockButton\)\s*\{[\s\S]*?syncToggleButton\(\s*row\.blockButton,/,
+    'row.blockButton must be updated via syncToggleButton',
+  );
+  assert.match(
+    body,
+    /label:\s*t\('roster\.block'\)/,
+    'row.blockButton must keep stable roster.block visible text',
+  );
+  assert.match(
+    body,
+    /t\('roster\.blockAria',\s*\{\s*name:\s*player\.name\s*\}\)/,
+    'row.blockButton must keep stable roster.blockAria accessible name',
+  );
+  assert.doesNotMatch(
+    body,
+    /roster\.unblock|roster\.unblockAria/,
+    'updateRosterRowVoice must not swap row.blockButton labels to Unblock alongside aria-pressed',
   );
 });
