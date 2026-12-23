@@ -7,9 +7,8 @@ import {
 } from '../shared/invite.js';
 import {
   benches,
-  canStand,
   events,
-  floorAt,
+  findStandableOffset,
   loadDistrict,
   moveFloor,
   RUN_SPEED,
@@ -27,6 +26,12 @@ import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import {
+  GRAPHICS_STORAGE_KEYS,
+  parseGraphicsBloom,
+  parseGraphicsPreset,
+  resolveGraphicsSettings,
+} from './graphics.js';
 import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
   getLocale,
@@ -47,6 +52,7 @@ import {
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
+import { createLookController } from './look.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
@@ -133,6 +139,11 @@ const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
 const micStatus = get('mic-status');
+const micRecovery = get('mic-recovery');
+const micRecoveryTitle = get('mic-recovery-title');
+const micRecoverySteps = get('mic-recovery-steps');
+const micRetryButton = get('mic-retry');
+const micDismissButton = get('mic-dismiss');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
@@ -154,7 +165,10 @@ const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
+const graphicsPresetSelect = get('graphics-preset');
+const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
+const promptStatus = get('prompt-status');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
 const webglNotice = get('webgl-notice');
@@ -262,6 +276,11 @@ const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
+let graphicsSettings = resolveGraphicsSettings({
+  preset: savedGraphicsPreset,
+  bloom: parseGraphicsBloom(readStorage(GRAPHICS_STORAGE_KEYS.bloom), savedGraphicsPreset),
+});
 let world;
 let socket;
 let voice;
@@ -271,6 +290,7 @@ let micMessage = '';
 let micMessageKey = null;
 let voiceBlocked = false;
 let dirty = false;
+let positionDirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
 let lastEmote = -Infinity;
@@ -290,10 +310,10 @@ let activeActionIndex = -1;
 let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
+let lastPromptAnnouncement = '';
 let lastEtaText = '';
 let lastMarkerCx = '';
 let lastMarkerCy = '';
-let lastAimTransform = '';
 let lastInteractionCheck = 0;
 let lastWheelCycle = 0;
 let lastRideMoveHintAt = -Infinity;
@@ -464,7 +484,6 @@ function applyLocale() {
   showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
-  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
@@ -474,7 +493,7 @@ function applyLocale() {
   lastPromptKey = '';
   lastEtaText = '';
   if (self) {
-    updatePresence();
+    updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
   } else {
@@ -484,31 +503,7 @@ function applyLocale() {
   }
   districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
-  districtMap?.refreshLocale?.();
   updateInvitePreview();
-}
-
-function hasStandableNear(x, north, nearFloor) {
-  const centerFloor = floorAt(x, north, nearFloor);
-  if (
-    centerFloor !== undefined &&
-    Math.abs(centerFloor - nearFloor) <= 1.5 &&
-    canStand(x, north, centerFloor)
-  ) {
-    return centerFloor;
-  }
-  for (const r of [0.9, 1.85, 3.0]) {
-    for (let i = 0; i < 8; i++) {
-      const theta = (i * Math.PI * 2) / 8;
-      const cx = x + Math.sin(theta) * r;
-      const cn = north + Math.cos(theta) * r;
-      const cf = floorAt(cx, cn, nearFloor);
-      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
-        return cf;
-      }
-    }
-  }
-  return undefined;
 }
 
 function resolveInvitePreview(invite) {
@@ -531,7 +526,11 @@ function resolveInvitePreview(invite) {
     Number.isFinite(invite.north) &&
     Number.isFinite(invite.floor)
   ) {
-    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    const validFloor = findStandableOffset(invite.x, invite.north, invite.floor, {
+      radii: [0, 0.9, 1.85, 3.0],
+      angles: 8,
+      maxFloorDelta: 1.5,
+    })?.floor;
     if (validFloor !== undefined) {
       const area = regionAt(invite.x, invite.north, validFloor)?.[0];
       if (area) {
@@ -703,8 +702,14 @@ async function refreshMicDevices() {
   }
 }
 
+function syncGraphicsControls() {
+  if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
+  if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
+}
+
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+syncGraphicsControls();
 updateMicHint();
 
 function updateVoiceButton() {
@@ -714,9 +719,18 @@ function updateVoiceButton() {
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
 }
 
+const MIC_RECOVERY_GUIDES = {
+  'voice.denied': 'voice.deniedGuide',
+  'voice.noDevice': 'voice.noDeviceGuide',
+  'voice.failed': 'voice.failedGuide',
+  'voice.disconnected': 'voice.disconnectedGuide',
+  'voice.unsupported': 'voice.unsupportedGuide',
+};
+
 function renderMicStatus() {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -724,11 +738,26 @@ function renderMicStatus() {
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
+    const guideKey = micMessageKey ? MIC_RECOVERY_GUIDES[micMessageKey] : null;
+    if (guideKey) {
+      const steps = t(guideKey);
+      delete micStatus.dataset.tone;
+      micStatus.textContent = '';
+      micRecoveryTitle.textContent = activeMicMessage;
+      micRecoverySteps.textContent = steps;
+      micRetryButton.hidden = micMessageKey === 'voice.unsupported';
+      micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
+      micRecovery.hidden = false;
+      announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
+      return;
+    }
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
+  micRecovery.hidden = true;
   if (micState === 'on') {
     const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
@@ -925,6 +954,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
     spotAction.hidden = true;
     spotAction.replaceChildren();
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
+    if (lastPromptAnnouncement !== '') {
+      lastPromptAnnouncement = '';
+      promptStatus.textContent = '';
+    }
     return;
   }
   spotAction.replaceChildren();
@@ -940,18 +974,35 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 
   if (total > 1) {
     spotCycle.replaceChildren();
-    if (!isTouch) {
-      const tabKbd = document.createElement('kbd');
-      tabKbd.textContent = 'Tab';
-      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    const cycleLabel = document.createElement('span');
+    cycleLabel.textContent = t('prompt.nextCycle', { index: index + 1, total });
+    const cycleIcon = document.createElement('span');
+    cycleIcon.setAttribute('aria-hidden', 'true');
+    cycleIcon.textContent = '⟳';
+    spotCycle.append(cycleLabel, ' ', cycleIcon);
+    if (characterShortcutsEnabled && !isTouch) {
+      const qKbd = document.createElement('kbd');
+      qKbd.textContent = 'Q';
+      spotCycle.append(' ', qKbd);
+      spotCycle.setAttribute('aria-keyshortcuts', 'q');
     } else {
-      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
+      spotCycle.removeAttribute('aria-keyshortcuts');
     }
     spotCycle.hidden = false;
   } else {
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
   }
   promptBar.hidden = false;
+
+  const nextAnnouncement =
+    total > 1
+      ? t('prompt.statusOf', { label: action.label, index: index + 1, total })
+      : action.label;
+  if (nextAnnouncement !== lastPromptAnnouncement) {
+    lastPromptAnnouncement = nextAnnouncement;
+    promptStatus.textContent = nextAnnouncement;
+  }
 }
 
 function cycleAction(delta = 1) {
@@ -1313,6 +1364,8 @@ function triggerInteraction() {
     world.setSitting(true, act.bench.yaw);
     self.angle = act.bench.yaw;
     dirty = true;
+    lookController.syncAimMarker();
+    districtMap.syncSelf({ positionChanged: false });
     world.celebrate('lanterns', self.x, self.north, self.floor);
     playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
     const locBench = localizeBench(act.bench);
@@ -1437,6 +1490,17 @@ const districtMap = createDistrictMap({
     showToast(t('toast.waypointReachedTitle'), target.title);
   },
   onTeleport: requestTeleport,
+});
+
+const lookController = createLookController({
+  getSelf: () => self,
+  getWorld: () => world,
+  hud,
+  mapAim,
+  onHeadingChanged: () => {
+    dirty = true;
+    districtMap.syncSelf({ positionChanged: false });
+  },
 });
 
 const overlayManager = createHudOverlayManager({
@@ -1767,7 +1831,7 @@ function scheduleRosterRefresh() {
   }
 }
 
-function updatePresence() {
+function updatePresence({ syncMap = true } = {}) {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
@@ -1818,7 +1882,7 @@ function updatePresence() {
       }
     }
   }
-  districtMap.syncVisitors();
+  if (syncMap) districtMap.syncVisitors();
 }
 
 async function copyInviteLink() {
@@ -1978,11 +2042,7 @@ function updatePlace() {
     lastMarkerCy = northing;
     mapMarker.setAttribute('cy', northing);
   }
-  const aimTransform = `translate(${easting} ${northing}) rotate(${((-self.angle * 180) / Math.PI).toFixed(1)})`;
-  if (aimTransform !== lastAimTransform) {
-    lastAimTransform = aimTransform;
-    mapAim.setAttribute('transform', aimTransform);
-  }
+  lookController.syncAimMarker();
   districtMap.syncSelf();
   updateRosterRowArea(self, true, resolvedArea);
   checkInteractions();
@@ -2200,8 +2260,9 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
   lastRideMoveHintAt = -Infinity;
   lastMarkerCx = '';
   lastMarkerCy = '';
-  lastAimTransform = '';
+  lookController.reset();
   dirty = false;
+  positionDirty = false;
   lastMove = 0;
   place = undefined;
   setPrompt(null);
@@ -2251,7 +2312,7 @@ function arrive(packet, isReconnect = false) {
       say(entry, { fromHistory: true });
     }
   }
-  hud.dataset.pitch = world.pitch.toFixed(3);
+  lookController.syncPitch();
   updatePresence();
   updatePlace();
   districtMap.syncProgress();
@@ -2385,6 +2446,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  micMessage = '';
+  micMessageKey = null;
   updateVoiceButton();
   renderMicStatus();
   sessionName = '';
@@ -2440,6 +2503,16 @@ function connectRoom(name, { isReconnect = false } = {}) {
       onSpeaking(speaking) {
         if (speaking) markLocalActivity();
         if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+      onPermissionChange(state) {
+        if (state === 'granted' && micMessageKey === 'voice.denied') {
+          micMessage = '';
+          micMessageKey = null;
+          renderMicStatus();
+          announcer.announcePolite(t('voice.permissionRestored'), {
+            dedupeKey: 'mic-permission',
+          });
+        }
       },
     });
     voice.setVolume(voiceVolume);
@@ -2570,6 +2643,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
         world.setSitting(false);
         navInput.pendingWalk = null;
         dirty = false;
+        positionDirty = false;
         lastMove = performance.now();
         self.x = packet.x;
         self.north = packet.north;
@@ -2667,6 +2741,16 @@ micButton.addEventListener('click', (event) => {
   void voice?.toggle();
   releaseHudFocus(event);
 });
+micRetryButton.addEventListener('click', (event) => {
+  void voice?.toggle();
+  releaseHudFocus(event);
+});
+micDismissButton.addEventListener('click', (event) => {
+  micMessage = '';
+  micMessageKey = null;
+  renderMicStatus();
+  releaseHudFocus(event);
+});
 audioButton.addEventListener('click', (event) => {
   cocoAudio.toggleMute();
   updateAudioButton();
@@ -2712,6 +2796,23 @@ micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   void voice?.setInputDevice(savedMicDeviceId);
+});
+graphicsPresetSelect?.addEventListener('change', () => {
+  const preset = parseGraphicsPreset(graphicsPresetSelect.value);
+  graphicsSettings = resolveGraphicsSettings({ preset });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.preset, graphicsSettings.preset);
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
+});
+graphicsBloomInput?.addEventListener('change', () => {
+  graphicsSettings = resolveGraphicsSettings({
+    preset: graphicsSettings.preset,
+    bloom: graphicsBloomInput.checked,
+  });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshMicDevices();
@@ -2850,10 +2951,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
-  isCanvasFocusedOrLocked: () =>
-    document.activeElement === canvas || document.pointerLockElement === canvas,
   overlayManager,
-  isRiding: () => Boolean(riding),
   getActionCount: () => actionCandidates.length,
   cycleAction,
   emoteKeys: EMOTE_KEYS,
@@ -3120,6 +3218,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 }
 
 function releaseLook() {
+  lookController.clearPending();
   if (drag) {
     const { id } = drag;
     drag = undefined;
@@ -3128,33 +3227,12 @@ function releaseLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
-function syncLook(updateMap = false) {
-  if (!self) return;
-  hud.dataset.pitch = world.pitch.toFixed(3);
-  if (world.selfieOrbit) return;
-  if (self.angle !== world.yaw) {
-    self.angle = world.yaw;
-    dirty = true;
-    if (updateMap) updatePlace();
-    else checkInteractions();
-  }
-}
-
 function applyTurn(dYaw, dPitch = 0) {
-  if (!self) return;
-  world.turnBy(dYaw, dPitch);
-  syncLook(true);
+  lookController.applyTurn(dYaw, dPitch);
 }
 
 function resetCameraPitch() {
-  if (!self) return;
-  world.resetPitch();
-  hud.dataset.pitch = world.pitch.toFixed(3);
-}
-
-function aim(dx, dy) {
-  world.look(dx, dy);
-  syncLook(true);
+  lookController.resetPitch();
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -3177,11 +3255,13 @@ document.addEventListener('pointerlockchange', () => {
   lookHint.textContent = t(lookHintKey);
 });
 document.addEventListener('mousemove', (event) => {
-  if (self && document.pointerLockElement === canvas) aim(event.movementX, event.movementY);
+  if (self && document.pointerLockElement === canvas) {
+    lookController.queuePointerLook(event.movementX, event.movementY);
+  }
 });
 canvas.addEventListener('pointermove', (event) => {
   if (!self || drag?.id !== event.pointerId || document.pointerLockElement === canvas) return;
-  aim(event.clientX - drag.x, event.clientY - drag.y);
+  lookController.queuePointerLook(event.clientX - drag.x, event.clientY - drag.y);
   drag.x = event.clientX;
   drag.y = event.clientY;
 });
@@ -3314,6 +3394,7 @@ function walk(dt, time) {
       self.floor = nextFloor;
       dirty = true;
       markLocalActivity({ throttle: true });
+      positionDirty = true;
       cocoAudio.stepMovement(moved, place, isRunning);
       if (!hasManualMove && navInput.pendingWalk) {
         navInput.pendingWalk.remaining -= distance;
@@ -3328,21 +3409,28 @@ function walk(dt, time) {
     socket.send(JSON.stringify({ type: 'move', x, north, angle }));
     dirty = false;
     lastMove = time;
-    updatePlace();
+    if (positionDirty) {
+      positionDirty = false;
+      updatePlace();
+    }
   }
 }
 
 function applyContinuousLook(dt) {
-  if (!dt) return;
+  if (!dt) {
+    lookController.flushFrame();
+    return;
+  }
   const yawDir =
     Number(keys.has('ArrowRight') || navInput.held.has('turn-right')) -
     Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
   const pitchDir =
     Number(keys.has('PageUp') || navInput.held.has('look-up')) -
     Number(keys.has('PageDown') || navInput.held.has('look-down'));
-  if (yawDir || pitchDir) {
-    applyTurn(yawDir * HOLD_YAW_SPEED * dt, pitchDir * HOLD_PITCH_SPEED * dt);
-  }
+  lookController.flushFrame({
+    yawDelta: yawDir * HOLD_YAW_SPEED * dt,
+    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt,
+  });
 }
 
 // The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
@@ -3498,6 +3586,7 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
+      world.setGraphicsQuality(graphicsSettings);
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
         onContextRestored: resumeRenderLoop,
