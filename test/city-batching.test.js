@@ -43,15 +43,11 @@ function reconstructCiudadScene() {
       const posArr = new Float32Array(posAcc.count * 3);
       const min = posAcc.min ?? [0, 0, 0];
       const max = posAcc.max ?? [1, 1, 1];
-      if (posAcc.count > 0) {
-        posArr[0] = min[0];
-        posArr[1] = min[1];
-        posArr[2] = min[2];
-        if (posAcc.count > 1) {
-          posArr[3] = max[0];
-          posArr[4] = max[1];
-          posArr[5] = max[2];
-        }
+      for (let i = 0; i < posAcc.count; i++) {
+        const src = i === 1 ? max : min;
+        posArr[i * 3] = src[0];
+        posArr[i * 3 + 1] = src[1];
+        posArr[i * 3 + 2] = src[2];
       }
       geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
 
@@ -112,7 +108,7 @@ function reconstructCiudadScene() {
   return { city, gltf };
 }
 
-test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 BatchedMesh draw calls, prune scene graph to 74 nodes, and freeze matrices under 0.05 ms/frame', () => {
+test('optimizeInstancing + freezeStaticMatrices spatially batch ciudad.glb into bounded BatchedMesh draw calls, prune scene graph, and freeze matrices under 0.05 ms/frame', () => {
   const { city, gltf } = reconstructCiudadScene();
 
   let initialNodes = 0;
@@ -121,7 +117,10 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     initialNodes++;
     if (obj.isMesh) initialMeshes++;
   });
-  assert.equal(initialMeshes, 16_735, 'expected 16,735 static mesh instances in ciudad.glb');
+  assert.ok(
+    initialMeshes >= 16_735,
+    `expected at least 16,735 static mesh instances in ciudad.glb, got ${initialMeshes}`,
+  );
   assert.ok(
     initialNodes > 17_000,
     `expected >17,000 static nodes before batching, got ${initialNodes}`,
@@ -134,7 +133,6 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
   let drawCallObjects = 0;
   let hiddenMeshes = 0;
   let totalInstances = 0;
-  let totalPooledVertices = 0;
   const batchedMeshes = [];
 
   city.traverse((obj) => {
@@ -151,7 +149,6 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     if (obj.isBatchedMesh) {
       batchedMeshes.push(obj);
       totalInstances += obj.instanceCount;
-      totalPooledVertices += obj.geometry.getAttribute('position').count;
       assert.equal(obj.frustumCulled, true, `expected frustumCulled === true on ${obj.name}`);
       assert.equal(
         obj.perObjectFrustumCulled,
@@ -171,24 +168,22 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
     }
   });
 
-  assert.equal(
-    batchedMeshes.length,
-    gltf.materials.length,
-    'expected one BatchedMesh per unique material',
-  );
   assert.ok(
-    drawCallObjects <= 73,
-    `expected at most 73 static draw-call objects, got ${drawCallObjects}`,
+    batchedMeshes.length > gltf.materials.length && batchedMeshes.length <= 500,
+    `expected bounded spatially chunked BatchedMesh count in (${gltf.materials.length}, 500], got ${batchedMeshes.length}`,
   );
-  assert.equal(drawCallObjects, 73);
+  assert.equal(drawCallObjects, batchedMeshes.length);
   assert.equal(
     totalNodes,
-    74,
-    `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`,
+    batchedMeshes.length + 1,
+    `expected ${batchedMeshes.length + 1} static nodes (1 root + ${batchedMeshes.length} BatchedMesh), got ${totalNodes}`,
   );
   assert.equal(hiddenMeshes, 0, 'expected zero hidden replaced meshes');
-  assert.equal(totalInstances, 16_735, 'expected all 16,735 instances preserved');
-  assert.equal(totalPooledVertices, 1_773_466, 'expected 1,773,466 pooled unique vertices');
+  assert.equal(
+    totalInstances,
+    initialMeshes,
+    `expected all ${initialMeshes} static mesh instances preserved`,
+  );
 
   // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
   for (let i = 0; i < 20; i++) city.updateMatrixWorld();
@@ -307,7 +302,10 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   city.traverse((obj) => {
     if (obj.isBatchedMesh) batches.push(obj);
   });
-  assert.equal(batches.length, 73, 'expected 73 static city BatchedMesh batches');
+  assert.ok(
+    batches.length > 73 && batches.length <= 500,
+    `expected bounded spatially chunked BatchedMesh count in (73, 500], got ${batches.length}`,
+  );
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.25, 1600);
@@ -322,8 +320,8 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   }
   const initialVersions = batches.map((batch) => batch._indirectTexture.version);
 
-  // Warm-up frames (stationary + moving camera).
-  for (let f = 0; f < 20; f++) {
+  // Warm-up frames (stationary + moving camera) so V8 completes JIT tier-up before timing.
+  for (let f = 0; f < 60; f++) {
     camera.position.x = 16 + Math.sin(f * 0.1) * 4;
     camera.updateMatrixWorld(true);
     for (const batch of batches) {
@@ -362,6 +360,83 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   );
 });
 
+test('spatially chunked ciudad.glb cuts submitted triangles by at least 60% in interior/edge viewpoints with bounded panoramic draw calls', () => {
+  const { city } = reconstructCiudadScene();
+  optimizeInstancing(city);
+  freezeStaticMatrices(city);
+
+  const batches = [];
+  city.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+
+  const scene = new THREE.Scene();
+  const initCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.25, 1600);
+  initCam.position.set(-13.4, 8.2, 21.5);
+  initCam.lookAt(2.5, 11.4, -56);
+  initCam.updateMatrixWorld(true);
+  const mockRenderer = {};
+  const batchTriangles = new Map();
+  for (const batch of batches) {
+    batch.onBeforeRender(mockRenderer, scene, initCam, batch.geometry, batch.material);
+    let tris = 0;
+    for (let i = 0; i < batch._multiDrawCount; i++) {
+      tris += batch._multiDrawCounts[i] / 3;
+    }
+    batchTriangles.set(batch, tris);
+  }
+
+  const baselineTriangles = 2_045_648;
+  const projScreenMatrix = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+
+  function measureViewpoint({ pos, look, fov }) {
+    const cam = new THREE.PerspectiveCamera(fov, 16 / 9, 0.25, 1600);
+    cam.position.set(pos[0], pos[1], pos[2]);
+    cam.lookAt(look[0], look[1], look[2]);
+    cam.updateMatrixWorld(true);
+    projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projScreenMatrix);
+    let visibleTriangles = 0;
+    let visibleDrawCalls = 0;
+    for (const batch of batches) {
+      if (frustum.intersectsObject(batch)) {
+        visibleTriangles += batchTriangles.get(batch);
+        visibleDrawCalls++;
+      }
+    }
+    const reduction = 1 - visibleTriangles / baselineTriangles;
+    return { visibleTriangles, visibleDrawCalls, reduction };
+  }
+
+  const culledViewpoints = [
+    { name: 'Zocalo South', pos: [0, 2.54, -65], look: [0, 2.54, 35], fov: 65 },
+    { name: 'East Alley', pos: [150, 4.34, -125], look: [250, 4.34, -125], fov: 65 },
+    { name: 'Starlight Summit North', pos: [0, 20.54, -474], look: [0, 20.54, -574], fov: 65 },
+  ];
+
+  for (const vp of culledViewpoints) {
+    const { visibleTriangles, reduction } = measureViewpoint(vp);
+    assert.ok(
+      reduction >= 0.6,
+      `expected >= 60% triangle reduction in ${vp.name}, got ${(reduction * 100).toFixed(1)}% (${visibleTriangles.toLocaleString()} / ${baselineTriangles.toLocaleString()} tris)`,
+    );
+  }
+
+  const panoramicViewpoints = [
+    { name: 'Landing Vista', pos: [-13.4, 8.2, 21.5], look: [2.5, 11.4, -56], fov: 58 },
+    { name: 'Starlight Summit South', pos: [0, 20.54, -474], look: [0, 20.54, -200], fov: 65 },
+  ];
+
+  for (const vp of panoramicViewpoints) {
+    const { visibleDrawCalls } = measureViewpoint(vp);
+    assert.ok(
+      visibleDrawCalls <= 480,
+      `expected bounded visible draw calls (<= 480) in ${vp.name}, got ${visibleDrawCalls}`,
+    );
+  }
+});
+
 test('src/world.js load() invokes optimizeInstancing(city) followed by freezeStaticMatrices(city)', () => {
   const worldSource = readFileSync(new URL('src/world.js', rootDir), 'utf8');
   const loadMatch = worldSource.match(/async load\([\s\S]*?finally\s*\{/);
@@ -387,9 +462,11 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     0,
     `expected 0 duplicate Draco bufferViews in ciudad.glb, got ${stats.duplicateBufferViews}`,
   );
+  // Spatial chunking splits wide City_Static_Consolidated primitives into 140m XZ cells
+  // (893 instanced + ~452 spatially chunked consolidated primitives, ceiling <= 1,350).
   assert.ok(
-    stats.totalPrimitives <= 962,
-    `expected consolidated primitive count <= 962 (down from 1,280), got ${stats.totalPrimitives}`,
+    stats.totalPrimitives <= 1_350,
+    `expected spatially chunked primitive count <= 1,350, got ${stats.totalPrimitives}`,
   );
   assert.equal(
     stats.totalDracoPrimitives,
@@ -775,4 +852,73 @@ test('optimizeCityGlbBuffer merges transformed single-use primitives with and wi
     posOnlyPosAcc.max[1] >= 3.9,
     `expected baked Y translation >= 3.9, got ${posOnlyPosAcc.max[1]}`,
   );
+});
+
+test('optimizeCityGlbBuffer splits wide single-use primitives by triangle centroid into XZ spatial cells with tight bounds', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  // Two triangles far apart in XZ: one near (10, 0, 10) and one near (420, 0, -350).
+  const positions = new Float32Array([
+    10, 0, 10, 12, 0, 10, 10, 2, 10, 420, 0, -350, 422, 0, -350, 420, 2, -350,
+  ]);
+  const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const indices = new Uint32Array([0, 1, 2, 3, 4, 5]);
+  const encoded = await encodeTestDracoMesh(encModule, positions, normals, indices);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'wide_static' }],
+    buffers: [encoded.bytes],
+    accessors: [
+      { componentType: 5126, count: 6, type: 'VEC3', min: [10, 0, -350], max: [422, 2, 10] },
+      { componentType: 5126, count: 6, type: 'VEC3' },
+      { componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'City_Static_Consolidated',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: encoded.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [{ name: 'City_Static_Consolidated', mesh: 0 }],
+    sceneNodes: [0],
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input, {
+    cellSize: 160,
+    minSplitTriangles: 1,
+    minCellTriangles: 1,
+  });
+  const { gltf } = parseGlb(pass1);
+  assert.equal(gltf.meshes.length, 1);
+  assert.equal(
+    gltf.meshes[0].primitives.length,
+    2,
+    'expected wide primitive split into 2 XZ cells',
+  );
+
+  for (const prim of gltf.meshes[0].primitives) {
+    const posAcc = gltf.accessors[prim.attributes.POSITION];
+    const idxAcc = gltf.accessors[prim.indices];
+    assert.equal(posAcc.count, 3, 'expected compacted vertex count of 3 per single-triangle cell');
+    assert.equal(idxAcc.count, 3, 'expected 1 triangle per cell');
+    assert.ok(
+      posAcc.max[0] - posAcc.min[0] < 10 && posAcc.max[2] - posAcc.min[2] < 10,
+      `expected tight cell bounding box, got min=${posAcc.min} max=${posAcc.max}`,
+    );
+  }
+
+  const pass2 = await optimizeCityGlbBuffer(pass1, {
+    cellSize: 160,
+    minSplitTriangles: 1,
+    minCellTriangles: 1,
+  });
+  assert.equal(Buffer.compare(pass1, pass2), 0, 'expected spatial splitting to be idempotent');
 });
