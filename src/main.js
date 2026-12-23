@@ -37,6 +37,7 @@ import {
   parseSavedInvertY,
   parseSavedLookSensitivity,
 } from './camera-settings.js';
+import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
 import {
@@ -3308,14 +3309,15 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
   if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
   chatEmpty.hidden = true;
   chatLog.scrollTop = chatLog.scrollHeight;
-  if (!fromHistory && id && self && id !== self.id) {
-    if (!dm) world.showBubble(id, text, 'chat');
-    if (chatBody.hidden) {
-      unreadCount += 1;
-      updateUnread();
-    }
-  } else if (id && self && id === self.id) {
+  const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
+  if (bubbleTarget === 'remote') {
+    world.showBubble(id, text, 'chat');
+  } else if (bubbleTarget === 'local') {
     world.showLocalBubble(text, 'chat');
+  }
+  if (!fromHistory && id && self && id !== self.id && chatBody.hidden) {
+    unreadCount += 1;
+    updateUnread();
   }
 }
 
