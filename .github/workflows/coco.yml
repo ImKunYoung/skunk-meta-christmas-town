@@ -69,8 +69,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: browser
-            command: node test/browser/browser.js
+          - name: browser-tour
+            command: node test/browser/browser.js --tour
+          - name: browser-touch
+            command: node test/browser/browser.js --touch
+          - name: browser-responsive
+            command: node test/browser/browser.js --responsive
+          - name: browser-contrast
+            command: node test/browser/browser.js --contrast
           - name: voice
             command: node --test test/browser/voice.browser.test.js
           - name: reconnect

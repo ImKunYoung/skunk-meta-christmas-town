@@ -723,7 +723,7 @@ async function noStorage({ page, context }) {
   assert.equal(usage.cacheCount, 0, 'Cache Storage must stay empty');
 }
 
-async function districtTour() {
+async function districtTour({ includeExtras = true } = {}) {
   const { port } = server;
   const a = await visit();
   const staticLangs = await a.page.evaluate(() => {
@@ -1201,10 +1201,6 @@ async function districtTour() {
     `Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`,
   );
 
-  await mobileControls(true);
-  await responsiveHud();
-  await localeOptionContrast();
-
   await server.stop();
   // The connection banner offers a way back to the arrival screen while the server is down.
   await a.page.getByRole('button', { name: 'Return to arrival' }).click({ timeout });
@@ -1220,14 +1216,22 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);
+  await a.context.close();
+  console.log(
+    'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
+  );
+
+  if (includeExtras) {
+    await mobileControls(true);
+    await responsiveHud();
+    await localeOptionContrast();
+  }
+
   // Reconnect attempts made while the server was deliberately stopped log a WS failure.
   assert.deepEqual(
     errors.filter((message) => !/WebSocket connection to .* failed/.test(message)),
     [],
     'no browser errors besides the reconnect attempt against the stopped server',
-  );
-  console.log(
-    'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
   );
 }
 
@@ -1246,6 +1250,8 @@ try {
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
     assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--tour')) {
+    await districtTour({ includeExtras: false });
   } else await districtTour();
 } finally {
   if (browser) await browser.close();
