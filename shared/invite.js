@@ -1,3 +1,5 @@
+import { DEFAULT_ROOM_ID, isValidRoomId } from './rooms.js';
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SPOT_ID_RE = /^[a-z0-9-]{1,64}$/;
 const MAX_COORD = 2000;
@@ -47,9 +49,22 @@ export function findNearestSpot(spots, x, north, floor) {
   return best;
 }
 
-export function buildInviteUrl({ origin, pathname = '/', hostId, x, north, floor, angle, spotId }) {
+export function buildInviteUrl({
+  origin,
+  pathname = '/',
+  roomId,
+  hostId,
+  x,
+  north,
+  floor,
+  angle,
+  spotId,
+}) {
   const url = new URL(pathname || '/', origin);
   const params = new URLSearchParams();
+  if (isValidRoomId(roomId) && roomId !== DEFAULT_ROOM_ID) {
+    params.set('room', roomId);
+  }
   const validHost = parseUuid(hostId);
   if (validHost) params.set('host', validHost);
   const validSpot = parseSpotId(spotId);
