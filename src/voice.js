@@ -31,7 +31,7 @@ function stopTracks(stream) {
 export function createVoice(
   initialConnection,
   showMic,
-  { onPlaybackBlocked, onSpeaking, onInputLevel, onTestStateChange } = {},
+  { onPlaybackBlocked, onSpeaking, onInputLevel, onTestStateChange, onPermissionChange } = {},
 ) {
   let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
@@ -52,7 +52,30 @@ export function createVoice(
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  let permissionStatus = null;
+  let closed = false;
   const mutedPeers = new Set();
+
+  if (
+    typeof onPermissionChange === 'function' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
+    try {
+      Promise.resolve(navigator.permissions.query({ name: 'microphone' }))
+        .then((status) => {
+          if (closed || !status) return;
+          permissionStatus = status;
+          permissionStatus.onchange = () => {
+            if (closed) return;
+            onPermissionChange(status.state);
+          };
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore Permissions API errors on unsupported browsers (e.g., Safari).
+    }
+  }
 
   function isPeerMuted(id) {
     return mutedPeers.has(id);
@@ -435,7 +458,12 @@ export function createVoice(
       }
     } catch (error) {
       if (capture === attempt) {
-        const key = error.name === 'NotAllowedError' ? 'voice.denied' : 'voice.failed';
+        const key =
+          error?.name === 'NotAllowedError'
+            ? 'voice.denied'
+            : error?.name === 'NotFoundError'
+              ? 'voice.noDevice'
+              : 'voice.failed';
         stop(t(key), key);
       }
     }
@@ -590,6 +618,11 @@ export function createVoice(
       mutedPeers.delete(id);
     },
     close() {
+      closed = true;
+      if (permissionStatus) {
+        permissionStatus.onchange = null;
+        permissionStatus = null;
+      }
       connection = null;
       stopTest();
       stop();

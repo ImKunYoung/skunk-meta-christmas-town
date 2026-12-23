@@ -830,13 +830,13 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   await joinVisitor(page, {
     origin,
     name: 'Marisol',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
     clickStrategy: 'dispatchEvent',
     readyLocator: page.locator('#audio-settings'),
     readyState: 'visible',
     readyTimeout: 25_000,
   });
 
-  const audioSettings = page.locator('#audio-settings');
   await page.evaluate(() => {
     document.querySelector('#audio-settings').open = true;
   });
@@ -854,18 +854,19 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   const speakingPacketsBefore = traffic.speakingPackets.length;
   await page.evaluate(() => document.querySelector('#mic-test-toggle').click());
   await page.waitForFunction(
-    () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    () =>
+      document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      Number(document.querySelector('#mic-level-meter')?.getAttribute('aria-valuenow')) > 0,
     null,
     { timeout: 15_000 },
   );
-  await page.waitForFunction(
-    () => Number(document.querySelector('#mic-level-meter')?.getAttribute('aria-valuenow')) > 0,
-    null,
-    { timeout: 10_000 },
-  );
-  assert.equal(await page.locator('#mic-toggle').getAttribute('aria-pressed'), 'false');
+  const loopbackCheck = await page.evaluate(() => ({
+    micPressed: document.querySelector('#mic-toggle')?.getAttribute('aria-pressed'),
+    echoCancellation: window.audioProbe.constraints.at(-1)?.audio?.echoCancellation,
+  }));
+  assert.equal(loopbackCheck.micPressed, 'false');
   assert.equal(
-    await page.evaluate(() => window.audioProbe.constraints.at(-1)?.audio?.echoCancellation),
+    loopbackCheck.echoCancellation,
     true,
     'local loopback test should request echoCancellation',
   );
@@ -883,9 +884,9 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
 
   // Closing #audio-settings stops the local loopback test and releases mic tracks.
   await page.keyboard.press('Escape');
-  assert.equal(await audioSettings.evaluate((el) => el.open), false);
   await page.waitForFunction(
     () =>
+      document.querySelector('#audio-settings')?.open === false &&
       document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'false' &&
       window.audioProbe.tracks.every((track) => track.readyState === 'ended'),
     null,
@@ -924,20 +925,23 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await page.waitForFunction(
-    () => window.audioProbe.sinkCalls.filter((id) => id === 'spk-bt').length >= 2,
+    () =>
+      window.audioProbe.sinkCalls.filter((id) => id === 'spk-bt').length >= 2 &&
+      localStorage.getItem('coco.speakerDeviceId') === 'spk-bt',
     null,
     { timeout: 10_000 },
   );
-  assert.equal(await page.evaluate(() => localStorage.getItem('coco.speakerDeviceId')), 'spk-bt');
 
   // Mute park music, then click speaker test: chime oscillators still schedule.
-  await page.evaluate(() => document.querySelector('#audio-toggle').click());
+  const oscsBeforeTone = await page.evaluate(() => {
+    document.querySelector('#audio-toggle').click();
+    return window.audioProbe.testToneOscillators;
+  });
   await page.waitForFunction(
     () => document.querySelector('#audio-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
     { timeout: 6_000 },
   );
-  const oscsBeforeTone = await page.evaluate(() => window.audioProbe.testToneOscillators);
   await page.evaluate(() => document.querySelector('#speaker-test').click());
   await page.waitForFunction(
     (prev) => window.audioProbe.testToneOscillators >= prev + 3,
@@ -946,10 +950,17 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   );
 
   // Switching to Korean renders localized labels cleanly.
-  await page.evaluate(() => document.querySelector('#hud-locale-toggle').click());
-  assert.equal(await page.locator('#mic-test-label').textContent(), '마이크 테스트');
-  assert.equal(await page.locator('#speaker-test').textContent(), '스피커 테스트');
-  assert.equal(await page.locator('#speaker-device option[value=""]').textContent(), '기본 스피커');
+  const koLabels = await page.evaluate(() => {
+    document.querySelector('#hud-locale-toggle').click();
+    return {
+      micTest: document.querySelector('#mic-test-label')?.textContent,
+      speakerTest: document.querySelector('#speaker-test')?.textContent,
+      defaultSpeaker: document.querySelector('#speaker-device option[value=""]')?.textContent,
+    };
+  });
+  assert.equal(koLabels.micTest, '마이크 테스트');
+  assert.equal(koLabels.speakerTest, '스피커 테스트');
+  assert.equal(koLabels.defaultSpeaker, '기본 스피커');
 
   // Disconnected speaker falls back to default and clears localStorage.
   await page.evaluate(() => {
@@ -957,10 +968,13 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
     sel.value = 'spk-missing';
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForFunction(() => document.querySelector('#speaker-device')?.value === '', null, {
-    timeout: 10_000,
-  });
-  assert.equal(await page.evaluate(() => localStorage.getItem('coco.speakerDeviceId')), '');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#speaker-device')?.value === '' &&
+      localStorage.getItem('coco.speakerDeviceId') === '',
+    null,
+    { timeout: 10_000 },
+  );
 
   // Leave cleanly stops an active loopback test.
   await page.evaluate(() => document.querySelector('#mic-test-toggle').click());
@@ -1029,4 +1043,183 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
   });
   assert.deepEqual(noSinkErrors, []);
   await noSinkContext.close();
+});
+
+test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
+  timeout: 90_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 400 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    window.micRecoveryProbe = {
+      mode: 'denied',
+      attempts: 0,
+      permissionStatus: { state: 'denied', onchange: null },
+    };
+    const probe = window.micRecoveryProbe;
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      probe.attempts++;
+      if (probe.mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (probe.mode === 'noDevice') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return origGetUserMedia(constraints);
+    };
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: {
+        query: async (desc) => {
+          if (desc?.name === 'microphone') return probe.permissionStatus;
+          return { state: 'granted', onchange: null };
+        },
+      },
+    });
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Hector',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    null,
+    { timeout: 15_000 },
+  );
+
+  const readCardState = () =>
+    page.evaluate(() => ({
+      cardHidden: document.getElementById('mic-recovery').hidden,
+      reason: document.getElementById('mic-recovery').dataset.reason,
+      title: document.getElementById('mic-recovery-title').textContent,
+      steps: document.getElementById('mic-recovery-steps').textContent,
+      retryHidden: document.getElementById('mic-retry').hidden,
+      retryText: document.getElementById('mic-retry').textContent,
+      dismissText: document.getElementById('mic-dismiss').textContent,
+      micStatusText: document.getElementById('mic-status').textContent,
+      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+    }));
+
+  assert.equal((await readCardState()).cardHidden, true);
+
+  // 1. Trigger NotAllowedError -> inline recovery card appears with unlock guide, Retry, and Dismiss.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const deniedState = await readCardState();
+  assert.equal(deniedState.reason, 'denied');
+  assert.equal(deniedState.title, 'Microphone permission denied.');
+  assert.match(deniedState.steps, /address bar/i);
+  assert.equal(deniedState.retryHidden, false);
+  assert.equal(deniedState.micStatusText, '');
+
+  if (process.env.MIC_RECOVERY_SCREENSHOT) {
+    await page.screenshot({ path: process.env.MIC_RECOVERY_SCREENSHOT });
+  }
+
+  // 2. Switching locale to Korean re-renders recovery card copy and buttons cleanly.
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  const koState = await readCardState();
+  assert.equal(koState.title, '마이크 권한이 거부되었습니다.');
+  assert.match(koState.steps, /주소창/);
+  assert.equal(koState.retryText, '마이크 다시 시도');
+  assert.equal(koState.dismissText, '닫기');
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  assert.equal((await readCardState()).title, 'Microphone permission denied.');
+
+  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'granted';
+    window.micRecoveryProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 4. NotFoundError shows distinct noDevice guidance, and Dismiss clears it.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'noDevice';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const noDeviceState = await readCardState();
+  assert.equal(noDeviceState.reason, 'noDevice');
+  assert.equal(noDeviceState.title, 'No microphone found.');
+  assert.match(noDeviceState.steps, /Connect a microphone/i);
+  assert.equal(noDeviceState.retryHidden, false);
+  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 5. Retry microphone button re-attempts capture and recovers to Mic on once available.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'denied';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'allow';
+    document.getElementById('mic-retry').click();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+
+  // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(
+    () => document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const unsupportedState = await readCardState();
+  assert.equal(unsupportedState.reason, 'unsupported');
+  assert.equal(unsupportedState.retryHidden, true);
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
 });

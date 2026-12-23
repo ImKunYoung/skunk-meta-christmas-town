@@ -172,7 +172,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 14px; padding: 22px;
 }
-#hud button, #hud input, #hud select, #hud details, #hud .chat, #hud .connection-banner, #hud .emote-bar, #hud .route, #hud .map-backdrop, #hud .map-modal, #hud .nav-pad { pointer-events: auto; }
+#hud button, #hud input, #hud select, #hud details, #hud .chat, #hud .mic-recovery, #hud .connection-banner, #hud .emote-bar, #hud .route, #hud .map-backdrop, #hud .map-modal, #hud .nav-pad { pointer-events: auto; }
 .plaque { background: var(--glass); border: 1px solid var(--edge); box-shadow: 0 5px 22px #0b082437; border-radius: 10px; }
 .hud-top {
   grid-row: 1; grid-column: 1 / -1; min-width: 0;
@@ -368,6 +368,27 @@ input::placeholder { color: #a993aa; opacity: 1; }
   content: ''; width: 6px; height: 6px; border-radius: 50%; background: #f6ba70; flex: none;
 }
 #mic-status[data-tone="warning"] { border-color: #f6ba7099; color: #ffdf9f; }
+#mic-status[data-tone="error"] { border-color: #e66559b3; color: #ffd4cf; }
+.mic-recovery {
+  position: static; z-index: 4;
+  display: flex; flex-direction: column; gap: 12px;
+  width: min(480px, calc(100vw - 24px)); padding: 14px 16px;
+  border-color: #e66559b3; box-shadow: 0 8px 26px #0b061fcc;
+}
+.mic-recovery[hidden] { display: none; }
+.mic-recovery-copy { display: flex; flex-direction: column; gap: 4px; }
+.mic-recovery-title { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.35; color: var(--cream); }
+.mic-recovery-steps { margin: 0; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.mic-recovery-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.mic-retry {
+  padding: 7px 13px; border: 1px solid #ffcf8f; border-radius: 7px;
+  background: #edac70; color: #2d1730; font-size: 12px; font-weight: 750; white-space: nowrap;
+}
+.mic-retry:hover:not(:disabled):not([aria-disabled="true"]) { background: #ffca88; }
+.mic-dismiss {
+  padding: 7px 11px; border: 1px solid var(--edge); border-radius: 7px;
+  background: #140e20cc; color: var(--cream); white-space: nowrap;
+}
 .connection-banner {
   position: static; z-index: 4;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px;
@@ -623,6 +644,8 @@ body.in-world .webgl-notice { top: 76px; }
   #route-name { font-size: 8px; }
   .arrival-controls { top: 11px; right: 10px; }
   .controls { font-size: 9px; padding: 5px 8px; }
+  .mic-recovery { width: min(340px, 100%); padding: 11px 12px; gap: 10px; }
+  .mic-recovery-title { font-size: 13px; }
   .connection-banner { width: min(340px, 100%); padding: 8px 10px; gap: 6px 8px; }
   .emote-btn { min-width: 32px; height: 28px; padding: 0 5px; font-size: 14px; }
   #invite-label, #camera-label, #photo-label, #audio-label, #voice-label, #mic-label, #shortcuts-label, #nav-pad-label, #hud #motion-label, .audio-settings-label {
@@ -1035,6 +1058,7 @@ body.photo-mode #names,
 body.photo-mode .top-bar,
 body.photo-mode .location,
 body.photo-mode #mic-status,
+body.photo-mode .mic-recovery,
 body.photo-mode .controls,
 body.photo-mode .side-panels,
 body.photo-mode .prompt-stack,
