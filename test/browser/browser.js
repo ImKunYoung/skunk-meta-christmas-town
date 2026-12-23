@@ -1072,6 +1072,8 @@ async function districtTour() {
   await localeOptionContrast();
 
   await server.stop();
+  // The connection banner offers a way back to the arrival screen while the server is down.
+  await a.page.getByRole('button', { name: 'Return to arrival' }).click({ timeout });
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
   server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
@@ -1079,9 +1081,14 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);
-  assert.deepEqual(errors, []);
+  // Reconnect attempts made while the server was deliberately stopped log a WS failure.
+  assert.deepEqual(
+    errors.filter((message) => !/WebSocket connection to .* failed/.test(message)),
+    [],
+    'no browser errors besides the reconnect attempt against the stopped server',
+  );
   console.log(
-    'Server restart on the same origin: one new visitor, empty chat and storage; no browser errors.',
+    'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
   );
 }
 
