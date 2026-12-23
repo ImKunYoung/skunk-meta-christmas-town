@@ -450,3 +450,256 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   const tabRiding = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
   assert.equal(dispatch(tabRiding), false);
 });
+
+test('controls-help overlay enforces mutual exclusion with audio-settings and district-map and restores focus on Escape', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const helpToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'controls-help-toggle', interactive: true }),
+  );
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const helpModal = createMockElement('div', { id: 'controls-help-modal' });
+  helpModal.hidden = true;
+  const helpClose = helpModal.addChild(
+    createMockElement('button', { id: 'controls-help-close', interactive: true }),
+  );
+
+  const doc = createMockDoc([canvas, audioSettings, mapModal, mapToggle, helpModal]);
+  let releaseLookCount = 0;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+    releaseLook: () => {
+      releaseLookCount += 1;
+    },
+  });
+
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+  manager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+  manager.register('controls-help', {
+    element: helpModal,
+    trigger: audioSummary,
+    triggers: [audioSummary, helpToggle],
+    isOpen: () => !helpModal.hidden,
+    open: () => {
+      helpModal.hidden = false;
+      helpClose.focus();
+    },
+    close: () => {
+      helpModal.hidden = true;
+    },
+  });
+
+  // Opening controls-help from inside audio-settings closes audio-settings and releases look
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(manager.getOpenId(), 'audio-settings');
+
+  manager.open('controls-help', { opener: audioSummary });
+  assert.equal(audioSettings.open, false);
+  assert.equal(helpModal.hidden, false);
+  assert.equal(manager.getOpenId(), 'controls-help');
+  assert.equal(docState.activeElement, helpClose);
+  assert.equal(releaseLookCount, 2);
+
+  // Escape closes controls-help and restores focus to #audio-settings summary
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(helpModal.hidden, true);
+  assert.equal(manager.getOpenId(), null);
+  assert.equal(docState.activeElement, audioSummary);
+
+  // Mutual exclusion between district-map and controls-help
+  manager.open('district-map', { opener: mapToggle });
+  assert.equal(mapModal.hidden, false);
+  manager.open('controls-help', { opener: canvas });
+  assert.equal(mapModal.hidden, true);
+  assert.equal(helpModal.hidden, false);
+  assert.equal(manager.getOpenId(), 'controls-help');
+
+  manager.open('district-map', { opener: mapToggle });
+  assert.equal(helpModal.hidden, true);
+  assert.equal(mapModal.hidden, false);
+  assert.equal(manager.getOpenId(), 'district-map');
+
+  manager.destroy();
+});
+
+test('shortcut dispatcher binds ? and H to toggle controls-help, respects editable/modifier/keys-off guards, and blocks world shortcuts while open', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
+  const visitorName = createMockElement('input', { id: 'visitor-name', interactive: true });
+  const helpClose = createMockElement('button', { id: 'controls-help-close', interactive: true });
+
+  let shortcutsEnabled = true;
+  let mapOpen = false;
+  let helpOpen = false;
+  const calls = [];
+  const heldKeys = new Set();
+
+  const overlayManager = {
+    hasOpenOverlay: () => mapOpen || helpOpen,
+    handleEscape: () => {
+      if (helpOpen) {
+        helpOpen = false;
+        calls.push('escape-help');
+        return true;
+      }
+      if (mapOpen) {
+        mapOpen = false;
+        calls.push('escape-map');
+        return true;
+      }
+      return false;
+    },
+  };
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => true,
+    isEditableTarget: (target) => target === chatInput || target === visitorName,
+    hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
+    canUseCharacterShortcuts: (e) => {
+      if (!shortcutsEnabled || e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (overlayManager.hasOpenOverlay()) return false;
+      return docState.activeElement === canvas;
+    },
+    isCharacterShortcutsEnabled: () => shortcutsEnabled,
+    isCanvasFocusedOrLocked: () => docState.activeElement === canvas,
+    overlayManager,
+    isRiding: () => false,
+    getActionCount: () => 2,
+    cycleAction: (dir) => calls.push(`cycle:${dir}`),
+    emoteKeys: { Digit1: 'wave', Digit2: 'clap', Digit3: 'cheer', Digit4: 'heart' },
+    sendEmote: (emote) => calls.push(`emote:${emote}`),
+    toggleMic: () => calls.push('mic-toggle'),
+    hasActiveAction: () => true,
+    triggerInteraction: () => calls.push('interact'),
+    openDistrictMap: () => {
+      mapOpen = true;
+      calls.push('map-open');
+    },
+    isDistrictMapOpen: () => mapOpen,
+    closeDistrictMap: () => {
+      mapOpen = false;
+      calls.push('map-close');
+    },
+    openControlsHelp: () => {
+      helpOpen = true;
+      docState.activeElement = helpClose;
+      calls.push('help-open');
+    },
+    isControlsHelpOpen: () => helpOpen,
+    closeControlsHelp: () => {
+      helpOpen = false;
+      docState.activeElement = canvas;
+      calls.push('help-close');
+    },
+    canOpenChatWithEnter: (e) => e.target === canvas,
+    openChat: () => calls.push('open-chat'),
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => calls.push('reset-pitch'),
+    handleLookKeyTap: (code) => calls.push(`look:${code}`),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown', 'ShiftLeft']),
+    addKey: (code) => heldKeys.add(code),
+    hasKey: (code) => heldKeys.has(code),
+    releaseLook: () => calls.push('release-look'),
+    focusWorld: () => {
+      docState.activeElement = canvas;
+      calls.push('focus-world');
+    },
+  });
+
+  docState.activeElement = canvas;
+
+  // Shift+/ producing '?' opens controls-help, and pressing '?' again closes it
+  const qOpen = makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: canvas });
+  assert.equal(dispatch(qOpen), true);
+  assert.equal(qOpen.defaultPrevented, true);
+  assert.equal(helpOpen, true);
+
+  // While controls-help is open, world shortcuts and KeyM/Tab are blocked
+  for (const ev of [
+    makeKeyEvent({ code: 'KeyM', key: 'm', target: helpClose }),
+    makeKeyEvent({ code: 'KeyV', key: 'v', target: helpClose }),
+    makeKeyEvent({ code: 'KeyE', key: 'e', target: helpClose }),
+    makeKeyEvent({ code: 'KeyW', key: 'w', target: helpClose }),
+    makeKeyEvent({ code: 'Digit1', key: '1', target: helpClose }),
+    makeKeyEvent({ code: 'Tab', key: 'Tab', target: helpClose }),
+    makeKeyEvent({ code: 'ArrowUp', key: 'ArrowUp', target: helpClose }),
+  ]) {
+    assert.equal(dispatch(ev), false, `${ev.code} must be blocked while controls-help is open`);
+  }
+  assert.equal(heldKeys.size, 0);
+
+  const qClose = makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: helpClose });
+  assert.equal(dispatch(qClose), true);
+  assert.equal(qClose.defaultPrevented, true);
+  assert.equal(helpOpen, false);
+
+  // KeyH opens and closes controls-help
+  const hOpen = makeKeyEvent({ key: 'h', code: 'KeyH', target: canvas });
+  assert.equal(dispatch(hOpen), true);
+  assert.equal(helpOpen, true);
+  const hClose = makeKeyEvent({ key: 'h', code: 'KeyH', target: helpClose });
+  assert.equal(dispatch(hClose), true);
+  assert.equal(helpOpen, false);
+  assert.deepEqual(calls, ['help-open', 'help-close', 'help-open', 'help-close']);
+  calls.length = 0;
+
+  // Modifiers (Ctrl, Alt, Meta) block ? and H
+  for (const mod of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+    assert.equal(
+      dispatch(makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: canvas, ...mod })),
+      false,
+    );
+    assert.equal(dispatch(makeKeyEvent({ key: 'h', code: 'KeyH', target: canvas, ...mod })), false);
+  }
+  assert.equal(helpOpen, false);
+
+  // Editable targets (#chat-input, #visitor-name) block ? and H
+  for (const editable of [chatInput, visitorName]) {
+    assert.equal(
+      dispatch(makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: editable })),
+      false,
+    );
+    assert.equal(dispatch(makeKeyEvent({ key: 'h', code: 'KeyH', target: editable })), false);
+  }
+  assert.equal(helpOpen, false);
+
+  // Keys off blocks opening with ? or H, but still allows closing with ?/H/Escape if opened via menu
+  shortcutsEnabled = false;
+  assert.equal(
+    dispatch(makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: canvas })),
+    false,
+  );
+  assert.equal(dispatch(makeKeyEvent({ key: 'h', code: 'KeyH', target: canvas })), false);
+  assert.equal(helpOpen, false);
+
+  helpOpen = true;
+  assert.equal(dispatch(makeKeyEvent({ key: 'h', code: 'KeyH', target: helpClose })), true);
+  assert.equal(helpOpen, false);
+
+  helpOpen = true;
+  assert.equal(dispatch(makeKeyEvent({ key: 'Escape', code: 'Escape', target: helpClose })), true);
+  assert.equal(helpOpen, false);
+  assert.deepEqual(calls, ['help-close', 'escape-help']);
+});

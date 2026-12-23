@@ -21,7 +21,12 @@ import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
-import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import {
+  buildMapGeometry,
+  createDistrictMap,
+  getFocusableWithin,
+  renderBaseMapPaths,
+} from './district-map.js';
 import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
   getLocale,
@@ -137,6 +142,14 @@ const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
+const controlsHelpToggle = get('controls-help-toggle');
+const controlsHelpModal = get('controls-help-modal');
+const controlsHelpBackdrop = get('controls-help-backdrop');
+const controlsHelpClose = get('controls-help-close');
+const controlsTabKeyboard = get('controls-tab-keyboard');
+const controlsTabTouch = get('controls-tab-touch');
+const controlsPanelKeyboard = get('controls-panel-keyboard');
+const controlsPanelTouch = get('controls-panel-touch');
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const musicVolumeInput = get('music-volume');
@@ -788,6 +801,7 @@ function setPhotoMode(active) {
   photoMode = next;
   document.body.classList.toggle('photo-mode', photoMode);
   if (photoMode) {
+    overlayManager.close('controls-help', { reason: 'programmatic', restoreFocus: false });
     districtMap.close();
     audioSettings.open = false;
     if (roster.closest('details')) roster.closest('details').open = false;
@@ -1479,6 +1493,83 @@ overlayManager.register('district-map', {
   close: (options) => {
     districtMap.close(options);
   },
+});
+
+function setControlsHelpTab(tab) {
+  const isTouch = tab === 'touch';
+  controlsTabKeyboard.classList.toggle('is-active', !isTouch);
+  controlsTabKeyboard.setAttribute('aria-selected', String(!isTouch));
+  controlsTabKeyboard.tabIndex = isTouch ? -1 : 0;
+  controlsTabTouch.classList.toggle('is-active', isTouch);
+  controlsTabTouch.setAttribute('aria-selected', String(isTouch));
+  controlsTabTouch.tabIndex = isTouch ? 0 : -1;
+  controlsPanelKeyboard.hidden = isTouch;
+  controlsPanelTouch.hidden = !isTouch;
+}
+
+function isControlsHelpOpen() {
+  return Boolean(controlsHelpModal && !controlsHelpModal.hidden);
+}
+
+overlayManager.register('controls-help', {
+  element: controlsHelpModal,
+  trigger: audioSettingsSummary,
+  triggers: [audioSettingsSummary, controlsHelpToggle],
+  isOpen: isControlsHelpOpen,
+  open: ({ tab } = {}) => {
+    clearInput();
+    setControlsHelpTab(tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'));
+    controlsHelpModal.hidden = false;
+    controlsHelpToggle.setAttribute('aria-expanded', 'true');
+    controlsHelpClose.focus({ preventScroll: true });
+  },
+  close: () => {
+    controlsHelpModal.hidden = true;
+    controlsHelpToggle.setAttribute('aria-expanded', 'false');
+  },
+});
+
+controlsHelpToggle.addEventListener('click', (event) => {
+  event.stopPropagation();
+  overlayManager.open('controls-help', { opener: audioSettingsSummary });
+});
+controlsHelpClose.addEventListener('click', (event) => {
+  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+  overlayManager.close('controls-help', { reason });
+});
+controlsHelpBackdrop.addEventListener('click', () => {
+  overlayManager.close('controls-help', { reason: 'pointer' });
+});
+controlsTabKeyboard.addEventListener('click', () => setControlsHelpTab('keyboard'));
+controlsTabTouch.addEventListener('click', () => setControlsHelpTab('touch'));
+for (const tabBtn of [controlsTabKeyboard, controlsTabTouch]) {
+  tabBtn.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const nextTab = tabBtn === controlsTabKeyboard ? 'touch' : 'keyboard';
+    setControlsHelpTab(nextTab);
+    (nextTab === 'touch' ? controlsTabTouch : controlsTabKeyboard).focus({ preventScroll: true });
+  });
+}
+document.addEventListener('keydown', (event) => {
+  if (!isControlsHelpOpen() || event.key !== 'Tab') return;
+  const focusables = getFocusableWithin(controlsHelpModal);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !controlsHelpModal.contains(active)) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    }
+  } else if (active === last || !controlsHelpModal.contains(active)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
 });
 
 document.addEventListener('pointerdown', (event) => {
@@ -2695,7 +2786,8 @@ mapToggle.addEventListener('click', (event) => {
 window.addEventListener(
   'wheel',
   (event) => {
-    if (!self || actionCandidates.length < 2) return;
+    if (!self || actionCandidates.length < 2 || isControlsHelpOpen() || districtMap.isOpen())
+      return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
     const now = performance.now();
     if (now - lastWheelCycle < 120) return;
@@ -2731,6 +2823,13 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   isDistrictMapOpen: () => districtMap.isOpen(),
   closeDistrictMap: () => {
     overlayManager.close('district-map', { reason: 'keyboard' });
+  },
+  openControlsHelp: () => {
+    overlayManager.open('controls-help', { opener: canvas });
+  },
+  isControlsHelpOpen,
+  closeControlsHelp: () => {
+    overlayManager.close('controls-help', { reason: 'keyboard' });
   },
   canOpenChatWithEnter: (event) =>
     event.target === document.body || event.target === canvas || event.target === hudTitle,
@@ -2768,7 +2867,7 @@ function handleExtraShortcutKeyDown(event) {
     clearChatTarget();
     return true;
   }
-  if (isEditableTarget(event.target)) return false;
+  if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     setPhotoMode(!photoMode);
