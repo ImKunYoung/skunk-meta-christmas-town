@@ -51,6 +51,9 @@ const PRE_JOIN_TIMEOUT_MS = 5_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
+const JOIN_RATE_INTERVAL_MS = 2_000;
+const JOIN_RATE_BURST = 8;
+const MAX_JOIN_RATE_ENTRIES = 1_024;
 const DEFAULT_FORWARDED_IP_HEADER = 'x-forwarded-for';
 const COLORS = ['#e66559', '#52c6b2', '#e8b357', '#a488e6', '#65a7eb', '#df79b1'];
 const INVITE_RING_RADII = [0.9, 1.35, 1.85, 2.4, 3.0, 3.5];
@@ -154,6 +157,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const maxConnections = options.maxConnections ?? MAX_CONNECTIONS;
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? MAX_CONNECTIONS_PER_IP;
   const maxPlayersPerIp = options.maxPlayersPerIp ?? MAX_PLAYERS_PER_IP;
+  const maxResumeSessions = options.maxResumeSessions ?? spawns.length;
+  const maxResumeSessionsPerIp = options.maxResumeSessionsPerIp ?? maxPlayersPerIp;
+  const joinRateIntervalMs = options.joinRateIntervalMs ?? JOIN_RATE_INTERVAL_MS;
+  const joinRateBurst = options.joinRateBurst ?? Math.max(JOIN_RATE_BURST, maxPlayersPerIp);
+  const maxJoinRateEntries = Math.max(1, options.maxJoinRateEntries ?? MAX_JOIN_RATE_ENTRIES);
   const preJoinTimeoutMs = options.preJoinTimeoutMs ?? PRE_JOIN_TIMEOUT_MS;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
@@ -169,6 +177,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const chatHistory = [];
   const connectionsByIp = new Map();
   const playersByIp = new Map();
+  const joinRateByIp = new Map();
   const preJoinTimers = new Map();
   const resumeSessions = new Map();
   const missedPongs = new WeakMap();
@@ -368,16 +377,94 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return pickSpawnPose(existing);
   }
 
+  function pruneJoinRateEntries(now = performance.now()) {
+    if (joinRateIntervalMs <= 0 || joinRateBurst <= 0) {
+      joinRateByIp.clear();
+      return;
+    }
+    for (const [ip, bucket] of joinRateByIp) {
+      const elapsed = Math.max(0, now - bucket.updatedAt);
+      if (bucket.tokens + elapsed / joinRateIntervalMs >= joinRateBurst) {
+        joinRateByIp.delete(ip);
+      }
+    }
+    while (joinRateByIp.size > maxJoinRateEntries) {
+      const oldestIp = joinRateByIp.keys().next().value;
+      if (oldestIp === undefined) break;
+      joinRateByIp.delete(oldestIp);
+    }
+  }
+
+  function consumeJoinToken(ip, now = performance.now()) {
+    if (joinRateIntervalMs <= 0 || joinRateBurst <= 0) return true;
+    let bucket = joinRateByIp.get(ip);
+    if (bucket) {
+      const elapsed = Math.max(0, now - bucket.updatedAt);
+      bucket.tokens = Math.min(joinRateBurst, bucket.tokens + elapsed / joinRateIntervalMs);
+      bucket.updatedAt = now;
+      joinRateByIp.delete(ip);
+      joinRateByIp.set(ip, bucket);
+    } else {
+      if (joinRateByIp.size >= maxJoinRateEntries) {
+        pruneJoinRateEntries(now);
+        while (joinRateByIp.size >= maxJoinRateEntries) {
+          const oldestIp = joinRateByIp.keys().next().value;
+          if (oldestIp === undefined) break;
+          joinRateByIp.delete(oldestIp);
+        }
+      }
+      bucket = { tokens: joinRateBurst, updatedAt: now };
+      joinRateByIp.set(ip, bucket);
+    }
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  }
+
+  function evictOldestResumeSessionForIp(ip) {
+    for (const [token, record] of resumeSessions) {
+      if (record.ip === ip) {
+        clearTimeout(record.timer);
+        resumeSessions.delete(token);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function evictOldestResumeSession() {
+    const oldest = resumeSessions.entries().next().value;
+    if (!oldest) return false;
+    const [token, record] = oldest;
+    clearTimeout(record.timer);
+    resumeSessions.delete(token);
+    return true;
+  }
+
   function storeResumeSession(peer) {
     const token = peer.resumeToken;
     if (!token) return;
-    const prev = resumeSessions.get(token);
-    if (prev) clearTimeout(prev.timer);
+    clearResumeSession(token);
+    if (maxResumeSessions <= 0 || maxResumeSessionsPerIp <= 0) return;
+
+    let ipCount = 0;
+    for (const record of resumeSessions.values()) {
+      if (record.ip === peer.ip) ipCount += 1;
+    }
+    while (ipCount >= maxResumeSessionsPerIp) {
+      if (!evictOldestResumeSessionForIp(peer.ip)) break;
+      ipCount -= 1;
+    }
+    while (resumeSessions.size >= maxResumeSessions) {
+      if (!evictOldestResumeSession()) break;
+    }
+
     const timer = setTimeout(() => {
       resumeSessions.delete(token);
     }, resumeTtlMs);
     timer.unref?.();
     resumeSessions.set(token, {
+      ip: peer.ip,
       id: peer.player.id,
       name: peer.player.name,
       color: peer.player.color,
@@ -421,6 +508,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
     if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
       rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
+      return;
+    }
+    if (!consumeJoinToken(ip)) {
+      rejectJoin(socket, 1013, 'Too many join attempts from your network. Try again shortly.');
       return;
     }
     clearPreJoinTimer(socket);
@@ -991,6 +1082,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   });
 
   const heartbeat = setInterval(() => {
+    pruneJoinRateEntries();
     for (const socket of room.clients) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const missed = missedPongs.get(socket) ?? 0;
@@ -1025,6 +1117,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   return () => {
     clearInterval(heartbeat);
+    joinRateByIp.clear();
     for (const timer of preJoinTimers.values()) clearTimeout(timer);
     preJoinTimers.clear();
     for (const record of resumeSessions.values()) clearTimeout(record.timer);
