@@ -666,24 +666,116 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await page.keyboard.press('Escape');
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
 
-  await page.evaluate(() => {
+  const shortcutHintState = await page.evaluate(() => {
+    const snapshot = () => {
+      const hints = Array.from(document.querySelectorAll('.controls [data-char-shortcut-hint]'));
+      return {
+        count: hints.length,
+        walkText: document.querySelector('#walk-hint')?.textContent?.trim() ?? '',
+        micHintText: document.querySelector('#mic-hint')?.textContent?.trim() ?? '',
+        micWrapperHidden:
+          document.querySelector('#mic-hint')?.closest('[data-char-shortcut-hint]')?.hidden ?? null,
+        micWrapperDisplay: (() => {
+          const wrapper = document.querySelector('#mic-hint')?.closest('[data-char-shortcut-hint]');
+          return wrapper ? getComputedStyle(wrapper).display : null;
+        })(),
+        controlsVisibleText: (() => {
+          const controlsEl = document.querySelector('.controls');
+          if (!controlsEl) return '';
+          return Array.from(controlsEl.childNodes)
+            .filter(
+              (node) =>
+                node.nodeType !== Node.ELEMENT_NODE ||
+                (!node.hidden && getComputedStyle(node).display !== 'none'),
+            )
+            .map((node) => node.textContent)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        })(),
+        items: hints.map((el) => ({
+          id: el.id || null,
+          text: el.textContent.replace(/\s+/g, ' ').trim(),
+          hidden: el.hidden,
+          display: getComputedStyle(el).display,
+        })),
+      };
+    };
+
+    const beforeOff = snapshot();
+
     document.querySelector('#voice-toggle').focus();
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
 
     document.querySelector('#shortcuts-toggle').click();
     document.querySelector('#world').focus();
+    const whileOffPtt = snapshot();
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
 
+    const select = document.querySelector('#mic-mode');
+    select.value = 'toggle';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const whileOffToggle = snapshot();
+
+    select.value = 'ptt';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const whileOffBackToPtt = snapshot();
+
     document.querySelector('#shortcuts-toggle').click();
     document.querySelector('#world').focus();
+    const afterOn = snapshot();
+
+    return { beforeOff, whileOffPtt, whileOffToggle, whileOffBackToPtt, afterOn };
   });
   assert.equal(
     await page.evaluate(() => window.mixerProbe.constraints.length),
     constraintsBeforeBlocked,
     'KeyB must not activate push-to-talk when a HUD button is focused or #shortcuts-toggle is off',
   );
+  assert.equal(
+    shortcutHintState.beforeOff.count,
+    6,
+    'expected 6 character-key shortcut hints in .controls (E, 1-4, C, P, mic, M)',
+  );
+  assert.ok(
+    shortcutHintState.beforeOff.items.every((item) => !item.hidden && item.display !== 'none'),
+    'all character-key shortcut hints should be visible when Keys on is active',
+  );
+  for (const state of [
+    shortcutHintState.whileOffPtt,
+    shortcutHintState.whileOffToggle,
+    shortcutHintState.whileOffBackToPtt,
+  ]) {
+    assert.ok(
+      state.items.every((item) => item.hidden && item.display === 'none'),
+      'all 6 character-key shortcut hints (E, 1-4, C, P, #mic-hint, M) must be hidden when Keys off is active',
+    );
+    assert.equal(state.micWrapperHidden, true);
+    assert.equal(state.micWrapperDisplay, 'none');
+    assert.doesNotMatch(
+      state.controlsVisibleText,
+      /·\s*·|^\s*·|·\s*$/,
+      `visible .controls bar must not have orphaned separators: "${state.controlsVisibleText}"`,
+    );
+  }
+  assert.match(
+    shortcutHintState.whileOffToggle.micHintText,
+    /\bV\b/,
+    '#mic-hint label should update to V when switching to toggle mode while Keys off',
+  );
+  assert.match(
+    shortcutHintState.whileOffBackToPtt.micHintText,
+    /\bB\b/,
+    '#mic-hint label should update to B when switching back to PTT mode while Keys off',
+  );
+  assert.ok(
+    shortcutHintState.afterOn.items.every((item) => !item.hidden && item.display !== 'none'),
+    'all 6 character-key shortcut hints should be restored when Keys on is active again',
+  );
+  assert.match(shortcutHintState.afterOn.micHintText, /\bB\b/);
+  assert.match(shortcutHintState.afterOn.walkText, /WASD/);
 
   // Early release before getUserMedia resolves must land in standby without transmitting.
   const sentBeforeEarly = traffic.sent;

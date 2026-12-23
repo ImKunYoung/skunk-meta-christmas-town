@@ -737,7 +737,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 5px; align-items: center;
   max-width: 100%; padding: 7px 10px; font-size: 10px; color: #dbccdc;
 }
-#walk-hint, #interact-hint, #mic-hint { display: inline-flex; gap: 5px; align-items: center; }
+#walk-hint, #interact-hint, #mic-hint, [data-char-shortcut-hint] { display: inline-flex; gap: 5px; align-items: center; }
 .controls kbd { border: 1px solid #cfa4795e; border-radius: 3px; padding: 1px 4px; color: #f2c593; background: #9f716c2d; }
 .controls b { color: #c38a72; margin: 0 3px; }
 .webgl-notice {

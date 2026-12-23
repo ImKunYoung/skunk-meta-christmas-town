@@ -209,8 +209,11 @@ const quietRosterHint = get('quiet-roster-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
-const interactHint = get('interact-hint');
 const micHint = get('mic-hint');
+const charShortcutHints = Array.from(
+  document.querySelectorAll('.controls [data-char-shortcut-hint]'),
+);
+const micHintWrapper = micHint?.closest('[data-char-shortcut-hint]') ?? null;
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
@@ -1110,7 +1113,9 @@ function updateShortcutsUI() {
     kbd.textContent = t('controls.arrows');
     walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
   }
-  interactHint.hidden = !on;
+  for (const hint of charShortcutHints) {
+    hint.hidden = !on;
+  }
   if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 }
 
@@ -1283,11 +1288,14 @@ function updateMicHint() {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'B';
     micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
-    return;
+  } else {
+    const kbdV = document.createElement('kbd');
+    kbdV.textContent = 'V';
+    micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
   }
-  const kbdV = document.createElement('kbd');
-  kbdV.textContent = 'V';
-  micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
+  if (micHintWrapper) {
+    micHintWrapper.hidden = !characterShortcutsEnabled;
+  }
 }
 
 function renderMicLevel(level) {
