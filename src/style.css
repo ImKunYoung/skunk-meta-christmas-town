@@ -575,7 +575,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .audio-field output { font-size: 11px; color: var(--gold); font-variant-numeric: tabular-nums; }
 #mic-device, #mic-mode, #speaker-device, #graphics-preset {
   width: 100%; min-width: 0; padding: 6px 8px; font-size: 12px;
-  background: #140e20; color: var(--cream); border: 1px solid #e5ab794f; border-radius: 5px;
+  background: #140e20; color: var(--cream); border: 1px solid var(--input-border); border-radius: 5px;
   overflow: hidden; text-overflow: ellipsis;
 }
 .mic-test-row {
@@ -1360,7 +1360,7 @@ body.in-world .webgl-notice { top: 76px; }
 .journal-filter-row { display: flex; align-items: center; gap: 8px; }
 .journal-select {
   flex: 1; min-width: 0; padding: 5px 8px; border-radius: 7px; font-size: 11.5px;
-  background: #17101f; color: #ebdef4; border: 1px solid #534434b3;
+  background: #17101f; color: #ebdef4; border: 1px solid var(--input-border);
 }
 .journal-toggle {
   display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #d8c3ad;
