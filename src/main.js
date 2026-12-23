@@ -37,6 +37,7 @@ import { createConnectionBannerController, isAriaDisabled } from './connection-b
 import {
   buildMapGeometry,
   createDistrictMap,
+  getFocusableWithin,
   matchesSearchFields,
   normalizeSearchQuery,
   renderBaseMapPaths,
@@ -47,7 +48,11 @@ import {
   parseGraphicsPreset,
   resolveGraphicsSettings,
 } from './graphics.js';
-import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
+import {
+  applyVoiceStateUpdate,
+  createHudOverlayManager,
+  createShortcutDispatcher,
+} from './hud-controls.js';
 import {
   getLocale,
   localizeBench,
@@ -77,6 +82,12 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoice } from './voice.js';
+import {
+  applyVoiceDataset,
+  createVoiceIcon,
+  createVoiceIconGroup,
+  syncVoiceBadgeA11y,
+} from './voice-badge.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
@@ -188,6 +199,14 @@ const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
+const controlsHelpToggle = get('controls-help-toggle');
+const controlsHelpModal = get('controls-help-modal');
+const controlsHelpBackdrop = get('controls-help-backdrop');
+const controlsHelpClose = get('controls-help-close');
+const controlsTabKeyboard = get('controls-tab-keyboard');
+const controlsTabTouch = get('controls-tab-touch');
+const controlsPanelKeyboard = get('controls-panel-keyboard');
+const controlsPanelTouch = get('controls-panel-touch');
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const micTestToggle = get('mic-test-toggle');
@@ -398,8 +417,6 @@ const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
@@ -1357,6 +1374,7 @@ function setPhotoMode(active) {
   photoMode = next;
   document.body.classList.toggle('photo-mode', photoMode);
   if (photoMode) {
+    overlayManager.close('controls-help', { reason: 'programmatic', restoreFocus: false });
     districtMap.close();
     audioSettings.open = false;
     if (roster.closest('details')) roster.closest('details').open = false;
@@ -2095,6 +2113,83 @@ overlayManager.register('district-map', {
   },
 });
 
+function setControlsHelpTab(tab) {
+  const isTouch = tab === 'touch';
+  controlsTabKeyboard.classList.toggle('is-active', !isTouch);
+  controlsTabKeyboard.setAttribute('aria-selected', String(!isTouch));
+  controlsTabKeyboard.tabIndex = isTouch ? -1 : 0;
+  controlsTabTouch.classList.toggle('is-active', isTouch);
+  controlsTabTouch.setAttribute('aria-selected', String(isTouch));
+  controlsTabTouch.tabIndex = isTouch ? 0 : -1;
+  controlsPanelKeyboard.hidden = isTouch;
+  controlsPanelTouch.hidden = !isTouch;
+}
+
+function isControlsHelpOpen() {
+  return Boolean(controlsHelpModal && !controlsHelpModal.hidden);
+}
+
+overlayManager.register('controls-help', {
+  element: controlsHelpModal,
+  trigger: audioSettingsSummary,
+  triggers: [audioSettingsSummary, controlsHelpToggle],
+  isOpen: isControlsHelpOpen,
+  open: ({ tab } = {}) => {
+    clearInput();
+    setControlsHelpTab(tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'));
+    controlsHelpModal.hidden = false;
+    controlsHelpToggle.setAttribute('aria-expanded', 'true');
+    controlsHelpClose.focus({ preventScroll: true });
+  },
+  close: () => {
+    controlsHelpModal.hidden = true;
+    controlsHelpToggle.setAttribute('aria-expanded', 'false');
+  },
+});
+
+controlsHelpToggle.addEventListener('click', (event) => {
+  event.stopPropagation();
+  overlayManager.open('controls-help', { opener: audioSettingsSummary });
+});
+controlsHelpClose.addEventListener('click', (event) => {
+  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+  overlayManager.close('controls-help', { reason });
+});
+controlsHelpBackdrop.addEventListener('click', () => {
+  overlayManager.close('controls-help', { reason: 'pointer' });
+});
+controlsTabKeyboard.addEventListener('click', () => setControlsHelpTab('keyboard'));
+controlsTabTouch.addEventListener('click', () => setControlsHelpTab('touch'));
+for (const tabBtn of [controlsTabKeyboard, controlsTabTouch]) {
+  tabBtn.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const nextTab = tabBtn === controlsTabKeyboard ? 'touch' : 'keyboard';
+    setControlsHelpTab(nextTab);
+    (nextTab === 'touch' ? controlsTabTouch : controlsTabKeyboard).focus({ preventScroll: true });
+  });
+}
+document.addEventListener('keydown', (event) => {
+  if (!isControlsHelpOpen() || event.key !== 'Tab') return;
+  const focusables = getFocusableWithin(controlsHelpModal);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !controlsHelpModal.contains(active)) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    }
+  } else if (active === last || !controlsHelpModal.contains(active)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+});
+
 document.addEventListener('pointerdown', (event) => {
   if (!self) return;
   overlayManager.handlePointerDown(event);
@@ -2103,17 +2198,6 @@ document.addEventListener('pointerdown', (event) => {
 routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
-
-function voiceBadgeIcon(symbolId, className) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `voice-icon ${className}`);
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
-  svg.append(use);
-  return svg;
-}
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
@@ -2157,10 +2241,11 @@ function updateRosterRowVoice(row, player) {
   const blocked = !own && blockedPeers.has(player.id);
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
   const quiet = Boolean(player.quietMode);
-  const speaking = Boolean(micOn && player.speaking && !muted && !blocked);
-  row.item.dataset.mic = String(micOn);
-  row.item.dataset.speaking = String(speaking);
-  row.item.dataset.muted = String(muted);
+  const state = applyVoiceDataset(row.item, {
+    mic: micOn,
+    speaking: Boolean(player.speaking) && !blocked,
+    muted,
+  });
   row.item.dataset.blocked = String(blocked);
   row.item.dataset.quiet = String(quiet);
   if (row.quietBadge) {
@@ -2172,30 +2257,21 @@ function updateRosterRowVoice(row, player) {
     row.blockedBadge.textContent = t('roster.blockedBadge');
   }
   if (blocked) {
-    row.voiceBadge.removeAttribute('aria-label');
-    row.voiceBadge.setAttribute('aria-hidden', 'true');
-  } else if (muted) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
-  } else if (speaking) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.speaking'));
-  } else if (micOn) {
-    row.voiceBadge.removeAttribute('aria-hidden');
-    row.voiceBadge.setAttribute('aria-label', t('voice.micOn'));
+    syncVoiceBadgeA11y(row.voiceBadge, { mic: false, speaking: false, muted: false });
   } else {
-    row.voiceBadge.removeAttribute('aria-label');
-    row.voiceBadge.setAttribute('aria-hidden', 'true');
+    syncVoiceBadgeA11y(row.voiceBadge, state, {
+      mutedLabel: t('voice.mutedLocally'),
+      speakingLabel: t('voice.speaking'),
+      micOnLabel: t('voice.micOn'),
+    });
   }
   if (row.muteButton) {
-    const label = muted
-      ? t('hud.unmutePeerAria', { name: player.name })
-      : t('hud.mutePeerAria', { name: player.name });
+    const label = t('hud.mutePeerAria', { name: player.name });
     row.muteButton.hidden = blocked;
-    row.muteButton.setAttribute('aria-pressed', String(muted));
+    row.muteButton.setAttribute('aria-pressed', String(state.muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
-    row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
+    if (row.muteLabel) row.muteLabel.textContent = t('hud.mutePeer');
   }
   if (row.blockButton) {
     const label = blocked
@@ -2288,19 +2364,17 @@ function visitorRow(player, own) {
   quietBadge.hidden = true;
   const quietBadgeText = document.createElement('span');
   quietBadgeText.textContent = t('hud.quietBadge');
-  quietBadge.append(voiceBadgeIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
+  quietBadge.append(createVoiceIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
 
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
-  voiceBadge.append(
-    voiceBadgeIcon('icon-mic', 'voice-icon-mic'),
-    voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
-  );
+  voiceBadge.append(...createVoiceIconGroup());
 
   mainRow.append(btn, quietBadge, voiceBadge);
   item.append(mainRow);
 
   let muteButton = null;
+  let muteLabel = null;
   let blockButton = null;
   let locateBtn = null;
   let jumpBtn = null;
@@ -2311,7 +2385,11 @@ function visitorRow(player, own) {
 
     muteButton = document.createElement('button');
     muteButton.type = 'button';
-    muteButton.className = 'roster-mute';
+    muteButton.className = 'roster-action roster-mute';
+    const muteIcon = createVoiceIcon('icon-mic-muted', 'roster-mute-icon');
+    muteLabel = document.createElement('span');
+    muteLabel.className = 'roster-mute-label';
+    muteButton.append(muteIcon, muteLabel);
     muteButton.addEventListener('click', () => {
       voice?.togglePeerMuted?.(player.id);
       syncVisitorMute(player.id);
@@ -2319,21 +2397,21 @@ function visitorRow(player, own) {
 
     blockButton = document.createElement('button');
     blockButton.type = 'button';
-    blockButton.className = 'roster-block';
+    blockButton.className = 'roster-action roster-block';
     blockButton.addEventListener('click', () => {
       setPeerBlocked(player.id, !blockedPeers.has(player.id));
     });
 
     locateBtn = document.createElement('button');
     locateBtn.type = 'button';
-    locateBtn.className = 'roster-locate';
+    locateBtn.className = 'roster-action roster-locate';
     locateBtn.textContent = t('hud.locate');
     locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
 
     jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
-    jumpBtn.className = 'roster-jump';
+    jumpBtn.className = 'roster-action roster-jump';
     jumpBtn.textContent = t('teleport.jumpTo');
     jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
     jumpBtn.addEventListener('click', () => {
@@ -2343,7 +2421,7 @@ function visitorRow(player, own) {
 
     messageBtn = document.createElement('button');
     messageBtn.type = 'button';
-    messageBtn.className = 'roster-message';
+    messageBtn.className = 'roster-action roster-message';
     messageBtn.textContent = t('roster.message');
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
@@ -2360,6 +2438,7 @@ function visitorRow(player, own) {
     quietBadgeText,
     blockedBadge,
     muteButton,
+    muteLabel,
     blockButton,
     locateBtn,
     jumpBtn,
@@ -2552,27 +2631,18 @@ async function copyInviteLink() {
 }
 
 function applyVoiceState(id, mic, speaking) {
-  const nextMic = Boolean(mic);
-  const nextSpeaking = Boolean(nextMic && speaking);
-  if (self && self.id === id) {
-    if (self.mic === nextMic && self.speaking === nextSpeaking) return;
-    self.mic = nextMic;
-    self.speaking = nextSpeaking;
-    updatePresence();
-    return;
-  }
-  const peer = others.get(id);
-  if (!peer) return;
-  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
-  peer.mic = nextMic;
-  peer.speaking = nextSpeaking;
-  const blocked = blockedPeers.has(id);
-  world.setVoice(id, {
-    mic: peer.mic,
-    speaking: peer.speaking && !blocked,
-    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
+  applyVoiceStateUpdate({
+    id,
+    mic,
+    speaking,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    blockedPeers,
+    updateRosterRowVoice,
   });
-  updatePresence();
 }
 
 function updatePlace() {
@@ -2967,13 +3037,7 @@ function showMic(state, message = '', messageKey = null) {
   micButton.title = label;
   micLabel.textContent = label;
   if (self) {
-    const nextMic = state === 'on';
-    const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
-    if (self.mic !== nextMic || self.speaking !== nextSpeaking) {
-      self.mic = nextMic;
-      self.speaking = nextSpeaking;
-      updatePresence();
-    }
+    applyVoiceState(self.id, state === 'on', self.speaking);
   }
   renderMicStatus();
   syncTouchPttUI();
@@ -3241,9 +3305,9 @@ function connectRoom(name, { isReconnect = false } = {}) {
           remote.floor = packet.floor;
           remote.angle = packet.angle;
           scheduleRosterRefresh();
+          districtMap.markVisitorDirty(packet.id);
         }
         world.update(packet);
-        districtMap.syncVisitors();
         break;
       }
       case 'moves': {
@@ -3641,7 +3705,8 @@ mapToggle.addEventListener('click', (event) => {
 window.addEventListener(
   'wheel',
   (event) => {
-    if (!self || actionCandidates.length < 2) return;
+    if (!self || actionCandidates.length < 2 || isControlsHelpOpen() || districtMap.isOpen())
+      return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
     const now = performance.now();
     if (now - lastWheelCycle < 120) return;
@@ -3674,6 +3739,13 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   isDistrictMapOpen: () => districtMap.isOpen(),
   closeDistrictMap: () => {
     overlayManager.close('district-map', { reason: 'keyboard' });
+  },
+  openControlsHelp: () => {
+    overlayManager.open('controls-help', { opener: canvas });
+  },
+  isControlsHelpOpen,
+  closeControlsHelp: () => {
+    overlayManager.close('controls-help', { reason: 'keyboard' });
   },
   canOpenChatWithEnter: (event) =>
     event.target === document.body || event.target === canvas || event.target === hudTitle,
@@ -3711,7 +3783,7 @@ function handleExtraShortcutKeyDown(event) {
     clearChatTarget();
     return true;
   }
-  if (isEditableTarget(event.target)) return false;
+  if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     setPhotoMode(!photoMode);
@@ -4159,6 +4231,7 @@ function tick(time) {
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
+    districtMap.flushVisitorMoves();
     if (time - lastInteractionCheck >= 150) {
       lastInteractionCheck = time;
       checkInteractions();

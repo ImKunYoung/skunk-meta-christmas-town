@@ -582,6 +582,302 @@ test('createCharacterSystem matches createCharacter piece world matrices across 
   }
 });
 
+test('createCharacter and createCharacterSystem handle dt === 0 without NaN and preserve matrix parity', () => {
+  withMockDom(({ namesContainer }) => {
+    const refScene = new Scene();
+    const batchScene = new Scene();
+    const player = {
+      id: 'p-zero-dt',
+      name: 'Miguel',
+      color: '#33aaee',
+      x: 1.5,
+      north: 8.0,
+      floor: 0.25,
+      angle: 0.4,
+    };
+
+    const origNow = performance.now;
+    let fakeNow = 2000;
+    performance.now = () => fakeNow;
+    try {
+      const refChar = createCharacter(refScene, namesContainer, player);
+      const batchSys = createCharacterSystem(batchScene, namesContainer);
+      const actor = batchSys.add(player);
+
+      // Set a distinct target so dx/dz are non-zero when dt === 0
+      const targetPose = { id: 'p-zero-dt', x: 6.5, north: 12.0, floor: 1.0, angle: 1.2 };
+      refChar.update(targetPose);
+      batchSys.update(targetPose);
+      refChar.triggerEmote('wave');
+      batchSys.triggerEmote('p-zero-dt', 'wave');
+
+      const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+      camera.position.set(1.5, 2, 0);
+      camera.lookAt(1.5, 1.5, -8);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      fakeNow += 250;
+      refChar.animate(camera, 1280, 720, 0);
+      batchSys.animate(camera, 1280, 720, 0);
+
+      // Position, heading, pace, and stride must remain finite and unchanged at dt === 0
+      assert.equal(actor.x, player.x);
+      assert.equal(actor.y, player.floor);
+      assert.equal(actor.z, -player.north);
+      assert.equal(actor.rotY, -player.angle);
+      assert.equal(actor.pace, 0);
+      assert.equal(actor.stride, 0);
+
+      refScene.updateMatrixWorld(true);
+      const refMatrices = [];
+      refScene.traverse((obj) => {
+        if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+      });
+
+      const batchMatrices = [];
+      const tmp = new Matrix4();
+      batchScene.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          for (let k = 0; k < obj.count; k++) {
+            obj.getMatrixAt(k, tmp);
+            batchMatrices.push(tmp.clone());
+          }
+        }
+      });
+
+      assert.equal(refMatrices.length, 23);
+      assert.equal(batchMatrices.length, 23);
+
+      const used = new Set();
+      for (const rm of refMatrices) {
+        for (let e = 0; e < 16; e++) {
+          assert.ok(Number.isFinite(rm.elements[e]), 'ref matrix must not contain NaN/Infinity');
+        }
+        const matchIdx = batchMatrices.findIndex((bm, idx) => {
+          if (used.has(idx)) return false;
+          for (let e = 0; e < 16; e++) {
+            if (Math.abs(rm.elements[e] - bm.elements[e]) > 1e-5) return false;
+          }
+          return true;
+        });
+        assert.ok(matchIdx !== -1, 'expected matching world matrix at dt === 0');
+        used.add(matchIdx);
+      }
+    } finally {
+      performance.now = origNow;
+    }
+  });
+});
+
+test('emotes expire past EMOTE_DURATION in both createCharacter and createCharacterSystem', () => {
+  withMockDom(({ namesContainer }) => {
+    const refScene = new Scene();
+    const neutralScene = new Scene();
+    const batchScene = new Scene();
+    const player = {
+      id: 'p-emote-exp',
+      name: 'Imelda',
+      color: '#cc55ff',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    };
+
+    const origNow = performance.now;
+    let fakeNow = 5000;
+    performance.now = () => fakeNow;
+    try {
+      const refChar = createCharacter(refScene, namesContainer, player);
+      const neutralChar = createCharacter(neutralScene, namesContainer, player);
+      const batchSys = createCharacterSystem(batchScene, namesContainer);
+      const actor = batchSys.add(player);
+
+      refChar.triggerEmote('cheer');
+      batchSys.triggerEmote('p-emote-exp', 'cheer');
+      assert.equal(actor.activeEmote, 'cheer');
+
+      const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+      camera.position.set(0, 2, 0);
+      camera.lookAt(0, 1.2, -8);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      // Mid-emote (0.5s): emote is active
+      fakeNow += 500;
+      refChar.animate(camera, 1280, 720, 0.05);
+      neutralChar.animate(camera, 1280, 720, 0.05);
+      batchSys.animate(camera, 1280, 720, 0.05);
+      assert.equal(actor.activeEmote, 'cheer');
+
+      // Advance past EMOTE_DURATION (2.0s total -> 2.1s elapsed)
+      fakeNow += 1600;
+      refChar.animate(camera, 1280, 720, 0.05);
+      neutralChar.animate(camera, 1280, 720, 0.05);
+      batchSys.animate(camera, 1280, 720, 0.05);
+      assert.equal(actor.activeEmote, null, 'expected emote to expire past EMOTE_DURATION');
+
+      refScene.updateMatrixWorld(true);
+      neutralScene.updateMatrixWorld(true);
+      const refMatrices = [];
+      const neutralMatrices = [];
+      refScene.traverse((obj) => {
+        if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+      });
+      neutralScene.traverse((obj) => {
+        if (obj.isMesh) neutralMatrices.push(obj.matrixWorld.clone());
+      });
+
+      const batchMatrices = [];
+      const tmp = new Matrix4();
+      batchScene.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          for (let k = 0; k < obj.count; k++) {
+            obj.getMatrixAt(k, tmp);
+            batchMatrices.push(tmp.clone());
+          }
+        }
+      });
+
+      assert.equal(refMatrices.length, 23);
+      assert.equal(neutralMatrices.length, 23);
+      assert.equal(batchMatrices.length, 23);
+
+      // Both createCharacter and createCharacterSystem must return to the exact neutral pose
+      for (let i = 0; i < 23; i++) {
+        for (let e = 0; e < 16; e++) {
+          assert.ok(
+            Math.abs(refMatrices[i].elements[e] - neutralMatrices[i].elements[e]) <= 1e-5,
+            'expected createCharacter to return to neutral pose after emote expiration',
+          );
+        }
+      }
+      const used = new Set();
+      for (const nm of neutralMatrices) {
+        const matchIdx = batchMatrices.findIndex((bm, idx) => {
+          if (used.has(idx)) return false;
+          for (let e = 0; e < 16; e++) {
+            if (Math.abs(nm.elements[e] - bm.elements[e]) > 1e-5) return false;
+          }
+          return true;
+        });
+        assert.ok(
+          matchIdx !== -1,
+          'expected createCharacterSystem to match neutral pose after emote expiration',
+        );
+        used.add(matchIdx);
+      }
+    } finally {
+      performance.now = origNow;
+    }
+  });
+});
+
+test('culled remote visitors continue locomotion and emote decay while off-screen', () => {
+  withMockDom(({ namesContainer }) => {
+    const refScene = new Scene();
+    const batchScene = new Scene();
+    const player = {
+      id: 'p-culled',
+      name: 'Ernesto',
+      color: '#ffaa22',
+      x: 0,
+      north: 10,
+      floor: 0,
+      angle: 0,
+    };
+
+    const origNow = performance.now;
+    let fakeNow = 10_000;
+    performance.now = () => fakeNow;
+    try {
+      const refChar = createCharacter(refScene, namesContainer, player);
+      const batchSys = createCharacterSystem(batchScene, namesContainer);
+      const actor = batchSys.add(player);
+
+      const batches = [];
+      batchScene.traverse((obj) => {
+        if (obj.isInstancedMesh) batches.push(obj);
+      });
+
+      const nextPose = { id: 'p-culled', x: 5, north: 14, floor: 0.5, angle: 0.9 };
+      refChar.update(nextPose);
+      batchSys.update(nextPose);
+      refChar.triggerEmote('heart');
+      batchSys.triggerEmote('p-culled', 'heart');
+
+      // Camera > 180m away so remote visitor is culled
+      const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+      camera.position.set(500, 10, 500);
+      camera.lookAt(500, 10, 400);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      // Step through and past EMOTE_DURATION while culled
+      for (let step = 0; step < 5; step++) {
+        fakeNow += 500;
+        refChar.animate(camera, 1280, 720, 0.1);
+        batchSys.animate(camera, 1280, 720, 0.1);
+      }
+
+      assert.equal(
+        batches.reduce((s, im) => s + im.count, 0),
+        0,
+        'expected culled visitor to produce 0 instances',
+      );
+      assert.equal(actor.activeEmote, null, 'culled visitor emote must expire past EMOTE_DURATION');
+      assert.ok(actor.x > 4, 'culled visitor must continue interpolating x');
+      assert.ok(actor.z < -13, 'culled visitor must continue interpolating z');
+      assert.ok(actor.stride > 0, 'culled visitor must continue advancing stride');
+
+      // Move camera back into view and step once more
+      camera.position.set(actor.x, actor.y + 1.6, actor.z + 5);
+      camera.lookAt(actor.x, actor.y + 1.1, actor.z);
+      camera.updateMatrixWorld();
+      fakeNow += 50;
+      refChar.animate(camera, 1280, 720, 0.05);
+      batchSys.animate(camera, 1280, 720, 0.05);
+
+      refScene.updateMatrixWorld(true);
+      const refMatrices = [];
+      refScene.traverse((obj) => {
+        if (obj.isMesh) refMatrices.push(obj.matrixWorld.clone());
+      });
+
+      const batchMatrices = [];
+      const tmp = new Matrix4();
+      batchScene.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          for (let k = 0; k < obj.count; k++) {
+            obj.getMatrixAt(k, tmp);
+            batchMatrices.push(tmp.clone());
+          }
+        }
+      });
+
+      assert.equal(batchMatrices.length, 23);
+      const used = new Set();
+      for (const rm of refMatrices) {
+        const matchIdx = batchMatrices.findIndex((bm, idx) => {
+          if (used.has(idx)) return false;
+          for (let e = 0; e < 16; e++) {
+            if (Math.abs(rm.elements[e] - bm.elements[e]) > 1e-5) return false;
+          }
+          return true;
+        });
+        assert.ok(
+          matchIdx !== -1,
+          'expected culled visitor to match reference pose once back in view',
+        );
+        used.add(matchIdx);
+      }
+    } finally {
+      performance.now = origNow;
+    }
+  });
+});
+
 test('23 stationary remote visitors produce 0 steady-state DOM writes across all 4 nameplate and bubble scenarios', () => {
   withMockDom((dom) => {
     const scene = new Scene();

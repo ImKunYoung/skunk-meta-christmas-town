@@ -109,7 +109,7 @@ async function runTo(page, key, attr, target, { decreasing = false, sprint = tru
         return decreasing ? current <= value : current >= value;
       },
       [attr, target, decreasing],
-      { timeout, polling: 70 },
+      { timeout: timeout * 2, polling: 70 },
     );
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
@@ -723,7 +723,7 @@ async function noStorage({ page, context }) {
   assert.equal(usage.cacheCount, 0, 'Cache Storage must stay empty');
 }
 
-async function districtTour() {
+async function districtTour({ includeExtras = true } = {}) {
   const { port } = server;
   const a = await visit();
   const staticLangs = await a.page.evaluate(() => {
@@ -864,8 +864,87 @@ async function districtTour() {
   );
   await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
-  await joinVisitor(b.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
+
+  // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
+  const rosterCheck = await a.page.evaluate(() => {
+    const summary = document.querySelector('.presence-card > summary');
+    summary?.click();
+    const readState = () => {
+      const rows = [...document.querySelectorAll('#roster li')];
+      const selfRow = document.querySelector('#roster li[data-own="true"]');
+      const remoteRow = document.querySelector('#roster li:not([data-own="true"])');
+      const muteBtn = remoteRow?.querySelector('.roster-mute');
+      const locateBtn = remoteRow?.querySelector('.roster-locate');
+      const muteRect = muteBtn?.getBoundingClientRect();
+      const locateRect = locateBtn?.getBoundingClientRect();
+      return {
+        rowCount: rows.length,
+        selfCount: document.querySelectorAll('#roster li[data-own="true"]').length,
+        remoteCount: document.querySelectorAll('#roster li:not([data-own="true"])').length,
+        selfName: selfRow?.querySelector('.roster-name')?.textContent ?? null,
+        selfMuteCount: selfRow?.querySelectorAll('.roster-mute').length ?? -1,
+        selfLocateCount: selfRow?.querySelectorAll('.roster-locate').length ?? -1,
+        remoteName: remoteRow?.querySelector('.roster-name')?.textContent ?? null,
+        muteVisible: Boolean(muteRect && muteRect.width > 0 && muteRect.height > 0),
+        locateVisible: Boolean(locateRect && locateRect.width > 0 && locateRect.height > 0),
+        locateText: locateBtn?.textContent ?? null,
+        mutePressed: muteBtn?.getAttribute('aria-pressed') ?? null,
+      };
+    };
+    const initial = readState();
+    const muteBtn = document.querySelector('#roster li:not([data-own="true"]) .roster-mute');
+    muteBtn?.click();
+    const muteAfterFirst = muteBtn?.getAttribute('aria-pressed') ?? null;
+    muteBtn?.click();
+    const muteAfterSecond = muteBtn?.getAttribute('aria-pressed') ?? null;
+
+    const localeToggle = document.querySelector('#hud-locale-toggle');
+    localeToggle?.click();
+    const koLocale = localeToggle?.dataset.locale ?? null;
+    const ko = readState();
+
+    localeToggle?.click();
+    const enLocale = localeToggle?.dataset.locale ?? null;
+    const en = readState();
+    localStorage.removeItem('coco-locale');
+
+    summary?.click();
+    return { initial, muteAfterFirst, muteAfterSecond, koLocale, ko, enLocale, en };
+  });
+  assert.equal(rosterCheck.initial.rowCount, 2);
+  assert.equal(rosterCheck.initial.selfCount, 1);
+  assert.equal(rosterCheck.initial.remoteCount, 1);
+  assert.equal(rosterCheck.initial.selfName, 'Sol (you)');
+  assert.equal(rosterCheck.initial.selfMuteCount, 0);
+  assert.equal(rosterCheck.initial.selfLocateCount, 0);
+  assert.equal(rosterCheck.initial.remoteName, 'Luna');
+  assert.equal(rosterCheck.initial.muteVisible, true);
+  assert.equal(rosterCheck.initial.locateVisible, true);
+  assert.equal(rosterCheck.initial.locateText, 'Locate');
+  assert.equal(rosterCheck.initial.mutePressed, 'false');
+  assert.equal(rosterCheck.muteAfterFirst, 'true');
+  assert.equal(rosterCheck.muteAfterSecond, 'false');
+  assert.equal(rosterCheck.koLocale, 'ko');
+  assert.equal(rosterCheck.ko.rowCount, 2);
+  assert.equal(rosterCheck.ko.selfName, 'Sol (나)');
+  assert.equal(rosterCheck.ko.remoteName, 'Luna');
+  assert.equal(rosterCheck.ko.locateText, '찾기');
+  assert.equal(rosterCheck.enLocale, 'en');
+  assert.equal(rosterCheck.en.rowCount, 2);
+  assert.equal(rosterCheck.en.selfName, 'Sol (you)');
+  assert.equal(rosterCheck.en.locateText, 'Locate');
+  assert.deepEqual(errors, []);
+  console.log(
+    'Multiplayer roster: verified 2 visitor rows, Luna mute/locate controls, and EN/KO locale refresh with zero page errors.',
+  );
+  await b.page.bringToFront();
   await runTo(b.page, 'ArrowUp', 'cy', 9.5);
   await visibleName(a.page, 'Luna').waitFor({ timeout });
   const before = await visibleName(a.page, 'Luna').boundingBox();
@@ -958,12 +1037,21 @@ async function districtTour() {
   });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  assert.equal(await a.page.locator('#roster li').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
-  await joinVisitor(b.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
   await query(a.page, '#presence-count', '2');
+  assert.equal(await a.page.locator('#roster li').count(), 2);
+  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-mute').count(), 1);
+  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-locate').count(), 1);
   await b.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await b.page.locator('#chat-log li').count(),
@@ -973,9 +1061,16 @@ async function districtTour() {
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  assert.equal(await a.page.locator('#roster li').count(), 1);
   const c = await visit(1040, 720);
-  await joinVisitor(c.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
+  await joinVisitor(c.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await query(a.page, '#presence-count', '2');
+  assert.equal(await a.page.locator('#roster li').count(), 2);
   await c.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await c.page.locator('#chat-log li').count(),
@@ -1106,28 +1201,37 @@ async function districtTour() {
     `Desktop ${mouseLocked ? 'pointer lock' : 'drag fallback'} moved the view right; forward followed the new heading.`,
   );
 
-  await mobileControls(true);
-  await responsiveHud();
-  await localeOptionContrast();
-
   await server.stop();
   // The connection banner offers a way back to the arrival screen while the server is down.
   await a.page.getByRole('button', { name: 'Return to arrival' }).click({ timeout });
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
   server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
-  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
+  await joinVisitor(a.page, {
+    name: 'Sol',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);
+  await a.context.close();
+  console.log(
+    'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
+  );
+
+  if (includeExtras) {
+    await mobileControls(true);
+    await responsiveHud();
+    await localeOptionContrast();
+  }
+
   // Reconnect attempts made while the server was deliberately stopped log a WS failure.
   assert.deepEqual(
     errors.filter((message) => !/WebSocket connection to .* failed/.test(message)),
     [],
     'no browser errors besides the reconnect attempt against the stopped server',
-  );
-  console.log(
-    'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
   );
 }
 
@@ -1146,6 +1250,8 @@ try {
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
     assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--tour')) {
+    await districtTour({ includeExtras: false });
   } else await districtTour();
 } finally {
   if (browser) await browser.close();

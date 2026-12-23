@@ -16,6 +16,7 @@ import {
 } from './calavera.js';
 import { t } from './i18n.js';
 import { invalidateNameplateSize } from './nameplate.js';
+import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
 const ringTone = new MeshStandardMaterial({
@@ -25,19 +26,6 @@ const ringTone = new MeshStandardMaterial({
 });
 // Single shared white coat material tinted per instance via InstancedMesh.setColorAt()
 const sharedCoatMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.81 });
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function voiceIcon(symbolId, className) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `voice-icon ${className}`);
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
-  svg.append(use);
-  return svg;
-}
 
 const EMOTE_BADGES = {
   wave: '👋',
@@ -109,27 +97,6 @@ function buildVisitorPieces(registerBucket) {
   return pieces;
 }
 
-function applyVoiceDataset(label, { mic = false, speaking = false, muted = false } = {}) {
-  if (!label.dataset) return;
-  const nextMic = String(Boolean(mic));
-  const nextMuted = String(Boolean(muted));
-  const nextSpeaking = String(Boolean(mic && speaking && !muted));
-  let changed = false;
-  if (label.dataset.mic !== nextMic) {
-    label.dataset.mic = nextMic;
-    changed = true;
-  }
-  if (label.dataset.muted !== nextMuted) {
-    label.dataset.muted = nextMuted;
-    changed = true;
-  }
-  if (label.dataset.speaking !== nextSpeaking) {
-    label.dataset.speaking = nextSpeaking;
-    changed = true;
-  }
-  if (changed) invalidateNameplateSize(label);
-}
-
 function applyQuietDataset(label, quietMode = false) {
   if (!label.dataset) return;
   const active = Boolean(quietMode);
@@ -151,7 +118,6 @@ function refreshQuietBadgeLocale(label) {
     invalidateNameplateSize(label);
   }
 }
-
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -167,13 +133,8 @@ function createNameplateLabel(names, player) {
     const quietText = document.createElement('span');
     quietText.className = 'avatar-quiet-badge-text';
     quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
-    quietBadge.append(voiceIcon('icon-quiet', 'quiet-icon'), quietText);
-    label.append(
-      nameText,
-      quietBadge,
-      voiceIcon('icon-mic', 'voice-icon-mic'),
-      voiceIcon('icon-speaking', 'voice-icon-speaking'),
-    );
+    quietBadge.append(createVoiceIcon('icon-quiet', 'quiet-icon'), quietText);
+    label.append(nameText, quietBadge, ...createVoiceIconGroup());
   } else {
     label.textContent = player.name;
   }
@@ -255,6 +216,104 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
   }
 }
 
+function createEmoteScratch() {
+  return { elapsed: 0, env: 0 };
+}
+
+function createPoseScratch() {
+  return {
+    bodyY: 0,
+    bodyTilt: 0,
+    legX: [0, 0],
+    armX: [0, 0],
+    armZ: [0, 0],
+  };
+}
+
+function stepAvatarMotion(state, dt, now, follow, turnFollow, paceFollow, outEmote) {
+  const dx = state.targetX - state.x;
+  const dy = state.targetY - state.y;
+  const dz = state.targetZ - state.z;
+  const da = -state.targetAngle - state.rotY;
+  state.rotY += Math.atan2(Math.sin(da), Math.cos(da)) * turnFollow;
+  state.x += dx * follow;
+  state.y += dy * follow;
+  state.z += dz * follow;
+  const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
+  const moving = Math.min(1, speed / 2.8);
+  state.pace += (moving - state.pace) * paceFollow;
+  state.stride += dt * (8 + moving * 2.5);
+
+  let emoteEnv = 0;
+  let emoteElapsed = 0;
+  if (state.activeEmote) {
+    emoteElapsed = (now - state.emoteStartAt) / 1000;
+    if (emoteElapsed >= EMOTE_DURATION) {
+      state.activeEmote = null;
+      emoteElapsed = 0;
+    } else {
+      emoteEnv = Math.min(1, emoteElapsed / 0.18, (EMOTE_DURATION - emoteElapsed) / 0.25);
+    }
+  }
+  outEmote.elapsed = emoteElapsed;
+  outEmote.env = emoteEnv;
+}
+
+function computeAvatarPose(state, emoteScratch, outPose) {
+  const { activeEmote, stride, pace } = state;
+  const emoteElapsed = emoteScratch.elapsed;
+  const emoteEnv = emoteScratch.env;
+
+  let bodyBounce = 0;
+  let bodyTilt = 0;
+  if (activeEmote === 'wave') {
+    bodyTilt = Math.sin(emoteElapsed * 6) * 0.06 * emoteEnv;
+  } else if (activeEmote === 'cheer') {
+    bodyBounce = Math.abs(Math.sin(emoteElapsed * 7.5)) * 0.24 * emoteEnv;
+  } else if (activeEmote === 'heart') {
+    bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
+  }
+
+  outPose.bodyY = Math.abs(Math.sin(stride)) * pace * 0.029 + bodyBounce;
+  outPose.bodyTilt = bodyTilt;
+
+  const sinStride = Math.sin(stride);
+  for (let li = 0; li < 2; li++) {
+    const side = li === 0 ? -1 : 1;
+    const swing = sinStride * pace * side;
+    outPose.legX[li] = swing * 0.58;
+    const walkArmX = -swing * 0.43;
+    const baseArmZ = side * 0.12;
+    let armX = walkArmX;
+    let armZ = baseArmZ;
+
+    if (activeEmote === 'wave' && side === 1) {
+      const targetX = 2.55;
+      const targetZ = 0.35 + Math.sin(emoteElapsed * 12) * 0.42;
+      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (activeEmote === 'clap') {
+      const targetX = 1.35;
+      const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
+      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (activeEmote === 'cheer') {
+      const targetX = 2.75;
+      const targetZ = side * (0.42 + Math.sin(emoteElapsed * 10) * 0.16);
+      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (activeEmote === 'heart') {
+      const targetX = 2.15;
+      const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
+      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    }
+
+    outPose.armX[li] = armX;
+    outPose.armZ[li] = armZ;
+  }
+}
+
 export function createCharacterSystem(scene, names, options = {}) {
   const actors = new Map();
   const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });
@@ -265,6 +324,8 @@ export function createCharacterSystem(scene, names, options = {}) {
   const projected = new Vector3();
   const tmpLocalMat = new Matrix4();
   const tmpEuler = new Euler(0, 0, 0, 'XYZ');
+  const emoteScratch = createEmoteScratch();
+  const poseScratch = createPoseScratch();
   const slotMats = [
     new Matrix4(), // SLOT_ROOT
     new Matrix4(), // SLOT_BODY
@@ -397,31 +458,8 @@ export function createCharacterSystem(scene, names, options = {}) {
     const paceFollow = 1 - Math.exp(-dt * 13);
 
     for (const actor of actors.values()) {
-      // Always interpolate position, heading, pace, and stride even when culled
-      const dx = actor.targetX - actor.x;
-      const dy = actor.targetY - actor.y;
-      const dz = actor.targetZ - actor.z;
-      const da = -actor.targetAngle - actor.rotY;
-      actor.rotY += Math.atan2(Math.sin(da), Math.cos(da)) * turnFollow;
-      actor.x += dx * follow;
-      actor.y += dy * follow;
-      actor.z += dz * follow;
-      const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
-      const moving = Math.min(1, speed / 2.8);
-      actor.pace += (moving - actor.pace) * paceFollow;
-      actor.stride += dt * (8 + moving * 2.5);
-
-      let emoteEnv = 0;
-      let emoteElapsed = 0;
-      if (actor.activeEmote) {
-        emoteElapsed = (now - actor.emoteStartAt) / 1000;
-        if (emoteElapsed >= EMOTE_DURATION) {
-          actor.activeEmote = null;
-          emoteElapsed = 0;
-        } else {
-          emoteEnv = Math.min(1, emoteElapsed / 0.18, (EMOTE_DURATION - emoteElapsed) / 0.25);
-        }
-      }
+      // Always interpolate position, heading, pace, stride, and emote decay even when culled
+      stepAvatarMotion(actor, dt, now, follow, turnFollow, paceFollow, emoteScratch);
 
       // Squared-distance (180m) + frustum culling
       if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
@@ -432,17 +470,7 @@ export function createCharacterSystem(scene, names, options = {}) {
         continue;
       }
 
-      let bodyBounce = 0;
-      let bodyTilt = 0;
-      if (actor.activeEmote === 'wave') {
-        bodyTilt = Math.sin(emoteElapsed * 6) * 0.06 * emoteEnv;
-      } else if (actor.activeEmote === 'cheer') {
-        bodyBounce = Math.abs(Math.sin(emoteElapsed * 7.5)) * 0.24 * emoteEnv;
-      } else if (actor.activeEmote === 'heart') {
-        bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
-      }
-
-      const bodyY = Math.abs(Math.sin(actor.stride)) * actor.pace * 0.029 + bodyBounce;
+      computeAvatarPose(actor, emoteScratch, poseScratch);
 
       // SLOT_ROOT: floor root matrix (position + yaw)
       const rootMat = slotMats[SLOT_ROOT];
@@ -450,51 +478,22 @@ export function createCharacterSystem(scene, names, options = {}) {
       rootMat.setPosition(actor.x, actor.y, actor.z);
 
       // SLOT_BODY: root * translate(0, bodyY, 0) * rotateZ(bodyTilt)
-      tmpLocalMat.makeRotationZ(bodyTilt);
-      tmpLocalMat.setPosition(0, bodyY, 0);
+      tmpLocalMat.makeRotationZ(poseScratch.bodyTilt);
+      tmpLocalMat.setPosition(0, poseScratch.bodyY, 0);
       const bodyMat = slotMats[SLOT_BODY];
       bodyMat.multiplyMatrices(rootMat, tmpLocalMat);
 
       // Compose 4 limb world matrices (side = -1 left, +1 right)
-      const sinStride = Math.sin(actor.stride);
       for (let li = 0; li < 2; li++) {
         const side = li === 0 ? -1 : 1;
-        const swing = sinStride * actor.pace * side;
-        const legRx = swing * 0.58;
-        const walkArmX = -swing * 0.43;
-        const baseArmZ = side * 0.12;
-        let armX = walkArmX;
-        let armZ = baseArmZ;
-
-        if (actor.activeEmote === 'wave' && side === 1) {
-          const targetX = 2.55;
-          const targetZ = 0.35 + Math.sin(emoteElapsed * 12) * 0.42;
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (actor.activeEmote === 'clap') {
-          const targetX = 1.35;
-          const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (actor.activeEmote === 'cheer') {
-          const targetX = 2.75;
-          const targetZ = side * (0.42 + Math.sin(emoteElapsed * 10) * 0.16);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (actor.activeEmote === 'heart') {
-          const targetX = 2.15;
-          const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        }
 
         // Leg world matrix
-        tmpLocalMat.makeRotationX(legRx);
+        tmpLocalMat.makeRotationX(poseScratch.legX[li]);
         tmpLocalMat.setPosition(side * 0.106, 0.741, 0);
         slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
 
         // Arm world matrix
-        tmpEuler.set(armX, 0, armZ, 'XYZ');
+        tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
         tmpLocalMat.makeRotationFromEuler(tmpEuler);
         tmpLocalMat.setPosition(side * 0.229, 1.227, 0);
         slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
@@ -592,13 +591,23 @@ export function createCharacter(scene, names, player) {
   };
 
   root.rotation.y = -player.angle;
-  const target = root.position.clone();
   const projected = new Vector3();
-  let angle = player.angle;
-  let stride = 0;
-  let pace = 0;
-  let activeEmote = null;
-  let emoteStartAt = 0;
+  const motion = {
+    x: player.x,
+    y: player.floor,
+    z: -player.north,
+    rotY: -player.angle,
+    targetX: player.x,
+    targetY: player.floor,
+    targetZ: -player.north,
+    targetAngle: player.angle,
+    stride: 0,
+    pace: 0,
+    activeEmote: null,
+    emoteStartAt: 0,
+  };
+  const emoteScratch = createEmoteScratch();
+  const poseScratch = createPoseScratch();
   let meshVisible = true;
   let nameplateEnabled = true;
 
@@ -622,15 +631,17 @@ export function createCharacter(scene, names, player) {
   function triggerEmote(emote) {
     const badge = EMOTE_BADGES[emote];
     if (!badge) return;
-    activeEmote = emote;
-    emoteStartAt = performance.now();
+    motion.activeEmote = emote;
+    motion.emoteStartAt = performance.now();
     showBubble(badge, 'emote');
   }
 
   return {
     update({ x, north, floor, angle: heading }) {
-      target.set(x, floor, -north);
-      angle = heading;
+      motion.targetX = x;
+      motion.targetY = floor;
+      motion.targetZ = -north;
+      motion.targetAngle = heading;
     },
     setVisible,
     setVoice,
@@ -639,75 +650,25 @@ export function createCharacter(scene, names, player) {
     showBubble,
     triggerEmote,
     animate(camera, frameWidth, frameHeight, dt) {
-      const dx = target.x - root.position.x;
-      const dz = target.z - root.position.z;
-      const follow = 1 - Math.exp(-dt * 17);
-      const da = -angle - root.rotation.y;
-      root.rotation.y += Math.atan2(Math.sin(da), Math.cos(da)) * (1 - Math.exp(-dt * 16));
-      root.position.lerp(target, follow);
-      const speed = dt ? (Math.hypot(dx, dz) * follow) / dt : 0;
-      const moving = Math.min(1, speed / 2.8);
-      pace += (moving - pace) * (1 - Math.exp(-dt * 13));
-      stride += dt * (8 + moving * 2.5);
-
       const now = performance.now();
-      let emoteEnv = 0;
-      let emoteElapsed = 0;
-      if (activeEmote) {
-        emoteElapsed = (now - emoteStartAt) / 1000;
-        if (emoteElapsed >= EMOTE_DURATION) {
-          activeEmote = null;
-          emoteElapsed = 0;
-        } else {
-          emoteEnv = Math.min(1, emoteElapsed / 0.18, (EMOTE_DURATION - emoteElapsed) / 0.25);
-        }
-      }
+      const follow = 1 - Math.exp(-dt * 17);
+      const turnFollow = 1 - Math.exp(-dt * 16);
+      const paceFollow = 1 - Math.exp(-dt * 13);
+      stepAvatarMotion(motion, dt, now, follow, turnFollow, paceFollow, emoteScratch);
 
-      let bodyBounce = 0;
-      let bodyTilt = 0;
-      if (activeEmote === 'wave') {
-        bodyTilt = Math.sin(emoteElapsed * 6) * 0.06 * emoteEnv;
-      } else if (activeEmote === 'cheer') {
-        bodyBounce = Math.abs(Math.sin(emoteElapsed * 7.5)) * 0.24 * emoteEnv;
-      } else if (activeEmote === 'heart') {
-        bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
-      }
+      root.position.set(motion.x, motion.y, motion.z);
+      root.rotation.y = motion.rotY;
 
-      body.position.y = Math.abs(Math.sin(stride)) * pace * 0.029 + bodyBounce;
-      body.rotation.z = bodyTilt;
+      computeAvatarPose(motion, emoteScratch, poseScratch);
+      body.position.y = poseScratch.bodyY;
+      body.rotation.z = poseScratch.bodyTilt;
 
-      for (const [leg, arm, side] of limbs) {
-        const swing = Math.sin(stride) * pace * side;
-        leg.rotation.x = swing * 0.58;
-        const walkArmX = -swing * 0.43;
-        const baseArmZ = side * 0.12;
-        let armX = walkArmX;
-        let armZ = baseArmZ;
-
-        if (activeEmote === 'wave' && side === 1) {
-          const targetX = 2.55;
-          const targetZ = 0.35 + Math.sin(emoteElapsed * 12) * 0.42;
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (activeEmote === 'clap') {
-          const targetX = 1.35;
-          const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (activeEmote === 'cheer') {
-          const targetX = 2.75;
-          const targetZ = side * (0.42 + Math.sin(emoteElapsed * 10) * 0.16);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        } else if (activeEmote === 'heart') {
-          const targetX = 2.15;
-          const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
-          armX = walkArmX + (targetX - walkArmX) * emoteEnv;
-          armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
-        }
-
-        arm.rotation.x = armX;
-        arm.rotation.z = armZ;
+      for (let li = 0; li < limbs.length; li++) {
+        const [leg, arm, side] = limbs[li];
+        const idx = side < 0 ? 0 : 1;
+        leg.rotation.x = poseScratch.legX[idx];
+        arm.rotation.x = poseScratch.armX[idx];
+        arm.rotation.z = poseScratch.armZ[idx];
       }
 
       if (!meshVisible) {

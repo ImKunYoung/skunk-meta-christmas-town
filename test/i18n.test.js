@@ -348,6 +348,18 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
     },
     {
+      name: '#controls-help-label',
+      re: /<span[^>]*id="controls-help-label"[^>]*data-i18n="hud\.controlsHelp"/,
+    },
+    {
+      name: '#controls-help-title',
+      re: /<h2[^>]*id="controls-help-title"[^>]*data-i18n="help\.title"/,
+    },
+    {
+      name: '#mic-mode toggle fallback',
+      re: /<option value="toggle" data-i18n="hud\.micModeToggle">Toggle \(V\)<\/option>/,
+    },
+    {
       name: '#roster-search',
       re: /<input[^>]*id="roster-search"[^>]*data-i18n-placeholder="roster\.searchPlaceholder"[^>]*data-i18n-aria-label="roster\.searchAria"/,
     },
@@ -374,15 +386,15 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
       `locale.toggleAria in ${locale} should start with visible label "EN / KO": ${toggleAria}`,
     );
 
-    const mixerLabel = messages['hud.mixer'];
-    const mixerAria = messages['hud.mixerAria'];
+    const settingsLabel = messages['hud.settings'];
+    const settingsAria = messages['hud.settingsAria'];
     assert.ok(
-      mixerAria.includes(mixerLabel),
-      `hud.mixerAria in ${locale} must include hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.includes(settingsLabel),
+      `hud.settingsAria in ${locale} must include hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
     assert.ok(
-      mixerAria.startsWith(mixerLabel),
-      `hud.mixerAria in ${locale} should start with hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.startsWith(settingsLabel),
+      `hud.settingsAria in ${locale} should start with hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
 
     const emotes = [

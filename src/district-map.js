@@ -1,6 +1,7 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
+import { createRemotePinCoalescer } from './minimap.js';
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
@@ -257,10 +258,13 @@ export function buildMapGeometry() {
     .filter((line) => line.points?.length)
     .map((line) => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
 
-  const vbX = west - 10;
-  const vbY = -north - 10;
-  const vbW = east - west + 20;
-  const vbH = north - south + 20;
+  const padX = 36;
+  const padTop = 28;
+  const padBottom = 20;
+  const vbX = west - padX;
+  const vbY = -north - padTop;
+  const vbW = east - west + padX * 2;
+  const vbH = north - south + padTop + padBottom;
 
   return {
     bounds: { west, east, south, north, vbX, vbY, vbW, vbH },
@@ -269,6 +273,17 @@ export function buildMapGeometry() {
     trolleyPath,
     cablePaths,
   };
+}
+
+export function getTransitLabelLayout(platform, bounds) {
+  const eastEdge = bounds?.east ?? 254.65;
+  if (platform.vx > eastEdge - 75) {
+    return { x: -9, y: 3.5, anchor: 'end' };
+  }
+  if ((platform.totalSame ?? 1) > 1) {
+    return { x: 19, y: 3.5, anchor: 'start' };
+  }
+  return { x: 9, y: 3.5, anchor: 'start' };
 }
 
 export function renderBaseMapPaths(container, geometry) {
@@ -351,6 +366,7 @@ export function createDistrictMap({
   let vbY = -440;
   let vbW = 520;
   let vbH = 520;
+  let mapBounds = null;
   let platforms = [];
   let enrichedSpots = [];
   let enrichedEvents = [];
@@ -374,12 +390,14 @@ export function createDistrictMap({
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
-  const visitorPinEls = new Map();
+  const visitorPins = new Map();
   const visitorGroupEls = new Map();
   const visitorRowEls = new Map();
   const journalGroupEls = new Map();
   const journalItemEls = new Map();
   let journalEmptyEl = null;
+  let lastSidebarKey = '';
+  let pendingSidebarRefresh = false;
   let visitorsEmptyEl = null;
 
   function getActiveTabBtn() {
@@ -416,6 +434,7 @@ export function createDistrictMap({
 
   function initDistrict(nextGeometry) {
     if (!nextGeometry) return;
+    mapBounds = nextGeometry.bounds;
     ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
@@ -431,6 +450,7 @@ export function createDistrictMap({
         district: districtOf(p.x, p.north, p.floor),
         vx: p.x + visualOffsetX,
         vy: -p.north,
+        totalSame,
         showLabel: sameSpotCount === 0,
       };
     });
@@ -658,7 +678,13 @@ export function createDistrictMap({
         svgEl('polygon', { class: 'pin-shape', points: '0,-6.5 6.5,0 0,6.5 -6.5,0' }),
       ];
       if (p.showLabel) {
-        const label = svgEl('text', { class: 'pin-label', x: '9', y: '3.5' });
+        const layout = getTransitLabelLayout(p, mapBounds);
+        const label = svgEl('text', {
+          class: 'pin-label',
+          x: String(layout.x),
+          y: String(layout.y),
+          'text-anchor': layout.anchor,
+        });
         label.textContent = locName;
         children.push(label);
       }
@@ -774,16 +800,23 @@ export function createDistrictMap({
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
     const others = getOthers();
-    for (const el of modalVisitorsLayer.children) {
-      const player = others.get(el.getAttribute('data-visitor-id'));
-      const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+    for (const entry of visitorPins.values()) {
+      if (!entry.modalGroup) continue;
+      const player = others.get(entry.id);
+      const rawDistrict = player
+        ? districtOf(player.x, player.north, player.floor)
+        : entry.lastDistrict;
       const pinVisible =
         visitorsVisible &&
         (!player ||
           matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
-      el.classList.toggle('is-dimmed', !pinVisible);
-      el.classList.toggle('is-search-match', hasSearch && pinVisible);
-      setPinInteractive(el, pinVisible);
+      entry.modalGroup.classList.toggle(
+        'is-selected',
+        selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
+      );
+      entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
+      entry.modalGroup.classList.toggle('is-search-match', hasSearch && pinVisible);
+      setPinInteractive(entry.modalGroup, pinVisible);
     }
   }
 
@@ -807,9 +840,20 @@ export function createDistrictMap({
     );
   }
 
+  function syncDetailCardOffset() {
+    const hasCard = Boolean(selectedPin) && !detailCard.hidden;
+    mapStage.classList.toggle('has-detail-card', hasCard);
+    if (hasCard && detailCard.offsetHeight > 0) {
+      mapStage.style.setProperty('--detail-card-height', `${detailCard.offsetHeight}px`);
+    } else {
+      mapStage.style.removeProperty?.('--detail-card-height');
+    }
+  }
+
   function renderDetailCard() {
     if (!selectedPin) {
       detailCard.hidden = true;
+      syncDetailCardOffset();
       lastDetailMetaKey = '';
       return;
     }
@@ -867,6 +911,7 @@ export function createDistrictMap({
         detailWarpBtn.hidden = true;
       }
     }
+    syncDetailCardOffset();
   }
 
   function dismissDetailCard({ restoreFocus = true } = {}) {
@@ -979,7 +1024,7 @@ export function createDistrictMap({
         kind: 'visitor',
         id: player.id,
         title: player.name,
-        district: localizedDistrict(dist),
+        district: dist,
         floor: player.floor,
         x: player.x,
         north: player.north,
@@ -1077,148 +1122,318 @@ export function createDistrictMap({
     if (positionChanged) checkWaypointReached();
   }
 
+  function createVisitorEntry(player) {
+    const x = player.x.toFixed(2);
+    const north = player.north.toFixed(2);
+    const miniDot = svgEl('circle', {
+      class: 'mini-visitor-dot',
+      cx: x,
+      cy: north,
+      r: '4',
+      fill: player.color,
+    });
+    miniVisitors.append(miniDot);
+    const entry = {
+      id: player.id,
+      miniDot,
+      lastTransform: `translate(${x} ${north})`,
+      lastCx: x,
+      lastCy: north,
+      lastColor: player.color,
+      lastName: player.name,
+      modalGroup: null,
+      modalDot: null,
+      modalTagText: null,
+      lastModalTransform: '',
+      lastAriaLabel: '',
+      lastDistrict: '',
+      lastElevation: '',
+    };
+    visitorPins.set(player.id, entry);
+    return entry;
+  }
+
+  function updateVisitorMiniPin(
+    entry,
+    player,
+    x = player.x.toFixed(2),
+    north = player.north.toFixed(2),
+  ) {
+    if (entry.lastCx !== x) {
+      entry.lastCx = x;
+      entry.miniDot.setAttribute('cx', x);
+    }
+    if (entry.lastCy !== north) {
+      entry.lastCy = north;
+      entry.miniDot.setAttribute('cy', north);
+    }
+    if (entry.lastColor !== player.color) {
+      entry.lastColor = player.color;
+      entry.miniDot.setAttribute('fill', player.color);
+    }
+    entry.lastName = player.name;
+  }
+
+  function visitorPinVisible(player, visitorsVisible) {
+    if (!visitorsVisible) return false;
+    const district = districtOf(player.x, player.north, player.floor);
+    return matchesVisitorSearch({ name: player.name, district }, searchQuery);
+  }
+
+  function ensureModalVisitorPin(entry, player, pinVisible) {
+    const x = player.x.toFixed(2);
+    const modalY = (-player.north).toFixed(2);
+    const modalTransform = `translate(${x} ${modalY})`;
+    const district = districtOf(player.x, player.north, player.floor);
+    const ariaLabel = `${player.name}, ${localizedDistrict(district)}`;
+    const elevation = formatLocalizedElevation(player.floor);
+
+    if (!entry.modalGroup) {
+      const modalDot = svgEl('circle', {
+        class: 'visitor-dot',
+        r: '5.5',
+        cx: '0',
+        cy: '0',
+        fill: player.color,
+      });
+      const tagText = svgEl('text', {
+        class: 'visitor-tag-text',
+        x: '9',
+        y: '3.5',
+        fill: player.color,
+      });
+      tagText.textContent = player.name;
+      const g = createInteractivePin({
+        className: 'map-pin visitor-pin',
+        x: player.x,
+        y: -player.north,
+        category: 'visitors',
+        idAttr: 'data-visitor-id',
+        idValue: player.id,
+        ariaLabel,
+        hitRadius: 12,
+        selected: selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
+        interactive: pinVisible,
+        children: [modalDot, tagText],
+        onActivate: (el) => {
+          const live = getOthers().get(entry.id);
+          if (live) selectVisitor(live, { center: false, trigger: el });
+        },
+      });
+      g.classList.toggle('is-dimmed', !pinVisible);
+      g.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
+      modalVisitorsLayer.append(g);
+      entry.modalGroup = g;
+      entry.modalDot = modalDot;
+      entry.modalTagText = tagText;
+      entry.lastModalTransform = modalTransform;
+      entry.lastAriaLabel = ariaLabel;
+      entry.lastDistrict = district;
+      entry.lastElevation = elevation;
+      return true;
+    }
+
+    let sidebarChanged = false;
+    if (entry.lastModalTransform !== modalTransform) {
+      entry.lastModalTransform = modalTransform;
+      entry.modalGroup.setAttribute('transform', modalTransform);
+    }
+    if (entry.lastAriaLabel !== ariaLabel) {
+      entry.lastAriaLabel = ariaLabel;
+      entry.modalGroup.setAttribute('aria-label', ariaLabel);
+    }
+    if (entry.modalDot.getAttribute('fill') !== player.color) {
+      entry.modalDot.setAttribute('fill', player.color);
+      entry.modalTagText.setAttribute('fill', player.color);
+      sidebarChanged = true;
+    }
+    if (entry.modalTagText.textContent !== player.name) {
+      entry.modalTagText.textContent = player.name;
+      sidebarChanged = true;
+    }
+    entry.modalGroup.classList.toggle(
+      'is-selected',
+      selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
+    );
+    setPinInteractive(entry.modalGroup, pinVisible);
+    entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
+    entry.modalGroup.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
+    if (entry.lastDistrict !== district || entry.lastElevation !== elevation) {
+      entry.lastDistrict = district;
+      entry.lastElevation = elevation;
+      sidebarChanged = true;
+    }
+    return sidebarChanged;
+  }
+
+  function syncTrackedVisitorWaypoint(player) {
+    if (waypoint?.kind !== 'visitor' || waypoint.id !== player.id) return;
+    if (
+      waypoint.x === player.x &&
+      waypoint.north === player.north &&
+      waypoint.floor === player.floor &&
+      waypoint.title === player.name
+    ) {
+      return;
+    }
+    waypoint.x = player.x;
+    waypoint.north = player.north;
+    waypoint.floor = player.floor;
+    waypoint.title = player.name;
+    renderWaypoint();
+  }
+
+  function syncTrackedVisitorDetail(player) {
+    if (modal.hidden || selectedPin?.kind !== 'visitor' || selectedPin.id !== player.id) return;
+    const nextDistrict = localizedDistrict(districtOf(player.x, player.north, player.floor));
+    const nextExtra = formatNearestTransit(player.x, player.north, player.floor, '');
+    selectedPin.title = player.name;
+    selectedPin.x = player.x;
+    selectedPin.north = player.north;
+    selectedPin.floor = player.floor;
+    selectedPin.district = nextDistrict;
+    selectedPin.status = t('map.onlineVisitor');
+    selectedPin.extra = nextExtra;
+    renderDetailCard();
+  }
+
+  const pinCoalescer = createRemotePinCoalescer({
+    getPlayer: (id) => getOthers().get(id),
+    getPin: (id) => visitorPins.get(id),
+    onMissingPin: (player) => {
+      const entry = createVisitorEntry(player);
+      if (!modal.hidden) {
+        const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
+          pendingSidebarRefresh = true;
+        }
+      }
+    },
+    applyTransform: (entry, _transform, coords) => {
+      updateVisitorMiniPin(entry, coords.player, coords.x, coords.north);
+      if (!modal.hidden && entry.modalGroup && entry.lastModalTransform !== coords.modalTransform) {
+        entry.lastModalTransform = coords.modalTransform;
+        entry.modalGroup.setAttribute('transform', coords.modalTransform);
+      }
+    },
+    applyMetadata: (entry, kind, value) => {
+      if (kind === 'aria-label' && entry.modalGroup) {
+        entry.modalGroup.setAttribute('aria-label', value);
+      }
+    },
+    onFlushPlayer: (player, entry) => {
+      if (!modal.hidden && entry) {
+        const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
+          pendingSidebarRefresh = true;
+        }
+      }
+      syncTrackedVisitorWaypoint(player);
+      syncTrackedVisitorDetail(player);
+    },
+  });
+
+  function removeNode(el) {
+    if (!el) return;
+    if (typeof el.remove === 'function') el.remove();
+    else el.parentNode?.removeChild(el);
+  }
+
+  function removeVisitorPin(id) {
+    const entry = visitorPins.get(id);
+    if (!entry) return;
+    removeNode(entry.miniDot);
+    removeNode(entry.modalGroup);
+    visitorPins.delete(id);
+    pinCoalescer.remove(id);
+  }
+
+  function markVisitorDirty(id) {
+    pinCoalescer.markDirty(id);
+  }
+
+  function flushVisitorMoves() {
+    pendingSidebarRefresh = false;
+    const writes = pinCoalescer.flush();
+    if (!modal.hidden && pendingSidebarRefresh) {
+      pendingSidebarRefresh = false;
+      renderVisitorsSidebar();
+    }
+    return writes;
+  }
+
   function syncVisitors() {
     const self = getSelf();
     const others = getOthers();
 
-    // If waypoint tracks a visitor, keep coordinates synced or clear if they left
-    if (waypoint?.kind === 'visitor') {
-      const tracked = others.get(waypoint.id);
-      if (tracked) {
-        waypoint.x = tracked.x;
-        waypoint.north = tracked.north;
-        waypoint.floor = tracked.floor;
-        renderWaypoint();
-      } else {
-        clearWaypoint();
-      }
-    }
-
-    // If detail card is inspecting a visitor, keep it synced
-    if (selectedPin?.kind === 'visitor') {
-      const tracked = others.get(selectedPin.id);
-      if (tracked) {
-        selectedPin.x = tracked.x;
-        selectedPin.north = tracked.north;
-        selectedPin.floor = tracked.floor;
-        selectedPin.district = localizedDistrict(
-          districtOf(tracked.x, tracked.north, tracked.floor),
-        );
-        selectedPin.status = t('map.onlineVisitor');
-        selectedPin.extra = formatNearestTransit(tracked.x, tracked.north, tracked.floor, '');
-        renderDetailCard();
-      } else {
-        dismissDetailCard({ restoreFocus: true });
-      }
-    }
-
-    // Update corner minimap visitor dots (inside scale(1 -1) group -> cy = +north)
-    miniVisitors.replaceChildren();
-    for (const player of others.values()) {
-      miniVisitors.append(
-        svgEl('circle', {
-          class: 'mini-visitor-dot',
-          cx: player.x.toFixed(2),
-          cy: player.north.toFixed(2),
-          r: '4',
-          fill: player.color,
-        }),
-      );
-    }
-
-    // Update expanded map modal visitor pins in place via keyed reconciliation (non-flipped -> y = -north)
-    const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-    const hasSearch = searchQuery.length > 0;
-    const previousPinIds = Array.from(visitorPinEls.keys());
-    const activeEl = document.activeElement;
+    // Track focused modal visitor pin so we can move focus deterministically if they leave
+    const previousPinIds = !modal.hidden ? Array.from(visitorPins.keys()) : null;
+    const activeEl = !modal.hidden ? document.activeElement : null;
     let focusedPinId = null;
     if (activeEl && modalVisitorsLayer.contains(activeEl)) {
-      for (const [id, entry] of visitorPinEls) {
-        if (entry.el === activeEl || entry.el.contains(activeEl)) {
+      for (const [id, entry] of visitorPins) {
+        if (
+          entry.modalGroup &&
+          (entry.modalGroup === activeEl || entry.modalGroup.contains(activeEl))
+        ) {
           focusedPinId = id;
           break;
         }
       }
     }
 
-    const nextPinIds = new Set();
-    const desiredPinEls = [];
-    for (const player of others.values()) {
-      nextPinIds.add(player.id);
-      let entry = visitorPinEls.get(player.id);
-      const rawDistrict = districtOf(player.x, player.north, player.floor);
-      const pinVisible =
-        visitorsVisible &&
-        matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery);
-      const transform = `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`;
-      const ariaLabel = `${player.name}, ${localizedDistrict(rawDistrict)}`;
-      const isSelected = selectedPin?.kind === 'visitor' && selectedPin.id === player.id;
+    // Remove pins for visitors who have left
+    for (const id of visitorPins.keys()) {
+      if (!others.has(id)) removeVisitorPin(id);
+    }
 
-      if (!entry) {
-        const dot = svgEl('circle', {
-          class: 'visitor-dot',
-          r: '5.5',
-          cx: '0',
-          cy: '0',
-          fill: player.color,
-        });
-        const tagText = svgEl('text', {
-          class: 'visitor-tag-text',
-          x: '9',
-          y: '3.5',
-          fill: player.color,
-        });
-        tagText.textContent = player.name;
-        const g = createInteractivePin({
-          className: 'map-pin visitor-pin',
-          x: player.x,
-          y: -player.north,
-          category: 'visitors',
-          idAttr: 'data-visitor-id',
-          idValue: player.id,
-          ariaLabel,
-          hitRadius: 12,
-          selected: isSelected,
-          interactive: pinVisible,
-          children: [dot, tagText],
-          onActivate: (el) => selectVisitor(entry.player, { center: false, trigger: el }),
-        });
-        entry = { el: g, dot, tagText, player };
-        visitorPinEls.set(player.id, entry);
+    // If waypoint tracks a visitor, keep coordinates synced or clear if they left
+    if (waypoint?.kind === 'visitor') {
+      const tracked = others.get(waypoint.id);
+      if (tracked) {
+        syncTrackedVisitorWaypoint(tracked);
       } else {
-        entry.player = player;
-        setAttrIfChanged(entry.el, 'transform', transform);
-        setAttrIfChanged(entry.el, 'aria-label', ariaLabel);
-        setAttrIfChanged(entry.dot, 'fill', player.color);
-        setAttrIfChanged(entry.tagText, 'fill', player.color);
-        setTextIfChanged(entry.tagText, player.name);
-      }
-
-      setPinInteractive(entry.el, pinVisible);
-      entry.el.classList.toggle('is-dimmed', !pinVisible);
-      entry.el.classList.toggle('is-search-match', hasSearch && pinVisible);
-      entry.el.classList.toggle('is-selected', isSelected);
-      desiredPinEls.push(entry.el);
-    }
-
-    for (const [id, entry] of visitorPinEls) {
-      if (!nextPinIds.has(id)) {
-        visitorPinEls.delete(id);
-        if (entry.el.parentNode === modalVisitorsLayer) {
-          if (typeof entry.el.remove === 'function') entry.el.remove();
-          else modalVisitorsLayer.removeChild(entry.el);
-        }
+        clearWaypoint();
       }
     }
 
-    reconcileChildren(modalVisitorsLayer, desiredPinEls);
+    // If detail card is inspecting a visitor, keep it synced or dismiss if they left
+    if (selectedPin?.kind === 'visitor') {
+      const tracked = others.get(selectedPin.id);
+      if (tracked) {
+        syncTrackedVisitorDetail(tracked);
+      } else if (!modal.hidden) {
+        dismissDetailCard({ restoreFocus: true });
+      } else {
+        selectedPin = null;
+      }
+    }
 
-    if (focusedPinId !== null && !visitorPinEls.has(focusedPinId)) {
+    const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+    for (const player of others.values()) {
+      const pinVisible = visitorPinVisible(player, visitorsVisible);
+      let entry = visitorPins.get(player.id);
+      if (!entry) {
+        entry = createVisitorEntry(player);
+      } else {
+        const x = player.x.toFixed(2);
+        const north = player.north.toFixed(2);
+        entry.lastTransform = `translate(${x} ${north})`;
+        updateVisitorMiniPin(entry, player, x, north);
+      }
+      if (!modal.hidden) {
+        ensureModalVisitorPin(entry, player, pinVisible);
+      }
+    }
+
+    if (!modal.hidden && focusedPinId !== null && !visitorPins.has(focusedPinId)) {
       const adjacentPin =
-        findAdjacentEntry(previousPinIds, focusedPinId, visitorPinEls)?.el ?? null;
+        findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
       const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
       target?.focus({ preventScroll: true });
     }
+
+    pinCoalescer.clear();
 
     // Update Visitors tab count and grouped list
     const totalVisitors = (self ? 1 : 0) + others.size;
@@ -1235,6 +1450,7 @@ export function createDistrictMap({
         ...self,
         own: true,
         district: districtOf(self.x, self.north, self.floor),
+        elevation: formatLocalizedElevation(self.floor),
       });
     }
     for (const p of others.values()) {
@@ -1242,12 +1458,16 @@ export function createDistrictMap({
         ...p,
         own: false,
         district: districtOf(p.x, p.north, p.floor),
+        elevation: formatLocalizedElevation(p.floor),
       });
     }
     const activeEl = document.activeElement;
     const wasFocusedInList = Boolean(activeEl && visitorsList.contains(activeEl));
     const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
     if (filtered.length === 0 && searchQuery) {
+      const emptyKey = `empty:${searchQuery}:${t('map.visitorsNoMatches')}`;
+      if (emptyKey === lastSidebarKey) return;
+      lastSidebarKey = emptyKey;
       if (!visitorsEmptyEl) {
         visitorsEmptyEl = document.createElement('p');
         visitorsEmptyEl.className = 'journal-empty';
@@ -1262,6 +1482,24 @@ export function createDistrictMap({
       }
       return;
     }
+    const groups = groupByDistrict(filtered, (p) => p.district);
+    const youSuffix = t('hud.youSuffix');
+    const hereLabel = t('map.here');
+    const locateLabel = t('hud.locate');
+    const jumpLabel = t('teleport.jumpTo');
+    const sidebarKey = groups
+      .map(
+        (group) =>
+          `${localizedDistrict(group.district)}:${group.entries
+            .map(
+              (p) =>
+                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}`,
+            )
+            .join(',')}`,
+      )
+      .join(';');
+    if (sidebarKey === lastSidebarKey) return;
+    lastSidebarKey = sidebarKey;
 
     renderDistrictSidebarGroups({
       container: visitorsList,
@@ -1449,9 +1687,9 @@ export function createDistrictMap({
             if (itemEntry.view === 'landmarks') {
               if (activeFilter !== 'all' && activeFilter !== itemEntry.item.category)
                 setFilter('all');
-              selectSpot(itemEntry.item, { center: true, setAsWaypoint: true, trigger: btn });
+              selectSpot(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
             } else {
-              selectEvent(itemEntry.item, { center: true, setAsWaypoint: true, trigger: btn });
+              selectEvent(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
             }
             renderJournalSidebar();
           });
@@ -1799,6 +2037,10 @@ export function createDistrictMap({
     renderJournalSidebar();
   });
 
+  globalThis.window?.addEventListener?.('resize', () => {
+    if (!modal.hidden && selectedPin) syncDetailCardOffset();
+  });
+
   // Initialize static map pins and default viewBox if geometry was provided eagerly
   if (geometry) initDistrict(geometry);
 
@@ -1810,6 +2052,8 @@ export function createDistrictMap({
     isOpen,
     syncSelf,
     syncVisitors,
+    markVisitorDirty,
+    flushVisitorMoves,
     syncProgress,
     refreshLocale,
     clearWaypoint,
