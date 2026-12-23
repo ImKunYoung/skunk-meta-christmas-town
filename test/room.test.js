@@ -989,6 +989,60 @@ test('room exposes public mic and speaking state, broadcasts transitions, and th
   );
 });
 
+test('room throttles rapid mic toggle bursts, stops relay on throttled mute, and recovers after interval', async (t) => {
+  const { origin } = await start(t);
+  const speaker = await connect(origin, 'Mateo');
+  const listener = await connect(origin, 'Elena');
+  await speaker.take('join');
+
+  // 30 alternating mic toggles must be throttled by the token bucket instead of broadcasting 30/30.
+  for (let i = 0; i < 30; i++) {
+    speaker.send({ type: 'mic', enabled: i % 2 === 0 });
+  }
+  speaker.send({ type: 'chat', text: 'mic-burst-barrier' });
+  await listener.take('chat');
+  const burstVoices = listener.inbox.filter(
+    (m) => m.type === 'voice' && m.id === speaker.welcome.self.id,
+  );
+  assert.ok(
+    burstVoices.length >= 1 && burstVoices.length <= 5,
+    `expected mic burst to be throttled to 1..5 broadcasts, got ${burstVoices.length}`,
+  );
+
+  // After MIC_INTERVAL elapses, normal mic toggling recovers and broadcasts again.
+  await delay(280);
+  listener.inbox.length = 0;
+  const lastMic = burstVoices.at(-1).mic;
+  const nextMic = !lastMic;
+  speaker.send({ type: 'mic', enabled: nextMic });
+  const recovered = await listener.take('voice');
+  assert.deepEqual(recovered, {
+    type: 'voice',
+    id: speaker.welcome.self.id,
+    mic: nextMic,
+    speaking: false,
+  });
+
+  // If mic is currently on with exhausted tokens, muting still clears server mic state to stop audio relay.
+  if (!nextMic) {
+    await delay(280);
+    speaker.send({ type: 'mic', enabled: true });
+    await listener.take('voice');
+  }
+  listener.inbox.length = 0;
+  listener.voiceFrames.length = 0;
+  speaker.send({ type: 'mic', enabled: false });
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x55));
+  const { x, north } = speaker.welcome.self;
+  speaker.send({ type: 'move', x, north, angle: 0.25 });
+  await listener.take('move');
+  assert.equal(listener.voiceFrames.length, 0);
+  assert.equal(
+    listener.inbox.filter((m) => m.type === 'voice' && m.id === speaker.welcome.self.id).length,
+    0,
+  );
+});
+
 test('disconnected visitor can resume at prior coordinates within TTL and rotates resumeToken', async (t) => {
   const { origin } = await start(t, 0, null, { resumeTtlMs: 5_000 });
   const observer = await connect(origin, 'Observer');
