@@ -1,6 +1,6 @@
 export const DEFAULT_ROOM_ID = 'main';
-export const ROOM_ID_RE = /^[a-z0-9-]{1,32}$/;
-export const OVERFLOW_ROOM_RE = /^main-([2-9]|[1-9]\d+)$/;
+const ROOM_ID_RE = /^[a-z0-9-]{1,32}$/;
+const OVERFLOW_ROOM_RE = /^main-([2-9]|[1-9]\d+)$/;
 
 export function isValidRoomId(value) {
   return typeof value === 'string' && ROOM_ID_RE.test(value);

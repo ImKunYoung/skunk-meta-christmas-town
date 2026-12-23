@@ -19,11 +19,6 @@ export function resolveEffectivePresence(status, afk = false) {
   return afk ? 'afk' : 'active';
 }
 
-export function isPresenceDimmed(status, afk = false) {
-  const effective = resolveEffectivePresence(status, afk);
-  return effective === 'away' || effective === 'afk';
-}
-
 export function projectVisitorAvailability(
   player,
   { own = false, blocked = false, isBlocked = null, blockedPeers = null } = {},

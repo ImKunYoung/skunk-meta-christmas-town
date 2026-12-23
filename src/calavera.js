@@ -16,9 +16,9 @@ import {
 } from 'three';
 import { positionNameplate } from './nameplate.js';
 
-export const DEFAULT_CULL_DIST_SQ = 180 * 180;
-export const DEFAULT_BOUND_RADIUS = 2.2;
-export const DEFAULT_CULL_CENTER_Y = 1.05;
+const DEFAULT_CULL_DIST_SQ = 180 * 180;
+const DEFAULT_BOUND_RADIUS = 2.2;
+const DEFAULT_CULL_CENTER_Y = 1.05;
 
 export const headGeo = new SphereGeometry(1, 12, 9);
 export const boxGeo = new BoxGeometry(1, 1, 1);
