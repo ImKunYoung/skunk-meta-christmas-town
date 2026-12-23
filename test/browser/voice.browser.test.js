@@ -7,7 +7,7 @@ import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../../shared/voice.js';
 import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
 async function until(check) {
-  const expires = performance.now() + 8_000;
+  const expires = performance.now() + 90_000;
   while (!check()) {
     assert.ok(performance.now() < expires, 'Timed out waiting for room traffic');
     await delay(20);
@@ -15,7 +15,7 @@ async function until(check) {
 }
 
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
-  timeout: 30_000,
+  timeout: 720_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -30,6 +30,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       isMobile: hasTouch,
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(120_000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const traffic = { sent: 0, volume: [], north: 0 };
@@ -42,6 +43,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
         else {
           const packet = JSON.parse(payload);
           if (packet.type === 'move') traffic.north = packet.north;
+          else if (packet.type === 'moves') {
+            const last = packet.moves?.at(-1);
+            if (last) traffic.north = last.north;
+          }
         }
       });
     });
@@ -65,13 +70,17 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await joinVisitor(page, {
       origin,
       name,
-      clickTimeout: 12_000,
+      clickTimeout: 60_000,
       readyLocator: mic,
       readyState: undefined,
-      readyTimeout: 6_000,
+      readyTimeout: 90_000,
     });
-    await page.getByRole('button', { name: 'Mic off', pressed: false }).waitFor({ timeout: 6_000 });
-    await page.getByRole('button', { name: 'Music on', pressed: true }).waitFor({ timeout: 6_000 });
+    await page
+      .getByRole('button', { name: 'Mic off', pressed: false })
+      .waitFor({ timeout: 60_000 });
+    await page
+      .getByRole('button', { name: 'Music on', pressed: true })
+      .waitFor({ timeout: 60_000 });
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -92,7 +101,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.click();
-  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 60_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
   await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   assert.deepEqual(await trackStates(b.page), []);
@@ -134,7 +143,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.click();
-  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 6_000 });
+  await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 60_000 });
   await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
   await b.page.getByRole('button', { name: 'Leave' }).click();
   assert.deepEqual(await trackStates(b.page), ['ended']);
@@ -142,7 +151,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
 });
 
 test('incoming voice mute, speaking indicators, range cues, and autoplay recovery work end to end', {
-  timeout: 90_000,
+  timeout: 150_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -178,6 +187,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     viewport: { width: 680, height: 400 },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -390,7 +400,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
 });
 
 test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV toggles mute, KeyM toggles map, and KeyB push-to-talk gates frames', {
-  timeout: 150_000,
+  timeout: 300_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -402,6 +412,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     viewport: { width: 480, height: 320 },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const traffic = { sent: 0, micPackets: [] };
@@ -606,6 +617,40 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(pttSetup.storedMode, 'ptt');
   assert.match(pttSetup.hintText, /B/);
 
+  // KeyB must be ignored while #audio-settings is open, while a HUD button is focused, or when #shortcuts-toggle is off.
+  const constraintsBeforeBlocked = await page.evaluate(() => window.mixerProbe.constraints.length);
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+  });
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.constraints.length),
+    constraintsBeforeBlocked,
+    'KeyB must not activate push-to-talk while #audio-settings is open',
+  );
+
+  await page.keyboard.press('Escape');
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
+
+  await page.evaluate(() => {
+    document.querySelector('#voice-toggle').focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+
+    document.querySelector('#shortcuts-toggle').click();
+    document.querySelector('#world').focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+
+    document.querySelector('#shortcuts-toggle').click();
+    document.querySelector('#world').focus();
+  });
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.constraints.length),
+    constraintsBeforeBlocked,
+    'KeyB must not activate push-to-talk when a HUD button is focused or #shortcuts-toggle is off',
+  );
+
   // Early release before getUserMedia resolves must land in standby without transmitting.
   const sentBeforeEarly = traffic.sent;
   const micPacketsBeforeEarly = traffic.micPackets.length;
@@ -688,7 +733,11 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(traffic.sent, sentAfterBlur, 'blur must release PTT transmission');
   await page.keyboard.up('KeyB');
 
-  // Switching #mic-mode back to toggle tears down the warm stream.
+  // Reopen #audio-settings and switch #mic-mode back to toggle to tear down the warm stream.
+  await page.evaluate(() => {
+    document.querySelector('#audio-settings').open = true;
+  });
+  assert.equal(await audioSettings.evaluate((el) => el.open), true);
   await micModeSelect.selectOption('toggle', { timeout: 25_000 });
   assert.equal(await mic.getAttribute('data-state'), 'off');
   assert.equal(

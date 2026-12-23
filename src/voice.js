@@ -413,7 +413,7 @@ export function createVoice(
         if (typeof data?.level === 'number') {
           onInputLevel?.(Math.max(0, Math.min(1, data.level)));
         }
-        const frame = data instanceof ArrayBuffer ? data : data?.frame;
+        const frame = data?.frame;
         if (
           frame &&
           connection?.readyState === WebSocket.OPEN &&
