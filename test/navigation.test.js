@@ -604,7 +604,7 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
   assert.equal(nav.canStand(10, -10, 2), false);
   assert.equal(nav.moveFloor(10, -10, 11, -10, 2), undefined);
 
-  // 2. Synthetic district: flat seams, sloped ramp, curved quad, obstacle inside flat walk, and equal-height tie-breaking
+  // 2. Synthetic district: flat seams, sloped ramp, curved quad, box/OBB/circle obstacles, and equal-height tie-breaking
   nav.setDistrict({
     walks: [
       ['West Deck', 0, 4, 0, 4, 0],
@@ -613,6 +613,7 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
       ['Upper Seam Extension', 12, 16, 0, 4, 1.2],
       ['Tie Base', 0, 4, 10, 14, 1.0],
       ['Tie Top', 0, 4, 10, 14, 1.0],
+      ['Obstacle Plaza', 20, 28, 0, 8, 1.2],
     ],
     quads: [
       // Angled ribbon quad seamlessly extending north from Upper Seam Extension (12..16, 4) to (13..17, 8) rising 1.2 -> 1.6
@@ -622,8 +623,18 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
       // Solid pillar in the middle of Upper Seam Extension; must still block despite flat-walk inset fast-path
       [13.8, 14.2, 1.8, 2.2, 1.2, 3.5],
     ],
-    obbs: [],
-    circles: [],
+    obbs: [
+      // 45-degree rotated obstacle straddling the x=24 cell boundary on Obstacle Plaza
+      [23.9, 2, 0.5, 0.25, Math.SQRT1_2, Math.SQRT1_2, 1.2, 3.5],
+      // Boundary-extending OBB beyond all walks to verify Pass 1/Pass 2 grid-extent parity
+      [33, 2, 0.6, 0.3, Math.SQRT1_2, Math.SQRT1_2, 1.0, 3.5],
+    ],
+    circles: [
+      // Cylindrical obstacle straddling the north=4 cell boundary on Obstacle Plaza
+      [22, 3.9, 0.4, 1.2, 3.5],
+      // Boundary-extending circle outside all walks to verify Pass 1/Pass 2 grid-extent parity
+      [-5, 2, 0.5, 1.0, 3.5],
+    ],
   });
   assert.equal(nav.isIndexed(), false);
 
@@ -653,6 +664,44 @@ test('navigation-core preserves parity on surface seams, sloped ramps, curved qu
     nav.moveFloor(12.8, 2, 15.2, 2, 1.2),
     undefined,
     'box obstacle inside flat walk blocks sweep',
+  );
+
+  // Rotated OBB obstacle blocking across cell boundary x=24 and clearing just outside
+  assert.equal(nav.canStand(23.9, 2, 1.2), false, 'obb center blocks standing');
+  assert.equal(
+    nav.canStand(24.4, 2.4, 1.2),
+    false,
+    'obb margin across cell boundary x=24 blocks standing',
+  );
+  assert.equal(
+    nav.moveFloor(22.5, 2, 25.5, 2, 1.2),
+    undefined,
+    'obb obstacle blocks horizontal sweep',
+  );
+  assert.equal(nav.canStand(25.0, 2, 1.2), true, 'standing outside rotated obb margin is allowed');
+
+  // Circle obstacle blocking across cell boundary north=4 and clearing just outside
+  assert.equal(nav.canStand(22, 3.9, 1.2), false, 'circle center blocks standing');
+  assert.equal(
+    nav.canStand(22, 4.5, 1.2),
+    false,
+    'circle margin across cell boundary north=4 blocks standing',
+  );
+  assert.equal(
+    nav.moveFloor(22, 2.8, 22, 5.2, 1.2),
+    undefined,
+    'circle obstacle blocks sweep across cell boundary',
+  );
+  assert.equal(nav.canStand(22, 4.8, 1.2), true, 'standing outside circle reach is allowed');
+
+  // Boundary-extending OBB and circle beyond all walks are indexed cleanly without out-of-range writes
+  assert.ok(
+    nav.clipCameraSegment(31, 2, 2, 35, 2, 2) < 1,
+    'boundary-extending obb outside walks is indexed in spatial grid',
+  );
+  assert.ok(
+    nav.clipCameraSegment(-3, 2, 2, -7, 2, 2) < 1,
+    'boundary-extending circle outside walks is indexed in spatial grid',
   );
 
   // Walk-to-quad seam and sloped curved quad traversal

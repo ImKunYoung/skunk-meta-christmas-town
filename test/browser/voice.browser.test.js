@@ -42,6 +42,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
         else {
           const packet = JSON.parse(payload);
           if (packet.type === 'move') traffic.north = packet.north;
+          else if (packet.type === 'moves') {
+            const last = packet.moves?.at(-1);
+            if (last) traffic.north = last.north;
+          }
         }
       });
     });
@@ -606,6 +610,40 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(pttSetup.storedMode, 'ptt');
   assert.match(pttSetup.hintText, /B/);
 
+  // KeyB must be ignored while #audio-settings is open, while a HUD button is focused, or when #shortcuts-toggle is off.
+  const constraintsBeforeBlocked = await page.evaluate(() => window.mixerProbe.constraints.length);
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+  });
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.constraints.length),
+    constraintsBeforeBlocked,
+    'KeyB must not activate push-to-talk while #audio-settings is open',
+  );
+
+  await page.keyboard.press('Escape');
+  assert.equal(await audioSettings.evaluate((el) => el.open), false);
+
+  await page.evaluate(() => {
+    document.querySelector('#voice-toggle').focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+
+    document.querySelector('#shortcuts-toggle').click();
+    document.querySelector('#world').focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
+
+    document.querySelector('#shortcuts-toggle').click();
+    document.querySelector('#world').focus();
+  });
+  assert.equal(
+    await page.evaluate(() => window.mixerProbe.constraints.length),
+    constraintsBeforeBlocked,
+    'KeyB must not activate push-to-talk when a HUD button is focused or #shortcuts-toggle is off',
+  );
+
   // Early release before getUserMedia resolves must land in standby without transmitting.
   const sentBeforeEarly = traffic.sent;
   const micPacketsBeforeEarly = traffic.micPackets.length;
@@ -688,7 +726,11 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(traffic.sent, sentAfterBlur, 'blur must release PTT transmission');
   await page.keyboard.up('KeyB');
 
-  // Switching #mic-mode back to toggle tears down the warm stream.
+  // Reopen #audio-settings and switch #mic-mode back to toggle to tear down the warm stream.
+  await page.evaluate(() => {
+    document.querySelector('#audio-settings').open = true;
+  });
+  assert.equal(await audioSettings.evaluate((el) => el.open), true);
   await micModeSelect.selectOption('toggle', { timeout: 25_000 });
   assert.equal(await mic.getAttribute('data-state'), 'off');
   assert.equal(

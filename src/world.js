@@ -36,12 +36,22 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
-const GLB_BYTES = 6_110_976;
+const GLB_URL = '/assets/ciudad.glb?v=20261222-coco-consolidated';
+export const GLB_BYTES = 3_584_380;
 const nextPaint = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
+export function getDracoWorkerLimit(
+  hardwareConcurrency = globalThis.navigator?.hardwareConcurrency,
+) {
+  const cores = Number.isFinite(hardwareConcurrency) ? Math.floor(hardwareConcurrency) : 2;
+  return Math.max(2, Math.min(4, cores));
+}
+
 export function preloadCity() {
-  const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
+  const draco = new DRACOLoader()
+    .setDecoderPath(DRACO_GLTF_CONFIG)
+    .setWorkerLimit(getDracoWorkerLimit())
+    .preload();
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
   const emit = (update) => {
@@ -283,7 +293,7 @@ export function optimizeInstancing(root) {
     const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
     batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
     batch.frustumCulled = true;
-    batch.perObjectFrustumCulled = true;
+    batch.perObjectFrustumCulled = false;
     batch.sortObjects = Boolean(material.transparent);
 
     const geoIds = new Map();
@@ -771,11 +781,38 @@ function createFireworks() {
   };
 }
 
+export const RENDERER_OPTIONS = Object.freeze({
+  antialias: false,
+  powerPreference: 'high-performance',
+});
+
+export function createPostProcessing(renderer, scene, camera) {
+  const post = new EffectComposer(renderer);
+  const renderPass = new RenderPass(scene, camera);
+  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2);
+  const setBloomSize = bloomPass.setSize.bind(bloomPass);
+  // Prevent EffectComposer.setSize() from scaling bloom targets by pixelRatio;
+  // setSize() below sizes bloom explicitly in CSS pixels.
+  bloomPass.setSize = () => {};
+  const outputPass = new OutputPass();
+
+  post.addPass(renderPass);
+  post.addPass(bloomPass);
+  post.addPass(outputPass);
+
+  function setSize(width, height) {
+    post.setSize(width, height);
+    setBloomSize(width, height);
+  }
+
+  return { post, renderPass, bloomPass, outputPass, setSize };
+}
+
 export function createWorld(canvas, names) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
-    powerPreference: 'high-performance',
+    ...RENDERER_OPTIONS,
   });
   renderer.info.autoReset = false;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
@@ -844,11 +881,8 @@ export function createWorld(canvas, names) {
   const accentGoal = new THREE.Vector3();
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
-  const post = new EffectComposer(renderer);
-  post.addPass(new RenderPass(scene, camera));
-  // High threshold (1.20) ensures ONLY glowing fairy lights, candles, neon trim & windows bloom crisply!
-  post.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.38, 1.2));
-  post.addPass(new OutputPass());
+  const postProcessing = createPostProcessing(renderer, scene, camera);
+  const { post } = postProcessing;
   const actors = createCharacterSystem(scene, names);
   let width = 1;
   let height = 1;
@@ -865,7 +899,7 @@ export function createWorld(canvas, names) {
     height = nextHeight;
     if (contextLost) return;
     renderer.setSize(width, height, false);
-    post.setSize(width, height);
+    postProcessing.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     const pointScale = height * renderer.getPixelRatio() * 0.5;
