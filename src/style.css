@@ -710,8 +710,33 @@ body.in-world .webgl-notice { top: 76px; }
   }
   .touch-controls {
     grid-row: 3 / 5; grid-column: 1; justify-self: start; align-self: end;
-    display: grid; gap: 5px; max-width: var(--joystick-size);
+    display: grid; gap: 6px; max-width: var(--joystick-size);
     -webkit-user-select: none; user-select: none; touch-action: none;
+  }
+  .touch-ptt {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    justify-self: start; min-width: 44px; min-height: 48px; padding: 8px 14px;
+    border-radius: 999px; font-size: 12px; font-weight: 650; line-height: 1.1; white-space: nowrap;
+    color: #ffda98; border-color: #f6ba7099;
+    box-shadow: 0 0 16px #ff9e1b38, 0 4px 16px #0b082475;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; touch-action: none;
+    transition: background .15s, border-color .15s, color .15s, box-shadow .15s, transform .12s;
+  }
+  .touch-ptt[hidden] { display: none; }
+  .touch-ptt svg { width: 16px; height: 16px; flex: none; }
+  .touch-ptt[data-state="standby"] {
+    color: #ffda98; border-color: #f6ba70cc; background: #2b1a36e6;
+    box-shadow: 0 0 16px #ff9e1b47, 0 4px 16px #0b082475;
+  }
+  .touch-ptt[data-state="on"],
+  .touch-ptt[aria-pressed="true"] {
+    color: #9de0bd; border-color: #9de0bdcc; background: #14302ae8;
+    box-shadow: 0 0 18px #45dfa459, 0 4px 16px #0b082475;
+    transform: scale(0.97);
+  }
+  .touch-ptt[data-state="pending"] {
+    color: #ffda98; border-color: #f6ba7099; opacity: 0.85;
   }
   .touch-mode-toggle {
     width: 100%; min-width: 44px; min-height: 44px; justify-content: center;

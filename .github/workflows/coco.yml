@@ -62,6 +62,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    concurrency:
+      group: ${{ github.workflow }}-browser-tests-${{ matrix.name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,12 +82,29 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Read Playwright version
+        id: playwright-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./node_modules/playwright-core/package.json').version")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coco-dist-${{ github.sha }}
           path: dist
       - name: Install Chromium for Playwright
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install --with-deps chromium
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright-core install-deps chromium
       - name: Run ${{ matrix.name }} verification suite
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/artifacts-${{ matrix.name }}

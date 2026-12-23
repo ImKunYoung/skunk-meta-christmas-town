@@ -31,19 +31,33 @@ export async function startCityServer(port = 0, { publicOrigin = null, serverOpt
   };
 }
 
-function resolveBrowserChannel() {
-  if (process.env.BROWSER_CHANNEL !== undefined) {
-    return process.env.BROWSER_CHANNEL || undefined;
-  }
-  return process.env.CI ? undefined : 'chrome';
+function isCiEnv(ci) {
+  if (typeof ci === 'boolean') return ci;
+  if (ci == null) return false;
+  const normalized = String(ci).trim().toLowerCase();
+  return normalized !== '' && normalized !== 'false' && normalized !== '0';
 }
 
-export function launchBrowser({
-  channel = resolveBrowserChannel(),
+export function resolveBrowserChannel({ channel, env = process.env } = {}) {
+  if (channel !== undefined) {
+    if (channel === null) return undefined;
+    const trimmed = String(channel).trim();
+    return trimmed === '' ? undefined : trimmed;
+  }
+  if (env && Object.hasOwn(env, 'BROWSER_CHANNEL') && env.BROWSER_CHANNEL !== undefined) {
+    const envChannel = String(env.BROWSER_CHANNEL).trim();
+    return envChannel === '' ? undefined : envChannel;
+  }
+  if (isCiEnv(env?.CI)) {
+    return undefined;
+  }
+  return 'chrome';
+}
+
+export function buildChromiumLaunchArgs({
   fakeMediaDevice = false,
   noSandbox = false,
   args = [],
-  ...launchOptions
 } = {}) {
   const launchArgs = [
     ...(noSandbox ? ['--no-sandbox'] : []),
@@ -53,9 +67,21 @@ export function launchBrowser({
     ...args,
     ...DEFAULT_CHROMIUM_ARGS,
   ];
+  return Array.from(new Set(launchArgs));
+}
+
+export function launchBrowser({
+  channel,
+  fakeMediaDevice = false,
+  noSandbox = false,
+  args = [],
+  ...launchOptions
+} = {}) {
+  const resolvedChannel = resolveBrowserChannel({ channel });
+  const launchArgs = buildChromiumLaunchArgs({ fakeMediaDevice, noSandbox, args });
   return chromium.launch({
     ...launchOptions,
-    channel,
+    ...(resolvedChannel !== undefined ? { channel: resolvedChannel } : {}),
     args: launchArgs,
   });
 }
