@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { test } from 'node:test';
-import { isIndexed, quads, transit, walks } from '../shared/navigation.js';
+import { isIndexed } from '../shared/navigation.js';
 import { createDistrictMap } from '../src/district-map.js';
-import { buildMinimapData } from '../src/minimap.js';
-
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 function createFakeElement(tag = 'div', id = '') {
   const attrs = new Map();
@@ -220,36 +216,11 @@ function setupFakeDom() {
   return { byId, flushRaf, restore };
 }
 
-test('index.html wraps #district-plan inside .route-stage with canvas.route-base behind it', () => {
-  const stageMatch = indexHtml.match(/<div\b[^>]*class="route-stage"[^>]*>([\s\S]*?)<\/div>/);
-  assert.ok(stageMatch, 'expected .route-stage wrapper in index.html');
-  const stageInner = stageMatch[1];
-  const canvasIdx = stageInner.indexOf('class="route-base"');
-  const svgIdx = stageInner.indexOf('id="district-plan"');
-  assert.ok(canvasIdx !== -1, 'expected <canvas class="route-base"> inside .route-stage');
-  assert.ok(svgIdx !== -1, 'expected #district-plan SVG inside .route-stage');
-  assert.ok(canvasIdx < svgIdx, 'canvas.route-base must appear behind #district-plan SVG');
-  for (const overlayId of [
-    'map-regions',
-    'map-visitors',
-    'map-waypoint',
-    'map-aim',
-    'map-marker',
-  ]) {
-    assert.ok(
-      stageInner.includes(`id="${overlayId}"`),
-      `expected #${overlayId} inside #district-plan`,
-    );
-  }
-});
-
 test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until first open(), and coalesces pan/wheel updates', () => {
   const { byId, flushRaf, restore } = setupFakeDom();
   try {
-    // 1. Arrival boot: buildMinimapData + createDistrictMap without open()
-    const minimapData = buildMinimapData(walks, quads, transit);
-    assert.ok(minimapData.street.length > 0 && minimapData.raised.length > 0);
-    assert.equal(isIndexed(), false, 'buildMinimapData must not build the spatial index');
+    // 1. Arrival boot: createDistrictMap without open() must not build the spatial index
+    assert.equal(isIndexed(), false, 'arrival boot must not build the spatial index');
 
     let selfState = {
       id: 'self',

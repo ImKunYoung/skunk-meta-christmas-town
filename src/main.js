@@ -11,13 +11,10 @@ import {
   findStandableOffset,
   loadDistrict,
   moveFloor,
-  quads,
   RUN_SPEED,
   regionAt,
   spots,
-  transit,
   WALK_SPEED,
-  walks,
 } from '../shared/navigation.js';
 import {
   applyRoomParam,
@@ -37,7 +34,13 @@ import {
   parseSavedLookSensitivity,
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
-import { createDistrictMap, matchesSearchFields, normalizeSearchQuery } from './district-map.js';
+import {
+  buildMapGeometry,
+  createDistrictMap,
+  matchesSearchFields,
+  normalizeSearchQuery,
+  renderBaseMapPaths,
+} from './district-map.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -69,7 +72,7 @@ import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { createLookController } from './look.js';
-import { buildMinimapData, buildPromptRenderKey, renderMinimapCanvas } from './minimap.js';
+import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createReconnectController } from './reconnect.js';
@@ -1999,46 +2002,11 @@ function triggerInteraction() {
   }
 }
 
-const minimapStage = routeCard.querySelector('.route-stage');
-const minimapCanvas = get('district-plan-canvas');
-let minimapData = null;
-const minimapRenderState = { data: null, width: 0, height: 0, dpr: 0 };
-
-function renderMinimap() {
-  if (!minimapData || !minimapCanvas || !minimapStage) return;
-  const rect = minimapStage.getBoundingClientRect();
-  const width = rect.width;
-  const height = rect.height;
-  if (width <= 0 || height <= 0) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (
-    minimapRenderState.data === minimapData &&
-    minimapRenderState.width === width &&
-    minimapRenderState.height === height &&
-    minimapRenderState.dpr === dpr
-  ) {
-    return;
-  }
-  if (renderMinimapCanvas(minimapCanvas, minimapData, width, height, dpr)) {
-    minimapRenderState.data = minimapData;
-    minimapRenderState.width = width;
-    minimapRenderState.height = height;
-    minimapRenderState.dpr = dpr;
-  }
-}
-
-if (typeof ResizeObserver === 'function' && minimapStage) {
-  const minimapResizeObserver = new ResizeObserver(() => {
-    renderMinimap();
-  });
-  minimapResizeObserver.observe(minimapStage);
-}
-
 function drawMap() {
-  minimapData = buildMinimapData(walks, quads, transit);
-  get('map-regions').replaceChildren();
-  get('district-plan').setAttribute('viewBox', minimapData.viewBoxAttr);
-  renderMinimap();
+  const mapGeometry = buildMapGeometry();
+  renderBaseMapPaths(get('map-regions'), mapGeometry);
+  const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
+  get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
 }
 
 function requestTeleport(payload) {
@@ -2949,7 +2917,6 @@ function arrive(packet, isReconnect = false) {
     inviteCopy.before(motionButton);
     arrival.hidden = true;
     hud.hidden = false;
-    renderMinimap();
     document.body.classList.add('in-world');
     window.scrollTo(0, 0);
     updateAudioButton();
@@ -3765,10 +3732,7 @@ window.addEventListener('keyup', (event) => {
 });
 window.addEventListener('blur', clearInput);
 canvas.addEventListener('blur', clearInput);
-window.addEventListener('resize', () => {
-  releaseStick();
-  renderMinimap();
-});
+window.addEventListener('resize', releaseStick);
 chatInput.addEventListener('focus', clearInput);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearInput();
