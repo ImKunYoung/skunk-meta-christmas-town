@@ -468,7 +468,7 @@ test('src/world.js load() invokes optimizeInstancingAsync(city, ...) followed by
   );
 });
 
-test('cached-sphere batching never calls BatchedMesh.computeBoundingSphere, reuses precomputed spheres, and bounds every instance', async () => {
+test('box-derived batching never calls BatchedMesh.computeBoundingSphere or geometry.computeBoundingSphere and bounds every instance', async () => {
   const originalBatchCompute = THREE.BatchedMesh.prototype.computeBoundingSphere;
   let batchComputeCalls = 0;
   THREE.BatchedMesh.prototype.computeBoundingSphere = function patchedComputeBoundingSphere() {
@@ -495,7 +495,7 @@ test('cached-sphere batching never calls BatchedMesh.computeBoundingSphere, reus
         return origCachedCompute();
       };
 
-      // Geometry with null boundingSphere: must compute at most once across multiple instances.
+      // Geometry with null boundingSphere: batching derives spheres from boxes and must NOT compute it.
       const nullSphereGeo = new THREE.BoxGeometry(3, 1, 2);
       nullSphereGeo.boundingSphere = null;
       let nullSphereComputeCalls = 0;
@@ -548,8 +548,8 @@ test('cached-sphere batching never calls BatchedMesh.computeBoundingSphere, reus
       );
       assert.equal(
         nullSphereComputeCalls,
-        1,
-        `${mode}: null geometry.boundingSphere must be computed once per unique geometry`,
+        0,
+        `${mode}: unpopulated geometry.boundingSphere must not trigger computeBoundingSphere`,
       );
 
       const batches = [];
@@ -667,6 +667,91 @@ test('optimizeInstancingAsync yields across multiple slices, reports progress, a
   assert.equal(totalNodes, batchedMeshes.length + 1);
   assert.equal(totalInstances, 17_118);
   assert.equal(totalPooledVertices, 1_116_259);
+});
+
+test('optimizeInstancingAsync yields during mesh bucketing before building batches', async () => {
+  const root = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ name: 'yield_test' });
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+
+  for (let i = 0; i < 600; i++) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set((i % 25) * 4, 0, Math.floor(i / 25) * 4);
+    root.add(mesh);
+  }
+
+  let yieldsBeforeFirstProgress = 0;
+  let sawProgress = false;
+  await optimizeInstancingAsync(root, {
+    frameBudgetMs: 0,
+    onProgress: () => {
+      sawProgress = true;
+    },
+    yieldFrame: () => {
+      if (!sawProgress) yieldsBeforeFirstProgress++;
+      return Promise.resolve();
+    },
+  });
+
+  // 1 yield after updateMatrixWorld + 2 chunk yields at meshes 256 and 512 + 1 yield before batch loop.
+  assert.ok(
+    yieldsBeforeFirstProgress >= 3,
+    `expected bucketing chunk yields before batch building (>=3 yields), got ${yieldsBeforeFirstProgress}`,
+  );
+  assert.equal(sawProgress, true, 'expected onProgress to be invoked');
+});
+
+test('optimizeInstancing and optimizeInstancingAsync transform each Box3 once on ciudad.glb and produce identical batches', async () => {
+  const measurePass = async (mode) => {
+    const { city } = reconstructCiudadScene();
+    const origApply = THREE.Box3.prototype.applyMatrix4;
+    let applyMatrix4Calls = 0;
+    THREE.Box3.prototype.applyMatrix4 = function patchedApplyMatrix4(matrix) {
+      applyMatrix4Calls++;
+      return origApply.call(this, matrix);
+    };
+    try {
+      if (mode === 'sync') {
+        optimizeInstancing(city);
+      } else {
+        await optimizeInstancingAsync(city, {
+          frameBudgetMs: 12,
+          yieldFrame: () => Promise.resolve(),
+        });
+      }
+    } finally {
+      THREE.Box3.prototype.applyMatrix4 = origApply;
+    }
+
+    const batches = [];
+    city.traverse((obj) => {
+      if (obj.isBatchedMesh) {
+        batches.push({
+          name: obj.name,
+          instanceCount: obj.instanceCount,
+          center: obj.boundingSphere.center.toArray(),
+          radius: obj.boundingSphere.radius,
+        });
+      }
+    });
+    return { applyMatrix4Calls, batches };
+  };
+
+  const syncResult = await measurePass('sync');
+  const asyncResult = await measurePass('async');
+
+  assert.equal(
+    syncResult.applyMatrix4Calls,
+    17_118,
+    `expected 17,118 Box3.applyMatrix4 calls in sync mode, got ${syncResult.applyMatrix4Calls}`,
+  );
+  assert.equal(
+    asyncResult.applyMatrix4Calls,
+    17_118,
+    `expected 17,118 Box3.applyMatrix4 calls in async mode, got ${asyncResult.applyMatrix4Calls}`,
+  );
+  assert.equal(syncResult.batches.length, 477);
+  assert.deepEqual(asyncResult.batches, syncResult.batches);
 });
 
 test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated single-use meshes, and preserved instancing', () => {

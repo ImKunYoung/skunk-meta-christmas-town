@@ -271,12 +271,7 @@ function geometryTriangleCount(geometry) {
   return pos ? pos.count / 3 : 0;
 }
 
-function getCachedGeometryBoundingSphere(geometry) {
-  if (geometry.boundingSphere === null) {
-    geometry.computeBoundingSphere();
-  }
-  return geometry.boundingSphere;
-}
+const BUCKET_YIELD_CHUNK_MASK = 255;
 
 function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
   if (!geometry.boundingBox) geometry.computeBoundingBox();
@@ -286,7 +281,7 @@ function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
   targetBox.union(scratchBox);
 }
 
-function collectInstancingBuckets(
+function createInstancingBucketContext(
   root,
   {
     cellSize = SPATIAL_BATCH_CELL_SIZE,
@@ -299,64 +294,82 @@ function collectInstancingBuckets(
   collectStaticMeshes(root, meshes);
   if (meshes.length === 0) return null;
 
-  const meshBox = new THREE.Box3();
-  const signatureCache = new Map();
-  const materialGroups = new Map();
+  return {
+    meshes,
+    cellSize,
+    minMaterialTriangles,
+    minCellTriangles,
+    minCoarseTriangles,
+    meshBox: new THREE.Box3(),
+    signatureCache: new Map(),
+    materialGroups: new Map(),
+  };
+}
 
-  for (let i = 0; i < meshes.length; i++) {
-    const mesh = meshes[i];
-    const geo = mesh.geometry;
-    let sig = signatureCache.get(geo.uuid);
-    if (sig === undefined) {
-      sig = geometryAttributeSignature(geo);
-      signatureCache.set(geo.uuid, sig);
-    }
-    if (!sig) continue;
-    if (!geo.boundingBox) geo.computeBoundingBox();
-
-    const tris = geometryTriangleCount(geo);
-    const matKey = `${mesh.material.uuid}|${sig}`;
-    let group = materialGroups.get(matKey);
-    if (!group) {
-      group = {
-        totalTris: 0,
-        allMeshes: [],
-        cells: new Map(),
-      };
-      materialGroups.set(matKey, group);
-    }
-    group.totalTris += tris;
-    group.allMeshes.push(mesh);
-
-    if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
-      meshBox.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
-      const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
-      const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
-      const gx = Math.floor(cx / cellSize);
-      const gz = Math.floor(cz / cellSize);
-      const cellKey = `${gx},${gz}`;
-      let cell = group.cells.get(cellKey);
-      if (!cell) {
-        cell = { gx, gz, tris: 0, meshes: [] };
-        group.cells.set(cellKey, cell);
-      }
-      cell.tris += tris;
-      cell.meshes.push(mesh);
-    } else {
-      let cell = group.cells.get('all');
-      if (!cell) {
-        cell = { gx: 0, gz: 0, tris: 0, meshes: [], fallback: true };
-        group.cells.set('all', cell);
-      }
-      cell.tris += tris;
-      cell.meshes.push(mesh);
-    }
+function bucketStaticMesh(mesh, ctx) {
+  const { cellSize, meshBox, signatureCache, materialGroups } = ctx;
+  const geo = mesh.geometry;
+  let sig = signatureCache.get(geo.uuid);
+  if (sig === undefined) {
+    sig = geometryAttributeSignature(geo);
+    signatureCache.set(geo.uuid, sig);
   }
+  if (!sig) return;
+  if (!geo.boundingBox) geo.computeBoundingBox();
 
+  const tris = geometryTriangleCount(geo);
+  const matKey = `${mesh.material.uuid}|${sig}`;
+  let group = materialGroups.get(matKey);
+  if (!group) {
+    group = {
+      totalTris: 0,
+      allMeshes: [],
+      bounds: new THREE.Box3().makeEmpty(),
+      cells: new Map(),
+    };
+    materialGroups.set(matKey, group);
+  }
+  group.totalTris += tris;
+  group.allMeshes.push(mesh);
+
+  if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
+    meshBox.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
+    group.bounds.union(meshBox);
+    const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
+    const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
+    const gx = Math.floor(cx / cellSize);
+    const gz = Math.floor(cz / cellSize);
+    const cellKey = `${gx},${gz}`;
+    let cell = group.cells.get(cellKey);
+    if (!cell) {
+      cell = { gx, gz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
+      group.cells.set(cellKey, cell);
+    }
+    cell.bounds.union(meshBox);
+    cell.tris += tris;
+    cell.meshes.push(mesh);
+  } else {
+    let cell = group.cells.get('all');
+    if (!cell) {
+      cell = { gx: 0, gz: 0, tris: 0, meshes: [], fallback: true };
+      group.cells.set('all', cell);
+    }
+    cell.tris += tris;
+    cell.meshes.push(mesh);
+  }
+}
+
+function finalizeInstancingBuckets(root, ctx) {
+  const { cellSize, minMaterialTriangles, minCellTriangles, minCoarseTriangles, materialGroups } =
+    ctx;
   const buckets = [];
   for (const group of materialGroups.values()) {
     if (cellSize <= 0 || group.totalTris < minMaterialTriangles || group.cells.size <= 1) {
-      buckets.push({ cellTag: null, list: group.allMeshes });
+      buckets.push({
+        cellTag: null,
+        list: group.allMeshes,
+        bounds: cellSize > 0 && !group.bounds.isEmpty() ? group.bounds : null,
+      });
       continue;
     }
 
@@ -364,7 +377,11 @@ function collectInstancingBuckets(
     const fallbackList = [];
     for (const cell of group.cells.values()) {
       if (!cell.fallback && cell.tris >= minCellTriangles) {
-        buckets.push({ cellTag: `${cell.gx}_${cell.gz}`, list: cell.meshes });
+        buckets.push({
+          cellTag: `${cell.gx}_${cell.gz}`,
+          list: cell.meshes,
+          bounds: cell.bounds.isEmpty() ? null : cell.bounds,
+        });
       } else if (cell.fallback) {
         for (let i = 0; i < cell.meshes.length; i++) fallbackList.push(cell.meshes[i]);
       } else {
@@ -373,9 +390,10 @@ function collectInstancingBuckets(
         const coarseKey = `${cgx}_${cgz}`;
         let coarse = coarseCells.get(coarseKey);
         if (!coarse) {
-          coarse = { cgx, cgz, tris: 0, meshes: [] };
+          coarse = { cgx, cgz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
           coarseCells.set(coarseKey, coarse);
         }
+        coarse.bounds.union(cell.bounds);
         coarse.tris += cell.tris;
         for (let i = 0; i < cell.meshes.length; i++) coarse.meshes.push(cell.meshes[i]);
       }
@@ -384,22 +402,31 @@ function collectInstancingBuckets(
     const superCells = new Map();
     for (const coarse of coarseCells.values()) {
       if (coarse.tris >= minCoarseTriangles) {
-        buckets.push({ cellTag: `c_${coarse.cgx}_${coarse.cgz}`, list: coarse.meshes });
+        buckets.push({
+          cellTag: `c_${coarse.cgx}_${coarse.cgz}`,
+          list: coarse.meshes,
+          bounds: coarse.bounds.isEmpty() ? null : coarse.bounds,
+        });
       } else {
         const superKey = `s_${Math.floor(coarse.cgx / 2)}_${Math.floor(coarse.cgz / 2)}`;
-        let superList = superCells.get(superKey);
-        if (!superList) {
-          superList = [];
-          superCells.set(superKey, superList);
+        let superCell = superCells.get(superKey);
+        if (!superCell) {
+          superCell = { meshes: [], bounds: new THREE.Box3().makeEmpty() };
+          superCells.set(superKey, superCell);
         }
-        for (let i = 0; i < coarse.meshes.length; i++) superList.push(coarse.meshes[i]);
+        superCell.bounds.union(coarse.bounds);
+        for (let i = 0; i < coarse.meshes.length; i++) superCell.meshes.push(coarse.meshes[i]);
       }
     }
-    for (const [superTag, list] of superCells) {
-      buckets.push({ cellTag: superTag, list });
+    for (const [superTag, superCell] of superCells) {
+      buckets.push({
+        cellTag: superTag,
+        list: superCell.meshes,
+        bounds: superCell.bounds.isEmpty() ? null : superCell.bounds,
+      });
     }
     if (fallbackList.length > 0) {
-      buckets.push({ cellTag: 'fallback', list: fallbackList });
+      buckets.push({ cellTag: 'fallback', list: fallbackList, bounds: null });
     }
   }
 
@@ -411,6 +438,7 @@ function collectInstancingBuckets(
 
   return {
     buckets,
+    cellSize,
     rootIsIdentity,
     invRootMatrix,
     tempMatrix,
@@ -419,9 +447,20 @@ function collectInstancingBuckets(
   };
 }
 
+function collectInstancingBuckets(root, options = {}) {
+  const ctx = createInstancingBucketContext(root, options);
+  if (!ctx) return null;
+
+  const { meshes } = ctx;
+  for (let i = 0; i < meshes.length; i++) {
+    bucketStaticMesh(meshes[i], ctx);
+  }
+  return finalizeInstancingBuckets(root, ctx);
+}
+
 function buildMaterialBatch(bucket, root, state) {
-  const { rootIsIdentity, invRootMatrix, tempMatrix, tempBox, replaced } = state;
-  const { cellTag, list } = bucket;
+  const { cellSize, rootIsIdentity, invRootMatrix, tempMatrix, tempBox, replaced } = state;
+  const { cellTag, list, bounds } = bucket;
   const { material } = list[0];
   const uniqueGeos = new Map();
   let maxVertexCount = 0;
@@ -445,16 +484,19 @@ function buildMaterialBatch(bucket, root, state) {
   batch.sortObjects = Boolean(material.transparent);
 
   const geoIds = new Map();
+  let allGeometriesAdded = true;
   for (const [uuid, geo] of uniqueGeos) {
     try {
       geoIds.set(uuid, batch.addGeometry(geo));
-      getCachedGeometryBoundingSphere(geo);
     } catch {
+      allGeometriesAdded = false;
       // Incompatible geometry stays attached as a standard fallback mesh.
     }
   }
 
-  const batchBoundingBox = new THREE.Box3().makeEmpty();
+  const canReuseBucketBounds =
+    rootIsIdentity && cellSize > 0 && allGeometriesAdded && bounds !== null && !bounds.isEmpty();
+  const batchBoundingBox = canReuseBucketBounds ? null : new THREE.Box3().makeEmpty();
   let addedInstances = 0;
   for (let i = 0; i < list.length; i++) {
     const mesh = list[i];
@@ -465,17 +507,20 @@ function buildMaterialBatch(bucket, root, state) {
       ? mesh.matrixWorld
       : tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
     batch.setMatrixAt(instanceId, instanceMatrix);
-    unionInstanceBoundingBox(batchBoundingBox, mesh.geometry, instanceMatrix, tempBox);
+    if (!canReuseBucketBounds) {
+      unionInstanceBoundingBox(batchBoundingBox, mesh.geometry, instanceMatrix, tempBox);
+    }
     replaced.push(mesh);
     addedInstances++;
   }
 
   if (addedInstances > 0) {
     const batchBoundingSphere = new THREE.Sphere();
-    if (batchBoundingBox.isEmpty()) {
+    const finalBounds = canReuseBucketBounds ? bounds : batchBoundingBox;
+    if (finalBounds.isEmpty()) {
       batchBoundingSphere.set(new THREE.Vector3(), 0);
     } else {
-      batchBoundingBox.getBoundingSphere(batchBoundingSphere);
+      finalBounds.getBoundingSphere(batchBoundingSphere);
     }
     batch.boundingSphere = batchBoundingSphere;
     root.add(batch);
@@ -505,10 +550,10 @@ function detachReplacedMesh(mesh, root) {
 
 /**
  * Groups static GLTF meshes by 2D XZ spatial cell, material, and compatible
- * vertex-attribute layout into THREE.BatchedMesh batches with tight bounding
- * spheres (reusing cached geometry bounding spheres for zero-CPU-cost
- * batch-level frustum culling), detaches replaced meshes, and prunes empty
- * ancestor container nodes from the static city scene graph.
+ * vertex-attribute layout into THREE.BatchedMesh batches with tight box-derived
+ * bounding spheres for zero-CPU-cost batch-level frustum culling, detaches
+ * replaced meshes, and prunes empty ancestor container nodes from the static
+ * city scene graph.
  */
 export function optimizeInstancing(root, options = {}) {
   root.updateMatrixWorld(true);
@@ -550,8 +595,23 @@ export async function optimizeInstancingAsync(
     sliceStart = now();
   }
 
-  const state = collectInstancingBuckets(root, spatialOptions);
-  if (!state) return;
+  const bucketCtx = createInstancingBucketContext(root, spatialOptions);
+  if (!bucketCtx) return;
+
+  const { meshes } = bucketCtx;
+  for (let i = 0; i < meshes.length; i++) {
+    bucketStaticMesh(meshes[i], bucketCtx);
+    if (
+      (i & BUCKET_YIELD_CHUNK_MASK) === BUCKET_YIELD_CHUNK_MASK &&
+      i + 1 < meshes.length &&
+      now() - sliceStart >= budget
+    ) {
+      await yieldFrame();
+      sliceStart = now();
+    }
+  }
+
+  const state = finalizeInstancingBuckets(root, bucketCtx);
 
   const totalBuckets = state.buckets.length;
   if (totalBuckets > 0 && now() - sliceStart >= budget) {
