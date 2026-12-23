@@ -20,6 +20,7 @@ export const {
   allTransitPlatforms,
   canStand,
   clipCameraSegment,
+  findStandableOffset,
   floorAt,
   isIndexed,
   moveFloor,

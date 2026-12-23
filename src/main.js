@@ -7,9 +7,8 @@ import {
 } from '../shared/invite.js';
 import {
   benches,
-  canStand,
   events,
-  floorAt,
+  findStandableOffset,
   loadDistrict,
   moveFloor,
   quads,
@@ -456,7 +455,6 @@ function applyLocale() {
   showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
-  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
@@ -466,7 +464,7 @@ function applyLocale() {
   lastPromptKey = '';
   lastEtaText = '';
   if (self) {
-    updatePresence();
+    updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
   } else {
@@ -476,31 +474,7 @@ function applyLocale() {
   }
   districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
-  districtMap?.refreshLocale?.();
   updateInvitePreview();
-}
-
-function hasStandableNear(x, north, nearFloor) {
-  const centerFloor = floorAt(x, north, nearFloor);
-  if (
-    centerFloor !== undefined &&
-    Math.abs(centerFloor - nearFloor) <= 1.5 &&
-    canStand(x, north, centerFloor)
-  ) {
-    return centerFloor;
-  }
-  for (const r of [0.9, 1.85, 3.0]) {
-    for (let i = 0; i < 8; i++) {
-      const theta = (i * Math.PI * 2) / 8;
-      const cx = x + Math.sin(theta) * r;
-      const cn = north + Math.cos(theta) * r;
-      const cf = floorAt(cx, cn, nearFloor);
-      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
-        return cf;
-      }
-    }
-  }
-  return undefined;
 }
 
 function resolveInvitePreview(invite) {
@@ -523,7 +497,11 @@ function resolveInvitePreview(invite) {
     Number.isFinite(invite.north) &&
     Number.isFinite(invite.floor)
   ) {
-    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    const validFloor = findStandableOffset(invite.x, invite.north, invite.floor, {
+      radii: [0, 0.9, 1.85, 3.0],
+      angles: 8,
+      maxFloorDelta: 1.5,
+    })?.floor;
     if (validFloor !== undefined) {
       const area = regionAt(invite.x, invite.north, validFloor)?.[0];
       if (area) {
@@ -1734,7 +1712,7 @@ function scheduleRosterRefresh() {
   }
 }
 
-function updatePresence() {
+function updatePresence({ syncMap = true } = {}) {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
@@ -1782,7 +1760,7 @@ function updatePresence() {
       }
     }
   }
-  districtMap.syncVisitors();
+  if (syncMap) districtMap.syncVisitors();
 }
 
 async function copyInviteLink() {
