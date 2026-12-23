@@ -63,7 +63,7 @@ export async function joinVisitor(
     name,
     origin,
     gotoOptions,
-    joinReadyTimeout = 28_000,
+    joinReadyTimeout,
     clickStrategy = 'click',
     clickTimeout,
     readyLocator = page.locator('#hud'),
@@ -74,7 +74,9 @@ export async function joinVisitor(
   if (origin !== undefined) {
     await page.goto(origin, gotoOptions);
   }
-  await waitForJoinReady(page, { timeout: joinReadyTimeout });
+  await waitForJoinReady(page, {
+    timeout: joinReadyTimeout ?? Math.max(28_000, readyTimeout),
+  });
   await page.getByLabel('Your visitor name').fill(name);
   const joinButton = page.getByRole('button', { name: 'Cross the bridge' });
   if (clickStrategy === 'dispatchEvent') {
