@@ -3,6 +3,7 @@ import { register } from 'node:module';
 import { test } from 'node:test';
 import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
 import { setLocale, t } from '../src/i18n.js';
+import { createMotionController, executeTickStep } from '../src/motion.js';
 
 register(
   `data:text/javascript,${encodeURIComponent(
@@ -15,13 +16,21 @@ register(
   )}`,
 );
 
-function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() } = {}) {
+function createVoiceTestEnv({
+  supportSetSinkId = true,
+  failSinkIds = new Set(),
+  pannerMode = 'hrtf', // 'hrtf' | 'hrtf-legacy' | 'stereo' | 'none'
+  listenerMode = 'params', // 'params' | 'legacy'
+} = {}) {
   const sinkCalls = [];
   const gumConstraints = [];
   const createdTracks = [];
   const createdGains = [];
   const createdDelays = [];
-  const createdBufferSources = [];
+  const createdPanners = [];
+  const createdStereoPanners = [];
+  const createdSources = [];
+  const createdBufferSources = createdSources;
   const workletNodes = [];
   let ctxInstance = null;
 
@@ -41,11 +50,38 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     }
   }
 
+  function createMockListener() {
+    if (listenerMode === 'legacy') {
+      return {
+        positionCalls: [],
+        orientationCalls: [],
+        setPosition(x, y, z) {
+          this.positionCalls.push([x, y, z]);
+        },
+        setOrientation(fx, fy, fz, ux, uy, uz) {
+          this.orientationCalls.push([fx, fy, fz, ux, uy, uz]);
+        },
+      };
+    }
+    return {
+      positionX: { value: 0 },
+      positionY: { value: 0 },
+      positionZ: { value: 0 },
+      forwardX: { value: 0 },
+      forwardY: { value: 0 },
+      forwardZ: { value: -1 },
+      upX: { value: 0 },
+      upY: { value: 1 },
+      upZ: { value: 0 },
+    };
+  }
+
   class MockAudioContext {
     constructor() {
       this.state = 'running';
       this.currentTime = 0;
       this.destination = { kind: 'AudioDestinationNode' };
+      this.listener = createMockListener();
       this.closed = false;
       this.audioWorklet = {
         addModule: async () => {},
@@ -73,29 +109,82 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
       createdDelays.push(node);
       return node;
     }
-    createMediaStreamSource(stream) {
-      const node = new MockNode('MediaStreamAudioSourceNode');
-      node.stream = stream;
-      return node;
-    }
-    createBuffer(_channels, length, sampleRate) {
-      const channelData = new Float32Array(length);
+    createBuffer(channels, length, sampleRate) {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
       return {
+        numberOfChannels: channels,
         length,
         sampleRate,
-        getChannelData: () => channelData,
+        getChannelData(index) {
+          return data[index];
+        },
       };
     }
     createBufferSource() {
       const node = new MockNode('AudioBufferSourceNode');
       node.buffer = null;
       node.startedAt = null;
+      node.startSnapshot = null;
       node.start = (at) => {
         node.startedAt = at;
+        let firstDest = [...node.connections][0];
+        if (firstDest?.kind === 'GainNode') firstDest = [...firstDest.connections][0];
+        if (firstDest?.kind === 'PannerNode') {
+          node.startSnapshot =
+            firstDest.positionX != null
+              ? {
+                  x: firstDest.positionX.value,
+                  y: firstDest.positionY.value,
+                  z: firstDest.positionZ.value,
+                }
+              : firstDest.positionCalls.at(-1)
+                ? {
+                    x: firstDest.positionCalls.at(-1)[0],
+                    y: firstDest.positionCalls.at(-1)[1],
+                    z: firstDest.positionCalls.at(-1)[2],
+                  }
+                : null;
+        } else if (firstDest?.kind === 'StereoPannerNode') {
+          node.startSnapshot = { pan: firstDest.pan.value };
+        }
       };
-      createdBufferSources.push(node);
+      createdSources.push(node);
       return node;
     }
+    createMediaStreamSource(stream) {
+      const node = new MockNode('MediaStreamAudioSourceNode');
+      node.stream = stream;
+      return node;
+    }
+  }
+
+  if (pannerMode === 'hrtf' || pannerMode === 'hrtf-legacy') {
+    MockAudioContext.prototype.createPanner = () => {
+      const node = new MockNode('PannerNode');
+      node.panningModel = 'equalpower';
+      node.rolloffFactor = 1;
+      if (pannerMode === 'hrtf') {
+        node.positionX = { value: 0 };
+        node.positionY = { value: 0 };
+        node.positionZ = { value: 0 };
+      } else {
+        node.positionCalls = [];
+        node.setPosition = (x, y, z) => {
+          node.positionCalls.push([x, y, z]);
+        };
+      }
+      createdPanners.push(node);
+      return node;
+    };
+  }
+
+  if (pannerMode === 'hrtf' || pannerMode === 'hrtf-legacy' || pannerMode === 'stereo') {
+    MockAudioContext.prototype.createStereoPanner = () => {
+      const node = new MockNode('StereoPannerNode');
+      node.pan = { value: 0 };
+      createdStereoPanners.push(node);
+      return node;
+    };
   }
 
   if (supportSetSinkId) {
@@ -194,6 +283,9 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     createdTracks,
     createdGains,
     createdDelays,
+    createdPanners,
+    createdStereoPanners,
+    createdSources,
     createdBufferSources,
     workletNodes,
     setDevices(next) {
@@ -416,18 +508,233 @@ test('createVoice startTest maps NotAllowedError, NotFoundError, generic errors,
   }
 });
 
-function makeVoiceFrame(peerId, attenuation = 255) {
+function makeVoiceFrame(peerId, gainByte = 255) {
+  const paddedId = peerId.padEnd(VOICE_ID_BYTES, '0').slice(0, VOICE_ID_BYTES);
   const frame = new Uint8Array(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-  const encodedId = new TextEncoder().encode(peerId);
-  assert.equal(encodedId.length, VOICE_ID_BYTES, `peerId must be ${VOICE_ID_BYTES} ASCII bytes`);
-  frame.set(encodedId, 0);
-  frame[VOICE_ID_BYTES] = attenuation;
-  frame.fill(0x80, VOICE_HEADER_BYTES);
-  return frame.buffer;
+  new TextEncoder().encodeInto(paddedId, frame);
+  frame[VOICE_ID_BYTES] = gainByte;
+  frame.fill(0x91, VOICE_HEADER_BYTES);
+  return { id: paddedId, buffer: frame.buffer };
 }
 
-test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes each peer through an independent GainNode into voiceGain', async () => {
-  const env = createVoiceTestEnv();
+test('createVoice routes each peer through an HRTF PannerNode with rolloffFactor 0 and syncs 3D pose', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const voiceGain = env.createdGains[0];
+
+    const peerA = makeVoiceFrame('peer-alpha-0000-0000-0000-0000000001');
+    const peerB = makeVoiceFrame('peer-bravo-0000-0000-0000-0000000002');
+    const peers = new Map([
+      [peerA.id, { x: 4, north: 10, floor: 1.5 }],
+      [peerB.id, { x: -3, north: 2, floor: 0 }],
+    ]);
+
+    // Sync listener pose (facing East: yaw = pi/2) and peers before receiving audio.
+    voice.updateSpatial({ x: 1, north: 6, floor: 0.5, yaw: Math.PI / 2 }, peers);
+
+    const listener = env.ctx.listener;
+    assert.equal(listener.positionX.value, 1);
+    assert.equal(listener.positionY.value, 0.5);
+    assert.equal(listener.positionZ.value, -6);
+    assert.ok(Math.abs(listener.forwardX.value - 1) < 1e-6);
+    assert.equal(listener.forwardY.value, 0);
+    assert.ok(Math.abs(listener.forwardZ.value) < 1e-6);
+    assert.equal(listener.upX.value, 0);
+    assert.equal(listener.upY.value, 1);
+    assert.equal(listener.upZ.value, 0);
+
+    // Receive audio from peerA -> lazily creates HRTF panner initialized BEFORE source.start().
+    voice.receive(peerA.buffer);
+    assert.equal(env.createdPanners.length, 1);
+    const pannerA = env.createdPanners[0];
+    assert.equal(pannerA.panningModel, 'HRTF');
+    assert.equal(pannerA.rolloffFactor, 0);
+    assert.ok(pannerA.connections.has(voiceGain));
+    const [peerGainA] = [...env.createdSources[0].connections];
+    assert.notEqual(peerGainA, voiceGain);
+    assert.ok(peerGainA.connections.has(pannerA));
+    assert.deepEqual(env.createdSources[0].startSnapshot, { x: 4, y: 1.5, z: -10 });
+
+    // Receive a second frame from peerA -> reuses the same gain and panner nodes.
+    voice.receive(peerA.buffer);
+    assert.equal(env.createdPanners.length, 1);
+    const [peerGainA2] = [...env.createdSources[1].connections];
+    assert.equal(peerGainA2, peerGainA);
+    assert.ok(peerGainA2.connections.has(pannerA));
+
+    // Receive from peerB -> creates a distinct panner for peerB.
+    voice.receive(peerB.buffer);
+    assert.equal(env.createdPanners.length, 2);
+    const pannerB = env.createdPanners[1];
+    assert.equal(pannerB.panningModel, 'HRTF');
+    assert.equal(pannerB.rolloffFactor, 0);
+    assert.deepEqual(env.createdSources[2].startSnapshot, { x: -3, y: 0, z: -2 });
+
+    // Moving peerA updates pannerA on next updateSpatial call, and yaw = 0 faces -Z (North).
+    peers.get(peerA.id).x = 9;
+    peers.get(peerA.id).north = -4;
+    peers.get(peerA.id).floor = 3;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    assert.equal(pannerA.positionX.value, 9);
+    assert.equal(pannerA.positionY.value, 3);
+    assert.equal(pannerA.positionZ.value, 4);
+    assert.ok(Math.abs(listener.forwardX.value) < 1e-6);
+    assert.ok(Math.abs(listener.forwardZ.value - -1) < 1e-6);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice falls back to legacy AudioListener.setPosition/setOrientation and PannerNode.setPosition', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf-legacy', listenerMode: 'legacy' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const peer = makeVoiceFrame('peer-legacy-000-0000-0000-0000000001');
+    const peers = new Map([[peer.id, { x: 2, north: 5, floor: 1 }]]);
+
+    voice.updateSpatial({ x: -1, north: 3, floor: 0.25, yaw: Math.PI }, peers);
+    assert.deepEqual(env.ctx.listener.positionCalls.at(-1), [-1, 0.25, -3]);
+    const [fx, fy, fz, ux, uy, uz] = env.ctx.listener.orientationCalls.at(-1);
+    assert.ok(Math.abs(fx) < 1e-6);
+    assert.equal(fy, 0);
+    assert.ok(Math.abs(fz - 1) < 1e-6);
+    assert.deepEqual([ux, uy, uz], [0, 1, 0]);
+
+    voice.receive(peer.buffer);
+    assert.equal(env.createdPanners.length, 1);
+    assert.deepEqual(env.createdPanners[0].positionCalls.at(-1), [2, 1, -5]);
+    assert.deepEqual(env.createdSources[0].startSnapshot, { x: 2, y: 1, z: -5 });
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice falls back to StereoPannerNode bearing projection when createPanner is unavailable, and direct voiceGain when no panner exists', async () => {
+  const stereoEnv = createVoiceTestEnv({ pannerMode: 'stereo' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const voiceGain = stereoEnv.createdGains[0];
+    const peerRight = makeVoiceFrame('peer-right-0000-0000-0000-0000000001');
+    const peerLeft = makeVoiceFrame('peer-left-00000-0000-0000-0000000002');
+    const peers = new Map([
+      [peerRight.id, { x: 5, north: 0, floor: 0 }],
+      [peerLeft.id, { x: -5, north: 0, floor: 0 }],
+    ]);
+
+    // Facing North (yaw = 0): +x is right (+1), -x is left (-1).
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    voice.receive(peerRight.buffer);
+    voice.receive(peerLeft.buffer);
+    assert.equal(stereoEnv.createdPanners.length, 0);
+    assert.equal(stereoEnv.createdStereoPanners.length, 2);
+    assert.ok(stereoEnv.createdStereoPanners[0].connections.has(voiceGain));
+    assert.ok(Math.abs(stereoEnv.createdStereoPanners[0].pan.value - 1) < 1e-6);
+    assert.ok(Math.abs(stereoEnv.createdStereoPanners[1].pan.value - -1) < 1e-6);
+
+    // Turning to face East (yaw = pi/2): peerRight (+5, 0) is straight ahead (pan = 0).
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: Math.PI / 2 }, peers);
+    assert.ok(Math.abs(stereoEnv.createdStereoPanners[0].pan.value) < 1e-6);
+    assert.ok(Math.abs(stereoEnv.createdStereoPanners[1].pan.value) < 1e-6);
+
+    voice.close();
+  } finally {
+    stereoEnv.restore();
+  }
+
+  const noPannerEnv = createVoiceTestEnv({ pannerMode: 'none' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const voiceGain = noPannerEnv.createdGains[0];
+    const peer = makeVoiceFrame('peer-plain-0000-0000-0000-0000000001');
+    voice.receive(peer.buffer);
+    assert.equal(noPannerEnv.createdPanners.length, 0);
+    assert.equal(noPannerEnv.createdStereoPanners.length, 0);
+    const [plainGain] = [...noPannerEnv.createdSources[0].connections];
+    assert.notEqual(plainGain, voiceGain);
+    assert.ok(plainGain.connections.has(voiceGain));
+    voice.close();
+  } finally {
+    noPannerEnv.restore();
+  }
+});
+
+test('createVoice guards against missing or non-finite peer coordinates and cleans up panners on forget, prune, disconnect, rebind, and close', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const peerA = makeVoiceFrame('peer-guard-a-00-0000-0000-0000000001');
+    const peerB = makeVoiceFrame('peer-guard-b-00-0000-0000-0000000002');
+    const peers = new Map([
+      [peerA.id, { x: Number.NaN, north: 5, floor: 0 }],
+      [peerB.id, { x: 3, north: 4, floor: 1 }],
+    ]);
+
+    voice.updateSpatial({ x: 7, north: 8, floor: 2, yaw: Number.NaN }, peers);
+    assert.equal(env.ctx.listener.positionX.value, 7);
+    assert.equal(env.ctx.listener.positionY.value, 2);
+    assert.equal(env.ctx.listener.positionZ.value, -8);
+    assert.equal(Number.isFinite(env.ctx.listener.forwardX.value), true);
+
+    // peerA has NaN x -> panner defaults to listener position (7, 2, -8).
+    voice.receive(peerA.buffer);
+    const pannerA = env.createdPanners[0];
+    assert.deepEqual(env.createdSources[0].startSnapshot, { x: 7, y: 2, z: -8 });
+
+    // peerB has valid coordinates.
+    voice.receive(peerB.buffer);
+    const pannerB = env.createdPanners[1];
+    assert.deepEqual(env.createdSources[1].startSnapshot, { x: 3, y: 1, z: -4 });
+
+    // forget(peerA) disconnects pannerA without affecting pannerB.
+    voice.forget(peerA.id);
+    assert.equal(pannerA.disconnected, true);
+    assert.equal(pannerB.disconnected, false);
+
+    // Pruning in updateSpatial disconnects panners absent from peers.
+    peers.delete(peerB.id);
+    voice.updateSpatial({ x: 7, north: 8, floor: 2, yaw: 0 }, peers);
+    assert.equal(pannerB.disconnected, true);
+
+    // disconnect() clears all active panners.
+    peers.set(peerB.id, { x: 3, north: 4, floor: 1 });
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    voice.receive(peerB.buffer);
+    const pannerAfterPrune = env.createdPanners[2];
+    assert.equal(pannerAfterPrune.disconnected, false);
+    voice.disconnect();
+    assert.equal(pannerAfterPrune.disconnected, true);
+
+    // rebind() clears all active panners.
+    voice.receive(peerB.buffer);
+    const pannerBeforeRebind = env.createdPanners[3];
+    assert.equal(pannerBeforeRebind.disconnected, false);
+    voice.rebind(null);
+    assert.equal(pannerBeforeRebind.disconnected, true);
+
+    // close() clears all active panners and ignores subsequent updateSpatial calls.
+    voice.receive(peerB.buffer);
+    const pannerBeforeClose = env.createdPanners[4];
+    assert.equal(pannerBeforeClose.disconnected, false);
+    voice.close();
+    assert.equal(pannerBeforeClose.disconnected, true);
+    assert.doesNotThrow(() => voice.updateSpatial({ x: 1, north: 2, floor: 3, yaw: 1 }, peers));
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes each peer through an independent GainNode ahead of its panner', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
   const peerA = '00000000-0000-4000-8000-000000000001';
   const peerB = '00000000-0000-4000-8000-000000000002';
   try {
@@ -451,11 +758,12 @@ test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes ea
     assert.equal(voice.setPeerVolume(peerA, Number.NaN), 0.65);
     assert.equal(voice.setPeerVolume(peerB, 1.45), 1.45);
 
-    // Receiving frames creates one lazy GainNode per peer connected into shared voiceGain.
-    voice.receive(makeVoiceFrame(peerA));
-    voice.receive(makeVoiceFrame(peerB));
+    // Receiving frames creates one lazy GainNode per peer feeding its own panner into voiceGain.
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    voice.receive(makeVoiceFrame(peerB).buffer);
     assert.equal(env.createdBufferSources.length, 2);
     assert.equal(env.createdGains.length, 3);
+    assert.equal(env.createdPanners.length, 2);
 
     const [sourceA, sourceB] = env.createdBufferSources;
     const [peerGainA] = [...sourceA.connections];
@@ -463,8 +771,11 @@ test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes ea
     assert.notEqual(peerGainA, sharedVoiceGain);
     assert.notEqual(peerGainB, sharedVoiceGain);
     assert.notEqual(peerGainA, peerGainB);
-    assert.ok(peerGainA.connections.has(sharedVoiceGain));
-    assert.ok(peerGainB.connections.has(sharedVoiceGain));
+    const [pannerA] = [...peerGainA.connections];
+    const [pannerB] = [...peerGainB.connections];
+    assert.notEqual(pannerA, pannerB);
+    assert.ok(pannerA.connections.has(sharedVoiceGain));
+    assert.ok(pannerB.connections.has(sharedVoiceGain));
     assert.equal(peerGainA.gain.value, 0.65);
     assert.equal(peerGainB.gain.value, 1.45);
 
@@ -472,8 +783,9 @@ test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes ea
     voice.setPeerVolume(peerA, 1.8);
     assert.equal(peerGainA.gain.value, 1.8);
     assert.equal(peerGainB.gain.value, 1.45);
-    voice.receive(makeVoiceFrame(peerA));
+    voice.receive(makeVoiceFrame(peerA).buffer);
     assert.equal(env.createdGains.length, 3);
+    assert.equal(env.createdPanners.length, 2);
     assert.ok(env.createdBufferSources[2].connections.has(peerGainA));
 
     voice.close();
@@ -483,7 +795,7 @@ test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes ea
 });
 
 test('createVoice mute and block drop frames while preserving saved peer volume, and forget/close disconnect and clear peer gain nodes', async () => {
-  const env = createVoiceTestEnv();
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
   const peerA = '00000000-0000-4000-8000-000000000003';
   const peerB = '00000000-0000-4000-8000-000000000004';
   try {
@@ -495,30 +807,33 @@ test('createVoice mute and block drop frames while preserving saved peer volume,
 
     // Muted peer frames are dropped, but saved peer volume survives mute/unmute.
     voice.setPeerMuted(peerA, true);
-    voice.receive(makeVoiceFrame(peerA));
+    voice.receive(makeVoiceFrame(peerA).buffer);
     assert.equal(env.createdBufferSources.length, 0);
     assert.equal(voice.getPeerVolume(peerA), 1.35);
 
     voice.setPeerMuted(peerA, false);
-    voice.receive(makeVoiceFrame(peerA));
+    voice.receive(makeVoiceFrame(peerA).buffer);
     assert.equal(env.createdBufferSources.length, 1);
     const [peerGainA] = [...env.createdBufferSources[0].connections];
+    const pannerA = env.createdPanners[0];
     assert.equal(peerGainA.gain.value, 1.35);
+    assert.ok(peerGainA.connections.has(pannerA));
 
     // Blocked peer frames are dropped even with a custom peer volume.
     voice.setPeerBlocked(peerB, true);
-    voice.receive(makeVoiceFrame(peerB));
+    voice.receive(makeVoiceFrame(peerB).buffer);
     assert.equal(env.createdBufferSources.length, 1);
 
     voice.setPeerBlocked(peerB, false);
-    voice.receive(makeVoiceFrame(peerB));
+    voice.receive(makeVoiceFrame(peerB).buffer);
     assert.equal(env.createdBufferSources.length, 2);
     const [peerGainB] = [...env.createdBufferSources[1].connections];
     assert.equal(peerGainB.gain.value, 0.55);
 
-    // forget(peerA) disconnects and removes peerA's gain state without affecting peerB.
+    // forget(peerA) disconnects and removes peerA's gain and panner without affecting peerB.
     voice.forget(peerA);
     assert.equal(peerGainA.disconnected, true);
+    assert.equal(pannerA.disconnected, true);
     assert.equal(voice.getPeerVolume(peerA), 1);
     assert.equal(peerGainB.disconnected, false);
     assert.equal(voice.getPeerVolume(peerB), 0.55);
@@ -530,4 +845,50 @@ test('createVoice mute and block drop frames while preserving saved peer volume,
   } finally {
     env.restore();
   }
+});
+
+test('executeTickStep forwards listener pose and remote peers to voice.updateSpatial beside cocoAudio.update', () => {
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 12, north: -5, floor: 1.5 };
+  const others = new Map([['p1', { x: 14, north: -5, floor: 1.5 }]]);
+  const calls = [];
+  const world = {
+    yaw: 0.75,
+    npcs: { getAgents: () => [] },
+    stepTransit() {},
+    resetRenderInfo() {},
+    frame() {},
+  };
+  const cocoAudio = {
+    update(_dt, listener) {
+      calls.push(['audio', listener]);
+    },
+  };
+  const voice = {
+    updateSpatial(listener, peers) {
+      calls.push(['voice', listener, peers]);
+    },
+  };
+
+  executeTickStep({
+    dt: 0.016,
+    time: 1000,
+    motion,
+    self,
+    riding: null,
+    mapOpen: false,
+    world,
+    districtMap: null,
+    cocoAudio,
+    voice,
+    others,
+    applyContinuousLook() {},
+    walk() {},
+    shouldCheckInteractions: () => false,
+    checkInteractions() {},
+  });
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], ['audio', { x: 12, north: -5, floor: 1.5, yaw: 0.75 }]);
+  assert.deepEqual(calls[1], ['voice', { x: 12, north: -5, floor: 1.5, yaw: 0.75 }, others]);
 });

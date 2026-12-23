@@ -181,6 +181,75 @@
             </div>
           </details>
         </div>
+        <details id="arrival-audio-check" class="entry-audio-check">
+          <summary>
+            <svg class="entry-audio-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
+            <span class="entry-audio-title" data-i18n="arrival.audioCheck">Audio check</span>
+            <span id="arrival-mic-state-badge" class="entry-audio-badge" data-state="muted" data-i18n="arrival.joinMutedBadge">Join muted</span>
+            <span class="chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="entry-audio-body">
+            <div class="audio-field">
+              <label for="arrival-mic-device" data-i18n="hud.micDevice">Microphone</label>
+              <select id="arrival-mic-device" name="arrival-mic-device">
+                <option value="" data-i18n="hud.defaultMic">Default microphone</option>
+              </select>
+              <div class="mic-test-row">
+                <button id="arrival-mic-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Test mic" data-i18n-title="arrival.testMic">
+                  <span id="arrival-mic-test-label" data-i18n="arrival.testMic">Test mic</span>
+                </button>
+                <div
+                  id="arrival-mic-level-meter"
+                  class="mic-meter"
+                  role="meter"
+                  aria-label="Microphone input level"
+                  data-i18n-aria-label="hud.micLevelAria"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                >
+                  <div id="arrival-mic-level-fill" class="mic-meter-fill"></div>
+                </div>
+              </div>
+              <p id="arrival-mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+              <p id="arrival-mic-recovery-note" class="audio-field-note entry-audio-recovery" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="entry-audio-row">
+              <div class="audio-field">
+                <label for="arrival-mic-mode" data-i18n="hud.micMode">Mic mode</label>
+                <select id="arrival-mic-mode" name="arrival-mic-mode">
+                  <option value="toggle" data-i18n="hud.micModeToggle">Toggle (V)</option>
+                  <option value="ptt" data-i18n="hud.micModePtt">Push-to-talk (Hold B)</option>
+                </select>
+              </div>
+              <div class="entry-switch-field">
+                <span id="arrival-join-muted-label" class="entry-switch-label" data-i18n="arrival.joinMuted">Join muted</span>
+                <button
+                  id="arrival-join-muted"
+                  type="button"
+                  class="entry-switch"
+                  role="switch"
+                  aria-checked="true"
+                  aria-labelledby="arrival-join-muted-label"
+                  data-state="muted"
+                >
+                  <span class="entry-switch-knob" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <div class="audio-field" id="arrival-speaker-field">
+              <div class="audio-field-head">
+                <label for="arrival-speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
+                <button id="arrival-speaker-test" type="button" class="button-quiet audio-action-btn" data-i18n="hud.speakerTest">Test speaker</button>
+              </div>
+              <select id="arrival-speaker-device" name="arrival-speaker-device">
+                <option value="" data-i18n="hud.defaultSpeaker">Default speaker</option>
+              </select>
+              <p id="arrival-speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
+              <p id="arrival-speaker-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+            </div>
+          </div>
+        </details>
         <form id="join-form" autocomplete="off">
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">

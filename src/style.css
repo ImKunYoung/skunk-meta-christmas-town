@@ -219,6 +219,70 @@ html[lang="ko"] .room-overflow-notice { word-break: keep-all; }
 .room-custom-apply:hover { background: #ffca88; }
 .room-slug-hint { margin: 0; font-size: 0.6875rem; line-height: 1.35; color: #b8a6be; }
 .room-slug-error { margin: 0; font-size: 0.72rem; color: #ffb9a8; }
+.entry-audio-check {
+  margin: 0 0 12px; padding: 9px 12px;
+  border-radius: 10px; border: 1px solid var(--edge);
+  background: #170f25; box-shadow: 0 6px 20px #0b061d52;
+}
+.entry-audio-check > summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  font-size: 0.8125rem; font-weight: 650; color: var(--gold); list-style: none;
+}
+.entry-audio-check > summary::-webkit-details-marker { display: none; }
+.entry-audio-check > summary:hover { color: var(--cream); }
+.entry-audio-check > summary .chevron {
+  margin-left: auto; color: var(--dim); transition: transform 160ms ease;
+}
+.entry-audio-check[open] > summary .chevron { transform: rotate(180deg); }
+.entry-audio-icon { width: 15px; height: 15px; flex: none; color: var(--gold); }
+.entry-audio-title { color: inherit; }
+.entry-audio-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid #e9b28640; background: #221635; color: #d8c8de;
+  font-size: 0.6875rem; font-weight: 600; line-height: 1.3;
+}
+.entry-audio-badge[data-state="on"] {
+  border-color: #7ee3b380; background: #132824; color: #9de0bd;
+}
+.entry-audio-body {
+  display: grid; gap: 10px; margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid #e9b28624;
+  max-height: clamp(190px, 36dvh, 320px); overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 2px; scrollbar-width: thin; scrollbar-color: #f6ba7066 transparent;
+}
+.entry-audio-body::-webkit-scrollbar { width: 4px; }
+.entry-audio-body::-webkit-scrollbar-track { background: #ffffff0a; border-radius: 999px; }
+.entry-audio-body::-webkit-scrollbar-thumb { background: #f6ba7066; border-radius: 999px; }
+.entry-audio-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end;
+}
+.entry-switch-field {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 31px; padding: 5px 10px; border-radius: 6px;
+  border: 1px solid #e9b2863d; background: #140e20;
+}
+.entry-switch-label {
+  font-size: 11px; font-weight: 650; color: var(--cream); letter-spacing: .03em; cursor: pointer;
+}
+.entry-switch {
+  position: relative; flex: none; width: 34px; height: 20px; padding: 0;
+  border-radius: 999px; border: 1px solid var(--input-border); background: #140e20;
+  cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease;
+}
+.entry-switch[aria-checked="true"] {
+  background: #edac70; border-color: #ffcf8f;
+}
+.entry-switch-knob {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--cream); transition: transform 150ms ease, background-color 150ms ease;
+}
+.entry-switch[aria-checked="true"] .entry-switch-knob {
+  transform: translateX(14px); background: #2d1730;
+}
+.entry-audio-recovery {
+  padding: 6px 8px; border-radius: 6px;
+  border: 1px solid #f07b6e66; background: #2c1522; color: #ffd0c7;
+}
 .entry form label { display: block; margin-bottom: 6px; }
 .entry-field { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
 .entry-field input {
@@ -693,7 +757,8 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .audio-field label { font-size: 11px; font-weight: 650; color: var(--cream); letter-spacing: .03em; }
 .audio-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .audio-field output { font-size: 11px; color: var(--gold); font-variant-numeric: tabular-nums; }
-#mic-device, #mic-mode, #speaker-device, #graphics-preset {
+#mic-device, #mic-mode, #speaker-device, #graphics-preset,
+#arrival-mic-device, #arrival-mic-mode, #arrival-speaker-device {
   width: 100%; min-width: 0; padding: 6px 8px; font-size: 12px;
   background: #140e20; color: var(--cream); border: 1px solid var(--input-border); border-radius: 5px;
   overflow: hidden; text-overflow: ellipsis;
@@ -701,17 +766,23 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .mic-test-row {
   display: flex; align-items: center; gap: 8px; margin-top: 2px;
 }
-.audio-popover .audio-action-btn {
+.audio-popover .audio-action-btn,
+.entry-audio-check .audio-action-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-height: 28px; padding: 5px 10px; border-radius: 6px;
   background: #140e20; border: 1px solid #e9b2863d; color: var(--cream);
   font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer;
 }
-.audio-popover .audio-action-btn:hover { border-color: #f6ba7088; background: #26193b; color: #fff4dd; }
-.audio-popover .audio-action-btn[aria-pressed="true"], .audio-popover .audio-action-btn[data-state="playing"] {
+.audio-popover .audio-action-btn:hover,
+.entry-audio-check .audio-action-btn:hover { border-color: #f6ba7088; background: #26193b; color: #fff4dd; }
+.audio-popover .audio-action-btn[aria-pressed="true"],
+.audio-popover .audio-action-btn[data-state="playing"],
+.entry-audio-check .audio-action-btn[aria-pressed="true"],
+.entry-audio-check .audio-action-btn[data-state="playing"] {
   color: #9de0bd; border-color: #9de0bd88; background: #132824;
 }
-.audio-popover .audio-action-btn[data-state="pending"] {
+.audio-popover .audio-action-btn[data-state="pending"],
+.entry-audio-check .audio-action-btn[data-state="pending"] {
   color: #ffda98; border-color: #f6ba7088;
 }
 .mic-meter {
@@ -1065,6 +1136,8 @@ body.in-world .webgl-notice { top: 76px; }
 @media (max-width: 650px) {
   .entry { padding-bottom: 0.35rem; }
   .room-switcher-body { max-height: clamp(100px, 20dvh, 152px); }
+  .entry-audio-body { max-height: clamp(160px, 32dvh, 260px); }
+  .entry-audio-row { grid-template-columns: minmax(0, 1fr); }
   .arrival { background: linear-gradient(90deg, #1c112aea 1%, #201329ba 53%, #1a122a32), linear-gradient(0deg, #1c1228d8, transparent 40%); }
   .entry-field { max-width: 21.875rem; flex-direction: column; }
   .entry-field input, .entry-field button { flex: 0 0 auto; width: 100%; }
@@ -1167,7 +1240,13 @@ body.in-world .webgl-notice { top: 76px; }
   #mic-device,
   #speaker-device,
   #graphics-preset,
+  #arrival-audio-check > summary,
+  #arrival-mic-mode,
+  #arrival-mic-device,
+  #arrival-speaker-device,
   .audio-popover .audio-action-btn,
+  .entry-audio-check .audio-action-btn,
+  .entry-switch-field,
   .settings-checkbox,
   .audio-popover input[type="range"] {
     min-width: 44px; min-height: 44px;
