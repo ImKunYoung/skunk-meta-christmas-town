@@ -259,6 +259,24 @@
                     <span data-i18n="hud.invertY">Invert Y-axis</span>
                   </label>
                 </div>
+                <div class="settings-divider" role="separator"></div>
+                <div class="settings-graphics">
+                  <div class="settings-section-title" data-i18n="hud.graphics">Graphics</div>
+                  <div class="audio-field">
+                    <label for="graphics-preset" data-i18n="hud.graphicsQuality">Quality</label>
+                    <select id="graphics-preset" name="graphics-preset">
+                      <option value="low" data-i18n="hud.graphicsLow">Low</option>
+                      <option value="medium" data-i18n="hud.graphicsMedium">Medium</option>
+                      <option value="high" data-i18n="hud.graphicsHigh" selected>High</option>
+                    </select>
+                  </div>
+                  <div class="audio-field">
+                    <label class="graphics-checkbox" for="graphics-bloom">
+                      <input id="graphics-bloom" name="graphics-bloom" type="checkbox" checked />
+                      <span data-i18n="hud.graphicsBloom">Bloom glow</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </details>
             <button id="leave" type="button" class="plaque button-quiet"><span data-i18n="hud.leave">Leave</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
@@ -268,6 +286,16 @@
         <div class="hud-stack">
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
           <p id="mic-status" class="plaque"></p>
+          <div id="mic-recovery" class="mic-recovery plaque" role="region" aria-label="Microphone recovery" data-i18n-aria-label="voice.recoveryRegionAria" hidden>
+            <div class="mic-recovery-copy">
+              <p id="mic-recovery-title" class="mic-recovery-title"></p>
+              <p id="mic-recovery-steps" class="mic-recovery-steps"></p>
+            </div>
+            <div class="mic-recovery-actions">
+              <button id="mic-dismiss" type="button" class="button-quiet mic-dismiss" data-i18n="voice.dismiss">Dismiss</button>
+              <button id="mic-retry" type="button" class="mic-retry" data-i18n="voice.retry">Retry microphone</button>
+            </div>
+          </div>
           <div id="event-toast" class="event-toast plaque" hidden></div>
           <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
             <span id="connection-message" class="connection-message"></span>
@@ -282,10 +310,11 @@
       <div class="hud-bottom-center">
         <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
         <div id="prompt-stack" class="prompt-stack">
+          <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
           <div id="transit-eta" class="transit-eta plaque" hidden></div>
           <div id="prompt-bar" class="prompt-bar" hidden>
             <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-            <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
+            <button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
           </div>
         </div>
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
