@@ -210,7 +210,7 @@ export function createHudOverlayManager({
 
 /**
  * Unified keyboard shortcut dispatcher for world navigation, interactions,
- * emotes, district map (M), microphone mute (V), Tab action cycling, and Escape.
+ * emotes, district map (M), microphone mute (V), Q action cycling, and Escape.
  */
 export function createShortcutDispatcher({
   isInWorld,
@@ -218,9 +218,7 @@ export function createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled,
-  isCanvasFocusedOrLocked,
   overlayManager,
-  isRiding,
   getActionCount,
   cycleAction,
   emoteKeys,
@@ -276,14 +274,8 @@ export function createShortcutDispatcher({
 
     if (isDistrictMapOpen()) return false;
 
-    if (event.code === 'Tab') {
-      if (
-        !hasShortcutModifier(event) &&
-        !overlayManager.hasOpenOverlay() &&
-        !isRiding() &&
-        getActionCount() >= 2 &&
-        isCanvasFocusedOrLocked()
-      ) {
+    if (event.code === 'KeyQ') {
+      if (!event.repeat && getActionCount() >= 2 && canUseCharacterShortcuts(event)) {
         event.preventDefault();
         cycleAction(event.shiftKey ? -1 : 1);
         return true;
@@ -346,4 +338,46 @@ export function createShortcutDispatcher({
     addKey(event.code);
     return true;
   };
+}
+
+/**
+ * Applies a voice-state change (mic / speaking) for either self or a remote peer
+ * and updates only that visitor's HUD roster row without triggering map syncs.
+ */
+export function applyVoiceStateUpdate({
+  id,
+  mic,
+  speaking,
+  self,
+  others,
+  rosterRows,
+  world,
+  voice,
+  blockedPeers = null,
+  updateRosterRowVoice,
+}) {
+  const nextMic = Boolean(mic);
+  const nextSpeaking = Boolean(nextMic && speaking);
+  if (self && self.id === id) {
+    if (self.mic === nextMic && self.speaking === nextSpeaking) return false;
+    self.mic = nextMic;
+    self.speaking = nextSpeaking;
+    const row = rosterRows.get(self.id);
+    if (row) updateRosterRowVoice(row, self);
+    return true;
+  }
+  const peer = others.get(id);
+  if (!peer) return false;
+  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return false;
+  peer.mic = nextMic;
+  peer.speaking = nextSpeaking;
+  const blocked = Boolean(blockedPeers?.has?.(id));
+  world?.setVoice?.(id, {
+    mic: peer.mic,
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
+  });
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
+  return true;
 }
