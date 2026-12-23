@@ -1105,6 +1105,9 @@ export function createWorld(canvas, names, initialGraphics) {
     showLocalBubble(text, kind = 'chat') {
       localAvatar?.showBubble(text, kind);
     },
+    setLocalQuietMode(enabled) {
+      localAvatar?.setQuietMode?.(enabled);
+    },
     captureFrame() {
       if (contextLost) return Promise.resolve(null);
       renderer.info.reset();
@@ -1146,6 +1149,8 @@ export function createWorld(canvas, names, initialGraphics) {
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
+      actors.refreshLocale?.();
+      localAvatar?.refreshLocale?.();
     },
     async load(pendingCity = preloadCity(), onProgress) {
       const { draco, promise, setProgressListener } = pendingCity;
@@ -1214,6 +1219,12 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setVoice(id, state) {
       actors.setVoice(id, state);
+    },
+    setQuietMode(id, enabled) {
+      actors.setQuietMode(id, enabled);
+    },
+    clearBubble(id) {
+      actors.clearBubble(id);
     },
     showBubble(id, text, kind = 'chat') {
       actors.showBubble(id, text, kind);

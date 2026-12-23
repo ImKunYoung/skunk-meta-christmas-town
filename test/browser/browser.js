@@ -406,6 +406,9 @@ async function localeOptionContrast() {
       [1280, 800, 'desktop-1280x800'],
     ]) {
       await page.setViewportSize({ width, height });
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = true;
+      });
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'en', tag);
       await page.locator('#hud-locale-toggle').dispatchEvent('click');
       await assertLocaleOptionContrast(page, '#hud-locale-toggle', 'ko', tag);
