@@ -1136,6 +1136,8 @@ const MAP_MESSAGES = {
   legendCableCar: ['Cable Car', '케이블카'],
   legendStation: ['Station', '정류장'],
   legendLandmark: ['Landmark', '명소'],
+  legendLandmarkUndiscovered: ['Undiscovered Landmark', '미발견 명소'],
+  legendLandmarkDiscovered: ['Discovered Landmark', '발견한 명소'],
   legendVisitors: ['Visitors', '방문자'],
   legendHint: [
     'Drag, arrows, or buttons to pan · Click pin to inspect',
