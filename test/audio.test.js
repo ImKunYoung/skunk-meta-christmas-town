@@ -943,3 +943,219 @@ test('playFootstep applies surface table filter settings, gain envelopes, heel t
     Math.random = originalRandom;
   }
 });
+
+let cachedCreateVoice;
+async function loadCreateVoice() {
+  if (cachedCreateVoice) return cachedCreateVoice;
+  const { register } = await import('node:module');
+  const loaderSource = `
+    export async function load(url, context, nextLoad) {
+      if (url.includes('?worker&url')) {
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: "export default 'mock-voice-capture.js';",
+        };
+      }
+      return nextLoad(url, context);
+    }
+  `;
+  register(`data:text/javascript;base64,${Buffer.from(loaderSource).toString('base64')}`);
+  const mod = await import('../src/voice.js');
+  cachedCreateVoice = mod.createVoice;
+  return cachedCreateVoice;
+}
+
+async function withMockVoiceGlobals({ getUserMedia, permissions } = {}, fn) {
+  const prevAudioContext = globalThis.AudioContext;
+  const prevWebSocket = globalThis.WebSocket;
+  const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  class MockVoiceAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.destination = { kind: 'destination' };
+      this.audioWorklet = {
+        addModule: async () => {},
+      };
+    }
+    addEventListener() {}
+    createGain() {
+      return { gain: { value: 1 }, connect() {} };
+    }
+    resume() {
+      return Promise.resolve();
+    }
+    close() {
+      return Promise.resolve();
+    }
+  }
+
+  globalThis.AudioContext = MockVoiceAudioContext;
+  globalThis.WebSocket = { OPEN: 1 };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      mediaDevices: getUserMedia ? { getUserMedia } : undefined,
+      ...(permissions !== undefined ? { permissions } : {}),
+    },
+  });
+
+  try {
+    return await fn();
+  } finally {
+    if (prevAudioContext === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = prevAudioContext;
+    if (prevWebSocket === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWebSocket;
+    if (prevNavigatorDesc) Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+    else delete globalThis.navigator;
+  }
+}
+
+test('createVoice distinguishes NotAllowedError, NotFoundError, and generic capture errors', async () => {
+  const createVoice = await loadCreateVoice();
+  const errorsToThrow = [
+    new DOMException('Permission denied', 'NotAllowedError'),
+    new DOMException('Requested device not found', 'NotFoundError'),
+    new DOMException('Device busy', 'NotReadableError'),
+  ];
+  let idx = 0;
+
+  await withMockVoiceGlobals(
+    {
+      getUserMedia: async () => {
+        throw errorsToThrow[idx++];
+      },
+    },
+    async () => {
+      const updates = [];
+      const connection = { readyState: 1, send() {} };
+      const voice = createVoice(connection, (state, message, key) => {
+        updates.push({ state, message, key });
+      });
+
+      await voice.toggle();
+      assert.equal(updates.at(-1).state, 'off');
+      assert.equal(updates.at(-1).key, 'voice.denied');
+
+      await voice.toggle();
+      assert.equal(updates.at(-1).state, 'off');
+      assert.equal(updates.at(-1).key, 'voice.noDevice');
+
+      await voice.toggle();
+      assert.equal(updates.at(-1).state, 'off');
+      assert.equal(updates.at(-1).key, 'voice.failed');
+
+      voice.close();
+    },
+  );
+});
+
+test('createVoice watches navigator.permissions onchange and detaches listener on close()', async () => {
+  const createVoice = await loadCreateVoice();
+  const status = { state: 'denied', onchange: null };
+  const observed = [];
+
+  await withMockVoiceGlobals(
+    {
+      permissions: {
+        query: async (descriptor) => {
+          assert.deepEqual(descriptor, { name: 'microphone' });
+          return status;
+        },
+      },
+    },
+    async () => {
+      const voice = createVoice({ readyState: 1, send() {} }, () => {}, {
+        onPermissionChange(nextState) {
+          observed.push(nextState);
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      assert.equal(typeof status.onchange, 'function');
+      status.state = 'granted';
+      status.onchange();
+      assert.deepEqual(observed, ['granted']);
+
+      voice.close();
+      assert.equal(status.onchange, null, 'close() must detach permissionStatus.onchange');
+    },
+  );
+});
+
+test('createVoice degrades safely when Permissions API is missing, throws, or rejects, and ignores late query resolution after close()', async () => {
+  const createVoice = await loadCreateVoice();
+
+  // Missing navigator.permissions
+  await withMockVoiceGlobals({}, async () => {
+    const voice = createVoice({ readyState: 1, send() {} }, () => {}, {
+      onPermissionChange() {},
+    });
+    voice.close();
+  });
+
+  // Synchronously throwing permissions.query
+  await withMockVoiceGlobals(
+    {
+      permissions: {
+        query() {
+          throw new TypeError('Unsupported permission descriptor');
+        },
+      },
+    },
+    async () => {
+      const voice = createVoice({ readyState: 1, send() {} }, () => {}, {
+        onPermissionChange() {},
+      });
+      voice.close();
+    },
+  );
+
+  // Rejecting permissions.query (e.g., Safari / older Firefox)
+  await withMockVoiceGlobals(
+    {
+      permissions: {
+        query: () => Promise.reject(new TypeError('microphone query unsupported')),
+      },
+    },
+    async () => {
+      const voice = createVoice({ readyState: 1, send() {} }, () => {}, {
+        onPermissionChange() {},
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      voice.close();
+    },
+  );
+
+  // close() before permissions.query resolves must not attach onchange
+  let resolveQuery;
+  const lateStatus = { state: 'denied', onchange: null };
+  await withMockVoiceGlobals(
+    {
+      permissions: {
+        query: () =>
+          new Promise((resolve) => {
+            resolveQuery = resolve;
+          }),
+      },
+    },
+    async () => {
+      const voice = createVoice({ readyState: 1, send() {} }, () => {}, {
+        onPermissionChange() {},
+      });
+      voice.close();
+      resolveQuery(lateStatus);
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(
+        lateStatus.onchange,
+        null,
+        'late permissions.query resolution after close() must not attach onchange',
+      );
+    },
+  );
+});

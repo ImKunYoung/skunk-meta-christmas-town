@@ -46,7 +46,7 @@ export async function compressDist(distDir = fileURLToPath(new URL('../dist', im
       const [brBuffer, gzBuffer] = await Promise.all([
         brotliCompressAsync(raw, {
           params: {
-            [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+            [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY,
             [zlibConstants.BROTLI_PARAM_MODE]: brotliMode,
             [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
           },

@@ -31,18 +31,19 @@ npm test
 
 ## Browser Verification Suites
 
-Browser and voice suites live under `test/browser/` so they stay separate from fast unit test discovery:
+Browser, voice, and reconnect suites live under `test/browser/` so they stay separate from fast unit test discovery:
 
 ```sh
 npm run test:browser
 npm run test:voice
+npm run test:reconnect
 ```
 
 - `npm run test:browser` builds `dist/` and runs `node test/browser/browser.js` (first-person navigation, multiplayer chat, mobile touch controls, responsive HUD, locale contrast, and server restart).
 - `npm run test:voice` builds `dist/` and runs `node --test test/browser/voice.browser.test.js` (proximity voice audio, distance attenuation, and audio mixer controls).
-- Additional browser reconnect tests can be run after building with `node --test test/browser/reconnect.browser.test.js`.
+- `npm run test:reconnect` builds `dist/` and runs `node --test test/browser/reconnect.browser.test.js` (desktop and mobile auto-reconnect, offline retry, Leave/Return teardown, and transit ETA restoration).
 
-In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `browser-tests` job runs the browser and voice suites in parallel against that artifact (uploading failure screenshots when a suite fails), and `package` reuses `coco-dist-<sha>` to build the release archive only after both `verify` and `browser-tests` pass.
+In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `browser-tests` job runs the `browser`, `voice`, and `reconnect` suites in parallel against that artifact (uploading failure screenshots when a suite fails), and `package` reuses `coco-dist-<sha>` to build the release archive only after both `verify` and `browser-tests` pass.
 
 ### Browser Selection & Screenshots
 
