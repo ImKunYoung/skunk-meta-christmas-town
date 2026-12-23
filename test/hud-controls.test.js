@@ -753,7 +753,7 @@ test('shortcut dispatcher binds ? and H to toggle controls-help, respects editab
   }
   assert.equal(helpOpen, false);
 
-  // Keys off blocks opening with ? or H, but still allows closing with ?/H/Escape if opened via menu
+  // Keys off blocks opening and closing with ? or H, while still allowing Escape if opened via menu
   shortcutsEnabled = false;
   assert.equal(
     dispatch(makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: canvas })),
@@ -763,13 +763,21 @@ test('shortcut dispatcher binds ? and H to toggle controls-help, respects editab
   assert.equal(helpOpen, false);
 
   helpOpen = true;
-  assert.equal(dispatch(makeKeyEvent({ key: 'h', code: 'KeyH', target: helpClose })), true);
-  assert.equal(helpOpen, false);
+  const hBlocked = makeKeyEvent({ key: 'h', code: 'KeyH', target: helpClose });
+  assert.equal(dispatch(hBlocked), false);
+  assert.equal(hBlocked.defaultPrevented, false);
+  assert.equal(helpOpen, true);
 
-  helpOpen = true;
-  assert.equal(dispatch(makeKeyEvent({ key: 'Escape', code: 'Escape', target: helpClose })), true);
+  const qBlocked = makeKeyEvent({ key: '?', code: 'Slash', shiftKey: true, target: helpClose });
+  assert.equal(dispatch(qBlocked), false);
+  assert.equal(qBlocked.defaultPrevented, false);
+  assert.equal(helpOpen, true);
+
+  const escClose = makeKeyEvent({ key: 'Escape', code: 'Escape', target: helpClose });
+  assert.equal(dispatch(escClose), true);
+  assert.equal(escClose.defaultPrevented, true);
   assert.equal(helpOpen, false);
-  assert.deepEqual(calls, ['help-close', 'escape-help']);
+  assert.deepEqual(calls, ['escape-help']);
 });
 
 test('syncToggleButton sets aria-pressed, data-state, stable label, title, and clears stale aria-label/describedBy', () => {

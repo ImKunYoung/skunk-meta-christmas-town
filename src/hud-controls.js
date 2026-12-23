@@ -419,6 +419,7 @@ export function createShortcutDispatcher({
       !hasShortcutModifier(event)
     ) {
       if (isControlsHelpOpen()) {
+        if (!isCharacterShortcutsEnabled()) return false;
         event.preventDefault();
         closeControlsHelp();
         return true;
