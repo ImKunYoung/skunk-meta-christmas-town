@@ -22,13 +22,24 @@ export function createCityServer(publicOrigin = null, options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   });
+  let getRoomsSummary = () => ({
+    rooms: [],
+    totalPlayers: 0,
+    capacityPerRoom: 24,
+    maxRooms: 8,
+  });
+  app.get('/api/rooms', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getRoomsSummary());
+  });
   app.use(createStaticMiddleware(distDir));
   const http = createServer(app);
-  const closeRoom = attachRoom(http, publicOrigin, roomOptions);
+  const roomManager = attachRoom(http, publicOrigin, roomOptions);
+  getRoomsSummary = roomManager.getRoomsSummary;
   return {
     http,
     stop() {
-      closeRoom();
+      roomManager.close();
       return new Promise((resolve) => http.close(resolve));
     },
   };
@@ -55,11 +66,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
   }
   const forwardedIpHeader = process.env.FORWARDED_IP_HEADER?.trim().toLowerCase() || undefined;
+  const parsePositiveInt = (raw) => {
+    if (raw === undefined || raw === '') return undefined;
+    const num = Number(raw);
+    return Number.isInteger(num) && num > 0 ? num : undefined;
+  };
+  const roomOptions = {};
+  if (forwardedIpHeader) roomOptions.forwardedIpHeader = forwardedIpHeader;
+  const maxRooms = parsePositiveInt(process.env.MAX_ROOMS);
+  if (maxRooms) roomOptions.maxRooms = maxRooms;
+  const maxConnectionsPerIp = parsePositiveInt(process.env.MAX_CONNECTIONS_PER_IP);
+  if (maxConnectionsPerIp) roomOptions.maxConnectionsPerIp = maxConnectionsPerIp;
+  const maxPlayersPerIp = parsePositiveInt(process.env.MAX_PLAYERS_PER_IP);
+  if (maxPlayersPerIp) roomOptions.maxPlayersPerIp = maxPlayersPerIp;
   const port = Number(process.env.PORT ?? 4173);
-  const { http, stop } = createCityServer(
-    publicOrigin,
-    forwardedIpHeader ? { forwardedIpHeader } : undefined,
-  );
+  const { http, stop } = createCityServer(publicOrigin, roomOptions);
   http.listen(port, host, () =>
     console.log(`Land of the Dead — http://${host}:${http.address().port}`),
   );

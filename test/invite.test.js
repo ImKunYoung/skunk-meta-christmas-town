@@ -124,10 +124,48 @@ test('sanitizeInvitePayload validates fields and keeps join payload well under 2
 
 test('stripInviteParams removes consumed invite params while preserving unrelated params and hash', () => {
   const cleaned = stripInviteParams(
-    `https://coco.example.com/?host=${SAMPLE_UUID}&spot=starlight-summit&x=1&z=2&floor=3&yaw=0&keep=1#top`,
+    `https://coco.example.com/?room=party-1&host=${SAMPLE_UUID}&spot=starlight-summit&x=1&z=2&floor=3&yaw=0&keep=1#top`,
   );
-  assert.equal(cleaned, '/?keep=1#top');
+  assert.equal(cleaned, '/?room=party-1&keep=1#top');
 
   const rootClean = stripInviteParams('https://coco.example.com/?spot=starlight-summit');
   assert.equal(rootClean, '/');
+});
+
+test('buildInviteUrl encodes non-default roomId and omits default main room', () => {
+  const overflowUrl = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'main-2',
+    hostId: SAMPLE_UUID,
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0,
+  });
+  assert.equal(new URL(overflowUrl).searchParams.get('room'), 'main-2');
+
+  const customUrl = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'party-1',
+    hostId: SAMPLE_UUID,
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0,
+  });
+  assert.equal(new URL(customUrl).searchParams.get('room'), 'party-1');
+
+  const mainUrl = buildInviteUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'main',
+    hostId: SAMPLE_UUID,
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0,
+  });
+  assert.equal(new URL(mainUrl).searchParams.has('room'), false);
 });
