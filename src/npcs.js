@@ -12,7 +12,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
-import { localizeNpc } from './i18n.js';
+import { localizeNpc } from './i18n-core.js';
 import { invalidateNameplateSize } from './nameplate.js';
 import { createParticleShaderMaterial } from './particles.js';
 

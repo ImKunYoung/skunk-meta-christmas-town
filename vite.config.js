@@ -172,4 +172,20 @@ function stripUnusedDracoDecodersPlugin() {
 
 export default defineConfig({
   plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three',
+              // Intentionally matches core `three` plus `three/examples/jsm` (e.g. DRACOLoader),
+              // while trailing path separators exclude sibling packages such as `three-stdlib`.
+              test: /node_modules[\\/]three[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

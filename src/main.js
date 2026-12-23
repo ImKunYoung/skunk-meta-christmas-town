@@ -31,7 +31,6 @@ import {
 } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
-import { createCocoAudio } from './audio.js';
 import {
   CAMERA_STORAGE_KEYS,
   clampLookSensitivity,
@@ -39,14 +38,8 @@ import {
   parseSavedLookSensitivity,
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
-import {
-  buildMapGeometry,
-  createDistrictMap,
-  getFocusableWithin,
-  matchesSearchFields,
-  normalizeSearchQuery,
-  renderBaseMapPaths,
-} from './district-map.js';
+import { getFocusableWithin } from './focus.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -60,6 +53,8 @@ import {
 } from './hud-controls.js';
 import {
   getLocale,
+  hasSpotLocale,
+  loadLocaleData,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -68,16 +63,15 @@ import {
   localizeSpot,
   localizeStation,
   localizeTrolley,
-  SPOT_EN,
-  SPOT_KO,
   subscribe as subscribeLocale,
   t,
   toggleLocale,
-} from './i18n.js';
+} from './i18n-core.js';
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { createLookController } from './look.js';
+import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
@@ -87,7 +81,6 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
-import { createVoice } from './voice.js';
 import {
   applyVoiceDataset,
   createVoiceIcon,
@@ -346,11 +339,171 @@ function parseSavedVolume(raw) {
 function parseSavedMicMode(raw) {
   return raw === 'ptt' ? 'ptt' : 'toggle';
 }
-const cocoAudio = createCocoAudio();
+function createLazyCocoAudio() {
+  let engine = null;
+  let loadPromise = null;
+  let musicVolume = 1;
+  let muted = false;
+  let suspended = false;
+  let pendingUnlock = false;
+  const stateListeners = new Set();
+
+  function notify() {
+    for (const fn of stateListeners) fn();
+  }
+
+  function clamp(level) {
+    const num = Number(level);
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+  }
+
+  let selectedOutputDeviceId = '';
+
+  function supportsOutputSelection() {
+    const AudioCtor = typeof window !== 'undefined' ? window.AudioContext : globalThis.AudioContext;
+    return typeof AudioCtor === 'function' && typeof AudioCtor.prototype?.setSinkId === 'function';
+  }
+
+  function ensureEngine() {
+    if (engine) return Promise.resolve(engine);
+    if (!loadPromise) {
+      loadPromise = import('./audio.js')
+        .then(({ createCocoAudio }) => {
+          engine = createCocoAudio();
+          engine.setMusicVolume(musicVolume);
+          if (selectedOutputDeviceId) {
+            void engine.setOutputDevice(selectedOutputDeviceId);
+          }
+          engine.setMuted(muted);
+          engine.onStateChange(notify);
+          if (pendingUnlock && !muted && !suspended) {
+            engine.unlock();
+          }
+          notify();
+          return engine;
+        })
+        .catch((error) => {
+          loadPromise = null;
+          pendingUnlock = false;
+          console.error('Could not load audio engine:', error);
+          notify();
+          return null;
+        });
+    }
+    return loadPromise;
+  }
+
+  return {
+    unlock() {
+      suspended = false;
+      pendingUnlock = true;
+      if (engine) {
+        engine.unlock();
+      } else {
+        void ensureEngine();
+      }
+    },
+    suspend() {
+      suspended = true;
+      pendingUnlock = false;
+      engine?.suspend();
+      notify();
+    },
+    update(...args) {
+      engine?.update(...args);
+    },
+    stepMovement(...args) {
+      engine?.stepMovement(...args);
+    },
+    playNotes(...args) {
+      engine?.playNotes(...args);
+    },
+    playBell() {
+      engine?.playBell();
+    },
+    async playTestTone() {
+      const loaded = await ensureEngine();
+      if (!loaded) return false;
+      return loaded.playTestTone();
+    },
+    async setOutputDevice(deviceId) {
+      selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
+      if (engine) {
+        return engine.setOutputDevice(selectedOutputDeviceId);
+      }
+      const supported = supportsOutputSelection();
+      return {
+        supported,
+        deviceId: supported ? selectedOutputDeviceId : '',
+        fallback: false,
+      };
+    },
+    setMuted(nextMuted) {
+      muted = Boolean(nextMuted);
+      if (engine) {
+        return engine.setMuted(muted);
+      }
+      if (!muted) {
+        suspended = false;
+        pendingUnlock = true;
+        void ensureEngine();
+      }
+      notify();
+      return muted;
+    },
+    setMusicVolume(level) {
+      musicVolume = clamp(level);
+      if (engine) {
+        return engine.setMusicVolume(musicVolume);
+      }
+      return musicVolume;
+    },
+    toggleMute() {
+      if (engine) {
+        muted = engine.toggleMute();
+        return muted;
+      }
+      muted = false;
+      suspended = false;
+      pendingUnlock = true;
+      void ensureEngine();
+      notify();
+      return muted;
+    },
+    onStateChange(fn) {
+      stateListeners.add(fn);
+      return () => stateListeners.delete(fn);
+    },
+    whenPendingLoad() {
+      return loadPromise ?? Promise.resolve(engine);
+    },
+    get supportsOutputDevice() {
+      return engine ? engine.supportsOutputDevice : supportsOutputSelection();
+    },
+    get outputDeviceId() {
+      return engine ? engine.outputDeviceId : selectedOutputDeviceId;
+    },
+    get active() {
+      return engine ? engine.active : false;
+    },
+    get muted() {
+      return engine ? engine.muted : muted;
+    },
+    get musicVolume() {
+      return engine ? engine.musicVolume : musicVolume;
+    },
+  };
+}
+
+const cocoAudio = createLazyCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+let voiceMuted = false;
+let voiceModulePromise = null;
+let voiceInitPromise = null;
+let pendingMicToggle = false;
 let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
 let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
 const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
@@ -836,7 +989,7 @@ function resolveInvitePreview(invite) {
     if (spot) {
       return { kind: 'place', label: localizeSpot(spot).name };
     }
-    if (SPOT_EN[invite.spotId] || SPOT_KO[invite.spotId]) {
+    if (hasSpotLocale(invite.spotId)) {
       return {
         kind: 'place',
         label: localizeSpot({ id: invite.spotId, name: invite.spotId }).name,
@@ -1177,7 +1330,7 @@ renderMicTestUI();
 renderSpeakerStatus();
 
 function updateVoiceButton() {
-  const on = !(voice?.muted ?? false);
+  const on = !(voice ? voice.muted : voiceMuted);
   voiceButton.dataset.state = on ? 'on' : 'off';
   voiceButton.setAttribute('aria-pressed', String(on));
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
@@ -1386,7 +1539,7 @@ function setPhotoMode(active) {
   document.body.classList.toggle('photo-mode', photoMode);
   if (photoMode) {
     overlayManager.close('controls-help', { reason: 'programmatic', restoreFocus: false });
-    districtMap.close();
+    districtMap?.close();
     audioSettings.open = false;
     if (roster.closest('details')) roster.closest('details').open = false;
     setNavPadOpen(false);
@@ -1660,7 +1813,7 @@ function checkInteractions() {
       if (firstTime) {
         triggeredEvents.add(ev.id);
         saveProgress(discoveredSpots, triggeredEvents);
-        districtMap.syncProgress();
+        districtMap?.syncProgress();
         eventCooldowns.set(ev.id, nowMs);
         world.celebrate(ev.effect, x, north, floor);
         if (ev.notes) playNotes(ev.notes);
@@ -1694,7 +1847,7 @@ function checkInteractions() {
   if (nearestSpot && !discoveredSpots.has(nearestSpot.id)) {
     discoveredSpots.add(nearestSpot.id);
     saveProgress(discoveredSpots, triggeredEvents);
-    districtMap.syncProgress();
+    districtMap?.syncProgress();
     world.celebrate(nearestSpot.event, x, north, floor);
     if (
       nearestSpot.kind === 'shop' ||
@@ -1926,7 +2079,7 @@ function triggerInteraction() {
     self.angle = act.bench.yaw;
     dirty = true;
     lookController.syncAimMarker();
-    districtMap.syncSelf({ positionChanged: false });
+    districtMap?.syncSelf({ positionChanged: false });
     world.celebrate('lanterns', self.x, self.north, self.floor);
     playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
     const locBench = localizeBench(act.bench);
@@ -2023,6 +2176,10 @@ function triggerInteraction() {
   }
 }
 
+let districtMap = null;
+let districtMapPromise = null;
+let pendingMapOpen = null;
+
 function drawMap() {
   const mapGeometry = buildMapGeometry();
   renderBaseMapPaths(get('map-regions'), mapGeometry);
@@ -2035,22 +2192,52 @@ function requestTeleport(payload) {
   socket.send(JSON.stringify({ type: 'teleport', ...payload }));
 }
 
-const districtMap = createDistrictMap({
-  getSelf: () => self,
-  getOthers: () => others,
-  discoveredSpots,
-  triggeredEvents,
-  onOpen: () => {
-    clearInput();
-  },
-  onClose: ({ reason }) => {
-    if (reason === 'pointer') focusWorld();
-  },
-  onWaypointReached: (target) => {
-    showToast(t('toast.waypointReachedTitle'), target.title);
-  },
-  onTeleport: requestTeleport,
-});
+function ensureDistrictMap() {
+  if (districtMap) return Promise.resolve(districtMap);
+  if (!districtMapPromise) {
+    districtMapPromise = import('./district-map.js')
+      .then(({ createDistrictMap }) => {
+        districtMap = createDistrictMap({
+          getSelf: () => self,
+          getOthers: () => others,
+          discoveredSpots,
+          triggeredEvents,
+          onOpen: () => {
+            clearInput();
+          },
+          onClose: ({ reason }) => {
+            if (reason === 'pointer') focusWorld();
+          },
+          onWaypointReached: (target) => {
+            showToast(t('toast.waypointReachedTitle'), target.title);
+          },
+          onTeleport: requestTeleport,
+        });
+        districtMap.syncProgress();
+        districtMap.syncVisitors();
+        if (self) districtMap.syncSelf();
+        if (pendingMapOpen !== null) {
+          const openOptions = pendingMapOpen;
+          pendingMapOpen = null;
+          districtMapModal.hidden = true;
+          if (self) {
+            districtMap.open(openOptions);
+          }
+        }
+        return districtMap;
+      })
+      .catch((error) => {
+        districtMapPromise = null;
+        if (pendingMapOpen !== null) {
+          pendingMapOpen = null;
+          districtMapModal.hidden = true;
+        }
+        console.error('Could not load district map:', error);
+        return null;
+      });
+  }
+  return districtMapPromise;
+}
 
 const lookController = createLookController({
   getSelf: () => self,
@@ -2059,7 +2246,7 @@ const lookController = createLookController({
   mapAim,
   onHeadingChanged: () => {
     dirty = true;
-    districtMap.syncSelf({ positionChanged: false });
+    districtMap?.syncSelf({ positionChanged: false });
   },
 });
 
@@ -2114,12 +2301,24 @@ overlayManager.register('district-map', {
   element: districtMapModal,
   trigger: mapToggle,
   triggers: [mapToggle, routeCard],
-  isOpen: () => districtMap.isOpen(),
+  isOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
   open: (options) => {
-    districtMap.open(options);
+    if (districtMap) {
+      districtMap.open(options);
+    } else if (self) {
+      pendingMapOpen = options ?? {};
+      districtMapModal.hidden = false;
+      clearInput();
+      void ensureDistrictMap();
+    }
   },
   close: (options) => {
-    districtMap.close(options);
+    pendingMapOpen = null;
+    if (districtMap) {
+      districtMap.close(options);
+    } else {
+      districtMapModal.hidden = true;
+    }
   },
 });
 
@@ -2208,6 +2407,11 @@ document.addEventListener('pointerdown', (event) => {
 routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
+get('district-map-close').addEventListener('click', () => {
+  if (!districtMap && pendingMapOpen !== null) {
+    overlayManager.close('district-map', { reason: 'pointer' });
+  }
+});
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
@@ -2641,7 +2845,7 @@ function updatePresence({ syncMap = true } = {}) {
     }
   }
   applyRosterFilter();
-  if (syncMap) districtMap.syncVisitors();
+  if (syncMap) districtMap?.syncVisitors();
 }
 
 async function copyInviteLink() {
@@ -2795,7 +2999,7 @@ function updatePlace() {
     mapMarker.setAttribute('cy', northing);
   }
   lookController.syncAimMarker();
-  districtMap.syncSelf();
+  districtMap?.syncSelf();
   updateRosterRowArea(self, true, resolvedArea);
   checkInteractions();
 }
@@ -3101,7 +3305,8 @@ function arrive(packet, isReconnect = false) {
   lookController.syncPitch();
   updatePresence();
   updatePlace();
-  districtMap.syncProgress();
+  void ensureDistrictMap();
+  districtMap?.syncProgress();
   if (!isReconnect) {
     world.setYaw(self.angle);
     if (pendingInvite) {
@@ -3134,7 +3339,7 @@ function arrive(packet, isReconnect = false) {
       { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
       { showActions: false, autoDismissMs: 4500 },
     );
-    districtMap.syncVisitors();
+    districtMap?.syncVisitors();
   }
 }
 
@@ -3219,7 +3424,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   setPhotoMode(false);
   overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
   afkTracker.stop();
-  districtMap.clearWaypoint();
+  districtMap?.clearWaypoint();
   reconnect.cancel();
   hideConnectionBanner();
   clearInput();
@@ -3232,6 +3437,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   cocoAudio.suspend();
   voice?.close();
   voice = undefined;
+  voiceInitPromise = null;
+  pendingMicToggle = false;
   voiceBlocked = false;
   clearTimeout(speakerTestTimer);
   speakerTestTimer = undefined;
@@ -3267,7 +3474,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   resetUnread();
   rosterRows.clear();
   clearRosterSearch();
-  districtMap.syncVisitors();
+  districtMap?.syncVisitors();
   roster.replaceChildren();
   chatInput.value = '';
   clearChatTarget();
@@ -3298,6 +3505,107 @@ function returnToLanding(statusKey, rawMessage = null) {
   visitorName.focus({ preventScroll: true });
 }
 
+function requestMicToggle() {
+  if (voice) {
+    void voice.toggle();
+    return;
+  }
+  if (voiceInitPromise) {
+    pendingMicToggle = !pendingMicToggle;
+  }
+}
+
+function initVoiceForConnection(connection) {
+  if (voice) {
+    if (socket) voice.rebind(socket);
+    return Promise.resolve(voice);
+  }
+  if (voiceInitPromise) return voiceInitPromise;
+  if (!voiceModulePromise) {
+    voiceModulePromise = import('./voice.js').catch((error) => {
+      voiceModulePromise = null;
+      throw error;
+    });
+  }
+  const initPromise = Promise.all([voiceModulePromise, cocoAudio.whenPendingLoad()])
+    .then(([{ createVoice }]) => {
+      if (voiceInitPromise !== initPromise) return null;
+      if (voice) {
+        if (socket) voice.rebind(socket);
+        return voice;
+      }
+      const activeSocket = socket ?? connection;
+      if (!activeSocket && !self) {
+        voiceInitPromise = null;
+        pendingMicToggle = false;
+        return null;
+      }
+      voice = createVoice(activeSocket, showMic, {
+        onPlaybackBlocked(blocked) {
+          voiceBlocked = blocked;
+          renderMicStatus();
+        },
+        onSpeaking(speaking) {
+          if (speaking) markLocalActivity();
+          if (self) applyVoiceState(self.id, self.mic, speaking);
+        },
+        onInputLevel: renderMicLevel,
+        onTestStateChange(state, message = '', messageKey = null) {
+          micTestState = state;
+          micTestMessage = message;
+          micTestMessageKey = messageKey;
+          renderMicTestUI();
+          if (state === 'on') {
+            if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+              savedMicDeviceId = '';
+              writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+            }
+            void refreshAudioDevices();
+          }
+        },
+        onPermissionChange(state) {
+          if (state === 'granted' && micMessageKey === 'voice.denied') {
+            micMessage = '';
+            micMessageKey = null;
+            renderMicStatus();
+            announcer.announcePolite(t('voice.permissionRestored'), {
+              dedupeKey: 'mic-permission',
+            });
+          }
+        },
+      });
+      voice.setVolume(voiceVolume);
+      voice.setMode(savedMicMode);
+      voice.setQuietMode(quietMode);
+      voice.setBlockedPeers(blockedPeers);
+      if (voiceMuted && !voice.muted) voice.toggleMute();
+      if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
+      if (savedSpeakerDeviceId) {
+        void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
+      }
+      const shouldToggleMic = pendingMicToggle;
+      pendingMicToggle = false;
+      if (!socket && self) {
+        voice.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
+      } else if (shouldToggleMic) {
+        void voice.toggle();
+      }
+      void refreshAudioDevices();
+      updateVoiceButton();
+      return voice;
+    })
+    .catch((error) => {
+      if (voiceInitPromise === initPromise) {
+        voiceInitPromise = null;
+      }
+      pendingMicToggle = false;
+      console.error('Could not load voice module:', error);
+      return null;
+    });
+  voiceInitPromise = initPromise;
+  return initPromise;
+}
+
 function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
@@ -3312,47 +3620,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (voice) {
     voice.rebind(connection);
   } else {
-    voice = createVoice(connection, showMic, {
-      onPlaybackBlocked(blocked) {
-        voiceBlocked = blocked;
-        renderMicStatus();
-      },
-      onSpeaking(speaking) {
-        if (speaking) markLocalActivity();
-        if (self) applyVoiceState(self.id, self.mic, speaking);
-      },
-      onInputLevel: renderMicLevel,
-      onTestStateChange(state, message = '', messageKey = null) {
-        micTestState = state;
-        micTestMessage = message;
-        micTestMessageKey = messageKey;
-        renderMicTestUI();
-        if (state === 'on') {
-          if (voice && savedMicDeviceId && !voice.inputDeviceId) {
-            savedMicDeviceId = '';
-            writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-          }
-          void refreshAudioDevices();
-        }
-      },
-      onPermissionChange(state) {
-        if (state === 'granted' && micMessageKey === 'voice.denied') {
-          micMessage = '';
-          micMessageKey = null;
-          renderMicStatus();
-          announcer.announcePolite(t('voice.permissionRestored'), {
-            dedupeKey: 'mic-permission',
-          });
-        }
-      },
-    });
-    voice.setVolume(voiceVolume);
-    voice.setMode(savedMicMode);
-    if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
-    if (savedSpeakerDeviceId) {
-      void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
-    }
-    void refreshAudioDevices();
+    void initVoiceForConnection(connection);
   }
   updateVoiceButton();
 
@@ -3425,7 +3693,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
           remote.floor = packet.floor;
           remote.angle = packet.angle;
           scheduleRosterRefresh();
-          districtMap.markVisitorDirty(packet.id);
+          districtMap?.markVisitorDirty(packet.id);
         }
         world.update(packet);
         break;
@@ -3446,7 +3714,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
         }
         if (updated) {
           scheduleRosterRefresh();
-          districtMap.syncVisitors();
+          districtMap?.syncVisitors();
         }
         break;
       }
@@ -3513,7 +3781,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
           );
         }
         updatePlace();
-        districtMap.close();
+        districtMap?.close();
         world.celebrate('petal_whirl', self.x, self.north, self.floor);
         if (packet.targetType === 'spot') {
           const spot = packet.spotId ? spots.find((s) => s.id === packet.spotId) : null;
@@ -3594,7 +3862,7 @@ get('join-form').addEventListener('submit', (event) => {
 });
 
 micButton.addEventListener('click', (event) => {
-  void voice?.toggle();
+  requestMicToggle();
   releaseHudFocus(event);
 });
 micRetryButton.addEventListener('click', (event) => {
@@ -3613,7 +3881,12 @@ audioButton.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 voiceButton.addEventListener('click', (event) => {
-  voice?.toggleMute();
+  if (voice) {
+    voice.toggleMute();
+    voiceMuted = voice.muted;
+  } else {
+    voiceMuted = !voiceMuted;
+  }
   updateVoiceButton();
   releaseHudFocus(event);
 });
@@ -3686,7 +3959,12 @@ speakerTestButton.addEventListener('click', async () => {
   clearTimeout(speakerTestTimer);
   speakerTestButton.dataset.state = 'playing';
   speakerTestButton.textContent = t('hud.speakerTestPlaying');
-  await cocoAudio.playTestTone();
+  const played = await cocoAudio.playTestTone();
+  if (!played) {
+    delete speakerTestButton.dataset.state;
+    speakerTestButton.textContent = t('hud.speakerTest');
+    return;
+  }
   speakerTestTimer = setTimeout(() => {
     delete speakerTestButton.dataset.state;
     speakerTestButton.textContent = t('hud.speakerTest');
@@ -3829,7 +4107,13 @@ mapToggle.addEventListener('click', (event) => {
 window.addEventListener(
   'wheel',
   (event) => {
-    if (!self || actionCandidates.length < 2 || isControlsHelpOpen() || districtMap.isOpen())
+    if (
+      !self ||
+      actionCandidates.length < 2 ||
+      isControlsHelpOpen() ||
+      Boolean(districtMap?.isOpen()) ||
+      pendingMapOpen !== null
+    )
       return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
     const now = performance.now();
@@ -3853,14 +4137,14 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   emoteKeys: EMOTE_KEYS,
   sendEmote,
   toggleMic: () => {
-    void voice?.toggle();
+    requestMicToggle();
   },
   hasActiveAction: () => Boolean(activeAction),
   triggerInteraction,
   openDistrictMap: () => {
     overlayManager.open('district-map', { opener: canvas });
   },
-  isDistrictMapOpen: () => districtMap.isOpen(),
+  isDistrictMapOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
   closeDistrictMap: () => {
     overlayManager.close('district-map', { reason: 'keyboard' });
   },
@@ -4075,7 +4359,13 @@ touchPttButton.addEventListener('pointerdown', (event) => {
   try {
     touchPttButton.setPointerCapture?.(event.pointerId);
   } catch {}
-  voice?.setPushToTalk(true);
+  if (voice) {
+    voice.setPushToTalk(true);
+  } else {
+    void voiceInitPromise?.then((v) => {
+      if (v && touchPttPointerId === event.pointerId) v.setPushToTalk(true);
+    });
+  }
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   touchPttButton.addEventListener(type, (event) => {
@@ -4374,7 +4664,7 @@ function tick(time) {
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
-    districtMap.flushVisitorMoves();
+    districtMap?.flushVisitorMoves();
     if (time - lastInteractionCheck >= 150) {
       lastInteractionCheck = time;
       checkInteractions();
@@ -4511,7 +4801,9 @@ async function openDistrict() {
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
+    const localeDataPromise = loadLocaleData();
     districtPromise.catch(() => {});
+    localeDataPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
@@ -4533,9 +4825,9 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = districtPromise.then(() => {
+    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(() => {
       districtLoaded = true;
-      updateInvitePreview();
+      applyLocale();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
       for (const id of saved.spots) discoveredSpots.add(id);
       for (const id of saved.events) triggeredEvents.add(id);

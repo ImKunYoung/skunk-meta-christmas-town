@@ -21,7 +21,7 @@ import {
 } from './camera-settings.js';
 import { createCharacter, createCharacterSystem } from './character.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
-import { getLocale } from './i18n.js';
+import { getLocale } from './i18n-core.js';
 import { createNpcSystem } from './npcs.js';
 import {
   createAdditivePoints,

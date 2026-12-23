@@ -15,7 +15,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
-import { t } from './i18n.js';
+import { t } from './i18n-core.js';
 import { invalidateNameplateSize } from './nameplate.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 

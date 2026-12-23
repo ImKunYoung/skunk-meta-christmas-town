@@ -1,77 +1,32 @@
-import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
+import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { resolveEffectivePresence } from '../shared/presence.js';
-import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
+import { getFocusableWithin } from './focus.js';
+import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
+import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
+import {
+  matchesEventSearch,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from './search.js';
+
+export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
+export {
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from './search.js';
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
-}
-
-export function normalizeSearchQuery(value) {
-  return typeof value === 'string' ? value.trim().toLowerCase() : '';
-}
-
-export function matchesSearchFields(query, fields) {
-  const normalized = normalizeSearchQuery(query);
-  if (!normalized) return true;
-  for (const field of fields) {
-    if (typeof field === 'string' && field.toLowerCase().includes(normalized)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function districtSearchFields(rawDistrict) {
-  if (!rawDistrict) return [];
-  const en = localizeRegion(rawDistrict, 'en');
-  const ko = localizeRegion(rawDistrict, 'ko');
-  return [rawDistrict, en.location, en.caption, ko.location, ko.caption];
-}
-
-export function matchesSpotSearch(spot, query) {
-  if (!normalizeSearchQuery(query)) return true;
-  const en = localizeSpot(spot, 'en');
-  const ko = localizeSpot(spot, 'ko');
-  return matchesSearchFields(query, [
-    spot?.name,
-    en?.name,
-    ko?.name,
-    ...districtSearchFields(spot?.district),
-  ]);
-}
-
-export function matchesEventSearch(ev, query) {
-  if (!normalizeSearchQuery(query)) return true;
-  const en = localizeEvent(ev, 'en');
-  const ko = localizeEvent(ev, 'ko');
-  return matchesSearchFields(query, [
-    ev?.title,
-    en?.title,
-    ko?.title,
-    ...districtSearchFields(ev?.district),
-  ]);
-}
-
-export function matchesStationSearch(station, query) {
-  if (!normalizeSearchQuery(query)) return true;
-  return matchesSearchFields(query, [
-    station?.name,
-    localizeStation(station, 'en'),
-    localizeStation(station, 'ko'),
-    ...districtSearchFields(station?.district),
-  ]);
-}
-
-export function matchesVisitorSearch(visitor, query) {
-  if (!normalizeSearchQuery(query)) return true;
-  return matchesSearchFields(query, [visitor?.name, ...districtSearchFields(visitor?.district)]);
-}
-
-export function resolveJournalEmptyKey({ undiscoveredOnly = false, hasSearchQuery = false } = {}) {
-  if (hasSearchQuery) return 'map.searchNoMatches';
-  return undiscoveredOnly ? 'map.journalAllDiscovered' : 'map.journalNoMatches';
 }
 
 function localizedCategoryLabel(category) {
@@ -124,27 +79,6 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
-export function getFocusableWithin(container) {
-  if (!container) return [];
-  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute('disabled')) return false;
-    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-    const style = window.getComputedStyle?.(el);
-    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-    const rect = el.getBoundingClientRect?.();
-    if (rect && rect.width === 0 && rect.height === 0) return false;
-    return true;
-  });
-}
 
 export function resolveReturnFocusTarget(opener, activeElement, fallback) {
   const candidates = [opener, activeElement, fallback];
@@ -255,88 +189,6 @@ function svgEl(tag, attrs = {}) {
     el.setAttribute(k, String(v));
   }
   return el;
-}
-
-export function buildMapGeometry() {
-  let west = Infinity;
-  let east = -Infinity;
-  let south = Infinity;
-  let north = -Infinity;
-  const footprints = new Map();
-  for (const [, x0, x1, n0, n1, floor, end = floor] of walks) {
-    west = Math.min(west, x0);
-    east = Math.max(east, x1);
-    south = Math.min(south, n0);
-    north = Math.max(north, n1);
-    const outline = `M${x0},${n0}H${x1}V${n1}H${x0}Z`;
-    const raised = Math.max(floor, end) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  for (const [, ax, ay, bx, by, cx, cy, dx, dy, h0, h1 = h0] of quads) {
-    west = Math.min(west, ax, bx, cx, dx);
-    east = Math.max(east, ax, bx, cx, dx);
-    south = Math.min(south, ay, by, cy, dy);
-    north = Math.max(north, ay, by, cy, dy);
-    const outline = `M${ax},${ay}L${bx},${by}L${cx},${cy}L${dx},${dy}Z`;
-    const raised = Math.max(h0, h1) > 2.7;
-    if (raised || !footprints.has(outline)) footprints.set(outline, raised);
-  }
-  const street = [];
-  const raised = [];
-  for (const [outline, high] of footprints) (high ? raised : street).push(outline);
-
-  const trolleyPath = transit.trolley?.points?.length
-    ? `${transit.trolley.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join('')}Z`
-    : '';
-
-  const cablePaths = (transit.cablecars ?? [])
-    .filter((line) => line.points?.length)
-    .map((line) => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
-
-  const padX = 36;
-  const padTop = 28;
-  const padBottom = 20;
-  const vbX = west - padX;
-  const vbY = -north - padTop;
-  const vbW = east - west + padX * 2;
-  const vbH = north - south + padTop + padBottom;
-
-  return {
-    bounds: { west, east, south, north, vbX, vbY, vbW, vbH },
-    streetPath: street.join(''),
-    raisedPath: raised.join(''),
-    trolleyPath,
-    cablePaths,
-  };
-}
-
-export function getTransitLabelLayout(platform, bounds) {
-  const eastEdge = bounds?.east ?? 254.65;
-  if (platform.vx > eastEdge - 75) {
-    return { x: -9, y: 3.5, anchor: 'end' };
-  }
-  if ((platform.totalSame ?? 1) > 1) {
-    return { x: 19, y: 3.5, anchor: 'start' };
-  }
-  return { x: 9, y: 3.5, anchor: 'start' };
-}
-
-export function renderBaseMapPaths(container, geometry) {
-  container.replaceChildren();
-  const layers = [
-    [geometry.streetPath, 'walk-route'],
-    [geometry.raisedPath, 'walk-route high-route'],
-  ];
-  for (const [d, cls] of layers) {
-    if (!d) continue;
-    container.append(svgEl('path', { d, class: cls }));
-  }
-  if (geometry.trolleyPath) {
-    container.append(svgEl('path', { d: geometry.trolleyPath, class: 'transit-route' }));
-  }
-  for (const d of geometry.cablePaths) {
-    container.append(svgEl('path', { d, class: 'cable-route' }));
-  }
 }
 
 export function createDistrictMap({
