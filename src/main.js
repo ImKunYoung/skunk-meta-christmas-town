@@ -21,6 +21,12 @@ import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import {
+  GRAPHICS_STORAGE_KEYS,
+  parseGraphicsBloom,
+  parseGraphicsPreset,
+  resolveGraphicsSettings,
+} from './graphics.js';
 import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
   getLocale,
@@ -112,6 +118,8 @@ const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
 const touchControls = get('touch-controls');
+const touchPttButton = get('touch-ptt');
+const touchPttLabel = get('touch-ptt-label');
 const touchModeToggle = get('touch-mode-toggle');
 const navPad = get('nav-pad');
 const navPadToggle = get('nav-pad-toggle');
@@ -122,6 +130,11 @@ const coarsePointer = matchMedia('(pointer: coarse)');
 const micButton = get('mic-toggle');
 const micLabel = get('mic-label');
 const micStatus = get('mic-status');
+const micRecovery = get('mic-recovery');
+const micRecoveryTitle = get('mic-recovery-title');
+const micRecoverySteps = get('mic-recovery-steps');
+const micRetryButton = get('mic-retry');
+const micDismissButton = get('mic-dismiss');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
@@ -143,7 +156,10 @@ const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
+const graphicsPresetSelect = get('graphics-preset');
+const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
+const promptStatus = get('prompt-status');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
 const webglNotice = get('webgl-notice');
@@ -251,6 +267,11 @@ const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
+let graphicsSettings = resolveGraphicsSettings({
+  preset: savedGraphicsPreset,
+  bloom: parseGraphicsBloom(readStorage(GRAPHICS_STORAGE_KEYS.bloom), savedGraphicsPreset),
+});
 let world;
 let socket;
 let voice;
@@ -280,6 +301,7 @@ let activeActionIndex = -1;
 let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
+let lastPromptAnnouncement = '';
 let lastEtaText = '';
 let lastMarkerCx = '';
 let lastMarkerCy = '';
@@ -437,6 +459,7 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
   lookHint.textContent = t(lookHintKey);
@@ -638,6 +661,39 @@ function syncVolumeControls() {
   micModeSelect.value = savedMicMode;
 }
 
+let touchPttPointerId = null;
+
+function syncMicModeOptionLabel() {
+  const pttOption = micModeSelect.querySelector('option[value="ptt"]');
+  if (!pttOption) return;
+  pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
+}
+
+function releaseTouchPttHold(pointerId = touchPttPointerId) {
+  if (touchPttPointerId === null) return;
+  if (pointerId !== null && pointerId !== touchPttPointerId) return;
+  const activeId = touchPttPointerId;
+  touchPttPointerId = null;
+  try {
+    if (touchPttButton.hasPointerCapture?.(activeId)) {
+      touchPttButton.releasePointerCapture(activeId);
+    }
+  } catch {}
+  voice?.setPushToTalk(false);
+}
+
+function syncTouchPttUI() {
+  const visible = coarsePointer.matches && savedMicMode === 'ptt';
+  touchPttButton.hidden = !visible;
+  if (!visible && touchPttPointerId !== null) {
+    releaseTouchPttHold();
+  }
+  const isLive = micState === 'on';
+  touchPttButton.dataset.state = micState;
+  touchPttButton.setAttribute('aria-pressed', String(isLive));
+  touchPttLabel.textContent = isLive ? t('touch.pttLive') : t('touch.pttHold');
+}
+
 function updateMicHint() {
   if (!micHint) return;
   micHint.replaceChildren();
@@ -671,8 +727,14 @@ async function refreshMicDevices() {
   }
 }
 
+function syncGraphicsControls() {
+  if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
+  if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
+}
+
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+syncGraphicsControls();
 updateMicHint();
 
 function updateVoiceButton() {
@@ -682,9 +744,18 @@ function updateVoiceButton() {
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
 }
 
+const MIC_RECOVERY_GUIDES = {
+  'voice.denied': 'voice.deniedGuide',
+  'voice.noDevice': 'voice.noDeviceGuide',
+  'voice.failed': 'voice.failedGuide',
+  'voice.disconnected': 'voice.disconnectedGuide',
+  'voice.unsupported': 'voice.unsupportedGuide',
+};
+
 function renderMicStatus() {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -692,11 +763,26 @@ function renderMicStatus() {
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
+    const guideKey = micMessageKey ? MIC_RECOVERY_GUIDES[micMessageKey] : null;
+    if (guideKey) {
+      const steps = t(guideKey);
+      delete micStatus.dataset.tone;
+      micStatus.textContent = '';
+      micRecoveryTitle.textContent = activeMicMessage;
+      micRecoverySteps.textContent = steps;
+      micRetryButton.hidden = micMessageKey === 'voice.unsupported';
+      micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
+      micRecovery.hidden = false;
+      announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
+      return;
+    }
+    micRecovery.hidden = true;
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
+  micRecovery.hidden = true;
   if (micState === 'on') {
     const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
@@ -708,7 +794,7 @@ function renderMicStatus() {
     return;
   }
   if (micState === 'standby') {
-    const message = t('voice.pttStandby');
+    const message = coarsePointer.matches ? t('voice.pttStandbyTouch') : t('voice.pttStandby');
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -893,6 +979,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
     spotAction.hidden = true;
     spotAction.replaceChildren();
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
+    if (lastPromptAnnouncement !== '') {
+      lastPromptAnnouncement = '';
+      promptStatus.textContent = '';
+    }
     return;
   }
   spotAction.replaceChildren();
@@ -908,18 +999,35 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 
   if (total > 1) {
     spotCycle.replaceChildren();
-    if (!isTouch) {
-      const tabKbd = document.createElement('kbd');
-      tabKbd.textContent = 'Tab';
-      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    const cycleLabel = document.createElement('span');
+    cycleLabel.textContent = t('prompt.nextCycle', { index: index + 1, total });
+    const cycleIcon = document.createElement('span');
+    cycleIcon.setAttribute('aria-hidden', 'true');
+    cycleIcon.textContent = '⟳';
+    spotCycle.append(cycleLabel, ' ', cycleIcon);
+    if (characterShortcutsEnabled && !isTouch) {
+      const qKbd = document.createElement('kbd');
+      qKbd.textContent = 'Q';
+      spotCycle.append(' ', qKbd);
+      spotCycle.setAttribute('aria-keyshortcuts', 'q');
     } else {
-      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
+      spotCycle.removeAttribute('aria-keyshortcuts');
     }
     spotCycle.hidden = false;
   } else {
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
   }
   promptBar.hidden = false;
+
+  const nextAnnouncement =
+    total > 1
+      ? t('prompt.statusOf', { label: action.label, index: index + 1, total })
+      : action.label;
+  if (nextAnnouncement !== lastPromptAnnouncement) {
+    lastPromptAnnouncement = nextAnnouncement;
+    promptStatus.textContent = nextAnnouncement;
+  }
 }
 
 function cycleAction(delta = 1) {
@@ -934,6 +1042,9 @@ function cycleAction(delta = 1) {
 }
 
 coarsePointer.addEventListener?.('change', () => {
+  syncMicModeOptionLabel();
+  syncTouchPttUI();
+  renderMicStatus();
   if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 });
 
@@ -2168,6 +2279,7 @@ function showMic(state, message = '', messageKey = null) {
     }
   }
   renderMicStatus();
+  syncTouchPttUI();
   if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {
       savedMicDeviceId = '';
@@ -2241,6 +2353,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  micMessage = '';
+  micMessageKey = null;
   updateVoiceButton();
   renderMicStatus();
   sessionName = '';
@@ -2295,6 +2409,16 @@ function connectRoom(name, { isReconnect = false } = {}) {
       },
       onSpeaking(speaking) {
         if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+      onPermissionChange(state) {
+        if (state === 'granted' && micMessageKey === 'voice.denied') {
+          micMessage = '';
+          micMessageKey = null;
+          renderMicStatus();
+          announcer.announcePolite(t('voice.permissionRestored'), {
+            dedupeKey: 'mic-permission',
+          });
+        }
       },
     });
     voice.setVolume(voiceVolume);
@@ -2520,6 +2644,16 @@ micButton.addEventListener('click', (event) => {
   void voice?.toggle();
   releaseHudFocus(event);
 });
+micRetryButton.addEventListener('click', (event) => {
+  void voice?.toggle();
+  releaseHudFocus(event);
+});
+micDismissButton.addEventListener('click', (event) => {
+  micMessage = '';
+  micMessageKey = null;
+  renderMicStatus();
+  releaseHudFocus(event);
+});
 audioButton.addEventListener('click', (event) => {
   cocoAudio.toggleMute();
   updateAudioButton();
@@ -2558,13 +2692,32 @@ voiceVolumeInput.addEventListener('input', () => {
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
+  if (savedMicMode !== 'ptt') releaseTouchPttHold();
   voice?.setMode(savedMicMode);
   updateMicHint();
+  syncTouchPttUI();
 });
 micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   void voice?.setInputDevice(savedMicDeviceId);
+});
+graphicsPresetSelect?.addEventListener('change', () => {
+  const preset = parseGraphicsPreset(graphicsPresetSelect.value);
+  graphicsSettings = resolveGraphicsSettings({ preset });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.preset, graphicsSettings.preset);
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
+});
+graphicsBloomInput?.addEventListener('change', () => {
+  graphicsSettings = resolveGraphicsSettings({
+    preset: graphicsSettings.preset,
+    bloom: graphicsBloomInput.checked,
+  });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshMicDevices();
@@ -2702,10 +2855,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
-  isCanvasFocusedOrLocked: () =>
-    document.activeElement === canvas || document.pointerLockElement === canvas,
   overlayManager,
-  isRiding: () => Boolean(riding),
   getActionCount: () => actionCandidates.length,
   cycleAction,
   emoteKeys: EMOTE_KEYS,
@@ -2900,11 +3050,31 @@ for (const btn of navPadButtons) {
   });
 }
 
+touchPttButton.addEventListener('pointerdown', (event) => {
+  if (!self || savedMicMode !== 'ptt' || touchPttPointerId !== null || event.button !== 0) return;
+  event.preventDefault();
+  if (document.activeElement === chatInput) chatInput.blur();
+  touchPttPointerId = event.pointerId;
+  try {
+    touchPttButton.setPointerCapture?.(event.pointerId);
+  } catch {}
+  voice?.setPushToTalk(true);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  touchPttButton.addEventListener(type, (event) => {
+    releaseTouchPttHold(event.pointerId);
+  });
+}
+touchPttButton.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+});
+
 function clearInput() {
   keys.clear();
   releasePadHolds();
   releaseStick();
   releaseLook();
+  releaseTouchPttHold();
   voice?.setPushToTalk(false);
 }
 
@@ -2929,7 +3099,9 @@ function releaseStick() {
   const { id } = stick;
   stick = undefined;
   joystickThumb.style.translate = '';
-  if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  try {
+    if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+  } catch {}
 }
 
 joystick.addEventListener('pointerdown', (event) => {
@@ -2937,7 +3109,9 @@ joystick.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
   const rect = joystick.getBoundingClientRect();
-  joystick.setPointerCapture(event.pointerId);
+  try {
+    joystick.setPointerCapture?.(event.pointerId);
+  } catch {}
   stick = {
     id: event.pointerId,
     x: rect.left + rect.width / 2,
@@ -3321,6 +3495,7 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
+      world.setGraphicsQuality(graphicsSettings);
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
         onContextRestored: resumeRenderLoop,
