@@ -2532,6 +2532,64 @@ test('per-IP join rate limiter rejects rapid join bursts with 1013, recovers aft
   }
 });
 
+test('join rate limiter prunes full buckets cleanly and keeps active throttled IPs under LRU eviction', async (t) => {
+  let fakeNow = 450_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    joinRateBurst: 2,
+    joinRateIntervalMs: 1_000,
+    maxJoinRateEntries: 2,
+  });
+
+  const ipHeaders = (ip) => ({
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': ip },
+  });
+
+  const joinAndLeave = async (name, ip) => {
+    const client = await connect(origin, name, ipHeaders(ip));
+    const closed = once(client.wire, 'close');
+    client.send({ type: 'leave' });
+    await closed;
+  };
+
+  // Phase 1: Full buckets are pruned before LRU eviction.
+  // IP A spends 1 token (1 left; full after +1000ms).
+  await joinAndLeave('IpA-1', '203.0.113.80');
+  fakeNow += 500;
+  // IP B spends both tokens (0 left; needs +2000ms to be full).
+  await joinAndLeave('IpB-1', '203.0.113.81');
+  await joinAndLeave('IpB-2', '203.0.113.81');
+
+  // At +1000ms from IP A's join, IP A is full while IP B still has only 0.5 tokens.
+  fakeNow += 500;
+  // IP C arrives at capacity (2/2): IP A should be pruned as full, leaving IP B intact.
+  await joinAndLeave('IpC-1', '203.0.113.82');
+
+  // IP B must still be tracked and throttled (0.5 tokens < 1).
+  const ipBThrottled = await openRaw(origin, ipHeaders('203.0.113.81'));
+  await expectRejectedJoin(ipBThrottled, 'IpB-3', 1013);
+
+  // Phase 2: When no buckets are full, LRU eviction keeps recently active (including throttled) IPs.
+  // Currently map order is [IP C (1 token), IP B (0.5 tokens, just refreshed by rejected join)].
+  // Advance 100ms (neither is full), drain IP C to 0 tokens, then touch IP C again while throttled.
+  fakeNow += 100;
+  await joinAndLeave('IpC-2', '203.0.113.82');
+  const ipCThrottled = await openRaw(origin, ipHeaders('203.0.113.82'));
+  await expectRejectedJoin(ipCThrottled, 'IpC-3', 1013);
+  // Map order is now [IP B (oldest, 0.6 tokens), IP C (most recent, 0.1 tokens)].
+  // IP D arrives at capacity: IP B (oldest) must be evicted while active IP C stays throttled.
+  await joinAndLeave('IpD-1', '203.0.113.83');
+
+  const ipCStillThrottled = await openRaw(origin, ipHeaders('203.0.113.82'));
+  await expectRejectedJoin(ipCStillThrottled, 'IpC-4', 1013);
+
+  // IP B was evicted, so it gets a fresh bucket and can join immediately.
+  await joinAndLeave('IpB-Fresh', '203.0.113.81');
+});
+
 test('40 sequential connect-join-drop cycles from one IP are rate-limited and retain at most maxResumeSessionsPerIp tokens', async (t) => {
   let fakeNow = 500_000;
   t.mock.method(performance, 'now', () => fakeNow);
