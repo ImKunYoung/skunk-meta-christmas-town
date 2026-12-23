@@ -1999,3 +1999,129 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
   await page.evaluate(() => document.getElementById('leave').click());
   assert.deepEqual(errors, []);
 });
+
+test('remote voices route through per-peer HRTF PannerNode, track peer movement, and disconnect on leave', {
+  timeout: 150_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({ fakeMediaDevice: true });
+  t.after(() => browser.close());
+
+  const peerWire = new WebSocket(`${origin.replace('http:', 'ws:')}/room`, { origin });
+  const peerInbox = [];
+  peerWire.on('message', (data, binary) => {
+    if (!binary) peerInbox.push(JSON.parse(data.toString()));
+  });
+  await once(peerWire, 'open');
+  t.after(() => peerWire.terminate());
+  async function peerTake(predicate) {
+    const expires = performance.now() + 10_000;
+    for (;;) {
+      const idx = peerInbox.findIndex(predicate);
+      if (idx >= 0) return peerInbox.splice(idx, 1)[0];
+      assert.ok(performance.now() < expires, 'Timed out waiting for peer packet');
+      await delay(20);
+    }
+  }
+  peerWire.send(JSON.stringify({ type: 'join', name: 'Mateo' }));
+  const welcome = await peerTake((p) => p.type === 'welcome');
+  const startX = welcome.self.x;
+  const startNorth = welcome.self.north;
+  const startFloor = welcome.self.floor;
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 400 },
+    deviceScaleFactor: 0.25,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    window.spatialProbe = { panners: [], disconnected: 0, listener: null };
+    const origCreatePanner = BaseAudioContext.prototype.createPanner;
+    BaseAudioContext.prototype.createPanner = function (...args) {
+      const panner = origCreatePanner.apply(this, args);
+      window.spatialProbe.listener = this.listener;
+      window.spatialProbe.panners.push(panner);
+      return panner;
+    };
+    const origDisconnect = PannerNode.prototype.disconnect;
+    PannerNode.prototype.disconnect = function (...args) {
+      window.spatialProbe.disconnected++;
+      return origDisconnect.apply(this, args);
+    };
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('hud').hidden &&
+      document.getElementById('voice-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+  await peerTake((p) => p.type === 'join' && p.player.name === 'Elena');
+
+  // Mateo sends a voice frame -> Elena creates an HRTF PannerNode with rolloffFactor 0.
+  peerWire.send(JSON.stringify({ type: 'mic', enabled: true }));
+  peerWire.send(Buffer.alloc(VOICE_SAMPLES, 0x91));
+
+  await page.waitForFunction(() => window.spatialProbe.panners.length >= 1, null, {
+    timeout: 15_000,
+    polling: 50,
+  });
+
+  const initial = await page.evaluate(() => {
+    const p = window.spatialProbe.panners[0];
+    const l = window.spatialProbe.listener;
+    return {
+      count: window.spatialProbe.panners.length,
+      panningModel: p.panningModel,
+      rolloffFactor: p.rolloffFactor,
+      pos: [p.positionX.value, p.positionY.value, p.positionZ.value],
+      upY: l?.upY?.value ?? null,
+    };
+  });
+  assert.equal(initial.count, 1);
+  assert.equal(initial.panningModel, 'HRTF');
+  assert.equal(initial.rolloffFactor, 0);
+  assert.equal(initial.upY, 1);
+
+  // Move Mateo within move credit -> PannerNode position updates to (x, floor, -north).
+  const movedX = startX + 0.8;
+  const movedNorth = startNorth + 0.5;
+  peerWire.send(
+    JSON.stringify({ type: 'move', x: movedX, north: movedNorth, floor: startFloor, angle: 0 }),
+  );
+  await page.waitForFunction(
+    ([ex, ey, ez]) => {
+      const p = window.spatialProbe.panners[0];
+      return (
+        Math.abs(p.positionX.value - ex) < 0.05 &&
+        Math.abs(p.positionY.value - ey) < 0.05 &&
+        Math.abs(p.positionZ.value - ez) < 0.05
+      );
+    },
+    [movedX, startFloor, -movedNorth],
+    { timeout: 10_000, polling: 50 },
+  );
+
+  // Mateo leaves -> peer panner disconnects cleanly.
+  peerWire.close();
+  await page.waitForFunction(() => window.spatialProbe.disconnected >= 1, null, {
+    timeout: 10_000,
+    polling: 50,
+  });
+  assert.deepEqual(errors, []);
+});
