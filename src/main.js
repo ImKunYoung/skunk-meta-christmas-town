@@ -7,9 +7,8 @@ import {
 } from '../shared/invite.js';
 import {
   benches,
-  canStand,
   events,
-  floorAt,
+  findStandableOffset,
   loadDistrict,
   moveFloor,
   RUN_SPEED,
@@ -477,29 +476,6 @@ function applyLocale() {
   updateInvitePreview();
 }
 
-function hasStandableNear(x, north, nearFloor) {
-  const centerFloor = floorAt(x, north, nearFloor);
-  if (
-    centerFloor !== undefined &&
-    Math.abs(centerFloor - nearFloor) <= 1.5 &&
-    canStand(x, north, centerFloor)
-  ) {
-    return centerFloor;
-  }
-  for (const r of [0.9, 1.85, 3.0]) {
-    for (let i = 0; i < 8; i++) {
-      const theta = (i * Math.PI * 2) / 8;
-      const cx = x + Math.sin(theta) * r;
-      const cn = north + Math.cos(theta) * r;
-      const cf = floorAt(cx, cn, nearFloor);
-      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
-        return cf;
-      }
-    }
-  }
-  return undefined;
-}
-
 function resolveInvitePreview(invite) {
   if (!invite) return null;
   if (invite.spotId) {
@@ -520,7 +496,11 @@ function resolveInvitePreview(invite) {
     Number.isFinite(invite.north) &&
     Number.isFinite(invite.floor)
   ) {
-    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    const validFloor = findStandableOffset(invite.x, invite.north, invite.floor, {
+      radii: [0, 0.9, 1.85, 3.0],
+      angles: 8,
+      maxFloorDelta: 1.5,
+    })?.floor;
     if (validFloor !== undefined) {
       const area = regionAt(invite.x, invite.north, validFloor)?.[0];
       if (area) {

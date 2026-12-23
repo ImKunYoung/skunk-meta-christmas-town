@@ -301,44 +301,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const baseAngle = Number.isFinite(preferredAngle) ? normalizeAngle(preferredAngle) : 0;
     const isClear = (cx, cn) =>
       existing.every((p) => Math.hypot(cx - p.x, cn - p.north) > INVITE_PLAYER_SPACING);
-    const buildPose = (cx, cn, cFloor) => {
-      const dx = targetX - cx;
-      const dn = targetNorth - cn;
-      const angle =
-        faceTarget && Math.hypot(dx, dn) > 1e-4 ? normalizeAngle(Math.atan2(dx, dn)) : baseAngle;
-      return { x: cx, north: cn, floor: cFloor, angle };
-    };
-
-    let fallback = null;
-    if (allowCenter) {
-      const centerFloor = floorAt(targetX, targetNorth, nearFloor);
-      if (
-        centerFloor !== undefined &&
-        Math.abs(centerFloor - nearFloor) <= INVITE_MAX_FLOOR_DELTA &&
-        canStand(targetX, targetNorth, centerFloor)
-      ) {
-        const pose = buildPose(targetX, targetNorth, centerFloor);
-        if (isClear(targetX, targetNorth)) return pose;
-        fallback = pose;
-      }
-    }
-
-    for (const radius of INVITE_RING_RADII) {
-      for (let i = 0; i < INVITE_RING_SAMPLES; i++) {
-        const theta = baseAngle + (i * Math.PI * 2) / INVITE_RING_SAMPLES;
-        const cx = targetX + Math.sin(theta) * radius;
-        const cn = targetNorth + Math.cos(theta) * radius;
-        const cFloor = floorAt(cx, cn, nearFloor);
-        if (cFloor === undefined || Math.abs(cFloor - nearFloor) > INVITE_MAX_FLOOR_DELTA) {
-          continue;
-        }
-        if (!canStand(cx, cn, cFloor)) continue;
-        const pose = buildPose(cx, cn, cFloor);
-        if (isClear(cx, cn)) return pose;
-        if (!fallback) fallback = pose;
-      }
-    }
-    return fallback;
+    const candidate = findStandableOffset(targetX, targetNorth, nearFloor, {
+      radii: allowCenter ? [0, ...INVITE_RING_RADII] : INVITE_RING_RADII,
+      angles: INVITE_RING_SAMPLES,
+      maxFloorDelta: INVITE_MAX_FLOOR_DELTA,
+      baseAngle,
+      prefer: (spot) => isClear(spot.x, spot.north),
+    });
+    if (!candidate) return null;
+    const dx = targetX - candidate.x;
+    const dn = targetNorth - candidate.north;
+    const angle =
+      faceTarget && Math.hypot(dx, dn) > 1e-4 ? normalizeAngle(Math.atan2(dx, dn)) : baseAngle;
+    return { x: candidate.x, north: candidate.north, floor: candidate.floor, angle };
   }
 
   function resolveInvitePose(invite, existingPeers, existingPlayers) {
