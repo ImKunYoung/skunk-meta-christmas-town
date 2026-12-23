@@ -534,9 +534,19 @@ export function createNavigation(initialDistrict = null) {
     x,
     north,
     floor = 0,
-    { radii = [0, 1.0, 1.5, 2.2, 3.0], angles = 16, maxFloorDelta = 1.5 } = {},
+    {
+      radii = [0, 1.0, 1.5, 2.2, 3.0],
+      angles = 16,
+      maxFloorDelta = 1.5,
+      baseAngle = 0,
+      prefer = null,
+    } = {},
   ) {
     if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor)) return null;
+    const angleOffset = Number.isFinite(baseAngle) ? baseAngle : 0;
+    const hasPrefer = typeof prefer === 'function';
+    let fallback = null;
+
     for (let rIdx = 0; rIdx < radii.length; rIdx++) {
       const radius = radii[rIdx];
       if (!Number.isFinite(radius) || radius < 0) continue;
@@ -547,13 +557,15 @@ export function createNavigation(initialDistrict = null) {
           Math.abs(candidateFloor - floor) <= maxFloorDelta &&
           canStand(x, north, candidateFloor)
         ) {
-          return { x, north, floor: candidateFloor };
+          const candidate = { x, north, floor: candidateFloor };
+          if (!hasPrefer || prefer(candidate)) return candidate;
+          if (!fallback) fallback = candidate;
         }
         continue;
       }
       const steps = Math.max(1, Math.floor(angles));
       for (let i = 0; i < steps; i++) {
-        const theta = (i * Math.PI * 2) / steps;
+        const theta = angleOffset + (i * Math.PI * 2) / steps;
         const cx = x + Math.sin(theta) * radius;
         const cn = north + Math.cos(theta) * radius;
         const candidateFloor = floorAt(cx, cn, floor);
@@ -562,11 +574,13 @@ export function createNavigation(initialDistrict = null) {
           Math.abs(candidateFloor - floor) <= maxFloorDelta &&
           canStand(cx, cn, candidateFloor)
         ) {
-          return { x: cx, north: cn, floor: candidateFloor };
+          const candidate = { x: cx, north: cn, floor: candidateFloor };
+          if (!hasPrefer || prefer(candidate)) return candidate;
+          if (!fallback) fallback = candidate;
         }
       }
     }
-    return null;
+    return fallback;
   }
 
   return {
