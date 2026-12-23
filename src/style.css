@@ -1492,7 +1492,8 @@ body.in-world .webgl-notice { top: 76px; }
   .touch-hint { text-align: center; color: var(--cream); font-size: 10px; text-shadow: 0 1px 3px var(--ink); }
 }
 @media (pointer: coarse) and (max-width: 900px) {
-  .presence { gap: 3px; }
+  .presence { gap: 2px; }
+  #leave svg { display: none; }
 }
 @media (pointer: coarse) and (max-width: 650px) {
   .route { width: min(132px, 100%); padding: 6px; }
