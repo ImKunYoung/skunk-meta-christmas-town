@@ -1459,6 +1459,16 @@ async function districtTour({ includeExtras = true } = {}) {
   });
   await b.page.locator('#roster .roster-message').first().dispatchEvent('click');
   await b.page.locator('#chat-target:not([hidden])').waitFor({ timeout });
+  assert.equal(
+    await b.page.locator('#chat-input').getAttribute('aria-label'),
+    'Direct message to Sol',
+    'DM mode must update #chat-input aria-label to name the recipient',
+  );
+  await b.page.waitForFunction(
+    () => document.querySelector('#hud-live-polite')?.textContent === 'Direct message to Sol',
+    null,
+    { timeout },
+  );
   const dmText = 'Secret marigold whisper';
   await send(b.page, dmText);
   await b.page
@@ -1482,8 +1492,43 @@ async function districtTour({ includeExtras = true } = {}) {
     0,
     'private DMs must not render an overhead bubble in #names for the recipient',
   );
+  await b.page.locator('#chat-target-clear').dispatchEvent('click');
+  await b.page.locator('#chat-target[hidden]').waitFor({ state: 'attached', timeout });
+  assert.equal(
+    await b.page.locator('#chat-input').getAttribute('aria-label'),
+    'Message',
+    'clearing DM target via #chat-target-clear must restore public #chat-input aria-label',
+  );
+  await b.page.waitForFunction(
+    () => document.querySelector('#hud-live-polite')?.textContent === 'Returned to public chat',
+    null,
+    { timeout },
+  );
+  await b.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await b.page.locator('#roster .roster-message').first().dispatchEvent('click');
+  await b.page.locator('#chat-target:not([hidden])').waitFor({ timeout });
+  await b.page.waitForFunction(
+    () => document.querySelector('#hud-live-polite')?.textContent === 'Direct message to Sol',
+    null,
+    { timeout },
+  );
+  await b.page.locator('#chat-input').focus();
+  await b.page.keyboard.press('Escape');
+  await b.page.locator('#chat-target[hidden]').waitFor({ state: 'attached', timeout });
+  assert.equal(
+    await b.page.locator('#chat-input').getAttribute('aria-label'),
+    'Message',
+    'pressing Escape in #chat-input must restore public #chat-input aria-label',
+  );
+  await b.page.waitForFunction(
+    () => document.querySelector('#hud-live-polite')?.textContent === 'Returned to public chat',
+    null,
+    { timeout },
+  );
   console.log(
-    'Third-person DM: private message rendered in #chat-log without showing a local or remote bubble in #names.',
+    'Third-person DM: private message rendered in #chat-log without showing a local or remote bubble in #names; #chat-input aria-label and polite announcements tracked DM entry, #chat-target-clear, and Escape.',
   );
 
   await b.context.close();

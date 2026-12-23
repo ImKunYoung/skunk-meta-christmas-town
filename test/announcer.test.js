@@ -218,3 +218,83 @@ test('index.html mounts persistent sr-only live regions and removes live-region 
   assert.match(bannerMatch[0], /\brole="region"/);
   assert.match(bannerMatch[0], /\baria-label="Connection status"/);
 });
+
+test('chat-target announcements re-announce repeated DM exits with forceRepeat', () => {
+  const politeEl = { textContent: '' };
+  const frames = createFrameQueue();
+  const announcer = createAnnouncer({
+    politeEl,
+    scheduleFrame: frames.scheduleFrame,
+    cancelFrame: frames.cancelFrame,
+  });
+
+  assert.equal(
+    announcer.announcePolite('Direct message to Sol', {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Direct message to Sol');
+
+  assert.equal(
+    announcer.announcePolite('Returned to public chat', {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    }),
+    true,
+  );
+  assert.equal(politeEl.textContent, '');
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Returned to public chat');
+
+  // Repeated exit with identical text still clears and rewrites on the next frame
+  assert.equal(
+    announcer.announcePolite('Returned to public chat', {
+      dedupeKey: 'chat-target',
+      forceRepeat: true,
+    }),
+    true,
+  );
+  assert.equal(politeEl.textContent, '');
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Returned to public chat');
+});
+
+test('src/main.js syncs #chat-input aria-label and announces DM transitions politely', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const renderMatch = mainSrc.match(/function renderChatTarget\(\) \{[\s\S]*?\n\}/);
+  assert.ok(renderMatch, 'Expected renderChatTarget() in src/main.js');
+  assert.match(renderMatch[0], /chatInput\.setAttribute\('aria-label', dmLabel\)/);
+  assert.match(renderMatch[0], /chatInput\.setAttribute\('aria-label', t\('chat\.inputAria'\)\)/);
+
+  const setMatch = mainSrc.match(
+    /function setChatTarget\(player, \{ announce = false \} = \{\}\) \{[\s\S]*?\n\}/,
+  );
+  assert.ok(setMatch, 'Expected setChatTarget(player, { announce = false } = {}) in src/main.js');
+  assert.match(
+    setMatch[0],
+    /announcer\.announcePolite\(t\('chat\.dmTarget', \{ name: chatTarget\.name \}\), \{[\s\S]*?dedupeKey: 'chat-target'[\s\S]*?forceRepeat: true/,
+  );
+
+  const clearMatch = mainSrc.match(
+    /function clearChatTarget\(\{ announce = false \} = \{\}\) \{[\s\S]*?\n\}/,
+  );
+  assert.ok(clearMatch, 'Expected clearChatTarget({ announce = false } = {}) in src/main.js');
+  assert.match(clearMatch[0], /const hadTarget = chatTarget !== null;/);
+  assert.match(
+    clearMatch[0],
+    /if \(announce && hadTarget\) \{[\s\S]*?announcer\.announcePolite\(t\('chat\.returnedToPublic'\), \{[\s\S]*?dedupeKey: 'chat-target'[\s\S]*?forceRepeat: true/,
+  );
+
+  assert.match(
+    mainSrc,
+    /chatTargetClear\.addEventListener\('click', \(\) => \{\s*clearChatTarget\(\{ announce: true \}\);/,
+  );
+  assert.match(
+    mainSrc,
+    /event\.key === 'Escape' && document\.activeElement === chatInput && chatTarget\) \{\s*event\.preventDefault\(\);\s*clearChatTarget\(\{ announce: true \}\);/,
+  );
+});
