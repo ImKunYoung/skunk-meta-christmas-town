@@ -74,7 +74,7 @@ import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
 import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
-import { createMotionController } from './motion.js';
+import { createMotionController, executeTickStep } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createAfkTracker } from './presence.js';
 import { createReconnectController } from './reconnect.js';
@@ -4851,24 +4851,27 @@ function tick(time) {
   if (renderPaused) return;
   const dt = Math.min((time - (previous ?? time)) / 1_000, MAX_FRAME_STEP_SECONDS);
   previous = time;
-  const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
-  if (self) {
-    applyContinuousLook(dt);
-    walk(dt, time);
-    districtMap?.flushVisitorMoves();
-    if (time - lastInteractionCheck >= 150) {
-      lastInteractionCheck = time;
-      checkInteractions();
-    }
-  }
-  world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
-  if (self) {
-    cocoAudio.update(
-      dt,
-      { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw },
-      world.npcs?.getAgents() ?? [],
-    );
-  }
+  executeTickStep({
+    dt,
+    time,
+    motion,
+    self,
+    riding,
+    mapOpen: Boolean(districtMap?.isOpen()),
+    world,
+    districtMap,
+    cocoAudio,
+    applyContinuousLook,
+    walk,
+    shouldCheckInteractions: (now) => {
+      if (now - lastInteractionCheck >= 150) {
+        lastInteractionCheck = now;
+        return true;
+      }
+      return false;
+    },
+    checkInteractions,
+  });
   rafId = requestAnimationFrame(tick);
 }
 

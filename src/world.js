@@ -1418,6 +1418,12 @@ export function createWorld(canvas, names, initialGraphics) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
+    stepTransit(simTime, simDt, ambientTime = simTime) {
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
+    },
+    resetRenderInfo() {
+      renderer.info.reset();
+    },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
       const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
@@ -1425,7 +1431,7 @@ export function createWorld(canvas, names, initialGraphics) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
-      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
+      this.stepTransit(simTime, simDt, ambientTime);
       alebrijes.update(ambientTime);
 
       let showLocal = false;
