@@ -687,3 +687,81 @@ test('spatial grid isPositionOnVehicleRoute and distanceToRoute match brute-forc
     );
   }
 });
+
+test('route sampler wide-tolerance isWithinRoute fallback and distanceToRoute object isolation', () => {
+  const vehicle = getTransitVehicle('trolley-red');
+  assert.ok(vehicle, 'expected trolley-red vehicle');
+  const { sampler, floorOffset } = vehicle;
+  const pt = sampler.getPointAt(0.25);
+
+  // Repeated distanceToRoute calls (spatial-grid hit, full-scan fallback, and NaN) must return isolated objects.
+  const first = sampler.distanceToRoute(pt[0], pt[1], pt[2] + floorOffset, floorOffset);
+  const firstSnapshot = { ...first };
+  const second = sampler.distanceToRoute(
+    pt[0] + 100,
+    pt[1] - 100,
+    pt[2] + floorOffset + 20,
+    floorOffset,
+  );
+  const third = sampler.distanceToRoute(Number.NaN, pt[1], pt[2] + floorOffset, floorOffset);
+
+  assert.notEqual(first, second, 'repeated distanceToRoute calls must return distinct objects');
+  assert.notEqual(second, third, 'fallback distanceToRoute calls must return distinct objects');
+  assert.deepEqual(
+    first,
+    firstSnapshot,
+    'later distanceToRoute calls must not mutate earlier returned result objects',
+  );
+  assert.ok(second.distance > 10, 'off-route query should report a large distance');
+  assert.deepEqual(third, { distance: Infinity, horizontal: Infinity, vertical: Infinity });
+
+  // Wide-tolerance isWithinRoute calls bypass the spatial grid and scan all segments directly.
+  const widePoint = [pt[0] + 15, pt[1] - 10, pt[2] + floorOffset + 5];
+  const wideDist = sampler.distanceToRoute(widePoint[0], widePoint[1], widePoint[2], floorOffset);
+  assert.equal(
+    sampler.isWithinRoute(
+      widePoint[0],
+      widePoint[1],
+      widePoint[2],
+      floorOffset,
+      wideDist.horizontal + 0.5,
+      wideDist.vertical + 0.5,
+    ),
+    true,
+    'wide-tolerance fallback should return true when within horizontal and vertical tolerances',
+  );
+  assert.equal(
+    sampler.isWithinRoute(
+      widePoint[0],
+      widePoint[1],
+      widePoint[2],
+      floorOffset,
+      Math.max(0, wideDist.horizontal - 0.5),
+      wideDist.vertical + 50,
+    ),
+    false,
+    'wide-tolerance fallback should return false when horizontal distance exceeds tolerance',
+  );
+  assert.equal(
+    sampler.isWithinRoute(
+      widePoint[0],
+      widePoint[1],
+      widePoint[2],
+      floorOffset,
+      wideDist.horizontal + 50,
+      Math.max(0, wideDist.vertical - 0.5),
+    ),
+    false,
+    'wide-tolerance fallback should return false when vertical distance exceeds tolerance',
+  );
+  assert.equal(
+    sampler.isWithinRoute(Number.NaN, widePoint[1], widePoint[2], floorOffset, 100, 100),
+    false,
+    'wide-tolerance fallback must return false for NaN coordinates',
+  );
+  assert.equal(
+    sampler.isWithinRoute(Number.NaN, widePoint[1], widePoint[2], floorOffset, Infinity, Infinity),
+    false,
+    'wide-tolerance fallback must return false for NaN coordinates even with Infinity tolerances',
+  );
+});
