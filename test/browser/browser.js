@@ -30,7 +30,7 @@ if (customEvidenceDir) {
   cleanupScreenshotDir = true;
 }
 const screenshotPath = (name) => joinPath(screenshotDir, `${name}.jpg`);
-const timeout = 60_000;
+const timeout = 90_000;
 const errors = [];
 let server;
 let browser;

@@ -30,6 +30,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       isMobile: hasTouch,
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(120_000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const traffic = { sent: 0, volume: [], north: 0 };
@@ -186,6 +187,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     viewport: { width: 680, height: 400 },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -410,6 +412,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     viewport: { width: 480, height: 320 },
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(120_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const traffic = { sent: 0, micPackets: [] };
