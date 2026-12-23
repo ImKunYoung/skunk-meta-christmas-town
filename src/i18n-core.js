@@ -17,8 +17,13 @@ export function hasLocaleData() {
 export function loadLocaleData(loader = () => import('./locale-data.js')) {
   if (localeData) return Promise.resolve(localeData);
   if (!localeDataPromise) {
-    localeDataPromise = Promise.resolve()
-      .then(() => loader())
+    let pending;
+    try {
+      pending = Promise.resolve(loader());
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    localeDataPromise = pending
       .then((mod) => {
         registerLocaleData(mod);
         return mod;

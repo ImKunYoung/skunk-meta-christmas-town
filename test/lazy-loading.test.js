@@ -21,6 +21,57 @@ import {
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
+test('loadLocaleData invokes loader synchronously, deduplicates in-flight calls, and recovers from synchronous throws', async () => {
+  const prevLoaded = hasLocaleData();
+  registerLocaleData(null);
+  assert.equal(hasLocaleData(), false);
+
+  try {
+    // Synchronous throw must become a rejected promise and not poison future retries
+    let syncThrowCalls = 0;
+    const syncThrowPromise = loadLocaleData(() => {
+      syncThrowCalls += 1;
+      throw new Error('simulated synchronous loader failure');
+    });
+    assert.equal(
+      syncThrowCalls,
+      1,
+      'loadLocaleData must invoke loader synchronously before returning',
+    );
+    await assert.rejects(() => syncThrowPromise, /simulated synchronous loader failure/);
+    assert.equal(hasLocaleData(), false);
+
+    // Retry invokes loader synchronously and deduplicates concurrent callers
+    let resolveDeferred;
+    let loadCalls = 0;
+    const first = loadLocaleData(() => {
+      loadCalls += 1;
+      return new Promise((resolve) => {
+        resolveDeferred = resolve;
+      });
+    });
+    assert.equal(
+      loadCalls,
+      1,
+      'loadLocaleData must invoke loader synchronously instead of deferring into a microtask',
+    );
+
+    const second = loadLocaleData(() => {
+      loadCalls += 1;
+      return Promise.resolve(realLocaleData);
+    });
+    assert.equal(loadCalls, 1, 'concurrent loadLocaleData calls must share the in-flight promise');
+    assert.equal(second, first);
+
+    resolveDeferred(realLocaleData);
+    const loaded = await first;
+    assert.equal(loaded, realLocaleData);
+    assert.equal(hasLocaleData(), true);
+  } finally {
+    registerLocaleData(prevLoaded ? realLocaleData : null);
+  }
+});
+
 test('loadLocaleData clears failed promise cache so subsequent retries succeed', async () => {
   const prevLoaded = hasLocaleData();
   registerLocaleData(null);
