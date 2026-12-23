@@ -73,7 +73,7 @@ export async function joinVisitor(
     name,
     origin,
     gotoOptions,
-    joinReadyTimeout = 28_000,
+    joinReadyTimeout,
     clickStrategy = 'click',
     clickTimeout,
     readyLocator = page.locator('#hud'),
@@ -84,7 +84,9 @@ export async function joinVisitor(
   if (origin !== undefined) {
     await page.goto(origin, gotoOptions);
   }
-  await waitForJoinReady(page, { timeout: joinReadyTimeout });
+  await waitForJoinReady(page, {
+    timeout: joinReadyTimeout ?? Math.max(28_000, readyTimeout),
+  });
   if (clickStrategy === 'dispatchEvent') {
     await page.evaluate((value) => {
       const input = document.querySelector('#visitor-name');

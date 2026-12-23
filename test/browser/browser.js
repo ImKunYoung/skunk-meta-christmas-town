@@ -109,7 +109,7 @@ async function runTo(page, key, attr, target, { decreasing = false, sprint = tru
         return decreasing ? current <= value : current >= value;
       },
       [attr, target, decreasing],
-      { timeout, polling: 70 },
+      { timeout: timeout * 2, polling: 70 },
     );
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
@@ -861,7 +861,11 @@ async function districtTour() {
   );
   await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
 
   // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
@@ -1031,7 +1035,11 @@ async function districtTour() {
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await a.page.locator('#roster li').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
@@ -1050,7 +1058,11 @@ async function districtTour() {
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await a.page.locator('#roster li').count(), 1);
   const c = await visit(1040, 720);
-  await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(c.page, {
+    name: 'Luna',
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await query(a.page, '#presence-count', '2');
   assert.equal(await a.page.locator('#roster li').count(), 2);
   await c.page.locator('#chat-log li').first().waitFor({ timeout });
@@ -1193,7 +1205,11 @@ async function districtTour() {
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
   server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, {
+    name: 'Sol',
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);

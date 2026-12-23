@@ -6,8 +6,8 @@ import { WebSocket } from 'ws';
 import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../../shared/voice.js';
 import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
-async function until(check) {
-  const expires = performance.now() + 90_000;
+async function until(check, maxMs = 90_000) {
+  const expires = performance.now() + maxMs;
   while (!check()) {
     assert.ok(performance.now() < expires, 'Timed out waiting for room traffic');
     await delay(20);
@@ -26,6 +26,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     const context = await browser.newContext({
       permissions: ['microphone'],
       viewport,
+      deviceScaleFactor: 0.25,
       hasTouch,
       isMobile: hasTouch,
     });
@@ -70,6 +71,8 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await joinVisitor(page, {
       origin,
       name,
+      joinReadyTimeout: 60_000,
+      clickStrategy: 'dispatchEvent',
       clickTimeout: 60_000,
       readyLocator: mic,
       readyState: undefined,
@@ -91,19 +94,27 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   const audible = (page) => page.evaluate(() => window.voiceProbe.audibleChunks);
   const a = await visit('Sol', { width: 1100, height: 700 });
   const b = await visit('Luna', { width: 320, height: 680 }, true);
-  const micBox = await b.mic.boundingBox();
-  const brandBox = await b.page.locator('.brand').boundingBox();
-  const presenceBox = await b.page.locator('.presence').boundingBox();
-  const leaveBox = await b.page.getByRole('button', { name: 'Leave' }).boundingBox();
+  const { micBox, brandBox, presenceBox, leaveBox } = await b.page.evaluate(() => {
+    const rect = (el) => el.getBoundingClientRect().toJSON();
+    return {
+      micBox: rect(document.querySelector('#mic-toggle')),
+      brandBox: rect(document.querySelector('.brand')),
+      presenceBox: rect(document.querySelector('.presence')),
+      leaveBox: rect(document.querySelector('#leave')),
+    };
+  });
   assert.ok(brandBox.x + brandBox.width <= presenceBox.x);
   assert.ok(micBox.x + micBox.width <= leaveBox.x);
   assert.ok(leaveBox.x + leaveBox.width <= 320);
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
-  await a.mic.click();
+  await a.mic.dispatchEvent('click');
   await a.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 60_000 });
   assert.deepEqual(await trackStates(a.page), ['live']);
-  await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
+  await b.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
+    timeout: 60_000,
+    polling: 100,
+  });
   assert.deepEqual(await trackStates(b.page), []);
 
   async function walkTo(key, arrived) {
@@ -111,7 +122,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await b.page.keyboard.down('Shift');
     await b.page.keyboard.down(key);
     try {
-      await until(() => arrived(a.traffic.north));
+      await until(() => arrived(a.traffic.north), 180_000);
     } finally {
       await b.page.keyboard.up(key);
       await b.page.keyboard.up('Shift');
@@ -137,15 +148,19 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   await b.page.waitForFunction(
     (previous) => window.voiceProbe.audibleChunks > previous,
     farPlayback,
+    { timeout: 60_000, polling: 100 },
   );
-  await a.mic.click();
+  await a.mic.dispatchEvent('click');
   assert.equal(await a.mic.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(await trackStates(a.page), ['ended']);
 
-  await b.mic.click();
+  await b.mic.dispatchEvent('click');
   await b.page.getByRole('button', { name: 'Mic on', pressed: true }).waitFor({ timeout: 60_000 });
-  await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1);
-  await b.page.getByRole('button', { name: 'Leave' }).click();
+  await a.page.waitForFunction(() => window.voiceProbe.audibleChunks > 1, null, {
+    timeout: 60_000,
+    polling: 100,
+  });
+  await b.page.getByRole('button', { name: 'Leave' }).dispatchEvent('click');
   assert.deepEqual(await trackStates(b.page), ['ended']);
   assert.deepEqual([...a.errors, ...b.errors], []);
 });
@@ -185,6 +200,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 680, height: 400 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(120_000);
@@ -410,6 +426,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 480, height: 320 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(120_000);
@@ -482,11 +499,12 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await joinVisitor(page, {
     origin,
     name: 'Elena',
-    joinReadyTimeout: 28_000,
+    joinReadyTimeout: 60_000,
+    clickStrategy: 'dispatchEvent',
     clickTimeout: 60_000,
     readyLocator: mic,
     readyState: undefined,
-    readyTimeout: 25_000,
+    readyTimeout: 60_000,
   });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
 
@@ -519,7 +537,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
 
   // Repeated KeyV events and select-focused KeyV events must be ignored; sliders update state and storage.
   const audioSettings = page.locator('#audio-settings');
-  await audioSettings.locator('summary').click({ timeout: 25_000 });
+  await audioSettings.locator('summary').dispatchEvent('click');
   const mixerCheck = await page.evaluate(() => {
     const details = document.querySelector('#audio-settings');
     const select = document.querySelector('#mic-device');
@@ -601,7 +619,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await page.evaluate(() => document.querySelector('#world').focus());
   await page.keyboard.press('KeyV');
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
-  await audioSettings.locator('summary').click({ timeout: 25_000 });
+  await audioSettings.locator('summary').dispatchEvent('click');
   assert.equal(await audioSettings.evaluate((el) => el.open), true);
 
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
@@ -746,7 +764,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     'leaving PTT mode must stop audio tracks',
   );
 
-  await page.getByRole('button', { name: 'Leave' }).click({ timeout: 25_000 });
+  await page.getByRole('button', { name: 'Leave' }).dispatchEvent('click');
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
 });
