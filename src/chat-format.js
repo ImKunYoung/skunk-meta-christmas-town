@@ -135,3 +135,119 @@ export function renderChatTokens(tokens, doc = document) {
   }
   return frag;
 }
+
+export function populateChatLine(line, payload, ctx) {
+  const { id, name, color, text, timestamp, dm = false, toName, isRemoteLive = false } = payload;
+  const {
+    selfId,
+    selfName = '',
+    others,
+    blockedPeers,
+    t,
+    formatChatTime,
+    onReply,
+    onFeedback,
+    doc = document,
+  } = ctx;
+
+  line.replaceChildren();
+  line.className = '';
+  delete line.dataset.dm;
+
+  const timeEl = doc.createElement('time');
+  timeEl.className = 'chat-time';
+  timeEl.dateTime = new Date(timestamp).toISOString();
+  timeEl.dataset.ts = String(timestamp);
+  timeEl.textContent = formatChatTime(timestamp);
+
+  const isIncomingDm = Boolean(dm && (!selfId || id !== selfId));
+  const contentContainer = isIncomingDm ? doc.createElement('div') : line;
+  if (isIncomingDm) contentContainer.className = 'chat-line-body';
+  contentContainer.append(timeEl);
+
+  if (dm) {
+    line.classList.add('chat-dm');
+    line.dataset.dm = 'true';
+    const badge = doc.createElement('span');
+    badge.className = 'chat-dm-badge';
+    if (selfId && id === selfId) {
+      badge.dataset.dmDir = 'out';
+      badge.dataset.dmPeer = toName ?? '';
+      badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
+    } else {
+      badge.dataset.dmDir = 'in';
+      badge.textContent = t('chat.dmBadgeFrom');
+    }
+    contentContainer.append(badge);
+  }
+
+  const handleIncomingDmReply = () => {
+    if (!id || !others?.has(id) || blockedPeers?.has(id)) return;
+    onReply?.(id);
+  };
+
+  if (isIncomingDm) {
+    line.classList.add('chat-dm-in');
+    const authorBtn = doc.createElement('button');
+    authorBtn.type = 'button';
+    authorBtn.className = 'chat-author-btn';
+    authorBtn.dataset.dmSenderId = id ?? '';
+    authorBtn.dataset.dmSenderName = name ?? '';
+    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
+    authorBtn.style.setProperty('--avatar-color', color);
+    authorBtn.append(doc.createTextNode(name ?? ''));
+    authorBtn.addEventListener('click', handleIncomingDmReply);
+    contentContainer.append(authorBtn, doc.createTextNode(': '));
+  } else {
+    const author = doc.createElement('strong');
+    author.textContent = name;
+    author.style.setProperty('--avatar-color', color);
+    contentContainer.append(author, doc.createTextNode(': '));
+  }
+
+  const activeNames = [];
+  if (others) {
+    for (const peer of others.values()) {
+      if (peer?.name) activeNames.push(peer.name);
+    }
+  }
+  const formatted = tokenizeChatText(text, { selfName, activeNames });
+  contentContainer.append(renderChatTokens(formatted.tokens, doc));
+
+  if (isIncomingDm) {
+    const replyBtn = doc.createElement('button');
+    replyBtn.type = 'button';
+    replyBtn.className = 'chat-reply-btn';
+    replyBtn.dataset.dmSenderId = id ?? '';
+    replyBtn.dataset.dmSenderName = name ?? '';
+    replyBtn.textContent = t('chat.reply');
+    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
+    replyBtn.addEventListener('click', handleIncomingDmReply);
+    line.append(contentContainer, replyBtn);
+  }
+
+  if (isRemoteLive) onFeedback?.(formatted.hasSelfMention);
+  return formatted;
+}
+
+export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
+  for (const timeEl of chatLog.querySelectorAll('.chat-time[data-ts]')) {
+    const ts = Number(timeEl.dataset.ts);
+    if (Number.isFinite(ts)) timeEl.textContent = formatChatTime(ts, locale);
+  }
+  for (const badge of chatLog.querySelectorAll('.chat-dm-badge')) {
+    badge.textContent =
+      badge.dataset.dmDir === 'out'
+        ? t('chat.dmBadgeTo', { name: badge.dataset.dmPeer ?? '' })
+        : t('chat.dmBadgeFrom');
+  }
+  for (const replyBtn of chatLog.querySelectorAll('.chat-reply-btn')) {
+    const peerName = replyBtn.dataset.dmSenderName ?? '';
+    replyBtn.textContent = t('chat.reply');
+    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+  for (const authorBtn of chatLog.querySelectorAll('.chat-author-btn')) {
+    const peerName = authorBtn.dataset.dmSenderName ?? '';
+    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+}

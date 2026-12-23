@@ -746,25 +746,11 @@ function setChatAlertsEnabled(enabled, { persist = false, announce = false } = {
 }
 
 function refreshChatLocale() {
-  const locale = getLocale();
-  for (const timeEl of chatLog.querySelectorAll('.chat-time[data-ts]')) {
-    const ts = Number(timeEl.dataset.ts);
-    if (Number.isFinite(ts)) timeEl.textContent = formatChatTime(ts, locale);
-  }
-  for (const badge of chatLog.querySelectorAll('.chat-dm-badge')) {
-    badge.textContent =
-      badge.dataset.dmDir === 'out'
-        ? t('chat.dmBadgeTo', { name: badge.dataset.dmPeer ?? '' })
-        : t('chat.dmBadgeFrom');
-  }
-  for (const replyBtn of chatLog.querySelectorAll('.chat-reply-btn')) {
-    const peerName = replyBtn.dataset.dmSenderName ?? '';
-    replyBtn.textContent = t('chat.reply');
-    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
-  }
-  for (const authorBtn of chatLog.querySelectorAll('.chat-author-btn')) {
-    const peerName = authorBtn.dataset.dmSenderName ?? '';
-    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  const opts = { t, formatChatTime, locale: getLocale() };
+  if (chatFormatMod) {
+    chatFormatMod.refreshChatLogLocale(chatLog, opts);
+  } else {
+    void ensureChatFormat().then((mod) => mod?.refreshChatLogLocale(chatLog, opts));
   }
   updateChatAlertButton();
   renderChatTarget();
@@ -3530,112 +3516,37 @@ function setTouchMode(mode) {
 
 function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = false } = {}) {
   const timestamp = Number.isFinite(ts) ? ts : Date.now();
-  if (!dm) {
-    renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
-  }
+  if (!dm) renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
   const line = document.createElement('li');
-  const timeEl = document.createElement('time');
-  timeEl.className = 'chat-time';
-  timeEl.dateTime = new Date(timestamp).toISOString();
-  timeEl.dataset.ts = String(timestamp);
-  timeEl.textContent = formatChatTime(timestamp);
-
-  const isIncomingDm = Boolean(dm && (!self || id !== self.id));
-  const contentContainer = isIncomingDm ? document.createElement('div') : line;
-  if (isIncomingDm) {
-    contentContainer.className = 'chat-line-body';
-  }
-  contentContainer.append(timeEl);
-
-  if (dm) {
-    line.classList.add('chat-dm');
-    line.dataset.dm = 'true';
-    const badge = document.createElement('span');
-    badge.className = 'chat-dm-badge';
-    if (self && id === self.id) {
-      badge.dataset.dmDir = 'out';
-      badge.dataset.dmPeer = toName ?? '';
-      badge.textContent = t('chat.dmBadgeTo', { name: toName ?? '' });
-    } else {
-      badge.dataset.dmDir = 'in';
-      badge.textContent = t('chat.dmBadgeFrom');
-    }
-    contentContainer.append(badge);
-  }
-
-  const handleIncomingDmReply = () => {
-    if (!id || !others.has(id) || blockedPeers.has(id)) return;
-    startDirectMessage(id);
-  };
-
-  if (isIncomingDm) {
-    line.classList.add('chat-dm-in');
-    const authorBtn = document.createElement('button');
-    authorBtn.type = 'button';
-    authorBtn.className = 'chat-author-btn';
-    authorBtn.dataset.dmSenderId = id ?? '';
-    authorBtn.dataset.dmSenderName = name ?? '';
-    authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
-    authorBtn.style.setProperty('--avatar-color', color);
-    authorBtn.append(document.createTextNode(name ?? ''));
-    authorBtn.addEventListener('click', handleIncomingDmReply);
-    contentContainer.append(authorBtn, document.createTextNode(': '));
-  } else {
-    const author = document.createElement('strong');
-    author.textContent = name;
-    author.style.setProperty('--avatar-color', color);
-    contentContainer.append(author, document.createTextNode(': '));
-  }
-
   const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
-  const triggerMentionOrPublicFeedback = (isSelfMention) => {
-    if (!isRemoteLive) return;
-    if (!chatBody.hidden && !dm && isSelfMention) {
-      announcer.announcePolite(t('chat.mentionAnnounce', { name: name ?? '' }));
-    }
-    if (!dm && chatAlertsEnabled && !quietMode) {
-      if (isSelfMention) {
-        cocoAudio.playChatAlert('mention');
-      } else if (chatBody.hidden) {
-        cocoAudio.playChatAlert('public');
+  const payload = { id, name, color, text, timestamp, dm, toName, isRemoteLive };
+  const ctx = {
+    selfId: self?.id,
+    selfName: self?.name ?? '',
+    others,
+    blockedPeers,
+    t,
+    formatChatTime,
+    onReply: startDirectMessage,
+    onFeedback(hasSelfMention) {
+      if (!chatBody.hidden && (dm || hasSelfMention)) {
+        announcer.announcePolite(
+          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
+        );
       }
-    }
+      if (chatAlertsEnabled && !quietMode) {
+        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        if (kind) cocoAudio.playChatAlert(kind);
+      }
+    },
   };
-
-  const activeNames = [];
-  for (const peer of others.values()) {
-    if (peer?.name) activeNames.push(peer.name);
-  }
-  const selfName = self?.name ?? '';
-  let formatReady = false;
-  let hasSelfMention = false;
   if (chatFormatMod) {
-    formatReady = true;
-    const formatted = chatFormatMod.tokenizeChatText(text, { selfName, activeNames });
-    hasSelfMention = formatted.hasSelfMention;
-    contentContainer.append(chatFormatMod.renderChatTokens(formatted.tokens, document));
+    chatFormatMod.populateChatLine(line, payload, ctx);
   } else {
-    const textSpan = document.createElement('span');
-    textSpan.append(document.createTextNode(text));
-    contentContainer.append(textSpan);
+    line.textContent = `${name ?? ''}: ${text}`;
     void ensureChatFormat().then((mod) => {
-      if (!mod || !textSpan.isConnected) return;
-      const formatted = mod.tokenizeChatText(text, { selfName, activeNames });
-      textSpan.replaceChildren(mod.renderChatTokens(formatted.tokens, document));
-      triggerMentionOrPublicFeedback(formatted.hasSelfMention);
+      if (mod && line.isConnected) mod.populateChatLine(line, payload, ctx);
     });
-  }
-
-  if (isIncomingDm) {
-    const replyBtn = document.createElement('button');
-    replyBtn.type = 'button';
-    replyBtn.className = 'chat-reply-btn';
-    replyBtn.dataset.dmSenderId = id ?? '';
-    replyBtn.dataset.dmSenderName = name ?? '';
-    replyBtn.textContent = t('chat.reply');
-    replyBtn.setAttribute('aria-label', t('chat.replyAria', { name: name ?? '' }));
-    replyBtn.addEventListener('click', handleIncomingDmReply);
-    line.append(contentContainer, replyBtn);
   }
 
   chatLog.append(line);
@@ -3648,18 +3559,9 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
   } else if (bubbleTarget === 'local') {
     world.showLocalBubble(text, 'chat');
   }
-  if (isRemoteLive) {
-    if (chatBody.hidden) {
-      unreadCount += 1;
-      updateUnread();
-    } else if (dm) {
-      announcer.announcePolite(t('chat.dmReceivedAnnounce', { name: name ?? '' }));
-    }
-    if (dm) {
-      if (chatAlertsEnabled && !quietMode) cocoAudio.playChatAlert('dm');
-    } else if (formatReady) {
-      triggerMentionOrPublicFeedback(hasSelfMention);
-    }
+  if (isRemoteLive && chatBody.hidden) {
+    unreadCount += 1;
+    updateUnread();
   }
 }
 

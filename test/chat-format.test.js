@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { renderChatTokens, tokenizeChatText } from '../src/chat-format.js';
+import {
+  populateChatLine,
+  refreshChatLogLocale,
+  renderChatTokens,
+  tokenizeChatText,
+} from '../src/chat-format.js';
 
 function createFakeDocument() {
   class FakeNode {
@@ -10,18 +15,62 @@ function createFakeDocument() {
       this.children = [];
       this.dataset = {};
       this.className = '';
+      this.attributes = {};
+      this.listeners = {};
+      this.style = {
+        props: {},
+        setProperty(name, value) {
+          this.props[name] = value;
+        },
+      };
+      this.classList = {
+        add: (...cls) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cls) set.add(c);
+          this.className = [...set].join(' ');
+        },
+      };
       this.href = '';
       this.target = '';
       this.rel = '';
       this.text = '';
+      this.textContent = '';
       this.innerHTMLUsed = false;
     }
     set innerHTML(_val) {
       this.innerHTMLUsed = true;
       throw new Error('innerHTML must never be used for chat rendering');
     }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    }
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    }
+    replaceChildren(...items) {
+      this.children = [];
+      this.append(...items);
+    }
     append(...items) {
       for (const item of items) this.children.push(item);
+    }
+    querySelectorAll(selector) {
+      const results = [];
+      const match = (node) => {
+        const classes = (node.className || '').split(/\s+/).filter(Boolean);
+        if (selector === '.chat-time[data-ts]') {
+          return classes.includes('chat-time') && node.dataset.ts !== undefined;
+        }
+        return classes.includes(selector.slice(1));
+      };
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          if (match(child)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
     }
   }
   return {
@@ -153,4 +202,88 @@ test('renderChatTokens builds safe DOM nodes with no innerHTML and proper link/m
   assert.equal(frag.children[3].target, '_blank');
   assert.equal(frag.children[3].rel, 'noopener noreferrer');
   assert.equal(frag.children[3].children[0].text, 'https://coco.plaza/agenda');
+});
+
+test('populateChatLine renders incoming DM with clickable author, Reply button, and refreshChatLogLocale updates labels', () => {
+  const doc = createFakeDocument();
+  const chatLog = doc.createElement('ul');
+  const line = doc.createElement('li');
+  chatLog.append(line);
+
+  const others = new Map([['peer-2', { id: 'peer-2', name: 'Elena' }]]);
+  const blockedPeers = new Set();
+  const replies = [];
+  const feedbacks = [];
+
+  const enDict = {
+    'chat.dmBadgeFrom': 'DM',
+    'chat.reply': 'Reply',
+    'chat.replyAria': 'Reply to {name}',
+  };
+  const koDict = {
+    'chat.dmBadgeFrom': '귓속말',
+    'chat.reply': '답장',
+    'chat.replyAria': '{name}에게 답장',
+  };
+  const makeT =
+    (dict) =>
+    (key, vars = {}) =>
+      (dict[key] ?? key).replace('{name}', vars.name ?? '');
+
+  populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#ff9900',
+      text: 'Meet @Alex at https://coco.plaza',
+      timestamp: 1_700_000_000_000,
+      dm: true,
+      isRemoteLive: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others,
+      blockedPeers,
+      t: makeT(enDict),
+      formatChatTime: (_ts, locale = 'en') => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+      onReply: (id) => replies.push(id),
+      onFeedback: (hasSelfMention) => feedbacks.push(hasSelfMention),
+      doc,
+    },
+  );
+
+  assert.equal(line.dataset.dm, 'true');
+  assert.match(line.className, /\bchat-dm\b/);
+  assert.match(line.className, /\bchat-dm-in\b/);
+  assert.deepEqual(feedbacks, [true]);
+
+  const replyBtns = chatLog.querySelectorAll('.chat-reply-btn');
+  const authorBtns = chatLog.querySelectorAll('.chat-author-btn');
+  assert.equal(replyBtns.length, 1);
+  assert.equal(authorBtns.length, 1);
+  assert.equal(replyBtns[0].textContent, 'Reply');
+  assert.equal(replyBtns[0].attributes['aria-label'], 'Reply to Elena');
+
+  replyBtns[0].listeners.click();
+  authorBtns[0].listeners.click();
+  assert.deepEqual(replies, ['peer-2', 'peer-2']);
+
+  // Blocked sender should not trigger reply
+  blockedPeers.add('peer-2');
+  replyBtns[0].listeners.click();
+  assert.deepEqual(replies, ['peer-2', 'peer-2']);
+
+  // Locale refresh updates time, DM badge, Reply button, and author aria-label
+  refreshChatLogLocale(chatLog, {
+    t: makeT(koDict),
+    formatChatTime: (_ts, locale) => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+    locale: 'ko',
+  });
+  assert.equal(chatLog.querySelectorAll('.chat-time[data-ts]')[0].textContent, '오후 1:00');
+  assert.equal(chatLog.querySelectorAll('.chat-dm-badge')[0].textContent, '귓속말');
+  assert.equal(replyBtns[0].textContent, '답장');
+  assert.equal(replyBtns[0].attributes['aria-label'], 'Elena에게 답장');
+  assert.equal(authorBtns[0].attributes['aria-label'], 'Elena에게 답장');
 });
