@@ -1356,6 +1356,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setRiding(active) {
       riding = Boolean(active);
     },
+    getBeaconHost() {
+      return { scene, camera, getViewport: () => ({ width, height }) };
+    },
     setLocalPlayer(player) {
       localAvatar?.dispose();
       localAvatar = player ? createCharacter(scene, names, player) : null;

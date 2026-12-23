@@ -582,6 +582,12 @@
 
         <div class="hud-stack">
           <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
+          <div id="wayfinding-pill" class="wayfinding-pill plaque" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
+            <span class="wayfinding-dot" aria-hidden="true"></span>
+            <span id="wayfinding-text" class="wayfinding-text"></span>
+            <button id="wayfinding-jump" type="button" class="wayfinding-btn wayfinding-jump" data-i18n="teleport.jumpTo" hidden>Jump to</button>
+            <button id="wayfinding-action" type="button" class="wayfinding-btn wayfinding-action" data-i18n="wayfinding.clear">Clear</button>
+          </div>
           <div id="solo-welcome-banner" class="solo-welcome-banner plaque" role="region" aria-label="Solo room welcome" data-i18n-aria-label="solo.bannerRegionAria" hidden>
             <div class="solo-welcome-copy">
               <p class="solo-welcome-title" data-i18n="solo.welcomeTitle">You are the first visitor here</p>
@@ -686,6 +692,12 @@
       </div>
 
       <span class="reticle" aria-hidden="true"></span>
+      <div id="waypoint-edge-arrow" class="waypoint-edge-arrow" aria-hidden="true" hidden>
+        <span class="waypoint-edge-chevron" aria-hidden="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12m0 0-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span id="waypoint-edge-distance" class="waypoint-edge-distance"></span>
+      </div>
       <section id="nav-pad" class="nav-pad plaque" aria-label="Navigation pad" data-i18n-aria-label="navPad.ariaLabel" hidden>
         <header class="nav-pad-header">
           <span class="eyebrow" data-i18n="navPad.title">NAVIGATION PAD</span>
@@ -811,6 +823,7 @@
                     <p id="map-detail-extra" class="map-detail-extra" hidden></p>
                   </div>
                   <div class="map-detail-actions">
+                    <button id="map-detail-follow" type="button" class="map-follow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
                     <button id="map-detail-warp" type="button" class="map-warp-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
                     <button id="map-detail-waypoint" type="button" class="map-waypoint-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
                   </div>

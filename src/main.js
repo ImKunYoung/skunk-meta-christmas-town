@@ -7,6 +7,7 @@ import {
 } from '../shared/invite.js';
 import {
   benches,
+  canStand,
   events,
   findStandableOffset,
   loadDistrict,
@@ -653,6 +654,8 @@ let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
 let sitting = false;
 let photoMode = false;
 let photoCapturing = false;
+let wayfinding = null;
+let wayfindingPromise = null;
 let gymReps = 0;
 let candlesLit = 0;
 let marketSamples = 0;
@@ -874,6 +877,7 @@ function applyLocale() {
     emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
   }
   renderConnectionBanner();
+  wayfinding?.refreshLocale?.();
   lastPromptKey = '';
   lastEtaText = '';
   if (self) {
@@ -1771,6 +1775,7 @@ function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = 
   const peer = others.get(id);
   if (blocked) {
     world.clearBubble?.(id);
+    wayfinding?.handlePeerBlocked(id);
     if (chatTarget && chatTarget.id === id) {
       const targetName = peer?.name ?? chatTarget.name;
       clearChatTarget();
@@ -2462,6 +2467,7 @@ function triggerInteraction() {
 
   if (act.type === 'board') {
     const b = act.boardable;
+    wayfinding?.stopFollowing({ reason: 'transit', silent: true });
     sitting = false;
     world.setSitting(false);
     manualSelectionId = null;
@@ -2526,6 +2532,7 @@ function triggerInteraction() {
   }
 
   if (act.type === 'bench') {
+    wayfinding?.stopFollowing({ reason: 'sit', silent: true });
     sitting = true;
     world.setSitting(true, act.bench.yaw);
     self.angle = act.bench.yaw;
@@ -2663,6 +2670,18 @@ function ensureDistrictMap() {
           },
           onWaypointReached: (target) => {
             showToast(t('toast.waypointReachedTitle'), target.title);
+            announcer.announcePolite(t('wayfinding.arrivedAnnounce', { title: target.title }));
+          },
+          onWaypointChange: (next) => {
+            if (wayfinding) {
+              wayfinding.handleWaypointChange(next);
+            } else if (next) {
+              void ensureWayfinding().then((wf) => wf?.handleWaypointChange(next));
+            }
+          },
+          isFollowingVisitor: (id) => Boolean(wayfinding?.isFollowing(id)),
+          onToggleFollow: (id) => {
+            void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
           },
           onTeleport: requestTeleport,
           announcer,
@@ -2729,6 +2748,7 @@ const photoModeController = createPhotoModeController({
       updateCameraUI();
     }
     document.body.classList.toggle('photo-mode', photoMode);
+    wayfinding?.setPhotoMode?.(photoMode);
     syncVoiceRangeHalo();
     updatePhotoUI();
   },
@@ -2939,32 +2959,68 @@ function areaFor(player, own = false) {
     : localizeRegion(area).location || t('hud.exploringDistrict');
 }
 
-function locateVisitor(id) {
-  if (!self) return;
-  const target = others.get(id);
-  if (!target) return;
-  const dx = target.x - self.x;
-  const dn = target.north - self.north;
-  const distance = Math.round(Math.hypot(dx, dn));
-  const deltaFloor = target.floor - self.floor;
-  const elevation =
-    Math.abs(deltaFloor) < 0.8
-      ? t('locate.sameLevel')
-      : deltaFloor > 0
-        ? t('locate.above', { meters: Math.abs(deltaFloor).toFixed(1) })
-        : t('locate.below', { meters: Math.abs(deltaFloor).toFixed(1) });
-  const area = areaFor(target, false);
-
-  const nextYaw = world.faceToward(self.x, self.north, target.x, target.north);
-  if (self.angle !== nextYaw) {
-    self.angle = nextYaw;
-    dirty = true;
+function ensureWayfinding() {
+  if (wayfinding) return Promise.resolve(wayfinding);
+  if (!wayfindingPromise) {
+    wayfindingPromise = import('./wayfinding.js')
+      .then(({ createWayfindingController }) => {
+        wayfinding = createWayfindingController({
+          getSelf: () => self,
+          getOthers: () => others,
+          blockedPeers,
+          getWorld: () => world,
+          getDistrictMap: () => districtMap,
+          ensureDistrictMap,
+          isPhotoMode: () => photoMode,
+          isRiding: () => Boolean(riding),
+          isSitting: () => sitting,
+          clearSitting: () => {
+            sitting = false;
+            world.setSitting(false);
+          },
+          areaFor,
+          showToast,
+          announcer,
+          requestTeleport,
+          onFollowUIUpdate: () => {
+            for (const [id, row] of rosterRows) {
+              const peer = id === self?.id ? self : others.get(id);
+              if (peer) updateRosterRowVoice(row, peer);
+            }
+          },
+          onAngleChanged: (nextYaw) => {
+            if (self && self.angle !== nextYaw) {
+              self.angle = nextYaw;
+              dirty = true;
+            }
+          },
+          onPlaceUpdate: updatePlace,
+        });
+        return wayfinding;
+      })
+      .catch((error) => {
+        wayfindingPromise = null;
+        console.error('Could not load wayfinding:', error);
+        return null;
+      });
   }
-  updatePlace();
-  showToast(
-    t('toast.locatingTitle', { name: target.name }),
-    t('toast.locatingDetail', { area, distance, elevation }),
-  );
+  return wayfindingPromise;
+}
+
+function locateVisitor(id) {
+  if (wayfinding) {
+    wayfinding.locateVisitor(id);
+  } else {
+    void ensureWayfinding().then((wf) => wf?.locateVisitor(id));
+  }
+}
+
+function toggleFollowVisitor(id) {
+  if (wayfinding) {
+    wayfinding.toggleFollow(id);
+  } else {
+    void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
+  }
 }
 
 function presenceLabelFor(effective) {
@@ -3113,6 +3169,19 @@ function updateRosterRowVoice(row, player) {
     row.locateBtn.textContent = t('hud.locate');
     row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
   }
+  const followingPeer = Boolean(!own && wayfinding?.isFollowing(player.id));
+  row.item.dataset.following = String(followingPeer);
+  if (row.followBtn) {
+    row.followBtn.hidden = !canLocate;
+    row.followBtn.setAttribute('aria-pressed', String(followingPeer));
+    row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
+    row.followBtn.setAttribute(
+      'aria-label',
+      followingPeer
+        ? t('follow.activeAria', { name: player.name })
+        : t('follow.actionAria', { name: player.name }),
+    );
+  }
   if (row.jumpBtn) {
     row.jumpBtn.hidden = blocked;
     row.jumpBtn.disabled = !canJump;
@@ -3252,6 +3321,7 @@ function visitorRow(player, own) {
   let muteLabel = null;
   let blockButton = null;
   let locateBtn = null;
+  let followBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
   let volumeRow = null;
@@ -3272,6 +3342,14 @@ function visitorRow(player, own) {
     locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
     locateBtn.addEventListener('click', () => locateVisitor(player.id));
 
+    followBtn = document.createElement('button');
+    followBtn.type = 'button';
+    followBtn.className = 'roster-action roster-follow';
+    followBtn.setAttribute('aria-pressed', 'false');
+    followBtn.textContent = t('follow.action');
+    followBtn.setAttribute('aria-label', t('follow.actionAria', { name: player.name }));
+    followBtn.addEventListener('click', () => toggleFollowVisitor(player.id));
+
     jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
     jumpBtn.className = 'roster-action roster-jump';
@@ -3291,7 +3369,7 @@ function visitorRow(player, own) {
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
-    socialActionsRow.append(locateBtn, jumpBtn, messageBtn);
+    socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn);
 
     quietNote = document.createElement('p');
     quietNote.className = 'roster-quiet-note';
@@ -3376,6 +3454,7 @@ function visitorRow(player, own) {
     muteLabel,
     blockButton,
     locateBtn,
+    followBtn,
     jumpBtn,
     messageBtn,
     volumeRow,
@@ -3993,6 +4072,7 @@ function showConnectionBanner(
 
 function resetSessionState({ preserveCameraMode = false } = {}) {
   others.clear();
+  wayfinding?.reset();
   world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
   riding = null;
   sitting = false;
@@ -4018,6 +4098,7 @@ function arrive(packet, options = false) {
   const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
   const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
   stopOccupancyPolling();
+  void ensureWayfinding();
   resumeToken = packet.resumeToken ?? null;
   const assignedRoomId =
     typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : activeRoomId;
@@ -4584,6 +4665,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.north = packet.north;
           remote.floor = packet.floor;
           remote.angle = packet.angle;
+          wayfinding?.handleRemoteMove(remote);
           scheduleRosterRefresh();
           districtMap?.markVisitorDirty(packet.id);
         }
@@ -4601,6 +4683,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.north = entry.north;
           remote.floor = entry.floor;
           remote.angle = entry.angle;
+          wayfinding?.handleRemoteMove(remote);
           world.update(entry);
           updated = true;
         }
@@ -4629,6 +4712,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         const departed = others.get(packet.id);
         others.delete(packet.id);
         world.remove(packet.id);
+        wayfinding?.handlePeerLeft(packet.id);
         if (chatTarget && chatTarget.id === packet.id) {
           const departedName = departed?.name ?? chatTarget.name;
           clearChatTarget();
@@ -4646,6 +4730,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         break;
       case 'teleport': {
         if (!self) break;
+        wayfinding?.stopFollowing({ reason: 'teleport', silent: true });
         riding = null;
         world.setRiding(false);
         lastRideMoveHintAt = -Infinity;
@@ -5210,6 +5295,17 @@ function handleExtraShortcutKeyDown(event) {
     clearChatTarget();
     return true;
   }
+  if (
+    event.key === 'Escape' &&
+    wayfinding?.isFollowingAny() &&
+    !overlayManager.hasOpenOverlay() &&
+    !isControlsHelpOpen() &&
+    !isEditableTarget(event.target)
+  ) {
+    event.preventDefault();
+    wayfinding.stopFollowing({ reason: 'escape' });
+    return true;
+  }
   if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
@@ -5630,7 +5726,12 @@ function walk(dt, time) {
     Number(keys.has('KeyD') || navInput.held.has('strafe-right')) -
     Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
   const hasManualMove = Boolean(forward || right || stick?.speed);
-  if (hasManualMove) navInput.pendingWalk = null;
+  if (hasManualMove) {
+    navInput.pendingWalk = null;
+  }
+  if ((hasManualMove || navInput.pendingWalk) && wayfinding?.isFollowingAny()) {
+    wayfinding.stopFollowing({ reason: 'manual' });
+  }
   if (dt && (hasManualMove || navInput.pendingWalk)) {
     if (sitting) {
       sitting = false;
@@ -5679,6 +5780,27 @@ function walk(dt, time) {
     } else if (!hasManualMove) {
       navInput.pendingWalk = null;
     }
+  } else if (dt && wayfinding?.isFollowingAny() && !sitting) {
+    wayfinding.stepFollow({
+      dt,
+      time,
+      moveFloor,
+      canStand,
+      walkSpeed: WALK_SPEED,
+      runSpeed: RUN_SPEED,
+      onStepMoved: ({ x: x1, north: n1, floor: nextFloor, yaw: nextYaw, moved, running }) => {
+        self.x = x1;
+        self.north = n1;
+        self.floor = nextFloor;
+        world.setYaw(nextYaw);
+        self.angle = nextYaw;
+        lookController.syncAimMarker();
+        dirty = true;
+        markLocalActivity({ throttle: true });
+        positionDirty = true;
+        cocoAudio.stepMovement(moved, place, running);
+      },
+    });
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
     const { x, north, angle } = self;
@@ -5742,6 +5864,7 @@ function tick(time) {
     },
     checkInteractions,
   });
+  wayfinding?.syncFrame(time / 1_000);
   rafId = requestAnimationFrame(tick);
 }
 
