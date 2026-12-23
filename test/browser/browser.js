@@ -636,7 +636,9 @@ async function assertNarrowSettingsMenuLabels(page, { touch }) {
       // On phones <=520px the Quiet/Camera/Photo top-bar toggles are folded into Settings
       // (display:none), so their labels have no box at all instead of a 1px clipped box.
       const foldedIntoPhoneSettings =
-        (selector === '#quiet-label' || selector === '#camera-label' || selector === '#photo-label') &&
+        (selector === '#quiet-label' ||
+          selector === '#camera-label' ||
+          selector === '#photo-label') &&
         box === null;
       assert.ok(
         foldedIntoPhoneSettings || (box && box.width <= 1.5 && box.height <= 1.5),
