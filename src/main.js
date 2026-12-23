@@ -1437,10 +1437,22 @@ const MIC_RECOVERY_GUIDES = {
   'voice.unsupported': 'voice.unsupportedGuide',
 };
 
+function hideMicRecovery() {
+  const active = document.activeElement;
+  if (!micRecovery.hidden && active && micRecovery.contains(active)) {
+    if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
+      micButton.focus({ preventScroll: true });
+    } else {
+      focusWorld();
+    }
+  }
+  micRecovery.hidden = true;
+}
+
 function renderMicStatus() {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
-    micRecovery.hidden = true;
+    hideMicRecovery();
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -1455,19 +1467,23 @@ function renderMicStatus() {
       micStatus.textContent = '';
       micRecoveryTitle.textContent = activeMicMessage;
       micRecoverySteps.textContent = steps;
-      micRetryButton.hidden = micMessageKey === 'voice.unsupported';
+      const hideRetry = micMessageKey === 'voice.unsupported';
+      if (hideRetry && document.activeElement === micRetryButton) {
+        micDismissButton.focus({ preventScroll: true });
+      }
+      micRetryButton.hidden = hideRetry;
       micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
       micRecovery.hidden = false;
       announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
       return;
     }
-    micRecovery.hidden = true;
+    hideMicRecovery();
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
-  micRecovery.hidden = true;
+  hideMicRecovery();
   if (micState === 'on') {
     const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
