@@ -6,6 +6,72 @@ function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
 }
 
+export function normalizeSearchQuery(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+export function matchesSearchFields(query, fields) {
+  const normalized = normalizeSearchQuery(query);
+  if (!normalized) return true;
+  for (const field of fields) {
+    if (typeof field === 'string' && field.toLowerCase().includes(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function districtSearchFields(rawDistrict) {
+  if (!rawDistrict) return [];
+  const en = localizeRegion(rawDistrict, 'en');
+  const ko = localizeRegion(rawDistrict, 'ko');
+  return [rawDistrict, en.location, en.caption, ko.location, ko.caption];
+}
+
+export function matchesSpotSearch(spot, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeSpot(spot, 'en');
+  const ko = localizeSpot(spot, 'ko');
+  return matchesSearchFields(query, [
+    spot?.name,
+    en?.name,
+    ko?.name,
+    ...districtSearchFields(spot?.district),
+  ]);
+}
+
+export function matchesEventSearch(ev, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeEvent(ev, 'en');
+  const ko = localizeEvent(ev, 'ko');
+  return matchesSearchFields(query, [
+    ev?.title,
+    en?.title,
+    ko?.title,
+    ...districtSearchFields(ev?.district),
+  ]);
+}
+
+export function matchesStationSearch(station, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  return matchesSearchFields(query, [
+    station?.name,
+    localizeStation(station, 'en'),
+    localizeStation(station, 'ko'),
+    ...districtSearchFields(station?.district),
+  ]);
+}
+
+export function matchesVisitorSearch(visitor, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  return matchesSearchFields(query, [visitor?.name, ...districtSearchFields(visitor?.district)]);
+}
+
+export function resolveJournalEmptyKey({ undiscoveredOnly = false, hasSearchQuery = false } = {}) {
+  if (hasSearchQuery) return 'map.searchNoMatches';
+  return undiscoveredOnly ? 'map.journalAllDiscovered' : 'map.journalNoMatches';
+}
+
 function localizedCategoryLabel(category) {
   return t(`map.category.${category}`);
 }
@@ -170,6 +236,8 @@ export function createDistrictMap({
 
   const tabJournalBtn = get('map-tab-journal');
   const tabVisitorsBtn = get('map-tab-visitors');
+  const mapSearchInput = get('map-search');
+  const mapSearchClearBtn = get('map-search-clear');
   const panelJournal = get('map-panel-journal');
   const panelVisitors = get('map-panel-visitors');
   const landmarkCountEl = get('journal-landmark-count');
@@ -201,6 +269,7 @@ export function createDistrictMap({
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
   let undiscoveredOnly = false;
+  let searchQuery = '';
   let selectedPin = null; // { kind: 'spot'|'transit'|'visitor'|'event', id, title, x, north, floor, district, ... }
   let waypoint = null; // { kind, id, title, x, north, floor }
   let zoom = 1;
@@ -421,13 +490,17 @@ export function createDistrictMap({
   }
 
   function updatePinStates() {
+    const hasSearch = searchQuery.length > 0;
     for (const s of enrichedSpots) {
       const el = spotPinEls.get(s.id);
       if (!el) continue;
       el.classList.toggle('is-discovered', discoveredSpots.has(s.id));
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
-      const visible = activeFilter === 'all' || activeFilter === s.category;
+      const visible =
+        (activeFilter === 'all' || activeFilter === s.category) &&
+        matchesSpotSearch(s, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     for (const p of platforms) {
@@ -437,14 +510,26 @@ export function createDistrictMap({
         'is-selected',
         selectedPin?.kind === 'transit' && selectedPin.id === p.id,
       );
-      const visible = activeFilter === 'all' || activeFilter === 'transit';
+      const visible =
+        (activeFilter === 'all' || activeFilter === 'transit') &&
+        matchesStationSearch(p, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
+    const others = getOthers();
     for (const el of modalVisitorsLayer.children) {
-      setPinInteractive(el, visitorsVisible);
+      const player = others.get(el.getAttribute('data-visitor-id'));
+      const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+      const pinVisible =
+        visitorsVisible &&
+        (!player ||
+          matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
+      el.classList.toggle('is-dimmed', !pinVisible);
+      el.classList.toggle('is-search-match', hasSearch && pinVisible);
+      setPinInteractive(el, pinVisible);
     }
   }
 
@@ -747,18 +832,28 @@ export function createDistrictMap({
 
     // Update expanded map modal visitor pins (non-flipped -> y = -north)
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+    const hasSearch = searchQuery.length > 0;
     modalVisitorsLayer.replaceChildren();
     for (const player of others.values()) {
+      const rawDistrict = districtOf(player.x, player.north, player.floor);
+      const pinVisible =
+        visitorsVisible &&
+        matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery);
       const g = svgEl('g', {
         class: 'map-pin visitor-pin',
         transform: `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`,
         'data-category': 'visitors',
         'data-visitor-id': player.id,
         role: 'button',
-        tabindex: visitorsVisible ? '0' : '-1',
-        'aria-label': `${player.name}, ${localizedDistrict(districtOf(player.x, player.north, player.floor))}`,
+        tabindex: pinVisible ? '0' : '-1',
+        'aria-label': `${player.name}, ${localizedDistrict(rawDistrict)}`,
       });
-      if (!visitorsVisible) g.setAttribute('aria-hidden', 'true');
+      if (!pinVisible) {
+        g.setAttribute('aria-hidden', 'true');
+        g.classList.add('is-dimmed');
+      } else if (hasSearch) {
+        g.classList.add('is-search-match');
+      }
       if (selectedPin?.kind === 'visitor' && selectedPin.id === player.id) {
         g.classList.add('is-selected');
       }
@@ -814,8 +909,16 @@ export function createDistrictMap({
         district: districtOf(p.x, p.north, p.floor),
       });
     }
-    const groups = groupByDistrict(all, (p) => p.district);
+    const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
+    const groups = groupByDistrict(filtered, (p) => p.district);
     visitorsList.replaceChildren();
+    if (groups.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'journal-empty';
+      empty.textContent = t(searchQuery ? 'map.visitorsNoMatches' : 'map.journalNoMatches');
+      visitorsList.append(empty);
+      return;
+    }
     for (const group of groups) {
       const section = document.createElement('div');
       section.className = 'sidebar-group';
@@ -904,6 +1007,11 @@ export function createDistrictMap({
         const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
         if (found) return false;
       }
+      if (searchQuery) {
+        return isLandmarks
+          ? matchesSpotSearch(item, searchQuery)
+          : matchesEventSearch(item, searchQuery);
+      }
       return true;
     });
 
@@ -911,9 +1019,9 @@ export function createDistrictMap({
     if (filtered.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'journal-empty';
-      empty.textContent = undiscoveredOnly
-        ? t('map.journalAllDiscovered')
-        : t('map.journalNoMatches');
+      empty.textContent = t(
+        resolveJournalEmptyKey({ undiscoveredOnly, hasSearchQuery: Boolean(searchQuery) }),
+      );
       journalList.append(empty);
       return;
     }
@@ -1248,6 +1356,34 @@ export function createDistrictMap({
 
   tabJournalBtn.addEventListener('click', () => setTab('journal'));
   tabVisitorsBtn.addEventListener('click', () => setTab('visitors'));
+
+  function setSearchQuery(nextValue) {
+    searchQuery = normalizeSearchQuery(nextValue);
+    if (mapSearchInput && mapSearchInput.value !== nextValue) {
+      mapSearchInput.value = nextValue;
+    }
+    if (mapSearchClearBtn) {
+      mapSearchClearBtn.hidden = searchQuery.length === 0;
+    }
+    updatePinStates();
+    if (activeTab === 'journal') renderJournalSidebar();
+    else renderVisitorsSidebar();
+  }
+
+  mapSearchInput?.addEventListener('input', () => {
+    setSearchQuery(mapSearchInput.value);
+  });
+  mapSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchQuery) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchQuery('');
+    }
+  });
+  mapSearchClearBtn?.addEventListener('click', () => {
+    setSearchQuery('');
+    mapSearchInput?.focus();
+  });
 
   journalViewLandmarksBtn.addEventListener('click', () => {
     if (journalView === 'landmarks') return;

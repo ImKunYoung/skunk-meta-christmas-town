@@ -335,6 +335,14 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       name: '#touch-mode-toggle',
       re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
     },
+    {
+      name: '#roster-search',
+      re: /<input[^>]*id="roster-search"[^>]*data-i18n-placeholder="roster\.searchPlaceholder"[^>]*data-i18n-aria-label="roster\.searchAria"/,
+    },
+    {
+      name: '#map-search',
+      re: /<input[^>]*id="map-search"[^>]*data-i18n-placeholder="map\.searchPlaceholder"[^>]*data-i18n-aria-label="map\.searchAria"/,
+    },
   ];
   for (const { name, re } of requiredElementPatterns) {
     assert.match(html, re, `Expected i18n binding on ${name} in index.html`);

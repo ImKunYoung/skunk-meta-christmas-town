@@ -215,6 +215,28 @@ input::placeholder { color: #a993aa; opacity: 1; }
   margin-top: 6px; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--glass);
   box-shadow: 0 10px 28px #0b082480;
 }
+.search-field { position: relative; display: flex; align-items: center; }
+.search-field-icon {
+  position: absolute; left: 9px; width: 15px; height: 15px; color: #a08e7a; pointer-events: none; flex: none;
+}
+.search-field-input {
+  width: 100%; min-width: 0; padding: 7px 30px; border-radius: 8px; font-size: 12px;
+  background: #17101f; color: #ebdef4; border: 1px solid #534434b3;
+  transition: border-color .15s, box-shadow .15s;
+}
+.search-field-input::placeholder { color: #a08e7a; opacity: 0.92; }
+.search-field-input:focus { border-color: #f59e0b; box-shadow: 0 0 0 1px #f59e0b66; }
+.search-field-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-field-clear {
+  position: absolute; right: 5px; width: 22px; height: 22px; border: 0; border-radius: 5px;
+  background: transparent; color: #a08e7a; display: grid; place-items: center; padding: 0;
+  transition: color .15s, background .15s;
+}
+.search-field-clear:hover { color: #ebdef4; background: #3a314299; }
+.search-field-clear svg { width: 13px; height: 13px; }
+.roster-search { margin-bottom: 7px; }
+.roster-search .search-field-input { padding: 6px 28px; font-size: 11.5px; }
+.roster-empty { margin: 8px 4px 4px; font-size: 11.5px; color: #b8a6c8; text-align: center; }
 #roster {
   max-height: min(32vh, 260px); overflow: auto; padding: 0; margin: 0; list-style: none;
 }
@@ -804,7 +826,7 @@ body.in-world .webgl-notice { top: 76px; }
   opacity: 0; transition: opacity .15s;
 }
 .map-pin:hover .pin-label, .map-pin:focus-visible .pin-label, .map-pin.is-selected .pin-label,
-.transit-pin .pin-label { opacity: 0.96; }
+.map-pin.is-search-match .pin-label, .transit-pin .pin-label { opacity: 0.96; }
 
 .transit-pin .pin-shape { fill: #f59e0b; stroke: #120b1a; stroke-width: 1.5; }
 .transit-pin.cable-pin .pin-shape { fill: #e879f9; }
@@ -816,6 +838,7 @@ body.in-world .webgl-notice { top: 76px; }
 .landmark-pin .pin-dot { fill: #ebdef4; stroke: #a08e7a; stroke-width: 1.8; }
 .landmark-pin.is-discovered .pin-dot { fill: #ffc174; stroke: #f59e0b; }
 .landmark-pin.is-selected .pin-halo { opacity: 0.28; }
+.landmark-pin.is-search-match .pin-halo { opacity: 0.24; }
 .landmark-pin.is-selected .pin-dot { stroke: #fff4dd; stroke-width: 2.4; }
 
 .visitor-pin .visitor-dot { stroke: #120b1a; stroke-width: 1.6; }
@@ -918,6 +941,7 @@ body.in-world .webgl-notice { top: 76px; }
 }
 .map-tab-btn:hover { color: #ebdef4; }
 .map-tab-btn.is-active { color: #ffc174; border-bottom-color: #ffc174; font-weight: 600; }
+.map-sidebar-search { padding: 12px 16px; border-bottom: 1px solid #53443466; flex: none; }
 
 .map-sidebar-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; gap: 12px; }
 .journal-progress { display: flex; flex-direction: column; gap: 10px; flex: none; }
