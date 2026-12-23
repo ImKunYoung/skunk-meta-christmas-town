@@ -7,8 +7,10 @@ import {
   boxGeo,
   buildCalaveraRig,
   cheekMat,
+  createInstancedBatcher,
   eyeMat,
   headGeo,
+  makePieceMatrix,
   pantsMat,
   projectNameplate,
   shoeMat,
@@ -1285,4 +1287,135 @@ test('positionNameplate does not cache zero dimensions and preserves fallback an
     // maxX = 1280 - 8 - 80 = 1192
     assert.equal(label.style.transform, 'translate3d(1192px,712px,0) translate(-50%,-100%)');
   });
+});
+
+test('makePieceMatrix composes translation, scale, and XYZ Euler rotation with sensible defaults', () => {
+  const posOnly = makePieceMatrix(1, 2, 3);
+  const pos = new Vector3();
+  pos.setFromMatrixPosition(posOnly);
+  assert.deepEqual(pos.toArray(), [1, 2, 3]);
+  // Default scale is (1, 1, 1) and rotation is identity
+  assert.equal(posOnly.elements[0], 1);
+  assert.equal(posOnly.elements[5], 1);
+  assert.equal(posOnly.elements[10], 1);
+
+  const transformed = makePieceMatrix(0.5, -1.25, 2.0, 2, 3, 4, -Math.PI / 2, 0, 0);
+  const expected = new Matrix4()
+    .makeTranslation(0.5, -1.25, 2.0)
+    .multiply(new Matrix4().makeRotationX(-Math.PI / 2))
+    .multiply(new Matrix4().makeScale(2, 3, 4));
+  for (let i = 0; i < 16; i++) {
+    assert.ok(
+      Math.abs(transformed.elements[i] - expected.elements[i]) < 1e-6,
+      `element ${i} mismatch`,
+    );
+  }
+});
+
+test('createInstancedBatcher deduplicates buckets, dirty-checks uploads, culls, grows capacity, and disposes safely', () => {
+  const scene = new Scene();
+  const coatMat = new MeshStandardMaterial({ color: 0xffffff });
+  const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
+
+  const b0 = batcher.registerBucket(boxGeo, boneMat);
+  const b0Dup = batcher.registerBucket(boxGeo, boneMat);
+  const b1 = batcher.registerBucket(torsoGeo, coatMat);
+  assert.equal(b0, b0Dup, 'identical (geo, mat) must share one bucket');
+  assert.notEqual(b0, b1);
+  assert.equal(batcher.bucketCount, 2);
+
+  batcher.allocate(1);
+  assert.equal(batcher.capacity, 1);
+  assert.equal(scene.children.length, 2);
+
+  const plainMesh = scene.children[b0];
+  const colorMesh = scene.children[b1];
+  assert.equal(plainMesh.isInstancedMesh, true);
+  assert.equal(plainMesh.frustumCulled, false);
+  assert.equal(plainMesh.instanceColor, null);
+  assert.equal(colorMesh.frustumCulled, false);
+  assert.ok(colorMesh.instanceColor, 'colorMaterial bucket must pre-allocate instanceColor');
+  assert.equal(colorMesh.instanceColor.count, 1);
+
+  const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  camera.position.set(0, 1.6, 5);
+  camera.lookAt(0, 1.05, 0);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+
+  const pieces = [
+    { bucketIndex: b0, slot: 0, localMatrix: makePieceMatrix(0, 1, 0) },
+    { bucketIndex: b0, slot: 0, localMatrix: makePieceMatrix(0, 2, 0) },
+    { bucketIndex: b1, slot: 0, localMatrix: makePieceMatrix(0, 0.5, 0) },
+  ];
+  const slotMats = [new Matrix4().makeTranslation(0, 0, 0)];
+  const red = new Color('#ff2244');
+  const blue = new Color('#2266ff');
+
+  // Frame 1: in view -> visible and uploads matrix & color buffers
+  batcher.beginFrame(camera);
+  assert.equal(batcher.isVisible(0, 0, 0), true, 'actor in front within 180m should be visible');
+  assert.equal(batcher.isVisible(0, 0, -200), false, 'actor beyond 180m should be distance-culled');
+  assert.equal(batcher.isVisible(0, 0, 20), false, 'actor behind camera should be frustum-culled');
+
+  const matVer0 = plainMesh.instanceMatrix.version;
+  const colVer0 = colorMesh.instanceColor.version;
+  batcher.packPieces(pieces, slotMats, red);
+  batcher.endFrame();
+
+  assert.equal(plainMesh.count, 2);
+  assert.equal(plainMesh.visible, true);
+  assert.equal(colorMesh.count, 1);
+  assert.equal(colorMesh.visible, true);
+  assert.equal(plainMesh.instanceMatrix.version, matVer0 + 1);
+  assert.equal(colorMesh.instanceColor.version, colVer0 + 1);
+
+  // Frame 2: identical matrices & colors -> 0 GPU buffer uploads
+  batcher.beginFrame(camera);
+  batcher.packPieces(pieces, slotMats, red);
+  batcher.endFrame();
+  assert.equal(plainMesh.instanceMatrix.version, matVer0 + 1, 'steady matrix must not re-upload');
+  assert.equal(colorMesh.instanceColor.version, colVer0 + 1, 'steady color must not re-upload');
+
+  // Frame 3: color changes -> only color buffer uploads
+  batcher.beginFrame(camera);
+  batcher.packPieces(pieces, slotMats, blue);
+  batcher.endFrame();
+  assert.equal(plainMesh.instanceMatrix.version, matVer0 + 1);
+  assert.equal(colorMesh.instanceColor.version, colVer0 + 2);
+
+  // hideAll() hides meshes and resets counts
+  batcher.hideAll();
+  assert.equal(plainMesh.count, 0);
+  assert.equal(plainMesh.visible, false);
+  assert.equal(colorMesh.count, 0);
+  assert.equal(colorMesh.visible, false);
+
+  // Track shared resource disposal across ensureCapacity() and dispose()
+  const sharedResources = [boxGeo, torsoGeo, boneMat, coatMat];
+  const origDisposes = sharedResources.map((r) => r.dispose.bind(r));
+  let sharedDisposed = false;
+  sharedResources.forEach((r, idx) => {
+    r.dispose = () => {
+      sharedDisposed = true;
+      origDisposes[idx]();
+    };
+  });
+
+  try {
+    batcher.ensureCapacity(3);
+    assert.ok(batcher.capacity >= 3);
+    assert.equal(scene.children.length, 2, 'capacity growth must replace meshes without leaking');
+    assert.equal(sharedDisposed, false, 'ensureCapacity must not dispose shared geo/mat');
+
+    batcher.dispose();
+    assert.equal(scene.children.length, 0, 'dispose must remove all InstancedMeshes from scene');
+    assert.equal(sharedDisposed, false, 'dispose must not dispose shared geo/mat');
+    assert.doesNotThrow(() => batcher.dispose(), 'dispose must be idempotent');
+  } finally {
+    sharedResources.forEach((r, idx) => {
+      r.dispose = origDisposes[idx];
+    });
+    coatMat.dispose();
+  }
 });

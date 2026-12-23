@@ -3,8 +3,10 @@ import { npcs as npcDefs } from '../shared/navigation.js';
 import {
   boneMat,
   boxGeo,
+  createInstancedBatcher,
   eyeMat,
   headGeo,
+  makePieceMatrix,
   pantsMat,
   projectNameplate,
   shoeMat,
@@ -63,9 +65,7 @@ const coatMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7
 
 const MUSICAL_SOUNDS = new Set(['guitar', 'violin', 'trumpet', 'accordion', 'maracas', 'singer']);
 
-const CULL_DIST_SQ = 180 * 180;
 const LABEL_DIST_SQ = 15 * 15;
-const NPC_BOUND_RADIUS = 2.2;
 
 // Transform slot indices per NPC
 const SLOT_BODY = 0;
@@ -74,14 +74,6 @@ const SLOT_LEG_R = 2;
 const SLOT_ARM_L = 3;
 const SLOT_ARM_R = 4;
 const SLOT_ACCORDION = 5;
-
-function makePieceMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
-  const p = new THREE.Vector3(x, y, z);
-  const s = new THREE.Vector3(sx, sy, sz);
-  return m.compose(p, q, s);
-}
 
 function buildNpcDescriptors(def, getBucketIndex) {
   const pieces = [];
@@ -189,31 +181,8 @@ function buildNpcDescriptors(def, getBucketIndex) {
 export function createNpcSystem(scene, namesContainer) {
   const agents = [];
   const musicalAgents = [];
-
-  const bucketMap = new Map();
-  const buckets = [];
-
-  function getBucketIndex(geo, mat) {
-    const key = `${geo.uuid}|${mat.uuid}`;
-    let idx = bucketMap.get(key);
-    if (idx === undefined) {
-      idx = buckets.length;
-      bucketMap.set(key, idx);
-      buckets.push({
-        geo,
-        mat,
-        usesColor: mat === coatMat,
-        capacity: 0,
-        mesh: null,
-        activeCount: 0,
-        prevCount: -1,
-        matrixChanged: false,
-        colorChanged: false,
-      });
-    }
-    buckets[idx].capacity += 1;
-    return idx;
-  }
+  const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
+  const getBucketIndex = (geo, mat) => batcher.registerBucket(geo, mat);
 
   for (let i = 0; i < npcDefs.length; i++) {
     const def = npcDefs[i];
@@ -261,21 +230,7 @@ export function createNpcSystem(scene, namesContainer) {
   const orderedMusical = [...stationaryMusical, ...movingMusical];
 
   // Allocate one InstancedMesh per (geometry, material) bucket
-  for (let b = 0; b < buckets.length; b++) {
-    const bucket = buckets[b];
-    const im = new THREE.InstancedMesh(bucket.geo, bucket.mat, bucket.capacity);
-    im.frustumCulled = false;
-    if (bucket.usesColor) {
-      // Pre-allocate full-capacity instanceColor buffer before culling shrinks im.count
-      im.instanceColor = new THREE.InstancedBufferAttribute(
-        new Float32Array(bucket.capacity * 3),
-        3,
-      );
-    }
-    im.count = 0;
-    bucket.mesh = im;
-    scene.add(im);
-  }
+  batcher.allocate(1);
 
   // Floating glowing musical-sparkle particles rising softly above active musician NPCs!
   const sparksPerMusician = 4;
@@ -351,11 +306,7 @@ export function createNpcSystem(scene, namesContainer) {
 
   // Reusable scratch objects (zero per-frame heap allocations inside update)
   const projected = new THREE.Vector3();
-  const frustum = new THREE.Frustum();
-  const projScreenMatrix = new THREE.Matrix4();
-  const cullSphere = new THREE.Sphere(new THREE.Vector3(), NPC_BOUND_RADIUS);
   const tmpLocalMat = new THREE.Matrix4();
-  const tmpPieceMat = new THREE.Matrix4();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const slotMats = [
     new THREE.Matrix4(), // SLOT_BODY
@@ -367,16 +318,7 @@ export function createNpcSystem(scene, namesContainer) {
   ];
 
   function update(time, dt, camera, frameW, frameH) {
-    const camPos = camera.position;
-    projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(projScreenMatrix);
-
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      bucket.activeCount = 0;
-      bucket.matrixChanged = false;
-      bucket.colorChanged = false;
-    }
+    batcher.beginFrame(camera);
 
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
@@ -407,17 +349,7 @@ export function createNpcSystem(scene, namesContainer) {
       if (a.waveTimer > 0) a.waveTimer = Math.max(0, a.waveTimer - dt);
 
       // Squared-distance (180m) + frustum culling
-      const dx = a.x - camPos.x;
-      const dy = a.floor + 1.05 - camPos.y;
-      const dz = -a.north - camPos.z;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      let visible = distSq <= CULL_DIST_SQ;
-      if (visible) {
-        cullSphere.center.set(a.x, a.floor + 1.05, -a.north);
-        visible = frustum.intersectsSphere(cullSphere);
-      }
-
-      if (!visible) {
+      if (!batcher.isVisible(a.x, a.floor, -a.north)) {
         if (!a.label.hidden) {
           a.label.hidden = true;
         }
@@ -499,45 +431,7 @@ export function createNpcSystem(scene, namesContainer) {
       }
 
       // Pack active pieces contiguously into each bucket
-      const pieces = a.pieces;
-      const coatColor = a.coatColor;
-      for (let p = 0; p < pieces.length; p++) {
-        const piece = pieces[p];
-        const bucket = buckets[piece.bucketIndex];
-        const idx = bucket.activeCount;
-        bucket.activeCount = idx + 1;
-
-        tmpPieceMat.multiplyMatrices(slotMats[piece.slot], piece.localMatrix);
-
-        const im = bucket.mesh;
-        const matArr = im.instanceMatrix.array;
-        const el = tmpPieceMat.elements;
-        const mOff = idx * 16;
-        if (!bucket.matrixChanged) {
-          for (let k = 0; k < 16; k++) {
-            if (matArr[mOff + k] !== el[k]) {
-              bucket.matrixChanged = true;
-              break;
-            }
-          }
-        }
-        if (bucket.matrixChanged) {
-          for (let k = 0; k < 16; k++) matArr[mOff + k] = el[k];
-        }
-
-        if (bucket.usesColor) {
-          const colArr = im.instanceColor.array;
-          const cOff = idx * 3;
-          if (
-            colArr[cOff] !== coatColor.r ||
-            colArr[cOff + 1] !== coatColor.g ||
-            colArr[cOff + 2] !== coatColor.b
-          ) {
-            im.setColorAt(idx, coatColor);
-            bucket.colorChanged = true;
-          }
-        }
-      }
+      batcher.packPieces(a.pieces, slotMats, a.coatColor);
 
       // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
       projectNameplate(
@@ -554,21 +448,7 @@ export function createNpcSystem(scene, namesContainer) {
     }
 
     // Finalize bucket counts and GPU dirty flags
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      const im = bucket.mesh;
-      const count = bucket.activeCount;
-      const countChanged = count !== bucket.prevCount;
-      im.count = count;
-      im.visible = count > 0;
-      if (count > 0 && (countChanged || bucket.matrixChanged)) {
-        im.instanceMatrix.needsUpdate = true;
-      }
-      if (bucket.usesColor && count > 0 && (countChanged || bucket.colorChanged)) {
-        im.instanceColor.needsUpdate = true;
-      }
-      bucket.prevCount = count;
-    }
+    batcher.endFrame();
 
     // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
     sparkMat.uniforms.uTime.value = time;
