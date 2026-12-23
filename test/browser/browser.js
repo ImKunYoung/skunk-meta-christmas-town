@@ -1249,9 +1249,11 @@ async function districtTour({ includeExtras = true } = {}) {
     const summary = document.querySelector('.presence-card > summary');
     summary?.click();
     const readState = () => {
-      const rows = [...document.querySelectorAll('#roster li')];
+      const rows = [...document.querySelectorAll('#roster li:not(.roster-group-header)')];
       const selfRow = document.querySelector('#roster li[data-own="true"]');
-      const remoteRow = document.querySelector('#roster li:not([data-own="true"])');
+      const remoteRow = document.querySelector(
+        '#roster li:not([data-own="true"]):not(.roster-group-header)',
+      );
       const muteBtn = remoteRow?.querySelector('.roster-mute');
       const locateBtn = remoteRow?.querySelector('.roster-locate');
       const muteRect = muteBtn?.getBoundingClientRect();
@@ -1259,7 +1261,9 @@ async function districtTour({ includeExtras = true } = {}) {
       return {
         rowCount: rows.length,
         selfCount: document.querySelectorAll('#roster li[data-own="true"]').length,
-        remoteCount: document.querySelectorAll('#roster li:not([data-own="true"])').length,
+        remoteCount: document.querySelectorAll(
+          '#roster li:not([data-own="true"]):not(.roster-group-header)',
+        ).length,
         selfName: selfRow?.querySelector('.roster-name')?.textContent ?? null,
         selfMuteCount: selfRow?.querySelectorAll('.roster-mute').length ?? -1,
         selfLocateCount: selfRow?.querySelectorAll('.roster-locate').length ?? -1,
@@ -1271,7 +1275,9 @@ async function districtTour({ includeExtras = true } = {}) {
       };
     };
     const initial = readState();
-    const muteBtn = document.querySelector('#roster li:not([data-own="true"]) .roster-mute');
+    const muteBtn = document.querySelector(
+      '#roster li:not([data-own="true"]):not(.roster-group-header) .roster-mute',
+    );
     muteBtn?.click();
     const muteAfterFirst = muteBtn?.getAttribute('aria-pressed') ?? null;
     muteBtn?.click();
@@ -1409,7 +1415,7 @@ async function districtTour({ includeExtras = true } = {}) {
   });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
-  assert.equal(await a.page.locator('#roster li').count(), 1);
+  assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await joinVisitor(b.page, {
     name: 'Luna',
@@ -1421,9 +1427,19 @@ async function districtTour({ includeExtras = true } = {}) {
     timeout,
   });
   await query(a.page, '#presence-count', '2');
-  assert.equal(await a.page.locator('#roster li').count(), 2);
-  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-mute').count(), 1);
-  assert.equal(await a.page.locator('#roster li:not([data-own="true"]) .roster-locate').count(), 1);
+  assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 2);
+  assert.equal(
+    await a.page
+      .locator('#roster li:not([data-own="true"]):not(.roster-group-header) .roster-mute')
+      .count(),
+    1,
+  );
+  assert.equal(
+    await a.page
+      .locator('#roster li:not([data-own="true"]):not(.roster-group-header) .roster-locate')
+      .count(),
+    1,
+  );
   await b.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await b.page.locator('#chat-log li').count(),
@@ -1473,7 +1489,7 @@ async function districtTour({ includeExtras = true } = {}) {
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
-  assert.equal(await a.page.locator('#roster li').count(), 1);
+  assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 1);
   const c = await visit(1040, 720);
   await joinVisitor(c.page, {
     name: 'Luna',
@@ -1482,7 +1498,7 @@ async function districtTour({ includeExtras = true } = {}) {
     readyTimeout: timeout,
   });
   await query(a.page, '#presence-count', '2');
-  assert.equal(await a.page.locator('#roster li').count(), 2);
+  assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 2);
   await c.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await c.page.locator('#chat-log li').count(),

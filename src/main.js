@@ -98,6 +98,11 @@ import {
   createVoiceIconGroup,
   syncVoiceBadgeA11y,
 } from './voice-badge.js';
+import {
+  classifyRosterVoiceGroups,
+  computePeerVoiceRange,
+  countVisitorsInVoiceRange,
+} from './voice-range.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
@@ -1835,13 +1840,21 @@ function showMicRecoveryCard(messageKey, message, source) {
   syncMicDescribedBy();
 }
 
-function renderMicStatus() {
+function syncVoiceRangeHalo() {
+  world?.setVoiceRangeHalo?.({
+    micState,
+    photoMode,
+    reducedMotion: motion.paused,
+  });
+}
+
+function renderMicStatus({ announce = true } = {}) {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
     hideMicRecovery();
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
-    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
     return;
   }
@@ -1854,7 +1867,7 @@ function renderMicStatus() {
     hideMicRecovery();
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
-    announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
     return;
   }
@@ -1864,13 +1877,15 @@ function renderMicStatus() {
   }
   hideMicRecovery();
   if (micState === 'on') {
-    const message = t('voice.micOnRange', {
+    const inRangeCount = countVisitorsInVoiceRange(self, others, { blockedPeers });
+    const message = t('voice.micOnRangeCount', {
+      count: inRangeCount,
       full: FULL_VOLUME_METRES,
       silent: SILENT_METRES,
     });
     micStatus.dataset.tone = 'active';
     micStatus.textContent = message;
-    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
     return;
   }
@@ -1878,15 +1893,23 @@ function renderMicStatus() {
     const message = t('voice.micPending');
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
-    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
     return;
   }
   if (micState === 'standby') {
-    const message = coarsePointer.matches ? t('voice.pttStandbyTouch') : t('voice.pttStandby');
+    const inRangeCount = countVisitorsInVoiceRange(self, others, { blockedPeers });
+    const message = t(
+      coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount',
+      {
+        count: inRangeCount,
+        full: FULL_VOLUME_METRES,
+        silent: SILENT_METRES,
+      },
+    );
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
-    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
     return;
   }
@@ -1906,6 +1929,7 @@ function updateMotionButton() {
     ariaLabel: null,
   });
   document.documentElement.dataset.motion = paused ? 'paused' : 'running';
+  syncVoiceRangeHalo();
   if (riding && self) checkInteractions();
 }
 
@@ -2696,6 +2720,7 @@ const photoModeController = createPhotoModeController({
       updateCameraUI();
     }
     document.body.classList.toggle('photo-mode', photoMode);
+    syncVoiceRangeHalo();
     updatePhotoUI();
   },
   onAnnounce: (active) => {
@@ -2973,13 +2998,52 @@ function updateRosterRowVoice(row, player) {
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, canLocate, canJump, canMessage } = availability;
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
+  const range = own ? null : computePeerVoiceRange(self, player);
+  const inRange = own ? true : Boolean(range?.inRange);
+  const outOfRangeSpeaking = Boolean(
+    !own && micOn && player.speaking && !blocked && !muted && !inRange,
+  );
   const state = applyVoiceDataset(row.item, {
     mic: micOn,
-    speaking: Boolean(player.speaking) && !blocked,
+    speaking: Boolean(player.speaking) && !blocked && inRange,
     muted,
   });
   row.item.dataset.blocked = String(blocked);
   row.item.dataset.quiet = String(quiet);
+  row.item.dataset.outOfRangeSpeaking = String(outOfRangeSpeaking);
+  if (own) {
+    delete row.item.dataset.voiceRange;
+  } else {
+    row.item.dataset.voiceRange = blocked ? 'blocked' : range.tier;
+  }
+  if (row.rangeBadge) {
+    if (blocked || !range) {
+      row.rangeBadge.hidden = true;
+    } else {
+      row.rangeBadge.hidden = false;
+      row.rangeBadge.dataset.voiceRange = range.tier;
+      if (range.tier === 'full') {
+        row.rangeBadge.textContent = t('roster.inRangeFullBadge', {
+          distance: range.roundedMetres,
+        });
+        row.rangeBadge.setAttribute(
+          'aria-label',
+          t('roster.inRangeFullAria', { distance: range.roundedMetres }),
+        );
+      } else if (range.tier === 'fading') {
+        row.rangeBadge.textContent = t('roster.inRangeFadingBadge', {
+          distance: range.roundedMetres,
+        });
+        row.rangeBadge.setAttribute(
+          'aria-label',
+          t('roster.inRangeFadingAria', { distance: range.roundedMetres }),
+        );
+      } else {
+        row.rangeBadge.textContent = t('roster.outOfRangeBadge');
+        row.rangeBadge.setAttribute('aria-label', t('roster.outOfRangeAria'));
+      }
+    }
+  }
   if (row.quietBadge) {
     row.quietBadge.hidden = !quiet || blocked;
     if (row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
@@ -2990,6 +3054,16 @@ function updateRosterRowVoice(row, player) {
   }
   if (blocked) {
     syncVoiceBadgeA11y(row.voiceBadge, { mic: false, speaking: false, muted: false });
+  } else if (outOfRangeSpeaking) {
+    syncVoiceBadgeA11y(
+      row.voiceBadge,
+      { mic: true, speaking: true, muted: false },
+      {
+        mutedLabel: t('voice.mutedLocally'),
+        speakingLabel: t('voice.speakingOutOfRange'),
+        micOnLabel: t('voice.micOn'),
+      },
+    );
   } else {
     syncVoiceBadgeA11y(row.voiceBadge, state, {
       mutedLabel: t('voice.mutedLocally'),
@@ -3140,11 +3214,22 @@ function visitorRow(player, own) {
   quietBadgeText.textContent = t('hud.quietBadge');
   quietBadge.append(createVoiceIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
 
+  let rangeBadge = null;
+  if (!own) {
+    rangeBadge = document.createElement('span');
+    rangeBadge.className = 'roster-range-badge';
+    rangeBadge.hidden = true;
+  }
+
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
   voiceBadge.append(...createVoiceIconGroup());
 
-  mainRow.append(btn, quietBadge, voiceBadge);
+  if (rangeBadge) {
+    mainRow.append(btn, quietBadge, rangeBadge, voiceBadge);
+  } else {
+    mainRow.append(btn, quietBadge, voiceBadge);
+  }
   item.append(mainRow);
 
   let socialActionsRow = null;
@@ -3267,6 +3352,7 @@ function visitorRow(player, own) {
     presenceBadge,
     areaEl,
     voiceBadge,
+    rangeBadge,
     quietBadge,
     quietBadgeText,
     blockedBadge,
@@ -3319,6 +3405,75 @@ function updateRosterRowArea(player, own = false, resolvedArea = undefined) {
 
 let rosterQuery = '';
 
+const rosterInRangeHeading = document.createElement('li');
+rosterInRangeHeading.className = 'roster-group-header';
+rosterInRangeHeading.dataset.rosterGroup = 'in-range';
+rosterInRangeHeading.setAttribute('role', 'presentation');
+rosterInRangeHeading.hidden = true;
+
+const rosterOutOfRangeHeading = document.createElement('li');
+rosterOutOfRangeHeading.className = 'roster-group-header';
+rosterOutOfRangeHeading.dataset.rosterGroup = 'out-of-range';
+rosterOutOfRangeHeading.setAttribute('role', 'presentation');
+rosterOutOfRangeHeading.hidden = true;
+
+function syncRosterGroups() {
+  const selfRow = self ? rosterRows.get(self.id) : null;
+  const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, { blockedPeers });
+
+  let visibleInRange = 0;
+  for (const entry of inRange) {
+    const row = rosterRows.get(entry.player.id);
+    if (row && !row.item.hidden) visibleInRange += 1;
+  }
+  let visibleOutOfRange = 0;
+  for (const entry of outOfRange) {
+    const row = rosterRows.get(entry.player.id);
+    if (row && !row.item.hidden) visibleOutOfRange += 1;
+  }
+
+  rosterInRangeHeading.hidden = visibleInRange === 0;
+  rosterInRangeHeading.textContent = t('roster.inVoiceRangeHeading', { count: visibleInRange });
+  rosterOutOfRangeHeading.hidden = visibleOutOfRange === 0;
+  rosterOutOfRangeHeading.textContent = t('roster.outOfRangeHeading', {
+    count: visibleOutOfRange,
+  });
+
+  const desired = [];
+  if (selfRow) desired.push(selfRow.item);
+  if (inRange.length > 0) {
+    desired.push(rosterInRangeHeading);
+    for (const entry of inRange) {
+      const row = rosterRows.get(entry.player.id);
+      if (row) desired.push(row.item);
+    }
+  } else {
+    rosterInRangeHeading.remove();
+  }
+  if (outOfRange.length > 0) {
+    desired.push(rosterOutOfRangeHeading);
+    for (const entry of outOfRange) {
+      const row = rosterRows.get(entry.player.id);
+      if (row) desired.push(row.item);
+    }
+  } else {
+    rosterOutOfRangeHeading.remove();
+  }
+
+  let needsReorder = roster.children.length !== desired.length;
+  if (!needsReorder) {
+    for (let i = 0; i < desired.length; i++) {
+      if (roster.children[i] !== desired[i]) {
+        needsReorder = true;
+        break;
+      }
+    }
+  }
+  if (needsReorder) {
+    roster.replaceChildren(...desired);
+  }
+}
+
 function applyRosterFilter() {
   const normalized = normalizeSearchQuery(rosterQuery);
   if (rosterSearchClear) rosterSearchClear.hidden = normalized.length === 0;
@@ -3341,6 +3496,7 @@ function applyRosterFilter() {
     row.item.hidden = !matched;
     if (matched) visibleCount += 1;
   }
+  syncRosterGroups();
   if (rosterEmpty) {
     rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
   }
@@ -3380,8 +3536,13 @@ function refreshRosterAreas() {
   if (self) updateRosterRowArea(self, true);
   for (const player of others.values()) {
     updateRosterRowArea(player, false);
+    const row = rosterRows.get(player.id);
+    if (row) updateRosterRowVoice(row, player);
   }
   applyRosterFilter();
+  if (micState === 'on' || micState === 'standby') {
+    renderMicStatus({ announce: false });
+  }
 }
 
 function scheduleRosterRefresh() {
@@ -3440,6 +3601,9 @@ function updatePresence({ syncMap = true } = {}) {
     }
   }
   applyRosterFilter();
+  if (micState === 'on' || micState === 'standby') {
+    renderMicStatus({ announce: false });
+  }
   if (syncMap) districtMap?.syncVisitors();
 }
 
@@ -3598,6 +3762,7 @@ function updatePlace() {
   lookController.syncAimMarker();
   districtMap?.syncSelf();
   updateRosterRowArea(self, true, resolvedArea);
+  scheduleRosterRefresh();
   checkInteractions();
 }
 
@@ -3993,6 +4158,7 @@ function showMic(state, message = '', messageKey = null) {
   micState = state;
   micMessage = message;
   micMessageKey = messageKey;
+  syncVoiceRangeHalo();
   renderMicStatus();
   syncToggleButton(micButton, {
     pressed: state === 'on',
@@ -5672,6 +5838,7 @@ async function openDistrict() {
       world = createWorld(canvas, names);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
       world.setGraphicsQuality(graphicsSettings);
+      syncVoiceRangeHalo();
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
         onContextRestored: resumeRenderLoop,

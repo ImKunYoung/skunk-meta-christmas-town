@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { FULL_VOLUME_METRES, SILENT_METRES, voiceVolume } from '../shared/voice.js';
+import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import {
+  classifyRosterVoiceGroups,
+  computePeerVoiceRange,
+  countVisitorsInVoiceRange,
+  shouldShowVoiceRangeHalo,
+  VOICE_HALO_FLOOR_OFFSET,
+  VOICE_HALO_INNER_RADIUS,
+  VOICE_HALO_OUTER_RADIUS,
+} from '../src/voice-range.js';
+import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
+
+test('computePeerVoiceRange matches shared/voice.js voiceVolume across horizontal and vertical 3D distances', () => {
+  const self = { id: 'self', x: 10, north: 20, floor: 0 };
+
+  const insideFull = computePeerVoiceRange(self, { id: 'a', x: 12, north: 20, floor: 0 });
+  assert.equal(insideFull.volume, 255);
+  assert.equal(insideFull.inRange, true);
+  assert.equal(insideFull.tier, 'full');
+  assert.equal(insideFull.roundedMetres, 2);
+
+  const exactFull = computePeerVoiceRange(self, {
+    id: 'b',
+    x: 10 + FULL_VOLUME_METRES,
+    north: 20,
+    floor: 0,
+  });
+  assert.equal(exactFull.volume, 255);
+  assert.equal(exactFull.inRange, true);
+  assert.equal(exactFull.tier, 'full');
+  assert.equal(exactFull.roundedMetres, FULL_VOLUME_METRES);
+
+  const fading = computePeerVoiceRange(self, { id: 'c', x: 18, north: 20, floor: 0 });
+  assert.equal(fading.volume, voiceVolume(self, { x: 18, north: 20 }, 0));
+  assert.ok(fading.volume > 0 && fading.volume < 255);
+  assert.equal(fading.inRange, true);
+  assert.equal(fading.tier, 'fading');
+  assert.equal(fading.roundedMetres, 8);
+
+  const exactCutoff = computePeerVoiceRange(self, {
+    id: 'd',
+    x: 10 + SILENT_METRES,
+    north: 20,
+    floor: 0,
+  });
+  assert.equal(exactCutoff.volume, 0);
+  assert.equal(exactCutoff.inRange, false);
+  assert.equal(exactCutoff.tier, 'out');
+
+  const far = computePeerVoiceRange(self, { id: 'e', x: 28, north: 20, floor: 0 });
+  assert.equal(far.volume, 0);
+  assert.equal(far.inRange, false);
+  assert.equal(far.tier, 'out');
+  assert.equal(far.roundedMetres, 18);
+
+  // Directly above or below with > 12 m vertical elevation must be out of range.
+  const directlyAbove = computePeerVoiceRange(self, { id: 'f', x: 10, north: 20, floor: 12.5 });
+  assert.equal(directlyAbove.volume, 0);
+  assert.equal(directlyAbove.inRange, false);
+  assert.equal(directlyAbove.tier, 'out');
+
+  const directlyBelow = computePeerVoiceRange(self, { id: 'g', x: 10, north: 20, floor: -13 });
+  assert.equal(directlyBelow.volume, 0);
+  assert.equal(directlyBelow.inRange, false);
+  assert.equal(directlyBelow.tier, 'out');
+
+  // Vertical difference within 12 m still fades smoothly.
+  const upstairsFading = computePeerVoiceRange(self, { id: 'h', x: 10, north: 20, floor: 6 });
+  assert.equal(upstairsFading.volume, voiceVolume(self, { x: 10, north: 20 }, 6));
+  assert.equal(upstairsFading.inRange, true);
+  assert.equal(upstairsFading.tier, 'fading');
+  assert.equal(upstairsFading.roundedMetres, 6);
+});
+
+test('countVisitorsInVoiceRange and classifyRosterVoiceGroups partition, sort, and respect blocked peers', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['mateo', { id: 'mateo', name: 'Mateo', x: 8, north: 0, floor: 0 }],
+    ['sofia', { id: 'sofia', name: 'Sofia', x: 18, north: 0, floor: 0 }],
+    ['elena', { id: 'elena', name: 'Elena', x: 2, north: 0, floor: 0 }],
+    ['blocked-near', { id: 'blocked-near', name: 'Diego', x: 1, north: 0, floor: 0 }],
+    ['above', { id: 'above', name: 'Lucia', x: 0, north: 0, floor: 15 }],
+  ]);
+  const blockedPeers = new Set(['blocked-near']);
+
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers }), 2);
+
+  const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, { blockedPeers });
+  assert.deepEqual(
+    inRange.map((entry) => entry.player.id),
+    ['elena', 'mateo'],
+  );
+  assert.equal(inRange[0].range.tier, 'full');
+  assert.equal(inRange[1].range.tier, 'fading');
+  assert.deepEqual(
+    outOfRange.map((entry) => entry.player.id),
+    ['sofia', 'blocked-near', 'above'],
+  );
+});
+
+test('shouldShowVoiceRangeHalo shows for mic on or standby and hides when off, in photo mode, or without player', () => {
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'on', photoMode: false, hasPlayer: true }),
+    true,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'standby', photoMode: false, hasPlayer: true }),
+    true,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'off', photoMode: false, hasPlayer: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'pending', photoMode: false, hasPlayer: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'on', photoMode: true, hasPlayer: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'standby', photoMode: true, hasPlayer: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowVoiceRangeHalo({ micState: 'on', photoMode: false, hasPlayer: false }),
+    false,
+  );
+});
+
+test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 and respects reduced motion', () => {
+  assert.equal(VOICE_HALO_INNER_RADIUS, FULL_VOLUME_METRES);
+  assert.equal(VOICE_HALO_OUTER_RADIUS, SILENT_METRES);
+
+  const halo = createVoiceRangeHalo();
+  assert.equal(halo.group.visible, false);
+
+  const player = { x: 4.5, north: -12.25, floor: 3.1 };
+  const activeState = halo.update({
+    player,
+    visible: true,
+    standby: false,
+    ambientTime: 0.75,
+    reducedMotion: false,
+  });
+  assert.equal(halo.group.visible, true);
+  assert.equal(activeState.visible, true);
+  assert.equal(halo.group.position.x, 4.5);
+  assert.ok(Math.abs(halo.group.position.y - (3.1 + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
+  assert.equal(halo.group.position.z, 12.25);
+  assert.ok(activeState.innerScale > 1, 'expected pulse scale > 1 when motion is running');
+
+  // Reduced motion must freeze pulse scale at 1.0 regardless of ambientTime.
+  const pausedStateA = halo.update({
+    player,
+    visible: true,
+    standby: false,
+    ambientTime: 0.75,
+    reducedMotion: true,
+  });
+  const pausedStateB = halo.update({
+    player,
+    visible: true,
+    standby: false,
+    ambientTime: 2.35,
+    reducedMotion: true,
+  });
+  assert.equal(pausedStateA.innerScale, 1);
+  assert.equal(pausedStateB.innerScale, 1);
+  assert.equal(halo.innerRing.scale.x, 1);
+
+  // Turning off hides immediately.
+  const hiddenState = halo.update({
+    player,
+    visible: false,
+    standby: false,
+    ambientTime: 3.0,
+    reducedMotion: false,
+  });
+  assert.equal(hiddenState.visible, false);
+  assert.equal(halo.group.visible, false);
+
+  halo.dispose();
+});
+
+test('EN and KO localization strings exist for live mic status, roster voice groups, and range badges', () => {
+  const keys = [
+    'voice.micOnRangeCount',
+    'voice.pttStandbyCount',
+    'voice.pttStandbyTouchCount',
+    'voice.speakingOutOfRange',
+    'roster.inVoiceRangeHeading',
+    'roster.outOfRangeHeading',
+    'roster.inRangeFullBadge',
+    'roster.inRangeFadingBadge',
+    'roster.outOfRangeBadge',
+    'roster.inRangeFullAria',
+    'roster.inRangeFadingAria',
+    'roster.outOfRangeAria',
+  ];
+
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing EN key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO key: ${key}`);
+  }
+
+  setLocale('en');
+  assert.equal(
+    t('voice.micOnRangeCount', { count: 2, full: FULL_VOLUME_METRES, silent: SILENT_METRES }),
+    'Mic on · 2 in range (3–12 m)',
+  );
+  assert.equal(t('roster.inVoiceRangeHeading', { count: 2 }), 'In voice range (2)');
+  assert.equal(t('roster.outOfRangeHeading', { count: 1 }), 'Out of range (1)');
+
+  setLocale('ko');
+  assert.equal(
+    t('voice.micOnRangeCount', { count: 2, full: FULL_VOLUME_METRES, silent: SILENT_METRES }),
+    '마이크 켜짐 · 2명 범위 내 (3–12 m)',
+  );
+  assert.equal(t('roster.inVoiceRangeHeading', { count: 2 }), '음성 범위 내 (2)');
+  assert.equal(t('roster.outOfRangeHeading', { count: 1 }), '범위 밖 (1)');
+  setLocale('en');
+});
+
+test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style.css styles out-of-range speakers', () => {
+  const worldJs = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const styleCss = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  assert.match(worldJs, /import\('\.\/voice-range-halo\.js'\)/);
+  assert.match(worldJs, /scene\.add\(voiceRangeHalo\.group\);/);
+  assert.match(styleCss, /\.roster-range-badge\[data-voice-range="full"\]/);
+  assert.match(styleCss, /\.roster-range-badge\[data-voice-range="fading"\]/);
+  assert.match(styleCss, /\.roster-range-badge\[data-voice-range="out"\]/);
+  assert.match(styleCss, /#roster li\[data-out-of-range-speaking="true"\]/);
+});
