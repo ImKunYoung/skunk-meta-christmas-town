@@ -513,6 +513,7 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     'mic-test-toggle',
     'motion-toggle',
     'camera-toggle',
+    'settings-camera-toggle',
     'photo-view-toggle',
     'touch-mode-toggle',
   ];

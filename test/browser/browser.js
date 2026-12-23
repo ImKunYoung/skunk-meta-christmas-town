@@ -678,6 +678,129 @@ async function responsiveHud(mode = 'all') {
 
       await assertHudLayout(page, 390, 844, true);
       await maybeCapture(page, 'hud-touch-390');
+
+      const assertCoarseTopBarRow = async (width, expectedCount) => {
+        const metrics = await page.evaluate(() => {
+          const readRect = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+            const r = el.getBoundingClientRect();
+            return {
+              x: r.x,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              right: r.right,
+              centerY: r.y + r.height / 2,
+            };
+          };
+          const selectors = [
+            '.presence-card summary',
+            '#camera-toggle',
+            '#photo-toggle',
+            '#audio-toggle',
+            '#voice-toggle',
+            '#mic-toggle',
+            '#quiet-toggle',
+            '#audio-settings summary',
+            '#leave',
+          ];
+          return {
+            brand: readRect('.brand'),
+            controls: Object.fromEntries(selectors.map((sel) => [sel, readRect(sel)])),
+          };
+        });
+        const visible = Object.entries(metrics.controls).filter(([, r]) => r !== null);
+        assert.equal(
+          visible.length,
+          expectedCount,
+          `Expected ${expectedCount} visible top-bar controls at ${width}px, got ${visible.length}`,
+        );
+        const summary = metrics.controls['.presence-card summary'];
+        assert.ok(summary, `Expected visible .presence-card summary at ${width}px`);
+        assert.ok(
+          summary.x >= 10 - 0.5,
+          `Expected .presence-card summary left >= 10px at ${width}px, got ${summary.x}`,
+        );
+        assert.equal(
+          boxesOverlap(metrics.brand, summary),
+          false,
+          `.brand and .presence-card summary must not overlap at ${width}px`,
+        );
+        assert.ok(
+          summary.x - metrics.brand.right >= 4 - 0.5,
+          `Expected >= 4px gap between .brand and .presence-card summary at ${width}px, got ${summary.x - metrics.brand.right}`,
+        );
+        const rowCenterY = visible[0][1].centerY;
+        for (const [sel, r] of visible) {
+          assert.ok(
+            r.width >= 43.9 && r.height >= 43.9,
+            `Expected ${sel} >= 44x44px at ${width}px, got ${r.width}x${r.height}`,
+          );
+          assert.ok(
+            r.x >= -0.5 && r.right <= width + 0.5,
+            `Expected ${sel} inside ${width}px viewport, got ${JSON.stringify(r)}`,
+          );
+          assert.ok(
+            Math.abs(r.centerY - rowCenterY) <= 2,
+            `Expected ${sel} aligned on one row at ${width}px (${r.centerY} vs ${rowCenterY})`,
+          );
+        }
+      };
+
+      // 390x844 phone: 6 visible top-bar controls, folded Quiet/Camera/Photo inside #audio-settings
+      await assertCoarseTopBarRow(390, 6);
+      await page.locator('#audio-settings summary').click();
+      for (const sel of [
+        '#settings-quiet-toggle',
+        '#settings-camera-toggle',
+        '#settings-photo-toggle',
+      ]) {
+        await page.locator(sel).waitFor({ state: 'visible', timeout });
+        const box = await page.locator(sel).boundingBox();
+        assert.ok(
+          box && box.width >= 43.9 && box.height >= 43.9,
+          `Expected ${sel} >= 44x44px inside #settings-actions, got ${JSON.stringify(box)}`,
+        );
+        const labelBox = await page.locator(`${sel} span`).first().boundingBox();
+        assert.ok(
+          labelBox && labelBox.width > 15 && labelBox.height > 8,
+          `Expected visible text label inside ${sel}, got ${JSON.stringify(labelBox)}`,
+        );
+      }
+      await page.locator('#settings-camera-toggle').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('#settings-camera-toggle')?.dataset.mode === 'third-person' &&
+          document.querySelector('#camera-toggle')?.dataset.mode === 'third-person',
+        null,
+        { timeout },
+      );
+      await page.locator('#settings-photo-toggle').click();
+      await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
+      assert.equal(
+        await page.evaluate(() => document.querySelector('#audio-settings').open),
+        false,
+        'Expected tapping #settings-photo-toggle to close #audio-settings',
+      );
+      await page.locator('#photo-exit').click();
+      await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+
+      // 360x800 narrow phone: 6 visible top-bar controls fit cleanly on one row
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await assertCoarseTopBarRow(360, 6);
+
+      // 768x1024 coarse-pointer tablet: all 9 controls stay on one vertically centered row
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await assertCoarseTopBarRow(768, 9);
     } finally {
       await touchCtx.context.close();
     }

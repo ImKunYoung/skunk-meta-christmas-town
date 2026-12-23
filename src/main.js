@@ -153,8 +153,12 @@ const routeName = get('route-name');
 const inviteCopy = get('invite-copy');
 const cameraButton = get('camera-toggle');
 const cameraLabel = get('camera-label');
+const settingsCameraButton = get('settings-camera-toggle');
+const settingsCameraLabel = get('settings-camera-label');
 const photoButton = get('photo-toggle');
 const photoLabel = get('photo-label');
+const settingsPhotoButton = get('settings-photo-toggle');
+const settingsPhotoLabel = get('settings-photo-label');
 const photoBar = get('photo-bar');
 const photoShutter = get('photo-shutter');
 const photoViewToggle = get('photo-view-toggle');
@@ -1651,6 +1655,16 @@ function updateCameraUI() {
     title,
     ariaLabel: null,
   });
+  if (settingsCameraButton) {
+    settingsCameraButton.dataset.mode = mode;
+    syncToggleButton(settingsCameraButton, {
+      pressed: isThird,
+      label,
+      labelEl: settingsCameraLabel,
+      title,
+      ariaLabel: null,
+    });
+  }
   syncToggleButton(photoViewToggle, {
     pressed: isThird,
     label,
@@ -1664,10 +1678,20 @@ function updateCameraUI() {
 }
 
 function updatePhotoUI() {
+  const photoAria = t('hud.photoModeAria');
+  const photoText = t('hud.photoMode');
   photoButton.setAttribute('aria-pressed', String(photoMode));
-  photoButton.setAttribute('aria-label', t('hud.photoModeAria'));
-  photoButton.title = t('hud.photoModeAria');
-  photoLabel.textContent = t('hud.photoMode');
+  photoButton.setAttribute('aria-label', photoAria);
+  photoButton.title = photoAria;
+  photoLabel.textContent = photoText;
+  if (settingsPhotoButton) {
+    settingsPhotoButton.setAttribute('aria-pressed', String(photoMode));
+    settingsPhotoButton.setAttribute('aria-label', photoAria);
+    settingsPhotoButton.title = photoAria;
+  }
+  if (settingsPhotoLabel) {
+    settingsPhotoLabel.textContent = photoText;
+  }
   photoBar.hidden = !photoMode;
   photoShutter.disabled = photoCapturing || Boolean(world?.contextLost);
 }
@@ -4239,11 +4263,22 @@ cameraButton.addEventListener('click', (event) => {
   toggleCameraView();
   releaseHudFocus(event);
 });
+settingsCameraButton?.addEventListener('click', (event) => {
+  toggleCameraView();
+  releaseHudFocus(event);
+});
 photoButton.addEventListener('click', (event) => {
   const reason = event.detail === 0 ? 'keyboard' : 'pointer';
   setPhotoMode(!photoMode, {
     reason,
     opener: reason === 'keyboard' ? photoButton : null,
+  });
+});
+settingsPhotoButton?.addEventListener('click', (event) => {
+  const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+  setPhotoMode(!photoMode, {
+    reason,
+    opener: reason === 'keyboard' ? audioSettingsSummary : null,
   });
 });
 photoShutter.addEventListener('click', (event) => {
