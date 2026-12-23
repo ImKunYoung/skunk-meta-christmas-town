@@ -286,8 +286,17 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .settings-actions > .locale-toggle { justify-content: space-between; font-size: 12px; letter-spacing: 0; font-weight: 500; }
 .locale-pills { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; letter-spacing: .06em; font-weight: 600; }
 .settings-divider { height: 1px; background: var(--edge); }
-.settings-mixer { display: grid; gap: 10px; }
+.settings-mixer, .settings-camera { display: grid; gap: 10px; }
 .settings-section-title { font-size: 10px; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+.settings-checkbox {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 28px; cursor: pointer;
+  font-size: 11px; font-weight: 650; color: var(--cream); letter-spacing: .03em;
+}
+.settings-checkbox input[type="checkbox"] {
+  width: 15px; height: 15px; margin: 0; flex: none;
+  accent-color: var(--gold); cursor: pointer;
+}
 .audio-field { display: grid; gap: 5px; }
 .audio-field label { font-size: 11px; font-weight: 650; color: var(--cream); letter-spacing: .03em; }
 .audio-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -243,7 +243,21 @@
                     </div>
                     <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
-              
+                </div>
+                <div class="settings-divider" role="separator"></div>
+                <div id="camera-settings" class="settings-camera" role="group" aria-label="Camera controls" data-i18n-aria-label="hud.cameraGroupAria">
+                  <div class="settings-section-title" data-i18n="hud.camera">Camera</div>
+                  <div class="audio-field">
+                    <div class="audio-field-head">
+                      <label for="look-sensitivity" data-i18n="hud.lookSensitivity">Look sensitivity</label>
+                      <output id="look-sensitivity-value" for="look-sensitivity">100%</output>
+                    </div>
+                    <input id="look-sensitivity" type="range" min="25" max="250" step="5" value="100" />
+                  </div>
+                  <label class="settings-checkbox" for="invert-y">
+                    <input id="invert-y" type="checkbox" />
+                    <span data-i18n="hud.invertY">Invert Y-axis</span>
+                  </label>
                 </div>
               </div>
             </details>
