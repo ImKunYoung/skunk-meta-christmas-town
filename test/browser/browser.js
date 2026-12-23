@@ -633,8 +633,12 @@ async function assertNarrowSettingsMenuLabels(page, { touch }) {
       '.audio-settings-label',
     ]) {
       const box = await page.locator(selector).boundingBox();
+      // On phones <=520px the Camera/Photo top-bar toggles are folded into Settings
+      // (display:none), so their labels have no box at all instead of a 1px clipped box.
+      const foldedIntoPhoneSettings =
+        (selector === '#camera-label' || selector === '#photo-label') && box === null;
       assert.ok(
-        box && box.width <= 1.5 && box.height <= 1.5,
+        foldedIntoPhoneSettings || (box && box.width <= 1.5 && box.height <= 1.5),
         `Expected top-bar label ${selector} to remain visually hidden at 390x844 (touch=${touch}), got ${JSON.stringify(box)}`,
       );
     }
