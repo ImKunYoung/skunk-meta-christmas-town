@@ -13,6 +13,12 @@ import {
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
+import {
+  clampLookSensitivity,
+  computeLookDelta,
+  DEFAULT_INVERT_Y,
+  DEFAULT_LOOK_SENSITIVITY,
+} from './camera-settings.js';
 import { createCharacter, createCharacterSystem } from './character.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n.js';
@@ -962,6 +968,8 @@ export function createWorld(canvas, names, initialGraphics) {
   let contextLost = false;
   let yaw = 0;
   let pitch = START_PITCH;
+  let lookSensitivity = DEFAULT_LOOK_SENSITIVITY;
+  let invertY = DEFAULT_INVERT_Y;
   let stationChimeCb = null;
 
   function renderScene(dt) {
@@ -1022,6 +1030,12 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     get pitch() {
       return pitch;
+    },
+    get lookSensitivity() {
+      return lookSensitivity;
+    },
+    get invertY() {
+      return invertY;
     },
     get cameraMode() {
       return cameraMode;
@@ -1265,8 +1279,21 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       pitch = START_PITCH;
     },
+    setLookConfig({ sensitivity, invertY: nextInvertY } = {}) {
+      if (sensitivity !== undefined) {
+        lookSensitivity = clampLookSensitivity(sensitivity);
+      }
+      if (nextInvertY !== undefined) {
+        invertY = Boolean(nextInvertY);
+      }
+      return { sensitivity: lookSensitivity, invertY };
+    },
     look(dx, dy) {
-      this.turnBy(dx * 0.0045, -dy * 0.004);
+      const { dYaw, dPitch } = computeLookDelta(dx, dy, {
+        sensitivity: lookSensitivity,
+        invertY,
+      });
+      this.turnBy(dYaw, dPitch);
     },
     faceToward(fromX, fromNorth, targetX, targetNorth) {
       const dx = targetX - fromX;

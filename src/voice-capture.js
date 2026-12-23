@@ -28,6 +28,7 @@ class VoiceCapture extends AudioWorkletProcessor {
       this.sum = this.count = 0;
       if (this.offset === VOICE_SAMPLES) {
         const rms = Math.sqrt(this.energySum / VOICE_SAMPLES);
+        const level = rms > 0 ? Math.max(0, Math.min(1, Math.sqrt(rms / 0.25))) : 0;
         this.energySum = 0;
         if (rms >= SPEECH_THRESHOLD) {
           this.silentFrames = 0;
@@ -39,7 +40,7 @@ class VoiceCapture extends AudioWorkletProcessor {
             this.silentFrames = 0;
           }
         }
-        this.port.postMessage({ frame: this.frame.buffer, speaking: this.speaking }, [
+        this.port.postMessage({ frame: this.frame.buffer, speaking: this.speaking, level }, [
           this.frame.buffer,
         ]);
         this.frame = new Uint8Array(VOICE_SAMPLES);

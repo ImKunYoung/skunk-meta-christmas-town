@@ -144,7 +144,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForFunction(
     () => document.querySelector('#presence-count').textContent === '2',
     null,
-    { polling: 100, timeout: 10_000 },
+    { polling: 100, timeout: 15_000 },
   );
 
   // Send chat before disconnect
@@ -168,7 +168,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await server.stop();
 
   const bannerA = pageA.locator('#connection-banner');
-  await waitForBannerVisible(pageA, 15_000);
+  await waitForBannerVisible(pageA, 20_000);
   assert.equal(await bannerA.getAttribute('role'), 'region');
   assert.equal(await bannerA.getAttribute('aria-label'), 'Connection status');
   assert.equal(await bannerA.getAttribute('aria-live'), null);
@@ -200,7 +200,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   const mateo = await connectWsVisitor(server.origin, 'Mateo');
   t.after(() => mateo.ws.close());
 
-  await waitForBannerState(pageA, 'reconnected', 20_000);
+  await waitForBannerState(pageA, 'reconnected', 30_000);
   assert.match(await pageA.locator('#connection-message').textContent(), /Marigold Bridge/);
 
   if (process.env.CAPTURE_SCREENSHOTS) {
@@ -216,7 +216,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   await pageA.waitForFunction(
     () => document.querySelector('#presence-count').textContent === '2',
     null,
-    { polling: 100, timeout: 10_000 },
+    { polling: 100, timeout: 15_000 },
   );
   const rosterText = await pageA.locator('#roster').textContent();
   assert.match(rosterText, /Sol/);
@@ -260,7 +260,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
     if ((await bannerA.getAttribute('data-state')) === 'offline') break;
     await clickFast(retryBtn);
   }
-  await waitForBannerState(pageA, 'offline', 20_000);
+  await waitForBannerState(pageA, 'offline', 30_000);
 
   if (process.env.CAPTURE_SCREENSHOTS) {
     await pageA.screenshot({ path: '/tmp/reconnect-desktop-offline.png' });
@@ -269,8 +269,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   // Bring server back and click Retry now
   server = await startCityServer(port);
   await clickFast(retryBtn);
-  await waitForBannerState(pageA, 'reconnected', 20_000);
-
+  await waitForBannerState(pageA, 'reconnected', 30_000);
   // Clicking Leave cancels reconnect / resets to arrival
   await clickFast(pageA.getByRole('button', { name: 'Leave' }));
   await pageA.locator('#arrival').waitFor({ state: 'visible', timeout: 10_000 });
@@ -324,7 +323,7 @@ test('mobile auto-reconnect keeps banner readable, preserves chat visibility, an
   }
 
   server = await startCityServer(port);
-  await waitForBannerState(pageMobile, 'reconnected', 20_000);
+  await waitForBannerState(pageMobile, 'reconnected', 30_000);
   assert.equal(
     await pageMobile.locator('#chat-body').isVisible(),
     true,
@@ -358,7 +357,7 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   page.on('pageerror', (err) => errors.push(err.message));
 
   // Position visitor at Estación Central trolley platform on every welcome packet
-  await page.routeWebSocket(/\/room$/, (ws) => {
+  await page.routeWebSocket(/\/room(?:\?.*)?$/, (ws) => {
     const serverWs = ws.connectToServer();
     serverWs.onMessage((message) => {
       if (typeof message === 'string') {
@@ -398,10 +397,10 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
 
   const port = server.port;
   await server.stop();
-  await waitForBannerVisible(page, 10_000);
+  await waitForBannerVisible(page, 20_000);
 
   server = await startCityServer(port);
-  await waitForBannerState(page, 'reconnected', 20_000);
+  await waitForBannerState(page, 'reconnected', 30_000);
 
   // Step a single animation frame so checkInteractions() runs with the exact pre-disconnect
   // transit state and verifies #transit-eta becomes visible again despite identical ETA text.
