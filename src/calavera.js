@@ -1,12 +1,24 @@
 import {
   BoxGeometry,
   CylinderGeometry,
+  Euler,
+  Frustum,
   Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
+  Quaternion,
+  Sphere,
   SphereGeometry,
+  Vector3,
 } from 'three';
 import { positionNameplate } from './nameplate.js';
+
+export const DEFAULT_CULL_DIST_SQ = 180 * 180;
+export const DEFAULT_BOUND_RADIUS = 2.2;
+export const DEFAULT_CULL_CENTER_Y = 1.05;
 
 export const headGeo = new SphereGeometry(1, 12, 9);
 export const boxGeo = new BoxGeometry(1, 1, 1);
@@ -17,6 +29,233 @@ export const cheekMat = new MeshStandardMaterial({ color: 0xcb8d58, roughness: 0
 export const pantsMat = new MeshStandardMaterial({ color: 0x29223d, roughness: 0.81 });
 export const eyeMat = new MeshStandardMaterial({ color: 0x24162c, roughness: 0.9 });
 export const shoeMat = new MeshStandardMaterial({ color: 0x1b1828, roughness: 0.77 });
+
+export function makePieceMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
+  const m = new Matrix4();
+  const q = new Quaternion().setFromEuler(new Euler(rx, ry, rz, 'XYZ'));
+  const p = new Vector3(x, y, z);
+  const s = new Vector3(sx, sy, sz);
+  return m.compose(p, q, s);
+}
+
+function createBucketMesh(geo, mat, usesColor, capacity) {
+  const im = new InstancedMesh(geo, mat, capacity);
+  im.frustumCulled = false;
+  if (usesColor) {
+    // Pre-allocate full-capacity instanceColor buffer before culling shrinks im.count
+    im.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+  }
+  im.count = 0;
+  im.visible = false;
+  return im;
+}
+
+export function createInstancedBatcher(scene, options = {}) {
+  const {
+    colorMaterial = null,
+    cullDistSq = DEFAULT_CULL_DIST_SQ,
+    boundRadius = DEFAULT_BOUND_RADIUS,
+    cullCenterY = DEFAULT_CULL_CENTER_Y,
+  } = options;
+
+  const bucketMap = new Map();
+  const buckets = [];
+  let unitCapacity = 0;
+
+  // Reusable scratch objects (zero per-frame heap allocations)
+  const frustum = new Frustum();
+  const projScreenMatrix = new Matrix4();
+  const cullSphere = new Sphere(new Vector3(), boundRadius);
+  const tmpPieceMat = new Matrix4();
+  let camX = 0;
+  let camY = 0;
+  let camZ = 0;
+
+  function registerBucket(geo, mat, usesColor) {
+    const key = `${geo.uuid}|${mat.uuid}`;
+    let idx = bucketMap.get(key);
+    if (idx === undefined) {
+      idx = buckets.length;
+      bucketMap.set(key, idx);
+      buckets.push({
+        geo,
+        mat,
+        usesColor:
+          usesColor === undefined
+            ? colorMaterial !== null && mat === colorMaterial
+            : Boolean(usesColor),
+        piecesPerUnit: 0,
+        mesh: null,
+        activeCount: 0,
+        prevCount: 0,
+        matrixChanged: false,
+        colorChanged: false,
+      });
+    }
+    buckets[idx].piecesPerUnit += 1;
+    return idx;
+  }
+
+  function allocate(initialCapacity = 1) {
+    unitCapacity = Math.max(1, initialCapacity);
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      const cap = unitCapacity * bucket.piecesPerUnit;
+      const im = createBucketMesh(bucket.geo, bucket.mat, bucket.usesColor, cap);
+      if (bucket.mesh) {
+        scene.remove(bucket.mesh);
+        bucket.mesh.dispose();
+      }
+      bucket.mesh = im;
+      bucket.prevCount = 0;
+      scene.add(im);
+    }
+  }
+
+  function ensureCapacity(neededUnits) {
+    if (neededUnits <= unitCapacity) return;
+    const nextCapacity = Math.max(unitCapacity * 2, neededUnits);
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      const cap = nextCapacity * bucket.piecesPerUnit;
+      const nextIm = createBucketMesh(bucket.geo, bucket.mat, bucket.usesColor, cap);
+      if (bucket.mesh) {
+        scene.remove(bucket.mesh);
+        bucket.mesh.dispose();
+      }
+      bucket.mesh = nextIm;
+      bucket.prevCount = -1;
+      scene.add(nextIm);
+    }
+    unitCapacity = nextCapacity;
+  }
+
+  function beginFrame(camera) {
+    const camPos = camera.position;
+    camX = camPos.x;
+    camY = camPos.y;
+    camZ = camPos.z;
+    projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projScreenMatrix);
+
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      bucket.activeCount = 0;
+      bucket.matrixChanged = false;
+      bucket.colorChanged = false;
+    }
+  }
+
+  function isVisible(x, y, z) {
+    const cy = y + cullCenterY;
+    const dx = x - camX;
+    const dy = cy - camY;
+    const dz = z - camZ;
+    if (dx * dx + dy * dy + dz * dz > cullDistSq) return false;
+    cullSphere.center.set(x, cy, z);
+    return frustum.intersectsSphere(cullSphere);
+  }
+
+  function packPieces(pieces, slotMats, color) {
+    for (let p = 0; p < pieces.length; p++) {
+      const piece = pieces[p];
+      const bucket = buckets[piece.bucketIndex];
+      const idx = bucket.activeCount;
+      bucket.activeCount = idx + 1;
+
+      tmpPieceMat.multiplyMatrices(slotMats[piece.slot], piece.localMatrix);
+
+      const im = bucket.mesh;
+      const matArr = im.instanceMatrix.array;
+      const el = tmpPieceMat.elements;
+      const mOff = idx * 16;
+      if (!bucket.matrixChanged) {
+        for (let k = 0; k < 16; k++) {
+          if (matArr[mOff + k] !== Math.fround(el[k])) {
+            bucket.matrixChanged = true;
+            break;
+          }
+        }
+      }
+      if (bucket.matrixChanged) {
+        for (let k = 0; k < 16; k++) matArr[mOff + k] = el[k];
+      }
+
+      if (bucket.usesColor && color) {
+        const colArr = im.instanceColor.array;
+        const cOff = idx * 3;
+        if (
+          colArr[cOff] !== Math.fround(color.r) ||
+          colArr[cOff + 1] !== Math.fround(color.g) ||
+          colArr[cOff + 2] !== Math.fround(color.b)
+        ) {
+          im.setColorAt(idx, color);
+          bucket.colorChanged = true;
+        }
+      }
+    }
+  }
+
+  function endFrame() {
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      const im = bucket.mesh;
+      const count = bucket.activeCount;
+      const countChanged = count !== bucket.prevCount;
+      im.count = count;
+      im.visible = count > 0;
+      if (count > 0 && (countChanged || bucket.matrixChanged)) {
+        im.instanceMatrix.needsUpdate = true;
+      }
+      if (bucket.usesColor && count > 0 && (countChanged || bucket.colorChanged)) {
+        im.instanceColor.needsUpdate = true;
+      }
+      bucket.prevCount = count;
+    }
+  }
+
+  function hideAll() {
+    for (let b = 0; b < buckets.length; b++) {
+      const bucket = buckets[b];
+      const im = bucket.mesh;
+      if (!im) continue;
+      if (bucket.prevCount !== 0 || im.count !== 0 || im.visible) {
+        im.count = 0;
+        im.visible = false;
+        bucket.prevCount = 0;
+      }
+    }
+  }
+
+  function dispose() {
+    hideAll();
+    for (let b = 0; b < buckets.length; b++) {
+      const im = buckets[b].mesh;
+      if (!im) continue;
+      scene.remove(im);
+      im.dispose();
+      buckets[b].mesh = null;
+    }
+  }
+
+  return {
+    registerBucket,
+    allocate,
+    ensureCapacity,
+    beginFrame,
+    isVisible,
+    packPieces,
+    endFrame,
+    hideAll,
+    dispose,
+    get capacity() {
+      return unitCapacity;
+    },
+    get bucketCount() {
+      return buckets.length;
+    },
+  };
+}
 
 export function addPiece(parent, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) {
   const m = new Mesh(geo, mat);

@@ -1,25 +1,14 @@
-import {
-  Color,
-  Euler,
-  Frustum,
-  InstancedBufferAttribute,
-  InstancedMesh,
-  Matrix4,
-  Mesh,
-  MeshStandardMaterial,
-  Quaternion,
-  RingGeometry,
-  Sphere,
-  Vector3,
-} from 'three';
+import { Color, Euler, Matrix4, Mesh, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
 import {
   addPiece,
   boneMat,
   boxGeo,
   buildCalaveraRig,
   cheekMat,
+  createInstancedBatcher,
   eyeMat,
   headGeo,
+  makePieceMatrix,
   pantsMat,
   projectNameplate,
   shoeMat,
@@ -63,9 +52,7 @@ const BUBBLE_FADE_DURATION = 0.45;
 const MAX_BUBBLE_CHARS = 80;
 
 const DEFAULT_MAX_VISITORS = 24;
-const CULL_DIST_SQ = 180 * 180;
 const LABEL_DIST_SQ = 30 * 30;
-const AVATAR_BOUND_RADIUS = 2.2;
 
 // Transform slot indices per remote visitor
 const SLOT_ROOT = 0;
@@ -75,35 +62,12 @@ const SLOT_LEG_R = 3;
 const SLOT_ARM_L = 4;
 const SLOT_ARM_R = 5;
 
-function makePieceMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
-  const m = new Matrix4();
-  const q = new Quaternion().setFromEuler(new Euler(rx, ry, rz, 'XYZ'));
-  const p = new Vector3(x, y, z);
-  const s = new Vector3(sx, sy, sz);
-  return m.compose(p, q, s);
-}
-
-// Build static 23-piece remote visitor descriptor grouped into 11 (geometry, material) buckets
-const BUCKET_TEMPLATES = [];
-const AVATAR_PIECES = [];
-{
-  const bucketIndexByKey = new Map();
+// Build 23-piece remote visitor descriptor grouped into 11 (geometry, material) buckets
+function buildVisitorPieces(registerBucket) {
+  const pieces = [];
   function registerPiece(slot, geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
-    const key = `${geo.uuid}|${mat.uuid}`;
-    let bucketIndex = bucketIndexByKey.get(key);
-    if (bucketIndex === undefined) {
-      bucketIndex = BUCKET_TEMPLATES.length;
-      bucketIndexByKey.set(key, bucketIndex);
-      BUCKET_TEMPLATES.push({
-        geo,
-        mat,
-        usesColor: mat === sharedCoatMat,
-        piecesPerVisitor: 0,
-      });
-    }
-    BUCKET_TEMPLATES[bucketIndex].piecesPerVisitor += 1;
-    AVATAR_PIECES.push({
-      bucketIndex,
+    pieces.push({
+      bucketIndex: registerBucket(geo, mat),
       slot,
       localMatrix: makePieceMatrix(x, y, z, sx, sy, sz, rx, ry, rz),
     });
@@ -141,6 +105,8 @@ const AVATAR_PIECES = [];
 
   // Floor ring marker from createCharacter() (1 piece)
   registerPiece(SLOT_ROOT, ring, ringTone, 0, 0.027, 0, 1, 1, 1, -Math.PI / 2, 0, 0);
+
+  return pieces;
 }
 
 function applyVoiceDataset(label, { mic = false, speaking = false, muted = false } = {}) {
@@ -291,61 +257,13 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
 
 export function createCharacterSystem(scene, names, options = {}) {
   const actors = new Map();
-  let visitorCapacity = Math.max(1, options.initialCapacity ?? DEFAULT_MAX_VISITORS);
-
-  const buckets = BUCKET_TEMPLATES.map((tpl) => {
-    const cap = visitorCapacity * tpl.piecesPerVisitor;
-    const im = new InstancedMesh(tpl.geo, tpl.mat, cap);
-    im.frustumCulled = false;
-    if (tpl.usesColor) {
-      // Pre-allocate full-capacity instanceColor buffer before culling shrinks im.count
-      im.instanceColor = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    }
-    im.count = 0;
-    im.visible = false;
-    scene.add(im);
-    return {
-      geo: tpl.geo,
-      mat: tpl.mat,
-      usesColor: tpl.usesColor,
-      piecesPerVisitor: tpl.piecesPerVisitor,
-      mesh: im,
-      activeCount: 0,
-      prevCount: 0,
-      matrixChanged: false,
-      colorChanged: false,
-    };
-  });
-
-  function ensureCapacity(neededVisitors) {
-    if (neededVisitors <= visitorCapacity) return;
-    const nextCapacity = Math.max(visitorCapacity * 2, neededVisitors);
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      const cap = nextCapacity * bucket.piecesPerVisitor;
-      const nextIm = new InstancedMesh(bucket.geo, bucket.mat, cap);
-      nextIm.frustumCulled = false;
-      if (bucket.usesColor) {
-        nextIm.instanceColor = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-      }
-      nextIm.count = 0;
-      nextIm.visible = false;
-      scene.remove(bucket.mesh);
-      bucket.mesh.dispose();
-      bucket.mesh = nextIm;
-      bucket.prevCount = -1;
-      scene.add(nextIm);
-    }
-    visitorCapacity = nextCapacity;
-  }
+  const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });
+  const avatarPieces = buildVisitorPieces((geo, mat) => batcher.registerBucket(geo, mat));
+  batcher.allocate(Math.max(1, options.initialCapacity ?? DEFAULT_MAX_VISITORS));
 
   // Reusable scratch objects (zero per-frame heap allocations inside animate)
   const projected = new Vector3();
-  const frustum = new Frustum();
-  const projScreenMatrix = new Matrix4();
-  const cullSphere = new Sphere(new Vector3(), AVATAR_BOUND_RADIUS);
   const tmpLocalMat = new Matrix4();
-  const tmpPieceMat = new Matrix4();
   const tmpEuler = new Euler(0, 0, 0, 'XYZ');
   const slotMats = [
     new Matrix4(), // SLOT_ROOT
@@ -389,7 +307,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     };
 
     actors.set(player.id, actor);
-    ensureCapacity(actors.size);
+    batcher.ensureCapacity(actors.size);
     return actor;
   }
 
@@ -462,37 +380,16 @@ export function createCharacterSystem(scene, names, options = {}) {
       actor.bubble?.remove();
     }
     actors.clear();
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      bucket.mesh.count = 0;
-      bucket.mesh.visible = false;
-      bucket.prevCount = 0;
-    }
+    batcher.hideAll();
   }
 
   function animate(camera, frameWidth, frameHeight, dt) {
     if (actors.size === 0) {
-      for (let b = 0; b < buckets.length; b++) {
-        const bucket = buckets[b];
-        if (bucket.prevCount !== 0) {
-          bucket.mesh.count = 0;
-          bucket.mesh.visible = false;
-          bucket.prevCount = 0;
-        }
-      }
+      batcher.hideAll();
       return;
     }
 
-    const camPos = camera.position;
-    projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    frustum.setFromProjectionMatrix(projScreenMatrix);
-
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      bucket.activeCount = 0;
-      bucket.matrixChanged = false;
-      bucket.colorChanged = false;
-    }
+    batcher.beginFrame(camera);
 
     const now = performance.now();
     const follow = 1 - Math.exp(-dt * 17);
@@ -527,17 +424,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       }
 
       // Squared-distance (180m) + frustum culling
-      const cdx = actor.x - camPos.x;
-      const cdy = actor.y + 1.05 - camPos.y;
-      const cdz = actor.z - camPos.z;
-      const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
-      let visible = distSq <= CULL_DIST_SQ;
-      if (visible) {
-        cullSphere.center.set(actor.x, actor.y + 1.05, actor.z);
-        visible = frustum.intersectsSphere(cullSphere);
-      }
-
-      if (!visible) {
+      if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
         if (!actor.label.hidden) {
           actor.label.hidden = true;
         }
@@ -614,44 +501,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       }
 
       // Pack active pieces contiguously into each InstancedMesh bucket
-      const coatColor = actor.coatColor;
-      for (let p = 0; p < AVATAR_PIECES.length; p++) {
-        const piece = AVATAR_PIECES[p];
-        const bucket = buckets[piece.bucketIndex];
-        const idx = bucket.activeCount;
-        bucket.activeCount = idx + 1;
-
-        tmpPieceMat.multiplyMatrices(slotMats[piece.slot], piece.localMatrix);
-
-        const im = bucket.mesh;
-        const matArr = im.instanceMatrix.array;
-        const el = tmpPieceMat.elements;
-        const mOff = idx * 16;
-        if (!bucket.matrixChanged) {
-          for (let k = 0; k < 16; k++) {
-            if (matArr[mOff + k] !== el[k]) {
-              bucket.matrixChanged = true;
-              break;
-            }
-          }
-        }
-        if (bucket.matrixChanged) {
-          for (let k = 0; k < 16; k++) matArr[mOff + k] = el[k];
-        }
-
-        if (bucket.usesColor) {
-          const colArr = im.instanceColor.array;
-          const cOff = idx * 3;
-          if (
-            colArr[cOff] !== coatColor.r ||
-            colArr[cOff + 1] !== coatColor.g ||
-            colArr[cOff + 2] !== coatColor.b
-          ) {
-            im.setColorAt(idx, coatColor);
-            bucket.colorChanged = true;
-          }
-        }
-      }
+      batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
 
       // Dirty-checked nameplate and chat/emote bubble projection
       const labelVisible = projectNameplate(
@@ -669,30 +519,12 @@ export function createCharacterSystem(scene, names, options = {}) {
     }
 
     // Finalize bucket counts and GPU dirty flags
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      const im = bucket.mesh;
-      const count = bucket.activeCount;
-      const countChanged = count !== bucket.prevCount;
-      im.count = count;
-      im.visible = count > 0;
-      if (count > 0 && (countChanged || bucket.matrixChanged)) {
-        im.instanceMatrix.needsUpdate = true;
-      }
-      if (bucket.usesColor && count > 0 && (countChanged || bucket.colorChanged)) {
-        im.instanceColor.needsUpdate = true;
-      }
-      bucket.prevCount = count;
-    }
+    batcher.endFrame();
   }
 
   function dispose() {
     clear();
-    for (let b = 0; b < buckets.length; b++) {
-      const im = buckets[b].mesh;
-      scene.remove(im);
-      im.dispose();
-    }
+    batcher.dispose();
   }
 
   return {
@@ -712,7 +544,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       return actors.size;
     },
     get capacity() {
-      return visitorCapacity;
+      return batcher.capacity;
     },
     getActors() {
       return actors;
