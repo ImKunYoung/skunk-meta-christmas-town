@@ -25,6 +25,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
+import { t } from './i18n.js';
 import { invalidateNameplateSize } from './nameplate.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
@@ -163,6 +164,28 @@ function applyVoiceDataset(label, { mic = false, speaking = false, muted = false
   if (changed) invalidateNameplateSize(label);
 }
 
+function applyQuietDataset(label, quietMode = false) {
+  if (!label.dataset) return;
+  const active = Boolean(quietMode);
+  const nextQuiet = String(active);
+  const badge = label.querySelector?.('.avatar-quiet-badge');
+  const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
+  if (badge) badge.hidden = !active;
+  if (badgeText) badgeText.textContent = active ? t('hud.quietBadge') : '';
+  if (label.dataset.quiet !== nextQuiet) {
+    label.dataset.quiet = nextQuiet;
+    invalidateNameplateSize(label);
+  }
+}
+
+function refreshQuietBadgeLocale(label) {
+  const badgeText = label.querySelector?.('.avatar-quiet-badge-text');
+  if (badgeText && label.dataset?.quiet === 'true') {
+    badgeText.textContent = t('hud.quietBadge');
+    invalidateNameplateSize(label);
+  }
+}
+
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -172,8 +195,16 @@ function createNameplateLabel(names, player) {
     const nameText = document.createElement('span');
     nameText.className = 'avatar-name-text';
     nameText.textContent = player.name;
+    const quietBadge = document.createElement('span');
+    quietBadge.className = 'avatar-quiet-badge';
+    quietBadge.hidden = !player.quietMode;
+    const quietText = document.createElement('span');
+    quietText.className = 'avatar-quiet-badge-text';
+    quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
+    quietBadge.append(voiceIcon('icon-quiet', 'quiet-icon'), quietText);
     label.append(
       nameText,
+      quietBadge,
       voiceIcon('icon-mic', 'voice-icon-mic'),
       voiceIcon('icon-speaking', 'voice-icon-speaking'),
     );
@@ -181,6 +212,7 @@ function createNameplateLabel(names, player) {
     label.textContent = player.name;
   }
   applyVoiceDataset(label, player);
+  applyQuietDataset(label, player.quietMode);
   label.hidden = true;
   names.append(label);
   return label;
@@ -374,6 +406,30 @@ export function createCharacterSystem(scene, names, options = {}) {
     const actor = actors.get(id);
     if (!actor) return;
     applyVoiceDataset(actor.label, state);
+  }
+
+  function setQuietMode(id, enabled) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    applyQuietDataset(actor.label, enabled);
+  }
+
+  function clearBubble(id) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    actor.bubbleEndsAt = 0;
+    actor.activeEmote = null;
+    if (actor.bubble) {
+      actor.bubbleHidden = true;
+      actor.bubble.hidden = true;
+      actor.bubble.textContent = '';
+    }
+  }
+
+  function refreshLocale() {
+    for (const actor of actors.values()) {
+      refreshQuietBadgeLocale(actor.label);
+    }
   }
 
   function showBubble(id, text, kind = 'chat') {
@@ -643,6 +699,9 @@ export function createCharacterSystem(scene, names, options = {}) {
     add,
     update,
     setVoice,
+    setQuietMode,
+    clearBubble,
+    refreshLocale,
     showBubble,
     triggerEmote,
     remove,
@@ -681,6 +740,14 @@ export function createCharacter(scene, names, player) {
   const label = createNameplateLabel(names, player);
   function setVoice(state) {
     applyVoiceDataset(label, state);
+  }
+
+  function setQuietMode(enabled) {
+    applyQuietDataset(label, enabled);
+  }
+
+  function refreshLocale() {
+    refreshQuietBadgeLocale(label);
   }
 
   const bubbleState = {
@@ -735,6 +802,8 @@ export function createCharacter(scene, names, player) {
     },
     setVisible,
     setVoice,
+    setQuietMode,
+    refreshLocale,
     showBubble,
     triggerEmote,
     animate(camera, frameWidth, frameHeight, dt) {
