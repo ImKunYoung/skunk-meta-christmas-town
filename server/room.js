@@ -41,6 +41,9 @@ const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
 const MIC_INTERVAL = 250;
 const MIC_BURST = 4;
+const QUIET_INTERVAL = 250;
+const QUIET_BURST = 4;
+const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
@@ -119,6 +122,17 @@ function consumeMicToken(peer, now = performance.now()) {
   peer.micRateAt = now;
   if (peer.micTokens < 1) return false;
   peer.micTokens -= 1;
+  return true;
+}
+
+function consumeQuietToken(peer, now = performance.now()) {
+  peer.quietTokens = Math.min(
+    QUIET_BURST,
+    peer.quietTokens + (now - peer.quietRateAt) / QUIET_INTERVAL,
+  );
+  peer.quietRateAt = now;
+  if (peer.quietTokens < 1) return false;
+  peer.quietTokens -= 1;
   return true;
 }
 
@@ -533,6 +547,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       floor: peer.player.floor,
       angle: peer.player.angle,
       ridingVehicleId: peer.riding?.vehicle?.id ?? null,
+      quietMode: Boolean(peer.player.quietMode),
+      blockedIds: [...peer.blockedIds],
       timer,
     });
   }
@@ -582,12 +598,22 @@ export function attachRoom(http, publicOrigin, options = {}) {
     let pose;
     let id;
     let color;
+    let quietMode = false;
+    const blockedIds = new Set();
     if (record) {
       clearResumeSession(resumeToken);
       resumed = true;
       pose = resolveResumePose(record, existing);
       id = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
       color = record.color || pickVisitorColor(existing);
+      quietMode = Boolean(record.quietMode);
+      if (Array.isArray(record.blockedIds)) {
+        for (const blockedId of record.blockedIds) {
+          if (typeof blockedId === 'string' && blockedId && blockedId !== id) {
+            blockedIds.add(blockedId);
+          }
+        }
+      }
     } else {
       pose = invite ? resolveInvitePose(invite, existingPeers, existing) : pickSpawnPose(existing);
       id = randomUUID();
@@ -603,6 +629,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       angle: pose.angle,
       mic: false,
       speaking: false,
+      quietMode,
     };
     const idBytes = Buffer.from(player.id, 'ascii');
     const nextResumeToken = randomUUID();
@@ -625,6 +652,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       speakingTokens: SPEAKING_BURST,
       micRateAt: now,
       micTokens: MIC_BURST,
+      quietRateAt: now,
+      quietTokens: QUIET_BURST,
+      blockedIds,
       mic: false,
       voiceAt: -Infinity,
       voiceCredit: 0,
@@ -637,6 +667,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         type: 'welcome',
         self: player,
         players: existing,
+        blockedIds: [...blockedIds],
         history: chatHistory,
         resumeToken: nextResumeToken,
         resumed,
@@ -859,6 +890,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         sendTeleportRejected(socket, 'player_not_found');
         return;
       }
+      if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
+        sendTeleportRejected(socket, 'target_unavailable');
+        return;
+      }
       const target = targetPeer.player;
       if (targetPeer.riding) {
         const plat = findNearestStandablePlatform(
@@ -945,7 +980,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (
         target === socket ||
         target.readyState !== WebSocket.OPEN ||
-        target.bufferedAmount >= VOICE_BACKLOG
+        target.bufferedAmount >= VOICE_BACKLOG ||
+        listener.player.quietMode ||
+        listener.blockedIds.has(peer.player.id)
       )
         continue;
       const volume = voiceVolume(
@@ -1054,6 +1091,37 @@ export function attachRoom(http, publicOrigin, options = {}) {
           });
         }
       }
+      if (message.type === 'quiet_mode' && typeof message.enabled === 'boolean') {
+        const nextQuiet = message.enabled;
+        if (peer.player.quietMode !== nextQuiet && consumeQuietToken(peer)) {
+          peer.player.quietMode = nextQuiet;
+          broadcast({
+            type: 'quiet_mode',
+            id: peer.player.id,
+            enabled: peer.player.quietMode,
+          });
+        }
+      }
+      if (message.type === 'block_peer' && typeof message.blocked === 'boolean') {
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (targetId && targetId !== peer.player.id) {
+          if (message.blocked) {
+            if (peer.blockedIds.has(targetId) || peer.blockedIds.size < MAX_BLOCKED_PEERS) {
+              peer.blockedIds.add(targetId);
+            }
+          } else {
+            peer.blockedIds.delete(targetId);
+          }
+          send(
+            socket,
+            JSON.stringify({
+              type: 'block_peer',
+              targetId,
+              blocked: peer.blockedIds.has(targetId),
+            }),
+          );
+        }
+      }
       if (message.type === 'leave') {
         remove(socket, { explicitLeave: true });
         socket.close(1000, 'Left the district');
@@ -1095,6 +1163,17 @@ export function attachRoom(http, publicOrigin, options = {}) {
                 type: 'chat_error',
                 code: 'recipient_offline',
                 message: 'That visitor is no longer in the district.',
+              }),
+            );
+            return;
+          }
+          if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
+            send(
+              socket,
+              JSON.stringify({
+                type: 'chat_error',
+                code: 'recipient_unavailable',
+                message: 'That visitor is not available for direct messages right now.',
               }),
             );
             return;
