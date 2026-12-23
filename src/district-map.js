@@ -1,6 +1,7 @@
 import { allTransitPlatforms, events, quads, spots, transit, walks } from '../shared/navigation.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
+import { createRemotePinCoalescer } from './minimap.js';
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
@@ -212,6 +213,9 @@ export function createDistrictMap({
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
+  const visitorPins = new Map();
+  let lastSidebarKey = '';
+  let pendingSidebarRefresh = false;
 
   function setBackgroundInert(active) {
     if (active) {
@@ -443,8 +447,13 @@ export function createDistrictMap({
     }
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
-    for (const el of modalVisitorsLayer.children) {
-      setPinInteractive(el, visitorsVisible);
+    for (const entry of visitorPins.values()) {
+      if (!entry.modalGroup) continue;
+      entry.modalGroup.classList.toggle(
+        'is-selected',
+        selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
+      );
+      setPinInteractive(entry.modalGroup, visitorsVisible);
     }
   }
 
@@ -693,80 +702,89 @@ export function createDistrictMap({
     checkWaypointReached();
   }
 
-  function syncVisitors() {
-    const self = getSelf();
-    const others = getOthers();
+  function createVisitorEntry(player) {
+    const x = player.x.toFixed(2);
+    const north = player.north.toFixed(2);
+    const miniDot = svgEl('circle', {
+      class: 'mini-visitor-dot',
+      cx: x,
+      cy: north,
+      r: '4',
+      fill: player.color,
+    });
+    miniVisitors.append(miniDot);
+    const entry = {
+      id: player.id,
+      miniDot,
+      lastTransform: `translate(${x} ${north})`,
+      lastCx: x,
+      lastCy: north,
+      lastColor: player.color,
+      lastName: player.name,
+      modalGroup: null,
+      modalDot: null,
+      modalTagText: null,
+      lastModalTransform: '',
+      lastAriaLabel: '',
+      lastDistrict: '',
+      lastElevation: '',
+    };
+    visitorPins.set(player.id, entry);
+    return entry;
+  }
 
-    // If waypoint tracks a visitor, keep coordinates synced or clear if they left
-    if (waypoint?.kind === 'visitor') {
-      const tracked = others.get(waypoint.id);
-      if (tracked) {
-        waypoint.x = tracked.x;
-        waypoint.north = tracked.north;
-        waypoint.floor = tracked.floor;
-        renderWaypoint();
-      } else {
-        clearWaypoint();
-      }
+  function updateVisitorMiniPin(
+    entry,
+    player,
+    x = player.x.toFixed(2),
+    north = player.north.toFixed(2),
+  ) {
+    if (entry.lastCx !== x) {
+      entry.lastCx = x;
+      entry.miniDot.setAttribute('cx', x);
     }
-
-    // If detail card is inspecting a visitor, keep it synced
-    if (selectedPin?.kind === 'visitor') {
-      const tracked = others.get(selectedPin.id);
-      if (tracked) {
-        selectedPin.x = tracked.x;
-        selectedPin.north = tracked.north;
-        selectedPin.floor = tracked.floor;
-        selectedPin.district = localizedDistrict(
-          districtOf(tracked.x, tracked.north, tracked.floor),
-        );
-        const near = nearestTransitPlatform(tracked.x, tracked.north, tracked.floor, platforms);
-        selectedPin.extra = near
-          ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
-          : '';
-        renderDetailCard();
-      } else {
-        selectedPin = null;
-        renderDetailCard();
-      }
+    if (entry.lastCy !== north) {
+      entry.lastCy = north;
+      entry.miniDot.setAttribute('cy', north);
     }
-
-    // Update corner minimap visitor dots (inside scale(1 -1) group -> cy = +north)
-    miniVisitors.replaceChildren();
-    for (const player of others.values()) {
-      miniVisitors.append(
-        svgEl('circle', {
-          class: 'mini-visitor-dot',
-          cx: player.x.toFixed(2),
-          cy: player.north.toFixed(2),
-          r: '4',
-          fill: player.color,
-        }),
-      );
+    if (entry.lastColor !== player.color) {
+      entry.lastColor = player.color;
+      entry.miniDot.setAttribute('fill', player.color);
     }
+    entry.lastName = player.name;
+  }
 
-    // Update expanded map modal visitor pins (non-flipped -> y = -north)
-    const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-    modalVisitorsLayer.replaceChildren();
-    for (const player of others.values()) {
+  function ensureModalVisitorPin(entry, player, visitorsVisible) {
+    const x = player.x.toFixed(2);
+    const modalY = (-player.north).toFixed(2);
+    const modalTransform = `translate(${x} ${modalY})`;
+    const district = districtOf(player.x, player.north, player.floor);
+    const ariaLabel = `${player.name}, ${localizedDistrict(district)}`;
+    const elevation = formatLocalizedElevation(player.floor);
+
+    if (!entry.modalGroup) {
       const g = svgEl('g', {
         class: 'map-pin visitor-pin',
-        transform: `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`,
+        transform: modalTransform,
         'data-category': 'visitors',
         'data-visitor-id': player.id,
         role: 'button',
         tabindex: visitorsVisible ? '0' : '-1',
-        'aria-label': `${player.name}, ${localizedDistrict(districtOf(player.x, player.north, player.floor))}`,
+        'aria-label': ariaLabel,
       });
       if (!visitorsVisible) g.setAttribute('aria-hidden', 'true');
       if (selectedPin?.kind === 'visitor' && selectedPin.id === player.id) {
         g.classList.add('is-selected');
       }
       const inner = svgEl('g', { class: 'pin-scale-group' });
-      inner.append(
-        svgEl('circle', { class: 'pin-hit', r: '12', cx: '0', cy: '0' }),
-        svgEl('circle', { class: 'visitor-dot', r: '5.5', cx: '0', cy: '0', fill: player.color }),
-      );
+      const modalDot = svgEl('circle', {
+        class: 'visitor-dot',
+        r: '5.5',
+        cx: '0',
+        cy: '0',
+        fill: player.color,
+      });
+      inner.append(svgEl('circle', { class: 'pin-hit', r: '12', cx: '0', cy: '0' }), modalDot);
       const tagText = svgEl('text', {
         class: 'visitor-tag-text',
         x: '9',
@@ -778,7 +796,8 @@ export function createDistrictMap({
       g.append(inner);
       const activate = (e) => {
         e.stopPropagation();
-        selectVisitor(player, { center: false });
+        const live = getOthers().get(entry.id);
+        if (live) selectVisitor(live, { center: false });
       };
       g.addEventListener('click', activate);
       g.addEventListener('keydown', (e) => {
@@ -788,11 +807,193 @@ export function createDistrictMap({
         }
       });
       modalVisitorsLayer.append(g);
+      entry.modalGroup = g;
+      entry.modalDot = modalDot;
+      entry.modalTagText = tagText;
+      entry.lastModalTransform = modalTransform;
+      entry.lastAriaLabel = ariaLabel;
+      entry.lastDistrict = district;
+      entry.lastElevation = elevation;
+      return true;
     }
+
+    let sidebarChanged = false;
+    if (entry.lastModalTransform !== modalTransform) {
+      entry.lastModalTransform = modalTransform;
+      entry.modalGroup.setAttribute('transform', modalTransform);
+    }
+    if (entry.lastAriaLabel !== ariaLabel) {
+      entry.lastAriaLabel = ariaLabel;
+      entry.modalGroup.setAttribute('aria-label', ariaLabel);
+    }
+    if (entry.modalDot.getAttribute('fill') !== player.color) {
+      entry.modalDot.setAttribute('fill', player.color);
+      entry.modalTagText.setAttribute('fill', player.color);
+      sidebarChanged = true;
+    }
+    if (entry.modalTagText.textContent !== player.name) {
+      entry.modalTagText.textContent = player.name;
+      sidebarChanged = true;
+    }
+    entry.modalGroup.classList.toggle(
+      'is-selected',
+      selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
+    );
+    setPinInteractive(entry.modalGroup, visitorsVisible);
+    if (entry.lastDistrict !== district || entry.lastElevation !== elevation) {
+      entry.lastDistrict = district;
+      entry.lastElevation = elevation;
+      sidebarChanged = true;
+    }
+    return sidebarChanged;
+  }
+
+  function syncTrackedVisitorWaypoint(player) {
+    if (waypoint?.kind !== 'visitor' || waypoint.id !== player.id) return;
+    if (
+      waypoint.x === player.x &&
+      waypoint.north === player.north &&
+      waypoint.floor === player.floor &&
+      waypoint.title === player.name
+    ) {
+      return;
+    }
+    waypoint.x = player.x;
+    waypoint.north = player.north;
+    waypoint.floor = player.floor;
+    waypoint.title = player.name;
+    renderWaypoint();
+  }
+
+  function syncTrackedVisitorDetail(player) {
+    if (modal.hidden || selectedPin?.kind !== 'visitor' || selectedPin.id !== player.id) return;
+    const nextDistrict = localizedDistrict(districtOf(player.x, player.north, player.floor));
+    const near = nearestTransitPlatform(player.x, player.north, player.floor, platforms);
+    const nextExtra = near
+      ? t('map.nearestTransit', { station: localizeStation(near), distance: near.distance })
+      : '';
+    selectedPin.title = player.name;
+    selectedPin.x = player.x;
+    selectedPin.north = player.north;
+    selectedPin.floor = player.floor;
+    selectedPin.district = nextDistrict;
+    selectedPin.extra = nextExtra;
+    renderDetailCard();
+  }
+
+  const pinCoalescer = createRemotePinCoalescer({
+    getPlayer: (id) => getOthers().get(id),
+    getPin: (id) => visitorPins.get(id),
+    onMissingPin: (player) => {
+      const entry = createVisitorEntry(player);
+      if (!modal.hidden) {
+        const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+        if (ensureModalVisitorPin(entry, player, visitorsVisible)) {
+          pendingSidebarRefresh = true;
+        }
+      }
+    },
+    applyTransform: (entry, _transform, coords) => {
+      updateVisitorMiniPin(entry, coords.player, coords.x, coords.north);
+      if (!modal.hidden && entry.modalGroup && entry.lastModalTransform !== coords.modalTransform) {
+        entry.lastModalTransform = coords.modalTransform;
+        entry.modalGroup.setAttribute('transform', coords.modalTransform);
+      }
+    },
+    applyMetadata: (entry, kind, value) => {
+      if (kind === 'aria-label' && entry.modalGroup) {
+        entry.modalGroup.setAttribute('aria-label', value);
+      }
+    },
+    onFlushPlayer: (player, entry) => {
+      if (!modal.hidden && entry) {
+        const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+        if (ensureModalVisitorPin(entry, player, visitorsVisible)) {
+          pendingSidebarRefresh = true;
+        }
+      }
+      syncTrackedVisitorWaypoint(player);
+      syncTrackedVisitorDetail(player);
+    },
+  });
+
+  function removeVisitorPin(id) {
+    const entry = visitorPins.get(id);
+    if (!entry) return;
+    entry.miniDot.remove();
+    if (entry.modalGroup) entry.modalGroup.remove();
+    visitorPins.delete(id);
+    pinCoalescer.remove(id);
+  }
+
+  function markVisitorDirty(id) {
+    pinCoalescer.markDirty(id);
+  }
+
+  function flushVisitorMoves() {
+    pendingSidebarRefresh = false;
+    const writes = pinCoalescer.flush();
+    if (!modal.hidden && pendingSidebarRefresh) {
+      pendingSidebarRefresh = false;
+      renderVisitorsSidebar();
+    }
+    return writes;
+  }
+
+  function syncVisitors() {
+    const self = getSelf();
+    const others = getOthers();
+
+    // Remove pins for visitors who have left
+    for (const id of visitorPins.keys()) {
+      if (!others.has(id)) removeVisitorPin(id);
+    }
+
+    // If waypoint tracks a visitor, keep coordinates synced or clear if they left
+    if (waypoint?.kind === 'visitor') {
+      const tracked = others.get(waypoint.id);
+      if (tracked) {
+        syncTrackedVisitorWaypoint(tracked);
+      } else {
+        clearWaypoint();
+      }
+    }
+
+    // If detail card is inspecting a visitor, keep it synced or clear if they left
+    if (selectedPin?.kind === 'visitor') {
+      const tracked = others.get(selectedPin.id);
+      if (tracked) {
+        syncTrackedVisitorDetail(tracked);
+      } else {
+        selectedPin = null;
+        if (!modal.hidden) renderDetailCard();
+      }
+    }
+
+    const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+    for (const player of others.values()) {
+      let entry = visitorPins.get(player.id);
+      if (!entry) {
+        entry = createVisitorEntry(player);
+      } else {
+        const x = player.x.toFixed(2);
+        const north = player.north.toFixed(2);
+        entry.lastTransform = `translate(${x} ${north})`;
+        updateVisitorMiniPin(entry, player, x, north);
+      }
+      if (!modal.hidden) {
+        ensureModalVisitorPin(entry, player, visitorsVisible);
+      }
+    }
+
+    pinCoalescer.clear();
 
     // Update Visitors tab count and grouped list
     const totalVisitors = (self ? 1 : 0) + others.size;
-    tabVisitorsBtn.textContent = t('map.tabVisitors', { count: totalVisitors });
+    const nextTabText = t('map.tabVisitors', { count: totalVisitors });
+    if (tabVisitorsBtn.textContent !== nextTabText) {
+      tabVisitorsBtn.textContent = nextTabText;
+    }
     if (!modal.hidden) renderVisitorsSidebar();
   }
 
@@ -805,6 +1006,7 @@ export function createDistrictMap({
         ...self,
         own: true,
         district: districtOf(self.x, self.north, self.floor),
+        elevation: formatLocalizedElevation(self.floor),
       });
     }
     for (const p of others.values()) {
@@ -812,9 +1014,27 @@ export function createDistrictMap({
         ...p,
         own: false,
         district: districtOf(p.x, p.north, p.floor),
+        elevation: formatLocalizedElevation(p.floor),
       });
     }
     const groups = groupByDistrict(all, (p) => p.district);
+    const youSuffix = t('hud.youSuffix');
+    const hereLabel = t('map.here');
+    const locateLabel = t('hud.locate');
+    const jumpLabel = t('teleport.jumpTo');
+    const sidebarKey = groups
+      .map(
+        (group) =>
+          `${localizedDistrict(group.district)}:${group.entries
+            .map(
+              (p) =>
+                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}`,
+            )
+            .join(',')}`,
+      )
+      .join(';');
+    if (sidebarKey === lastSidebarKey) return;
+    lastSidebarKey = sidebarKey;
     visitorsList.replaceChildren();
     for (const group of groups) {
       const section = document.createElement('div');
@@ -839,15 +1059,15 @@ export function createDistrictMap({
         info.className = 'visitor-card-info';
         const nameEl = document.createElement('span');
         nameEl.className = 'visitor-card-name';
-        nameEl.textContent = `${player.name}${player.own ? t('hud.youSuffix') : ''}`;
+        nameEl.textContent = `${player.name}${player.own ? youSuffix : ''}`;
         const elevEl = document.createElement('span');
         elevEl.className = 'visitor-card-sub';
-        elevEl.textContent = formatLocalizedElevation(player.floor);
+        elevEl.textContent = player.elevation;
         info.append(nameEl, elevEl);
         left.append(dot, info);
         const status = document.createElement('span');
         status.className = 'visitor-card-status';
-        status.textContent = player.own ? t('map.here') : t('hud.locate');
+        status.textContent = player.own ? hereLabel : locateLabel;
         btn.append(left, status);
         btn.addEventListener('click', () => {
           if (player.own) {
@@ -863,7 +1083,7 @@ export function createDistrictMap({
           const jumpBtn = document.createElement('button');
           jumpBtn.type = 'button';
           jumpBtn.className = 'visitor-card-jump';
-          jumpBtn.textContent = t('teleport.jumpTo');
+          jumpBtn.textContent = jumpLabel;
           jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
           jumpBtn.addEventListener('click', () => {
             onTeleport?.({ targetType: 'player', playerId: player.id });
@@ -1281,6 +1501,8 @@ export function createDistrictMap({
     isOpen,
     syncSelf,
     syncVisitors,
+    markVisitorDirty,
+    flushVisitorMoves,
     syncProgress,
     refreshLocale,
     clearWaypoint,

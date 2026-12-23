@@ -20,7 +20,11 @@ import {
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createCocoAudio } from './audio.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
-import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
+import {
+  applyVoiceStateUpdate,
+  createHudOverlayManager,
+  createShortcutDispatcher,
+} from './hud-controls.js';
 import {
   getLocale,
   localizeBench,
@@ -1774,26 +1778,17 @@ async function copyInviteLink() {
 }
 
 function applyVoiceState(id, mic, speaking) {
-  const nextMic = Boolean(mic);
-  const nextSpeaking = Boolean(nextMic && speaking);
-  if (self && self.id === id) {
-    if (self.mic === nextMic && self.speaking === nextSpeaking) return;
-    self.mic = nextMic;
-    self.speaking = nextSpeaking;
-    updatePresence();
-    return;
-  }
-  const peer = others.get(id);
-  if (!peer) return;
-  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
-  peer.mic = nextMic;
-  peer.speaking = nextSpeaking;
-  world.setVoice(id, {
-    mic: peer.mic,
-    speaking: peer.speaking,
-    muted: Boolean(voice?.isPeerMuted?.(id)),
+  applyVoiceStateUpdate({
+    id,
+    mic,
+    speaking,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    updateRosterRowVoice,
   });
-  updatePresence();
 }
 
 function updatePlace() {
@@ -2134,13 +2129,7 @@ function showMic(state, message = '', messageKey = null) {
   micButton.title = label;
   micLabel.textContent = label;
   if (self) {
-    const nextMic = state === 'on';
-    const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
-    if (self.mic !== nextMic || self.speaking !== nextSpeaking) {
-      self.mic = nextMic;
-      self.speaking = nextSpeaking;
-      updatePresence();
-    }
+    applyVoiceState(self.id, state === 'on', self.speaking);
   }
   renderMicStatus();
   if (state === 'on' || state === 'standby') {
@@ -2340,9 +2329,9 @@ function connectRoom(name, { isReconnect = false } = {}) {
           remote.floor = packet.floor;
           remote.angle = packet.angle;
           scheduleRosterRefresh();
+          districtMap.markVisitorDirty(packet.id);
         }
         world.update(packet);
-        districtMap.syncVisitors();
         break;
       }
       case 'voice':
@@ -3143,6 +3132,7 @@ function tick(time) {
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
+    districtMap.flushVisitorMoves();
     if (time - lastInteractionCheck >= 150) {
       lastInteractionCheck = time;
       checkInteractions();

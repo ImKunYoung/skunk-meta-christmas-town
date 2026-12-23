@@ -1,0 +1,676 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+import { loadDistrict } from '../shared/navigation.js';
+import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { applyVoiceStateUpdate } from '../src/hud-controls.js';
+
+const districtData = JSON.parse(
+  fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
+);
+loadDistrict(districtData);
+
+function createMockDom() {
+  const counters = {
+    createElementNS: 0,
+    createElement: 0,
+    addEventListener: 0,
+    replaceChildren: 0,
+    setAttribute: 0,
+    modalPinSetAttribute: new Map(),
+    sidebarReplaceChildren: 0,
+    detailMetaReplaceChildren: 0,
+    waypointReplaceChildren: 0,
+  };
+
+  function resetCounters() {
+    counters.createElementNS = 0;
+    counters.createElement = 0;
+    counters.addEventListener = 0;
+    counters.replaceChildren = 0;
+    counters.setAttribute = 0;
+    counters.modalPinSetAttribute.clear();
+    counters.sidebarReplaceChildren = 0;
+    counters.detailMetaReplaceChildren = 0;
+    counters.waypointReplaceChildren = 0;
+  }
+
+  const byId = new Map();
+  const docListeners = new Map();
+  const docState = { activeElement: null };
+
+  function makeClassList(el) {
+    const set = new Set();
+    return {
+      add(...names) {
+        for (const n of names) set.add(n);
+      },
+      remove(...names) {
+        for (const n of names) set.delete(n);
+      },
+      toggle(name, force) {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains(name) {
+        return set.has(name);
+      },
+      get value() {
+        return Array.from(set).join(' ');
+      },
+      set value(str) {
+        set.clear();
+        for (const part of String(str).split(/\s+/).filter(Boolean)) set.add(part);
+      },
+      _el: el,
+    };
+  }
+
+  function createEl(tag, ns = null) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const styleProps = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      namespaceURI: ns,
+      id: '',
+      hidden: false,
+      inert: false,
+      value: '',
+      checked: false,
+      textContent: '',
+      dataset: {},
+      parentElement: null,
+      children,
+      removedCount: 0,
+      style: {
+        width: '',
+        setProperty(k, v) {
+          styleProps.set(k, String(v));
+        },
+        getPropertyValue(k) {
+          return styleProps.get(k) ?? '';
+        },
+      },
+      classList: null,
+      get className() {
+        return el.classList.value;
+      },
+      set className(v) {
+        el.classList.value = v;
+      },
+      setAttribute(name, val) {
+        counters.setAttribute += 1;
+        if (el.classList.contains('visitor-pin')) {
+          counters.modalPinSetAttribute.set(
+            name,
+            (counters.modalPinSetAttribute.get(name) ?? 0) + 1,
+          );
+        }
+        const str = String(val);
+        attrs.set(name, str);
+        if (name === 'class') el.classList.value = str;
+        if (name === 'id') {
+          el.id = str;
+          byId.set(str, el);
+        }
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      append(...nodes) {
+        for (const node of nodes) {
+          if (node.parentElement) node.remove();
+          node.parentElement = el;
+          children.push(node);
+        }
+      },
+      replaceChildren(...nodes) {
+        counters.replaceChildren += 1;
+        if (el.id === 'modal-visitors-list') counters.sidebarReplaceChildren += 1;
+        if (el.id === 'map-detail-meta') counters.detailMetaReplaceChildren += 1;
+        if (el.id === 'modal-map-waypoint' || el.id === 'map-waypoint') {
+          counters.waypointReplaceChildren += 1;
+        }
+        for (const child of children) {
+          child.parentElement = null;
+          child.removedCount += 1;
+          if (docState.activeElement === child) docState.activeElement = doc.body;
+        }
+        children.length = 0;
+        if (nodes.length) el.append(...nodes);
+      },
+      remove() {
+        if (!el.parentElement) return;
+        const siblings = el.parentElement.children;
+        const idx = siblings.indexOf(el);
+        if (idx >= 0) siblings.splice(idx, 1);
+        el.parentElement = null;
+        el.removedCount += 1;
+        if (docState.activeElement === el) docState.activeElement = doc.body;
+      },
+      addEventListener(type, fn) {
+        counters.addEventListener += 1;
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      dispatchEvent(type, event = {}) {
+        const evt = {
+          type,
+          target: el,
+          stopPropagation() {},
+          preventDefault() {},
+          ...event,
+        };
+        for (const fn of listeners.get(type) ?? []) fn(evt);
+      },
+      click() {
+        el.dispatchEvent('click', { detail: 1 });
+      },
+      focus() {
+        docState.activeElement = el;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        return children.some((c) => c.contains(target));
+      },
+      closest(selector) {
+        let cur = el;
+        while (cur) {
+          if (selector.includes('[hidden]') && cur.hidden) return cur;
+          if (selector.includes('[inert]') && cur.inert) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelector(selector) {
+        if (selector === '.self-arrow') {
+          return children.find((c) => c.classList.contains('self-arrow')) ?? null;
+        }
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      getBoundingClientRect() {
+        return { width: 400, height: 300 };
+      },
+    };
+    el.classList = makeClassList(el);
+    return el;
+  }
+
+  const body = createEl('body');
+  const documentElement = createEl('html');
+  docState.activeElement = body;
+
+  const doc = {
+    body,
+    documentElement,
+    get activeElement() {
+      return docState.activeElement;
+    },
+    getElementById(id) {
+      return byId.get(id) ?? null;
+    },
+    createElement(tag) {
+      counters.createElement += 1;
+      return createEl(tag);
+    },
+    createElementNS(ns, tag) {
+      counters.createElementNS += 1;
+      return createEl(tag, ns);
+    },
+    contains(target) {
+      return body.contains(target);
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+  };
+
+  function register(id, tag = 'div', hidden = false) {
+    const el = createEl(tag);
+    el.id = id;
+    el.hidden = hidden;
+    byId.set(id, el);
+    body.append(el);
+    return el;
+  }
+
+  const requiredIds = [
+    ['district-map-modal', 'div', true],
+    ['district-map-backdrop', 'div', false],
+    ['district-map-close', 'button', false],
+    ['district-map-stage', 'div', false],
+    ['district-map-svg', 'svg', false],
+    ['modal-map-regions', 'g', false],
+    ['modal-map-transit', 'g', false],
+    ['modal-map-landmarks', 'g', false],
+    ['modal-map-visitors', 'g', false],
+    ['modal-map-waypoint', 'g', false],
+    ['modal-map-self', 'g', false],
+    ['map-filter-bar', 'div', false],
+    ['map-zoom-in', 'button', false],
+    ['map-zoom-out', 'button', false],
+    ['map-zoom-reset', 'button', false],
+    ['map-detail-card', 'div', true],
+    ['map-detail-title', 'h3', false],
+    ['map-detail-meta', 'div', false],
+    ['map-detail-extra', 'p', false],
+    ['map-detail-warp', 'button', true],
+    ['map-detail-waypoint', 'button', false],
+    ['map-detail-close', 'button', false],
+    ['map-tab-journal', 'button', false],
+    ['map-tab-visitors', 'button', false],
+    ['map-panel-journal', 'div', false],
+    ['map-panel-visitors', 'div', true],
+    ['journal-landmark-count', 'span', false],
+    ['journal-landmark-bar', 'div', false],
+    ['journal-event-count', 'span', false],
+    ['journal-event-bar', 'div', false],
+    ['journal-view-landmarks', 'button', false],
+    ['journal-view-events', 'button', false],
+    ['journal-district-filter', 'select', false],
+    ['journal-undiscovered-only', 'input', false],
+    ['journal-list', 'div', false],
+    ['modal-visitors-list', 'div', false],
+    ['map-visitors', 'g', false],
+    ['map-waypoint', 'g', false],
+    ['route-waypoint', 'span', true],
+    ['map-toggle', 'button', false],
+  ];
+
+  for (const [id, tag, hidden] of requiredIds) {
+    register(id, tag, hidden);
+  }
+  const arrow = createEl('polygon');
+  arrow.classList.add('self-arrow');
+  byId.get('modal-map-self').append(arrow);
+
+  resetCounters();
+  return { doc, byId, counters, resetCounters };
+}
+
+function makeRoomPlayers(count = 23) {
+  const self = { id: 'self', name: 'Self', color: '#ffcb47', x: 0, north: 0, floor: 0, angle: 0 };
+  const others = new Map();
+  for (let i = 1; i <= count; i++) {
+    others.set(`v${i}`, {
+      id: `v${i}`,
+      name: `Visitor ${i}`,
+      color: `#${String(100000 + i * 3333).slice(0, 6)}`,
+      x: -20 + i * 2,
+      north: -10 + i * 1.5,
+      floor: 0,
+      angle: 0,
+    });
+  }
+  return { self, others };
+}
+
+test('414 move packets/sec across 23 peers triggers 0 DOM creations/rebuilds while modal is closed and coalesces per frame', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const { self, others } = makeRoomPlayers(23);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    // Initial join while modal is closed
+    map.syncVisitors();
+    assert.equal(byId.get('map-visitors').children.length, 23);
+    assert.equal(
+      byId.get('modal-map-visitors').children.length,
+      0,
+      'hidden modal must not create modal visitor pins before open()',
+    );
+
+    // Snapshot initial mini dot references to verify retention
+    const initialDots = new Map(
+      Array.from(others.keys()).map((id, idx) => [id, byId.get('map-visitors').children[idx]]),
+    );
+
+    resetCounters();
+
+    // Simulate 1 second at 60 FPS with 414 move packets (18 Hz * 23 peers)
+    const peerIds = Array.from(others.keys());
+    let packetIndex = 0;
+    let totalFlushedWrites = 0;
+    for (let frame = 0; frame < 60; frame++) {
+      // Distribute 414 packets across 60 frames (~6-7 packets/frame)
+      const packetsThisFrame = frame < 54 ? 7 : 6;
+      for (let p = 0; p < packetsThisFrame; p++) {
+        const id = peerIds[packetIndex % peerIds.length];
+        packetIndex += 1;
+        const peer = others.get(id);
+        peer.x += 0.25;
+        peer.north += 0.15;
+        map.markVisitorDirty(id);
+      }
+      totalFlushedWrites += map.flushVisitorMoves();
+    }
+
+    assert.equal(packetIndex, 414);
+    assert.equal(counters.createElementNS, 0, 'steady-state moves must trigger 0 createElementNS');
+    assert.equal(counters.createElement, 0, 'steady-state moves must trigger 0 createElement');
+    assert.equal(
+      counters.addEventListener,
+      0,
+      'steady-state moves must trigger 0 addEventListener',
+    );
+    assert.equal(counters.replaceChildren, 0, 'steady-state moves must trigger 0 replaceChildren');
+    assert.equal(
+      byId.get('modal-map-visitors').children.length,
+      0,
+      'hidden modal must remain unpopulated during moves',
+    );
+    assert.ok(totalFlushedWrites > 0 && totalFlushedWrites <= 414);
+
+    // Verify burst coalescing within a single frame: 5 moves for v1 -> 1 coordinate update
+    resetCounters();
+    const v1 = others.get('v1');
+    for (let i = 0; i < 5; i++) {
+      v1.x += 1;
+      v1.north += 2;
+      map.markVisitorDirty('v1');
+    }
+    assert.equal(counters.setAttribute, 0, 'markVisitorDirty must not mutate SVG synchronously');
+    assert.equal(map.flushVisitorMoves(), 1, '5 moves in one frame must coalesce into 1 write');
+    const dotV1 = initialDots.get('v1');
+    assert.equal(dotV1.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(dotV1.getAttribute('cy'), v1.north.toFixed(2));
+    assert.equal(byId.get('map-visitors').children[0], dotV1, 'mini dot element must be retained');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('modal hydrates on open, preserves pin focus and coordinate systems on move, dirty-checks sidebar, and stops on close', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const { self, others } = makeRoomPlayers(3);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    assert.equal(byId.get('modal-map-visitors').children.length, 0);
+
+    // Open modal -> hydrates modal pins and sidebar
+    map.open({ tab: 'visitors' });
+    const modalLayer = byId.get('modal-map-visitors');
+    assert.equal(modalLayer.children.length, 3);
+    assert.ok(byId.get('modal-visitors-list').children.length > 0);
+
+    const v1 = others.get('v1');
+    const v1Pin = modalLayer.children.find((el) => el.getAttribute('data-visitor-id') === 'v1');
+    assert.ok(v1Pin);
+    assert.equal(
+      v1Pin.getAttribute('transform'),
+      `translate(${v1.x.toFixed(2)} ${(-v1.north).toFixed(2)})`,
+      'modal pin must use non-flipped -north transform',
+    );
+    const v1MiniDot = byId.get('map-visitors').children[0];
+    assert.equal(v1MiniDot.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(
+      v1MiniDot.getAttribute('cy'),
+      v1.north.toFixed(2),
+      'minimap dot must use flipped +north cy',
+    );
+
+    // Focus v1Pin and move v1 slightly within the same district and elevation
+    v1Pin.focus();
+    assert.equal(doc.activeElement, v1Pin);
+    resetCounters();
+
+    v1.x += 0.3;
+    v1.north += 0.4;
+    map.markVisitorDirty('v1');
+    map.flushVisitorMoves();
+
+    assert.equal(counters.createElementNS, 0, 'open modal move must reuse existing pin DOM');
+    assert.equal(counters.createElement, 0, 'same-district move must not rebuild sidebar');
+    assert.equal(
+      counters.sidebarReplaceChildren,
+      0,
+      'same-district move must skip sidebar rebuild',
+    );
+    assert.equal(
+      counters.modalPinSetAttribute.get('aria-label') ?? 0,
+      0,
+      'same-district move must skip unchanged aria-label write',
+    );
+    assert.equal(v1Pin.removedCount, 0, 'focused visitor pin must never be detached');
+    assert.equal(doc.activeElement, v1Pin, 'visitor pin must retain focus across moves');
+    assert.equal(
+      v1Pin.getAttribute('transform'),
+      `translate(${v1.x.toFixed(2)} ${(-v1.north).toFixed(2)})`,
+    );
+    assert.equal(v1MiniDot.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(v1MiniDot.getAttribute('cy'), v1.north.toFixed(2));
+
+    // Change elevation -> sidebar rebuilds once
+    resetCounters();
+    v1.floor = 12.5;
+    map.markVisitorDirty('v1');
+    map.flushVisitorMoves();
+    assert.equal(counters.sidebarReplaceChildren, 1, 'elevation change must rebuild sidebar once');
+
+    // Close modal -> subsequent moves perform 0 modal DOM mutations
+    map.close({ restoreFocus: false });
+    resetCounters();
+    v1.x += 5;
+    v1.north += 5;
+    v1.floor = 0;
+    map.markVisitorDirty('v1');
+    map.flushVisitorMoves();
+
+    assert.equal(counters.createElementNS, 0);
+    assert.equal(counters.createElement, 0);
+    assert.equal(counters.sidebarReplaceChildren, 0);
+    assert.equal(
+      counters.modalPinSetAttribute.size,
+      0,
+      'closing modal must immediately stop modal pin attribute updates',
+    );
+    assert.equal(v1MiniDot.getAttribute('cx'), v1.x.toFixed(2));
+    assert.equal(v1MiniDot.getAttribute('cy'), v1.north.toFixed(2));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('tracked visitor waypoint and detail card update only for the tracked visitor and clear cleanly on leave', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const { self, others } = makeRoomPlayers(2);
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    map.open({ focusVisitorId: 'v1', tab: 'visitors' });
+    byId.get('map-detail-waypoint').click();
+
+    assert.equal(map.getWaypoint()?.id, 'v1');
+    assert.equal(byId.get('map-detail-card').hidden, false);
+
+    // Moving unrelated visitor v2 must not re-render waypoint or detail card
+    resetCounters();
+    const v2 = others.get('v2');
+    v2.x += 2;
+    v2.north += 2;
+    map.markVisitorDirty('v2');
+    map.flushVisitorMoves();
+
+    assert.equal(counters.waypointReplaceChildren, 0, 'unrelated move must not re-render waypoint');
+    assert.equal(
+      counters.detailMetaReplaceChildren,
+      0,
+      'unrelated move must not re-render detail card',
+    );
+
+    // Moving tracked visitor v1 updates waypoint and detail card
+    resetCounters();
+    const v1 = others.get('v1');
+    v1.x += 3;
+    v1.north += 4;
+    map.markVisitorDirty('v1');
+    map.flushVisitorMoves();
+
+    assert.equal(map.getWaypoint().x, v1.x);
+    assert.equal(map.getWaypoint().north, v1.north);
+    assert.ok(counters.waypointReplaceChildren > 0);
+    assert.ok(counters.detailMetaReplaceChildren > 0);
+
+    // Tracked visitor leaves -> clears waypoint, hides detail card, removes pins
+    others.delete('v1');
+    map.syncVisitors();
+    assert.equal(map.getWaypoint(), null);
+    assert.equal(byId.get('map-detail-card').hidden, true);
+    assert.equal(byId.get('map-visitors').children.length, 1);
+    assert.equal(byId.get('modal-map-visitors').children.length, 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('applyVoiceStateUpdate updates only the affected roster row and never calls syncVisitors', () => {
+  const self = { id: 'self', name: 'Self', mic: false, speaking: false };
+  const peerA = { id: 'a', name: 'Ana', mic: false, speaking: false };
+  const peerB = { id: 'b', name: 'Beto', mic: false, speaking: false };
+  const others = new Map([
+    ['a', peerA],
+    ['b', peerB],
+  ]);
+  const rosterRows = new Map([
+    ['self', { id: 'row-self' }],
+    ['a', { id: 'row-a' }],
+    ['b', { id: 'row-b' }],
+  ]);
+
+  const voiceUpdates = [];
+  const rowUpdates = [];
+
+  const world = {
+    setVoice(id, state) {
+      voiceUpdates.push({ id, ...state });
+    },
+  };
+  const voice = {
+    isPeerMuted: () => false,
+  };
+  const updateRosterRowVoice = (row, player) => {
+    rowUpdates.push({
+      rowId: row.id,
+      playerId: player.id,
+      mic: player.mic,
+      speaking: player.speaking,
+    });
+  };
+
+  // Toggle remote peer mic & speaking
+  const changedPeer = applyVoiceStateUpdate({
+    id: 'a',
+    mic: true,
+    speaking: true,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    updateRosterRowVoice,
+  });
+  assert.equal(changedPeer, true);
+  assert.deepEqual(rowUpdates, [{ rowId: 'row-a', playerId: 'a', mic: true, speaking: true }]);
+  assert.deepEqual(voiceUpdates, [{ id: 'a', mic: true, speaking: true, muted: false }]);
+
+  // Duplicate state is a no-op
+  const duplicatePeer = applyVoiceStateUpdate({
+    id: 'a',
+    mic: true,
+    speaking: true,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    updateRosterRowVoice,
+  });
+  assert.equal(duplicatePeer, false);
+  assert.equal(rowUpdates.length, 1);
+
+  // Toggle self mic
+  const changedSelf = applyVoiceStateUpdate({
+    id: 'self',
+    mic: true,
+    speaking: false,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    updateRosterRowVoice,
+  });
+  assert.equal(changedSelf, true);
+  assert.equal(rowUpdates.length, 2);
+  assert.deepEqual(rowUpdates[1], {
+    rowId: 'row-self',
+    playerId: 'self',
+    mic: true,
+    speaking: false,
+  });
+
+  // Verify src/main.js applyVoiceState delegates to applyVoiceStateUpdate without updatePresence/syncVisitors
+  const mainSource = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const applyVoiceFn = mainSource.match(/function applyVoiceState\([\s\S]*?\n\}/)?.[0] ?? '';
+  assert.ok(
+    applyVoiceFn.includes('applyVoiceStateUpdate'),
+    'applyVoiceState must use applyVoiceStateUpdate',
+  );
+  assert.ok(
+    !applyVoiceFn.includes('updatePresence'),
+    'applyVoiceState must not call updatePresence',
+  );
+  assert.ok(!applyVoiceFn.includes('syncVisitors'), 'applyVoiceState must not call syncVisitors');
+});
