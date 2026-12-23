@@ -359,6 +359,7 @@ test('interactive SVG pins preserve attributes, hit radii, and click/Enter/Space
 
     // Visitor pin uses data-visitor-id, hit radius 12, and inline is-selected
     map.open();
+    map.syncVisitors();
     const visitorPin = byId.get('modal-map-visitors').children[0];
     assert.equal(visitorPin.getAttribute('data-visitor-id'), 'v-1');
     assert.equal(visitorPin.getAttribute('data-pin-id'), null);
@@ -466,10 +467,15 @@ test('nearest-transit formatting handles platform matches and fallbacks for spot
     ['v-3', { id: 'v-3', name: 'Ernesto', color: '#f72585', x: 0, north: 10, floor: 0 }],
   ]);
 
-  // 1. With no platforms initialized yet, visitor selection and syncVisitors fall back to ""
-  const noPlatformHarness = setupDistrictMapHarness({ withGeometry: false, others });
+  // 1. With no transit platforms available, visitor selection and syncVisitors fall back to ""
+  const prevTrolley = transit.trolley;
+  const prevCablecars = transit.cablecars;
+  transit.trolley = null;
+  transit.cablecars = [];
+  const noPlatformHarness = setupDistrictMapHarness({ withGeometry: true, others });
   try {
     noPlatformHarness.map.open();
+    noPlatformHarness.map.syncVisitors();
     const visitorPin = noPlatformHarness.byId.get('modal-map-visitors').children[0];
     visitorPin.dispatchEvent({ type: 'click' });
     assert.equal(noPlatformHarness.byId.get('map-detail-extra').textContent, '');
@@ -480,12 +486,12 @@ test('nearest-transit formatting handles platform matches and fallbacks for spot
     assert.equal(noPlatformHarness.byId.get('map-detail-extra').textContent, '');
     assert.equal(noPlatformHarness.byId.get('map-detail-extra').hidden, true);
   } finally {
+    transit.trolley = prevTrolley;
+    transit.cablecars = prevCablecars;
     noPlatformHarness.cleanup();
   }
 
   // 2. With transit platforms temporarily absent during initDistrict, spot selection falls back to category label
-  const prevTrolley = transit.trolley;
-  const prevCablecars = transit.cablecars;
   transit.trolley = null;
   transit.cablecars = [];
   const spotFallbackHarness = setupDistrictMapHarness({ withGeometry: true });
@@ -507,6 +513,7 @@ test('nearest-transit formatting handles platform matches and fallbacks for spot
   // 3. With platforms present, both spot and visitor detail cards show formatted nearest transit
   const fullHarness = setupDistrictMapHarness({ withGeometry: true, others });
   try {
+    fullHarness.map.open();
     const firstLandmark = fullHarness.byId.get('modal-map-landmarks').children[0];
     firstLandmark.dispatchEvent({ type: 'click' });
     assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);

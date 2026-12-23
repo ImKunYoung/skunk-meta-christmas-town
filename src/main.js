@@ -2017,7 +2017,6 @@ function drawMap() {
   renderBaseMapPaths(get('map-regions'), mapGeometry);
   const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
   get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
-  districtMap.initDistrict(mapGeometry);
 }
 
 function requestTeleport(payload) {
