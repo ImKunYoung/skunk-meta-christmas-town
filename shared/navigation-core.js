@@ -56,6 +56,48 @@ function containsPoint(region, x, north) {
   return x >= region[1] && x <= region[2] && north >= region[3] && north <= region[4];
 }
 
+function levelBlocksCylinder(level, x, north, yLow, yHigh, radius, rSq) {
+  if (!level) return false;
+  const boxes = level.boxes;
+  if (boxes) {
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
+      if (box[5] <= yLow || box[4] >= yHigh) continue;
+      const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
+      const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
+      if (dx * dx + dn * dn < rSq) return true;
+    }
+  }
+  const obbs = level.obbs;
+  if (obbs) {
+    for (let i = 0; i < obbs.length; i++) {
+      const obb = obbs[i];
+      if (obb[7] <= yLow || obb[6] >= yHigh) continue;
+      const rx = x - obb[0];
+      const rn = north - obb[1];
+      const c = obb[4];
+      const s = obb[5];
+      const lx = rx * c + rn * s;
+      const ln = -rx * s + rn * c;
+      const cx = Math.max(Math.abs(lx) - obb[2], 0);
+      const cn = Math.max(Math.abs(ln) - obb[3], 0);
+      if (cx * cx + cn * cn < rSq) return true;
+    }
+  }
+  const circles = level.circles;
+  if (circles) {
+    for (let i = 0; i < circles.length; i++) {
+      const circle = circles[i];
+      if (circle[4] <= yLow || circle[3] >= yHigh) continue;
+      const dx = x - circle[0];
+      const dn = north - circle[1];
+      const r = circle[2] + radius;
+      if (dx * dx + dn * dn < r * r) return true;
+    }
+  }
+  return false;
+}
+
 export function createNavigation(initialDistrict = null) {
   let district = initialDistrict;
   let cells = [];
@@ -330,46 +372,8 @@ export function createNavigation(initialDistrict = null) {
     const level = cell && hi >= 0 && hi < levelCount ? cell.levels[hi] : undefined;
     const feet = floor + STEP_HEIGHT;
     const head = floor + PLAYER_HEIGHT;
-    if (level) {
-      const boxes = level.boxes;
-      if (boxes) {
-        for (let i = 0; i < boxes.length; i++) {
-          const box = boxes[i];
-          if (box[5] <= feet || box[4] >= head) continue;
-          const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
-          const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
-          if (dx * dx + dn * dn < PLAYER_RADIUS_SQ) return false;
-        }
-      }
-      const obbs = level.obbs;
-      if (obbs) {
-        for (let i = 0; i < obbs.length; i++) {
-          const obb = obbs[i];
-          if (obb[7] <= feet || obb[6] >= head) continue;
-          const rx = x - obb[0];
-          const rn = north - obb[1];
-          const c = obb[4];
-          const s = obb[5];
-          const lx = rx * c + rn * s;
-          const ln = -rx * s + rn * c;
-          const dx = Math.abs(lx) - obb[2];
-          const dn = Math.abs(ln) - obb[3];
-          const cx = Math.max(dx, 0);
-          const cn = Math.max(dn, 0);
-          if (cx * cx + cn * cn < PLAYER_RADIUS_SQ) return false;
-        }
-      }
-      const circles = level.circles;
-      if (circles) {
-        for (let i = 0; i < circles.length; i++) {
-          const circle = circles[i];
-          if (circle[4] <= feet || circle[3] >= head) continue;
-          const dx = x - circle[0];
-          const dn = north - circle[1];
-          const r = circle[2] + PLAYER_RADIUS;
-          if (dx * dx + dn * dn < r * r) return false;
-        }
-      }
+    if (levelBlocksCylinder(level, x, north, feet, head, PLAYER_RADIUS, PLAYER_RADIUS_SQ)) {
+      return false;
     }
     if (region && region.length < 10 && !region[7]) {
       if (
@@ -471,45 +475,7 @@ export function createNavigation(initialDistrict = null) {
     const high = Math.min(maxH, levelAt(yHigh));
     const levels = cell.levels;
     for (let h = low; h <= high; h++) {
-      const level = levels[h - minH];
-      if (!level) continue;
-      const boxes = level.boxes;
-      if (boxes) {
-        for (let i = 0; i < boxes.length; i++) {
-          const box = boxes[i];
-          if (box[5] <= yLow || box[4] >= yHigh) continue;
-          const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
-          const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
-          if (dx * dx + dn * dn < rSq) return true;
-        }
-      }
-      const obbs = level.obbs;
-      if (obbs) {
-        for (let i = 0; i < obbs.length; i++) {
-          const obb = obbs[i];
-          if (obb[7] <= yLow || obb[6] >= yHigh) continue;
-          const rx = x - obb[0];
-          const rn = north - obb[1];
-          const c = obb[4];
-          const s = obb[5];
-          const lx = rx * c + rn * s;
-          const ln = -rx * s + rn * c;
-          const cx = Math.max(Math.abs(lx) - obb[2], 0);
-          const cn = Math.max(Math.abs(ln) - obb[3], 0);
-          if (cx * cx + cn * cn < rSq) return true;
-        }
-      }
-      const circles = level.circles;
-      if (circles) {
-        for (let i = 0; i < circles.length; i++) {
-          const circle = circles[i];
-          if (circle[4] <= yLow || circle[3] >= yHigh) continue;
-          const dx = x - circle[0];
-          const dn = north - circle[1];
-          const r = circle[2] + radius;
-          if (dx * dx + dn * dn < r * r) return true;
-        }
-      }
+      if (levelBlocksCylinder(levels[h - minH], x, north, yLow, yHigh, radius, rSq)) return true;
     }
     return false;
   }
