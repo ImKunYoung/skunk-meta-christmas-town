@@ -3,14 +3,44 @@ set -euo pipefail
 
 sha=${1:?commit SHA required}
 expected_sha256=${2:?SHA-256 digest required}
+release_order=${3:-${RELEASE_ORDER:-}}
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
 [[ $expected_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
+if [[ -n $release_order && ! $release_order =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid release order: $release_order" >&2
+  exit 2
+fi
+allow_rollback=${ALLOW_ROLLBACK:-0}
+if [[ $allow_rollback != 0 && $allow_rollback != 1 ]]; then
+  echo "Invalid ALLOW_ROLLBACK: $allow_rollback (expected 0 or 1)" >&2
+  exit 2
+fi
 keep_releases=${KEEP_RELEASES:-3}
 if [[ ! $keep_releases =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid KEEP_RELEASES: $keep_releases" >&2
   exit 2
 fi
 root="$HOME/coco"
+order_file="$root/current-release-order"
+old_order=''
+if [[ -f $order_file ]]; then
+  old_order=$(<"$order_file")
+  old_order=${old_order//$'\r'/}
+  old_order=${old_order//$'\n'/}
+fi
+if [[ -n $release_order && -n $old_order ]]; then
+  if [[ ! $old_order =~ ^[1-9][0-9]*$ ]]; then
+    echo "Warning: ignoring invalid persisted release order '$old_order' in $order_file" >&2
+    old_order=''
+  elif (( release_order < old_order )); then
+    if [[ $allow_rollback == 1 ]]; then
+      echo "ALLOW_ROLLBACK=1 set: permitting release order $release_order (< active $old_order)" >&2
+    else
+      echo "Refusing stale release $sha: order $release_order is lower than active release order $old_order (set ALLOW_ROLLBACK=1 to override)" >&2
+      exit 3
+    fi
+  fi
+fi
 archive="$HOME/.coco-$sha.tgz"
 mkdir -p "$root/releases"
 release=$(mktemp -d "$root/releases/$sha.XXXXXX")
@@ -20,6 +50,15 @@ switched=0
 
 activate() {
   ln -s -- "$1" "$link" && mv -Tf -- "$link" "$root/current"
+}
+
+write_release_order() {
+  local tmp_order
+  tmp_order=$(mktemp "$root/.current-release-order.XXXXXX")
+  if ! printf '%s\n' "$1" > "$tmp_order" || ! mv -f -- "$tmp_order" "$order_file"; then
+    rm -f -- "$tmp_order"
+    return 1
+  fi
 }
 
 prune_old_releases() {
@@ -75,5 +114,8 @@ activate "$release"
 switched=1
 systemctl --user restart coco.service
 curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --max-time 3 -o /dev/null http://127.0.0.1:4173/
+if [[ -n $release_order ]]; then
+  write_release_order "$release_order"
+fi
 prune_old_releases
 printf 'Deployed %s\n' "$sha"
