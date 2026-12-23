@@ -34,6 +34,7 @@ import {
 } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
+import { supportsAudioOutputSelection } from './audio-output.js';
 import {
   CAMERA_STORAGE_KEYS,
   clampLookSensitivity,
@@ -457,11 +458,6 @@ function createLazyCocoAudio() {
 
   let selectedOutputDeviceId = '';
 
-  function supportsOutputSelection() {
-    const AudioCtor = typeof window !== 'undefined' ? window.AudioContext : globalThis.AudioContext;
-    return typeof AudioCtor === 'function' && typeof AudioCtor.prototype?.setSinkId === 'function';
-  }
-
   function ensureEngine() {
     if (engine) return Promise.resolve(engine);
     if (!loadPromise) {
@@ -532,7 +528,7 @@ function createLazyCocoAudio() {
       if (engine) {
         return engine.setOutputDevice(selectedOutputDeviceId);
       }
-      const supported = supportsOutputSelection();
+      const supported = supportsAudioOutputSelection();
       return {
         supported,
         deviceId: supported ? selectedOutputDeviceId : '',
@@ -579,7 +575,7 @@ function createLazyCocoAudio() {
       return loadPromise ?? Promise.resolve(engine);
     },
     get supportsOutputDevice() {
-      return engine ? engine.supportsOutputDevice : supportsOutputSelection();
+      return engine ? engine.supportsOutputDevice : supportsAudioOutputSelection();
     },
     get outputDeviceId() {
       return engine ? engine.outputDeviceId : selectedOutputDeviceId;
@@ -1644,24 +1640,28 @@ async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
   renderSpeakerStatus();
 }
 
+function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
+  if (!selectEl) return;
+  const options = [new Option(defaultLabel, '')];
+  const seen = new Set(['', 'default']);
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    options.push(new Option(device.label, device.deviceId));
+  }
+  selectEl.replaceChildren(...options);
+  selectEl.value = activeId && seen.has(activeId) ? activeId : '';
+}
+
 async function refreshMicDevices() {
   const activeVoice = voice;
   if (!activeVoice) return;
   const devices = await activeVoice.listInputDevices();
   if (voice !== activeVoice) return;
-  const entries = [{ label: t('hud.defaultMic'), deviceId: '' }];
-  const seen = new Set(['', 'default']);
-  for (const device of devices) {
-    if (seen.has(device.deviceId)) continue;
-    seen.add(device.deviceId);
-    entries.push({ label: device.label, deviceId: device.deviceId });
-  }
+  const defaultLabel = t('hud.defaultMic');
   const activeId = activeVoice.inputDeviceId || savedMicDeviceId;
-  const resolvedValue = activeId && seen.has(activeId) ? activeId : '';
   for (const select of [micDeviceSelect, arrivalMicDeviceSelect]) {
-    if (!select) continue;
-    select.replaceChildren(...entries.map((e) => new Option(e.label, e.deviceId)));
-    select.value = resolvedValue;
+    populateAudioDeviceSelect(select, devices, defaultLabel, activeId);
   }
 }
 
@@ -1677,19 +1677,10 @@ async function refreshOutputDevices() {
   if (!supported || !activeVoice) return;
   const devices = await activeVoice.listOutputDevices();
   if (voice !== activeVoice) return;
-  const entries = [{ label: t('hud.defaultSpeaker'), deviceId: '' }];
-  const seen = new Set(['', 'default']);
-  for (const device of devices) {
-    if (seen.has(device.deviceId)) continue;
-    seen.add(device.deviceId);
-    entries.push({ label: device.label, deviceId: device.deviceId });
-  }
+  const defaultLabel = t('hud.defaultSpeaker');
   const activeId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
-  const resolvedValue = activeId && seen.has(activeId) ? activeId : '';
   for (const select of [speakerDeviceSelect, arrivalSpeakerDeviceSelect]) {
-    if (!select) continue;
-    select.replaceChildren(...entries.map((e) => new Option(e.label, e.deviceId)));
-    select.value = resolvedValue;
+    populateAudioDeviceSelect(select, devices, defaultLabel, activeId);
   }
 }
 
