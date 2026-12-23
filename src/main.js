@@ -37,7 +37,7 @@ import { createAnnouncer } from './announcer.js';
 import { clampLookSensitivity, loadCameraSettings, saveCameraSettings } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
-import { getFocusableWithin } from './focus.js';
+import { wireFocusTrap } from './focus.js';
 import { loadGraphicsSettings, saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
@@ -2955,26 +2955,7 @@ for (const tabBtn of [controlsTabKeyboard, controlsTabTouch]) {
     (nextTab === 'touch' ? controlsTabTouch : controlsTabKeyboard).focus({ preventScroll: true });
   });
 }
-document.addEventListener('keydown', (event) => {
-  if (!isControlsHelpOpen() || event.key !== 'Tab') return;
-  const focusables = getFocusableWithin(controlsHelpModal);
-  if (focusables.length === 0) {
-    event.preventDefault();
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !controlsHelpModal.contains(active)) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    }
-  } else if (active === last || !controlsHelpModal.contains(active)) {
-    event.preventDefault();
-    first.focus({ preventScroll: true });
-  }
-});
+wireFocusTrap(controlsHelpModal, { isOpen: isControlsHelpOpen });
 
 document.addEventListener('pointerdown', (event) => {
   if (!self) return;

@@ -91,23 +91,14 @@ export function buildInviteUrl({
 export function parseInviteSearch(search) {
   if (typeof search !== 'string' || !search) return null;
   const params = new URLSearchParams(search);
-  const hostId = parseUuid(params.get('host'));
-  const spotId = parseSpotId(params.get('spot'));
-  const x = parseFiniteNumber(params.get('x'), MAX_COORD);
-  const north = parseFiniteNumber(params.get('z'), MAX_COORD);
-  const floor = parseFiniteNumber(params.get('floor'), MAX_FLOOR);
-  const yaw = parseFiniteNumber(params.get('yaw'), Math.PI * 100);
-
-  const invite = {};
-  if (hostId) invite.hostId = hostId;
-  if (spotId) invite.spotId = spotId;
-  if (x !== undefined && north !== undefined && floor !== undefined) {
-    invite.x = x;
-    invite.north = north;
-    invite.floor = floor;
-    invite.angle = yaw ?? 0;
-  }
-  return Object.keys(invite).length > 0 ? invite : null;
+  return sanitizeInvitePayload({
+    hostId: params.get('host'),
+    spotId: params.get('spot'),
+    x: params.get('x'),
+    north: params.get('z'),
+    floor: params.get('floor'),
+    angle: params.get('yaw'),
+  });
 }
 
 export function sanitizeInvitePayload(raw) {

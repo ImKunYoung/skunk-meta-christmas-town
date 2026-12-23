@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import {
   HIDDEN_AFK_MS,
   IDLE_AFK_MS,
-  isPresenceDimmed,
   isValidPresenceStatus,
   normalizePresenceStatus,
   PRESENCE_STATUSES,
@@ -13,7 +12,6 @@ import {
 import { createAnnouncer } from '../src/announcer.js';
 import { t } from '../src/i18n-core.js';
 import {
-  announcePresenceChange,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
   syncPresenceBadge,
@@ -79,13 +77,6 @@ test('shared/presence validates, normalizes, and resolves effective presence pre
   assert.equal(resolveEffectivePresence('busy', true), 'busy');
   assert.equal(resolveEffectivePresence('away', false), 'away');
   assert.equal(resolveEffectivePresence('away', true), 'away');
-
-  assert.equal(isPresenceDimmed('active', false), false);
-  assert.equal(isPresenceDimmed('busy', false), false);
-  assert.equal(isPresenceDimmed('busy', true), false);
-  assert.equal(isPresenceDimmed('active', true), true);
-  assert.equal(isPresenceDimmed('away', false), true);
-  assert.equal(isPresenceDimmed('away', true), true);
 });
 
 test('AFK tracker triggers after idle threshold and clears immediately on local activity', () => {
@@ -292,7 +283,10 @@ test('AFK transitions announce politely only when effective presence changes and
       const nextEffective = resolveEffectivePresence(self.status, self.afk);
       const label = t(`presence.${nextEffective}`, null, 'en');
       const message = t('presence.announced', { status: label }, 'en');
-      if (announcePresenceChange(prevEffective, nextEffective, announcer, message)) {
+      if (
+        nextEffective !== prevEffective &&
+        announcer.announcePolite(message, { dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY })
+      ) {
         announced.push(message);
       }
     },

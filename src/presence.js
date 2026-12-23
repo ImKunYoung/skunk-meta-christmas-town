@@ -56,11 +56,6 @@ export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) 
   syncPresenceBadge(pill, effective, label);
 }
 
-export function announcePresenceChange(prev, next, announcer, message) {
-  if (!announcer || next === prev) return false;
-  return announcer.announcePolite(message, { dedupeKey: PRESENCE_ANNOUNCE_DEDUPE_KEY });
-}
-
 export function createAfkTracker({
   idleMs = IDLE_AFK_MS,
   hiddenMs = HIDDEN_AFK_MS,

@@ -1,6 +1,11 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
-import { getFocusableWithin } from './focus.js';
+import {
+  findAdjacentEntry,
+  getFocusableWithin,
+  reconcileChildren,
+  wireFocusTrap,
+} from './focus.js';
 import {
   hasDistrictKoData,
   loadDistrictKo,
@@ -163,47 +168,6 @@ function setTextIfChanged(el, value) {
 function setAttrIfChanged(el, name, value) {
   const str = String(value);
   if (el.getAttribute(name) !== str) el.setAttribute(name, str);
-}
-
-function reconcileChildren(parent, desiredNodes) {
-  if (!parent.childNodes || typeof parent.insertBefore !== 'function') {
-    parent.replaceChildren?.(...desiredNodes);
-    return;
-  }
-  const desiredSet = new Set(desiredNodes);
-  for (const child of Array.from(parent.childNodes)) {
-    if (!desiredSet.has(child)) {
-      if (typeof child.remove === 'function') child.remove();
-      else parent.removeChild(child);
-    }
-  }
-  for (let i = 0; i < desiredNodes.length; i++) {
-    const node = desiredNodes[i];
-    const current = parent.childNodes[i] ?? null;
-    if (current === node) continue;
-    const active = document.activeElement;
-    const nodeHadFocus =
-      Boolean(active) &&
-      (active === node || (typeof node.contains === 'function' && node.contains(active)));
-    parent.insertBefore(node, current);
-    if (nodeHadFocus && document.activeElement !== active && typeof active.focus === 'function') {
-      active.focus({ preventScroll: true });
-    }
-  }
-}
-
-function findAdjacentEntry(previousKeys, focusedKey, nextMap) {
-  const idx = previousKeys.indexOf(focusedKey);
-  if (idx === -1) return null;
-  for (let i = idx + 1; i < previousKeys.length; i++) {
-    const entry = nextMap.get(previousKeys[i]);
-    if (entry) return entry;
-  }
-  for (let i = idx - 1; i >= 0; i--) {
-    const entry = nextMap.get(previousKeys[i]);
-    if (entry) return entry;
-  }
-  return null;
 }
 
 function svgEl(tag, attrs = {}) {
@@ -2357,26 +2321,7 @@ export function createDistrictMap({
     return !modal.hidden;
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (modal.hidden || e.key !== 'Tab') return;
-    const focusables = getFocusableWithin(modal);
-    if (focusables.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey) {
-      if (active === first || !modal.contains(active)) {
-        e.preventDefault();
-        last.focus({ preventScroll: true });
-      }
-    } else if (active === last || !modal.contains(active)) {
-      e.preventDefault();
-      first.focus({ preventScroll: true });
-    }
-  });
+  wireFocusTrap(modal, { isOpen });
 
   // Event wiring
   closeBtn.addEventListener('click', (event) => {
