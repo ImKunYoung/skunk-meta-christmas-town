@@ -16,7 +16,7 @@ function countGeometryTriangles(geom) {
   return geom.index ? geom.index.count / 3 : geom.attributes.position.count / 3;
 }
 
-test('createTransitSystem shares 14 merged geometries and 21 materials across 7 vehicle groups (47 meshes)', () => {
+test('createTransitSystem instances shared vehicle parts into 14 InstancedMeshes + 3 stripe meshes (17 draw calls, 14 geometries, 17 materials)', () => {
   const originalDispose = THREE.BufferGeometry.prototype.dispose;
   let disposedTempCount = 0;
   THREE.BufferGeometry.prototype.dispose = function patchedDispose(...args) {
@@ -39,86 +39,134 @@ test('createTransitSystem shares 14 merged geometries and 21 materials across 7 
     'expected all 74 temporary primitive geometries to be disposed',
   );
 
-  const vehicleGroups = scene.children.filter((obj) => obj.isGroup);
-  assert.equal(vehicleGroups.length, 7, 'expected 7 vehicle groups (3 trolleys + 4 gondolas)');
-
-  const trolleyGroups = vehicleGroups.slice(0, 3);
-  const gondolaGroups = vehicleGroups.slice(3);
-  assert.equal(trolleyGroups.length, 3);
-  assert.equal(gondolaGroups.length, 4);
+  const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
+  assert.equal(trolleyGroups.length, 3, 'expected 3 trolley groups (stripe children only)');
 
   const allMeshes = [];
+  const instancedMeshes = [];
+  const regularMeshes = [];
   const uniqueGeometries = new Set();
   const uniqueMaterials = new Set();
 
   scene.traverse((obj) => {
     if (!obj.isMesh) return;
     allMeshes.push(obj);
+    if (obj.isInstancedMesh) {
+      instancedMeshes.push(obj);
+      assert.equal(
+        obj.frustumCulled,
+        false,
+        'every transit InstancedMesh must disable frustumCulled',
+      );
+    } else {
+      regularMeshes.push(obj);
+    }
     uniqueGeometries.add(obj.geometry);
     uniqueMaterials.add(obj.material);
     assert.ok(obj.material instanceof THREE.MeshStandardMaterial, 'expected MeshStandardMaterial');
     assert.ok(obj.geometry.attributes.position.count > 0, 'merged geometry must retain vertices');
   });
 
-  assert.equal(allMeshes.length, 47, 'expected 47 total meshes (3*9 + 4*5)');
+  assert.equal(
+    instancedMeshes.length,
+    14,
+    'expected 14 InstancedMesh objects (8 trolley + 6 gondola)',
+  );
+  assert.equal(regularMeshes.length, 3, 'expected 3 non-instanced trolley stripe meshes');
+  assert.equal(allMeshes.length, 17, 'expected 17 total draw calls (14 InstancedMesh + 3 stripe)');
   assert.equal(uniqueGeometries.size, 14, 'expected 14 unique shared BufferGeometry templates');
-  assert.equal(uniqueMaterials.size, 21, 'expected 21 unique MeshStandardMaterial instances');
+  assert.equal(uniqueMaterials.size, 17, 'expected 17 unique MeshStandardMaterial instances');
 
-  // Verify exact per-vehicle mesh counts, template sharing, and triangle counts
-  const trolleyTemplateSet = new Set(trolleyGroups[0].children.map((m) => m.geometry));
-  assert.equal(trolleyTemplateSet.size, 9, 'expected 9 unique template geometries per trolley');
-  for (const tg of trolleyGroups) {
-    assert.equal(tg.children.length, 9, 'each trolley group must have 9 merged meshes');
-    let tris = 0;
-    for (const m of tg.children) {
-      assert.ok(
-        trolleyTemplateSet.has(m.geometry),
-        'all trolleys must share the same 9 template geometries',
-      );
-      tris += countGeometryTriangles(m.geometry);
-    }
-    assert.equal(tris, 1244, 'each trolley must preserve exact 1,244 triangle count');
-  }
+  // Partition InstancedMeshes by instance count: 8 trolley (3), 4 shared gondola (4), 2 line accent (2)
+  const trolleyInstanced = instancedMeshes.filter((im) => im.count === 3);
+  const gondolaSharedInstanced = instancedMeshes.filter((im) => im.count === 4);
+  const gondolaAccentInstanced = instancedMeshes.filter((im) => im.count === 2);
+  assert.equal(trolleyInstanced.length, 8, 'expected 8 trolley InstancedMesh buckets (count 3)');
+  assert.equal(
+    gondolaSharedInstanced.length,
+    4,
+    'expected 4 shared gondola InstancedMesh buckets (count 4)',
+  );
+  assert.equal(
+    gondolaAccentInstanced.length,
+    2,
+    'expected 2 per-line gondola accent InstancedMesh buckets (count 2)',
+  );
 
-  const gondolaTemplateSet = new Set(gondolaGroups[0].children.map((m) => m.geometry));
-  assert.equal(gondolaTemplateSet.size, 5, 'expected 5 unique template geometries per gondola');
-  for (const gg of gondolaGroups) {
-    assert.equal(gg.children.length, 5, 'each gondola group must have 5 merged meshes');
-    let tris = 0;
-    for (const m of gg.children) {
-      assert.ok(
-        gondolaTemplateSet.has(m.geometry),
-        'all gondolas must share the same 5 template geometries',
-      );
-      tris += countGeometryTriangles(m.geometry);
-    }
-    assert.equal(tris, 236, 'each gondola must preserve exact 236 triangle count');
-  }
-
-  // Verify invariant materials are shared across vehicles while variant colors match TROLLEY_SPECS
-  for (let i = 3; i < 9; i++) {
-    const sharedMat = trolleyGroups[0].children[i].material;
-    assert.equal(trolleyGroups[1].children[i].material, sharedMat);
-    assert.equal(trolleyGroups[2].children[i].material, sharedMat);
-  }
+  // Verify each trolley group has only the emissive stripe mesh sharing the same stripe geometry
+  const stripeGeo = trolleyGroups[0].children[0].geometry;
   for (let i = 0; i < TROLLEY_SPECS.length; i++) {
-    assert.equal(trolleyGroups[i].children[0].material.color.getHex(), TROLLEY_SPECS[i].body);
-    assert.equal(trolleyGroups[i].children[1].material.color.getHex(), TROLLEY_SPECS[i].trim);
-    assert.equal(trolleyGroups[i].children[2].material.color.getHex(), TROLLEY_SPECS[i].stripe);
-    assert.equal(trolleyGroups[i].children[2].material.emissiveIntensity, 0.65);
+    assert.equal(
+      trolleyGroups[i].children.length,
+      1,
+      'each trolley group must hold only its stripe mesh',
+    );
+    const stripeMesh = trolleyGroups[i].children[0];
+    assert.equal(
+      stripeMesh.geometry,
+      stripeGeo,
+      'all trolleys must share the stripe template geometry',
+    );
+    assert.equal(stripeMesh.material.color.getHex(), TROLLEY_SPECS[i].stripe);
+    assert.equal(stripeMesh.material.emissive.getHex(), TROLLEY_SPECS[i].stripe);
+    assert.equal(stripeMesh.material.emissiveIntensity, 0.65);
+    assert.equal(stripeMesh.material.roughness, 0.35);
   }
 
-  // Gondola invariant materials (indices 0, 1, 3, 4) shared across all 4 gondolas
-  for (const idx of [0, 1, 3, 4]) {
-    const sharedMat = gondolaGroups[0].children[idx].material;
-    for (let g = 1; g < 4; g++) {
-      assert.equal(gondolaGroups[g].children[idx].material, sharedMat);
-    }
+  // Verify tinted body & trim InstancedMesh buckets use white base materials and exact instanceColor values
+  const tintedTrolleyMeshes = trolleyInstanced.filter((im) => im.instanceColor != null);
+  assert.equal(
+    tintedTrolleyMeshes.length,
+    2,
+    'expected 2 tinted trolley InstancedMesh buckets (body, trim)',
+  );
+  const bodyInstanced = tintedTrolleyMeshes.find((im) => im.material.roughness === 0.52);
+  const trimInstanced = tintedTrolleyMeshes.find((im) => im.material.roughness === 0.45);
+  assert.ok(bodyInstanced, 'expected tinted body InstancedMesh with roughness 0.52');
+  assert.ok(trimInstanced, 'expected tinted trim InstancedMesh with roughness 0.45');
+  assert.equal(bodyInstanced.material.color.getHex(), 0xffffff);
+  assert.equal(trimInstanced.material.color.getHex(), 0xffffff);
+
+  const tmpColor = new THREE.Color();
+  for (let i = 0; i < TROLLEY_SPECS.length; i++) {
+    bodyInstanced.getColorAt(i, tmpColor);
+    assert.equal(tmpColor.getHex(), TROLLEY_SPECS[i].body);
+    trimInstanced.getColorAt(i, tmpColor);
+    assert.equal(tmpColor.getHex(), TROLLEY_SPECS[i].trim);
   }
-  // Gondola line accent material (index 2) shared between the 2 cabins on each line
-  assert.equal(gondolaGroups[0].children[2].material, gondolaGroups[1].children[2].material);
-  assert.equal(gondolaGroups[2].children[2].material, gondolaGroups[3].children[2].material);
-  assert.notEqual(gondolaGroups[0].children[2].material, gondolaGroups[2].children[2].material);
+
+  // Verify exact per-trolley triangle count (8 instanced buckets + 1 stripe bucket = 1,244)
+  const trolleyGeometries = new Set([stripeGeo, ...trolleyInstanced.map((im) => im.geometry)]);
+  assert.equal(trolleyGeometries.size, 9, 'expected 9 unique template geometries per trolley');
+  let trolleyTris = 0;
+  for (const g of trolleyGeometries) {
+    trolleyTris += countGeometryTriangles(g);
+  }
+  assert.equal(trolleyTris, 1244, 'each trolley must preserve exact 1,244 triangle count');
+
+  // Verify gondola accent buckets share template geometry with distinct per-line materials
+  assert.equal(
+    gondolaAccentInstanced[0].geometry,
+    gondolaAccentInstanced[1].geometry,
+    'both cable lines must share the gondola accent template geometry',
+  );
+  assert.notEqual(
+    gondolaAccentInstanced[0].material,
+    gondolaAccentInstanced[1].material,
+    'each cable line must have its own emissive accent material',
+  );
+
+  // Verify exact per-gondola triangle count (4 shared instanced buckets + 1 accent bucket = 236)
+  const gondolaGeometries = new Set([
+    gondolaAccentInstanced[0].geometry,
+    ...gondolaSharedInstanced.map((im) => im.geometry),
+  ]);
+  assert.equal(gondolaGeometries.size, 5, 'expected 5 unique template geometries per gondola');
+  let gondolaTris = 0;
+  for (const g of gondolaGeometries) {
+    gondolaTris += countGeometryTriangles(g);
+  }
+  assert.equal(gondolaTris, 236, 'each gondola must preserve exact 236 triangle count');
 });
 
 test('update and getRiderPose perform zero Vector3.clone calls and zero per-call Vector3 allocations', () => {
@@ -277,12 +325,16 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   sys.update(0, 0.016, null, frozenAmbientTime);
   scene.updateMatrixWorld(true);
 
-  const cableGroups = scene.children.filter((obj) => obj.isGroup).slice(3);
-  const trolleyGroups = scene.children.filter((obj) => obj.isGroup).slice(0, 3);
+  const trolleyGroups = scene.children.filter((obj) => obj.isGroup);
+  const gondolaInstanced = scene.children.find((obj) => obj.isInstancedMesh && obj.count === 4);
+  assert.ok(gondolaInstanced, 'expected shared gondola InstancedMesh with count 4');
   const initialTrolleyPos = trolleyGroups[0].position.clone();
-  const initialCablePos = cableGroups[0].position.clone();
-  const initialSwayX = cableGroups[0].rotation.x;
-  const initialSwayZ = cableGroups[0].rotation.z;
+  const cableMatrix = new THREE.Matrix4();
+  gondolaInstanced.getMatrixAt(0, cableMatrix);
+  const initialCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+  const initialCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
+  const initialSwayX = initialCableEuler.x;
+  const initialSwayZ = initialCableEuler.z;
 
   // Check initial waiting ETA at a non-docked trolley station
   const waitingStation = transit.trolley.stations.find(
@@ -325,22 +377,24 @@ test('transit vehicles and ETAs advance with simTime while decorative gondola sw
   }
   scene.updateMatrixWorld(true);
 
+  gondolaInstanced.getMatrixAt(0, cableMatrix);
+  const finalCablePos = new THREE.Vector3().setFromMatrixPosition(cableMatrix);
+  const finalCableEuler = new THREE.Euler(0, 0, 0, 'XYZ').setFromRotationMatrix(cableMatrix);
+
   assert.ok(
     trolleyGroups[0].position.distanceTo(initialTrolleyPos) > 1,
     'trolley must advance along track while ambientTime is frozen',
   );
   assert.ok(
-    cableGroups[0].position.distanceTo(initialCablePos) > 1,
+    finalCablePos.distanceTo(initialCablePos) > 1,
     'cable car must advance along cable while ambientTime is frozen',
   );
-  assert.equal(
-    cableGroups[0].rotation.x,
-    initialSwayX,
+  assert.ok(
+    Math.abs(finalCableEuler.x - initialSwayX) < 1e-6,
     'decorative gondola pitch sway must remain frozen when ambientTime is paused',
   );
-  assert.equal(
-    cableGroups[0].rotation.z,
-    initialSwayZ,
+  assert.ok(
+    Math.abs(finalCableEuler.z - initialSwayZ) < 1e-6,
     'decorative gondola roll sway must remain frozen when ambientTime is paused',
   );
 });

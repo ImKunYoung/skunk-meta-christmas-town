@@ -73,6 +73,8 @@ jobs:
             command: node test/browser/browser.js
           - name: voice
             command: node --test test/browser/voice.browser.test.js
+          - name: reconnect
+            command: node --test test/browser/reconnect.browser.test.js
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

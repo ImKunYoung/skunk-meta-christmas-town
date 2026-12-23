@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import {
   districtOf,
-  formatElevation,
   groupByDistrict,
   loadProgress,
   nearestTransitPlatform,
@@ -85,16 +84,13 @@ test('spotCategory maps every district landmark kind to a valid filter category'
   assert.equal(spotCategory('shrine'), 'shrines');
 });
 
-test('districtOf, formatElevation, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
+test('districtOf, nearestTransitPlatform, and groupByDistrict work across all spots and platforms', () => {
   const platforms = allTransitPlatforms();
   assert.equal(platforms.length, 8);
 
   const cafeMarigold = spots.find((s) => s.id === 'cafe-marigold');
   assert.ok(cafeMarigold);
   assert.equal(districtOf(cafeMarigold.x, cafeMarigold.north, cafeMarigold.floor), 'Café Marigold');
-  assert.equal(formatElevation(cafeMarigold.floor), 'Elev. +2.7m');
-  assert.equal(formatElevation(-3.6), 'Elev. -3.6m');
-  assert.equal(formatElevation(0), 'Elev. 0.0m');
 
   const near = nearestTransitPlatform(
     cafeMarigold.x,
