@@ -1952,3 +1952,234 @@ test('invalid invite links fall back to Marigold Bridge and resumeToken always t
   assert.equal(resumed.welcome.self.north, moved.north);
   assert.equal(resumed.welcome.self.floor, moved.floor);
 });
+
+test('resume sessions enforce per-IP cap, evict oldest tokens, clear evicted timers, and fall back cleanly', async (t) => {
+  const { origin } = await start(t, 0, null, {
+    resumeTtlMs: 60_000,
+    maxResumeSessionsPerIp: 3,
+    maxResumeSessions: 10,
+    joinRateBurst: 20,
+  });
+
+  const clearedTimers = [];
+  const origClearTimeout = globalThis.clearTimeout;
+  t.mock.method(globalThis, 'clearTimeout', (timer) => {
+    clearedTimers.push(timer);
+    return origClearTimeout(timer);
+  });
+
+  // Connect an observer so we can reliably wait for each abrupt disconnect to be processed server-side.
+  const observer = await connect(origin, 'Observer');
+
+  const captured = [];
+  for (let i = 0; i < 6; i++) {
+    const client = await connect(origin, `Visitor-${i}`);
+    await observer.take('join');
+    const token = client.welcome.resumeToken;
+    const id = client.welcome.self.id;
+    client.wire.terminate();
+    await observer.take('leave');
+    captured.push({ token, id, index: i });
+  }
+
+  // Disconnecting 6 times with maxResumeSessionsPerIp=3 must evict the 3 oldest sessions and clear their timers.
+  assert.ok(
+    clearedTimers.length >= 3,
+    `expected at least 3 evicted resume timers to be cleared, got ${clearedTimers.length}`,
+  );
+
+  // Earliest 3 tokens (0, 1, 2) were evicted and must fall back cleanly to a fresh spawn without error.
+  for (let i = 0; i < 3; i++) {
+    const retry = await connect(origin, `Visitor-${i}`, undefined, captured[i].token);
+    await observer.take('join');
+    assert.equal(retry.welcome.resumed, false, `token ${i} should have been evicted`);
+    assert.notEqual(retry.welcome.self.id, captured[i].id);
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+
+  // Latest 3 tokens (3, 4, 5) remain resumable and restore prior visitor ID.
+  for (let i = 3; i < 6; i++) {
+    const retry = await connect(origin, `Visitor-${i}`, undefined, captured[i].token);
+    await observer.take('join');
+    assert.equal(retry.welcome.resumed, true, `token ${i} should still be resumable`);
+    assert.equal(retry.welcome.self.id, captured[i].id);
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+});
+
+test('resume sessions enforce global cap across distinct proxied IPs by evicting oldest entries first', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    resumeTtlMs: 60_000,
+    maxResumeSessionsPerIp: 4,
+    maxResumeSessions: 5,
+    joinRateBurst: 20,
+  });
+
+  const observer = await connect(origin, 'Observer', {
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.1' },
+  });
+
+  // 8 distinct IPs each join and disconnect abruptly (none exceed maxResumeSessionsPerIp=4).
+  const captured = [];
+  for (let i = 0; i < 8; i++) {
+    const ip = `203.0.113.${10 + i}`;
+    const headers = { origin: front.origin, headers: { Host: front.host, 'X-Forwarded-For': ip } };
+    const client = await connect(origin, `Guest-${i}`, headers);
+    await observer.take('join');
+    captured.push({ token: client.welcome.resumeToken, id: client.welcome.self.id, headers });
+    client.wire.terminate();
+    await observer.take('leave');
+  }
+
+  // Only the 5 most recent sessions (indices 3..7) should remain resumable; indices 0..2 were evicted.
+  let resumedCount = 0;
+  for (let i = 0; i < captured.length; i++) {
+    const retry = await connect(origin, `Guest-${i}`, captured[i].headers, captured[i].token);
+    await observer.take('join');
+    if (retry.welcome.resumed) {
+      resumedCount += 1;
+      assert.equal(retry.welcome.self.id, captured[i].id);
+    }
+    assert.equal(
+      retry.welcome.resumed,
+      i >= 3,
+      `expected token ${i} resumed=${i >= 3}, got ${retry.welcome.resumed}`,
+    );
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+    await observer.take('leave');
+  }
+  assert.equal(resumedCount, 5);
+});
+
+test('per-IP join rate limiter rejects rapid join bursts with 1013, recovers after refill, and isolates distinct IPs', async (t) => {
+  let fakeNow = 400_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    joinRateBurst: 4,
+    joinRateIntervalMs: 1_000,
+    maxJoinRateEntries: 4,
+  });
+
+  const ipHeaders = (ip) => ({
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': ip },
+  });
+
+  // Burst of 4 rapid join+leave cycles from 203.0.113.50 succeeds.
+  for (let i = 0; i < 4; i++) {
+    const client = await connect(origin, `Burst-${i}`, ipHeaders('203.0.113.50'));
+    const closed = once(client.wire, 'close');
+    client.send({ type: 'leave' });
+    await closed;
+  }
+
+  // 5th immediate join from the same IP is rate-limited with 1013 and an error packet.
+  const throttled = await openRaw(origin, ipHeaders('203.0.113.50'));
+  const rateErr = await expectRejectedJoin(throttled, 'Burst-5', 1013);
+  assert.match(rateErr.message, /too many join/i);
+
+  // Another IP is unaffected and can join immediately.
+  const other = await connect(origin, 'OtherIp', ipHeaders('203.0.113.51'));
+  assert.equal(other.welcome.self.name, 'OtherIp');
+  const otherClosed = once(other.wire, 'close');
+  other.send({ type: 'leave' });
+  await otherClosed;
+
+  // Advancing time by 1 refill interval (1000ms) restores 1 join token for 203.0.113.50.
+  fakeNow += 1_000;
+  const recovered = await connect(origin, 'Recovered', ipHeaders('203.0.113.50'));
+  assert.equal(recovered.welcome.self.name, 'Recovered');
+  const recClosed = once(recovered.wire, 'close');
+  recovered.send({ type: 'leave' });
+  await recClosed;
+
+  // Capacity bound on joinRateByIp handles more distinct IPs than maxJoinRateEntries without error.
+  for (let i = 0; i < 8; i++) {
+    const peer = await connect(origin, `Cap-${i}`, ipHeaders(`203.0.113.${60 + i}`));
+    const closed = once(peer.wire, 'close');
+    peer.send({ type: 'leave' });
+    await closed;
+  }
+});
+
+test('40 sequential connect-join-drop cycles from one IP are rate-limited and retain at most maxResumeSessionsPerIp tokens', async (t) => {
+  let fakeNow = 500_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t);
+
+  const tokens = [];
+  let rejectedCount = 0;
+
+  for (let i = 0; i < 40; i++) {
+    const wire = await openRaw(origin);
+    const inbox = [];
+    wire.on('message', (data) => inbox.push(JSON.parse(data.toString())));
+    const closed = once(wire, 'close');
+    wire.send(JSON.stringify({ type: 'join', name: `probe-${i}` }));
+
+    const outcome = await new Promise((resolve) => {
+      const onMsg = (data) => {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'welcome') {
+          wire.off('message', onMsg);
+          resolve({ ok: true, welcome: msg });
+        }
+      };
+      wire.on('message', onMsg);
+      closed.then(([code]) => {
+        wire.off('message', onMsg);
+        resolve({ ok: false, code });
+      });
+    });
+
+    if (outcome.ok) {
+      tokens.push({ index: i, token: outcome.welcome.resumeToken, id: outcome.welcome.self.id });
+      wire.terminate();
+      await closed;
+    } else {
+      assert.equal(outcome.code, 1013);
+      assert.ok(inbox.some((m) => m.type === 'error'));
+      rejectedCount += 1;
+    }
+  }
+
+  assert.ok(rejectedCount > 0, 'expected rapid 40-cycle burst to reject excess joins');
+  assert.equal(tokens.length, 8, 'default join burst should allow 8 rapid joins before throttling');
+
+  // Advance clock so rate-limit bucket refills, then test every captured token.
+  fakeNow += 60_000;
+  let resumedCount = 0;
+  let earliestResumed = false;
+  let latestResumed = false;
+
+  for (let i = 0; i < tokens.length; i++) {
+    fakeNow += 3_000;
+    const retry = await connect(origin, `probe-${tokens[i].index}`, undefined, tokens[i].token);
+    if (retry.welcome.resumed) {
+      resumedCount += 1;
+      if (i === 0) earliestResumed = true;
+      if (i === tokens.length - 1) latestResumed = true;
+    }
+    const closed = once(retry.wire, 'close');
+    retry.send({ type: 'leave' });
+    await closed;
+  }
+
+  assert.ok(resumedCount <= 4, `expected resumedCount <= 4, got ${resumedCount}`);
+  assert.equal(resumedCount, 4);
+  assert.equal(earliestResumed, false, 'earliest token must be evicted');
+  assert.equal(latestResumed, true, 'latest token must remain resumable');
+});

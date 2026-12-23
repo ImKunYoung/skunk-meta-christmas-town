@@ -35,6 +35,8 @@ export const TROLLEY_SPECS = [
 ];
 
 const ARC_DIVISIONS = 200;
+const GRID_CELL_SIZE = 8;
+const GRID_PADDING_EPS = 1e-9;
 
 function distSq3(a, b) {
   const dx = a[0] - b[0];
@@ -56,7 +58,7 @@ function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
   return c0 + c1 * t + c2 * tSq + c3 * tSq * t;
 }
 
-function createRouteSampler(rawPoints, closed) {
+function createRouteSampler(rawPoints, closed, gridPadding = 0) {
   const n = rawPoints.length;
   const segCount = closed ? n : n - 1;
 
@@ -155,41 +157,223 @@ function createRouteSampler(rawPoints, closed) {
     return [dx / len, dn / len, df / len];
   }
 
-  // Pre-sample dense polyline (~1.3m per segment) for fast point-to-route distance checks.
-  const sampleCount = Math.max(64, Math.ceil(length / 1.5));
-  const samplePoints = [];
-  for (let i = 0; i <= sampleCount; i++) {
-    samplePoints.push(getPointAt(i / sampleCount));
+  // Lazily populated dense polyline (~1.5m per segment) and flat-array 2D uniform spatial grid.
+  const gridPaddingSq = gridPadding * gridPadding;
+  let indexed = false;
+  let sampleCount = 0;
+  let sampleX = null;
+  let sampleN = null;
+  let sampleF = null;
+  let cells = null;
+  let minCx = 0;
+  let minCn = 0;
+  let gridWidth = 0;
+  let gridHeight = 0;
+  let populatedCellCount = 0;
+
+  function cellAt(x, north) {
+    const cx = Math.floor(x / GRID_CELL_SIZE) - minCx;
+    if (!(cx >= 0 && cx < gridWidth)) return;
+    const cn = Math.floor(north / GRID_CELL_SIZE) - minCn;
+    if (!(cn >= 0 && cn < gridHeight)) return;
+    return cells[cx + cn * gridWidth];
   }
 
-  function distanceToRoute(x, north, floor, floorOffset = 0) {
+  function ensureRouteIndex() {
+    if (indexed) return;
+    sampleCount = Math.max(64, Math.ceil(length / 1.5));
+    sampleX = new Float64Array(sampleCount + 1);
+    sampleN = new Float64Array(sampleCount + 1);
+    sampleF = new Float64Array(sampleCount + 1);
+    for (let i = 0; i <= sampleCount; i++) {
+      const pt = getPointAt(i / sampleCount);
+      sampleX[i] = pt[0];
+      sampleN[i] = pt[1];
+      sampleF[i] = pt[2];
+    }
+
+    const pad = gridPadding + GRID_PADDING_EPS;
+    let bMinCx = Infinity;
+    let bMaxCx = -Infinity;
+    let bMinCn = Infinity;
+    let bMaxCn = -Infinity;
+
+    for (let i = 0; i < sampleCount; i++) {
+      const ax = sampleX[i];
+      const bx = sampleX[i + 1];
+      const an = sampleN[i];
+      const bn = sampleN[i + 1];
+      const cx0 = Math.floor((Math.min(ax, bx) - pad) / GRID_CELL_SIZE);
+      const cx1 = Math.floor((Math.max(ax, bx) + pad) / GRID_CELL_SIZE);
+      const cn0 = Math.floor((Math.min(an, bn) - pad) / GRID_CELL_SIZE);
+      const cn1 = Math.floor((Math.max(an, bn) + pad) / GRID_CELL_SIZE);
+      if (cx0 < bMinCx) bMinCx = cx0;
+      if (cx1 > bMaxCx) bMaxCx = cx1;
+      if (cn0 < bMinCn) bMinCn = cn0;
+      if (cn1 > bMaxCn) bMaxCn = cn1;
+    }
+
+    minCx = bMinCx;
+    minCn = bMinCn;
+    gridWidth = bMaxCx - bMinCx + 1;
+    gridHeight = bMaxCn - bMinCn + 1;
+    cells = new Array(gridWidth * gridHeight);
+    populatedCellCount = 0;
+
+    for (let i = 0; i < sampleCount; i++) {
+      const ax = sampleX[i];
+      const bx = sampleX[i + 1];
+      const an = sampleN[i];
+      const bn = sampleN[i + 1];
+      const startX = Math.floor((Math.min(ax, bx) - pad) / GRID_CELL_SIZE) - minCx;
+      const endX = Math.floor((Math.max(ax, bx) + pad) / GRID_CELL_SIZE) - minCx;
+      const startN = Math.floor((Math.min(an, bn) - pad) / GRID_CELL_SIZE) - minCn;
+      const endN = Math.floor((Math.max(an, bn) + pad) / GRID_CELL_SIZE) - minCn;
+      for (let cn = startN; cn <= endN; cn++) {
+        const row = cn * gridWidth;
+        for (let cx = startX; cx <= endX; cx++) {
+          const idx = row + cx;
+          let list = cells[idx];
+          if (!list) {
+            list = [];
+            cells[idx] = list;
+            populatedCellCount += 1;
+          }
+          list.push(i);
+        }
+      }
+    }
+
+    indexed = true;
+  }
+
+  function scanAllSegments(x, north, floor, floorOffset) {
     let bestSq = Infinity;
-    let bestH = Infinity;
-    let bestV = Infinity;
-    for (let i = 0; i < samplePoints.length - 1; i++) {
-      const a = samplePoints[i];
-      const b = samplePoints[i + 1];
-      const af = a[2] + floorOffset;
-      const bf = b[2] + floorOffset;
-      const abx = b[0] - a[0];
-      const abn = b[1] - a[1];
-      const abf = bf - af;
+    let bestDx = Infinity;
+    let bestDn = Infinity;
+    let bestDf = Infinity;
+    for (let i = 0; i < sampleCount; i++) {
+      const ax = sampleX[i];
+      const an = sampleN[i];
+      const af = sampleF[i] + floorOffset;
+      const abx = sampleX[i + 1] - ax;
+      const abn = sampleN[i + 1] - an;
+      const abf = sampleF[i + 1] + floorOffset - af;
       const lenSq = abx * abx + abn * abn + abf * abf;
-      let s =
-        lenSq > 0 ? ((x - a[0]) * abx + (north - a[1]) * abn + (floor - af) * abf) / lenSq : 0;
+      let s = lenSq > 0 ? ((x - ax) * abx + (north - an) * abn + (floor - af) * abf) / lenSq : 0;
       if (s < 0) s = 0;
       else if (s > 1) s = 1;
-      const dx = x - (a[0] + abx * s);
-      const dn = north - (a[1] + abn * s);
+      const dx = x - (ax + abx * s);
+      const dn = north - (an + abn * s);
       const df = floor - (af + abf * s);
       const dSq = dx * dx + dn * dn + df * df;
       if (dSq < bestSq) {
         bestSq = dSq;
-        bestH = Math.hypot(dx, dn);
-        bestV = Math.abs(df);
+        bestDx = dx;
+        bestDn = dn;
+        bestDf = df;
       }
     }
-    return { distance: Math.sqrt(bestSq), horizontal: bestH, vertical: bestV };
+    return {
+      distance: Math.sqrt(bestSq),
+      horizontal: bestSq < Infinity ? Math.hypot(bestDx, bestDn) : Infinity,
+      vertical: bestSq < Infinity ? Math.abs(bestDf) : Infinity,
+    };
+  }
+
+  function distanceToRoute(x, north, floor, floorOffset = 0) {
+    ensureRouteIndex();
+    const cell = cellAt(x, north);
+    if (cell) {
+      let bestSq = Infinity;
+      let bestDx = Infinity;
+      let bestDn = Infinity;
+      let bestDf = Infinity;
+      for (let k = 0; k < cell.length; k++) {
+        const i = cell[k];
+        const ax = sampleX[i];
+        const an = sampleN[i];
+        const af = sampleF[i] + floorOffset;
+        const abx = sampleX[i + 1] - ax;
+        const abn = sampleN[i + 1] - an;
+        const abf = sampleF[i + 1] + floorOffset - af;
+        const lenSq = abx * abx + abn * abn + abf * abf;
+        let s = lenSq > 0 ? ((x - ax) * abx + (north - an) * abn + (floor - af) * abf) / lenSq : 0;
+        if (s < 0) s = 0;
+        else if (s > 1) s = 1;
+        const dx = x - (ax + abx * s);
+        const dn = north - (an + abn * s);
+        const df = floor - (af + abf * s);
+        const dSq = dx * dx + dn * dn + df * df;
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          bestDx = dx;
+          bestDn = dn;
+          bestDf = df;
+        }
+      }
+      if (bestSq <= gridPaddingSq) {
+        return {
+          distance: Math.sqrt(bestSq),
+          horizontal: Math.hypot(bestDx, bestDn),
+          vertical: Math.abs(bestDf),
+        };
+      }
+    }
+    return scanAllSegments(x, north, floor, floorOffset);
+  }
+
+  function isWithinRoute(x, north, floor, floorOffset, horizontalTolerance, verticalTolerance) {
+    ensureRouteIndex();
+    if (
+      horizontalTolerance * horizontalTolerance + verticalTolerance * verticalTolerance >
+      gridPaddingSq + GRID_PADDING_EPS
+    ) {
+      const { horizontal, vertical } = scanAllSegments(x, north, floor, floorOffset);
+      return horizontal <= horizontalTolerance && vertical <= verticalTolerance;
+    }
+    const cell = cellAt(x, north);
+    if (!cell) return false;
+    let bestSq = Infinity;
+    let bestDx = Infinity;
+    let bestDn = Infinity;
+    let bestDf = Infinity;
+    for (let k = 0; k < cell.length; k++) {
+      const i = cell[k];
+      const ax = sampleX[i];
+      const an = sampleN[i];
+      const af = sampleF[i] + floorOffset;
+      const abx = sampleX[i + 1] - ax;
+      const abn = sampleN[i + 1] - an;
+      const abf = sampleF[i + 1] + floorOffset - af;
+      const lenSq = abx * abx + abn * abn + abf * abf;
+      let s = lenSq > 0 ? ((x - ax) * abx + (north - an) * abn + (floor - af) * abf) / lenSq : 0;
+      if (s < 0) s = 0;
+      else if (s > 1) s = 1;
+      const dx = x - (ax + abx * s);
+      const dn = north - (an + abn * s);
+      const df = floor - (af + abf * s);
+      const dSq = dx * dx + dn * dn + df * df;
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        bestDx = dx;
+        bestDn = dn;
+        bestDf = df;
+      }
+    }
+    return (
+      bestSq < Infinity &&
+      Math.hypot(bestDx, bestDn) <= horizontalTolerance &&
+      Math.abs(bestDf) <= verticalTolerance
+    );
+  }
+
+  function getRouteIndexStats() {
+    return {
+      indexed,
+      samplePointCount: indexed ? sampleCount + 1 : 0,
+      gridCellCount: indexed ? populatedCellCount : 0,
+    };
   }
 
   return {
@@ -197,8 +381,15 @@ function createRouteSampler(rawPoints, closed) {
     getPointAt,
     getTangentAt,
     distanceToRoute,
+    isWithinRoute,
+    getRouteIndexStats,
   };
 }
+
+const TROLLEY_HORIZONTAL_TOLERANCE = 1.6;
+const TROLLEY_VERTICAL_TOLERANCE = 0.85;
+const CABLE_HORIZONTAL_TOLERANCE = 1.0;
+const CABLE_VERTICAL_TOLERANCE = 0.75;
 
 const vehicles = new Map();
 let builtForTransit = null;
@@ -209,7 +400,11 @@ function ensureVehicles() {
   vehicles.clear();
 
   if (transit.trolley?.points?.length >= 4) {
-    const sampler = createRouteSampler(transit.trolley.points, true);
+    const sampler = createRouteSampler(
+      transit.trolley.points,
+      true,
+      Math.hypot(TROLLEY_HORIZONTAL_TOLERANCE, TROLLEY_VERTICAL_TOLERANCE),
+    );
     const platforms = (transit.trolley.stations ?? []).map((st) => ({
       id: `trolley:${st.id}`,
       name: st.name,
@@ -227,8 +422,8 @@ function ensureVehicles() {
         platforms,
         maxSpeed: TROLLEY_SPEED,
         floorOffset: TROLLEY_DECK_OFFSET_Y,
-        horizontalTolerance: 1.6,
-        verticalTolerance: 0.85,
+        horizontalTolerance: TROLLEY_HORIZONTAL_TOLERANCE,
+        verticalTolerance: TROLLEY_VERTICAL_TOLERANCE,
         boardCredit: 24,
       });
     }
@@ -236,7 +431,11 @@ function ensureVehicles() {
 
   for (const line of transit.cablecars ?? []) {
     if (!line.points || line.points.length < 2) continue;
-    const sampler = createRouteSampler(line.points, false);
+    const sampler = createRouteSampler(
+      line.points,
+      false,
+      Math.hypot(CABLE_HORIZONTAL_TOLERANCE, CABLE_VERTICAL_TOLERANCE),
+    );
     // Smoothstep peak derivative is 1.5 over the active 84% of each half-cycle.
     const maxSpeed = (sampler.length * 1.5) / (CABLE_CYCLE * 0.84);
     const platforms = [
@@ -266,8 +465,8 @@ function ensureVehicles() {
         platforms,
         maxSpeed,
         floorOffset: CABLE_CABIN_OFFSET_Y,
-        horizontalTolerance: 1.0,
-        verticalTolerance: 0.75,
+        horizontalTolerance: CABLE_HORIZONTAL_TOLERANCE,
+        verticalTolerance: CABLE_VERTICAL_TOLERANCE,
         boardCredit: 18,
       });
     }
@@ -275,8 +474,6 @@ function ensureVehicles() {
 
   return vehicles;
 }
-
-ensureVehicles();
 
 export function getTransitVehicle(id) {
   if (typeof id !== 'string') return undefined;
@@ -312,6 +509,16 @@ export function findVehiclePlatform(
 export function isPositionOnVehicleRoute(idOrVehicle, x, north, floor) {
   const vehicle = typeof idOrVehicle === 'string' ? getTransitVehicle(idOrVehicle) : idOrVehicle;
   if (!vehicle) return false;
+  if (typeof vehicle.sampler.isWithinRoute === 'function') {
+    return vehicle.sampler.isWithinRoute(
+      x,
+      north,
+      floor,
+      vehicle.floorOffset,
+      vehicle.horizontalTolerance,
+      vehicle.verticalTolerance,
+    );
+  }
   const { horizontal, vertical } = vehicle.sampler.distanceToRoute(
     x,
     north,
