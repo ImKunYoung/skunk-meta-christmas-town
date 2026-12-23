@@ -14,6 +14,7 @@ import {
   spots as spotDefs,
 } from '../shared/navigation.js';
 import { createCharacter, createCharacterSystem } from './character.js';
+import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n.js';
 import { createNpcSystem } from './npcs.js';
 import {
@@ -771,14 +772,18 @@ function createFireworks() {
   };
 }
 
-export function createWorld(canvas, names) {
+export function createWorld(canvas, names, initialGraphics) {
+  let graphics = resolveGraphicsSettings(initialGraphics);
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     powerPreference: 'high-performance',
   });
   renderer.info.autoReset = false;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
+  function applyPixelRatio() {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, graphics.pixelRatioCap));
+  }
+  applyPixelRatio();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   let cityStats = { batches: 0, nodes: 0 };
@@ -787,6 +792,9 @@ export function createWorld(canvas, names) {
     triangles: renderer.info.render.triangles,
     cityBatches: cityStats.batches,
     cityNodes: cityStats.nodes,
+    pixelRatio: renderer.getPixelRatio(),
+    graphicsPreset: graphics.preset,
+    bloom: graphics.bloom,
   });
 
   const scene = new THREE.Scene();
@@ -826,6 +834,15 @@ export function createWorld(canvas, names) {
   let npcSystem = null;
   let districtInitialized = false;
 
+  function applyParticleDensity() {
+    const petalCount = petals.geometry.attributes.position.count;
+    petals.geometry.setDrawRange(0, scaleParticleCount(petalCount, graphics.particleDensity));
+    lanterns.setDensity(graphics.particleDensity);
+    fireflies.setDensity(graphics.particleDensity);
+    fountainSparkles?.setDensity(graphics.particleDensity);
+  }
+  applyParticleDensity();
+
   const outdoorFog = new THREE.Color('#251858');
   const caveFog = new THREE.Color('#123d5c');
   const tunnelFog = new THREE.Color('#3b194d');
@@ -856,6 +873,14 @@ export function createWorld(canvas, names) {
   let yaw = 0;
   let pitch = START_PITCH;
   let stationChimeCb = null;
+
+  function renderScene(dt) {
+    if (graphics.bloom) {
+      post.render(dt);
+    } else {
+      renderer.render(scene, camera);
+    }
+  }
 
   function resize() {
     const nextWidth = canvas.clientWidth;
@@ -888,6 +913,7 @@ export function createWorld(canvas, names) {
 
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
+    applyPixelRatio();
     resize();
     try {
       renderer.compile(scene, camera);
@@ -918,6 +944,23 @@ export function createWorld(canvas, names) {
     },
     get npcs() {
       return npcSystem;
+    },
+    getGraphicsQuality() {
+      return { ...graphics };
+    },
+    setGraphicsQuality(next = {}) {
+      const nextPreset = next.preset !== undefined ? next.preset : graphics.preset;
+      const nextBloom =
+        next.bloom !== undefined
+          ? next.bloom
+          : next.preset !== undefined
+            ? undefined
+            : graphics.bloom;
+      graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
+      applyPixelRatio();
+      applyParticleDensity();
+      resize();
+      return { ...graphics };
     },
     setCameraMode(mode) {
       cameraMode = mode === 'third-person' ? 'third-person' : 'first-person';
@@ -961,7 +1004,11 @@ export function createWorld(canvas, names) {
     captureFrame() {
       if (contextLost) return Promise.resolve(null);
       renderer.info.reset();
-      post.render(0);
+      if (graphics.bloom) {
+        post.render(0);
+      } else {
+        renderer.render(scene, camera);
+      }
       return new Promise((resolve) => {
         if (typeof canvas.toBlob === 'function') {
           canvas.toBlob((blob) => resolve(blob ?? null), 'image/png');
@@ -979,6 +1026,7 @@ export function createWorld(canvas, names) {
       const pointScale = height * renderer.getPixelRatio() * 0.5;
       fountainSparkles = createFountainSparkles();
       fountainSparkles.points.material.uniforms.uScale.value = pointScale;
+      fountainSparkles.setDensity(graphics.particleDensity);
       scene.add(fountainSparkles.points);
       transitSystem = createTransitSystem(scene);
       npcSystem = createNpcSystem(scene, names);
@@ -1267,7 +1315,7 @@ export function createWorld(canvas, names) {
       }
       actors.animate(camera, width, height, dt);
       renderer.info.reset();
-      post.render(dt);
+      renderScene(dt);
     },
   };
 }

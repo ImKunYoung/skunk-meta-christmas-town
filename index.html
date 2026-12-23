@@ -243,7 +243,24 @@
                     </div>
                     <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
-              
+                </div>
+                <div class="settings-divider" role="separator"></div>
+                <div class="settings-graphics">
+                  <div class="settings-section-title" data-i18n="hud.graphics">Graphics</div>
+                  <div class="audio-field">
+                    <label for="graphics-preset" data-i18n="hud.graphicsQuality">Quality</label>
+                    <select id="graphics-preset" name="graphics-preset">
+                      <option value="low" data-i18n="hud.graphicsLow">Low</option>
+                      <option value="medium" data-i18n="hud.graphicsMedium">Medium</option>
+                      <option value="high" data-i18n="hud.graphicsHigh" selected>High</option>
+                    </select>
+                  </div>
+                  <div class="audio-field">
+                    <label class="graphics-checkbox" for="graphics-bloom">
+                      <input id="graphics-bloom" name="graphics-bloom" type="checkbox" checked />
+                      <span data-i18n="hud.graphicsBloom">Bloom glow</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </details>
