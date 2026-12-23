@@ -1,4 +1,5 @@
 import { speakers as speakerDefs } from '../shared/navigation.js';
+import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
 /**
  * Coco · Land of the Dead Spatial Theme-Park Audio Engine
@@ -630,47 +631,22 @@ export function createCocoAudio() {
     }
   }
 
-  function supportsOutputSelection(targetCtx = ctx) {
-    if (targetCtx) return typeof targetCtx.setSinkId === 'function';
-    const AudioCtor = typeof window !== 'undefined' ? window.AudioContext : globalThis.AudioContext;
-    return typeof AudioCtor === 'function' && typeof AudioCtor.prototype?.setSinkId === 'function';
-  }
-
   async function applyOutputDevice(targetCtx = ctx) {
-    if (!targetCtx || typeof targetCtx.setSinkId !== 'function') {
+    if (!targetCtx || !supportsAudioOutputSelection(targetCtx)) {
       return { supported: false, deviceId: '', fallback: false };
     }
     const desired = selectedOutputDeviceId;
     if (appliedOutputDeviceId === desired) {
       return { supported: true, deviceId: desired, fallback: false };
     }
-    try {
-      await targetCtx.setSinkId(desired);
-      appliedOutputDeviceId = desired;
-      return { supported: true, deviceId: desired, fallback: false };
-    } catch (error) {
-      if (desired) {
-        selectedOutputDeviceId = '';
-        try {
-          await targetCtx.setSinkId('');
-          appliedOutputDeviceId = '';
-        } catch {
-          // Ignore fallback errors when default output cannot be reassigned.
-        }
-        return {
-          supported: true,
-          deviceId: '',
-          fallback: true,
-          errorName: error?.name ?? 'Error',
-        };
-      }
-      return {
-        supported: true,
-        deviceId: '',
-        fallback: false,
-        errorName: error?.name ?? 'Error',
-      };
+    const result = await applyAudioOutputDevice(targetCtx, desired);
+    if (result.fallback) {
+      selectedOutputDeviceId = '';
+      appliedOutputDeviceId = '';
+    } else if (result.supported && !Object.hasOwn(result, 'errorName')) {
+      appliedOutputDeviceId = result.deviceId;
     }
+    return result;
   }
 
   function ensureContext() {
@@ -1455,9 +1431,10 @@ export function createCocoAudio() {
   async function setOutputDevice(deviceId) {
     selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
     if (!ctx) {
+      const supported = supportsAudioOutputSelection(null);
       return {
-        supported: supportsOutputSelection(null),
-        deviceId: supportsOutputSelection(null) ? selectedOutputDeviceId : '',
+        supported,
+        deviceId: supported ? selectedOutputDeviceId : '',
         fallback: false,
       };
     }
@@ -1567,7 +1544,7 @@ export function createCocoAudio() {
     toggleMute,
     onStateChange,
     get supportsOutputDevice() {
-      return supportsOutputSelection();
+      return supportsAudioOutputSelection(ctx);
     },
     get outputDeviceId() {
       return selectedOutputDeviceId;

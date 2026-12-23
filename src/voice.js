@@ -6,6 +6,7 @@ import {
   VOICE_RATE,
   VOICE_SAMPLES,
 } from '../shared/voice.js';
+import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 import { t } from './i18n-core.js';
 import captureUrl from './voice-capture.js?worker&url';
 
@@ -424,38 +425,9 @@ export function createVoice(
   }
 
   async function setOutputDevice(deviceId) {
-    const nextDeviceId = typeof deviceId === 'string' ? deviceId : '';
-    if (!context || typeof context.setSinkId !== 'function') {
-      selectedOutputDeviceId = '';
-      return { supported: false, deviceId: '', fallback: false };
-    }
-    try {
-      await context.setSinkId(nextDeviceId);
-      selectedOutputDeviceId = nextDeviceId;
-      return { supported: true, deviceId: nextDeviceId, fallback: false };
-    } catch (error) {
-      if (nextDeviceId) {
-        selectedOutputDeviceId = '';
-        try {
-          await context.setSinkId('');
-        } catch {
-          // Ignore fallback errors when default sink cannot be set explicitly.
-        }
-        return {
-          supported: true,
-          deviceId: '',
-          fallback: true,
-          errorName: error?.name ?? 'Error',
-        };
-      }
-      selectedOutputDeviceId = '';
-      return {
-        supported: true,
-        deviceId: '',
-        fallback: false,
-        errorName: error?.name ?? 'Error',
-      };
-    }
+    const result = await applyAudioOutputDevice(context, deviceId);
+    selectedOutputDeviceId = result.deviceId;
+    return result;
   }
 
   function sendMic(enabled) {
@@ -883,7 +855,7 @@ export function createVoice(
       return Boolean(testCapture);
     },
     get supportsOutputDevice() {
-      return Boolean(context && typeof context.setSinkId === 'function');
+      return Boolean(context && supportsAudioOutputSelection(context));
     },
     get outputDeviceId() {
       return selectedOutputDeviceId;
