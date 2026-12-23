@@ -1,0 +1,39 @@
+name: GitHub protection drift check
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'ops/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-protections:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify live GitHub branch and environment protections
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PROTECTION_AUDIT_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            printf 'Missing PROTECTION_AUDIT_TOKEN repository secret (read-only fine-grained PAT with Administration: Read and Metadata: Read). See ops/github-protection-runbook.md.\n' >&2
+            exit 1
+          fi
+          ./ops/check-github-protection.sh

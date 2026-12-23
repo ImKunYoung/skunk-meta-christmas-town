@@ -37,6 +37,7 @@ import {
   parseSavedInvertY,
   parseSavedLookSensitivity,
 } from './camera-settings.js';
+import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
 import {
@@ -213,8 +214,11 @@ const quietRosterHint = get('quiet-roster-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
-const interactHint = get('interact-hint');
 const micHint = get('mic-hint');
+const charShortcutHints = Array.from(
+  document.querySelectorAll('.controls [data-char-shortcut-hint]'),
+);
+const micHintWrapper = micHint?.closest('[data-char-shortcut-hint]') ?? null;
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
@@ -538,6 +542,7 @@ let micMessageKey = null;
 let micTestState = 'off';
 let micTestMessage = '';
 let micTestMessageKey = null;
+let micRecoverySource = null;
 let speakerStatusKey = null;
 let speakerTestTimer;
 let voiceBlocked = false;
@@ -834,15 +839,18 @@ function findNextOpenOverflowRoom(summary) {
 const roomChipReconciler = createRoomChipReconciler({
   roomList,
   focusFallback: roomSwitcherSummary,
-  onSelect: selectRoom,
+  onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
   formatRoomName,
   getFullLabel: () => t('room.chipFull'),
 });
 
-function selectRoom(nextRoomId) {
+function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
+  if (clearCustomInput && roomSlugInput) {
+    roomSlugInput.value = '';
+  }
   setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
@@ -853,7 +861,7 @@ function renderRoomOccupancy() {
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
-    roomStatusDot.dataset.state = 'open';
+    roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
     if (invalidRoomUrlNotice) {
       roomOverflowNotice.textContent = t('room.invalidUrlNotice');
       roomOverflowNotice.classList.add('is-warning');
@@ -1114,7 +1122,9 @@ function updateShortcutsUI() {
     kbd.textContent = t('controls.arrows');
     walkHint.append(kbd, document.createTextNode(` ${t('controls.walk')}`));
   }
-  interactHint.hidden = !on;
+  for (const hint of charShortcutHints) {
+    hint.hidden = !on;
+  }
   if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
 }
 
@@ -1287,11 +1297,14 @@ function updateMicHint() {
     const kbd = document.createElement('kbd');
     kbd.textContent = 'B';
     micHint.append(kbd, document.createTextNode(` ${t('controls.ptt')}`));
-    return;
+  } else {
+    const kbdV = document.createElement('kbd');
+    kbdV.textContent = 'V';
+    micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
   }
-  const kbdV = document.createElement('kbd');
-  kbdV.textContent = 'V';
-  micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
+  if (micHintWrapper) {
+    micHintWrapper.hidden = !characterShortcutsEnabled;
+  }
 }
 
 function renderMicLevel(level) {
@@ -1321,7 +1334,10 @@ function renderMicTestUI() {
     return;
   }
   micTestStatus.hidden = false;
-  micTestStatus.dataset.tone = active ? 'active' : pending ? 'warning' : 'error';
+  if (active) micTestStatus.dataset.tone = 'active';
+  else if (pending) micTestStatus.dataset.tone = 'warning';
+  else if (micTestMessageKey === 'hud.micTestTimedOut') delete micTestStatus.dataset.tone;
+  else micTestStatus.dataset.tone = 'error';
   micTestStatus.textContent = noteText;
 }
 
@@ -1546,13 +1562,40 @@ function syncMicDescribedBy() {
 function hideMicRecovery() {
   const active = document.activeElement;
   if (!micRecovery.hidden && active && micRecovery.contains(active)) {
-    if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
+    if (
+      micRecoverySource === 'test' &&
+      audioSettings?.open &&
+      !micTestToggle.hidden &&
+      !micTestToggle.disabled
+    ) {
+      micTestToggle.focus({ preventScroll: true });
+    } else if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
       micButton.focus({ preventScroll: true });
     } else {
       focusWorld();
     }
   }
+  micRecoverySource = null;
   micRecovery.hidden = true;
+}
+
+function showMicRecoveryCard(messageKey, message, source) {
+  const guideKey = MIC_RECOVERY_GUIDES[messageKey];
+  const steps = t(guideKey);
+  delete micStatus.dataset.tone;
+  micStatus.textContent = '';
+  micRecoveryTitle.textContent = message;
+  micRecoverySteps.textContent = steps;
+  const hideRetry = messageKey === 'voice.unsupported';
+  if (hideRetry && document.activeElement === micRetryButton) {
+    micDismissButton.focus({ preventScroll: true });
+  }
+  micRetryButton.hidden = hideRetry;
+  micRecovery.dataset.reason = messageKey.slice('voice.'.length);
+  micRecoverySource = source;
+  micRecovery.hidden = false;
+  announcer.announceAssertive(`${message} ${steps}`, { dedupeKey: 'mic-status' });
+  syncMicDescribedBy();
 }
 
 function renderMicStatus() {
@@ -1567,22 +1610,8 @@ function renderMicStatus() {
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
   if (activeMicMessage) {
-    const guideKey = micMessageKey ? MIC_RECOVERY_GUIDES[micMessageKey] : null;
-    if (guideKey) {
-      const steps = t(guideKey);
-      delete micStatus.dataset.tone;
-      micStatus.textContent = '';
-      micRecoveryTitle.textContent = activeMicMessage;
-      micRecoverySteps.textContent = steps;
-      const hideRetry = micMessageKey === 'voice.unsupported';
-      if (hideRetry && document.activeElement === micRetryButton) {
-        micDismissButton.focus({ preventScroll: true });
-      }
-      micRetryButton.hidden = hideRetry;
-      micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
-      micRecovery.hidden = false;
-      announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
-      syncMicDescribedBy();
+    if (micMessageKey && MIC_RECOVERY_GUIDES[micMessageKey]) {
+      showMicRecoveryCard(micMessageKey, activeMicMessage, 'live');
       return;
     }
     hideMicRecovery();
@@ -1590,6 +1619,10 @@ function renderMicStatus() {
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
+    return;
+  }
+  if (micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
+    showMicRecoveryCard(micTestMessageKey, t(micTestMessageKey), 'test');
     return;
   }
   hideMicRecovery();
@@ -2138,7 +2171,10 @@ function disembarkRider(dest) {
       }),
     );
   }
-  showToast(t('toast.disembarkTitle', { station: dest.name }), t('toast.disembarkDetail'));
+  showToast(
+    t('toast.disembarkTitle', { station: localizeStation(dest) }),
+    t('toast.disembarkDetail'),
+  );
   updatePlace();
 }
 
@@ -3332,14 +3368,15 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
   if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
   chatEmpty.hidden = true;
   chatLog.scrollTop = chatLog.scrollHeight;
-  if (!fromHistory && id && self && id !== self.id) {
-    if (!dm) world.showBubble(id, text, 'chat');
-    if (chatBody.hidden) {
-      unreadCount += 1;
-      updateUnread();
-    }
-  } else if (id && self && id === self.id) {
+  const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
+  if (bubbleTarget === 'remote') {
+    world.showBubble(id, text, 'chat');
+  } else if (bubbleTarget === 'local') {
     world.showLocalBubble(text, 'chat');
+  }
+  if (!fromHistory && id && self && id !== self.id && chatBody.hidden) {
+    unreadCount += 1;
+    updateUnread();
   }
 }
 
@@ -3739,6 +3776,7 @@ function initVoiceForConnection(connection) {
           micTestMessage = message;
           micTestMessageKey = messageKey;
           renderMicTestUI();
+          renderMicStatus();
           if (state === 'on') {
             if (voice && savedMicDeviceId && !voice.inputDeviceId) {
               savedMicDeviceId = '';
@@ -3748,9 +3786,20 @@ function initVoiceForConnection(connection) {
           }
         },
         onPermissionChange(state) {
-          if (state === 'granted' && micMessageKey === 'voice.denied') {
+          if (state !== 'granted') return;
+          let cleared = false;
+          if (micMessageKey === 'voice.denied') {
             micMessage = '';
             micMessageKey = null;
+            cleared = true;
+          }
+          if (micTestMessageKey === 'voice.denied') {
+            micTestMessage = '';
+            micTestMessageKey = null;
+            renderMicTestUI();
+            cleared = true;
+          }
+          if (cleared) {
             renderMicStatus();
             announcer.announcePolite(t('voice.permissionRestored'), {
               dedupeKey: 'mic-permission',
@@ -4037,6 +4086,13 @@ get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = visitorName.value.trim();
   if (!name || socket || entryButton.disabled) return;
+  if (roomSlugInput?.value.trim()) {
+    if (!applyCustomRoomSlug()) {
+      if (roomSwitcher) roomSwitcher.open = true;
+      roomSlugInput.focus();
+      return;
+    }
+  }
   cocoAudio.unlock();
   sessionName = name;
   resumeToken = null;
@@ -4050,12 +4106,24 @@ micButton.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 micRetryButton.addEventListener('click', (event) => {
-  void voice?.toggle();
+  if (micRecoverySource === 'test') {
+    if (audioSettings && !audioSettings.open) overlayManager.open('audio-settings');
+    void voice?.startTest();
+  } else {
+    void voice?.toggle();
+  }
   releaseHudFocus(event);
 });
 micDismissButton.addEventListener('click', (event) => {
-  micMessage = '';
-  micMessageKey = null;
+  if (micRecoverySource !== 'test') {
+    micMessage = '';
+    micMessageKey = null;
+  }
+  if (micTestMessageKey && MIC_RECOVERY_GUIDES[micTestMessageKey]) {
+    micTestMessage = '';
+    micTestMessageKey = null;
+    renderMicTestUI();
+  }
   renderMicStatus();
   releaseHudFocus(event);
 });
@@ -4329,6 +4397,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
+  isPhotoMode: () => photoMode,
   overlayManager,
   getActionCount: () => actionCandidates.length,
   cycleAction,
@@ -4383,6 +4452,10 @@ function handleExtraShortcutKeyDown(event) {
     voice?.setPushToTalk(false);
   }
   if (event.key === 'Escape' && photoMode) {
+    if (overlayManager.handleEscape()) {
+      event.preventDefault();
+      return true;
+    }
     event.preventDefault();
     setPhotoMode(false, { reason: 'keyboard' });
     return true;
@@ -4405,6 +4478,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (
     photoMode &&
+    !overlayManager.hasOpenOverlay() &&
     !event.repeat &&
     !hasShortcutModifier(event) &&
     (event.code === 'Space' || event.key === 'Enter') &&
@@ -4751,8 +4825,16 @@ function walk(dt, time) {
           ? localizeStation(pose.nextStation)
           : pose.nearStation
             ? localizeStation(pose.nearStation)
-            : 'the next station';
-        showToast('Reduced motion · 모션 감소 중', `Press [E] to go directly to ${nextName}.`);
+            : t('transit.nextStationFallback');
+        showToast(
+          t('toast.reducedMotionTitle'),
+          t(
+            characterShortcutsEnabled && !coarsePointer.matches
+              ? 'toast.reducedMotionTransitDetail'
+              : 'toast.reducedMotionTransitPromptDetail',
+            { station: nextName },
+          ),
+        );
       } else if (pose.nearStation) {
         showToast(
           t('toast.rideAtPlatformTitle'),
@@ -5101,10 +5183,11 @@ function applyCustomRoomSlug() {
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
     });
-    return;
+    return false;
   }
   roomSlugInput.value = normalized;
   selectRoom(normalized);
+  return true;
 }
 
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);

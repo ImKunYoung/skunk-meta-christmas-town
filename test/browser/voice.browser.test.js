@@ -666,24 +666,116 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await page.keyboard.press('Escape');
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
 
-  await page.evaluate(() => {
+  const shortcutHintState = await page.evaluate(() => {
+    const snapshot = () => {
+      const hints = Array.from(document.querySelectorAll('.controls [data-char-shortcut-hint]'));
+      return {
+        count: hints.length,
+        walkText: document.querySelector('#walk-hint')?.textContent?.trim() ?? '',
+        micHintText: document.querySelector('#mic-hint')?.textContent?.trim() ?? '',
+        micWrapperHidden:
+          document.querySelector('#mic-hint')?.closest('[data-char-shortcut-hint]')?.hidden ?? null,
+        micWrapperDisplay: (() => {
+          const wrapper = document.querySelector('#mic-hint')?.closest('[data-char-shortcut-hint]');
+          return wrapper ? getComputedStyle(wrapper).display : null;
+        })(),
+        controlsVisibleText: (() => {
+          const controlsEl = document.querySelector('.controls');
+          if (!controlsEl) return '';
+          return Array.from(controlsEl.childNodes)
+            .filter(
+              (node) =>
+                node.nodeType !== Node.ELEMENT_NODE ||
+                (!node.hidden && getComputedStyle(node).display !== 'none'),
+            )
+            .map((node) => node.textContent)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        })(),
+        items: hints.map((el) => ({
+          id: el.id || null,
+          text: el.textContent.replace(/\s+/g, ' ').trim(),
+          hidden: el.hidden,
+          display: getComputedStyle(el).display,
+        })),
+      };
+    };
+
+    const beforeOff = snapshot();
+
     document.querySelector('#voice-toggle').focus();
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
 
     document.querySelector('#shortcuts-toggle').click();
     document.querySelector('#world').focus();
+    const whileOffPtt = snapshot();
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b', bubbles: true }));
 
+    const select = document.querySelector('#mic-mode');
+    select.value = 'toggle';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const whileOffToggle = snapshot();
+
+    select.value = 'ptt';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const whileOffBackToPtt = snapshot();
+
     document.querySelector('#shortcuts-toggle').click();
     document.querySelector('#world').focus();
+    const afterOn = snapshot();
+
+    return { beforeOff, whileOffPtt, whileOffToggle, whileOffBackToPtt, afterOn };
   });
   assert.equal(
     await page.evaluate(() => window.mixerProbe.constraints.length),
     constraintsBeforeBlocked,
     'KeyB must not activate push-to-talk when a HUD button is focused or #shortcuts-toggle is off',
   );
+  assert.equal(
+    shortcutHintState.beforeOff.count,
+    6,
+    'expected 6 character-key shortcut hints in .controls (E, 1-4, C, P, mic, M)',
+  );
+  assert.ok(
+    shortcutHintState.beforeOff.items.every((item) => !item.hidden && item.display !== 'none'),
+    'all character-key shortcut hints should be visible when Keys on is active',
+  );
+  for (const state of [
+    shortcutHintState.whileOffPtt,
+    shortcutHintState.whileOffToggle,
+    shortcutHintState.whileOffBackToPtt,
+  ]) {
+    assert.ok(
+      state.items.every((item) => item.hidden && item.display === 'none'),
+      'all 6 character-key shortcut hints (E, 1-4, C, P, #mic-hint, M) must be hidden when Keys off is active',
+    );
+    assert.equal(state.micWrapperHidden, true);
+    assert.equal(state.micWrapperDisplay, 'none');
+    assert.doesNotMatch(
+      state.controlsVisibleText,
+      /·\s*·|^\s*·|·\s*$/,
+      `visible .controls bar must not have orphaned separators: "${state.controlsVisibleText}"`,
+    );
+  }
+  assert.match(
+    shortcutHintState.whileOffToggle.micHintText,
+    /\bV\b/,
+    '#mic-hint label should update to V when switching to toggle mode while Keys off',
+  );
+  assert.match(
+    shortcutHintState.whileOffBackToPtt.micHintText,
+    /\bB\b/,
+    '#mic-hint label should update to B when switching back to PTT mode while Keys off',
+  );
+  assert.ok(
+    shortcutHintState.afterOn.items.every((item) => !item.hidden && item.display !== 'none'),
+    'all 6 character-key shortcut hints should be restored when Keys on is active again',
+  );
+  assert.match(shortcutHintState.afterOn.micHintText, /\bB\b/);
+  assert.match(shortcutHintState.afterOn.walkText, /WASD/);
 
   // Early release before getUserMedia resolves must land in standby without transmitting.
   const sentBeforeEarly = traffic.sent;
@@ -1697,6 +1789,211 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   });
   assert.equal(await touchPtt.isVisible(), false);
   assert.equal(await page.evaluate(() => window.touchPttProbe.tracks.at(-1)?.readyState), 'ended');
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
+});
+
+test('mic test surfaces recovery card for denied/missing mic, retries locally, clears on permission grant, and shows neutral timeout status', {
+  timeout: 120_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 480 },
+    deviceScaleFactor: 0.25,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const traffic = { binarySent: 0, micPackets: [] };
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      if (Buffer.isBuffer(payload)) {
+        traffic.binarySent++;
+      } else {
+        try {
+          const packet = JSON.parse(payload);
+          if (packet.type === 'mic') traffic.micPackets.push(packet.enabled);
+        } catch {}
+      }
+    });
+  });
+
+  await page.addInitScript(() => {
+    window.micTestProbe = {
+      mode: 'noDevice',
+      fastTimeout: false,
+      permissionStatus: { state: 'denied', onchange: null },
+    };
+    const probe = window.micTestProbe;
+    const origSetTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...args) => {
+      const adjusted = probe.fastTimeout && ms === 10_000 ? 150 : ms;
+      return origSetTimeout(fn, adjusted, ...args);
+    };
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      if (probe.mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (probe.mode === 'noDevice') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return origGetUserMedia(constraints);
+    };
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: {
+        query: async (desc) => {
+          if (desc?.name === 'microphone') return probe.permissionStatus;
+          return { state: 'granted', onchange: null };
+        },
+      },
+    });
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-test-toggle')),
+    null,
+    { timeout: 15_000 },
+  );
+
+  const readState = () =>
+    page.evaluate(() => ({
+      cardHidden: document.getElementById('mic-recovery').hidden,
+      reason: document.getElementById('mic-recovery').dataset.reason,
+      title: document.getElementById('mic-recovery-title').textContent,
+      steps: document.getElementById('mic-recovery-steps').textContent,
+      retryHidden: document.getElementById('mic-retry').hidden,
+      testPressed: document.getElementById('mic-test-toggle').getAttribute('aria-pressed'),
+      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+      testStatusHidden: document.getElementById('mic-test-status').hidden,
+      testStatusText: document.getElementById('mic-test-status').textContent,
+      testStatusTone: document.getElementById('mic-test-status').dataset.tone ?? null,
+      livePolite: document.getElementById('hud-live-polite')?.textContent ?? '',
+    }));
+
+  // Open Settings and trigger NotFoundError during mic test.
+  await page.evaluate(() => {
+    document.getElementById('audio-settings').open = true;
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const noDeviceState = await readState();
+  assert.equal(noDeviceState.reason, 'noDevice');
+  assert.equal(noDeviceState.title, 'No microphone found.');
+  assert.match(noDeviceState.steps, /Connect a microphone/i);
+  assert.equal(noDeviceState.retryHidden, false);
+  assert.equal(noDeviceState.testStatusHidden, false);
+  assert.equal(noDeviceState.testStatusText, 'No microphone found.');
+  assert.equal(noDeviceState.testStatusTone, 'error');
+
+  if (process.env.MIC_TEST_RECOVERY_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.MIC_TEST_RECOVERY_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
+
+  // Dismissing the recovery card clears both #mic-recovery and recoverable #mic-test-status.
+  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-status').hidden,
+    null,
+    { timeout: 6_000 },
+  );
+
+  // Trigger NotAllowedError during mic test -> permission grant clears both card and status note.
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'denied';
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-recovery').dataset.reason === 'denied',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    window.micTestProbe.permissionStatus.state = 'granted';
+    window.micTestProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-status').hidden,
+    null,
+    { timeout: 6_000 },
+  );
+  assert.match((await readState()).livePolite, /permission restored/i);
+
+  // Trigger NotFoundError again, then click #mic-retry -> restarts local test (not live mic) and shows neutral timeout note.
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'noDevice';
+    document.getElementById('mic-test-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const binaryBefore = traffic.binarySent;
+  const micPacketsBefore = traffic.micPackets.length;
+  await page.evaluate(() => {
+    window.micTestProbe.mode = 'allow';
+    window.micTestProbe.fastTimeout = true;
+    document.getElementById('mic-retry').click();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-test-toggle').getAttribute('aria-pressed') === 'false' &&
+      !document.getElementById('mic-test-status').hidden &&
+      /10 seconds/i.test(document.getElementById('mic-test-status').textContent),
+    null,
+    { timeout: 25_000, polling: 100 },
+  );
+  const timeoutState = await readState();
+  assert.equal(timeoutState.cardHidden, true);
+  assert.equal(timeoutState.micPressed, 'false');
+  assert.equal(timeoutState.testPressed, 'false');
+  assert.equal(timeoutState.testStatusText, 'Mic test ended after 10 seconds.');
+  assert.equal(timeoutState.testStatusTone, null);
+  assert.equal(traffic.binarySent, binaryBefore);
+  assert.equal(traffic.micPackets.length, micPacketsBefore);
+
+  if (process.env.MIC_TEST_TIMEOUT_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.MIC_TEST_TIMEOUT_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
+
+  // Switching locale to Korean translates timeout copy while keeping neutral tone.
+  await page.evaluate(() => document.getElementById('hud-locale-toggle').click());
+  const koTimeout = await readState();
+  assert.equal(koTimeout.testStatusText, '10초가 지나 마이크 테스트가 종료되었습니다.');
+  assert.equal(koTimeout.testStatusTone, null);
 
   await page.evaluate(() => document.getElementById('leave').click());
   assert.deepEqual(errors, []);

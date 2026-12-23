@@ -150,7 +150,7 @@
         <div id="room-panel" class="entry-room">
           <div class="room-occupancy-row">
             <div class="room-occupancy-main">
-              <span id="room-status-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+              <span id="room-status-dot" class="room-dot" data-state="checking" aria-hidden="true"></span>
               <strong id="room-current-label" class="room-current-label" data-i18n="room.mainName">Main District</strong>
               <span id="room-occupancy-count" class="room-occupancy-count" role="status" aria-live="polite" data-i18n="room.checking">Checking live occupancy…</span>
             </div>
@@ -171,6 +171,7 @@
                   <input id="room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
                   <button id="room-slug-apply" type="button" class="room-custom-apply" data-i18n="room.customApply">Select</button>
                 </div>
+                <p id="room-slug-hint" class="room-slug-hint" data-i18n="room.customHint">Typing a room URL also applies automatically when you join.</p>
                 <p id="room-slug-error" class="room-slug-error" role="alert" hidden></p>
               </div>
             </div>
@@ -473,7 +474,7 @@
           <button type="button" class="emote-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span class="emote-icon" aria-hidden="true">🎉</span><kbd aria-hidden="true">3</kbd></button>
           <button type="button" class="emote-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span class="emote-icon" aria-hidden="true">❤️</span><kbd aria-hidden="true">4</kbd></button>
         </div>
-        <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint"><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span> <b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span> <b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span> <b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span> <b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
+        <div class="controls plaque" role="group" aria-label="Movement controls" data-i18n-aria-label="controls.ariaLabel"><span id="walk-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span data-i18n="controls.walk">walk</span></span> <b>·</b> <kbd>←</kbd><kbd>→</kbd> <span data-i18n="controls.turn">turn</span> <b>·</b> <kbd>PgUp</kbd><kbd>PgDn</kbd><kbd>Home</kbd> <span data-i18n="controls.tilt">tilt</span> <b>·</b> <kbd>Shift</kbd> <span data-i18n="controls.run">run</span> <span id="interact-hint" data-char-shortcut-hint><b>·</b> <kbd>E</kbd> <span data-i18n="controls.interact">interact</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>1</kbd>–<kbd>4</kbd> <span data-i18n="controls.emote">emote</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>C</kbd> <span data-i18n="controls.view">view</span></span> <span data-char-shortcut-hint><b>·</b> <kbd>P</kbd> <span data-i18n="controls.photo">photo</span></span> <span data-char-shortcut-hint><b>·</b> <span id="mic-hint"><kbd>V</kbd> <span data-i18n="controls.mute">mute</span></span></span> <span data-char-shortcut-hint><b>·</b> <kbd>M</kbd> <span data-i18n="controls.map">map</span></span> <b>·</b> <span id="look-hint">Click to look</span> <b>·</b> <kbd>Enter</kbd> <span data-i18n="controls.chat">chat</span></div>
       </div>
 
       <div class="side-panels">

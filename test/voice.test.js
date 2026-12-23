@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { test } from 'node:test';
 import { VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
-import { setLocale } from '../src/i18n.js';
+import { setLocale, t } from '../src/i18n.js';
 
 register(
   `data:text/javascript,${encodeURIComponent(
@@ -132,6 +132,7 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     { kind: 'audiooutput', deviceId: 'spk-bt', label: 'Bluetooth Headphones' },
     { kind: 'audiooutput', deviceId: 'spk-2', label: '' },
   ];
+  let getUserMediaError = null;
 
   globalThis.AudioContext = MockAudioContext;
   globalThis.AudioWorkletNode = MockAudioWorkletNode;
@@ -143,6 +144,7 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
         enumerateDevices: async () => mockDevices,
         getUserMedia: async (constraints) => {
           gumConstraints.push(structuredClone(constraints));
+          if (getUserMediaError) throw getUserMediaError;
           const track = new MockTrack();
           createdTracks.push(track);
           return {
@@ -176,6 +178,9 @@ function createVoiceTestEnv({ supportSetSinkId = true, failSinkIds = new Set() }
     workletNodes,
     setDevices(next) {
       mockDevices = next;
+    },
+    setGetUserMediaError(error) {
+      getUserMediaError = error;
     },
     restore,
   };
@@ -323,6 +328,68 @@ test('createVoice degrades cleanly when AudioContext.setSinkId is unavailable', 
     const res = await voice.setOutputDevice('spk-bt');
     assert.deepEqual(res, { supported: false, deviceId: '', fallback: false });
     assert.equal(voice.outputDeviceId, '');
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice startTest maps NotAllowedError, NotFoundError, generic errors, and emits hud.micTestTimedOut on auto-stop', async (ctx) => {
+  const env = createVoiceTestEnv();
+  const events = [];
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    setLocale('en');
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {}, {
+      onTestStateChange: (state, message, messageKey) => {
+        events.push({ state, message, messageKey });
+      },
+    });
+
+    const denied = new Error('Permission denied');
+    denied.name = 'NotAllowedError';
+    env.setGetUserMediaError(denied);
+    assert.equal(await voice.startTest(), false);
+    assert.deepEqual(events.at(-1), {
+      state: 'off',
+      message: t('voice.denied'),
+      messageKey: 'voice.denied',
+    });
+
+    const noDevice = new Error('Requested device not found');
+    noDevice.name = 'NotFoundError';
+    env.setGetUserMediaError(noDevice);
+    assert.equal(await voice.startTest(), false);
+    assert.deepEqual(events.at(-1), {
+      state: 'off',
+      message: t('voice.noDevice'),
+      messageKey: 'voice.noDevice',
+    });
+
+    const generic = new Error('Hardware busy');
+    generic.name = 'NotReadableError';
+    env.setGetUserMediaError(generic);
+    assert.equal(await voice.startTest(), false);
+    assert.deepEqual(events.at(-1), {
+      state: 'off',
+      message: t('voice.failed'),
+      messageKey: 'voice.failed',
+    });
+
+    env.setGetUserMediaError(null);
+    assert.equal(await voice.startTest(), true);
+    assert.equal(voice.testing, true);
+    const track = env.createdTracks.at(-1);
+    ctx.mock.timers.tick(10_000);
+    assert.equal(voice.testing, false);
+    assert.equal(track.readyState, 'ended');
+    assert.deepEqual(events.at(-1), {
+      state: 'off',
+      message: t('hud.micTestTimedOut'),
+      messageKey: 'hud.micTestTimedOut',
+    });
+
     voice.close();
   } finally {
     env.restore();

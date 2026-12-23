@@ -10,9 +10,77 @@ This runbook configures and audits live GitHub protections for `ImKunYoung/skunk
 - [GitHub CLI (`gh`)](https://cli.github.com/) authenticated as a repository administrator (`gh auth status`).
 - `jq` installed locally (used by `ops/check-github-protection.sh`).
 
-## 1. Create the `main` branch ruleset
+## 1. Create or update the `main` branch ruleset
 
-Create an active repository ruleset targeting `refs/heads/main` that blocks branch deletions and force pushes, requires pull requests, and requires the `ci-gate` status check before merging:
+First, check whether an active ruleset already exists for `main` so you update it in place rather than creating a duplicate overlapping ruleset:
+
+```sh
+gh api \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/rulesets \
+  --jq '.[] | {id, name, target, enforcement}'
+```
+
+### Update an existing ruleset in place (`PUT`)
+
+If a ruleset already exists (for example, `protect-main` with ID `30276954`), update it in place using `PUT` so `required_status_checks` enforces `ci-gate` while keeping `deletion`, `non_fast_forward`, and `pull_request` active:
+
+```sh
+RULESET_ID=30276954 # replace with the ID returned above
+
+gh api \
+  --method PUT \
+  -H "Accept: application/vnd.github+json" \
+  "/repos/ImKunYoung/skunk-meta-christmas-town/rulesets/${RULESET_ID}" \
+  --input - <<'EOF'
+{
+  "name": "protect-main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "ci-gate"
+          }
+        ]
+      }
+    }
+  ]
+}
+EOF
+```
+
+### Create a new ruleset (`POST`)
+
+If no `main` ruleset exists yet, create an active repository ruleset targeting `refs/heads/main` that blocks branch deletions and force pushes, requires pull requests, and requires the `ci-gate` status check before merging:
 
 ```sh
 gh api \
@@ -149,6 +217,16 @@ gh api \
 EOF
 ```
 
+Confirm that `main` is the only deployment branch policy on `oci-production`:
+
+```sh
+gh api \
+  -H "Accept: application/vnd.github+json" \
+  /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies
+```
+
+If any unexpected branch policy exists, delete it by ID (`DELETE /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies/<POLICY_ID>`).
+
 ## 4. Verify live settings and audit for drift
 
 Run the read-only drift-check script:
@@ -166,3 +244,20 @@ gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-chr
 gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production
 gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-christmas-town/environments/oci-production/deployment-branch-policies
 ```
+
+## 5. Configure the scheduled drift-check workflow
+
+The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-github-protection.sh` daily, on `workflow_dispatch`, and on pushes to `main` touching `.github/workflows/**` or `ops/**`. Because the default `GITHUB_TOKEN` cannot read repository rulesets or environment branch policies, configure a dedicated **read-only** token:
+
+1. Create a **fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **read-only** repository permissions:
+   - **Administration**: `Read-only`
+   - **Metadata**: `Read-only`
+   - Do **not** grant any write permissions. The drift-check workflow is strictly read-only and never modifies repository settings.
+2. Store the token as a repository Actions secret named `PROTECTION_AUDIT_TOKEN` (Settings → Secrets and variables → Actions → New repository secret, or via `gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town`).
+3. Verify the workflow immediately by running a manual dispatch:
+
+```sh
+gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
+```
+
+If `PROTECTION_AUDIT_TOKEN` is missing or expired, the workflow fails clearly with a diagnostic message pointing back to this runbook.
