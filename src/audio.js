@@ -512,6 +512,7 @@ export function createCocoAudio() {
   let bgmBus = null;
   let npcBus = null;
   let sfxBus = null;
+  let alertBus = null;
   let reverbSend = null;
   let noiseBuffer = null;
   let muted = false;
@@ -707,6 +708,10 @@ export function createCocoAudio() {
       sfxBus = ctx.createGain();
       sfxBus.gain.value = 0.72; // footsteps + gentle chimes
       sfxBus.connect(master);
+
+      alertBus = ctx.createGain();
+      alertBus.gain.value = 0.72; // chat alert chimes bypass park music mute
+      alertBus.connect(comp);
 
       // Warm open-air theme-park reverb bus
       const convolver = ctx.createConvolver();
@@ -1433,6 +1438,20 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
+  function playChatAlert(kind = 'dm') {
+    if (ctx?.state !== 'running' || !alertBus) return false;
+    const now = ctx.currentTime + 0.01;
+    if (kind === 'public') {
+      playCelesta(659.25, now, 0.38, 0.085, alertBus);
+    } else {
+      const notes = kind === 'mention' ? [659.25, 880.0] : [587.33, 880.0];
+      notes.forEach((freq, i) => {
+        playCelesta(freq, now + i * 0.09, 0.55, 0.14, alertBus);
+      });
+    }
+    return true;
+  }
+
   async function setOutputDevice(deviceId) {
     selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
     if (!ctx) {
@@ -1540,6 +1559,7 @@ export function createCocoAudio() {
     stepMovement,
     playNotes,
     playBell,
+    playChatAlert,
     playTestTone,
     setOutputDevice,
     setMuted,
