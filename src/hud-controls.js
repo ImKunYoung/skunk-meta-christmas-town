@@ -229,6 +229,9 @@ export function createShortcutDispatcher({
   openDistrictMap,
   isDistrictMapOpen,
   closeDistrictMap,
+  openControlsHelp = () => {},
+  isControlsHelpOpen = () => false,
+  closeControlsHelp = () => {},
   canOpenChatWithEnter,
   openChat,
   lookKeys,
@@ -259,7 +262,24 @@ export function createShortcutDispatcher({
 
     if (isEditableTarget(event.target)) return false;
 
+    if (
+      (event.key === '?' || event.code === 'KeyH') &&
+      !event.repeat &&
+      !hasShortcutModifier(event)
+    ) {
+      if (isControlsHelpOpen()) {
+        event.preventDefault();
+        closeControlsHelp();
+        return true;
+      }
+      if (isDistrictMapOpen() || !canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      openControlsHelp();
+      return true;
+    }
+
     if (event.code === 'KeyM' && !event.repeat && !hasShortcutModifier(event)) {
+      if (isControlsHelpOpen()) return false;
       if (isDistrictMapOpen()) {
         if (!isCharacterShortcutsEnabled()) return false;
         event.preventDefault();
@@ -272,7 +292,7 @@ export function createShortcutDispatcher({
       return true;
     }
 
-    if (isDistrictMapOpen()) return false;
+    if (isDistrictMapOpen() || isControlsHelpOpen()) return false;
 
     if (event.code === 'KeyQ') {
       if (!event.repeat && getActionCount() >= 2 && canUseCharacterShortcuts(event)) {

@@ -348,6 +348,18 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
     },
     {
+      name: '#controls-help-label',
+      re: /<span[^>]*id="controls-help-label"[^>]*data-i18n="hud\.controlsHelp"/,
+    },
+    {
+      name: '#controls-help-title',
+      re: /<h2[^>]*id="controls-help-title"[^>]*data-i18n="help\.title"/,
+    },
+    {
+      name: '#mic-mode toggle fallback',
+      re: /<option value="toggle" data-i18n="hud\.micModeToggle">Toggle \(V\)<\/option>/,
+    },
+    {
       name: '#roster-search',
       re: /<input[^>]*id="roster-search"[^>]*data-i18n-placeholder="roster\.searchPlaceholder"[^>]*data-i18n-aria-label="roster\.searchAria"/,
     },

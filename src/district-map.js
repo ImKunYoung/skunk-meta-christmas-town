@@ -1,4 +1,5 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import { getFocusableWithin } from './focus.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
@@ -12,7 +13,7 @@ import {
   resolveJournalEmptyKey,
 } from './search.js';
 
-export { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths };
+export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
 export {
   matchesEventSearch,
   matchesSearchFields,
@@ -43,27 +44,6 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
-export function getFocusableWithin(container) {
-  if (!container) return [];
-  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute('disabled')) return false;
-    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-    const style = window.getComputedStyle?.(el);
-    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-    const rect = el.getBoundingClientRect?.();
-    if (rect && rect.width === 0 && rect.height === 0) return false;
-    return true;
-  });
-}
 
 export function resolveReturnFocusTarget(opener, activeElement, fallback) {
   const candidates = [opener, activeElement, fallback];
