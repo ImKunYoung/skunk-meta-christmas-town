@@ -1064,7 +1064,7 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
 });
 
 test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
-  timeout: 90_000,
+  timeout: 120_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1170,7 +1170,9 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   });
   assert.equal((await readCardState()).title, 'Microphone permission denied.');
 
-  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card.
+  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card
+  //    without stealing focus when focus is outside #mic-recovery.
+  await page.evaluate(() => document.getElementById('leave').focus());
   await page.evaluate(() => {
     window.micRecoveryProbe.permissionStatus.state = 'granted';
     window.micRecoveryProbe.permissionStatus.onchange?.();
@@ -1178,8 +1180,28 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
     timeout: 6_000,
   });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'leave');
 
-  // 4. NotFoundError shows distinct noDevice guidance, and Dismiss clears it.
+  // 3b. Automatic permission recovery restores focus to #mic-toggle when #mic-dismiss has focus.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'denied';
+    window.micRecoveryProbe.mode = 'denied';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  await page.evaluate(() => document.getElementById('mic-dismiss').focus());
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'granted';
+    window.micRecoveryProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
+
+  // 4. NotFoundError shows distinct noDevice guidance, and keyboard Dismiss restores focus to #mic-toggle.
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'noDevice';
     document.getElementById('mic-toggle').click();
@@ -1192,12 +1214,14 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   assert.equal(noDeviceState.title, 'No microphone found.');
   assert.match(noDeviceState.steps, /Connect a microphone/i);
   assert.equal(noDeviceState.retryHidden, false);
-  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.evaluate(() => document.getElementById('mic-dismiss').focus());
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
     timeout: 6_000,
   });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
-  // 5. Retry microphone button re-attempts capture and recovers to Mic on once available.
+  // 5. Keyboard Retry microphone button re-attempts capture, recovers to Mic on, and restores focus to #mic-toggle.
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'denied';
     document.getElementById('mic-toggle').click();
@@ -1207,8 +1231,9 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   });
   await page.evaluate(() => {
     window.micRecoveryProbe.mode = 'allow';
-    document.getElementById('mic-retry').click();
+    document.getElementById('mic-retry').focus();
   });
+  await page.keyboard.press('Space');
   await page.waitForFunction(
     () =>
       document.getElementById('mic-recovery').hidden &&
@@ -1216,6 +1241,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     null,
     { timeout: 15_000 },
   );
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
   // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
   await page.evaluate(() => document.getElementById('mic-toggle').click());
