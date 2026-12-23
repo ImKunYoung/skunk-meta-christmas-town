@@ -86,10 +86,85 @@ test('parseInviteSearch parses valid host, spot, and coordinate queries and igno
 
   // Malformed or partial inputs are ignored cleanly.
   assert.equal(parseInviteSearch(''), null);
+  assert.equal(parseInviteSearch(null), null);
+  assert.equal(parseInviteSearch(undefined), null);
+  assert.equal(parseInviteSearch(123), null);
+  assert.equal(parseInviteSearch({ host: SAMPLE_UUID }), null);
+  assert.equal(parseInviteSearch('?host=&spot=&x=&z=&floor=&yaw='), null);
+  assert.equal(parseInviteSearch('?host=%20%20&spot=%20%20'), null);
   assert.equal(parseInviteSearch('?x=NaN&z=10&floor=0'), null);
   assert.equal(parseInviteSearch('?x=10&z=20'), null);
   assert.equal(parseInviteSearch('?x=99999&z=0&floor=0'), null);
   assert.equal(parseInviteSearch('?host=not-a-uuid&spot=INVALID_SPOT!'), null);
+
+  // Blank or out-of-range yaw falls back to 0 when coordinates are valid.
+  assert.deepEqual(parseInviteSearch('?x=0&z=74&floor=0.9&yaw='), {
+    x: 0,
+    north: 74,
+    floor: 0.9,
+    angle: 0,
+  });
+  assert.deepEqual(parseInviteSearch('?x=0&z=74&floor=0.9&yaw=999'), {
+    x: 0,
+    north: 74,
+    floor: 0.9,
+    angle: 0,
+  });
+});
+
+test('parseInviteSearch and sanitizeInvitePayload produce identical results across equivalent inputs', () => {
+  const cases = [
+    {
+      label: 'full invite',
+      search: `?host=${SAMPLE_UUID}&spot=starlight-summit&x=12.5&z=474&floor=18.9&yaw=1.25`,
+      payload: {
+        hostId: SAMPLE_UUID,
+        spotId: 'starlight-summit',
+        x: '12.5',
+        north: '474',
+        floor: '18.9',
+        angle: '1.25',
+      },
+    },
+    {
+      label: 'host only',
+      search: `?host=${SAMPLE_UUID}`,
+      payload: { hostId: SAMPLE_UUID },
+    },
+    {
+      label: 'spot only',
+      search: '?spot=cafe-plaza-terrace',
+      payload: { spotId: 'cafe-plaza-terrace' },
+    },
+    {
+      label: 'coords with out-of-range yaw fallback',
+      search: '?x=-10&z=25&floor=3&yaw=500',
+      payload: { x: -10, north: 25, floor: 3, angle: 500 },
+    },
+    {
+      label: 'coords with empty yaw fallback',
+      search: '?x=-10&z=25&floor=3&yaw=',
+      payload: { x: '-10', north: '25', floor: '3', angle: '' },
+    },
+    {
+      label: 'empty query values',
+      search: '?host=&spot=&x=&z=&floor=&yaw=',
+      payload: { hostId: '', spotId: '', x: '', north: '', floor: '', angle: '' },
+    },
+    {
+      label: 'malformed fields',
+      search: '?host=bad&spot=BAD!&x=99999&z=0&floor=0',
+      payload: { hostId: 'bad', spotId: 'BAD!', x: 99999, north: 0, floor: 0 },
+    },
+  ];
+
+  for (const { label, search, payload } of cases) {
+    assert.deepEqual(
+      parseInviteSearch(search),
+      sanitizeInvitePayload(payload),
+      `expected parity for case: ${label}`,
+    );
+  }
 });
 
 test('sanitizeInvitePayload validates fields and keeps join payload well under 2048 bytes', () => {
