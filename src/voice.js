@@ -402,42 +402,31 @@ export function createVoice(
     return volume;
   }
 
-  async function listInputDevices() {
+  async function listDevicesByKind(kind, defaultLabelKey, numberedLabelKey) {
     if (!navigator.mediaDevices?.enumerateDevices) return [];
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       return devices
-        .filter((device) => device.kind === 'audioinput')
+        .filter((device) => device.kind === kind)
         .map((device, index) => ({
           deviceId: device.deviceId,
           label:
             device.label ||
             (device.deviceId === 'default'
-              ? t('hud.defaultMic')
-              : t('hud.micNumbered', { index: index + 1 })),
+              ? t(defaultLabelKey)
+              : t(numberedLabelKey, { index: index + 1 })),
         }));
     } catch {
       return [];
     }
   }
 
-  async function listOutputDevices() {
-    if (!navigator.mediaDevices?.enumerateDevices) return [];
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      return devices
-        .filter((device) => device.kind === 'audiooutput')
-        .map((device, index) => ({
-          deviceId: device.deviceId,
-          label:
-            device.label ||
-            (device.deviceId === 'default'
-              ? t('hud.defaultSpeaker')
-              : t('hud.speakerNumbered', { index: index + 1 })),
-        }));
-    } catch {
-      return [];
-    }
+  function listInputDevices() {
+    return listDevicesByKind('audioinput', 'hud.defaultMic', 'hud.micNumbered');
+  }
+
+  function listOutputDevices() {
+    return listDevicesByKind('audiooutput', 'hud.defaultSpeaker', 'hud.speakerNumbered');
   }
 
   async function setOutputDevice(deviceId) {
@@ -590,6 +579,39 @@ export function createVoice(
     }
   }
 
+  async function setupCapturePipeline({
+    attempt,
+    echoCancelled = false,
+    isCurrent,
+    onTrackEnded,
+    onMessage,
+  }) {
+    const stream = await openStream({ echoCancelled });
+    if (!isCurrent()) {
+      stopTracks(stream);
+      return null;
+    }
+    attempt.stream = stream;
+    stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+      if (isCurrent()) onTrackEnded();
+    });
+    worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
+      worklet = undefined;
+      throw error;
+    });
+    await worklet;
+    if (!isCurrent()) return null;
+    const input = context.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(context, 'voice-capture');
+    node.port.onmessage = ({ data }) => {
+      if (!isCurrent()) return;
+      onMessage(data);
+    };
+    input.connect(node).connect(context.destination); // The processor writes silence, not a local mic monitor.
+    Object.assign(attempt, { input, node });
+    return { stream, input, node };
+  }
+
   async function startTest() {
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
       onTestStateChange?.('off', t('voice.unsupported'), 'voice.unsupported');
@@ -602,39 +624,27 @@ export function createVoice(
     testCapture = attempt;
     onTestStateChange?.('pending', '', null);
     try {
-      const stream = await openStream({ echoCancelled: true });
-      if (testCapture !== attempt) {
-        stopTracks(stream);
-        return false;
-      }
-      attempt.stream = stream;
-      stream.getAudioTracks()[0]?.addEventListener('ended', () => {
-        if (testCapture === attempt) stopTest(t('voice.disconnected'), 'voice.disconnected');
+      const pipeline = await setupCapturePipeline({
+        attempt,
+        echoCancelled: true,
+        isCurrent: () => testCapture === attempt,
+        onTrackEnded: () => stopTest(t('voice.disconnected'), 'voice.disconnected'),
+        onMessage: (data) => {
+          emitInputLevel(data?.level);
+        },
       });
-      worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
-        worklet = undefined;
-        throw error;
-      });
-      await worklet;
-      if (testCapture !== attempt) return false;
-      const input = context.createMediaStreamSource(stream);
-      const node = new AudioWorkletNode(context, 'voice-capture');
-      node.port.onmessage = ({ data }) => {
-        if (testCapture !== attempt) return;
-        emitInputLevel(data?.level);
-      };
+      if (!pipeline) return false;
       const loopbackGain = context.createGain();
       loopbackGain.gain.value = computeLoopbackGain();
       const loopbackDelay =
         typeof context.createDelay === 'function' ? context.createDelay(0.5) : null;
       if (loopbackDelay) {
         loopbackDelay.delayTime.value = LOOPBACK_DELAY_SECONDS;
-        input.connect(loopbackDelay).connect(loopbackGain).connect(context.destination);
+        pipeline.input.connect(loopbackDelay).connect(loopbackGain).connect(context.destination);
       } else {
-        input.connect(loopbackGain).connect(context.destination);
+        pipeline.input.connect(loopbackGain).connect(context.destination);
       }
-      input.connect(node).connect(context.destination);
-      Object.assign(attempt, { input, node, loopbackDelay, loopbackGain });
+      Object.assign(attempt, { loopbackDelay, loopbackGain });
       clearTimeout(testTimer);
       testTimer = setTimeout(() => {
         if (testCapture === attempt) stopTest(t('hud.micTestTimedOut'), 'hud.micTestTimedOut');
@@ -678,44 +688,30 @@ export function createVoice(
     capture = attempt;
     showMic('pending');
     try {
-      const stream = await openStream();
-      if (capture !== attempt) {
-        stopTracks(stream);
-        return;
-      }
-      attempt.stream = stream;
-      stream.getAudioTracks()[0].addEventListener('ended', () => {
-        if (capture === attempt) stop(t('voice.disconnected'), 'voice.disconnected');
+      const pipeline = await setupCapturePipeline({
+        attempt,
+        isCurrent: () => capture === attempt,
+        onTrackEnded: () => stop(t('voice.disconnected'), 'voice.disconnected'),
+        onMessage: (data) => {
+          if (!transmitting) {
+            emitInputLevel(0);
+            return;
+          }
+          if (typeof data?.level === 'number') {
+            emitInputLevel(data.level);
+          }
+          const frame = data?.frame;
+          if (
+            frame &&
+            connection?.readyState === WebSocket.OPEN &&
+            connection.bufferedAmount < VOICE_BACKLOG
+          ) {
+            connection.send(frame);
+          }
+          if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
+        },
       });
-      worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
-        worklet = undefined;
-        throw error;
-      });
-      await worklet;
-      if (capture !== attempt) return;
-      const input = context.createMediaStreamSource(stream);
-      const node = new AudioWorkletNode(context, 'voice-capture');
-      node.port.onmessage = ({ data }) => {
-        if (capture !== attempt) return;
-        if (!transmitting) {
-          emitInputLevel(0);
-          return;
-        }
-        if (typeof data?.level === 'number') {
-          emitInputLevel(data.level);
-        }
-        const frame = data?.frame;
-        if (
-          frame &&
-          connection?.readyState === WebSocket.OPEN &&
-          connection.bufferedAmount < VOICE_BACKLOG
-        ) {
-          connection.send(frame);
-        }
-        if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
-      };
-      input.connect(node).connect(context.destination); // The processor writes silence, not a local mic monitor.
-      Object.assign(attempt, { input, node });
+      if (!pipeline) return;
       if (mode === 'ptt' && !pttActive) {
         transmitting = false;
         showMic('standby');
