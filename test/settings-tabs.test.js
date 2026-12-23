@@ -61,16 +61,16 @@ function createMockTabButton(id) {
   };
 }
 
-test('Settings popover defines three ARIA tabs (General, Audio, Display) with unified controls and no duplicate Quiet mode', () => {
-  assert.doesNotMatch(
+test('Settings popover defines three ARIA tabs (General, Audio, Display) with unified controls and a phone-only Quiet mode item', () => {
+  assert.match(
     indexHtml,
-    /\bid="settings-quiet-toggle"/,
-    'Duplicate #settings-quiet-toggle must be removed from index.html',
+    /<button id="settings-quiet-toggle"[^>]*settings-phone-action[^>]*>/,
+    'Phone-only #settings-quiet-toggle must exist inside Settings for narrow viewports',
   );
   assert.match(
     indexHtml,
     /<button id="quiet-toggle"[^>]*>/,
-    'Top-bar #quiet-toggle must remain the single Quiet mode control',
+    'Top-bar #quiet-toggle must remain the wide-viewport Quiet mode control',
   );
 
   // Tablist and three tab buttons

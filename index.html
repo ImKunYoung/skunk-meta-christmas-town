@@ -338,6 +338,18 @@
                 </div>
                 <div id="settings-panel-general" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-general">
                   <div id="settings-actions" class="settings-actions">
+                    <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle settings-phone-action" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+                      <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+                    </button>
+                    <button id="settings-camera-toggle" type="button" class="button-quiet settings-item settings-phone-action" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+                      <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
+                    </button>
+                    <button id="settings-photo-toggle" type="button" class="button-quiet settings-item settings-phone-action" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
+                      <span id="settings-photo-label" data-i18n="hud.photoMode">Photo</span>
+                    </button>
                     <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
                       <span class="settings-item-label" data-i18n="hud.language">Language</span>
                       <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>

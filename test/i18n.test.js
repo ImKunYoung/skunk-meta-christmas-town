@@ -548,6 +548,7 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     'mic-test-toggle',
     'motion-toggle',
     'camera-toggle',
+    'settings-camera-toggle',
     'photo-view-toggle',
     'touch-mode-toggle',
   ];
@@ -595,11 +596,11 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
 
-  // 1. Verify #quiet-toggle is the sole Quiet mode control and uses G211 (no aria-label override).
-  assert.doesNotMatch(
+  // 1. Verify #quiet-toggle (wide viewports) and phone-only #settings-quiet-toggle both use G211 (no aria-label override).
+  assert.match(
     html,
-    /\bid="settings-quiet-toggle"/,
-    '#settings-quiet-toggle duplicate must not exist in index.html',
+    /<button id="settings-quiet-toggle"[^>]*settings-phone-action[^>]*>/,
+    '#settings-quiet-toggle must be a phone-only Settings action in index.html',
   );
   const quietMatch = html.match(/<button\b[^>]*\bid="quiet-toggle"[^>]*>/);
   assert.ok(quietMatch, 'Expected #quiet-toggle in index.html');
