@@ -1,5 +1,5 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
-import { resolveEffectivePresence } from '../shared/presence.js';
+import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
 import { getFocusableWithin } from './focus.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
@@ -208,6 +208,8 @@ export function createDistrictMap({
   geometry = null,
   getSelf,
   getOthers,
+  isPeerBlocked = null,
+  blockedPeers = null,
   discoveredSpots,
   triggeredEvents,
   onOpen,
@@ -216,6 +218,12 @@ export function createDistrictMap({
   onTeleport,
   announcer = null,
 }) {
+  const isBlocked = (id) =>
+    Boolean(
+      id !== undefined &&
+        id !== null &&
+        ((typeof isPeerBlocked === 'function' && isPeerBlocked(id)) || blockedPeers?.has?.(id)),
+    );
   const get = (id) => document.getElementById(id);
   const modal = get('district-map-modal');
   const backdrop = get('district-map-backdrop');
@@ -912,7 +920,9 @@ export function createDistrictMap({
 
     const elevText = formatLocalizedElevation(selectedPin.floor);
     const statusTone = selectedPin.statusTone || 'muted';
-    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}`;
+    const isQuietVisitor = selectedPin.kind === 'visitor' && Boolean(selectedPin.quiet);
+    const quietBadgeText = isQuietVisitor ? t('hud.quietBadge') : '';
+    const metaKey = `${selectedPin.district}|${elevText}|${selectedPin.status}|${statusTone}|${quietBadgeText}`;
     if (metaKey !== lastDetailMetaKey) {
       lastDetailMetaKey = metaKey;
       detailMeta.replaceChildren();
@@ -921,11 +931,23 @@ export function createDistrictMap({
       const statusSpan = document.createElement('span');
       statusSpan.className = `detail-status detail-status-${statusTone}`;
       statusSpan.textContent = selectedPin.status;
-      detailMeta.append(districtSpan, statusSpan);
+      if (isQuietVisitor) {
+        const quietBadge = document.createElement('span');
+        quietBadge.className = 'detail-quiet-badge';
+        quietBadge.textContent = quietBadgeText;
+        detailMeta.append(districtSpan, statusSpan, quietBadge);
+      } else {
+        detailMeta.append(districtSpan, statusSpan);
+      }
     }
 
-    if (selectedPin.extra) {
-      setTextIfChanged(detailExtra, selectedPin.extra);
+    const extraText = isQuietVisitor
+      ? selectedPin.extra
+        ? `${t('quiet.unavailableTitle')} · ${selectedPin.extra}`
+        : t('quiet.unavailableTitle')
+      : selectedPin.extra;
+    if (extraText) {
+      setTextIfChanged(detailExtra, extraText);
       detailExtra.hidden = false;
     } else {
       setTextIfChanged(detailExtra, '');
@@ -943,6 +965,8 @@ export function createDistrictMap({
     if (detailWarpBtn) {
       if (selectedPin.kind === 'spot') {
         detailWarpBtn.hidden = false;
+        detailWarpBtn.disabled = false;
+        detailWarpBtn.removeAttribute('title');
         setTextIfChanged(detailWarpBtn, t('teleport.warpHere'));
         setAttrIfChanged(
           detailWarpBtn,
@@ -950,15 +974,29 @@ export function createDistrictMap({
           t('teleport.warpToAria', { name: selectedPin.title }),
         );
       } else if (selectedPin.kind === 'visitor') {
+        const canJump = selectedPin.canJump !== false && !isQuietVisitor;
         detailWarpBtn.hidden = false;
+        detailWarpBtn.disabled = !canJump;
         setTextIfChanged(detailWarpBtn, t('teleport.jumpTo'));
-        setAttrIfChanged(
-          detailWarpBtn,
-          'aria-label',
-          t('teleport.jumpToAria', { name: selectedPin.title }),
-        );
+        if (!canJump) {
+          setAttrIfChanged(detailWarpBtn, 'title', t('quiet.unavailableTitle'));
+          setAttrIfChanged(
+            detailWarpBtn,
+            'aria-label',
+            t('teleport.jumpToQuietAria', { name: selectedPin.title }),
+          );
+        } else {
+          detailWarpBtn.removeAttribute('title');
+          setAttrIfChanged(
+            detailWarpBtn,
+            'aria-label',
+            t('teleport.jumpToAria', { name: selectedPin.title }),
+          );
+        }
       } else {
         detailWarpBtn.hidden = true;
+        detailWarpBtn.disabled = false;
+        detailWarpBtn.removeAttribute('title');
       }
     }
     syncDetailCardOffset();
@@ -1068,8 +1106,10 @@ export function createDistrictMap({
   }
 
   function selectVisitor(player, { center = true, trigger = null, preserveTrigger = false } = {}) {
+    if (!player || isBlocked(player.id)) return;
     const dist = localizedDistrict(districtOf(player.x, player.north, player.floor));
     const presenceInfo = visitorPresenceInfo(player);
+    const availability = projectVisitorAvailability(player, { isBlocked });
     selectPin(
       {
         kind: 'visitor',
@@ -1081,6 +1121,8 @@ export function createDistrictMap({
         north: player.north,
         status: presenceInfo.detailText,
         statusTone: presenceInfo.detailTone,
+        quiet: availability.quiet,
+        canJump: availability.canJump,
         extra: formatNearestTransit(player.x, player.north, player.floor, ''),
       },
       { center, trigger, preserveTrigger },
@@ -1272,7 +1314,7 @@ export function createDistrictMap({
         children: [modalDot, tagText],
         onActivate: (el) => {
           const live = getOthers().get(entry.id);
-          if (live) selectVisitor(live, { center: false, trigger: el });
+          if (live && !isBlocked(live.id)) selectVisitor(live, { center: false, trigger: el });
         },
       });
       g.classList.toggle('is-dimmed', !pinVisible);
@@ -1342,6 +1384,7 @@ export function createDistrictMap({
     if (modal.hidden || selectedPin?.kind !== 'visitor' || selectedPin.id !== player.id) return;
     const nextDistrict = localizedDistrict(districtOf(player.x, player.north, player.floor));
     const nextExtra = formatNearestTransit(player.x, player.north, player.floor, '');
+    const availability = projectVisitorAvailability(player, { isBlocked });
     selectedPin.title = player.name;
     selectedPin.x = player.x;
     selectedPin.north = player.north;
@@ -1350,14 +1393,17 @@ export function createDistrictMap({
     const presenceInfo = visitorPresenceInfo(player);
     selectedPin.status = presenceInfo.detailText;
     selectedPin.statusTone = presenceInfo.detailTone;
+    selectedPin.quiet = availability.quiet;
+    selectedPin.canJump = availability.canJump;
     selectedPin.extra = nextExtra;
     renderDetailCard();
   }
 
   const pinCoalescer = createRemotePinCoalescer({
-    getPlayer: (id) => getOthers().get(id),
+    getPlayer: (id) => (isBlocked(id) ? undefined : getOthers().get(id)),
     getPin: (id) => visitorPins.get(id),
     onMissingPin: (player) => {
+      if (isBlocked(player.id)) return;
       const entry = createVisitorEntry(player);
       if (!modal.hidden && districtInitialized) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
@@ -1379,6 +1425,7 @@ export function createDistrictMap({
       }
     },
     onFlushPlayer: (player, entry) => {
+      if (isBlocked(player.id)) return;
       if (!modal.hidden && districtInitialized && entry) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
         if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
@@ -1440,14 +1487,14 @@ export function createDistrictMap({
       }
     }
 
-    // Remove pins for visitors who have left
+    // Remove pins for visitors who have left or are blocked
     for (const id of visitorPins.keys()) {
-      if (!others.has(id)) removeVisitorPin(id);
+      if (!others.has(id) || isBlocked(id)) removeVisitorPin(id);
     }
 
-    // If waypoint tracks a visitor, keep coordinates synced or clear if they left
+    // If waypoint tracks a visitor, keep coordinates synced or clear if they left/were blocked
     if (waypoint?.kind === 'visitor') {
-      const tracked = others.get(waypoint.id);
+      const tracked = isBlocked(waypoint.id) ? null : others.get(waypoint.id);
       if (tracked) {
         syncTrackedVisitorWaypoint(tracked);
       } else {
@@ -1455,9 +1502,9 @@ export function createDistrictMap({
       }
     }
 
-    // If detail card is inspecting a visitor, keep it synced or dismiss if they left
+    // If detail card is inspecting a visitor, keep it synced or dismiss if they left/were blocked
     if (selectedPin?.kind === 'visitor') {
-      const tracked = others.get(selectedPin.id);
+      const tracked = isBlocked(selectedPin.id) ? null : others.get(selectedPin.id);
       if (tracked) {
         syncTrackedVisitorDetail(tracked);
       } else if (!modal.hidden) {
@@ -1468,7 +1515,10 @@ export function createDistrictMap({
     }
 
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+    let visibleOthersCount = 0;
     for (const player of others.values()) {
+      if (isBlocked(player.id)) continue;
+      visibleOthersCount += 1;
       let entry = visitorPins.get(player.id);
       if (!entry) {
         entry = createVisitorEntry(player);
@@ -1495,7 +1545,7 @@ export function createDistrictMap({
     }
 
     // Update Visitors tab count and grouped list
-    const totalVisitors = (self ? 1 : 0) + others.size;
+    const totalVisitors = (self ? 1 : 0) + visibleOthersCount;
     setTextIfChanged(tabVisitorsBtn, t('map.tabVisitors', { count: totalVisitors }));
     renderVisitorsSidebar();
   }
@@ -1513,6 +1563,7 @@ export function createDistrictMap({
       });
     }
     for (const p of others.values()) {
+      if (isBlocked(p.id)) continue;
       all.push({
         ...p,
         own: false,
@@ -1547,13 +1598,15 @@ export function createDistrictMap({
     const hereLabel = t('map.here');
     const locateLabel = t('hud.locate');
     const jumpLabel = t('teleport.jumpTo');
+    const quietBadgeLabel = t('hud.quietBadge');
+    const quietUnavailableLabel = t('quiet.unavailableTitle');
     const sidebarKey = groups
       .map(
         (group) =>
           `${localizedDistrict(group.district)}:${group.entries
             .map(
               (p) =>
-                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}`,
+                `${p.id}|${p.own ? '1' : '0'}|${p.name}|${p.color}|${p.elevation}|${visitorPresenceInfo(p).effective}|${p.quietMode ? '1' : '0'}|${p.own ? youSuffix : ''}|${p.own ? hereLabel : locateLabel}|${jumpLabel}|${quietBadgeLabel}|${quietUnavailableLabel}`,
             )
             .join(',')}`,
       )
@@ -1570,13 +1623,34 @@ export function createDistrictMap({
       getKey: (player) => (player.own ? '__self__' : String(player.id)),
       syncItem: (player, _key, existing) => {
         const presenceInfo = visitorPresenceInfo(player);
+        const availability = projectVisitorAvailability(player, {
+          own: player.own,
+          isBlocked,
+        });
         const nameText = `${player.name}${player.own ? t('hud.youSuffix') : ''}`;
         const elevText = formatLocalizedElevation(player.floor);
         const statusText = player.own ? t('map.here') : t('hud.locate');
 
+        const syncJumpButton = (btnEl) => {
+          btnEl.disabled = !availability.canJump;
+          setTextIfChanged(btnEl, t('teleport.jumpTo'));
+          if (availability.quiet) {
+            setAttrIfChanged(btnEl, 'title', t('quiet.unavailableTitle'));
+            setAttrIfChanged(
+              btnEl,
+              'aria-label',
+              t('teleport.jumpToQuietAria', { name: player.name }),
+            );
+          } else {
+            btnEl.removeAttribute('title');
+            setAttrIfChanged(btnEl, 'aria-label', t('teleport.jumpToAria', { name: player.name }));
+          }
+        };
+
         if (!existing) {
           const li = document.createElement('li');
           li.dataset.presence = presenceInfo.effective;
+          li.dataset.quiet = String(availability.quiet);
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'visitor-card-btn';
@@ -1607,6 +1681,13 @@ export function createDistrictMap({
             );
             nameRow.append(badge);
           }
+          let quietBadge = null;
+          if (availability.quiet) {
+            quietBadge = document.createElement('span');
+            quietBadge.className = 'visitor-quiet-badge';
+            quietBadge.textContent = t('hud.quietBadge');
+            nameRow.append(quietBadge);
+          }
           const elevEl = document.createElement('span');
           elevEl.className = 'visitor-card-sub';
           elevEl.textContent = elevText;
@@ -1625,10 +1706,12 @@ export function createDistrictMap({
             nameRow,
             nameEl,
             badge,
+            quietBadge,
             elevEl,
             statusEl,
             jumpBtn,
             player,
+            availability,
           };
           btn.addEventListener('click', () => {
             const current = rowEntry.player;
@@ -1637,7 +1720,7 @@ export function createDistrictMap({
               focusCoordinates(liveSelf.x, liveSelf.north, Math.max(zoom, 2.3));
             } else {
               const live = getOthers().get(current.id) ?? current;
-              selectVisitor(live, { center: true, trigger: btn });
+              if (!isBlocked(live.id)) selectVisitor(live, { center: true, trigger: btn });
             }
           });
           li.append(btn);
@@ -1646,9 +1729,9 @@ export function createDistrictMap({
             jumpBtn = document.createElement('button');
             jumpBtn.type = 'button';
             jumpBtn.className = 'visitor-card-jump';
-            jumpBtn.textContent = t('teleport.jumpTo');
-            jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+            syncJumpButton(jumpBtn);
             jumpBtn.addEventListener('click', () => {
+              if (!rowEntry.availability?.canJump) return;
               onTeleport?.({ targetType: 'player', playerId: rowEntry.player.id });
             });
             rowEntry.jumpBtn = jumpBtn;
@@ -1658,7 +1741,9 @@ export function createDistrictMap({
         }
 
         existing.player = player;
+        existing.availability = availability;
         existing.li.dataset.presence = presenceInfo.effective;
+        existing.li.dataset.quiet = String(availability.quiet);
         existing.btn.dataset.presence = presenceInfo.effective;
         existing.dot.dataset.presence = presenceInfo.effective;
         if (existing.dot.style.getPropertyValue?.('--avatar-color') !== player.color) {
@@ -1683,15 +1768,22 @@ export function createDistrictMap({
           existing.badge.remove();
           existing.badge = null;
         }
+        if (availability.quiet) {
+          if (!existing.quietBadge) {
+            const quietBadge = document.createElement('span');
+            quietBadge.className = 'visitor-quiet-badge';
+            existing.nameRow.append(quietBadge);
+            existing.quietBadge = quietBadge;
+          }
+          setTextIfChanged(existing.quietBadge, t('hud.quietBadge'));
+        } else if (existing.quietBadge) {
+          existing.quietBadge.remove();
+          existing.quietBadge = null;
+        }
         setTextIfChanged(existing.elevEl, elevText);
         setTextIfChanged(existing.statusEl, statusText);
         if (existing.jumpBtn) {
-          setTextIfChanged(existing.jumpBtn, t('teleport.jumpTo'));
-          setAttrIfChanged(
-            existing.jumpBtn,
-            'aria-label',
-            t('teleport.jumpToAria', { name: player.name }),
-          );
+          syncJumpButton(existing.jumpBtn);
         }
         return existing;
       },
@@ -1918,12 +2010,11 @@ export function createDistrictMap({
     if (tab) setTab(tab);
     else setTab(activeTab);
 
-    if (focusVisitorId) {
-      const target = getOthers().get(focusVisitorId);
-      if (target) {
-        selectVisitor(target, { center: true });
-        setTab('visitors');
-      }
+    const focusTarget =
+      focusVisitorId && !isBlocked(focusVisitorId) ? getOthers().get(focusVisitorId) : null;
+    if (focusTarget) {
+      selectVisitor(focusTarget, { center: true });
+      setTab('visitors');
     } else if (!selectedPin) {
       resetView();
       renderDetailCard();
@@ -2123,10 +2214,11 @@ export function createDistrictMap({
   mapStage.addEventListener('pointercancel', endPan);
 
   detailWarpBtn?.addEventListener('click', () => {
-    if (!selectedPin) return;
+    if (!selectedPin || detailWarpBtn.disabled) return;
     if (selectedPin.kind === 'spot') {
       onTeleport?.({ targetType: 'spot', spotId: selectedPin.id });
     } else if (selectedPin.kind === 'visitor') {
+      if (!selectedPin.canJump || isBlocked(selectedPin.id)) return;
       onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
     }
   });
