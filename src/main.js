@@ -2773,10 +2773,8 @@ function handleExtraShortcutKeyDown(event) {
   if (
     event.code === 'KeyB' &&
     !event.repeat &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    savedMicMode === 'ptt'
+    savedMicMode === 'ptt' &&
+    canUseCharacterShortcuts(event)
   ) {
     event.preventDefault();
     voice?.setPushToTalk(true);
