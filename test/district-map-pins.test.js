@@ -550,16 +550,18 @@ test('tracked visitor waypoint and detail card update only for the tracked visit
       'unrelated move must not re-render detail card',
     );
 
-    // Moving tracked visitor v1 updates waypoint and detail card
+    // Moving tracked visitor v1 (including elevation change) updates waypoint and detail card
     resetCounters();
     const v1 = others.get('v1');
     v1.x += 3;
     v1.north += 4;
+    v1.floor = 12;
     map.markVisitorDirty('v1');
     map.flushVisitorMoves();
 
     assert.equal(map.getWaypoint().x, v1.x);
     assert.equal(map.getWaypoint().north, v1.north);
+    assert.equal(map.getWaypoint().floor, v1.floor);
     assert.ok(counters.waypointReplaceChildren > 0);
     assert.ok(counters.detailMetaReplaceChildren > 0);
 

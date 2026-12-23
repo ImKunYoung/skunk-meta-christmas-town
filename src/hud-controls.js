@@ -353,6 +353,7 @@ export function applyVoiceStateUpdate({
   rosterRows,
   world,
   voice,
+  blockedPeers = null,
   updateRosterRowVoice,
 }) {
   const nextMic = Boolean(mic);
@@ -370,10 +371,11 @@ export function applyVoiceStateUpdate({
   if (peer.mic === nextMic && peer.speaking === nextSpeaking) return false;
   peer.mic = nextMic;
   peer.speaking = nextSpeaking;
+  const blocked = Boolean(blockedPeers?.has?.(id));
   world?.setVoice?.(id, {
     mic: peer.mic,
-    speaking: peer.speaking,
-    muted: Boolean(voice?.isPeerMuted?.(id)),
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
   });
   const row = rosterRows.get(id);
   if (row) updateRosterRowVoice(row, peer);
