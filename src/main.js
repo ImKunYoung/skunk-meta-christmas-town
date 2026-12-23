@@ -54,7 +54,7 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoice } from './voice.js';
-import { createWorld, preloadCity } from './world.js';
+import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
 const canvas = get('world');
@@ -2419,6 +2419,26 @@ function connectRoom(name, { isReconnect = false } = {}) {
         districtMap.syncVisitors();
         break;
       }
+      case 'moves': {
+        if (!Array.isArray(packet.moves) || packet.moves.length === 0) break;
+        let updated = false;
+        for (const entry of packet.moves) {
+          if (!entry || entry.id === self?.id) continue;
+          const remote = others.get(entry.id);
+          if (!remote) continue;
+          remote.x = entry.x;
+          remote.north = entry.north;
+          remote.floor = entry.floor;
+          remote.angle = entry.angle;
+          world.update(entry);
+          updated = true;
+        }
+        if (updated) {
+          scheduleRosterRefresh();
+          districtMap.syncVisitors();
+        }
+        break;
+      }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
@@ -3209,11 +3229,15 @@ function applyContinuousLook(dt) {
   }
 }
 
+// The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
+// refilled at RUN_SPEED + 0.3 per second). Allowing up to 0.21 s per frame keeps movement
+// within that budget while still advancing at full speed when frames are slow.
+const MAX_FRAME_STEP_SECONDS = 0.21;
 let previous;
 function tick(time) {
   rafId = null;
   if (renderPaused) return;
-  const dt = Math.min((time - (previous ?? time)) / 1_000, 0.05);
+  const dt = Math.min((time - (previous ?? time)) / 1_000, MAX_FRAME_STEP_SECONDS);
   previous = time;
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (self) {
@@ -3281,7 +3305,7 @@ function updateLoadProgress(progress) {
     showProgress(
       pct,
       'status.downloading',
-      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? GLB_BYTES)} MB`,
     );
   } else if (progress.stage === 'optimize') {
     showProgress(92, 'status.optimizing');
