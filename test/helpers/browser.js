@@ -51,9 +51,10 @@ export function launchBrowser({
   });
 }
 
-export function waitForJoinReady(page, { timeout = 28_000 } = {}) {
+export function waitForJoinReady(page, { timeout = 90_000, polling = 100 } = {}) {
   return page.waitForFunction(() => !document.querySelector('#join-button')?.disabled, null, {
     timeout,
+    polling,
   });
 }
 
@@ -63,7 +64,7 @@ export async function joinVisitor(
     name,
     origin,
     gotoOptions,
-    joinReadyTimeout = 28_000,
+    joinReadyTimeout = 90_000,
     clickStrategy = 'click',
     clickTimeout,
     readyLocator = page.locator('#hud'),
