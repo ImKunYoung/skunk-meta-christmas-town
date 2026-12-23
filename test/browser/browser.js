@@ -878,18 +878,28 @@ async function districtTour() {
     timeout,
   });
   await query(a.page, '#presence-count', '2');
-  assert.equal(await b.page.locator('#chat-log li').count(), 0);
+  await b.page.locator('#chat-log li').first().waitFor({ timeout });
+  assert.equal(
+    await b.page.locator('#chat-log li').count(),
+    3,
+    'rejoin replays the recent room chat history',
+  );
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   const c = await visit(1040, 720);
   await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
   await query(a.page, '#presence-count', '2');
-  assert.equal(await c.page.locator('#chat-log li').count(), 0);
+  await c.page.locator('#chat-log li').first().waitFor({ timeout });
+  assert.equal(
+    await c.page.locator('#chat-log li').count(),
+    3,
+    'a new visitor receives the recent room chat history',
+  );
   await noStorage(c);
   await c.context.close();
   console.log(
-    'Leave button and abrupt browser closure both cleared the avatar; both rejoins started with empty chat.',
+    'Leave button and abrupt browser closure both cleared the avatar; rejoins replayed the room chat history.',
   );
 
   await a.page.bringToFront();

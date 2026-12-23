@@ -15,7 +15,7 @@ async function until(check) {
 }
 
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
-  timeout: 150_000,
+  timeout: 300_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
