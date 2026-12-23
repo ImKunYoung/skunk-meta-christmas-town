@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fountains as fountainDefs } from '../shared/navigation.js';
+import {
+  DEFAULT_GRAPHICS_PRESET,
+  GRAPHICS_PRESETS,
+  GRAPHICS_STORAGE_KEYS,
+  getGraphicsPreset,
+  loadGraphicsSettings,
+  parseGraphicsBloom,
+  parseGraphicsPreset,
+  resolveGraphicsSettings,
+  saveGraphicsSettings,
+  scaleParticleCount,
+} from '../src/graphics.js';
+import {
+  createFountainSparkles,
+  createSkyLanterns,
+  createWonderlandFireflies,
+} from '../src/particles.js';
+
+test('graphics presets define expected DPR caps, default bloom flags, and particle density multipliers', () => {
+  assert.equal(DEFAULT_GRAPHICS_PRESET, 'high');
+  assert.deepEqual(GRAPHICS_STORAGE_KEYS, {
+    preset: 'coco.graphicsPreset',
+    bloom: 'coco.graphicsBloom',
+  });
+
+  assert.deepEqual(getGraphicsPreset('low'), {
+    preset: 'low',
+    pixelRatioCap: 0.75,
+    bloom: false,
+    particleDensity: 0.25,
+  });
+  assert.deepEqual(getGraphicsPreset('medium'), {
+    preset: 'medium',
+    pixelRatioCap: 1.0,
+    bloom: true,
+    particleDensity: 0.5,
+  });
+  assert.deepEqual(getGraphicsPreset('high'), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    bloom: true,
+    particleDensity: 1.0,
+  });
+  assert.equal(GRAPHICS_PRESETS.low.pixelRatioCap, 0.75);
+  assert.equal(GRAPHICS_PRESETS.medium.pixelRatioCap, 1.0);
+  assert.equal(GRAPHICS_PRESETS.high.pixelRatioCap, 1.4);
+});
+
+test('parsers fall back to high and preset default bloom when values are missing or invalid', () => {
+  assert.equal(parseGraphicsPreset(null), 'high');
+  assert.equal(parseGraphicsPreset(undefined), 'high');
+  assert.equal(parseGraphicsPreset(''), 'high');
+  assert.equal(parseGraphicsPreset('ultra'), 'high');
+  assert.equal(parseGraphicsPreset(42), 'high');
+  assert.equal(parseGraphicsPreset('  LOW '), 'low');
+  assert.equal(parseGraphicsPreset('Medium'), 'medium');
+
+  assert.equal(parseGraphicsBloom(null, 'high'), true);
+  assert.equal(parseGraphicsBloom('invalid', 'high'), true);
+  assert.equal(parseGraphicsBloom(null, 'low'), false);
+  assert.equal(parseGraphicsBloom('invalid', 'low'), false);
+  assert.equal(parseGraphicsBloom('true', 'low'), true);
+  assert.equal(parseGraphicsBloom('false', 'high'), false);
+  assert.equal(parseGraphicsBloom(true, 'low'), true);
+  assert.equal(parseGraphicsBloom(false, 'medium'), false);
+});
+
+test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings support independent bloom overrides and handle throwing storage', () => {
+  assert.deepEqual(resolveGraphicsSettings({ preset: 'low', bloom: true }), {
+    preset: 'low',
+    pixelRatioCap: 0.75,
+    particleDensity: 0.25,
+    bloom: true,
+  });
+  assert.deepEqual(resolveGraphicsSettings({ preset: 'high', bloom: false }), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    particleDensity: 1.0,
+    bloom: false,
+  });
+  assert.deepEqual(resolveGraphicsSettings({ preset: 'invalid', bloom: 'nope' }), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    particleDensity: 1.0,
+    bloom: true,
+  });
+
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  assert.deepEqual(loadGraphicsSettings(mockStorage), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    particleDensity: 1.0,
+    bloom: true,
+  });
+
+  saveGraphicsSettings({ preset: 'medium', bloom: false }, mockStorage);
+  assert.equal(store.get(GRAPHICS_STORAGE_KEYS.preset), 'medium');
+  assert.equal(store.get(GRAPHICS_STORAGE_KEYS.bloom), 'false');
+  assert.deepEqual(loadGraphicsSettings(mockStorage), {
+    preset: 'medium',
+    pixelRatioCap: 1.0,
+    particleDensity: 0.5,
+    bloom: false,
+  });
+
+  const throwingStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  assert.deepEqual(loadGraphicsSettings(throwingStorage), {
+    preset: 'high',
+    pixelRatioCap: 1.4,
+    particleDensity: 1.0,
+    bloom: true,
+  });
+  assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, throwingStorage), {
+    preset: 'low',
+    pixelRatioCap: 0.75,
+    particleDensity: 0.25,
+    bloom: true,
+  });
+});
+
+test('scaleParticleCount scales cleanly and clamps bounds', () => {
+  assert.equal(scaleParticleCount(1800, 1.0), 1800);
+  assert.equal(scaleParticleCount(1800, 0.5), 900);
+  assert.equal(scaleParticleCount(1800, 0.25), 450);
+  assert.equal(scaleParticleCount(240, 0.25), 60);
+  assert.equal(scaleParticleCount(640, 0.25), 160);
+  assert.equal(scaleParticleCount(252, 0.25), 63);
+  assert.equal(scaleParticleCount(10, 0), 0);
+  assert.equal(scaleParticleCount(0, 1), 0);
+  assert.equal(scaleParticleCount(10, 2), 10);
+});
+
+test('ambient particle systems scale geometry.drawRange without altering full VBO attribute counts', () => {
+  const lanterns = createSkyLanterns();
+  const fountainSparkles = createFountainSparkles();
+  const fireflies = createWonderlandFireflies();
+
+  const expectedFountainTotal = fountainDefs.length * 28;
+
+  for (const [presetName, density] of [
+    ['low', GRAPHICS_PRESETS.low.particleDensity],
+    ['medium', GRAPHICS_PRESETS.medium.particleDensity],
+    ['high', GRAPHICS_PRESETS.high.particleDensity],
+  ]) {
+    const lnActive = lanterns.setDensity(density);
+    const fsActive = fountainSparkles.setDensity(density);
+    const ffActive = fireflies.setDensity(density);
+
+    assert.equal(lnActive, Math.round(240 * density), `${presetName} lanterns active count`);
+    assert.equal(
+      fsActive,
+      Math.round(expectedFountainTotal * density),
+      `${presetName} fountainSparkles active count`,
+    );
+    assert.equal(ffActive, Math.round(640 * density), `${presetName} fireflies active count`);
+
+    assert.deepEqual(lanterns.points.geometry.drawRange, { start: 0, count: lnActive });
+    assert.deepEqual(fountainSparkles.points.geometry.drawRange, { start: 0, count: fsActive });
+    assert.deepEqual(fireflies.points.geometry.drawRange, { start: 0, count: ffActive });
+
+    // Full VBO attribute counts remain unchanged
+    assert.equal(lanterns.points.geometry.attributes.position.count, 240);
+    assert.equal(fountainSparkles.points.geometry.attributes.position.count, expectedFountainTotal);
+    assert.equal(fireflies.points.geometry.attributes.position.count, 640);
+  }
+});
+
+test('lanterns.release clamps ring-buffer indices and update ranges to active drawRange on Low and Medium presets', () => {
+  const lanterns = createSkyLanterns();
+  const posAttr = lanterns.points.geometry.attributes.position;
+  const paramsAttr = lanterns.points.geometry.attributes.aParams;
+
+  // Low preset: 60 active lanterns (indices 0..59)
+  assert.equal(lanterns.setDensity(GRAPHICS_PRESETS.low.particleDensity), 60);
+  lanterns.update(10.0);
+
+  // Release 50 lanterns -> indices 0..49
+  lanterns.release(12, 30, 2.0, 50);
+  assert.deepEqual(posAttr.updateRanges, [{ start: 0, count: 50 * 3 }]);
+  assert.deepEqual(paramsAttr.updateRanges, [{ start: 0, count: 50 * 4 }]);
+  assert.equal(paramsAttr.array[49 * 4 + 2], 10.0);
+  assert.equal(
+    paramsAttr.array[60 * 4 + 2],
+    0,
+    'inactive slots beyond drawRange must stay untouched',
+  );
+
+  // Release 22 more -> wraps within 60 (50..59 and 0..11)
+  lanterns.update(20.0);
+  lanterns.release(-4, 40, 1.5, 22);
+  assert.deepEqual(posAttr.updateRanges, [
+    { start: 50 * 3, count: 10 * 3 },
+    { start: 0, count: 12 * 3 },
+  ]);
+  assert.deepEqual(paramsAttr.updateRanges, [
+    { start: 50 * 4, count: 10 * 4 },
+    { start: 0, count: 12 * 4 },
+  ]);
+  assert.equal(paramsAttr.array[59 * 4 + 2], 20.0);
+  assert.equal(paramsAttr.array[0 * 4 + 2], 20.0);
+  assert.equal(paramsAttr.array[11 * 4 + 2], 20.0);
+  assert.equal(paramsAttr.array[60 * 4 + 2], 0, 'slot 60 must never be written on Low preset');
+});
+
+test('fountainSparkles distributes active particles across all fountains on Low density', () => {
+  const fountainSparkles = createFountainSparkles();
+  const activeCount = fountainSparkles.setDensity(GRAPHICS_PRESETS.low.particleDensity);
+  const posArr = fountainSparkles.points.geometry.attributes.position.array;
+
+  const activeFountains = new Set();
+  for (let i = 0; i < activeCount; i++) {
+    activeFountains.add(`${posArr[i * 3]}:${posArr[i * 3 + 1]}:${posArr[i * 3 + 2]}`);
+  }
+  assert.equal(
+    activeFountains.size,
+    fountainDefs.length,
+    'every fountain should retain visible sparkles on Low preset',
+  );
+});

@@ -202,6 +202,10 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'ko');
     assert.equal(globalThis.document.documentElement.lang, 'ko');
     assert.equal(t('hud.leave'), '나가기');
+    assert.equal(t('touch.pttHold'), '누르고 말하기');
+    assert.equal(t('touch.pttLive'), '말하는 중');
+    assert.equal(t('hud.micModePttTouch'), '누르고 말하기 (버튼 누르기)');
+    assert.equal(t('voice.pttStandbyTouch'), '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기');
     assert.equal(t('teleport.jumpTo'), '이동');
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
@@ -212,6 +216,10 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(store.get(STORAGE_KEY), 'en');
     assert.equal(globalThis.document.documentElement.lang, 'en');
     assert.equal(t('hud.leave'), 'Leave');
+    assert.equal(t('touch.pttHold'), 'Hold to talk');
+    assert.equal(t('touch.pttLive'), 'Talking');
+    assert.equal(t('hud.micModePttTouch'), 'Push-to-talk (Hold button)');
+    assert.equal(t('voice.pttStandbyTouch'), 'Push-to-talk ready · Hold the mic button to speak');
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
@@ -332,8 +340,20 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
     },
     { name: '#nav-run-toggle', re: /<button[^>]*id="nav-run-toggle"[^>]*data-i18n="navPad\.run"/ },
     {
+      name: '#touch-ptt-label',
+      re: /<span[^>]*id="touch-ptt-label"[^>]*data-i18n="touch\.pttHold"/,
+    },
+    {
       name: '#touch-mode-toggle',
       re: /<button[^>]*id="touch-mode-toggle"[^>]*data-i18n="touch\.modeTapPad"/,
+    },
+    {
+      name: '#roster-search',
+      re: /<input[^>]*id="roster-search"[^>]*data-i18n-placeholder="roster\.searchPlaceholder"[^>]*data-i18n-aria-label="roster\.searchAria"/,
+    },
+    {
+      name: '#map-search',
+      re: /<input[^>]*id="map-search"[^>]*data-i18n-placeholder="map\.searchPlaceholder"[^>]*data-i18n-aria-label="map\.searchAria"/,
     },
   ];
   for (const { name, re } of requiredElementPatterns) {
@@ -354,15 +374,15 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
       `locale.toggleAria in ${locale} should start with visible label "EN / KO": ${toggleAria}`,
     );
 
-    const mixerLabel = messages['hud.mixer'];
-    const mixerAria = messages['hud.mixerAria'];
+    const settingsLabel = messages['hud.settings'];
+    const settingsAria = messages['hud.settingsAria'];
     assert.ok(
-      mixerAria.includes(mixerLabel),
-      `hud.mixerAria in ${locale} must include hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.includes(settingsLabel),
+      `hud.settingsAria in ${locale} must include hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
     assert.ok(
-      mixerAria.startsWith(mixerLabel),
-      `hud.mixerAria in ${locale} should start with hud.mixer ("${mixerLabel}"): ${mixerAria}`,
+      settingsAria.startsWith(settingsLabel),
+      `hud.settingsAria in ${locale} should start with hud.settings ("${settingsLabel}"): ${settingsAria}`,
     );
 
     const emotes = [

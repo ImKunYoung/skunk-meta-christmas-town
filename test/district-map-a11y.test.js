@@ -1,15 +1,34 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import {
   buildMapGeometry,
   createDistrictMap,
   getFocusableWithin,
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
   resolveReturnFocusTarget,
+  wireTablist,
 } from '../src/district-map.js';
-import { getLocale, setLocale } from '../src/i18n.js';
+import {
+  getLocale,
+  localizeEvent,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+  MESSAGES,
+  setLocale,
+} from '../src/i18n.js';
+import { districtOf } from '../src/journal.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
 test('district map markup avoids nested-interactive violations and provides dialog semantics', () => {
   const svgTagMatch = indexHtml.match(/<svg\b[^>]*id="district-map-svg"[^>]*>/);
@@ -133,155 +152,825 @@ test('getFocusableWithin excludes disabled, hidden, aria-hidden, and zero-size e
   }
 });
 
+test('search inputs in index.html provide accessible labels, clear buttons, and i18n bindings', () => {
+  const rosterSearchMatch = indexHtml.match(/<input\b[^>]*id="roster-search"[^>]*>/);
+  assert.ok(rosterSearchMatch, 'expected #roster-search in index.html');
+  assert.match(rosterSearchMatch[0], /\btype="search"/);
+  assert.match(rosterSearchMatch[0], /\bdata-i18n-placeholder="roster\.searchPlaceholder"/);
+  assert.match(rosterSearchMatch[0], /\bdata-i18n-aria-label="roster\.searchAria"/);
+
+  const rosterClearMatch = indexHtml.match(/<button\b[^>]*id="roster-search-clear"[^>]*>/);
+  assert.ok(rosterClearMatch, 'expected #roster-search-clear in index.html');
+  assert.match(rosterClearMatch[0], /\bdata-i18n-aria-label="roster\.searchClearAria"/);
+  assert.match(rosterClearMatch[0], /\bhidden\b/);
+
+  const rosterEmptyMatch = indexHtml.match(/<p\b[^>]*id="roster-empty"[^>]*>/);
+  assert.ok(rosterEmptyMatch, 'expected #roster-empty in index.html');
+  assert.match(rosterEmptyMatch[0], /\bdata-i18n="roster\.noMatches"/);
+  assert.match(rosterEmptyMatch[0], /\bhidden\b/);
+
+  const mapSearchMatch = indexHtml.match(/<input\b[^>]*id="map-search"[^>]*>/);
+  assert.ok(mapSearchMatch, 'expected #map-search in index.html');
+  assert.match(mapSearchMatch[0], /\btype="search"/);
+  assert.match(mapSearchMatch[0], /\bdata-i18n-placeholder="map\.searchPlaceholder"/);
+  assert.match(mapSearchMatch[0], /\bdata-i18n-aria-label="map\.searchAria"/);
+
+  const mapClearMatch = indexHtml.match(/<button\b[^>]*id="map-search-clear"[^>]*>/);
+  assert.ok(mapClearMatch, 'expected #map-search-clear in index.html');
+  assert.match(mapClearMatch[0], /\bdata-i18n-aria-label="map\.searchClearAria"/);
+  assert.match(mapClearMatch[0], /\bhidden\b/);
+});
+
+test('search helpers match case-insensitively across EN and KO landmarks, events, stations, and visitors', () => {
+  assert.equal(normalizeSearchQuery('  Marigold  '), 'marigold');
+  assert.equal(normalizeSearchQuery(null), '');
+  assert.equal(matchesSearchFields('', ['anything']), true);
+  assert.equal(matchesSearchFields('  ', []), true);
+
+  const sampleSpot = {
+    ...spots[0],
+    district: districtOf(spots[0].x, spots[0].north, spots[0].floor),
+  };
+  const spotEn = localizeSpot(sampleSpot, 'en').name;
+  const spotKo = localizeSpot(sampleSpot, 'ko').name;
+  assert.equal(matchesSpotSearch(sampleSpot, spotEn.toUpperCase()), true);
+  assert.equal(matchesSpotSearch(sampleSpot, spotKo), true);
+  assert.equal(
+    matchesSpotSearch(sampleSpot, localizeRegion(sampleSpot.district, 'en').location),
+    true,
+  );
+  assert.equal(matchesSpotSearch(sampleSpot, 'definitely-nonexistent-query-xyz'), false);
+
+  const sampleEvent = {
+    ...events[0],
+    district: districtOf(events[0].x, events[0].north, events[0].floor),
+  };
+  const eventEn = localizeEvent(sampleEvent, 'en').title;
+  const eventKo = localizeEvent(sampleEvent, 'ko').title;
+  assert.equal(matchesEventSearch(sampleEvent, eventEn.slice(0, 6).toUpperCase()), true);
+  assert.equal(matchesEventSearch(sampleEvent, eventKo.slice(0, 4)), true);
+  assert.equal(matchesEventSearch(sampleEvent, 'definitely-nonexistent-query-xyz'), false);
+
+  const platforms = allTransitPlatforms();
+  const sampleStation = {
+    ...platforms[0],
+    district: districtOf(platforms[0].x, platforms[0].north, platforms[0].floor),
+  };
+  const stationEn = localizeStation(sampleStation, 'en');
+  const stationKo = localizeStation(sampleStation, 'ko');
+  assert.equal(matchesStationSearch(sampleStation, stationEn.toLowerCase()), true);
+  assert.equal(matchesStationSearch(sampleStation, stationKo), true);
+  assert.equal(matchesStationSearch(sampleStation, 'definitely-nonexistent-query-xyz'), false);
+
+  const visitor = { name: 'Marisol', district: sampleSpot.district };
+  assert.equal(matchesVisitorSearch(visitor, 'MARI'), true);
+  assert.equal(
+    matchesVisitorSearch(visitor, localizeRegion(sampleSpot.district, 'ko').location),
+    true,
+  );
+  assert.equal(matchesVisitorSearch(visitor, 'unknown-friend'), false);
+});
+
+test('combined filtering and empty-state key selection prioritize search queries', () => {
+  const enriched = spots.map((s) => ({
+    ...s,
+    district: districtOf(s.x, s.north, s.floor),
+  }));
+  const target = enriched[0];
+  const discovered = new Set([target.id]);
+  const query = localizeSpot(target, 'en').name;
+
+  const matchingAll = enriched.filter(
+    (s) => s.district === target.district && matchesSpotSearch(s, query),
+  );
+  assert.ok(matchingAll.some((s) => s.id === target.id));
+
+  const matchingUndiscovered = matchingAll.filter((s) => !discovered.has(s.id));
+  assert.ok(!matchingUndiscovered.some((s) => s.id === target.id));
+
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: true, hasSearchQuery: true }),
+    'map.searchNoMatches',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: false, hasSearchQuery: true }),
+    'map.searchNoMatches',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: true, hasSearchQuery: false }),
+    'map.journalAllDiscovered',
+  );
+  assert.equal(
+    resolveJournalEmptyKey({ undiscoveredOnly: false, hasSearchQuery: false }),
+    'map.journalNoMatches',
+  );
+});
+
+test('sidebar tablist markup defines aria-label, i18n binding, and roving tabindex', () => {
+  const tablistMatch = indexHtml.match(/<div\b[^>]*class="map-sidebar-tabs"[^>]*>/);
+  assert.ok(tablistMatch, 'expected .map-sidebar-tabs in index.html');
+  assert.match(tablistMatch[0], /\brole="tablist"/);
+  assert.match(tablistMatch[0], /\baria-label="[^"]+"/);
+  assert.match(tablistMatch[0], /\bdata-i18n-aria-label="map\.sidebarTabsAria"/);
+
+  const journalTabMatch = indexHtml.match(/<button\b[^>]*id="map-tab-journal"[^>]*>/);
+  assert.ok(journalTabMatch, 'expected #map-tab-journal in index.html');
+  assert.match(journalTabMatch[0], /\brole="tab"/);
+  assert.match(journalTabMatch[0], /\baria-selected="true"/);
+  assert.match(journalTabMatch[0], /\btabindex="0"/);
+
+  const visitorsTabMatch = indexHtml.match(/<button\b[^>]*id="map-tab-visitors"[^>]*>/);
+  assert.ok(visitorsTabMatch, 'expected #map-tab-visitors in index.html');
+  assert.match(visitorsTabMatch[0], /\brole="tab"/);
+  assert.match(visitorsTabMatch[0], /\baria-selected="false"/);
+  assert.match(visitorsTabMatch[0], /\btabindex="-1"/);
+});
+
+test('wireTablist supports ArrowLeft, ArrowRight, Home, and End with roving tabindex', () => {
+  const listeners = new Map();
+  let focused = null;
+
+  function makeTab(id, selected) {
+    const attrs = new Map([
+      ['role', 'tab'],
+      ['aria-selected', String(selected)],
+      ['tabindex', selected ? '0' : '-1'],
+    ]);
+    return {
+      id,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      closest: (sel) => (sel === '[role="tab"]' ? null : null),
+      focus: () => {
+        focused = id;
+      },
+    };
+  }
+
+  const tabA = makeTab('a', true);
+  const tabB = makeTab('b', false);
+  const tabC = makeTab('c', false);
+  const tablist = {
+    querySelectorAll: () => [tabA, tabB, tabC],
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+
+  const selectedLog = [];
+  const handle = wireTablist(tablist, {
+    onSelect: (tab) => selectedLog.push(tab.id),
+  });
+
+  const dispatch = (key, target) => {
+    let prevented = false;
+    listeners.get('keydown')({
+      key,
+      target,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    return prevented;
+  };
+
+  assert.equal(dispatch('ArrowRight', tabA), true);
+  assert.equal(focused, 'b');
+  assert.equal(tabA.getAttribute('tabindex'), '-1');
+  assert.equal(tabB.getAttribute('tabindex'), '0');
+  assert.equal(tabB.getAttribute('aria-selected'), 'true');
+
+  assert.equal(dispatch('End', tabB), true);
+  assert.equal(focused, 'c');
+  assert.equal(tabC.getAttribute('tabindex'), '0');
+
+  assert.equal(dispatch('ArrowRight', tabC), true);
+  assert.equal(focused, 'a');
+
+  assert.equal(dispatch('ArrowLeft', tabA), true);
+  assert.equal(focused, 'c');
+
+  assert.equal(dispatch('Home', tabC), true);
+  assert.equal(focused, 'a');
+  assert.deepEqual(selectedLog, ['b', 'c', 'a', 'c', 'a']);
+
+  handle.destroy();
+  assert.equal(listeners.has('keydown'), false);
+});
+
+test('CSS defines .sr-only utility and sizes .map-detail-dismiss to at least 24x24px', () => {
+  assert.match(styleCss, /\.sr-only\s*\{[^}]*clip-path:\s*inset\(50%\)/);
+
+  const dismissRule = styleCss.match(/\.map-detail-dismiss\s*\{([^}]+)\}/);
+  assert.ok(dismissRule, 'expected .map-detail-dismiss rule in src/style.css');
+  const minW = dismissRule[1].match(/min-width:\s*(\d+)px/);
+  const minH = dismissRule[1].match(/min-height:\s*(\d+)px/);
+  assert.ok(minW && Number(minW[1]) >= 24, 'expected .map-detail-dismiss min-width >= 24px');
+  assert.ok(minH && Number(minH[1]) >= 24, 'expected .map-detail-dismiss min-height >= 24px');
+});
+
+test('Label in Name: #map-detail-warp accessible name starts with visible label in EN and KO', () => {
+  for (const locale of ['en', 'ko']) {
+    const warpVisible = MESSAGES[locale]['teleport.warpHere'];
+    const warpAria = MESSAGES[locale]['teleport.warpToAria'].replace('{name}', 'Ofrenda');
+    assert.ok(
+      warpAria.startsWith(warpVisible),
+      `Expected teleport.warpToAria (${warpAria}) to start with teleport.warpHere (${warpVisible}) in ${locale}`,
+    );
+
+    const jumpVisible = MESSAGES[locale]['teleport.jumpTo'];
+    const jumpAria = MESSAGES[locale]['teleport.jumpToAria'].replace('{name}', 'Marisol');
+    assert.ok(
+      jumpAria.startsWith(jumpVisible),
+      `Expected teleport.jumpToAria (${jumpAria}) to start with teleport.jumpTo (${jumpVisible}) in ${locale}`,
+    );
+  }
+});
+
+function createMockDom() {
+  const byId = new Map();
+  let activeElement = null;
+
+  class MockClassList {
+    constructor(el) {
+      this.el = el;
+      this.set = new Set();
+    }
+    syncFromString(str) {
+      this.set = new Set(
+        String(str || '')
+          .split(/\s+/)
+          .filter(Boolean),
+      );
+    }
+    add(...names) {
+      for (const n of names) this.set.add(n);
+    }
+    remove(...names) {
+      for (const n of names) this.set.delete(n);
+    }
+    toggle(name, force) {
+      if (force === undefined) {
+        if (this.set.has(name)) {
+          this.set.delete(name);
+          return false;
+        }
+        this.set.add(name);
+        return true;
+      }
+      if (force) this.set.add(name);
+      else this.set.delete(name);
+      return Boolean(force);
+    }
+    contains(name) {
+      return this.set.has(name);
+    }
+  }
+
+  class MockElement {
+    constructor(tagName, id = null) {
+      this.tagName = tagName.toUpperCase();
+      this.id = id ?? '';
+      this.parentNode = null;
+      this.childNodes = [];
+      this.attributes = new Map();
+      this.listeners = new Map();
+      this.dataset = {};
+      this.hidden = false;
+      this.checked = false;
+      this.value = '';
+      this.inert = false;
+      this._textContent = '';
+      this.classList = new MockClassList(this);
+      const props = new Map();
+      this.style = {
+        width: '',
+        setProperty: (k, v) => props.set(k, String(v)),
+        getPropertyValue: (k) => props.get(k) ?? '',
+      };
+      this.replaceChildrenCount = 0;
+      if (id) byId.set(id, this);
+    }
+    get parentElement() {
+      return this.parentNode;
+    }
+    get children() {
+      return this.childNodes;
+    }
+    get className() {
+      return Array.from(this.classList.set).join(' ');
+    }
+    set className(val) {
+      this.classList.syncFromString(val);
+    }
+    get textContent() {
+      if (this.childNodes.length === 0) return this._textContent;
+      return this.childNodes.map((c) => c.textContent).join('');
+    }
+    set textContent(val) {
+      this._textContent = String(val ?? '');
+      this.childNodes = [];
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attributes.set(name, str);
+      if (name === 'class') this.classList.syncFromString(str);
+      if (name === 'id') {
+        this.id = str;
+        byId.set(str, this);
+      }
+    }
+    getAttribute(name) {
+      return this.attributes.get(name) ?? null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    }
+    dispatch(type, event = {}) {
+      const evt = {
+        type,
+        target: this,
+        stopPropagation() {},
+        preventDefault() {},
+        ...event,
+      };
+      let cur = this;
+      while (cur) {
+        for (const fn of cur.listeners.get(type) ?? []) fn(evt);
+        cur = cur.parentNode;
+      }
+    }
+    click() {
+      this.dispatch('click', { detail: 0 });
+    }
+    focus() {
+      activeElement = this;
+    }
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (selector.includes('[hidden]') && cur.hidden) return cur;
+        if (selector.includes('[inert]') && cur.inert) return cur;
+        if (selector === '[role="tab"]' && cur.getAttribute('role') === 'tab') return cur;
+        if (selector.startsWith('.') && cur.classList.contains(selector.slice(1))) return cur;
+        if (selector.startsWith('#') && cur.id === selector.slice(1)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        this.insertBefore(node, null);
+      }
+    }
+    insertBefore(node, refNode) {
+      const hadFocus = Boolean(activeElement && node.contains(activeElement));
+      if (node.parentNode) {
+        const oldIdx = node.parentNode.childNodes.indexOf(node);
+        if (oldIdx !== -1) node.parentNode.childNodes.splice(oldIdx, 1);
+      }
+      node.parentNode = this;
+      if (refNode) {
+        const idx = this.childNodes.indexOf(refNode);
+        if (idx !== -1) this.childNodes.splice(idx, 0, node);
+        else this.childNodes.push(node);
+      } else {
+        this.childNodes.push(node);
+      }
+      // Simulate Chromium/WebKit blurring a focused node moved via insertBefore
+      if (hadFocus) activeElement = body;
+      return node;
+    }
+    removeChild(node) {
+      const idx = this.childNodes.indexOf(node);
+      if (idx !== -1) this.childNodes.splice(idx, 1);
+      if (activeElement && node.contains(activeElement)) activeElement = body;
+      node.parentNode = null;
+      return node;
+    }
+    remove() {
+      this.parentNode?.removeChild(this);
+    }
+    replaceChildren(...nodes) {
+      this.replaceChildrenCount += 1;
+      for (const child of Array.from(this.childNodes)) {
+        this.removeChild(child);
+      }
+      this.append(...nodes);
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const matches = (el) => {
+        if (selector.startsWith('.')) return el.classList.contains(selector.slice(1));
+        if (selector === '[role="tab"]') return el.getAttribute('role') === 'tab';
+        if (selector === 'svg') return el.tagName === 'SVG';
+        if (selector === 'use') return el.tagName === 'USE';
+        return false;
+      };
+      const walk = (el) => {
+        for (const child of el.childNodes) {
+          if (matches(child)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  }
+
+  const docEl = new MockElement('html');
+  const body = new MockElement('body');
+  docEl.append(body);
+  activeElement = body;
+
+  const doc = {
+    documentElement: docEl,
+    body,
+    get activeElement() {
+      return activeElement;
+    },
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => new MockElement(tag),
+    createElementNS: (_ns, tag) => new MockElement(tag),
+    contains: (node) => docEl.contains(node),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  // Build District Map DOM skeleton
+  const hud = new MockElement('div', 'hud');
+  const mapToggle = new MockElement('button', 'map-toggle');
+  const modal = new MockElement('div', 'district-map-modal');
+  modal.hidden = true;
+  const backdrop = new MockElement('div', 'district-map-backdrop');
+  const closeBtn = new MockElement('button', 'district-map-close');
+  const mapStage = new MockElement('div', 'district-map-stage');
+  const mapSvg = new MockElement('svg', 'district-map-svg');
+  const modalRegions = new MockElement('g', 'modal-map-regions');
+  const modalTransit = new MockElement('g', 'modal-map-transit');
+  const modalLandmarks = new MockElement('g', 'modal-map-landmarks');
+  const modalVisitors = new MockElement('g', 'modal-map-visitors');
+  const modalWaypoint = new MockElement('g', 'modal-map-waypoint');
+  const modalSelf = new MockElement('g', 'modal-map-self');
+  const selfArrow = new MockElement('polygon');
+  selfArrow.className = 'self-arrow';
+  modalSelf.append(selfArrow);
+  mapSvg.append(
+    modalRegions,
+    modalTransit,
+    modalLandmarks,
+    modalVisitors,
+    modalWaypoint,
+    modalSelf,
+  );
+
+  const filterBar = new MockElement('div', 'map-filter-bar');
+  const filterAll = new MockElement('button');
+  filterAll.className = 'map-filter-chip is-active';
+  filterAll.dataset.filter = 'all';
+  filterBar.append(filterAll);
+
+  const zoomIn = new MockElement('button', 'map-zoom-in');
+  const zoomOut = new MockElement('button', 'map-zoom-out');
+  const zoomReset = new MockElement('button', 'map-zoom-reset');
+
+  const detailCard = new MockElement('div', 'map-detail-card');
+  detailCard.hidden = true;
+  const detailTitle = new MockElement('strong', 'map-detail-title');
+  const detailMeta = new MockElement('p', 'map-detail-meta');
+  const detailExtra = new MockElement('p', 'map-detail-extra');
+  const detailWarp = new MockElement('button', 'map-detail-warp');
+  const detailWaypoint = new MockElement('button', 'map-detail-waypoint');
+  const detailClose = new MockElement('button', 'map-detail-close');
+  detailCard.append(detailTitle, detailMeta, detailExtra, detailWarp, detailWaypoint, detailClose);
+
+  const tablist = new MockElement('div');
+  tablist.className = 'map-sidebar-tabs';
+  tablist.setAttribute('role', 'tablist');
+  const tabJournal = new MockElement('button', 'map-tab-journal');
+  tabJournal.setAttribute('role', 'tab');
+  tabJournal.setAttribute('aria-selected', 'true');
+  tabJournal.setAttribute('tabindex', '0');
+  const tabVisitors = new MockElement('button', 'map-tab-visitors');
+  tabVisitors.setAttribute('role', 'tab');
+  tabVisitors.setAttribute('aria-selected', 'false');
+  tabVisitors.setAttribute('tabindex', '-1');
+  tablist.append(tabJournal, tabVisitors);
+
+  const panelJournal = new MockElement('div', 'map-panel-journal');
+  const panelVisitors = new MockElement('div', 'map-panel-visitors');
+  panelVisitors.hidden = true;
+  const landmarkCount = new MockElement('span', 'journal-landmark-count');
+  const landmarkBar = new MockElement('div', 'journal-landmark-bar');
+  const eventCount = new MockElement('span', 'journal-event-count');
+  const eventBar = new MockElement('div', 'journal-event-bar');
+  const viewLandmarks = new MockElement('button', 'journal-view-landmarks');
+  const viewEvents = new MockElement('button', 'journal-view-events');
+  const districtSelect = new MockElement('select', 'journal-district-filter');
+  const undiscoveredToggle = new MockElement('input', 'journal-undiscovered-only');
+  const journalList = new MockElement('div', 'journal-list');
+  const visitorsList = new MockElement('div', 'modal-visitors-list');
+
+  panelJournal.append(
+    landmarkCount,
+    landmarkBar,
+    eventCount,
+    eventBar,
+    viewLandmarks,
+    viewEvents,
+    districtSelect,
+    undiscoveredToggle,
+    journalList,
+  );
+  panelVisitors.append(visitorsList);
+
+  const miniVisitors = new MockElement('g', 'map-visitors');
+  const miniWaypoint = new MockElement('g', 'map-waypoint');
+  const routeWaypoint = new MockElement('span', 'route-waypoint');
+
+  modal.append(
+    backdrop,
+    closeBtn,
+    filterBar,
+    mapStage,
+    mapSvg,
+    zoomIn,
+    zoomOut,
+    zoomReset,
+    detailCard,
+    tablist,
+    panelJournal,
+    panelVisitors,
+  );
+  hud.append(mapToggle, miniVisitors, miniWaypoint, routeWaypoint, modal);
+  body.append(hud);
+
+  return {
+    doc,
+    byId,
+    elements: {
+      modal,
+      closeBtn,
+      detailCard,
+      detailClose,
+      detailWarp,
+      detailWaypoint,
+      modalTransit,
+      modalLandmarks,
+      modalVisitors,
+      districtSelect,
+      routeWaypoint,
+      tablist,
+      tabJournal,
+      tabVisitors,
+      undiscoveredToggle,
+      journalList,
+      visitorsList,
+    },
+  };
+}
+
+test('District Map keyed reconciliation preserves focus, exposes .sr-only discovery status, and restores focus on removal and detail dismiss', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#ffc174',
+    };
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Hector', x: 0, north: 10, floor: 0.9, color: '#45e3ce' }],
+      ['p2', { id: 'p2', name: 'Imelda', x: 10, north: 18, floor: 0.9, color: '#e879f9' }],
+    ]);
+    const discoveredSpots = new Set();
+    const triggeredEvents = new Set();
+
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots,
+      triggeredEvents,
+    });
+
+    districtMap.open();
+
+    // 1. Journal item activation keeps focus on the exact same button DOM node and exposes .sr-only status
+    const firstBtn = elements.journalList.querySelectorAll('.journal-item-btn')[0];
+    assert.ok(firstBtn, 'expected journal item buttons');
+    const srOnly = firstBtn.querySelector('.sr-only');
+    assert.ok(srOnly, 'expected .sr-only discovery status span inside .journal-item-btn');
+    assert.ok(srOnly.textContent.includes('Undiscovered'));
+    const iconSvg = firstBtn.querySelector('svg');
+    assert.equal(iconSvg.getAttribute('aria-hidden'), 'true');
+
+    firstBtn.focus();
+    firstBtn.click();
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'activating .journal-item-btn must keep focus on the exact same DOM node',
+    );
+    assert.equal(elements.detailCard.hidden, false);
+    assert.ok(
+      elements.detailWarp.getAttribute('aria-label').startsWith(elements.detailWarp.textContent),
+      '#map-detail-warp aria-label must start with its visible text in EN',
+    );
+
+    // 2. Dismissing #map-detail-card returns focus to the triggering .journal-item-btn
+    elements.detailClose.focus();
+    elements.detailClose.click();
+    assert.equal(elements.detailCard.hidden, true);
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'dismissing #map-detail-card must restore focus to triggering control',
+    );
+
+    // 3. syncProgress() updates .sr-only text in place and preserves node identity
+    const allSpotPins = Array.from(doc.getElementById('modal-map-landmarks').childNodes);
+    assert.ok(allSpotPins.length > 0);
+    // Find the first spot's ID by clicking firstBtn and checking its selected pin
+    firstBtn.focus();
+    firstBtn.click();
+    const selectedSpotId = allSpotPins
+      .find((el) => el.classList.contains('is-selected'))
+      ?.getAttribute('data-pin-id');
+    assert.ok(selectedSpotId, 'expected selected spot pin');
+
+    discoveredSpots.add(selectedSpotId);
+    districtMap.syncProgress();
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'syncProgress must preserve focus on .journal-item-btn',
+    );
+    assert.ok(
+      srOnly.textContent.includes('Discovered'),
+      'expected .sr-only status to update in place to Discovered',
+    );
+
+    // 4. Locale switch updates .sr-only text and Label in Name in Korean
+    setLocale('ko');
+    districtMap.refreshLocale();
+    assert.ok(srOnly.textContent.includes('발견함'));
+    assert.ok(
+      elements.detailWarp.getAttribute('aria-label').startsWith(elements.detailWarp.textContent),
+      '#map-detail-warp aria-label must start with its visible text in KO',
+    );
+    setLocale('en');
+    districtMap.refreshLocale();
+
+    // 5. Focused journal item disappearing under undiscoveredOnly moves focus to adjacent item
+    elements.undiscoveredToggle.checked = true;
+    elements.undiscoveredToggle.dispatch('change');
+    const remainingBtns = elements.journalList.querySelectorAll('.journal-item-btn');
+    assert.ok(remainingBtns.length >= 2);
+    const targetBtn = remainingBtns[0];
+    const nextBtn = remainingBtns[1];
+    targetBtn.focus();
+    targetBtn.click();
+    const targetSpotId = Array.from(doc.getElementById('modal-map-landmarks').childNodes)
+      .find((el) => el.classList.contains('is-selected'))
+      ?.getAttribute('data-pin-id');
+    assert.ok(targetSpotId && !discoveredSpots.has(targetSpotId));
+    discoveredSpots.add(targetSpotId);
+    districtMap.syncProgress();
+    assert.equal(
+      doc.activeElement,
+      nextBtn,
+      'removing focused journal item under undiscoveredOnly must move focus to adjacent item',
+    );
+
+    // 6. Tablist keyboard navigation switches to Visitors tab with roving tabindex
+    elements.tabJournal.focus();
+    elements.tablist.dispatch('keydown', { key: 'ArrowRight', target: elements.tabJournal });
+    assert.equal(doc.activeElement, elements.tabVisitors);
+    assert.equal(elements.tabVisitors.getAttribute('tabindex'), '0');
+    assert.equal(elements.tabJournal.getAttribute('tabindex'), '-1');
+
+    // 7. Repeated syncVisitors() calls preserve focus on .visitor-pin, .visitor-card-btn, and .visitor-card-jump
+    const visitorPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(visitorPin, 'expected .visitor-pin');
+    visitorPin.focus();
+    others.get('p1').x = 2;
+    others.get('p1').north = 12;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      visitorPin,
+      'syncVisitors must keep focus on the exact .visitor-pin node',
+    );
+
+    const visitorCardBtns = elements.visitorsList.querySelectorAll('.visitor-card-btn');
+    const hectorBtn = visitorCardBtns.find((b) => b.textContent.includes('Hector'));
+    assert.ok(hectorBtn, 'expected Hector .visitor-card-btn');
+    hectorBtn.focus();
+    // Move Hector to a different district (cross-district insertBefore move)
+    others.get('p1').x = 0;
+    others.get('p1').north = 180;
+    others.get('p1').floor = 8.1;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      hectorBtn,
+      'syncVisitors must preserve focus on .visitor-card-btn even across district changes',
+    );
+
+    const hectorJump = elements.visitorsList.querySelectorAll('.visitor-card-jump')[0];
+    assert.ok(hectorJump, 'expected .visitor-card-jump');
+    hectorJump.focus();
+    others.get('p1').x = 3;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      hectorJump,
+      'syncVisitors must preserve focus on .visitor-card-jump',
+    );
+
+    // 8. When a selected visitor leaves while focus is inside #map-detail-card, focus restores deterministically
+    hectorBtn.focus();
+    hectorBtn.click();
+    assert.equal(elements.detailCard.hidden, false);
+    elements.detailClose.focus();
+    others.delete('p1');
+    districtMap.syncVisitors();
+    assert.equal(elements.detailCard.hidden, true);
+    assert.notEqual(
+      doc.activeElement,
+      doc.body,
+      'losing a selected visitor while focus is in #map-detail-card must not drop focus to body',
+    );
+    assert.ok(
+      doc.activeElement.classList.contains('visitor-card-btn'),
+      'expected focus to move to an adjacent remaining visitor row button',
+    );
+    assert.ok(
+      !doc.activeElement.textContent.includes('Hector'),
+      'focused button must belong to a remaining visitor',
+    );
+
+    // 9. When the last focused .visitor-pin leaves, focus falls back to the active sidebar tab
+    const lastPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(lastPin, 'expected remaining .visitor-pin for p2');
+    lastPin.focus();
+    others.delete('p2');
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      elements.tabVisitors,
+      'removing the last focused .visitor-pin must fall back to the active sidebar tab',
+    );
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
 test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, and caps replaceChildren to once per active container', () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevLocale = getLocale();
-  const elementsById = new Map();
-
-  function makeStubEl(tag, id = '') {
-    const attrs = new Map();
-    const classes = new Set();
-    const listeners = new Map();
-    const el = {
-      tagName: tag.toUpperCase(),
-      id,
-      children: [],
-      textContent: '',
-      value: 'all',
-      hidden: id === 'district-map-modal' || id === 'map-detail-card',
-      checked: false,
-      inert: false,
-      parentElement: null,
-      dataset: {},
-      replaceChildrenCount: 0,
-      style: {
-        width: '',
-        setProperty() {},
-      },
-      classList: {
-        add(...names) {
-          for (const name of names) {
-            if (name) classes.add(name);
-          }
-        },
-        remove(...names) {
-          for (const name of names) classes.delete(name);
-        },
-        toggle(name, force) {
-          if (force === undefined) {
-            if (classes.has(name)) {
-              classes.delete(name);
-              return false;
-            }
-            classes.add(name);
-            return true;
-          }
-          if (force) classes.add(name);
-          else classes.delete(name);
-          return Boolean(force);
-        },
-        contains(name) {
-          return classes.has(name);
-        },
-      },
-      get className() {
-        return Array.from(classes).join(' ');
-      },
-      set className(val) {
-        classes.clear();
-        for (const name of String(val).split(/\s+/)) {
-          if (name) classes.add(name);
-        }
-      },
-      setAttribute(name, value) {
-        const str = String(value);
-        attrs.set(name, str);
-        if (name === 'class') el.className = str;
-      },
-      getAttribute(name) {
-        return attrs.get(name) ?? null;
-      },
-      removeAttribute(name) {
-        attrs.delete(name);
-      },
-      hasAttribute(name) {
-        return attrs.has(name);
-      },
-      append(...nodes) {
-        for (const node of nodes) {
-          node.parentElement = el;
-          el.children.push(node);
-        }
-      },
-      replaceChildren(...nodes) {
-        el.replaceChildrenCount += 1;
-        el.children = [];
-        el.append(...nodes);
-      },
-      addEventListener(type, fn) {
-        const list = listeners.get(type) ?? [];
-        list.push(fn);
-        listeners.set(type, list);
-      },
-      trigger(type, event = {}) {
-        const evt = {
-          stopPropagation() {},
-          preventDefault() {},
-          ...event,
-        };
-        for (const fn of listeners.get(type) ?? []) fn(evt);
-      },
-      querySelector(selector) {
-        const cls = selector.startsWith('.') ? selector.slice(1) : null;
-        for (const child of el.children) {
-          if (cls && child.classList.contains(cls)) return child;
-          const nested = child.querySelector(selector);
-          if (nested) return nested;
-        }
-        return null;
-      },
-      querySelectorAll() {
-        return [];
-      },
-      closest() {
-        return null;
-      },
-      focus() {},
-      getBoundingClientRect() {
-        return { width: 520, height: 520 };
-      },
-    };
-    return el;
-  }
-
-  const getById = (id) => {
-    let el = elementsById.get(id);
-    if (!el) {
-      el = makeStubEl('div', id);
-      elementsById.set(id, el);
-    }
-    return el;
-  };
-
-  const body = makeStubEl('body');
-  const documentElement = makeStubEl('html');
-  globalThis.document = {
-    body,
-    documentElement,
-    activeElement: body,
-    getElementById: getById,
-    createElement: (tag) => makeStubEl(tag),
-    createElementNS: (_ns, tag) => makeStubEl(tag),
-    addEventListener() {},
-    contains: () => true,
-  };
+  const { doc, byId, elements } = createMockDom();
+  globalThis.document = doc;
   globalThis.window = {
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
   };
 
   const resetReplaceCounters = () => {
-    for (const el of elementsById.values()) {
+    for (const el of byId.values()) {
       el.replaceChildrenCount = 0;
     }
   };
@@ -309,13 +998,16 @@ test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, a
       triggeredEvents: new Set(),
     });
 
-    const modal = getById('district-map-modal');
-    const transitLayer = getById('modal-map-transit');
-    const landmarksLayer = getById('modal-map-landmarks');
-    const districtSelect = getById('journal-district-filter');
-    const journalList = getById('journal-list');
-    const visitorsList = getById('modal-visitors-list');
-    const routeWaypoint = getById('route-waypoint');
+    const {
+      modal,
+      modalTransit: transitLayer,
+      modalLandmarks: landmarksLayer,
+      districtSelect,
+      journalList,
+      visitorsList,
+      routeWaypoint,
+      detailWaypoint,
+    } = elements;
 
     assert.ok(transitLayer.children.length > 0, 'expected transit pins to be rendered');
     assert.ok(landmarksLayer.children.length > 0, 'expected landmark pins to be rendered');
@@ -324,8 +1016,8 @@ test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, a
     const initialLandmarkPins = [...landmarksLayer.children];
 
     // Select a landmark pin and set it as the active waypoint so both paths are exercised.
-    initialLandmarkPins[0].trigger('click');
-    getById('map-detail-waypoint').trigger('click');
+    initialLandmarkPins[0].click();
+    detailWaypoint.click();
     const enPinLabel = initialLandmarkPins[0].querySelector('.pin-label').textContent;
     const enPinAria = initialLandmarkPins[0].getAttribute('aria-label');
     const enWaypointText = routeWaypoint.textContent;
@@ -358,14 +1050,14 @@ test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, a
     assert.equal(districtSelect.replaceChildrenCount, 0, 'hidden district filter must be skipped');
     assert.equal(journalList.replaceChildrenCount, 0, 'hidden journal list must be skipped');
     assert.equal(visitorsList.replaceChildrenCount, 0, 'hidden visitors list must be skipped');
-    for (const [id, el] of elementsById) {
+    for (const [id, el] of byId) {
       assert.ok(
         el.replaceChildrenCount <= 1,
         `expected at most 1 replaceChildren() on #${id} when modal is hidden, got ${el.replaceChildrenCount}`,
       );
     }
 
-    // 2. Modal open: static pins still preserved, active containers rebuild at most once.
+    // 2. Modal open: static pins and keyed sidebars preserved in place, active containers cap replaceChildren <= 1.
     modal.hidden = false;
     resetReplaceCounters();
     setLocale('en');
@@ -379,9 +1071,17 @@ test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, a
     assert.equal(initialLandmarkPins[0].getAttribute('aria-label'), enPinAria);
     assert.equal(routeWaypoint.textContent, enWaypointText);
     assert.equal(districtSelect.replaceChildrenCount, 1);
-    assert.equal(journalList.replaceChildrenCount, 1);
-    assert.equal(visitorsList.replaceChildrenCount, 1);
-    for (const [id, el] of elementsById) {
+    assert.equal(
+      journalList.replaceChildrenCount,
+      0,
+      'journal list uses keyed reconciliation without replaceChildren()',
+    );
+    assert.equal(
+      visitorsList.replaceChildrenCount,
+      0,
+      'visitors list uses keyed reconciliation without replaceChildren()',
+    );
+    for (const [id, el] of byId) {
       assert.ok(
         el.replaceChildrenCount <= 1,
         `expected at most 1 replaceChildren() on #${id} when modal is open, got ${el.replaceChildrenCount}`,

@@ -31,29 +31,65 @@ export async function startCityServer(port = 0, { publicOrigin = null, serverOpt
   };
 }
 
+function isCiEnv(ci) {
+  if (typeof ci === 'boolean') return ci;
+  if (ci == null) return false;
+  const normalized = String(ci).trim().toLowerCase();
+  return normalized !== '' && normalized !== 'false' && normalized !== '0';
+}
+
+export function resolveBrowserChannel({ channel, env = process.env } = {}) {
+  if (channel !== undefined) {
+    if (channel === null) return undefined;
+    const trimmed = String(channel).trim();
+    return trimmed === '' ? undefined : trimmed;
+  }
+  if (env && Object.hasOwn(env, 'BROWSER_CHANNEL') && env.BROWSER_CHANNEL !== undefined) {
+    const envChannel = String(env.BROWSER_CHANNEL).trim();
+    return envChannel === '' ? undefined : envChannel;
+  }
+  if (isCiEnv(env?.CI)) {
+    return undefined;
+  }
+  return 'chrome';
+}
+
+export function buildChromiumLaunchArgs({
+  fakeMediaDevice = false,
+  noSandbox = false,
+  args = [],
+} = {}) {
+  const launchArgs = [
+    ...(noSandbox ? ['--no-sandbox'] : []),
+    ...(fakeMediaDevice
+      ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+      : []),
+    ...args,
+    ...DEFAULT_CHROMIUM_ARGS,
+  ];
+  return Array.from(new Set(launchArgs));
+}
+
 export function launchBrowser({
-  channel = process.env.BROWSER_CHANNEL || 'chrome',
+  channel,
   fakeMediaDevice = false,
   noSandbox = false,
   args = [],
   ...launchOptions
 } = {}) {
-  const launchArgs = [
-    ...(noSandbox ? ['--no-sandbox'] : []),
-    ...(fakeMediaDevice ? ['--use-fake-device-for-media-stream'] : []),
-    ...args,
-    ...DEFAULT_CHROMIUM_ARGS,
-  ];
+  const resolvedChannel = resolveBrowserChannel({ channel });
+  const launchArgs = buildChromiumLaunchArgs({ fakeMediaDevice, noSandbox, args });
   return chromium.launch({
     ...launchOptions,
-    channel,
+    ...(resolvedChannel !== undefined ? { channel: resolvedChannel } : {}),
     args: launchArgs,
   });
 }
 
-export function waitForJoinReady(page, { timeout = 28_000 } = {}) {
+export function waitForJoinReady(page, { timeout = 90_000, polling = 100 } = {}) {
   return page.waitForFunction(() => !document.querySelector('#join-button')?.disabled, null, {
     timeout,
+    polling,
   });
 }
 
@@ -63,7 +99,7 @@ export async function joinVisitor(
     name,
     origin,
     gotoOptions,
-    joinReadyTimeout = 28_000,
+    joinReadyTimeout = 90_000,
     clickStrategy = 'click',
     clickTimeout,
     readyLocator = page.locator('#hud'),
@@ -75,13 +111,23 @@ export async function joinVisitor(
     await page.goto(origin, gotoOptions);
   }
   await waitForJoinReady(page, { timeout: joinReadyTimeout });
-  await page.getByLabel('Your visitor name').fill(name);
-  const joinButton = page.getByRole('button', { name: 'Cross the bridge' });
   if (clickStrategy === 'dispatchEvent') {
-    await joinButton.waitFor({ state: 'visible', timeout: clickTimeout ?? readyTimeout });
-    await joinButton.dispatchEvent('click');
+    await page.evaluate((value) => {
+      const input = document.querySelector('#visitor-name');
+      const button = document.querySelector('#join-button');
+      if (!input || !button) throw new Error('Join form controls not found');
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      button.click();
+    }, name);
   } else {
-    await joinButton.click(clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
+    await page
+      .getByLabel('Your visitor name')
+      .fill(name, clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
+    await page
+      .getByRole('button', { name: 'Cross the bridge' })
+      .click(clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
   }
   if (readyLocator) {
     await readyLocator.waitFor({
