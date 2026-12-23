@@ -6,6 +6,10 @@ import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const hudRoomSwitcherSrc = fs.readFileSync(
+  new URL('../src/hud-room-switcher.js', import.meta.url),
+  'utf8',
+);
 
 function createMockElement(tag, id = '') {
   const attrs = new Map();
@@ -129,11 +133,12 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
   assert.match(indexHtml, /id="hud-room-status"[^>]*role="status"/);
 });
 
-test('src/main.js registers room-switcher overlay, gates occupancy polling, and exposes switchRoom', () => {
+test('src/main.js registers room-switcher overlay, gates occupancy polling, and promotes switched room sockets', () => {
   assert.match(mainSrc, /overlayManager\.register\('room-switcher'/);
   assert.match(mainSrc, /function shouldPollRoomOccupancy\(\)/);
-  assert.match(mainSrc, /function switchRoom\(nextRoomId/);
+  assert.match(mainSrc, /function promoteRoomSocket\(/);
   assert.match(mainSrc, /voice\.rebind\(connection\)/);
+  assert.match(hudRoomSwitcherSrc, /function switchRoom\(nextRoomId/);
 });
 
 test('EN and KO locale dictionaries include all HUD room switcher strings', () => {

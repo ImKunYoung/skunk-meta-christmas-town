@@ -86,7 +86,6 @@ import {
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
-import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 import {
@@ -632,10 +631,8 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
-let pendingRoomSwitch = null;
 let hudRoomController = null;
 let hudRoomInitPromise = null;
-let roomSwitchToken = 0;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let rosterRefreshTimer = null;
@@ -839,6 +836,28 @@ function applyLocale() {
   }
 }
 
+function setRoomSlugErrorState({ input, errorEl, message }) {
+  if (message) {
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    }
+    if (input) {
+      input.setAttribute('aria-invalid', 'true');
+      if (errorEl?.id) input.setAttribute('aria-describedby', errorEl.id);
+    }
+    return;
+  }
+  if (errorEl) {
+    errorEl.hidden = true;
+    errorEl.textContent = '';
+  }
+  if (input) {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  }
+}
+
 function formatRoomName(roomId) {
   if (!roomId || roomId === DEFAULT_ROOM_ID) return t('room.mainName');
   if (isOverflowRoomId(roomId)) {
@@ -867,12 +886,19 @@ function ensureHudRoomSwitcher() {
         titleEl: hudRoomPopoverTitle,
         formatRoomName,
         findNextOpenOverflowRoom,
-        onSwitchRoom: (roomId, opts) => void switchRoom(roomId, opts),
+        onCancelReconnect: () => reconnect.cancel(),
+        onClosePopover: () =>
+          overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+        onPromoteSocket: promoteRoomSocket,
+        onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+        onShowToast: showToast,
+        onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
         getState: () => ({
+          hasSelf: Boolean(self),
+          sessionName,
           activeRoomId,
           roomSummary,
           roomFetchFailed,
-          pendingTargetRoomId: pendingRoomSwitch?.targetRoomId ?? null,
         }),
       });
       return hudRoomController;
@@ -913,13 +939,22 @@ function findNextOpenOverflowRoom(summary) {
   return null;
 }
 
-const roomChipReconciler = createRoomChipReconciler({
-  roomList,
-  focusFallback: roomSwitcherSummary,
-  onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
-  formatRoomName,
-  getFullLabel: () => t('room.chipFull'),
-});
+let roomChipReconciler = null;
+
+async function ensureRoomChipReconciler() {
+  if (roomChipReconciler) return roomChipReconciler;
+  const { createRoomChipReconciler } = await import('./room-switcher.js');
+  if (!roomChipReconciler) {
+    roomChipReconciler = createRoomChipReconciler({
+      roomList,
+      focusFallback: roomSwitcherSummary,
+      onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
+      formatRoomName,
+      getFullLabel: () => t('room.chipFull'),
+    });
+  }
+  return roomChipReconciler;
+}
 
 function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
@@ -1027,7 +1062,7 @@ function renderRoomOccupancy() {
   if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
     chipRooms.push(nextOverflow);
   }
-  roomChipReconciler.render(chipRooms, activeRoomId);
+  if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
   hudRoomController?.render();
 }
 
@@ -1040,7 +1075,10 @@ function shouldPollRoomOccupancy() {
 async function fetchRoomOccupancy() {
   if (!shouldPollRoomOccupancy()) return;
   try {
-    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    const [res] = await Promise.all([
+      fetch('/api/rooms', { cache: 'no-store' }),
+      !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
+    ]);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
@@ -2626,14 +2664,14 @@ overlayManager.register('room-switcher', {
   isDetails: true,
   onOpen: () => {
     void ensureHudRoomSwitcher().then((ctrl) => {
-      if (!pendingRoomSwitch) ctrl?.clearError();
+      if (!ctrl?.isSwitching()) ctrl?.clearError();
       ctrl?.render();
     });
     startOccupancyPolling({ immediate: true });
   },
   onClose: () => {
     stopOccupancyPolling();
-    if (!pendingRoomSwitch) hudRoomController?.clearError();
+    if (!hudRoomController?.isSwitching()) hudRoomController?.clearError();
   },
 });
 
@@ -3788,39 +3826,26 @@ function arrive(packet, options = false) {
     status: normalizePresenceStatus(packet.self?.status),
     afk: Boolean(packet.self?.afk),
   };
-  if (isRoomSwitch) {
-    quietMode = preservedQuietMode;
-    self.quietMode = preservedQuietMode;
-    if (preservedMicActive) {
-      self.mic = true;
-    }
-    if (Array.isArray(packet.blockedIds)) {
-      for (const blockedId of packet.blockedIds) {
-        if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
-          blockedPeers.add(blockedId);
-        }
-      }
-    }
-    if (socket?.readyState === WebSocket.OPEN) {
-      if (quietMode) {
-        socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
-      }
-      if (preservedMicActive) {
-        socket.send(JSON.stringify({ type: 'mic', enabled: true }));
-      }
-      for (const blockedId of blockedPeers) {
-        socket.send(JSON.stringify({ type: 'block_peer', targetId: blockedId, blocked: true }));
-      }
-    }
-  } else {
+  if (!isRoomSwitch) {
     quietMode = Boolean(self.quietMode);
     blockedPeers.clear();
-    if (Array.isArray(packet.blockedIds)) {
-      for (const blockedId of packet.blockedIds) {
-        if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
-          blockedPeers.add(blockedId);
-        }
+  } else {
+    quietMode = preservedQuietMode;
+    self.quietMode = preservedQuietMode;
+    if (preservedMicActive) self.mic = true;
+  }
+  if (Array.isArray(packet.blockedIds)) {
+    for (const blockedId of packet.blockedIds) {
+      if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
+        blockedPeers.add(blockedId);
       }
+    }
+  }
+  if (isRoomSwitch && socket?.readyState === WebSocket.OPEN) {
+    if (quietMode) socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
+    if (preservedMicActive) socket.send(JSON.stringify({ type: 'mic', enabled: true }));
+    for (const blockedId of blockedPeers) {
+      socket.send(JSON.stringify({ type: 'block_peer', targetId: blockedId, blocked: true }));
     }
   }
   voice?.setQuietMode?.(quietMode);
@@ -3868,22 +3893,8 @@ function arrive(packet, options = false) {
     world.setYaw(self.angle);
     hideConnectionBanner();
     overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
-    hudRoomController?.clearInput();
-    hudRoomController?.clearError();
-    updateHudRoomBadge();
+    hudRoomController?.handleRoomSwitched({ roomId: activeRoomId, autoOverflowed });
     districtMap?.syncVisitors();
-    const roomTitle = formatRoomName(activeRoomId);
-    if (autoOverflowed) {
-      showToast(
-        t('toast.overflowJoinedTitle', { room: roomTitle }),
-        t('toast.overflowJoinedDetail'),
-      );
-    } else {
-      showToast(t('toast.roomSwitchedTitle', { room: roomTitle }), t('toast.roomSwitchedDetail'));
-    }
-    announcer.announcePolite(t('toast.roomSwitchedTitle', { room: roomTitle }), {
-      dedupeKey: 'room-switch',
-    });
   } else if (!isReconnect) {
     void ensureHudRoomSwitcher();
     updateHudRoomBadge();
@@ -3952,73 +3963,17 @@ function showMic(state, message = '', messageKey = null) {
   }
 }
 
-function closeSocketGracefully(ws, sendLeave = false) {
-  if (!ws) return;
-  if (sendLeave && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'leave' }));
-  }
-  if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-    ws.close(1000);
-  }
-}
-
-function cancelPendingRoomSwitch() {
-  const pending = pendingRoomSwitch;
-  pendingRoomSwitch = null;
-  if (pending?.socket && pending.socket !== socket) {
-    closeSocketGracefully(pending.socket, false);
-  }
-  hudRoomController?.renderStatus();
-}
-
 function disconnectSocket(sendLeave = false) {
-  cancelPendingRoomSwitch();
+  hudRoomController?.cancelPendingSwitch();
   const current = socket;
   socket = undefined;
-  closeSocketGracefully(current, sendLeave);
-}
-
-function switchRoom(nextRoomId, { clearCustomInput = false } = {}) {
-  if (!self || !sessionName) return false;
-  const normalized = normalizeRoomId(nextRoomId);
-  if (!normalized) {
-    hudRoomController?.setError({ key: 'room.customInvalid' });
-    return false;
+  if (!current) return;
+  if (sendLeave && current.readyState === WebSocket.OPEN) {
+    current.send(JSON.stringify({ type: 'leave' }));
   }
-  hudRoomController?.clearError();
-  if (clearCustomInput) hudRoomController?.clearInput();
-  if (normalized === activeRoomId) {
-    cancelPendingRoomSwitch();
-    overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
-    return true;
+  if (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING) {
+    current.close(1000);
   }
-  if (roomSummary && !isAutoOverflowRoom(normalized)) {
-    const target = roomSummary.rooms.find((r) => r.id === normalized);
-    if (target && target.players >= target.capacity) {
-      hudRoomController?.setError({
-        key: 'room.customFullNotice',
-        vars: {
-          room: formatRoomName(normalized),
-          players: target.players,
-          capacity: target.capacity,
-        },
-      });
-      return false;
-    }
-  }
-  cancelPendingRoomSwitch();
-  reconnect.cancel();
-  roomSwitchToken += 1;
-  const token = roomSwitchToken;
-  pendingRoomSwitch = { targetRoomId: normalized, socket: null, token };
-  hudRoomController?.renderStatus();
-  connectRoom(sessionName, {
-    isReconnect: false,
-    isRoomSwitch: true,
-    targetRoomId: normalized,
-    switchToken: token,
-  });
-  return true;
 }
 
 const reconnect = createReconnectController({
@@ -4275,56 +4230,51 @@ function ensurePrejoinVoice() {
   return initVoiceForConnection(null, { prejoin: true });
 }
 
-function connectRoom(
-  name,
-  { isReconnect = false, isRoomSwitch = false, targetRoomId = null, switchToken = 0 } = {},
-) {
-  const roomIdForUrl = isRoomSwitch ? targetRoomId : activeRoomId;
-  if (!isReconnect && !isRoomSwitch) {
+function promoteRoomSocket(connection, targetRoomId, packet) {
+  const previousSocket = socket;
+  socket = connection;
+  resumeToken = null;
+  requestedRoomOnJoin = targetRoomId;
+  activeRoomId = targetRoomId;
+  syncRoomUrl(activeRoomId);
+  if (previousSocket && previousSocket !== connection) {
+    if (previousSocket.readyState === WebSocket.OPEN) {
+      previousSocket.send(JSON.stringify({ type: 'leave' }));
+    }
+    if (
+      previousSocket.readyState === WebSocket.OPEN ||
+      previousSocket.readyState === WebSocket.CONNECTING
+    ) {
+      previousSocket.close(1000);
+    }
+  }
+  bindRoomSocketEvents(connection);
+  if (voice) voice.rebind(connection);
+  else void initVoiceForConnection(connection);
+  updateVoiceButton();
+  reconnect.markConnected();
+  arrive(packet, { isReconnect: false, isRoomSwitch: true });
+}
+
+function connectRoom(name, { isReconnect = false } = {}) {
+  if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
   }
   const wsUrl = new URL('/room', window.location.href);
-  if (roomIdForUrl && roomIdForUrl !== DEFAULT_ROOM_ID) {
-    wsUrl.searchParams.set('room', roomIdForUrl);
+  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
+    wsUrl.searchParams.set('room', activeRoomId);
   }
   const connection = new WebSocket(wsUrl.href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
-  if (isRoomSwitch) {
-    if (pendingRoomSwitch && pendingRoomSwitch.token === switchToken) {
-      pendingRoomSwitch.socket = connection;
-    }
+  socket = connection;
+  if (voice) {
+    voice.rebind(connection);
   } else {
-    socket = connection;
-    if (voice) {
-      voice.rebind(connection);
-    } else {
-      void initVoiceForConnection(connection);
-    }
-    updateVoiceButton();
+    void initVoiceForConnection(connection);
   }
-
-  const isPendingSwitch = () =>
-    isRoomSwitch &&
-    connection !== socket &&
-    pendingRoomSwitch?.token === switchToken &&
-    pendingRoomSwitch.socket === connection;
-  const failRoomSwitch = (rawMessage = null) => {
-    pendingRoomSwitch = null;
-    hudRoomController?.setError(rawMessage ? { rawMessage } : { key: 'room.switchFailed' });
-    hudRoomController?.renderStatus();
-    if (hudRoomSwitcher?.open) void fetchRoomOccupancy();
-    else showToast(t('room.switchSummary'), rawMessage || t('room.switchFailed'));
-  };
+  updateVoiceButton();
 
   connection.addEventListener('open', () => {
-    if (isRoomSwitch && connection !== socket) {
-      if (!isPendingSwitch()) {
-        connection.close();
-        return;
-      }
-      connection.send(JSON.stringify({ type: 'join', name }));
-      return;
-    }
     if (connection !== socket) {
       connection.close();
       return;
@@ -4337,11 +4287,11 @@ function connectRoom(
     connection.send(JSON.stringify(payload));
   });
 
+  bindRoomSocketEvents(connection, { isReconnect });
+}
+
+function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
   connection.addEventListener('close', () => {
-    if (isPendingSwitch()) {
-      failRoomSwitch();
-      return;
-    }
     if (connection !== socket) return;
     socket = undefined;
     if (!self) {
@@ -4353,31 +4303,6 @@ function connectRoom(
   });
 
   connection.addEventListener('message', (event) => {
-    if (isRoomSwitch && connection !== socket) {
-      if (!isPendingSwitch() || event.data instanceof ArrayBuffer) return;
-      const packet = JSON.parse(event.data);
-      if (packet.type === 'welcome') {
-        const previousSocket = socket;
-        pendingRoomSwitch = null;
-        socket = connection;
-        resumeToken = null;
-        requestedRoomOnJoin = roomIdForUrl;
-        activeRoomId = roomIdForUrl;
-        syncRoomUrl(activeRoomId);
-        if (previousSocket && previousSocket !== connection) {
-          closeSocketGracefully(previousSocket, true);
-        }
-        if (voice) voice.rebind(connection);
-        else void initVoiceForConnection(connection);
-        updateVoiceButton();
-        reconnect.markConnected();
-        arrive(packet, { isReconnect: false, isRoomSwitch: true });
-      } else if (packet.type === 'error') {
-        connection.close();
-        failRoomSwitch(packet.message || null);
-      }
-      return;
-    }
     if (connection !== socket) return;
     if (event.data instanceof ArrayBuffer) {
       voice?.receive(event.data);
