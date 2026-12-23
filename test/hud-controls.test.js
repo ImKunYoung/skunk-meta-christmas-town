@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createHudOverlayManager, createShortcutDispatcher } from '../src/hud-controls.js';
 
@@ -256,7 +257,7 @@ test('overlay manager dismisses on Escape (restoring trigger focus) and outside 
   manager.destroy();
 });
 
-test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic mute, and restricts Tab to canvas focus', () => {
+test('shortcut dispatcher enforces Keys off, routes KeyM to map, KeyV to mic mute, KeyQ to action cycling, and never intercepts Tab', () => {
   const canvas = createMockElement('canvas', { id: 'world' });
   const hudButton = createMockElement('button', { id: 'audio-toggle', interactive: true });
   const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
@@ -265,9 +266,8 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   let pointerLocked = false;
   let overlayOpen = false;
   let mapOpen = false;
-  let riding = false;
   let actionCount = 2;
-  let activeAction = true;
+  const activeAction = true;
   const calls = [];
   const heldKeys = new Set();
 
@@ -298,9 +298,7 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
       return docState.activeElement === canvas || pointerLocked;
     },
     isCharacterShortcutsEnabled: () => shortcutsEnabled,
-    isCanvasFocusedOrLocked: () => docState.activeElement === canvas || pointerLocked,
     overlayManager,
-    isRiding: () => riding,
     getActionCount: () => actionCount,
     cycleAction: (dir) => calls.push(`cycle:${dir}`),
     emoteKeys: { Digit1: 'wave', Digit2: 'clap', Digit3: 'cheer', Digit4: 'heart' },
@@ -334,7 +332,7 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
     isHudFocused: () => docState.activeElement === hudButton,
   });
 
-  // With canvas focus and Keys on: KeyV mutes mic, Digit1 emotes, KeyE interacts, KeyW moves, KeyM toggles map
+  // With canvas focus and Keys on: KeyV mutes mic, Digit1 emotes, KeyE interacts, KeyW moves, KeyQ cycles
   docState.activeElement = canvas;
   const vEv = makeKeyEvent({ code: 'KeyV', key: 'v', target: canvas });
   assert.equal(dispatch(vEv), true);
@@ -351,10 +349,29 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   assert.equal(dispatch(wEv), true);
   assert.equal(heldKeys.has('KeyW'), true);
 
-  // Tab cycles actions when canvas has focus and no overlay is open
+  // KeyQ cycles forward and Shift+Q cycles backward when actionCount >= 2
+  const qCanvas = makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas });
+  assert.equal(dispatch(qCanvas), true);
+  assert.equal(qCanvas.defaultPrevented, true);
+
+  const shiftQCanvas = makeKeyEvent({
+    code: 'KeyQ',
+    key: 'Q',
+    shiftKey: true,
+    target: canvas,
+  });
+  assert.equal(dispatch(shiftQCanvas), true);
+  assert.equal(shiftQCanvas.defaultPrevented, true);
+
+  // KeyQ ignores key repeat
+  const repeatQ = makeKeyEvent({ code: 'KeyQ', key: 'q', repeat: true, target: canvas });
+  assert.equal(dispatch(repeatQ), false);
+  assert.equal(repeatQ.defaultPrevented, false);
+
+  // Tab and Shift+Tab are NEVER intercepted even when canvas has focus and multiple actions exist
   const tabCanvas = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
-  assert.equal(dispatch(tabCanvas), true);
-  assert.equal(tabCanvas.defaultPrevented, true);
+  assert.equal(dispatch(tabCanvas), false);
+  assert.equal(tabCanvas.defaultPrevented, false);
 
   const shiftTabCanvas = makeKeyEvent({
     code: 'Tab',
@@ -362,8 +379,8 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
     shiftKey: true,
     target: canvas,
   });
-  assert.equal(dispatch(shiftTabCanvas), true);
-  assert.equal(shiftTabCanvas.defaultPrevented, true);
+  assert.equal(dispatch(shiftTabCanvas), false);
+  assert.equal(shiftTabCanvas.defaultPrevented, false);
 
   assert.deepEqual(calls, ['mic-toggle', 'emote:wave', 'interact', 'cycle:1', 'cycle:-1']);
   calls.length = 0;
@@ -384,20 +401,30 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   assert.equal(dispatch(tabHud), false);
   assert.equal(tabHud.defaultPrevented, false);
 
-  // Single-key shortcuts do NOT fire when focus sits on a HUD button
-  for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyM', 'KeyV', 'KeyE', 'KeyW']) {
+  // Single-key shortcuts (including KeyQ) do NOT fire when focus sits on a HUD button
+  for (const code of [
+    'Digit1',
+    'Digit2',
+    'Digit3',
+    'Digit4',
+    'KeyM',
+    'KeyV',
+    'KeyE',
+    'KeyQ',
+    'KeyW',
+  ]) {
     const ev = makeKeyEvent({ code, target: hudButton });
     assert.equal(dispatch(ev), false, `${code} must not fire on HUD button focus`);
     assert.equal(ev.defaultPrevented, false);
   }
   assert.deepEqual(calls, []);
 
-  // Tab does NOT preventDefault when an overlay is open even if canvas had focus
+  // KeyQ does NOT fire when an overlay is open even if canvas had focus
   docState.activeElement = canvas;
   overlayOpen = true;
-  const tabOverlay = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
-  assert.equal(dispatch(tabOverlay), false);
-  assert.equal(tabOverlay.defaultPrevented, false);
+  const qOverlay = makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas });
+  assert.equal(dispatch(qOverlay), false);
+  assert.equal(qOverlay.defaultPrevented, false);
 
   // Escape closes active overlay without releasing look
   const escOverlay = makeKeyEvent({ key: 'Escape', code: 'Escape', target: canvas });
@@ -412,7 +439,7 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   assert.deepEqual(calls, ['release-look']);
   calls.length = 0;
 
-  // Keys off blocks Digit1-4, KeyM, KeyV, KeyE, and WASD even with canvas focus
+  // Keys off blocks Digit1-4, KeyM, KeyV, KeyE, KeyQ, and WASD even with canvas focus
   shortcutsEnabled = false;
   heldKeys.clear();
   for (const code of [
@@ -423,6 +450,7 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
     'KeyM',
     'KeyV',
     'KeyE',
+    'KeyQ',
     'KeyW',
     'KeyA',
     'KeyS',
@@ -435,20 +463,54 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map and KeyV to mic 
   assert.deepEqual(calls, []);
   assert.equal(heldKeys.size, 0);
 
-  // Tab still works with pointerLockElement === canvas when no overlay is open
+  // With pointer lock and Keys on, KeyQ cycles actions while Tab remains unintercepted
+  shortcutsEnabled = true;
   docState.activeElement = hudButton;
   pointerLocked = true;
   const tabLocked = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
-  assert.equal(dispatch(tabLocked), true);
-  assert.equal(tabLocked.defaultPrevented, true);
-  assert.deepEqual(calls, ['cycle:1']);
+  assert.equal(dispatch(tabLocked), false);
+  assert.equal(tabLocked.defaultPrevented, false);
 
-  // Riding disables Tab cycling
-  riding = true;
-  actionCount = 2;
-  activeAction = true;
-  const tabRiding = makeKeyEvent({ code: 'Tab', key: 'Tab', target: canvas });
-  assert.equal(dispatch(tabRiding), false);
+  const qLocked = makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas });
+  assert.equal(dispatch(qLocked), true);
+  assert.equal(qLocked.defaultPrevented, true);
+  assert.deepEqual(calls, ['cycle:1']);
+  calls.length = 0;
+
+  // KeyQ does not fire when fewer than 2 action candidates exist
+  actionCount = 1;
+  const qSingle = makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas });
+  assert.equal(dispatch(qSingle), false);
+  assert.equal(qSingle.defaultPrevented, false);
+  assert.deepEqual(calls, []);
+});
+
+test('prompt markup exposes always-mounted polite status region and aligns #spot-cycle label in name', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  // #prompt-status must be mounted inside #prompt-stack without hidden
+  const stackMatch = html.match(
+    /<div id="prompt-stack"[^>]*>([\s\S]*?)<\/div>\s*<div class="emote-bar/,
+  );
+  assert.ok(stackMatch, 'Expected #prompt-stack container in index.html');
+  const statusMatch = stackMatch[1].match(/<div\b[^>]*id="prompt-status"[^>]*>/);
+  assert.ok(statusMatch, 'Expected #prompt-status inside #prompt-stack');
+  assert.match(statusMatch[0], /\bclass="sr-only"/);
+  assert.match(statusMatch[0], /\brole="status"/);
+  assert.match(statusMatch[0], /\baria-live="polite"/);
+  assert.match(statusMatch[0], /\baria-atomic="true"/);
+  assert.doesNotMatch(statusMatch[0], /\bhidden\b/);
+
+  // #spot-cycle must derive its accessible name from visible text (no static aria-label override)
+  const cycleMatch = html.match(/<button\b[^>]*id="spot-cycle"[^>]*>/);
+  assert.ok(cycleMatch, 'Expected #spot-cycle button in index.html');
+  assert.doesNotMatch(cycleMatch[0], /\baria-label=/);
+  assert.doesNotMatch(cycleMatch[0], /\bdata-i18n-aria-label=/);
+
+  // .sr-only utility class must exist and empty .prompt-stack must not use display: none
+  assert.match(css, /\.sr-only\s*\{/);
+  assert.doesNotMatch(css, /\.prompt-stack:not\(:has\([^)]*\)\)\s*\{\s*display:\s*none;/);
 });
 
 test('controls-help overlay enforces mutual exclusion with audio-settings and district-map and restores focus on Escape', () => {
@@ -636,9 +698,10 @@ test('shortcut dispatcher binds ? and H to toggle controls-help, respects editab
   assert.equal(qOpen.defaultPrevented, true);
   assert.equal(helpOpen, true);
 
-  // While controls-help is open, world shortcuts and KeyM/Tab are blocked
+  // While controls-help is open, world shortcuts and KeyM/KeyQ/Tab are blocked
   for (const ev of [
     makeKeyEvent({ code: 'KeyM', key: 'm', target: helpClose }),
+    makeKeyEvent({ code: 'KeyQ', key: 'q', target: helpClose }),
     makeKeyEvent({ code: 'KeyV', key: 'v', target: helpClose }),
     makeKeyEvent({ code: 'KeyE', key: 'e', target: helpClose }),
     makeKeyEvent({ code: 'KeyW', key: 'w', target: helpClose }),

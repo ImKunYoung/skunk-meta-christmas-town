@@ -210,7 +210,7 @@ export function createHudOverlayManager({
 
 /**
  * Unified keyboard shortcut dispatcher for world navigation, interactions,
- * emotes, district map (M), microphone mute (V), Tab action cycling, and Escape.
+ * emotes, district map (M), microphone mute (V), Q action cycling, and Escape.
  */
 export function createShortcutDispatcher({
   isInWorld,
@@ -218,9 +218,7 @@ export function createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled,
-  isCanvasFocusedOrLocked,
   overlayManager,
-  isRiding,
   getActionCount,
   cycleAction,
   emoteKeys,
@@ -296,14 +294,8 @@ export function createShortcutDispatcher({
 
     if (isDistrictMapOpen() || isControlsHelpOpen()) return false;
 
-    if (event.code === 'Tab') {
-      if (
-        !hasShortcutModifier(event) &&
-        !overlayManager.hasOpenOverlay() &&
-        !isRiding() &&
-        getActionCount() >= 2 &&
-        isCanvasFocusedOrLocked()
-      ) {
+    if (event.code === 'KeyQ') {
+      if (!event.repeat && getActionCount() >= 2 && canUseCharacterShortcuts(event)) {
         event.preventDefault();
         cycleAction(event.shiftKey ? -1 : 1);
         return true;
