@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
-import { setLocale, t } from '../src/i18n.js';
+import { localizeEvent, localizeSpot, localizeStation, setLocale, t } from '../src/i18n.js';
 
 function createMockElement(tagName, { id = '', ns = null } = {}) {
   const attrs = new Map();
@@ -160,7 +160,11 @@ function createMockElement(tagName, { id = '', ns = null } = {}) {
       for (const fn of listeners.get(ev.type) ?? []) fn(ev);
       return ev;
     },
-    focus() {},
+    focus() {
+      if (globalThis.document) {
+        globalThis.document.activeElement = el;
+      }
+    },
     getBoundingClientRect() {
       return { width: 400, height: 400 };
     },
@@ -224,6 +228,9 @@ function setupDistrictMapHarness({
 
   register('button', 'map-tab-journal');
   register('button', 'map-tab-visitors');
+  register('input', 'map-search');
+  const mapSearchClear = register('button', 'map-search-clear');
+  mapSearchClear.hidden = true;
   register('div', 'map-panel-journal');
   register('div', 'map-panel-visitors');
   register('span', 'journal-landmark-count');
@@ -589,6 +596,227 @@ test('discoveryStatus and syncProgress update spot and event detail cards and jo
       detailMeta.querySelector('.detail-status').classList.contains('detail-status-discovered'),
     );
     assert.equal(byId.get('journal-event-count').textContent, `1 / ${events.length}`);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('cross-tab search updates tab counts, auto-switches without losing input focus, and restores totals on clear', () => {
+  const others = new Map([
+    [
+      'v-1',
+      { id: 'v-1', name: 'XochitlUniqueVisitor', color: '#ff9f1c', x: 10, north: 20, floor: 0.9 },
+    ],
+  ]);
+  const harness = setupDistrictMapHarness({ others });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+
+    const searchInput = byId.get('map-search');
+    const clearBtn = byId.get('map-search-clear');
+    const tabVisitors = byId.get('map-tab-visitors');
+    const tabJournal = byId.get('map-tab-journal');
+    const landmarksBtn = byId.get('journal-view-landmarks');
+    const eventsBtn = byId.get('journal-view-events');
+    const panelJournal = byId.get('map-panel-journal');
+    const panelVisitors = byId.get('map-panel-visitors');
+
+    // Initial total counts
+    assert.equal(tabVisitors.textContent, t('map.tabVisitors', { count: 2 }));
+    assert.equal(landmarksBtn.textContent, t('map.journalLandmarksCount', { count: spots.length }));
+    assert.equal(eventsBtn.textContent, t('map.journalEventsCount', { count: events.length }));
+
+    // Focus search input and search for a visitor name -> auto-switches to Visitors tab while keeping focus
+    searchInput.focus();
+    assert.equal(document.activeElement, searchInput);
+    searchInput.value = 'XochitlUniqueVisitor';
+    searchInput.dispatchEvent({ type: 'input' });
+
+    assert.equal(clearBtn.hidden, false);
+    assert.equal(tabVisitors.textContent, t('map.tabVisitors', { count: 1 }));
+    assert.equal(landmarksBtn.textContent, t('map.journalLandmarksCount', { count: 0 }));
+    assert.equal(eventsBtn.textContent, t('map.journalEventsCount', { count: 0 }));
+    assert.equal(panelVisitors.hidden, false);
+    assert.equal(panelJournal.hidden, true);
+    assert.equal(tabVisitors.getAttribute('aria-selected'), 'true');
+    assert.equal(document.activeElement, searchInput);
+
+    // Manually switching back to empty Journal tab shows cross-tab match hint
+    tabJournal.dispatchEvent({ type: 'click' });
+    const journalEmpty = byId.get('journal-list').querySelector('.journal-empty');
+    assert.ok(journalEmpty, 'expected empty hint in journal sidebar');
+    assert.equal(
+      journalEmpty.textContent,
+      t('map.searchNoMatchesOther', { targets: t('map.tabVisitors', { count: 1 }) }),
+    );
+
+    // Search for an event title that does not match any landmark -> auto-switches Journal to Events
+    const uniqueEvent = events.find((ev) => {
+      const title = localizeEvent(ev, 'en').title.toLowerCase();
+      return !spots.some((s) => localizeSpot(s, 'en').name.toLowerCase().includes(title));
+    });
+    assert.ok(uniqueEvent, 'expected an event whose title does not match any landmark');
+    const eventTitle = localizeEvent(uniqueEvent, 'en').title;
+
+    searchInput.focus();
+    searchInput.value = eventTitle;
+    searchInput.dispatchEvent({ type: 'input' });
+
+    assert.equal(panelJournal.hidden, false);
+    assert.equal(eventsBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(landmarksBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(document.activeElement, searchInput);
+
+    // Manually switching to Landmarks (0) while event query is active shows Events hint
+    landmarksBtn.dispatchEvent({ type: 'click' });
+    const landmarksEmpty = byId.get('journal-list').querySelector('.journal-empty');
+    assert.ok(landmarksEmpty);
+    assert.ok(landmarksEmpty.textContent.includes('Events ('));
+
+    // Switch to Visitors tab (0 matches) -> shows cross-tab hint for Events
+    tabVisitors.dispatchEvent({ type: 'click' });
+    const visitorsEmpty = byId.get('modal-visitors-list').querySelector('.journal-empty');
+    assert.ok(visitorsEmpty);
+    assert.ok(visitorsEmpty.textContent.includes('Events ('));
+
+    // Search for a landmark while on Visitors tab -> auto-switches to Journal Landmarks
+    const spotName = localizeSpot(spots[0], 'en').name;
+    searchInput.focus();
+    searchInput.value = spotName;
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(panelJournal.hidden, false);
+    assert.equal(landmarksBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(document.activeElement, searchInput);
+
+    // Clearing search restores total counts across all tabs/subtabs
+    clearBtn.dispatchEvent({ type: 'click' });
+    assert.equal(searchInput.value, '');
+    assert.equal(clearBtn.hidden, true);
+    assert.equal(tabVisitors.textContent, t('map.tabVisitors', { count: 2 }));
+    assert.equal(landmarksBtn.textContent, t('map.journalLandmarksCount', { count: spots.length }));
+    assert.equal(eventsBtn.textContent, t('map.journalEventsCount', { count: events.length }));
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('transit-only matches and journal-filter-hidden matches keep current tab and show localized hints', () => {
+  const allSpotIds = new Set(spots.map((s) => s.id));
+  const harness = setupDistrictMapHarness({ discoveredSpots: allSpotIds });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+    const searchInput = byId.get('map-search');
+    const panelJournal = byId.get('map-panel-journal');
+    const panelVisitors = byId.get('map-panel-visitors');
+    const landmarksBtn = byId.get('journal-view-landmarks');
+
+    // 1. Transit-only match: find a station name that matches no spot, event, or self visitor
+    const transitOnlyStation = allTransitPlatforms().find((p) => {
+      const name = localizeStation(p, 'en').toLowerCase();
+      return (
+        !spots.some((s) => localizeSpot(s, 'en').name.toLowerCase().includes(name)) &&
+        !events.some((e) => localizeEvent(e, 'en').title.toLowerCase().includes(name))
+      );
+    });
+    assert.ok(transitOnlyStation, 'expected a transit station name unique from spots and events');
+    const stationQuery = localizeStation(transitOnlyStation, 'en');
+
+    searchInput.focus();
+    searchInput.value = stationQuery;
+    searchInput.dispatchEvent({ type: 'input' });
+
+    // Stays on Journal Landmarks and displays transit match hint
+    assert.equal(panelJournal.hidden, false);
+    assert.equal(panelVisitors.hidden, true);
+    assert.equal(landmarksBtn.getAttribute('aria-pressed'), 'true');
+    const transitHint = byId.get('journal-list').querySelector('.journal-empty');
+    assert.ok(transitHint, 'expected transit match hint');
+    assert.match(transitHint.textContent, /transit station/i);
+
+    // 2. Journal filter (undiscoveredOnly) hiding matching landmarks keeps tab and shows filter hint
+    const toggle = byId.get('journal-undiscovered-only');
+    toggle.checked = true;
+    toggle.dispatchEvent({ type: 'change' });
+
+    const firstSpotName = localizeSpot(spots[0], 'en').name;
+    searchInput.value = firstSpotName;
+    searchInput.dispatchEvent({ type: 'input' });
+
+    assert.equal(panelJournal.hidden, false);
+    assert.equal(landmarksBtn.getAttribute('aria-pressed'), 'true');
+    const filteredHint = byId.get('journal-list').querySelector('.journal-empty');
+    assert.ok(filteredHint, 'expected filter-hidden hint');
+    assert.match(filteredHint.textContent, /hidden by your journal filters/i);
+
+    // Korean locale produces Korean hint
+    setLocale('ko');
+    map.refreshLocale();
+    const koHint = byId.get('journal-list').querySelector('.journal-empty');
+    assert.ok(koHint);
+    assert.match(koHint.textContent, /일지 필터/);
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('close() resets searchQuery, hides clear button, clears pin search classes, and restores counts on reopen', () => {
+  const others = new Map([
+    ['v-1', { id: 'v-1', name: 'Hector', color: '#ff9f1c', x: 10, north: 20, floor: 0.9 }],
+  ]);
+  const harness = setupDistrictMapHarness({ others });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+    const searchInput = byId.get('map-search');
+    const clearBtn = byId.get('map-search-clear');
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    const targetName = localizeSpot(spots[0], 'en').name;
+
+    searchInput.value = targetName;
+    searchInput.dispatchEvent({ type: 'input' });
+
+    assert.equal(clearBtn.hidden, false);
+    assert.ok(
+      landmarkPins.some((pin) => pin.classList.contains('is-dimmed')),
+      'expected non-matching pins to be dimmed while searching',
+    );
+    assert.ok(
+      landmarkPins.some((pin) => pin.classList.contains('is-search-match')),
+      'expected matching pin to carry is-search-match while searching',
+    );
+
+    // Close modal -> clears search state and pin classes
+    map.close();
+    assert.equal(searchInput.value, '');
+    assert.equal(clearBtn.hidden, true);
+    assert.ok(
+      landmarkPins.every((pin) => !pin.classList.contains('is-dimmed')),
+      'expected is-dimmed to be cleared on close',
+    );
+    assert.ok(
+      landmarkPins.every((pin) => !pin.classList.contains('is-search-match')),
+      'expected is-search-match to be cleared on close',
+    );
+
+    // Reopen modal -> counts and lists are completely unfiltered
+    map.open();
+    assert.equal(searchInput.value, '');
+    assert.equal(clearBtn.hidden, true);
+    assert.equal(byId.get('map-tab-visitors').textContent, t('map.tabVisitors', { count: 2 }));
+    assert.equal(
+      byId.get('journal-view-landmarks').textContent,
+      t('map.journalLandmarksCount', { count: spots.length }),
+    );
+    assert.equal(
+      byId.get('journal-view-events').textContent,
+      t('map.journalEventsCount', { count: events.length }),
+    );
   } finally {
     harness.cleanup();
   }

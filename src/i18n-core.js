@@ -385,11 +385,19 @@ export const MESSAGES = {
     'map.searchAria': 'Search map and sidebar',
     'map.searchClearAria': 'Clear search',
     'map.searchNoMatches': 'No entries match your search.',
+    'map.searchNoMatchesOther': 'No entries here. Matches in {targets}.',
+    'map.searchNoMatchesFilteredSingular':
+      'No entries match this filter. 1 matching entry is hidden by your journal filters.',
+    'map.searchNoMatchesFilteredPlural':
+      'No entries match this filter. {count} matching entries are hidden by your journal filters.',
+    'map.searchMatchTransitSingular': '1 transit station on the map',
+    'map.searchMatchTransitPlural': '{count} transit stations on the map',
     'map.searchResultsSingular': '1 entry matches your search.',
     'map.searchResultsPlural': '{count} entries match your search.',
     'map.searchClearedSingular': 'Search cleared. Showing 1 entry.',
     'map.searchClearedPlural': 'Search cleared. Showing {count} entries.',
     'map.visitorsNoMatches': 'No visitors match your search.',
+    'map.visitorsNoMatchesOther': 'No visitors match. Matches in {targets}.',
     'map.onlineVisitor': 'Online · Visitor',
     'map.here': 'Here',
     'map.category.cafes': 'Cafe',
@@ -844,11 +852,21 @@ export const MESSAGES = {
     'map.searchAria': '지도 및 목록 검색',
     'map.searchClearAria': '검색 지우기',
     'map.searchNoMatches': '검색과 일치하는 항목이 없습니다.',
+    'map.searchNoMatchesOther':
+      '이 탭에는 일치하는 항목이 없습니다. {targets}에서 일치하는 항목이 있습니다.',
+    'map.searchNoMatchesFilteredSingular':
+      '현재 필터와 일치하는 항목이 없습니다. 일치하는 항목 1개가 일지 필터에 의해 숨겨져 있습니다.',
+    'map.searchNoMatchesFilteredPlural':
+      '현재 필터와 일치하는 항목이 없습니다. 일치하는 항목 {count}개가 일지 필터에 의해 숨겨져 있습니다.',
+    'map.searchMatchTransitSingular': '지도 위 교통 정류장 1곳',
+    'map.searchMatchTransitPlural': '지도 위 교통 정류장 {count}곳',
     'map.searchResultsSingular': '검색과 일치하는 항목 1개.',
     'map.searchResultsPlural': '검색과 일치하는 항목 {count}개.',
     'map.searchClearedSingular': '검색을 지웠습니다. 항목 1개 표시 중.',
     'map.searchClearedPlural': '검색을 지웠습니다. 항목 {count}개 표시 중.',
     'map.visitorsNoMatches': '검색과 일치하는 방문자가 없습니다.',
+    'map.visitorsNoMatchesOther':
+      '일치하는 방문자가 없습니다. {targets}에서 일치하는 항목이 있습니다.',
     'map.onlineVisitor': '접속 중 · 방문자',
     'map.here': '현재 위치',
     'map.category.cafes': '카페',
