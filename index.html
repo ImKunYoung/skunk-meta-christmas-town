@@ -497,9 +497,9 @@
             </div>
 
             <aside class="map-sidebar" aria-label="Exploration journal and visitors" data-i18n-aria-label="map.sidebarAria">
-              <div class="map-sidebar-tabs" role="tablist">
-                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" data-i18n="map.tabJournal">Journal</button>
-                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors">Visitors (1)</button>
+              <div class="map-sidebar-tabs" role="tablist" aria-label="District map sidebar" data-i18n-aria-label="map.sidebarTabsAria">
+                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" tabindex="0" data-i18n="map.tabJournal">Journal</button>
+                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors" tabindex="-1">Visitors (1)</button>
               </div>
 
               <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">
