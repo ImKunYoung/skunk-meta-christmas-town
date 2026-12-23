@@ -919,13 +919,13 @@ async function districtTour({ includeExtras = true } = {}) {
   );
   assert.equal(
     arrivalRender.cityBatches,
-    73,
-    `expected 73 static city BatchedMesh draw-call objects, got ${arrivalRender.cityBatches}`,
+    78,
+    `expected 78 static city BatchedMesh draw-call objects, got ${arrivalRender.cityBatches}`,
   );
   assert.equal(
     arrivalRender.cityNodes,
-    74,
-    `expected 74 static city scene-graph nodes, got ${arrivalRender.cityNodes}`,
+    79,
+    `expected 79 static city scene-graph nodes, got ${arrivalRender.cityNodes}`,
   );
   console.log(
     `Arrival vista WebGL draw calls: ${arrivalRender.calls} (${arrivalRender.cityBatches} static city batches, ${arrivalRender.cityNodes} static nodes, ${arrivalRender.triangles} triangles).`,

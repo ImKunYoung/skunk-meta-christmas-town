@@ -43,8 +43,8 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261222-coco-consolidated';
-export const GLB_BYTES = 3_584_380;
+const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-flat-welded';
+export const GLB_BYTES = 1_814_580;
 const DEFAULT_OPTIMIZE_FRAME_BUDGET_MS = 12;
 const nextPaint = () =>
   typeof globalThis.requestAnimationFrame === 'function'
