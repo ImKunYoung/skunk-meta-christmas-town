@@ -49,7 +49,7 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoice } from './voice.js';
-import { createWorld, preloadCity } from './world.js';
+import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
 const canvas = get('world');
@@ -3203,7 +3203,7 @@ function updateLoadProgress(progress) {
     showProgress(
       pct,
       'status.downloading',
-      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? 6_110_976)} MB`,
+      `${pct}% · ${formatMegabytes(progress.loaded ?? 0)} / ${formatMegabytes(progress.total ?? GLB_BYTES)} MB`,
     );
   } else if (progress.stage === 'optimize') {
     showProgress(92, 'status.optimizing');
