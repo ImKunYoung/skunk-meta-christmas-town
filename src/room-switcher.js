@@ -39,7 +39,7 @@ function findAdjacentEntry(previousKeys, focusedKey, nextMap) {
   return null;
 }
 
-export function setRoomSlugErrorState({ input, errorEl, message }) {
+export function setFieldErrorState({ input, errorEl, message }) {
   if (message) {
     if (errorEl) {
       errorEl.textContent = message;
@@ -63,6 +63,8 @@ export function setRoomSlugErrorState({ input, errorEl, message }) {
     input.removeAttribute('aria-describedby');
   }
 }
+
+export const setRoomSlugErrorState = setFieldErrorState;
 
 export function createRoomChipReconciler({
   roomList,
