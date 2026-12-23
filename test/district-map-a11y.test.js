@@ -120,37 +120,61 @@ test('getFocusableWithin excludes disabled, hidden, aria-hidden, and zero-size e
     }),
   };
 
-  const mk = (opts = {}) => ({
-    id: opts.id,
-    _display: opts.display,
-    _visibility: opts.visibility,
-    hasAttribute: (name) => name === 'disabled' && Boolean(opts.disabled),
-    closest: () => (opts.hiddenAncestor ? {} : null),
-    getBoundingClientRect: () => ({ width: opts.width ?? 20, height: opts.height ?? 20 }),
-  });
+  const mk = (opts = {}) => {
+    const el = {
+      id: opts.id,
+      _display: opts.display,
+      _visibility: opts.visibility,
+      hasAttribute: (name) => name === 'disabled' && Boolean(opts.disabled),
+      closest: () => (opts.hiddenAncestor ? {} : null),
+      getBoundingClientRect: () => ({ width: opts.width ?? 20, height: opts.height ?? 20 }),
+    };
+    if (opts.tabIndexAttr !== undefined) {
+      el.getAttribute = (name) => (name === 'tabindex' ? opts.tabIndexAttr : null);
+    }
+    if (opts.tabIndex !== undefined) {
+      el.tabIndex = opts.tabIndex;
+    }
+    return el;
+  };
 
   const okBtn = mk({ id: 'ok-btn' });
   const okPin = mk({ id: 'ok-pin' });
+  const okPanel = mk({ id: 'ok-panel', tabIndexAttr: '0', tabIndex: 0 });
+  const negAttrBtn = mk({ id: 'neg-attr-btn', tabIndexAttr: '-1' });
+  const negTwoAttrBtn = mk({ id: 'neg-two-attr-btn', tabIndexAttr: '-2' });
+  const negPropBtn = mk({ id: 'neg-prop-btn', tabIndex: -1 });
   const disabledBtn = mk({ id: 'disabled', disabled: true });
   const hiddenBtn = mk({ id: 'hidden', hiddenAncestor: true });
   const displayNone = mk({ id: 'none', display: 'none' });
   const visHidden = mk({ id: 'vis', visibility: 'hidden' });
   const zeroRect = mk({ id: 'zero', width: 0, height: 0 });
 
+  let seenSelector = '';
   const container = {
-    querySelectorAll: () => [
-      okBtn,
-      disabledBtn,
-      hiddenBtn,
-      displayNone,
-      visHidden,
-      zeroRect,
-      okPin,
-    ],
+    querySelectorAll: (selector) => {
+      seenSelector = selector;
+      return [
+        okBtn,
+        negAttrBtn,
+        negTwoAttrBtn,
+        negPropBtn,
+        disabledBtn,
+        hiddenBtn,
+        displayNone,
+        visHidden,
+        zeroRect,
+        okPin,
+        okPanel,
+      ];
+    },
   };
 
   try {
-    assert.deepEqual(getFocusableWithin(container), [okBtn, okPin]);
+    assert.deepEqual(getFocusableWithin(container), [okBtn, okPin, okPanel]);
+    assert.match(seenSelector, /button:not\(\[disabled\]\):not\(\[tabindex="-1"\]\)/);
+    assert.match(seenSelector, /a\[href\]:not\(\[tabindex="-1"\]\)/);
+    assert.match(seenSelector, /\[tabindex\]:not\(\[tabindex="-1"\]\)/);
   } finally {
     globalThis.window = prevWin;
   }

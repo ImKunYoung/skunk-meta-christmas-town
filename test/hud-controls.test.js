@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
   createPhotoModeController,
@@ -1127,4 +1128,127 @@ test('nav-pad focuses #nav-pad-close on keyboard open, restores focus to #audio-
   assert.equal(docState.activeElement, canvas);
 
   manager.destroy();
+});
+
+test('controls-help tab panels are keyboard-focusable with inset focus ring and Tab trap excludes inactive tab', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  // Both scrollable help tab panels must declare tabindex="0", and touch panel starts hidden
+  const kbPanelMatch = html.match(/<div\b[^>]*id="controls-panel-keyboard"[^>]*>/);
+  assert.ok(kbPanelMatch, 'Expected #controls-panel-keyboard in index.html');
+  assert.match(kbPanelMatch[0], /\brole="tabpanel"/);
+  assert.match(kbPanelMatch[0], /\btabindex="0"/);
+  assert.doesNotMatch(kbPanelMatch[0], /\bhidden\b/);
+
+  const touchPanelMatch = html.match(/<div\b[^>]*id="controls-panel-touch"[^>]*>/);
+  assert.ok(touchPanelMatch, 'Expected #controls-panel-touch in index.html');
+  assert.match(touchPanelMatch[0], /\brole="tabpanel"/);
+  assert.match(touchPanelMatch[0], /\btabindex="0"/);
+  assert.match(touchPanelMatch[0], /\bhidden\b/);
+
+  // .help-modal-body:focus-visible must use an inset outline so .help-modal-shell does not clip it
+  assert.match(
+    css,
+    /\.help-modal-body:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+  );
+
+  // Simulate #controls-help-modal Tab trap with roving tabindex on tabs and hidden on inactive panel
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    getComputedStyle: (el) => ({
+      display: el.hidden ? 'none' : 'block',
+      visibility: 'visible',
+    }),
+  };
+
+  try {
+    let activeElement = null;
+    const mkEl = (id, { tabIndex = 0, hidden = false } = {}) => {
+      const node = {
+        id,
+        tabIndex,
+        hidden,
+        hasAttribute: () => false,
+        getAttribute: (name) => (name === 'tabindex' ? String(node.tabIndex) : null),
+        closest: (sel) => (sel.includes('[hidden]') && node.hidden ? node : null),
+        getBoundingClientRect: () =>
+          node.hidden ? { width: 0, height: 0 } : { width: 120, height: 40 },
+        focus() {
+          activeElement = node;
+        },
+      };
+      return node;
+    };
+
+    const closeBtn = mkEl('controls-help-close');
+    const tabKeyboard = mkEl('controls-tab-keyboard', { tabIndex: 0 });
+    const tabTouch = mkEl('controls-tab-touch', { tabIndex: -1 });
+    const panelKeyboard = mkEl('controls-panel-keyboard', { tabIndex: 0, hidden: false });
+    const panelTouch = mkEl('controls-panel-touch', { tabIndex: 0, hidden: true });
+    const allElements = [closeBtn, tabKeyboard, tabTouch, panelKeyboard, panelTouch];
+
+    const modal = {
+      contains: (target) => allElements.includes(target),
+      querySelectorAll: () => allElements,
+    };
+
+    const pressTab = (shiftKey = false) => {
+      const focusables = getFocusableWithin(modal);
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (shiftKey) {
+        if (activeElement === first || !modal.contains(activeElement)) {
+          last.focus();
+          return;
+        }
+        const idx = focusables.indexOf(activeElement);
+        focusables[idx - 1].focus();
+      } else {
+        if (activeElement === last || !modal.contains(activeElement)) {
+          first.focus();
+          return;
+        }
+        const idx = focusables.indexOf(activeElement);
+        focusables[idx + 1].focus();
+      }
+    };
+
+    // Keyboard tab active: cycle is close -> tabKeyboard -> panelKeyboard -> close
+    assert.deepEqual(
+      getFocusableWithin(modal).map((el) => el.id),
+      ['controls-help-close', 'controls-tab-keyboard', 'controls-panel-keyboard'],
+    );
+    activeElement = closeBtn;
+    pressTab();
+    assert.equal(activeElement, tabKeyboard);
+    pressTab();
+    assert.equal(activeElement, panelKeyboard);
+    pressTab();
+    assert.equal(activeElement, closeBtn);
+    pressTab(true);
+    assert.equal(activeElement, panelKeyboard);
+
+    // Switch to Touch tab: cycle is close -> tabTouch -> panelTouch -> close
+    tabKeyboard.tabIndex = -1;
+    tabTouch.tabIndex = 0;
+    panelKeyboard.hidden = true;
+    panelTouch.hidden = false;
+
+    assert.deepEqual(
+      getFocusableWithin(modal).map((el) => el.id),
+      ['controls-help-close', 'controls-tab-touch', 'controls-panel-touch'],
+    );
+    activeElement = closeBtn;
+    pressTab();
+    assert.equal(activeElement, tabTouch);
+    pressTab();
+    assert.equal(activeElement, panelTouch);
+    pressTab();
+    assert.equal(activeElement, closeBtn);
+    pressTab(true);
+    assert.equal(activeElement, panelTouch);
+  } finally {
+    globalThis.window = prevWin;
+  }
 });
