@@ -6,6 +6,7 @@ import {
   createHudOverlayManager,
   createPhotoModeController,
   createShortcutDispatcher,
+  createSoloBannerController,
   syncToggleButton,
 } from '../src/hud-controls.js';
 
@@ -1532,4 +1533,125 @@ test('entering photo mode closes every registered overlay via overlayManager.clo
   assert.equal(controller.isActive(), false);
 
   overlayManager.destroy();
+});
+
+test('top-bar Invite pill and solo-room empty-state markup IDs are present in index.html', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+
+  assert.match(html, /<details id="presence-menu" class="plaque presence-card">/);
+  assert.match(
+    html,
+    /<button id="hud-invite-btn"[^>]*data-i18n-aria-label="hud\.inviteAria"[^>]*>[\s\S]*?<use href="#icon-link"\/>[\s\S]*?<span id="hud-invite-label" data-i18n="hud\.invite">Invite<\/span>/,
+  );
+  assert.match(html, /<button id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/);
+  assert.match(
+    html,
+    /<div id="roster-solo-empty" class="roster-solo-empty" hidden>[\s\S]*?id="roster-solo-invite"[\s\S]*?id="roster-solo-map"/,
+  );
+  assert.match(
+    html,
+    /<div id="solo-welcome-banner" class="solo-welcome-banner plaque" role="region"[^>]*hidden>[\s\S]*?id="solo-welcome-invite"[\s\S]*?id="solo-welcome-map"[\s\S]*?id="solo-welcome-dismiss"/,
+  );
+  assert.match(css, /#hud \.solo-welcome-banner/);
+});
+
+test('solo banner controller manages show, reconnect/occupied suppression, hover/focus auto-dismiss pause, manual dismiss, visitor join hide, and leave reset', () => {
+  const banner = createMockElement('div', { id: 'solo-welcome-banner' });
+  const inviteBtn = banner.addChild(
+    createMockElement('button', { id: 'solo-welcome-invite', interactive: true }),
+  );
+  const mapBtn = banner.addChild(
+    createMockElement('button', { id: 'solo-welcome-map', interactive: true }),
+  );
+  const outsideBtn = createMockElement('button', { id: 'outside', interactive: true });
+  banner.hidden = true;
+
+  const listeners = new Map();
+  banner.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+  };
+  banner.removeEventListener = (type, fn) => {
+    listeners.get(type)?.delete(fn);
+  };
+  const emit = (type, event = {}) => {
+    for (const fn of listeners.get(type) ?? []) fn({ type, target: banner, ...event });
+  };
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const setTimer = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  const clearTimer = (id) => {
+    timers.delete(id);
+  };
+
+  const ctrl = createSoloBannerController({
+    element: banner,
+    autoDismissMs: 12000,
+    setTimer,
+    clearTimer,
+  });
+
+  // Suppressed on reconnect or when room already has other visitors
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: true }), false);
+  assert.equal(banner.hidden, true);
+  assert.equal(ctrl.show({ hasOthers: true, isReconnect: false }), false);
+  assert.equal(banner.hidden, true);
+
+  // Shown on first solo join with 12s auto-dismiss timer
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  assert.equal(banner.hidden, false);
+  assert.equal(ctrl.isVisible(), true);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].ms, 12000);
+
+  // Hovering pauses auto-dismiss; mouseleave restarts it
+  emit('mouseenter');
+  assert.equal(timers.size, 0);
+  emit('mouseleave');
+  assert.equal(timers.size, 1);
+
+  // Focus inside pauses timer; focus moving between child buttons keeps timer paused
+  emit('focusin', { target: inviteBtn });
+  assert.equal(timers.size, 0);
+  emit('focusout', { target: inviteBtn, relatedTarget: mapBtn });
+  assert.equal(timers.size, 0);
+  // Focus moving outside resumes timer
+  emit('focusout', { target: mapBtn, relatedTarget: outsideBtn });
+  assert.equal(timers.size, 1);
+
+  // Another visitor joining immediately hides the banner and cancels timer
+  ctrl.syncPresence(1);
+  assert.equal(banner.hidden, true);
+  assert.equal(ctrl.isVisible(), false);
+  assert.equal(timers.size, 0);
+
+  // Re-showing on solo join and manually dismissing prevents further showing until reset()
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  assert.equal(banner.hidden, false);
+  ctrl.dismiss();
+  assert.equal(banner.hidden, true);
+  assert.equal(ctrl.isDismissed(), true);
+  assert.equal(timers.size, 0);
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), false);
+  assert.equal(banner.hidden, true);
+
+  // Reset on leave allows banner to show again on next initial solo join and auto-dismiss after 12s
+  ctrl.reset();
+  assert.equal(ctrl.isDismissed(), false);
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  assert.equal(banner.hidden, false);
+  assert.equal(timers.size, 1);
+  const [{ fn }] = [...timers.values()];
+  timers.clear();
+  fn();
+  assert.equal(banner.hidden, true);
+  assert.equal(ctrl.isDismissed(), true);
+
+  ctrl.destroy();
 });

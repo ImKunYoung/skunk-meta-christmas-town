@@ -697,3 +697,113 @@ export function createSettingsTabsController({ tabs = [], initialTab = null } = 
     },
   };
 }
+
+/**
+ * Manages the dismissible first-join solo-room welcome banner.
+ * Shows only on initial solo join, auto-dismisses after autoDismissMs unless
+ * hovered or focused, hides immediately when another visitor joins, and resets
+ * dismissal state when leaving the world.
+ */
+export function createSoloBannerController({
+  element = null,
+  autoDismissMs = 12000,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  let dismissed = false;
+  let hovered = false;
+  let focused = false;
+  let timer = null;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function scheduleAutoDismiss() {
+    cancelTimer();
+    if (!element || element.hidden || dismissed || hovered || focused) return;
+    if (!(autoDismissMs > 0)) return;
+    timer = setTimer(() => {
+      timer = null;
+      if (hovered || focused) return;
+      dismissed = true;
+      if (element) element.hidden = true;
+    }, autoDismissMs);
+  }
+
+  function hideNow() {
+    cancelTimer();
+    if (element) element.hidden = true;
+  }
+
+  const onMouseEnter = () => {
+    hovered = true;
+    cancelTimer();
+  };
+  const onMouseLeave = () => {
+    hovered = false;
+    scheduleAutoDismiss();
+  };
+  const onFocusIn = () => {
+    focused = true;
+    cancelTimer();
+  };
+  const onFocusOut = (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
+      return;
+    }
+    focused = false;
+    scheduleAutoDismiss();
+  };
+
+  element?.addEventListener?.('mouseenter', onMouseEnter);
+  element?.addEventListener?.('mouseleave', onMouseLeave);
+  element?.addEventListener?.('focusin', onFocusIn);
+  element?.addEventListener?.('focusout', onFocusOut);
+
+  return {
+    show({ hasOthers = false, isReconnect = false } = {}) {
+      if (!element || isReconnect || hasOthers || dismissed) {
+        hideNow();
+        return false;
+      }
+      element.hidden = false;
+      scheduleAutoDismiss();
+      return true;
+    },
+    dismiss() {
+      dismissed = true;
+      hovered = false;
+      focused = false;
+      hideNow();
+    },
+    syncPresence(otherCount = 0) {
+      if (otherCount > 0) {
+        hideNow();
+      }
+    },
+    reset() {
+      dismissed = false;
+      hovered = false;
+      focused = false;
+      hideNow();
+    },
+    isDismissed() {
+      return dismissed;
+    },
+    isVisible() {
+      return Boolean(element && !element.hidden);
+    },
+    destroy() {
+      cancelTimer();
+      element?.removeEventListener?.('mouseenter', onMouseEnter);
+      element?.removeEventListener?.('mouseleave', onMouseLeave);
+      element?.removeEventListener?.('focusin', onFocusIn);
+      element?.removeEventListener?.('focusout', onFocusOut);
+    },
+  };
+}

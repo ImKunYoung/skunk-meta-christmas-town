@@ -1028,3 +1028,31 @@ test('District Map cross-tab, transit, and filter search hint keys have EN and K
     setLocale(prevLocale);
   }
 });
+
+test('top-bar Invite pill and solo-room empty-state keys have EN and KO parity and Label-in-Name alignment', () => {
+  const keys = [
+    'hud.invite',
+    'hud.inviteAria',
+    'solo.bannerRegionAria',
+    'solo.welcomeTitle',
+    'solo.welcomeSubtitle',
+    'solo.rosterCopy',
+    'solo.copyInvite',
+    'solo.exploreMap',
+    'solo.dismiss',
+  ];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing MESSAGES.en['${key}']`);
+    assert.ok(MESSAGES.ko[key], `Missing MESSAGES.ko['${key}']`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en['${key}']`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Korean copy in MESSAGES.ko['${key}']`);
+  }
+  for (const locale of ['en', 'ko']) {
+    const visible = normalizeLabelText(MESSAGES[locale]['hud.invite']);
+    const aria = normalizeLabelText(MESSAGES[locale]['hud.inviteAria']);
+    assert.ok(
+      aria.startsWith(visible),
+      `hud.inviteAria (${locale}) must start with visible hud.invite ("${visible}"): "${aria}"`,
+    );
+  }
+});
