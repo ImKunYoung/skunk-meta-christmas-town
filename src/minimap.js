@@ -199,6 +199,8 @@ export function createRemotePinCoalescer({
   onMissingPin,
   applyTransform,
   applyMetadata,
+  formatTransform,
+  onFlushPlayer,
 }) {
   const dirtyIds = new Set();
 
@@ -216,10 +218,21 @@ export function createRemotePinCoalescer({
 
   function updateTransform(player, entry = getPin(player.id)) {
     if (!entry) return false;
-    const transform = `translate(${player.x.toFixed(2)} ${player.north.toFixed(2)})`;
+    const x = player.x.toFixed(2);
+    const north = player.north.toFixed(2);
+    const modalY = (-player.north).toFixed(2);
+    const transform = formatTransform
+      ? formatTransform(player, x, north)
+      : `translate(${x} ${north})`;
     if (entry.lastTransform === transform) return false;
     entry.lastTransform = transform;
-    applyTransform(entry, transform);
+    applyTransform(entry, transform, {
+      x,
+      north,
+      modalY,
+      modalTransform: `translate(${x} ${modalY})`,
+      player,
+    });
     return true;
   }
 
@@ -249,10 +262,13 @@ export function createRemotePinCoalescer({
       if (!player) continue;
       const entry = getPin(id);
       if (entry) {
-        if (updateTransform(player, entry)) writes += 1;
+        const changed = updateTransform(player, entry);
+        if (changed) writes += 1;
+        onFlushPlayer?.(player, entry, changed);
       } else if (onMissingPin) {
         onMissingPin(player);
         writes += 1;
+        onFlushPlayer?.(player, getPin(id), true);
       }
     }
     dirtyIds.clear();
