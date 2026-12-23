@@ -803,7 +803,9 @@ export function createPostProcessing(renderer, scene, camera) {
 
   function setSize(width, height) {
     post.setSize(width, height);
-    setBloomSize(width, height);
+    // Never upscale bloom above the drawing buffer (e.g. when devicePixelRatio < 1).
+    const bloomScale = Math.min(1, renderer.getPixelRatio());
+    setBloomSize(width * bloomScale, height * bloomScale);
   }
 
   return { post, renderPass, bloomPass, outputPass, setSize };
