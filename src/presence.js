@@ -2,18 +2,25 @@ import { HIDDEN_AFK_MS, IDLE_AFK_MS } from '../shared/presence.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
 
+export function syncPresenceBadge(badge, effective, label, ariaLabel) {
+  if (!badge) return;
+  const active = effective === 'active';
+  badge.hidden = active;
+  badge.textContent = active ? '' : label;
+  if (active) delete badge.dataset.presence;
+  else badge.dataset.presence = effective;
+  if (ariaLabel === undefined) return;
+  if (active) badge.removeAttribute('aria-label');
+  else badge.setAttribute('aria-label', ariaLabel);
+}
+
 export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) {
   if (dot) {
     dot.dataset.presence = effective;
     dot.title = label;
   }
   if (sr) sr.textContent = badgeAria;
-  if (!pill) return;
-  const active = effective === 'active';
-  pill.hidden = active;
-  pill.textContent = active ? '' : label;
-  if (active) delete pill.dataset.presence;
-  else pill.dataset.presence = effective;
+  syncPresenceBadge(pill, effective, label);
 }
 
 export function announcePresenceChange(prev, next, announcer, message) {
@@ -49,12 +56,12 @@ export function createAfkTracker({
     onAfkChange?.(true);
   }
 
-  function scheduleForCurrentState() {
-    clearScheduled();
+  function scheduleForCurrentState(hidden = isHidden()) {
     if (!running || afk) return;
+    clearScheduled();
     const elapsed = Math.max(0, now() - lastActivityAt);
     const remainingIdle = Math.max(0, idleMs - elapsed);
-    const delayMs = isHidden() ? Math.min(remainingIdle, hiddenMs) : remainingIdle;
+    const delayMs = hidden ? Math.min(remainingIdle, hiddenMs) : remainingIdle;
     timer = setTimer(markAfk, delayMs);
   }
 
@@ -82,13 +89,7 @@ export function createAfkTracker({
   }
 
   function handleVisibilityChange(hidden = isHidden()) {
-    if (!running) return;
-    if (afk) return;
-    clearScheduled();
-    const elapsed = Math.max(0, now() - lastActivityAt);
-    const remainingIdle = Math.max(0, idleMs - elapsed);
-    const delayMs = hidden ? Math.min(remainingIdle, hiddenMs) : remainingIdle;
-    timer = setTimer(markAfk, delayMs);
+    scheduleForCurrentState(hidden);
   }
 
   return {
