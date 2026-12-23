@@ -92,6 +92,9 @@
         <path d="M16.5 4.5 18 6.5l-2.4.6M7.5 19.5 6 17.5l2.4-.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         <circle cx="12" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/>
       </symbol>
+      <symbol id="icon-quiet" viewBox="0 0 24 24">
+        <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -194,6 +197,7 @@
                 <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
                 <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
                 <p id="voice-range-hint" class="roster-footer"></p>
+                <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
               </div>
             </details>
             <button id="camera-toggle" type="button" class="plaque button-quiet" data-mode="first-person" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
@@ -218,6 +222,10 @@
                 <span id="mic-label">Mic off</span>
               </button>
             </div>
+            <button id="quiet-toggle" type="button" class="plaque button-quiet quiet-toggle" data-state="off" aria-pressed="false" aria-label="Enable Quiet mode" data-i18n-aria-label="hud.quietModeEnableAria" title="Enable Quiet mode" data-i18n-title="hud.quietModeEnableAria">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+              <span id="quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+            </button>
             <details id="audio-settings" class="plaque audio-settings settings-menu">
               <summary aria-label="Settings" data-i18n-aria-label="hud.settingsAria">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
@@ -225,6 +233,10 @@
               </summary>
               <div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
                 <div id="settings-actions" class="settings-actions">
+                  <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle" data-state="off" aria-pressed="false" aria-label="Enable Quiet mode" data-i18n-aria-label="hud.quietModeEnableAria">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+                    <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+                  </button>
                   <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
                     <span class="settings-item-label" data-i18n="hud.language">Language</span>
                     <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
@@ -412,6 +424,10 @@
         </div>
       </section>
       <div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">
+        <button id="touch-ptt" type="button" class="plaque touch-ptt" data-state="off" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
+          <span id="touch-ptt-label" data-i18n="touch.pttHold">Hold to talk</span>
+        </button>
         <button id="touch-mode-toggle" type="button" class="plaque button-quiet touch-mode-toggle" aria-pressed="false" data-i18n="touch.modeTapPad">Tap pad</button>
         <div id="joystick" aria-hidden="true"><span id="joystick-thumb"></span></div>
         <span class="touch-hint" id="touch-hint" data-i18n-html="touch.hintHtml">Push farther to run<br />Drag the scene to look</span>
