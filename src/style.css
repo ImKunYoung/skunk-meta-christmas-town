@@ -505,11 +505,18 @@ body.in-world .webgl-notice { top: 76px; }
   border-color: #f6ba7088; box-shadow: 0 8px 26px #0b061fb8; pointer-events: none;
 }
 .event-toast strong { color: #ffcf82; font-weight: 700; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
 .prompt-stack {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   max-width: min(100%, 560px); pointer-events: none;
 }
-.prompt-stack:not(:has(> :not([hidden]))) { display: none; }
+.prompt-stack:not(:has(> :not([hidden]):not(.sr-only))) {
+  position: absolute; width: 0; height: 0; overflow: hidden; margin: 0; padding: 0;
+}
 .transit-eta {
   padding: 6px 12px; font-size: 11px; font-weight: 600; color: #ffe7bf;
   border-color: #f6ba7075; border-radius: 999px; white-space: nowrap;
@@ -645,7 +652,7 @@ body.in-world .webgl-notice { top: 76px; }
   .mic-recovery-title { font-size: 13px; }
   .connection-banner { width: min(340px, 100%); padding: 8px 10px; gap: 6px 8px; }
   .emote-btn { min-width: 32px; height: 28px; padding: 0 5px; font-size: 14px; }
-  #invite-label, #camera-label, #photo-label, #audio-label, #voice-label, #mic-label, #shortcuts-label, #nav-pad-label, #hud #motion-label, .audio-settings-label {
+  #invite-label, #camera-label, #photo-label, #shortcuts-label, #nav-pad-label, #hud #motion-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
@@ -660,17 +667,13 @@ body.in-world .webgl-notice { top: 76px; }
   .brand { min-width: 0; padding: 5px; gap: 0; }
   .brand-icon { flex: none; padding: 3px; }
   .brand-icon svg { width: 18px; height: 18px; }
-  .brand-icon + div {
+  .brand-icon + div, #presence-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
   .presence { gap: 3px; flex-wrap: nowrap; }
   .audio-quick-group { gap: 3px; }
   .presence-card summary { padding-inline: 7px; gap: 4px; }
-  #presence-label {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
-  }
   .audio-quick-group > button, .audio-settings summary, #leave { padding-inline: 7px; }
   .audio-popover {
     position: fixed; top: 62px; right: 10px; left: auto; margin: 0;
@@ -912,11 +915,12 @@ body.in-world .webgl-notice { top: 76px; }
   background: #241c2ceb; backdrop-filter: blur(12px);
   border: 1px solid #534434; box-shadow: 0 10px 28px #090514a6;
 }
-.map-detail-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.map-detail-top { display: flex; align-items: center; gap: 8px; }
-.map-detail-top strong { font-size: 14px; color: #ebdef4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-detail-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.map-detail-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.map-detail-top strong { font-size: 14px; color: #ebdef4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .map-detail-dismiss {
-  width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: #a08e7a;
+  min-width: 28px; min-height: 28px; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: #a08e7a;
   display: grid; place-items: center; flex: none; margin-left: auto;
 }
 .map-detail-dismiss:hover { color: #ebdef4; background: #3a314280; }
