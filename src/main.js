@@ -463,7 +463,6 @@ function applyLocale() {
     locationLabel.textContent = start.location;
     routeName.textContent = start.caption;
   }
-  districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
   districtMap?.refreshLocale?.();
   updateInvitePreview();

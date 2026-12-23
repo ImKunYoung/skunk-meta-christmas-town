@@ -981,7 +981,18 @@ body.in-world .webgl-notice { top: 76px; }
     padding: 12px; flex: none;
   }
   .map-stage { min-height: 250px; height: 38dvh; flex: none; }
-  .map-detail-card { flex-wrap: wrap; gap: 8px; padding: 9px 11px; }
+  .map-zoom-controls {
+    top: auto; bottom: 10px; right: 10px;
+    flex-direction: row; align-items: center; gap: 2px;
+    padding: 3px 5px; border-radius: 999px;
+  }
+  .map-stage.has-detail-card .map-zoom-controls {
+    bottom: calc(var(--detail-card-height, 86px) + 16px);
+  }
+  .map-zoom-divider { width: 1px; height: 16px; margin: 0 3px; }
+  .map-zoom-btn { width: 26px; height: 26px; }
+  .map-zoom-reset { font-size: 10.5px; padding: 4px 7px; }
+  .map-detail-card { left: 10px; right: 10px; bottom: 10px; max-width: none; flex-wrap: wrap; gap: 8px; padding: 9px 11px; }
   .map-legend-hint { display: none; }
   .map-sidebar { width: 100%; flex: 1; min-height: 260px; }
   .map-sidebar-panel { padding: 12px; }
