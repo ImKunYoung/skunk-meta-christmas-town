@@ -7,8 +7,10 @@ import * as THREE from 'three';
 import {
   buildGlb,
   inspectGlb,
+  isFlatShadedPrimitive,
   optimizeCityGlbBuffer,
   parseGlb,
+  weldPositions,
 } from '../scripts/optimize-city-glb.js';
 import { freezeStaticMatrices, optimizeInstancing } from '../src/world.js';
 
@@ -112,7 +114,7 @@ function reconstructCiudadScene() {
   return { city, gltf };
 }
 
-test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 BatchedMesh draw calls, prune scene graph to 74 nodes, and freeze matrices under 0.05 ms/frame', () => {
+test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 78 BatchedMesh draw calls, prune scene graph to 79 nodes, and freeze matrices under 0.05 ms/frame', () => {
   const { city, gltf } = reconstructCiudadScene();
 
   let initialNodes = 0;
@@ -173,22 +175,22 @@ test('optimizeInstancing + freezeStaticMatrices batch ciudad.glb into 73 Batched
 
   assert.equal(
     batchedMeshes.length,
-    gltf.materials.length,
-    'expected one BatchedMesh per unique material',
+    gltf.materials.length + 5,
+    'expected 78 BatchedMesh batches (73 materials + 5 flat/smooth splits)',
   );
   assert.ok(
-    drawCallObjects <= 73,
-    `expected at most 73 static draw-call objects, got ${drawCallObjects}`,
+    drawCallObjects <= 78,
+    `expected at most 78 static draw-call objects, got ${drawCallObjects}`,
   );
-  assert.equal(drawCallObjects, 73);
+  assert.equal(drawCallObjects, 78);
   assert.equal(
     totalNodes,
-    74,
-    `expected 74 static nodes (1 root + 73 BatchedMesh), got ${totalNodes}`,
+    79,
+    `expected 79 static nodes (1 root + 78 BatchedMesh), got ${totalNodes}`,
   );
   assert.equal(hiddenMeshes, 0, 'expected zero hidden replaced meshes');
   assert.equal(totalInstances, 16_735, 'expected all 16,735 instances preserved');
-  assert.equal(totalPooledVertices, 1_773_466, 'expected 1,773,466 pooled unique vertices');
+  assert.equal(totalPooledVertices, 744_019, 'expected 744,019 pooled unique vertices');
 
   // Benchmark city.updateMatrixWorld() across 500 frames (after warm-up).
   for (let i = 0; i < 20; i++) city.updateMatrixWorld();
@@ -307,7 +309,7 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   city.traverse((obj) => {
     if (obj.isBatchedMesh) batches.push(obj);
   });
-  assert.equal(batches.length, 73, 'expected 73 static city BatchedMesh batches');
+  assert.equal(batches.length, 78, 'expected 78 static city BatchedMesh batches');
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.25, 1600);
@@ -397,17 +399,123 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
     'expected all primitives in ciudad.glb to use KHR_draco_mesh_compression',
   );
   assert.ok(
+    stats.rawBytes < 1_900_000,
+    `expected raw GLB size under 1,900,000 B, got ${stats.rawBytes} B`,
+  );
+  assert.ok(
     stats.jsonBytes < 813_152,
     `expected JSON chunk smaller than 813,152 B baseline, got ${stats.jsonBytes} B`,
   );
   assert.ok(
-    stats.brotliBytes < 3_848_708,
-    `expected Brotli size smaller than 3,848,708 B baseline, got ${stats.brotliBytes} B`,
+    stats.brotliBytes < 1_200_000,
+    `expected Brotli q9 size under 1,200,000 B, got ${stats.brotliBytes} B`,
+  );
+  assert.ok(
+    stats.uniqueVertices <= 750_000,
+    `expected welded unique vertex count <= 750,000, got ${stats.uniqueVertices}`,
+  );
+  assert.equal(
+    stats.uniquePrimitivesWithNormals,
+    5,
+    `expected only the 5 smooth primitives to retain NORMAL, got ${stats.uniquePrimitivesWithNormals}`,
   );
   assert.equal(stats.materials, 73, 'expected all 73 materials preserved');
   assert.equal(stats.instancedMeshes, 47, 'expected all 47 instanced meshes preserved');
   assert.equal(stats.singleUseMeshes, 1, 'expected single-use meshes consolidated into 1 mesh');
   assert.equal(stats.nodes, 1_014, 'expected 1,013 instanced nodes + 1 consolidated static node');
+});
+
+test('public/assets/ciudad.glb strips NORMAL from all flat-shaded primitives and preserves NORMAL on the 5 smooth primitives', async () => {
+  const buf = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const { gltf, bin } = parseGlb(buf);
+  const decModule = await draco3d.createDecoderModule({});
+
+  const seenBufferViews = new Set();
+  const smoothMaterials = [];
+  const flatWithNormals = [];
+
+  for (const mesh of gltf.meshes ?? []) {
+    for (const prim of mesh.primitives ?? []) {
+      const ext = prim.extensions?.KHR_draco_mesh_compression;
+      if (!ext || seenBufferViews.has(ext.bufferView)) continue;
+      seenBufferViews.add(ext.bufferView);
+
+      const hasNormAttr = prim.attributes?.NORMAL !== undefined;
+      const hasDracoNorm = ext.attributes?.NORMAL !== undefined;
+      assert.equal(
+        hasNormAttr,
+        hasDracoNorm,
+        'glTF NORMAL attribute presence must match KHR_draco_mesh_compression NORMAL',
+      );
+      if (!hasNormAttr) continue;
+
+      const bv = gltf.bufferViews[ext.bufferView];
+      const bytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+      const decoder = new decModule.Decoder();
+      const decBuf = new decModule.DecoderBuffer();
+      const dmesh = new decModule.Mesh();
+      try {
+        decBuf.Init(
+          new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+          bytes.byteLength,
+        );
+        const status = decoder.DecodeBufferToMesh(decBuf, dmesh);
+        assert.ok(status.ok(), `Draco decode failed: ${status.error_msg()}`);
+
+        const numPoints = dmesh.num_points();
+        const numFaces = dmesh.num_faces();
+
+        const posAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.POSITION);
+        const normAttr = decoder.GetAttributeByUniqueId(dmesh, ext.attributes.NORMAL);
+        const posArr = new decModule.DracoFloat32Array();
+        const normArr = new decModule.DracoFloat32Array();
+        const face = new decModule.DracoInt32Array();
+        try {
+          decoder.GetAttributeFloatForAllPoints(dmesh, posAttr, posArr);
+          decoder.GetAttributeFloatForAllPoints(dmesh, normAttr, normArr);
+          const positions = new Float32Array(numPoints * 3);
+          const normals = new Float32Array(numPoints * 3);
+          for (let i = 0; i < numPoints * 3; i++) {
+            positions[i] = posArr.GetValue(i);
+            normals[i] = normArr.GetValue(i);
+          }
+          const indices = new Uint32Array(numFaces * 3);
+          for (let f = 0; f < numFaces; f++) {
+            decoder.GetFaceFromMesh(dmesh, f, face);
+            indices[f * 3] = face.GetValue(0);
+            indices[f * 3 + 1] = face.GetValue(1);
+            indices[f * 3 + 2] = face.GetValue(2);
+          }
+
+          const matName = gltf.materials[prim.material]?.name ?? `mat_${prim.material}`;
+          if (isFlatShadedPrimitive(positions, normals, indices)) {
+            flatWithNormals.push(`${mesh.name}:${matName}`);
+          } else {
+            smoothMaterials.push(matName);
+          }
+        } finally {
+          decModule.destroy(face);
+          decModule.destroy(normArr);
+          decModule.destroy(posArr);
+        }
+      } finally {
+        decModule.destroy(dmesh);
+        decModule.destroy(decBuf);
+        decModule.destroy(decoder);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    flatWithNormals,
+    [],
+    `expected zero flat-shaded primitives to retain redundant NORMAL attributes, found: ${flatWithNormals.join(', ')}`,
+  );
+  assert.deepEqual(
+    smoothMaterials.sort(),
+    ['Coco | aqua', 'Coco | candle', 'Coco | cream', 'Coco | fuchsia', 'Coco | neon-gold'],
+    'expected exactly the 5 smooth primitives to retain NORMAL attributes',
+  );
 });
 
 async function encodeTestDracoMesh(encModule, positions, normals, indices) {
@@ -511,7 +619,8 @@ test('optimizeCityGlbBuffer is idempotent on public/assets/ciudad.glb', async ()
 test('optimizeCityGlbBuffer handles instanced pass-through with bufferView deduplication and mode normalization', async () => {
   const encModule = await draco3d.createEncoderModule({});
   const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  // Smooth vertex normals (> 0.02 divergence) must pass through untouched.
+  const triNorm = new Float32Array([0, 0, 1, 0.3, 0, 0.9539392, 0, 0.3, 0.9539392]);
   const triIdx = new Uint32Array([0, 1, 2]);
   const encoded = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
 
@@ -587,10 +696,11 @@ test('optimizeCityGlbBuffer handles instanced pass-through with bufferView dedup
   assert.equal(Buffer.compare(outBytes, encoded.bytes), 0);
 });
 
-test('optimizeCityGlbBuffer passes through single-use identity-matrix primitives without re-encoding', async () => {
+test('optimizeCityGlbBuffer passes through smooth single-use identity-matrix primitives without re-encoding', async () => {
   const encModule = await draco3d.createEncoderModule({});
   const triPos = new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 0]);
-  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  // Smooth vertex normals (> 0.02 divergence) must pass through untouched.
+  const triNorm = new Float32Array([0, 0, 1, 0.3, 0, 0.9539392, 0, 0.3, 0.9539392]);
   const triIdx = new Uint32Array([0, 1, 2]);
   const encoded = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
 
@@ -645,10 +755,11 @@ test('optimizeCityGlbBuffer passes through single-use identity-matrix primitives
   );
 });
 
-test('optimizeCityGlbBuffer merges transformed single-use primitives with and without NORMAL attributes', async () => {
+test('optimizeCityGlbBuffer merges transformed single-use primitives with smooth NORMAL and without NORMAL attributes', async () => {
   const encModule = await draco3d.createEncoderModule({});
   const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  // Smooth vertex normals (> 0.02 divergence) are preserved across consolidation.
+  const triNorm = new Float32Array([0, 0, 1, 0.3, 0, 0.9539392, 0, 0.3, 0.9539392]);
   const triIdx = new Uint32Array([0, 1, 2]);
 
   const withNormals = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
@@ -775,4 +886,99 @@ test('optimizeCityGlbBuffer merges transformed single-use primitives with and wi
     posOnlyPosAcc.max[1] >= 3.9,
     `expected baked Y translation >= 3.9, got ${posOnlyPosAcc.max[1]}`,
   );
+});
+
+test('optimizeCityGlbBuffer strips NORMAL and welds coincident vertices on flat-shaded primitives while preserving flipped-normal primitives', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+
+  // Two triangles forming a unit quad with unwelded duplicate vertices (6 verts -> 4 welded verts).
+  const flatQuadPos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0]);
+  const flatQuadNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const flatQuadIdx = new Uint32Array([0, 1, 2, 3, 4, 5]);
+  assert.equal(isFlatShadedPrimitive(flatQuadPos, flatQuadNorm, flatQuadIdx), true);
+  const weldedCheck = weldPositions(flatQuadPos, flatQuadIdx);
+  assert.equal(weldedCheck.positions.length / 3, 4, 'expected 6 duplicate quad verts welded to 4');
+  assert.equal(weldedCheck.indices.length, 6, 'expected triangle index count preserved');
+
+  // Inverted face normal relative to CCW winding must NOT be stripped.
+  const flippedNorm = new Float32Array([0, 0, -1, 0, 0, -1, 0, 0, -1]);
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  assert.equal(isFlatShadedPrimitive(triPos, flippedNorm, triIdx), false);
+
+  const flatEncoded = await encodeTestDracoMesh(encModule, flatQuadPos, flatQuadNorm, flatQuadIdx);
+  const flippedEncoded = await encodeTestDracoMesh(encModule, triPos, flippedNorm, triIdx);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'flat_mat' }, { name: 'flipped_mat' }],
+    buffers: [flatEncoded.bytes, flippedEncoded.bytes],
+    accessors: [
+      { componentType: 5126, count: 6, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5126, count: 6, type: 'VEC3' },
+      { componentType: 5123, count: 6, type: 'SCALAR' },
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5126, count: 3, type: 'VEC3' },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Instanced_Mixed',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: flatEncoded.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 3, NORMAL: 4 },
+            indices: 5,
+            material: 1,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: flippedEncoded.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      { name: 'Inst_1', mesh: 0, translation: [0, 0, 0] },
+      { name: 'Inst_2', mesh: 0, translation: [5, 0, 0] },
+    ],
+    sceneNodes: [0, 1],
+  });
+
+  const pass1 = await optimizeCityGlbBuffer(input);
+  const { gltf } = parseGlb(pass1);
+  const [flatPrim, flippedPrim] = gltf.meshes[0].primitives;
+
+  assert.equal(flatPrim.attributes.NORMAL, undefined, 'flat primitive must have NORMAL stripped');
+  assert.equal(
+    flatPrim.extensions.KHR_draco_mesh_compression.attributes.NORMAL,
+    undefined,
+    'flat Draco extension must omit NORMAL',
+  );
+  assert.equal(
+    gltf.accessors[flatPrim.attributes.POSITION].count,
+    4,
+    'flat primitive coincident vertices must be welded from 6 to 4',
+  );
+  assert.equal(gltf.accessors[flatPrim.indices].count, 6);
+
+  assert.notEqual(
+    flippedPrim.attributes.NORMAL,
+    undefined,
+    'flipped-normal primitive must preserve NORMAL',
+  );
+  assert.notEqual(
+    flippedPrim.extensions.KHR_draco_mesh_compression.attributes.NORMAL,
+    undefined,
+    'flipped-normal Draco extension must preserve NORMAL',
+  );
+
+  // Second pass must be byte-for-byte identical.
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(Buffer.compare(pass1, pass2), 0, 'second pass must be byte-for-byte identical');
 });

@@ -17,6 +17,7 @@ const DRACO_POSITION_QUANTIZATION = 14;
 const DRACO_NORMAL_QUANTIZATION = 10;
 const DRACO_ENCODE_SPEED = 0;
 const DRACO_DECODE_SPEED = 0;
+const FLAT_NORMAL_TOLERANCE = 0.02;
 
 function align4(n) {
   return (n + 3) & ~3;
@@ -116,6 +117,9 @@ export function inspectGlb(buffer) {
 
   const primDracoHashes = new Map();
   let duplicateDracoPrimitives = 0;
+  let uniqueVertices = 0;
+  let primitivesWithNormals = 0;
+  let uniquePrimitivesWithNormals = 0;
 
   for (let mi = 0; mi < (gltf.meshes ?? []).length; mi++) {
     const mesh = gltf.meshes[mi];
@@ -130,6 +134,8 @@ export function inspectGlb(buffer) {
     }
     for (const prim of mesh.primitives ?? []) {
       totalPrimitives++;
+      const hasNormal = prim.attributes?.NORMAL !== undefined;
+      if (hasNormal) primitivesWithNormals++;
       const ext = prim.extensions?.[DRACO_EXT];
       if (!ext) continue;
       totalDracoPrimitives++;
@@ -140,6 +146,9 @@ export function inspectGlb(buffer) {
         duplicateDracoPrimitives++;
       } else {
         primDracoHashes.set(hash, true);
+        const posAcc = gltf.accessors?.[prim.attributes?.POSITION];
+        if (posAcc?.count) uniqueVertices += posAcc.count;
+        if (hasNormal) uniquePrimitivesWithNormals++;
       }
     }
   }
@@ -171,6 +180,9 @@ export function inspectGlb(buffer) {
     uniqueDracoBuffers: bufferViewHashes.size,
     duplicateBufferViews,
     duplicateDracoPrimitives,
+    uniqueVertices,
+    primitivesWithNormals,
+    uniquePrimitivesWithNormals,
   };
 }
 
@@ -285,6 +297,104 @@ function decodeDracoPrimitive(decModule, dracoBytes, dracoExt) {
     decModule.destroy(decBuf);
     decModule.destroy(decoder);
   }
+}
+
+export function isFlatShadedPrimitive(
+  positions,
+  normals,
+  indices,
+  tolerance = FLAT_NORMAL_TOLERANCE,
+) {
+  if (!normals || indices.length < 3) return false;
+
+  for (let i = 0; i < indices.length; i += 3) {
+    const i0 = indices[i] * 3;
+    const i1 = indices[i + 1] * 3;
+    const i2 = indices[i + 2] * 3;
+
+    const n0x = normals[i0];
+    const n0y = normals[i0 + 1];
+    const n0z = normals[i0 + 2];
+    const n1x = normals[i1];
+    const n1y = normals[i1 + 1];
+    const n1z = normals[i1 + 2];
+    const n2x = normals[i2];
+    const n2y = normals[i2 + 1];
+    const n2z = normals[i2 + 2];
+
+    const d01 = Math.hypot(n0x - n1x, n0y - n1y, n0z - n1z);
+    const d02 = Math.hypot(n0x - n2x, n0y - n2y, n0z - n2z);
+    const d12 = Math.hypot(n1x - n2x, n1y - n2y, n1z - n2z);
+    if (
+      !Number.isFinite(d01) ||
+      !Number.isFinite(d02) ||
+      !Number.isFinite(d12) ||
+      d01 > tolerance ||
+      d02 > tolerance ||
+      d12 > tolerance
+    ) {
+      return false;
+    }
+
+    const ax = positions[i1] - positions[i0];
+    const ay = positions[i1 + 1] - positions[i0 + 1];
+    const az = positions[i1 + 2] - positions[i0 + 2];
+    const bx = positions[i2] - positions[i0];
+    const by = positions[i2 + 1] - positions[i0 + 1];
+    const bz = positions[i2 + 2] - positions[i0 + 2];
+
+    const cx = ay * bz - az * by;
+    const cy = az * bx - ax * bz;
+    const cz = ax * by - ay * bx;
+    const clen = Math.hypot(cx, cy, cz);
+    if (clen > 1e-12) {
+      const dot = (cx * n0x + cy * n0y + cz * n0z) / clen;
+      if (!Number.isFinite(dot) || dot < 0) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+export function weldPositions(positions, indices) {
+  const uniqueMap = new Map();
+  const uniqueCoords = [];
+  const weldedIndices = new Uint32Array(indices.length);
+
+  for (let i = 0; i < indices.length; i++) {
+    const oldIdx = indices[i];
+    const x = positions[oldIdx * 3] || 0;
+    const y = positions[oldIdx * 3 + 1] || 0;
+    const z = positions[oldIdx * 3 + 2] || 0;
+    const key = `${x},${y},${z}`;
+    let newIdx = uniqueMap.get(key);
+    if (newIdx === undefined) {
+      newIdx = uniqueMap.size;
+      uniqueMap.set(key, newIdx);
+      uniqueCoords.push(x, y, z);
+    }
+    weldedIndices[i] = newIdx;
+  }
+
+  return {
+    positions: new Float32Array(uniqueCoords),
+    indices: weldedIndices,
+  };
+}
+
+function canStripFlatNormals(prim, dracoExt) {
+  if ((prim.mode ?? 4) !== 4) return false;
+  if (prim.attributes?.NORMAL === undefined || dracoExt.attributes?.NORMAL === undefined) {
+    return false;
+  }
+  for (const attrName of Object.keys(prim.attributes)) {
+    if (attrName !== 'POSITION' && attrName !== 'NORMAL') {
+      return false;
+    }
+  }
+  return true;
 }
 
 function encodeDracoPrimitive(encModule, decModule, positions, normals, indices) {
@@ -569,16 +679,16 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     }
     const newPrim = {
       attributes: newAttributes,
-      extensions: {
-        [DRACO_EXT]: {
-          bufferView: newBvIndex,
-          attributes: { ...dracoExt.attributes },
-        },
-      },
     };
     if (prim.indices !== undefined) {
       newPrim.indices = internAccessor(gltf.accessors[prim.indices]);
     }
+    newPrim.extensions = {
+      [DRACO_EXT]: {
+        bufferView: newBvIndex,
+        attributes: { ...dracoExt.attributes },
+      },
+    };
     if (prim.material !== undefined) {
       newPrim.material = prim.material;
     }
@@ -586,6 +696,78 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
       newPrim.mode = prim.mode;
     }
     return newPrim;
+  }
+
+  function buildEncodedDracoPrimitive(encoded, material, mode) {
+    const newBvIndex = internBufferView(encoded.bytes);
+
+    const posAccessorIdx = internAccessor({
+      componentType: 5126, // FLOAT
+      count: encoded.vertexCount,
+      type: 'VEC3',
+      min: encoded.min,
+      max: encoded.max,
+    });
+
+    const attributes = { POSITION: posAccessorIdx };
+    if (encoded.hasNormals) {
+      attributes.NORMAL = internAccessor({
+        componentType: 5126, // FLOAT
+        count: encoded.vertexCount,
+        type: 'VEC3',
+      });
+    }
+
+    const indicesAccessorIdx = internAccessor({
+      componentType: encoded.vertexCount > 65535 ? 5125 : 5123, // UNSIGNED_INT : UNSIGNED_SHORT
+      count: encoded.indexCount,
+      type: 'SCALAR',
+    });
+
+    const newPrim = {
+      attributes,
+      indices: indicesAccessorIdx,
+      extensions: {
+        [DRACO_EXT]: {
+          bufferView: newBvIndex,
+          attributes: encoded.dracoAttrs,
+        },
+      },
+    };
+    if (material !== undefined) {
+      newPrim.material = material;
+    }
+    if (mode !== undefined && mode !== 4) {
+      newPrim.mode = mode;
+    }
+    return newPrim;
+  }
+
+  const strippedDracoCache = new Map();
+
+  function optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes) {
+    if (!canStripFlatNormals(prim, dracoExt)) {
+      return buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes);
+    }
+
+    const cacheKey = `${sha256(dracoBytes)}|${dracoExt.attributes.POSITION}|${dracoExt.attributes.NORMAL}`;
+    let cached = strippedDracoCache.get(cacheKey);
+    if (cached === undefined) {
+      const decoded = decodeDracoPrimitive(decModule, dracoBytes, dracoExt);
+      if (isFlatShadedPrimitive(decoded.positions, decoded.normals, decoded.indices)) {
+        const welded = weldPositions(decoded.positions, decoded.indices);
+        cached = encodeDracoPrimitive(encModule, decModule, welded.positions, null, welded.indices);
+      } else {
+        cached = null;
+      }
+      strippedDracoCache.set(cacheKey, cached);
+    }
+
+    if (cached === null) {
+      return buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes);
+    }
+
+    return buildEncodedDracoPrimitive(cached, prim.material, prim.mode);
   }
 
   // 1. Rebuild instanced meshes (preserving order, names, materials, and deduplicating Draco buffers/accessors).
@@ -606,7 +788,7 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
         oldBv.byteOffset ?? 0,
         (oldBv.byteOffset ?? 0) + oldBv.byteLength,
       );
-      newPrimitives.push(buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes));
+      newPrimitives.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
     }
 
     const newMeshDef = { primitives: newPrimitives };
@@ -626,7 +808,7 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
     for (const bucket of sortedBuckets) {
       if (bucket.sources.length === 1 && bucket.sources[0].worldMatrix.equals(identityMatrix)) {
         const { prim, dracoExt, dracoBytes } = bucket.sources[0];
-        consolidatedPrimitives.push(buildPassthroughDracoPrimitive(prim, dracoExt, dracoBytes));
+        consolidatedPrimitives.push(optimizeStandaloneDracoPrimitive(prim, dracoExt, dracoBytes));
         continue;
       }
 
@@ -644,59 +826,33 @@ export async function optimizeCityGlbBuffer(inputBuffer) {
         transformAndAppend(merged, decoded, src.worldMatrix);
       }
 
-      const positions = concatTypedArrays(
+      let positions = concatTypedArrays(
         Float32Array,
         merged.positionChunks,
         merged.totalVertices * 3,
       );
-      const normals = merged.hasNormals
+      let normals = merged.hasNormals
         ? concatTypedArrays(Float32Array, merged.normalChunks, merged.totalVertices * 3)
         : null;
-      const indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
+      let indices = concatTypedArrays(Uint32Array, merged.indexChunks, merged.totalIndices);
+
+      if (bucket.mode === 4) {
+        if (normals && isFlatShadedPrimitive(positions, normals, indices)) {
+          normals = null;
+          const welded = weldPositions(positions, indices);
+          positions = welded.positions;
+          indices = welded.indices;
+        } else if (!normals) {
+          const welded = weldPositions(positions, indices);
+          positions = welded.positions;
+          indices = welded.indices;
+        }
+      }
 
       const encoded = encodeDracoPrimitive(encModule, decModule, positions, normals, indices);
-      const newBvIndex = internBufferView(encoded.bytes);
-
-      const posAccessorIdx = internAccessor({
-        componentType: 5126, // FLOAT
-        count: encoded.vertexCount,
-        type: 'VEC3',
-        min: encoded.min,
-        max: encoded.max,
-      });
-
-      const attributes = { POSITION: posAccessorIdx };
-      if (encoded.hasNormals) {
-        attributes.NORMAL = internAccessor({
-          componentType: 5126, // FLOAT
-          count: encoded.vertexCount,
-          type: 'VEC3',
-        });
-      }
-
-      const indicesAccessorIdx = internAccessor({
-        componentType: encoded.vertexCount > 65535 ? 5125 : 5123, // UNSIGNED_INT : UNSIGNED_SHORT
-        count: encoded.indexCount,
-        type: 'SCALAR',
-      });
-
-      const newPrim = {
-        attributes,
-        indices: indicesAccessorIdx,
-        extensions: {
-          [DRACO_EXT]: {
-            bufferView: newBvIndex,
-            attributes: encoded.dracoAttrs,
-          },
-        },
-      };
-      if (bucket.material !== undefined) {
-        newPrim.material = bucket.material;
-      }
-      if (bucket.mode !== 4) {
-        newPrim.mode = bucket.mode;
-      }
-      consolidatedPrimitives.push(newPrim);
+      consolidatedPrimitives.push(
+        buildEncodedDracoPrimitive(encoded, bucket.material, bucket.mode),
+      );
     }
 
     consolidatedMeshIndex = outMeshes.length;
@@ -839,6 +995,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   );
   console.log(
     `Duplicate Draco bufs:  ${formatDelta(before.duplicateBufferViews, after.duplicateBufferViews)}`,
+  );
+  console.log(`Unique vertices:       ${formatDelta(before.uniqueVertices, after.uniqueVertices)}`);
+  console.log(
+    `Unique prims w/ NORM:  ${formatDelta(before.uniquePrimitivesWithNormals, after.uniquePrimitivesWithNormals)}`,
   );
   console.log(`Accessors:             ${formatDelta(before.accessors, after.accessors)}`);
   console.log(`Materials preserved:   ${after.materials}`);
