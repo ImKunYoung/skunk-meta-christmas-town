@@ -39,6 +39,8 @@ const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
 const SPEAKING_INTERVAL = 120;
 const SPEAKING_BURST = 4;
+const MIC_INTERVAL = 250;
+const MIC_BURST = 4;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
@@ -109,6 +111,14 @@ function consumeSpeakingToken(peer, now = performance.now()) {
   peer.speakingRateAt = now;
   if (peer.speakingTokens < 1) return false;
   peer.speakingTokens -= 1;
+  return true;
+}
+
+function consumeMicToken(peer, now = performance.now()) {
+  peer.micTokens = Math.min(MIC_BURST, peer.micTokens + (now - peer.micRateAt) / MIC_INTERVAL);
+  peer.micRateAt = now;
+  if (peer.micTokens < 1) return false;
+  peer.micTokens -= 1;
   return true;
 }
 
@@ -562,6 +572,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       teleportAt: -Infinity,
       speakingRateAt: now,
       speakingTokens: SPEAKING_BURST,
+      micRateAt: now,
+      micTokens: MIC_BURST,
       mic: false,
       voiceAt: -Infinity,
       voiceCredit: 0,
@@ -974,14 +986,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;
         if (peer.player.mic !== nextMic || peer.player.speaking !== nextSpeaking) {
-          peer.player.mic = nextMic;
-          peer.player.speaking = nextSpeaking;
-          broadcast({
-            type: 'voice',
-            id: peer.player.id,
-            mic: peer.player.mic,
-            speaking: peer.player.speaking,
-          });
+          if (consumeMicToken(peer)) {
+            peer.player.mic = nextMic;
+            peer.player.speaking = nextSpeaking;
+            broadcast(
+              {
+                type: 'voice',
+                id: peer.player.id,
+                mic: peer.player.mic,
+                speaking: peer.player.speaking,
+              },
+              undefined,
+              { droppable: true },
+            );
+          } else if (!nextMic) {
+            peer.player.mic = false;
+            peer.player.speaking = false;
+          }
         }
       }
       if (message.type === 'speaking' && typeof message.speaking === 'boolean') {
