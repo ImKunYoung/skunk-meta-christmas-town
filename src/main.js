@@ -48,6 +48,7 @@ import {
 import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
+  createPhotoModeController,
   createShortcutDispatcher,
 } from './hud-controls.js';
 import {
@@ -1623,26 +1624,8 @@ function updatePhotoUI() {
   photoShutter.disabled = photoCapturing || Boolean(world?.contextLost);
 }
 
-function setPhotoMode(active) {
-  const next = Boolean(active && self);
-  if (photoMode === next) return;
-  photoMode = next;
-  document.body.classList.toggle('photo-mode', photoMode);
-  if (photoMode) {
-    overlayManager.close('controls-help', { reason: 'programmatic', restoreFocus: false });
-    districtMap?.close();
-    audioSettings.open = false;
-    if (roster.closest('details')) roster.closest('details').open = false;
-    setNavPadOpen(false);
-    releaseLook();
-  } else {
-    if (world?.selfieOrbit) {
-      world.setSelfieOrbit(false);
-      updateCameraUI();
-    }
-    if (self) focusWorld();
-  }
-  updatePhotoUI();
+function setPhotoMode(active, options = {}) {
+  return photoModeController.setActive(active, options);
 }
 
 function toggleCameraView() {
@@ -2347,6 +2330,35 @@ const overlayManager = createHudOverlayManager({
   canvas,
   focusWorld,
   releaseLook,
+});
+
+const photoModeController = createPhotoModeController({
+  doc: document,
+  canvas,
+  trigger: photoButton,
+  photoBar,
+  primaryFocus: photoShutter,
+  fallbackFocus: [photoViewToggle, photoSelfieToggle, photoExit],
+  overlayManager,
+  canEnter: () => Boolean(self),
+  focusWorld,
+  releaseLook,
+  onStateChange: (active) => {
+    photoMode = active;
+    if (!photoMode && world?.selfieOrbit) {
+      world.setSelfieOrbit(false);
+      updateCameraUI();
+    }
+    document.body.classList.toggle('photo-mode', photoMode);
+    updatePhotoUI();
+  },
+  onAnnounce: (active) => {
+    if (active) {
+      showToast(t('photo.toastEnterTitle'), t('photo.toastEnterDetail'));
+    } else {
+      showToast(t('photo.toastExitTitle'), t('photo.toastExitDetail'));
+    }
+  },
 });
 
 overlayManager.register('presence', {
@@ -3522,7 +3534,7 @@ const reconnect = createReconnectController({
 });
 
 function returnToLanding(statusKey, rawMessage = null) {
-  setPhotoMode(false);
+  setPhotoMode(false, { reason: 'programmatic', announce: false });
   overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
   afkTracker.stop();
   districtMap?.clearWaypoint();
@@ -4181,8 +4193,11 @@ cameraButton.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 photoButton.addEventListener('click', (event) => {
-  setPhotoMode(!photoMode);
-  releaseHudFocus(event);
+  const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+  setPhotoMode(!photoMode, {
+    reason,
+    opener: reason === 'keyboard' ? photoButton : null,
+  });
 });
 photoShutter.addEventListener('click', (event) => {
   void takePhoto();
@@ -4197,8 +4212,8 @@ photoSelfieToggle.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 photoExit.addEventListener('click', (event) => {
-  setPhotoMode(false);
-  releaseHudFocus(event);
+  const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+  setPhotoMode(false, { reason });
 });
 mapToggle.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -4287,7 +4302,7 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (event.key === 'Escape' && photoMode) {
     event.preventDefault();
-    setPhotoMode(false);
+    setPhotoMode(false, { reason: 'keyboard' });
     return true;
   }
   if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
@@ -4298,7 +4313,7 @@ function handleExtraShortcutKeyDown(event) {
   if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
-    setPhotoMode(!photoMode);
+    setPhotoMode(!photoMode, { reason: 'keyboard', opener: canvas });
     return true;
   }
   if (event.code === 'KeyC' && !event.repeat && canUseCharacterShortcuts(event)) {
