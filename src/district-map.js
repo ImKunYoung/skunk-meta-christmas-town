@@ -257,10 +257,13 @@ export function buildMapGeometry() {
     .filter((line) => line.points?.length)
     .map((line) => line.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(''));
 
-  const vbX = west - 10;
-  const vbY = -north - 10;
-  const vbW = east - west + 20;
-  const vbH = north - south + 20;
+  const padX = 36;
+  const padTop = 28;
+  const padBottom = 20;
+  const vbX = west - padX;
+  const vbY = -north - padTop;
+  const vbW = east - west + padX * 2;
+  const vbH = north - south + padTop + padBottom;
 
   return {
     bounds: { west, east, south, north, vbX, vbY, vbW, vbH },
@@ -269,6 +272,17 @@ export function buildMapGeometry() {
     trolleyPath,
     cablePaths,
   };
+}
+
+export function getTransitLabelLayout(platform, bounds) {
+  const eastEdge = bounds?.east ?? 254.65;
+  if (platform.vx > eastEdge - 75) {
+    return { x: -9, y: 3.5, anchor: 'end' };
+  }
+  if ((platform.totalSame ?? 1) > 1) {
+    return { x: 19, y: 3.5, anchor: 'start' };
+  }
+  return { x: 9, y: 3.5, anchor: 'start' };
 }
 
 export function renderBaseMapPaths(container, geometry) {
@@ -351,6 +365,7 @@ export function createDistrictMap({
   let vbY = -440;
   let vbW = 520;
   let vbH = 520;
+  let mapBounds = null;
   let platforms = [];
   let enrichedSpots = [];
   let enrichedEvents = [];
@@ -416,6 +431,7 @@ export function createDistrictMap({
 
   function initDistrict(nextGeometry) {
     if (!nextGeometry) return;
+    mapBounds = nextGeometry.bounds;
     ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
     centerX = vbX + vbW / 2;
     centerY = vbY + vbH / 2;
@@ -431,6 +447,7 @@ export function createDistrictMap({
         district: districtOf(p.x, p.north, p.floor),
         vx: p.x + visualOffsetX,
         vy: -p.north,
+        totalSame,
         showLabel: sameSpotCount === 0,
       };
     });
@@ -658,7 +675,13 @@ export function createDistrictMap({
         svgEl('polygon', { class: 'pin-shape', points: '0,-6.5 6.5,0 0,6.5 -6.5,0' }),
       ];
       if (p.showLabel) {
-        const label = svgEl('text', { class: 'pin-label', x: '9', y: '3.5' });
+        const layout = getTransitLabelLayout(p, mapBounds);
+        const label = svgEl('text', {
+          class: 'pin-label',
+          x: String(layout.x),
+          y: String(layout.y),
+          'text-anchor': layout.anchor,
+        });
         label.textContent = locName;
         children.push(label);
       }
@@ -807,9 +830,20 @@ export function createDistrictMap({
     );
   }
 
+  function syncDetailCardOffset() {
+    const hasCard = Boolean(selectedPin) && !detailCard.hidden;
+    mapStage.classList.toggle('has-detail-card', hasCard);
+    if (hasCard && detailCard.offsetHeight > 0) {
+      mapStage.style.setProperty('--detail-card-height', `${detailCard.offsetHeight}px`);
+    } else {
+      mapStage.style.removeProperty?.('--detail-card-height');
+    }
+  }
+
   function renderDetailCard() {
     if (!selectedPin) {
       detailCard.hidden = true;
+      syncDetailCardOffset();
       lastDetailMetaKey = '';
       return;
     }
@@ -867,6 +901,7 @@ export function createDistrictMap({
         detailWarpBtn.hidden = true;
       }
     }
+    syncDetailCardOffset();
   }
 
   function dismissDetailCard({ restoreFocus = true } = {}) {
@@ -979,7 +1014,7 @@ export function createDistrictMap({
         kind: 'visitor',
         id: player.id,
         title: player.name,
-        district: localizedDistrict(dist),
+        district: dist,
         floor: player.floor,
         x: player.x,
         north: player.north,
@@ -1449,9 +1484,9 @@ export function createDistrictMap({
             if (itemEntry.view === 'landmarks') {
               if (activeFilter !== 'all' && activeFilter !== itemEntry.item.category)
                 setFilter('all');
-              selectSpot(itemEntry.item, { center: true, setAsWaypoint: true, trigger: btn });
+              selectSpot(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
             } else {
-              selectEvent(itemEntry.item, { center: true, setAsWaypoint: true, trigger: btn });
+              selectEvent(itemEntry.item, { center: true, setAsWaypoint: false, trigger: btn });
             }
             renderJournalSidebar();
           });
@@ -1797,6 +1832,10 @@ export function createDistrictMap({
   journalUndiscoveredToggle.addEventListener('change', () => {
     undiscoveredOnly = journalUndiscoveredToggle.checked;
     renderJournalSidebar();
+  });
+
+  globalThis.window?.addEventListener?.('resize', () => {
+    if (!modal.hidden && selectedPin) syncDetailCardOffset();
   });
 
   // Initialize static map pins and default viewBox if geometry was provided eagerly
