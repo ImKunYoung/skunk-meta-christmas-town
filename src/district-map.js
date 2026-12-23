@@ -234,6 +234,10 @@ export function createDistrictMap({
   let zoom = 1;
   let centerX = vbX + vbW / 2;
   let centerY = vbY + vbH / 2;
+  let lastPinScaleZoom = null;
+  let viewBoxRafId = 0;
+  let cachedMapRect = null;
+  let districtInitialized = false;
   let panDrag = null;
   let returnFocusTo = null;
   let detailReturnFocusTo = null;
@@ -284,7 +288,7 @@ export function createDistrictMap({
     inertElements = [];
   }
 
-  function initDistrict(nextGeometry) {
+  function initDistrict(nextGeometry = buildMapGeometry()) {
     if (!nextGeometry) return;
     mapBounds = nextGeometry.bounds;
     ({ vbX, vbY, vbW, vbH } = nextGeometry.bounds);
@@ -319,11 +323,17 @@ export function createDistrictMap({
       vx: e.x,
       vy: -e.north,
     }));
+    districtInitialized = true;
     renderBaseMapPaths(modalRegions, nextGeometry);
     renderStaticPins();
     applyViewBox();
     updatePinStates();
     syncProgress();
+  }
+
+  function ensureDistrictInitialized() {
+    if (districtInitialized) return;
+    initDistrict(geometry || buildMapGeometry());
   }
 
   // Build district filter dropdown options
@@ -348,7 +358,30 @@ export function createDistrictMap({
     journalDistrictSelect.value = selectedDistrictFilter;
   }
 
+  function cancelScheduledViewBox() {
+    if (!viewBoxRafId) return;
+    if (typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(viewBoxRafId);
+    } else {
+      clearTimeout(viewBoxRafId);
+    }
+    viewBoxRafId = 0;
+  }
+
+  function scheduleViewBox() {
+    if (viewBoxRafId) return;
+    const schedule =
+      typeof globalThis.requestAnimationFrame === 'function'
+        ? globalThis.requestAnimationFrame
+        : (cb) => setTimeout(cb, 0);
+    viewBoxRafId = schedule(() => {
+      viewBoxRafId = 0;
+      applyViewBox();
+    });
+  }
+
   function applyViewBox() {
+    cancelScheduledViewBox();
     const w = vbW / zoom;
     const h = vbH / zoom;
     const minCx = vbX + w / 2;
@@ -361,7 +394,10 @@ export function createDistrictMap({
       'viewBox',
       `${(centerX - w / 2).toFixed(2)} ${(centerY - h / 2).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`,
     );
-    mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
+    if (zoom !== lastPinScaleZoom) {
+      lastPinScaleZoom = zoom;
+      mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
+    }
   }
 
   function focusCoordinates(x, north, targetZoom = Math.max(zoom, 2.4)) {
@@ -963,7 +999,7 @@ export function createDistrictMap({
   function syncSelf({ positionChanged = true } = {}) {
     const self = getSelf();
     if (!self) return;
-    if (!modal.hidden) {
+    if (districtInitialized && !modal.hidden) {
       const deg = ((self.angle * 180) / Math.PI).toFixed(1);
       modalSelfGroup.setAttribute(
         'transform',
@@ -1154,7 +1190,7 @@ export function createDistrictMap({
     getPin: (id) => visitorPins.get(id),
     onMissingPin: (player) => {
       const entry = createVisitorEntry(player);
-      if (!modal.hidden) {
+      if (!modal.hidden && districtInitialized) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
         if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
           pendingSidebarRefresh = true;
@@ -1174,7 +1210,7 @@ export function createDistrictMap({
       }
     },
     onFlushPlayer: (player, entry) => {
-      if (!modal.hidden && entry) {
+      if (!modal.hidden && districtInitialized && entry) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
         if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
           pendingSidebarRefresh = true;
@@ -1217,10 +1253,11 @@ export function createDistrictMap({
   function syncVisitors() {
     const self = getSelf();
     const others = getOthers();
+    const modalReady = districtInitialized && !modal.hidden;
 
     // Track focused modal visitor pin so we can move focus deterministically if they leave
-    const previousPinIds = !modal.hidden ? Array.from(visitorPins.keys()) : null;
-    const activeEl = !modal.hidden ? document.activeElement : null;
+    const previousPinIds = modalReady ? Array.from(visitorPins.keys()) : null;
+    const activeEl = modalReady ? document.activeElement : null;
     let focusedPinId = null;
     if (activeEl && modalVisitorsLayer.contains(activeEl)) {
       for (const [id, entry] of visitorPins) {
@@ -1263,7 +1300,6 @@ export function createDistrictMap({
 
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     for (const player of others.values()) {
-      const pinVisible = visitorPinVisible(player, visitorsVisible);
       let entry = visitorPins.get(player.id);
       if (!entry) {
         entry = createVisitorEntry(player);
@@ -1273,24 +1309,26 @@ export function createDistrictMap({
         entry.lastTransform = `translate(${x} ${north})`;
         updateVisitorMiniPin(entry, player, x, north);
       }
-      if (!modal.hidden) {
-        ensureModalVisitorPin(entry, player, pinVisible);
+      if (modalReady) {
+        ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
       }
     }
 
-    if (!modal.hidden && focusedPinId !== null && !visitorPins.has(focusedPinId)) {
+    pinCoalescer.clear();
+
+    if (!modalReady) return;
+
+    if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
       const adjacentPin =
         findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
       const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
       target?.focus({ preventScroll: true });
     }
 
-    pinCoalescer.clear();
-
     // Update Visitors tab count and grouped list
     const totalVisitors = (self ? 1 : 0) + others.size;
     setTextIfChanged(tabVisitorsBtn, t('map.tabVisitors', { count: totalVisitors }));
-    if (!modal.hidden) renderVisitorsSidebar();
+    renderVisitorsSidebar();
   }
 
   function renderVisitorsSidebar() {
@@ -1563,6 +1601,7 @@ export function createDistrictMap({
   }
 
   function syncProgress() {
+    if (!districtInitialized || modal.hidden) return;
     updatePinStates();
     if (selectedPin?.kind === 'spot' || selectedPin?.kind === 'event') {
       const found =
@@ -1572,10 +1611,14 @@ export function createDistrictMap({
       Object.assign(selectedPin, discoveryStatus(found));
       renderDetailCard();
     }
-    if (!modal.hidden) renderJournalSidebar();
+    renderJournalSidebar();
   }
 
   function refreshLocale() {
+    if (!districtInitialized) {
+      syncVisitors();
+      return;
+    }
     if (platforms.length > 0 || enrichedSpots.length > 0) {
       updateStaticPinLabels();
       if (!modal.hidden) populateDistrictOptions();
@@ -1643,10 +1686,11 @@ export function createDistrictMap({
       modal.hidden = false;
       setBackgroundInert(true);
     }
+    ensureDistrictInitialized();
     populateDistrictOptions();
     syncSelf();
     syncVisitors();
-    updatePinStates();
+    syncProgress();
     if (tab) setTab(tab);
     else setTab(activeTab);
 
@@ -1668,7 +1712,9 @@ export function createDistrictMap({
 
   function close({ reason = 'keyboard', restoreFocus = true } = {}) {
     if (modal.hidden) return;
+    cancelScheduledViewBox();
     panDrag = null;
+    cachedMapRect = null;
     modal.hidden = true;
     setBackgroundInert(false);
     const opener = returnFocusTo;
@@ -1744,13 +1790,19 @@ export function createDistrictMap({
   });
   zoomResetBtn.addEventListener('click', resetView);
 
+  function invalidateMapRect() {
+    cachedMapRect = null;
+  }
+
+  globalThis.window?.addEventListener?.('resize', invalidateMapRect);
+
   mapStage.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
       zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((zoom * factor).toFixed(2))));
-      applyViewBox();
+      scheduleViewBox();
     },
     { passive: false },
   );
@@ -1759,6 +1811,7 @@ export function createDistrictMap({
   mapStage.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.target.closest('button') || e.target.closest('#map-detail-card'))
       return;
+    cachedMapRect = mapSvg.getBoundingClientRect();
     panDrag = {
       id: e.pointerId,
       startX: e.clientX,
@@ -1779,13 +1832,13 @@ export function createDistrictMap({
       mapStage.setPointerCapture(e.pointerId);
       mapStage.classList.add('is-dragging');
     }
-    const rect = mapSvg.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
+    const rect = cachedMapRect;
+    if (rect && rect.width > 0 && rect.height > 0) {
       const scaleX = vbW / zoom / rect.width;
       const scaleY = vbH / zoom / rect.height;
       centerX -= dx * scaleX;
       centerY -= dy * scaleY;
-      applyViewBox();
+      scheduleViewBox();
     }
     panDrag.lastX = e.clientX;
     panDrag.lastY = e.clientY;
@@ -1798,6 +1851,7 @@ export function createDistrictMap({
     }
     mapStage.classList.remove('is-dragging');
     panDrag = null;
+    cachedMapRect = null;
   };
   mapStage.addEventListener('pointerup', endPan);
   mapStage.addEventListener('pointercancel', endPan);

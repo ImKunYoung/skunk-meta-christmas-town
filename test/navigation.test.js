@@ -8,6 +8,7 @@ import {
   clipCameraSegment,
   findStandableOffset,
   floorAt,
+  isIndexed,
   moveFloor,
   regionAt,
   spawns,
@@ -1028,6 +1029,7 @@ test('shared/navigation-client.js exports all navigation functions matching shar
     clipCameraSegment,
     findStandableOffset,
     floorAt,
+    isIndexed,
     moveFloor,
     regionAt,
   };

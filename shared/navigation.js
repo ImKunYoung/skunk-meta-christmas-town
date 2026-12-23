@@ -23,6 +23,7 @@ export const {
   clipCameraSegment,
   findStandableOffset,
   floorAt,
+  isIndexed,
   moveFloor,
   regionAt,
 } = navigation;

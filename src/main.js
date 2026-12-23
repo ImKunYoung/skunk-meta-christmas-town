@@ -2165,18 +2165,15 @@ function triggerInteraction() {
   }
 }
 
-let latestMapGeometry = null;
 let districtMap = null;
 let districtMapPromise = null;
 let pendingMapOpen = null;
 
 function drawMap() {
   const mapGeometry = buildMapGeometry();
-  latestMapGeometry = mapGeometry;
   renderBaseMapPaths(get('map-regions'), mapGeometry);
   const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
   get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
-  districtMap?.initDistrict(mapGeometry);
 }
 
 function requestTeleport(payload) {
@@ -2190,7 +2187,6 @@ function ensureDistrictMap() {
     districtMapPromise = import('./district-map.js')
       .then(({ createDistrictMap }) => {
         districtMap = createDistrictMap({
-          geometry: latestMapGeometry,
           getSelf: () => self,
           getOthers: () => others,
           discoveredSpots,
