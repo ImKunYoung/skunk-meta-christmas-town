@@ -743,3 +743,182 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   assert.equal(await audioSettings.evaluate((el) => el.open), false);
   assert.deepEqual(errors, []);
 });
+
+test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
+  timeout: 90_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 680, height: 400 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    window.micRecoveryProbe = {
+      mode: 'denied',
+      attempts: 0,
+      permissionStatus: { state: 'denied', onchange: null },
+    };
+    const probe = window.micRecoveryProbe;
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      probe.attempts++;
+      if (probe.mode === 'denied') {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      }
+      if (probe.mode === 'noDevice') {
+        throw new DOMException('Requested device not found', 'NotFoundError');
+      }
+      return origGetUserMedia(constraints);
+    };
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: {
+        query: async (desc) => {
+          if (desc?.name === 'microphone') return probe.permissionStatus;
+          return { state: 'granted', onchange: null };
+        },
+      },
+    });
+  });
+
+  await joinVisitor(page, {
+    origin,
+    name: 'Hector',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 25_000,
+    clickStrategy: 'dispatchEvent',
+    readyLocator: null,
+  });
+  await page.waitForFunction(
+    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    null,
+    { timeout: 15_000 },
+  );
+
+  const readCardState = () =>
+    page.evaluate(() => ({
+      cardHidden: document.getElementById('mic-recovery').hidden,
+      reason: document.getElementById('mic-recovery').dataset.reason,
+      title: document.getElementById('mic-recovery-title').textContent,
+      steps: document.getElementById('mic-recovery-steps').textContent,
+      retryHidden: document.getElementById('mic-retry').hidden,
+      retryText: document.getElementById('mic-retry').textContent,
+      dismissText: document.getElementById('mic-dismiss').textContent,
+      micStatusText: document.getElementById('mic-status').textContent,
+      micPressed: document.getElementById('mic-toggle').getAttribute('aria-pressed'),
+    }));
+
+  assert.equal((await readCardState()).cardHidden, true);
+
+  // 1. Trigger NotAllowedError -> inline recovery card appears with unlock guide, Retry, and Dismiss.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const deniedState = await readCardState();
+  assert.equal(deniedState.reason, 'denied');
+  assert.equal(deniedState.title, 'Microphone permission denied.');
+  assert.match(deniedState.steps, /address bar/i);
+  assert.equal(deniedState.retryHidden, false);
+  assert.equal(deniedState.micStatusText, '');
+
+  if (process.env.MIC_RECOVERY_SCREENSHOT) {
+    await page.screenshot({ path: process.env.MIC_RECOVERY_SCREENSHOT });
+  }
+
+  // 2. Switching locale to Korean re-renders recovery card copy and buttons cleanly.
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  const koState = await readCardState();
+  assert.equal(koState.title, '마이크 권한이 거부되었습니다.');
+  assert.match(koState.steps, /주소창/);
+  assert.equal(koState.retryText, '마이크 다시 시도');
+  assert.equal(koState.dismissText, '닫기');
+  await page.evaluate(() => {
+    document.getElementById('hud-locale-toggle').click();
+  });
+  assert.equal((await readCardState()).title, 'Microphone permission denied.');
+
+  // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.permissionStatus.state = 'granted';
+    window.micRecoveryProbe.permissionStatus.onchange?.();
+  });
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 4. NotFoundError shows distinct noDevice guidance, and Dismiss clears it.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'noDevice';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const noDeviceState = await readCardState();
+  assert.equal(noDeviceState.reason, 'noDevice');
+  assert.equal(noDeviceState.title, 'No microphone found.');
+  assert.match(noDeviceState.steps, /Connect a microphone/i);
+  assert.equal(noDeviceState.retryHidden, false);
+  await page.evaluate(() => document.getElementById('mic-dismiss').click());
+  await page.waitForFunction(() => document.getElementById('mic-recovery').hidden, null, {
+    timeout: 6_000,
+  });
+
+  // 5. Retry microphone button re-attempts capture and recovers to Mic on once available.
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'denied';
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  await page.evaluate(() => {
+    window.micRecoveryProbe.mode = 'allow';
+    document.getElementById('mic-retry').click();
+  });
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-recovery').hidden &&
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 15_000 },
+  );
+
+  // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
+  await page.evaluate(() => document.getElementById('mic-toggle').click());
+  await page.waitForFunction(
+    () => document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
+    null,
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+    document.getElementById('mic-toggle').click();
+  });
+  await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
+    timeout: 10_000,
+  });
+  const unsupportedState = await readCardState();
+  assert.equal(unsupportedState.reason, 'unsupported');
+  assert.equal(unsupportedState.retryHidden, true);
+
+  await page.evaluate(() => document.getElementById('leave').click());
+  assert.deepEqual(errors, []);
+});
