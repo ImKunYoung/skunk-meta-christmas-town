@@ -2,15 +2,6 @@ import { allTransitPlatforms, regionAt } from '../shared/navigation.js';
 
 export const STORAGE_KEY = 'coco.exploration.v1';
 
-export const FILTER_CATEGORIES = [
-  { id: 'all', label: 'All' },
-  { id: 'transit', label: 'Transit' },
-  { id: 'cafes', label: 'Cafes' },
-  { id: 'shrines', label: 'Shrines & Culture' },
-  { id: 'shops', label: 'Shops & Markets' },
-  { id: 'visitors', label: 'Visitors' },
-];
-
 export function spotCategory(kind) {
   switch (kind) {
     case 'cafe':
@@ -32,29 +23,8 @@ export function spotCategory(kind) {
   }
 }
 
-export function spotCategoryLabel(kind) {
-  switch (spotCategory(kind)) {
-    case 'cafes':
-      return 'Cafe';
-    case 'shops':
-      return 'Shop & Market';
-    case 'transit':
-      return 'Transit';
-    case 'shrines':
-    default:
-      return 'Shrine & Culture';
-  }
-}
-
 export function districtOf(x, north, floor = 0) {
   return regionAt(x, north, floor)?.[0] ?? 'Land of the Dead';
-}
-
-export function formatElevation(floor) {
-  const num = Number.isFinite(floor) ? floor : 0;
-  const rounded = Math.abs(num) < 0.05 ? 0 : Math.round(num * 10) / 10;
-  const sign = rounded > 0 ? '+' : '';
-  return `Elev. ${sign}${rounded.toFixed(1)}m`;
 }
 
 export function nearestTransitPlatform(x, north, floor = 0, platforms = allTransitPlatforms()) {

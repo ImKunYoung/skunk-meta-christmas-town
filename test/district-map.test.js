@@ -1,0 +1,582 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
+import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { setLocale, t } from '../src/i18n.js';
+
+function createMockElement(tagName, { id = '', ns = null } = {}) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const classes = new Set();
+  const styles = new Map();
+
+  function syncClassAttr() {
+    if (classes.size === 0) attrs.delete('class');
+    else attrs.set('class', Array.from(classes).join(' '));
+  }
+
+  const el = {
+    tagName: ns ? tagName : tagName.toUpperCase(),
+    namespaceURI: ns,
+    id,
+    hidden: false,
+    checked: false,
+    value: '',
+    type: '',
+    textContent: '',
+    inert: false,
+    dataset: {},
+    parentElement: null,
+    children: [],
+    classList: {
+      add(...tokens) {
+        for (const token of tokens) {
+          for (const part of String(token).split(/\s+/).filter(Boolean)) classes.add(part);
+        }
+        syncClassAttr();
+      },
+      remove(...tokens) {
+        for (const token of tokens) classes.delete(token);
+        syncClassAttr();
+      },
+      toggle(token, force) {
+        const shouldAdd = force === undefined ? !classes.has(token) : Boolean(force);
+        if (shouldAdd) classes.add(token);
+        else classes.delete(token);
+        syncClassAttr();
+        return shouldAdd;
+      },
+      contains(token) {
+        return classes.has(token);
+      },
+    },
+    style: {
+      width: '',
+      setProperty(name, value) {
+        styles.set(name, String(value));
+      },
+      getPropertyValue(name) {
+        return styles.get(name) ?? '';
+      },
+    },
+    get className() {
+      return Array.from(classes).join(' ');
+    },
+    set className(value) {
+      classes.clear();
+      for (const part of String(value || '')
+        .split(/\s+/)
+        .filter(Boolean)) {
+        classes.add(part);
+      }
+      syncClassAttr();
+    },
+    setAttribute(name, value) {
+      const str = String(value);
+      attrs.set(name, str);
+      if (name === 'class') {
+        classes.clear();
+        for (const part of str.split(/\s+/).filter(Boolean)) classes.add(part);
+      } else if (name.startsWith('data-')) {
+        const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        el.dataset[key] = str;
+      }
+    },
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+      if (name === 'class') classes.clear();
+    },
+    hasAttribute(name) {
+      return attrs.has(name);
+    },
+    append(...nodes) {
+      for (const node of nodes) {
+        node.parentElement = el;
+        el.children.push(node);
+      }
+    },
+    replaceChildren(...nodes) {
+      for (const child of el.children) child.parentElement = null;
+      el.children.length = 0;
+      el.append(...nodes);
+    },
+    contains(target) {
+      if (!target) return false;
+      if (target === el) return true;
+      return el.children.some((child) => child.contains(target));
+    },
+    matches(selector) {
+      if (selector.startsWith('.')) return classes.has(selector.slice(1));
+      if (selector.startsWith('#')) return el.id === selector.slice(1);
+      return el.tagName.toLowerCase() === selector.toLowerCase();
+    },
+    closest(selector) {
+      const parts = selector.split(',').map((s) => s.trim());
+      let cur = el;
+      while (cur) {
+        if (parts.some((p) => cur.matches(p))) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    querySelectorAll(selector) {
+      const results = [];
+      const visit = (node) => {
+        for (const child of node.children) {
+          if (child.matches(selector)) results.push(child);
+          visit(child);
+        }
+      };
+      visit(el);
+      return results;
+    },
+    querySelector(selector) {
+      return el.querySelectorAll(selector)[0] ?? null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      const ev = {
+        type: '',
+        target: el,
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+        ...event,
+      };
+      for (const fn of listeners.get(ev.type) ?? []) fn(ev);
+      return ev;
+    },
+    focus() {},
+    getBoundingClientRect() {
+      return { width: 400, height: 400 };
+    },
+  };
+
+  if (id) attrs.set('id', id);
+  return el;
+}
+
+function setupDistrictMapHarness({
+  withGeometry = true,
+  self = { id: 'self', name: 'Miguel', color: '#ffd166', x: 0, north: 0, floor: 0, angle: 0 },
+  others = new Map(),
+  discoveredSpots = new Set(),
+  triggeredEvents = new Set(),
+  onTeleport = null,
+} = {}) {
+  const byId = new Map();
+  const register = (tag, id, ns = null) => {
+    const el = createMockElement(tag, { id, ns });
+    byId.set(id, el);
+    return el;
+  };
+
+  const modal = register('div', 'district-map-modal');
+  modal.hidden = true;
+  const hud = createMockElement('div', { id: 'hud' });
+  hud.append(modal);
+  register('div', 'district-map-backdrop');
+  register('button', 'district-map-close');
+  register('div', 'district-map-stage');
+  register('svg', 'district-map-svg', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-regions', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-transit', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-landmarks', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-visitors', 'http://www.w3.org/2000/svg');
+  register('g', 'modal-map-waypoint', 'http://www.w3.org/2000/svg');
+  const selfGroup = register('g', 'modal-map-self', 'http://www.w3.org/2000/svg');
+  selfGroup.append(createMockElement('polygon', { ns: 'http://www.w3.org/2000/svg' }));
+  selfGroup.children[0].className = 'self-arrow';
+
+  const filterBar = register('div', 'map-filter-bar');
+  for (const filterId of ['all', 'transit', 'cafes', 'shrines', 'shops', 'visitors']) {
+    const chip = createMockElement('button');
+    chip.className = 'map-filter-chip';
+    chip.setAttribute('data-filter', filterId);
+    filterBar.append(chip);
+  }
+
+  register('button', 'map-zoom-in');
+  register('button', 'map-zoom-out');
+  register('button', 'map-zoom-reset');
+  const detailCard = register('div', 'map-detail-card');
+  detailCard.hidden = true;
+  register('h3', 'map-detail-title');
+  register('div', 'map-detail-meta');
+  register('p', 'map-detail-extra');
+  register('button', 'map-detail-warp');
+  register('button', 'map-detail-waypoint');
+  register('button', 'map-detail-close');
+
+  register('button', 'map-tab-journal');
+  register('button', 'map-tab-visitors');
+  register('div', 'map-panel-journal');
+  register('div', 'map-panel-visitors');
+  register('span', 'journal-landmark-count');
+  register('div', 'journal-landmark-bar');
+  register('span', 'journal-event-count');
+  register('div', 'journal-event-bar');
+  register('button', 'journal-view-landmarks');
+  register('button', 'journal-view-events');
+  register('select', 'journal-district-filter');
+  register('input', 'journal-undiscovered-only');
+  register('div', 'journal-list');
+  register('div', 'modal-visitors-list');
+
+  register('g', 'map-visitors', 'http://www.w3.org/2000/svg');
+  register('g', 'map-waypoint', 'http://www.w3.org/2000/svg');
+  register('span', 'route-waypoint');
+  register('button', 'map-toggle');
+
+  const body = createMockElement('body');
+  const docEl = createMockElement('html');
+  const docListeners = new Map();
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    body,
+    documentElement: docEl,
+    activeElement: body,
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => createMockElement(tag),
+    createElementNS: (ns, tag) => createMockElement(tag, { ns }),
+    contains: (target) => Array.from(byId.values()).some((el) => el.contains(target)),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+
+  setLocale('en');
+  let currentSelf = self;
+
+  const map = createDistrictMap({
+    geometry: withGeometry ? buildMapGeometry() : null,
+    getSelf: () => currentSelf,
+    getOthers: () => others,
+    discoveredSpots,
+    triggeredEvents,
+    onTeleport,
+  });
+
+  return {
+    map,
+    byId,
+    setSelf(next) {
+      currentSelf = next;
+    },
+    cleanup() {
+      globalThis.document = prevDoc;
+    },
+  };
+}
+
+test('interactive SVG pins preserve attributes, hit radii, and click/Enter/Space activation', () => {
+  const others = new Map([
+    ['v-1', { id: 'v-1', name: 'Hector', color: '#ff9f1c', x: 10, north: 20, floor: 0.9 }],
+  ]);
+  const harness = setupDistrictMapHarness({ others });
+  const { map, byId } = harness;
+
+  try {
+    const transitPins = byId.get('modal-map-transit').children;
+    assert.ok(transitPins.length > 0, 'expected transit pins');
+    const firstTransit = transitPins[0];
+    assert.equal(firstTransit.getAttribute('role'), 'button');
+    assert.equal(firstTransit.getAttribute('tabindex'), '0');
+    assert.equal(firstTransit.getAttribute('data-category'), 'transit');
+    assert.ok(firstTransit.getAttribute('data-pin-id'));
+    assert.equal(firstTransit.getAttribute('data-visitor-id'), null);
+    assert.equal(firstTransit.querySelector('.pin-hit').getAttribute('r'), '12');
+
+    // Overlapping platforms only render a text label on the first platform at the same coordinates
+    const allPlatforms = allTransitPlatforms();
+    const coordCounts = new Map();
+    for (const p of allPlatforms) {
+      const key = `${p.x},${p.north}`;
+      coordCounts.set(key, (coordCounts.get(key) ?? 0) + 1);
+    }
+    const overlapKey = Array.from(coordCounts.entries()).find(([, count]) => count > 1)?.[0];
+    if (overlapKey) {
+      const matchingIds = allPlatforms
+        .filter((p) => `${p.x},${p.north}` === overlapKey)
+        .map((p) => p.id);
+      const firstOverlapEl = transitPins.find(
+        (el) => el.getAttribute('data-pin-id') === matchingIds[0],
+      );
+      const secondOverlapEl = transitPins.find(
+        (el) => el.getAttribute('data-pin-id') === matchingIds[1],
+      );
+      assert.ok(firstOverlapEl.querySelector('.pin-label'));
+      assert.equal(secondOverlapEl.querySelector('.pin-label'), null);
+    }
+
+    // Landmark pin uses data-pin-id and hit radius 11
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    assert.ok(landmarkPins.length > 0, 'expected landmark pins');
+    const firstLandmark = landmarkPins[0];
+    assert.equal(firstLandmark.getAttribute('role'), 'button');
+    assert.equal(firstLandmark.getAttribute('tabindex'), '0');
+    assert.ok(firstLandmark.getAttribute('data-pin-id'));
+    assert.equal(firstLandmark.querySelector('.pin-hit').getAttribute('r'), '11');
+
+    // Non-activation key does not preventDefault or activate
+    const ignoredKey = firstLandmark.dispatchEvent({ type: 'keydown', key: 'a' });
+    assert.equal(ignoredKey.defaultPrevented, false);
+    assert.equal(ignoredKey.propagationStopped, false);
+    assert.equal(byId.get('map-detail-card').hidden, true);
+
+    // Enter activates landmark pin
+    const enterEv = firstLandmark.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    assert.equal(enterEv.defaultPrevented, true);
+    assert.equal(enterEv.propagationStopped, true);
+    assert.equal(byId.get('map-detail-card').hidden, false);
+    assert.ok(firstLandmark.classList.contains('is-selected'));
+
+    // Space activates transit pin
+    const spaceEv = firstTransit.dispatchEvent({ type: 'keydown', key: ' ' });
+    assert.equal(spaceEv.defaultPrevented, true);
+    assert.equal(spaceEv.propagationStopped, true);
+    assert.ok(firstTransit.classList.contains('is-selected'));
+    assert.equal(firstLandmark.classList.contains('is-selected'), false);
+
+    // Visitor pin uses data-visitor-id, hit radius 12, and inline is-selected
+    map.syncVisitors();
+    const visitorPin = byId.get('modal-map-visitors').children[0];
+    assert.equal(visitorPin.getAttribute('data-visitor-id'), 'v-1');
+    assert.equal(visitorPin.getAttribute('data-pin-id'), null);
+    assert.equal(visitorPin.getAttribute('data-category'), 'visitors');
+    assert.equal(visitorPin.getAttribute('tabindex'), '0');
+    assert.equal(visitorPin.getAttribute('aria-hidden'), null);
+    assert.equal(visitorPin.querySelector('.pin-hit').getAttribute('r'), '12');
+    assert.equal(visitorPin.classList.contains('is-selected'), false);
+
+    const clickEv = visitorPin.dispatchEvent({ type: 'click' });
+    assert.equal(clickEv.propagationStopped, true);
+    assert.equal(byId.get('map-detail-title').textContent, 'Hector');
+
+    // Re-syncing visitors preserves inline is-selected class and respects active filter
+    map.syncVisitors();
+    const syncedVisitorPin = byId.get('modal-map-visitors').children[0];
+    assert.equal(syncedVisitorPin.classList.contains('is-selected'), true);
+
+    // Filtering to transit hides visitor pins from accessibility tree
+    const transitFilterChip = byId
+      .get('map-filter-bar')
+      .querySelectorAll('.map-filter-chip')
+      .find((c) => c.dataset.filter === 'transit');
+    byId.get('map-filter-bar').dispatchEvent({ type: 'click', target: transitFilterChip });
+    map.syncVisitors();
+    const dimmedVisitorPin = byId.get('modal-map-visitors').children[0];
+    assert.equal(dimmedVisitorPin.getAttribute('tabindex'), '-1');
+    assert.equal(dimmedVisitorPin.getAttribute('aria-hidden'), 'true');
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('sidebar grouping renders visitors and journal groups and preserves empty-state behavior', () => {
+  const teleportCalls = [];
+  const others = new Map([
+    ['v-2', { id: 'v-2', name: 'Imelda', color: '#4cc9f0', x: 5, north: 15, floor: 0.9 }],
+  ]);
+  const allSpotIds = new Set(spots.map((s) => s.id));
+  const harness = setupDistrictMapHarness({
+    others,
+    discoveredSpots: allSpotIds,
+    onTeleport: (payload) => teleportCalls.push(payload),
+  });
+  const { map, byId, setSelf } = harness;
+
+  try {
+    map.open({ tab: 'visitors' });
+
+    // Visitors sidebar groups self and others by district with jump button only on non-own rows
+    const visitorsList = byId.get('modal-visitors-list');
+    const visitorGroups = visitorsList.querySelectorAll('.sidebar-group');
+    assert.ok(visitorGroups.length >= 1);
+    assert.ok(visitorGroups[0].querySelector('.sidebar-group-title').textContent.length > 0);
+    const visitorRows = visitorsList.querySelectorAll('li');
+    assert.equal(visitorRows.length, 2);
+
+    const ownRow = visitorRows.find((li) => !li.classList.contains('visitor-card-row'));
+    const otherRow = visitorRows.find((li) => li.classList.contains('visitor-card-row'));
+    assert.ok(ownRow, 'expected own visitor row without visitor-card-row class');
+    assert.equal(ownRow.querySelector('.visitor-card-jump'), null);
+    assert.ok(otherRow, 'expected other visitor row with visitor-card-row class');
+    const jumpBtn = otherRow.querySelector('.visitor-card-jump');
+    assert.ok(jumpBtn);
+    jumpBtn.dispatchEvent({ type: 'click' });
+    assert.deepEqual(teleportCalls, [{ targetType: 'player', playerId: 'v-2' }]);
+
+    // Empty visitors list renders no groups and no .journal-empty node
+    setSelf(null);
+    others.clear();
+    map.syncVisitors();
+    assert.equal(visitorsList.children.length, 0);
+    assert.equal(visitorsList.querySelector('.journal-empty'), null);
+
+    // Journal sidebar groups items by district
+    byId.get('map-tab-journal').dispatchEvent({ type: 'click' });
+    const journalList = byId.get('journal-list');
+    assert.ok(journalList.querySelectorAll('.sidebar-group').length > 0);
+    assert.equal(journalList.querySelector('.journal-empty'), null);
+
+    // Undiscovered-only filter with all spots discovered shows .journal-empty
+    const toggle = byId.get('journal-undiscovered-only');
+    toggle.checked = true;
+    toggle.dispatchEvent({ type: 'change' });
+    const emptyAllDiscovered = journalList.querySelector('.journal-empty');
+    assert.ok(emptyAllDiscovered);
+    assert.equal(emptyAllDiscovered.textContent, t('map.journalAllDiscovered'));
+
+    // Non-matching district filter with undiscoveredOnly=false shows journalNoMatches
+    toggle.checked = false;
+    toggle.dispatchEvent({ type: 'change' });
+    const select = byId.get('journal-district-filter');
+    select.value = '__nonexistent_district__';
+    select.dispatchEvent({ type: 'change' });
+    const emptyNoMatches = journalList.querySelector('.journal-empty');
+    assert.ok(emptyNoMatches);
+    assert.equal(emptyNoMatches.textContent, t('map.journalNoMatches'));
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test('nearest-transit formatting handles platform matches and fallbacks for spots and visitors', () => {
+  const others = new Map([
+    ['v-3', { id: 'v-3', name: 'Ernesto', color: '#f72585', x: 0, north: 10, floor: 0 }],
+  ]);
+
+  // 1. With no platforms initialized yet, visitor selection and syncVisitors fall back to ""
+  const noPlatformHarness = setupDistrictMapHarness({ withGeometry: false, others });
+  try {
+    noPlatformHarness.map.syncVisitors();
+    const visitorPin = noPlatformHarness.byId.get('modal-map-visitors').children[0];
+    visitorPin.dispatchEvent({ type: 'click' });
+    assert.equal(noPlatformHarness.byId.get('map-detail-extra').textContent, '');
+    assert.equal(noPlatformHarness.byId.get('map-detail-extra').hidden, true);
+
+    others.get('v-3').x = 12;
+    noPlatformHarness.map.syncVisitors();
+    assert.equal(noPlatformHarness.byId.get('map-detail-extra').textContent, '');
+    assert.equal(noPlatformHarness.byId.get('map-detail-extra').hidden, true);
+  } finally {
+    noPlatformHarness.cleanup();
+  }
+
+  // 2. With transit platforms temporarily absent during initDistrict, spot selection falls back to category label
+  const prevTrolley = transit.trolley;
+  const prevCablecars = transit.cablecars;
+  transit.trolley = null;
+  transit.cablecars = [];
+  const spotFallbackHarness = setupDistrictMapHarness({ withGeometry: true });
+  try {
+    const firstLandmark = spotFallbackHarness.byId.get('modal-map-landmarks').children[0];
+    const category = firstLandmark.getAttribute('data-category');
+    firstLandmark.dispatchEvent({ type: 'click' });
+    assert.equal(
+      spotFallbackHarness.byId.get('map-detail-extra').textContent,
+      t(`map.category.${category}`),
+    );
+    assert.equal(spotFallbackHarness.byId.get('map-detail-extra').hidden, false);
+  } finally {
+    transit.trolley = prevTrolley;
+    transit.cablecars = prevCablecars;
+    spotFallbackHarness.cleanup();
+  }
+
+  // 3. With platforms present, both spot and visitor detail cards show formatted nearest transit
+  const fullHarness = setupDistrictMapHarness({ withGeometry: true, others });
+  try {
+    const firstLandmark = fullHarness.byId.get('modal-map-landmarks').children[0];
+    firstLandmark.dispatchEvent({ type: 'click' });
+    assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);
+
+    fullHarness.map.syncVisitors();
+    const visitorPin = fullHarness.byId.get('modal-map-visitors').children[0];
+    visitorPin.dispatchEvent({ type: 'click' });
+    assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);
+
+    others.get('v-3').north = 25;
+    fullHarness.map.syncVisitors();
+    assert.match(fullHarness.byId.get('map-detail-extra').textContent, /^Nearest transit: /);
+  } finally {
+    fullHarness.cleanup();
+  }
+});
+
+test('discoveryStatus and syncProgress update spot and event detail cards and journal sidebar', () => {
+  const discoveredSpots = new Set();
+  const triggeredEvents = new Set();
+  const harness = setupDistrictMapHarness({ discoveredSpots, triggeredEvents });
+  const { map, byId } = harness;
+
+  try {
+    map.open({ tab: 'journal' });
+
+    // Select an undiscovered spot and verify syncProgress updates pin, detail card, and sidebar
+    const firstLandmark = byId.get('modal-map-landmarks').children[0];
+    const spotId = firstLandmark.getAttribute('data-pin-id');
+    firstLandmark.dispatchEvent({ type: 'click' });
+
+    const detailMeta = byId.get('map-detail-meta');
+    assert.equal(detailMeta.querySelector('.detail-status').textContent, t('map.undiscovered'));
+    assert.ok(
+      detailMeta.querySelector('.detail-status').classList.contains('detail-status-undiscovered'),
+    );
+    assert.equal(firstLandmark.classList.contains('is-discovered'), false);
+
+    discoveredSpots.add(spotId);
+    map.syncProgress();
+
+    assert.equal(firstLandmark.classList.contains('is-discovered'), true);
+    assert.equal(detailMeta.querySelector('.detail-status').textContent, t('map.discovered'));
+    assert.ok(
+      detailMeta.querySelector('.detail-status').classList.contains('detail-status-discovered'),
+    );
+    assert.equal(byId.get('journal-landmark-count').textContent, `1 / ${spots.length}`);
+
+    // Switch journal to events, select first event, and verify syncProgress updates it
+    byId.get('journal-view-events').dispatchEvent({ type: 'click' });
+    const firstEventBtn = byId.get('journal-list').querySelector('.journal-item-btn');
+    assert.ok(firstEventBtn, 'expected at least one event button in journal');
+    firstEventBtn.dispatchEvent({ type: 'click' });
+
+    assert.equal(detailMeta.querySelector('.detail-status').textContent, t('map.undiscovered'));
+    assert.ok(
+      detailMeta.querySelector('.detail-status').classList.contains('detail-status-undiscovered'),
+    );
+
+    const selectedEventId = map.getWaypoint()?.id;
+    assert.ok(selectedEventId, 'expected clicking event in journal to set waypoint');
+    triggeredEvents.add(selectedEventId);
+    map.syncProgress();
+
+    assert.equal(detailMeta.querySelector('.detail-status').textContent, t('map.discovered'));
+    assert.ok(
+      detailMeta.querySelector('.detail-status').classList.contains('detail-status-discovered'),
+    );
+    assert.equal(byId.get('journal-event-count').textContent, `1 / ${events.length}`);
+  } finally {
+    harness.cleanup();
+  }
+});
