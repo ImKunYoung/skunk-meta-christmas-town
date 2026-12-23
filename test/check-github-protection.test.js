@@ -47,7 +47,7 @@ function makeCompliantResponses() {
           {
             type: 'required_status_checks',
             parameters: {
-              required_status_checks: [{ context: 'verify' }],
+              required_status_checks: [{ context: 'ci-gate' }],
             },
           },
         ],
@@ -206,7 +206,7 @@ test('supports rules split across multiple active rulesets including ~DEFAULT_BR
         { type: 'pull_request', parameters: { required_approving_review_count: 1 } },
         {
           type: 'required_status_checks',
-          parameters: { required_status_checks: [{ context: 'verify' }] },
+          parameters: { required_status_checks: [{ context: 'ci-gate' }] },
         },
       ],
     },
@@ -248,7 +248,7 @@ test('fails with clear messages when repository has zero rulesets and unprotecte
   }
 });
 
-test('fails when required verify check or pull_request rule is missing from main ruleset', async () => {
+test('fails when required ci-gate check or pull_request rule is missing from main ruleset', async () => {
   const responses = makeCompliantResponses();
   responses[`repos/${REPO}/rulesets/101`].body.rules = [
     { type: 'deletion' },
@@ -264,7 +264,29 @@ test('fails when required verify check or pull_request rule is missing from main
     const res = await harness.run();
     assert.equal(res.code, 1);
     assert.match(res.stderr, /Missing 'pull_request' rule/);
-    assert.match(res.stderr, /Missing required status check 'verify'/);
+    assert.match(res.stderr, /Missing required status check 'ci-gate'/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('honors REQUIRED_CHECK environment override', async () => {
+  const responses = makeCompliantResponses();
+  responses[`repos/${REPO}/rulesets/101`].body.rules = [
+    { type: 'deletion' },
+    { type: 'non_fast_forward' },
+    { type: 'pull_request', parameters: { required_approving_review_count: 0 } },
+    {
+      type: 'required_status_checks',
+      parameters: { required_status_checks: [{ context: 'custom-gate' }] },
+    },
+  ];
+
+  const harness = await createHarness(responses);
+  try {
+    const res = await harness.run({ REQUIRED_CHECK: 'custom-gate' });
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /Required status check 'custom-gate' is enforced on main/);
   } finally {
     await harness.cleanup();
   }

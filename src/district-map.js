@@ -2,8 +2,25 @@ import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
+import {
+  matchesEventSearch,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from './search.js';
 
 export { buildMapGeometry, renderBaseMapPaths };
+export {
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from './search.js';
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
@@ -196,6 +213,8 @@ export function createDistrictMap({
 
   const tabJournalBtn = get('map-tab-journal');
   const tabVisitorsBtn = get('map-tab-visitors');
+  const mapSearchInput = get('map-search');
+  const mapSearchClearBtn = get('map-search-clear');
   const panelJournal = get('map-panel-journal');
   const panelVisitors = get('map-panel-visitors');
   const landmarkCountEl = get('journal-landmark-count');
@@ -227,6 +246,7 @@ export function createDistrictMap({
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
   let undiscoveredOnly = false;
+  let searchQuery = '';
   let selectedPin = null; // { kind: 'spot'|'transit'|'visitor'|'event', id, title, x, north, floor, district, ... }
   let waypoint = null; // { kind, id, title, x, north, floor }
   let zoom = 1;
@@ -246,6 +266,7 @@ export function createDistrictMap({
   const journalGroupEls = new Map();
   const journalItemEls = new Map();
   let journalEmptyEl = null;
+  let visitorsEmptyEl = null;
 
   function getActiveTabBtn() {
     return activeTab === 'journal' ? tabJournalBtn : tabVisitorsBtn;
@@ -609,13 +630,17 @@ export function createDistrictMap({
   }
 
   function updatePinStates() {
+    const hasSearch = searchQuery.length > 0;
     for (const s of enrichedSpots) {
       const el = spotPinEls.get(s.id);
       if (!el) continue;
       el.classList.toggle('is-discovered', discoveredSpots.has(s.id));
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
-      const visible = activeFilter === 'all' || activeFilter === s.category;
+      const visible =
+        (activeFilter === 'all' || activeFilter === s.category) &&
+        matchesSpotSearch(s, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     for (const p of platforms) {
@@ -625,14 +650,26 @@ export function createDistrictMap({
         'is-selected',
         selectedPin?.kind === 'transit' && selectedPin.id === p.id,
       );
-      const visible = activeFilter === 'all' || activeFilter === 'transit';
+      const visible =
+        (activeFilter === 'all' || activeFilter === 'transit') &&
+        matchesStationSearch(p, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
+    const others = getOthers();
     for (const el of modalVisitorsLayer.children) {
-      setPinInteractive(el, visitorsVisible);
+      const player = others.get(el.getAttribute('data-visitor-id'));
+      const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+      const pinVisible =
+        visitorsVisible &&
+        (!player ||
+          matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
+      el.classList.toggle('is-dimmed', !pinVisible);
+      el.classList.toggle('is-search-match', hasSearch && pinVisible);
+      setPinInteractive(el, pinVisible);
     }
   }
 
@@ -977,6 +1014,7 @@ export function createDistrictMap({
 
     // Update expanded map modal visitor pins in place via keyed reconciliation (non-flipped -> y = -north)
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+    const hasSearch = searchQuery.length > 0;
     const previousPinIds = Array.from(visitorPinEls.keys());
     const activeEl = document.activeElement;
     let focusedPinId = null;
@@ -994,8 +1032,12 @@ export function createDistrictMap({
     for (const player of others.values()) {
       nextPinIds.add(player.id);
       let entry = visitorPinEls.get(player.id);
+      const rawDistrict = districtOf(player.x, player.north, player.floor);
+      const pinVisible =
+        visitorsVisible &&
+        matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery);
       const transform = `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`;
-      const ariaLabel = `${player.name}, ${localizedDistrict(districtOf(player.x, player.north, player.floor))}`;
+      const ariaLabel = `${player.name}, ${localizedDistrict(rawDistrict)}`;
       const isSelected = selectedPin?.kind === 'visitor' && selectedPin.id === player.id;
 
       if (!entry) {
@@ -1023,7 +1065,7 @@ export function createDistrictMap({
           ariaLabel,
           hitRadius: 12,
           selected: isSelected,
-          interactive: visitorsVisible,
+          interactive: pinVisible,
           children: [dot, tagText],
           onActivate: (el) => selectVisitor(entry.player, { center: false, trigger: el }),
         });
@@ -1038,7 +1080,9 @@ export function createDistrictMap({
         setTextIfChanged(entry.tagText, player.name);
       }
 
-      setPinInteractive(entry.el, visitorsVisible);
+      setPinInteractive(entry.el, pinVisible);
+      entry.el.classList.toggle('is-dimmed', !pinVisible);
+      entry.el.classList.toggle('is-search-match', hasSearch && pinVisible);
       entry.el.classList.toggle('is-selected', isSelected);
       desiredPinEls.push(entry.el);
     }
@@ -1086,9 +1130,28 @@ export function createDistrictMap({
         district: districtOf(p.x, p.north, p.floor),
       });
     }
+    const activeEl = document.activeElement;
+    const wasFocusedInList = Boolean(activeEl && visitorsList.contains(activeEl));
+    const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
+    if (filtered.length === 0 && searchQuery) {
+      if (!visitorsEmptyEl) {
+        visitorsEmptyEl = document.createElement('p');
+        visitorsEmptyEl.className = 'journal-empty';
+      }
+      setTextIfChanged(visitorsEmptyEl, t('map.visitorsNoMatches'));
+      reconcileChildren(visitorsList, [visitorsEmptyEl]);
+      visitorGroupEls.clear();
+      visitorRowEls.clear();
+      if (wasFocusedInList) {
+        const target = resolveReturnFocusTarget(null, null, getActiveTabBtn());
+        target?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
     renderDistrictSidebarGroups({
       container: visitorsList,
-      items: all,
+      items: filtered,
       getDistrict: (p) => p.district,
       groupMap: visitorGroupEls,
       itemMap: visitorRowEls,
@@ -1205,6 +1268,11 @@ export function createDistrictMap({
         const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
         if (found) return false;
       }
+      if (searchQuery) {
+        return isLandmarks
+          ? matchesSpotSearch(item, searchQuery)
+          : matchesEventSearch(item, searchQuery);
+      }
       return true;
     });
 
@@ -1215,7 +1283,7 @@ export function createDistrictMap({
       }
       setTextIfChanged(
         journalEmptyEl,
-        undiscoveredOnly ? t('map.journalAllDiscovered') : t('map.journalNoMatches'),
+        t(resolveJournalEmptyKey({ undiscoveredOnly, hasSearchQuery: Boolean(searchQuery) })),
       );
       reconcileChildren(journalList, [journalEmptyEl]);
       journalGroupEls.clear();
@@ -1566,6 +1634,34 @@ export function createDistrictMap({
   wireTablist(tabJournalBtn.parentElement, {
     tabs: [tabJournalBtn, tabVisitorsBtn],
     onSelect: (tabEl) => setTab(tabEl === tabJournalBtn ? 'journal' : 'visitors'),
+  });
+
+  function setSearchQuery(nextValue) {
+    searchQuery = normalizeSearchQuery(nextValue);
+    if (mapSearchInput && mapSearchInput.value !== nextValue) {
+      mapSearchInput.value = nextValue;
+    }
+    if (mapSearchClearBtn) {
+      mapSearchClearBtn.hidden = searchQuery.length === 0;
+    }
+    updatePinStates();
+    if (activeTab === 'journal') renderJournalSidebar();
+    else renderVisitorsSidebar();
+  }
+
+  mapSearchInput?.addEventListener('input', () => {
+    setSearchQuery(mapSearchInput.value);
+  });
+  mapSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchQuery) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchQuery('');
+    }
+  });
+  mapSearchClearBtn?.addEventListener('click', () => {
+    setSearchQuery('');
+    mapSearchInput?.focus();
   });
 
   journalViewLandmarksBtn.addEventListener('click', () => {
