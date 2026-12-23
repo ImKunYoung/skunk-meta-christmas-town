@@ -2,16 +2,49 @@ import { HIDDEN_AFK_MS, IDLE_AFK_MS } from '../shared/presence.js';
 
 export const PRESENCE_ANNOUNCE_DEDUPE_KEY = 'presence-status';
 
-export function syncPresenceBadge(badge, effective, label, ariaLabel) {
+export function syncPresenceBadge(badge, effective, label, badgeAria) {
   if (!badge) return;
-  const active = effective === 'active';
+  const active = effective === 'active' || !label;
+  badge.removeAttribute?.('aria-label');
   badge.hidden = active;
-  badge.textContent = active ? '' : label;
-  if (active) delete badge.dataset.presence;
-  else badge.dataset.presence = effective;
-  if (ariaLabel === undefined) return;
-  if (active) badge.removeAttribute('aria-label');
-  else badge.setAttribute('aria-label', ariaLabel);
+  if (badge.dataset) {
+    if (active) delete badge.dataset.presence;
+    else badge.dataset.presence = effective;
+  }
+
+  if (badgeAria === undefined) {
+    badge.textContent = active ? '' : label;
+    return;
+  }
+
+  if (active) {
+    badge.textContent = '';
+    return;
+  }
+
+  const srText = badgeAria || label;
+  let visualEl = badge.querySelector?.('.presence-badge-text') ?? null;
+  let srEl = badge.querySelector?.('.sr-only') ?? null;
+  if (!visualEl || !srEl) {
+    const doc = badge.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc?.createElement) {
+      badge.textContent = srText;
+      return;
+    }
+    visualEl = doc.createElement('span');
+    visualEl.className = 'presence-badge-text';
+    visualEl.setAttribute('aria-hidden', 'true');
+    srEl = doc.createElement('span');
+    srEl.className = 'sr-only';
+    if (typeof badge.replaceChildren === 'function') {
+      badge.replaceChildren(visualEl, srEl);
+    } else {
+      badge.textContent = '';
+      badge.append?.(visualEl, srEl);
+    }
+  }
+  if (visualEl.textContent !== label) visualEl.textContent = label;
+  if (srEl.textContent !== srText) srEl.textContent = srText;
 }
 
 export function syncPresenceSummary(dot, pill, sr, effective, label, badgeAria) {

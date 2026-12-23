@@ -3148,21 +3148,24 @@ function updateRosterRowVoice(row, player) {
     row.quietNote.textContent = t('quiet.unavailableTitle');
   }
   if (row.muteButton) {
-    const label = t('hud.mutePeerAria', { name: player.name });
+    const muteAria = t('hud.mutePeerAria', { name: player.name });
     row.muteButton.hidden = blocked;
-    row.muteButton.setAttribute('aria-pressed', String(state.muted));
-    row.muteButton.setAttribute('aria-label', label);
-    row.muteButton.title = label;
-    if (row.muteLabel) row.muteLabel.textContent = t('hud.mutePeer');
+    syncToggleButton(row.muteButton, {
+      pressed: state.muted,
+      label: row.muteLabel ? t('hud.mutePeer') : undefined,
+      labelEl: row.muteLabel,
+      ariaLabel: muteAria,
+      title: muteAria,
+    });
   }
   if (row.blockButton) {
-    const label = blocked
-      ? t('roster.unblockAria', { name: player.name })
-      : t('roster.blockAria', { name: player.name });
-    row.blockButton.setAttribute('aria-pressed', String(blocked));
-    row.blockButton.setAttribute('aria-label', label);
-    row.blockButton.title = label;
-    row.blockButton.textContent = blocked ? t('roster.unblock') : t('roster.block');
+    const blockAria = t('roster.blockAria', { name: player.name });
+    syncToggleButton(row.blockButton, {
+      pressed: blocked,
+      label: t('roster.block'),
+      ariaLabel: blockAria,
+      title: blockAria,
+    });
   }
   if (row.locateBtn) {
     row.locateBtn.hidden = !canLocate;
