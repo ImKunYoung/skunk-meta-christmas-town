@@ -792,6 +792,159 @@ test('findStandableOffset resolves a valid standable pose for all 27 landmark sp
   assert.equal(findStandableOffset(NaN, 0, 0), null);
 });
 
+test('obstacle collision respects exact-radius edges and vertical clearance for boxes, OBBs, and circles', () => {
+  const nav = createNavigation({
+    walks: [['Arena', -20, 20, -20, 20, 0]],
+    quads: [],
+    boxes: [
+      // Full-height box: x in [0, 2], north in [-1, 1], y in [0, 2]
+      [0, 2, -1, 1, 0, 2],
+      // Low step-over box at exact STEP_HEIGHT (0.18) vs slightly above (0.19)
+      [4, 6, -1, 1, 0, 0.18],
+      [4, 6, 3, 5, 0, 0.19],
+      // Overhead lintel at exact PLAYER_HEIGHT (1.76) vs slightly below (1.75)
+      [8, 10, -1, 1, 1.76, 3.0],
+      [8, 10, 3, 5, 1.75, 3.0],
+    ],
+    obbs: [
+      // Axis-aligned OBB centered at (0, 6), half extents (0.125, 0.5), y in [0, 2]
+      [0, 6, 0.125, 0.5, 1, 0, 0, 2],
+      // 45-degree rotated OBB centered at (5, 8), half extents (0.5, 0.5), y in [0, 2]
+      [5, 8, 0.5, 0.5, Math.SQRT1_2, Math.SQRT1_2, 0, 2],
+      // Low OBB at exact STEP_HEIGHT (0.18) vs above (0.19)
+      [-6, -2, 0.5, 0.5, 1, 0, 0, 0.18],
+      [-6, 2, 0.5, 0.5, 1, 0, 0, 0.19],
+      // Overhead OBB at exact PLAYER_HEIGHT (1.76) vs below (1.75)
+      [-10, -2, 0.5, 0.5, 1, 0, 1.76, 3.0],
+      [-10, 2, 0.5, 0.5, 1, 0, 1.75, 3.0],
+    ],
+    circles: [
+      // Full-height circle centered at (0, 12), radius 0.125, y in [0, 2]
+      [0, 12, 0.125, 0, 2],
+      // Low circle at exact STEP_HEIGHT (0.18) vs above (0.19)
+      [-6, 10, 0.5, 0, 0.18],
+      [-6, 14, 0.5, 0, 0.19],
+      // Overhead circle at exact PLAYER_HEIGHT (1.76) vs below (1.75)
+      [-10, 10, 0.5, 1.76, 3.0],
+      [-10, 14, 0.5, 1.75, 3.0],
+    ],
+  });
+
+  // Box exact-radius horizontal edge (PLAYER_RADIUS = 0.33)
+  assert.equal(
+    nav.canStand(-0.33, 0, 0),
+    true,
+    'touching box at exact PLAYER_RADIUS is non-blocking',
+  );
+  assert.equal(nav.canStand(-0.329, 0, 0), false, 'inside box PLAYER_RADIUS blocks standing');
+
+  // Box vertical clearance boundaries (feet = 0.18, head = 1.76)
+  assert.equal(nav.canStand(5, 0, 0), true, 'box top equal to feet (0.18) is non-blocking');
+  assert.equal(nav.canStand(5, 4, 0), false, 'box top above feet (0.19) blocks standing');
+  assert.equal(nav.canStand(9, 0, 0), true, 'box bottom equal to head (1.76) is non-blocking');
+  assert.equal(nav.canStand(9, 4, 0), false, 'box bottom below head (1.75) blocks standing');
+
+  // OBB exact-radius (0.125 + 0.33 === 0.455) and rotated edges
+  assert.equal(
+    nav.canStand(0.455, 6, 0),
+    true,
+    'touching OBB at exact PLAYER_RADIUS is non-blocking',
+  );
+  assert.equal(nav.canStand(0.454, 6, 0), false, 'inside OBB PLAYER_RADIUS blocks standing');
+  const diagClear = (0.5 + 0.33 + 1e-6) * Math.SQRT1_2;
+  const diagHit = (0.5 + 0.33 - 1e-3) * Math.SQRT1_2;
+  assert.equal(
+    nav.canStand(5 + diagClear, 8 + diagClear, 0),
+    true,
+    'just outside rotated OBB local axis is non-blocking',
+  );
+  assert.equal(
+    nav.canStand(5 + diagHit, 8 + diagHit, 0),
+    false,
+    'just inside rotated OBB local axis blocks standing',
+  );
+
+  // OBB vertical clearance boundaries
+  assert.equal(nav.canStand(-6, -2, 0), true, 'OBB top equal to feet (0.18) is non-blocking');
+  assert.equal(nav.canStand(-6, 2, 0), false, 'OBB top above feet (0.19) blocks standing');
+  assert.equal(nav.canStand(-10, -2, 0), true, 'OBB bottom equal to head (1.76) is non-blocking');
+  assert.equal(nav.canStand(-10, 2, 0), false, 'OBB bottom below head (1.75) blocks standing');
+
+  // Circle exact-radius horizontal edge (0.125 + 0.33 === 0.455)
+  assert.equal(
+    nav.canStand(0.455, 12, 0),
+    true,
+    'touching circle at exact radius + PLAYER_RADIUS is non-blocking',
+  );
+  assert.equal(nav.canStand(0.454, 12, 0), false, 'inside circle reach blocks standing');
+
+  // Circle vertical clearance boundaries
+  assert.equal(nav.canStand(-6, 10, 0), true, 'circle top equal to feet (0.18) is non-blocking');
+  assert.equal(nav.canStand(-6, 14, 0), false, 'circle top above feet (0.19) blocks standing');
+  assert.equal(
+    nav.canStand(-10, 10, 0),
+    true,
+    'circle bottom equal to head (1.76) is non-blocking',
+  );
+  assert.equal(nav.canStand(-10, 14, 0), false, 'circle bottom below head (1.75) blocks standing');
+
+  // Camera clipping exact-radius and vertical clearance boundaries (radius = 0.25)
+  assert.equal(
+    nav.clipCameraSegment(-0.25, -2, 1.0, -0.25, 2, 1.0, 0.25),
+    1,
+    'camera grazing box face at exact radius is non-blocking',
+  );
+  assert.ok(
+    nav.clipCameraSegment(-0.24, -2, 1.0, -0.24, 2, 1.0, 0.25) < 1,
+    'camera inside box radius is clipped',
+  );
+  assert.equal(
+    nav.clipCameraSegment(1, -2, 2.25, 1, 2, 2.25, 0.25),
+    1,
+    'camera at yLow === box top (2.0) clears box vertically',
+  );
+  assert.ok(
+    nav.clipCameraSegment(1, -2, 2.24, 1, 2, 2.24, 0.25) < 1,
+    'camera at yLow < box top is clipped',
+  );
+  assert.equal(
+    nav.clipCameraSegment(0.375, 4, 1.0, 0.375, 8, 1.0, 0.25),
+    1,
+    'camera grazing OBB face at exact radius is non-blocking',
+  );
+  assert.ok(
+    nav.clipCameraSegment(0.365, 4, 1.0, 0.365, 8, 1.0, 0.25) < 1,
+    'camera inside OBB radius is clipped',
+  );
+  assert.equal(
+    nav.clipCameraSegment(0, 4, 2.25, 0, 8, 2.25, 0.25),
+    1,
+    'camera at yLow === OBB top clears OBB vertically',
+  );
+  assert.ok(
+    nav.clipCameraSegment(0, 4, 2.24, 0, 8, 2.24, 0.25) < 1,
+    'camera at yLow < OBB top is clipped',
+  );
+  assert.equal(
+    nav.clipCameraSegment(0.375, 10, 1.0, 0.375, 14, 1.0, 0.25),
+    1,
+    'camera grazing circle at exact radius is non-blocking',
+  );
+  assert.ok(
+    nav.clipCameraSegment(0.365, 10, 1.0, 0.365, 14, 1.0, 0.25) < 1,
+    'camera inside circle radius is clipped',
+  );
+  assert.equal(
+    nav.clipCameraSegment(0, 10, 2.25, 0, 14, 2.25, 0.25),
+    1,
+    'camera at yLow === circle top clears circle vertically',
+  );
+  assert.ok(
+    nav.clipCameraSegment(0, 10, 2.24, 0, 14, 2.24, 0.25) < 1,
+    'camera at yLow < circle top is clipped',
+  );
+});
+
 test('findStandableOffset supports baseAngle offset and prefer predicate with fallback', () => {
   const nav = createNavigation({
     walks: [['Open Plaza', -10, 10, -10, 10, 0]],
