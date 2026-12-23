@@ -1,0 +1,660 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
+import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { localizeRegion as realLocalizeRegion, setLocale, t as realT } from '../src/i18n.js';
+import {
+  applyRosterFilterState,
+  applySinglePeerPresenceUpdate,
+  applySinglePeerQuietUpdate,
+  createRosterFilterState,
+  resetRosterFilterState,
+  syncRosterRowRange,
+  syncRosterRowVoiceState,
+} from '../src/roster-perf.js';
+
+function createTrackedElement(tag = 'div', stats = { reads: 0, writes: 0 }) {
+  const attrs = new Map();
+  let hidden = false;
+  let textContent = '';
+  const datasetStore = {};
+
+  const dataset = new Proxy(datasetStore, {
+    get(target, prop) {
+      stats.reads += 1;
+      return target[prop];
+    },
+    set(target, prop, value) {
+      stats.writes += 1;
+      target[prop] = String(value);
+      return true;
+    },
+    deleteProperty(target, prop) {
+      stats.writes += 1;
+      delete target[prop];
+      return true;
+    },
+    has(target, prop) {
+      return prop in target;
+    },
+  });
+
+  return {
+    tagName: tag.toUpperCase(),
+    dataset,
+    get hidden() {
+      stats.reads += 1;
+      return hidden;
+    },
+    set hidden(value) {
+      stats.writes += 1;
+      hidden = Boolean(value);
+    },
+    get textContent() {
+      stats.reads += 1;
+      return textContent;
+    },
+    set textContent(value) {
+      stats.writes += 1;
+      textContent = String(value);
+    },
+    setAttribute(name, value) {
+      stats.writes += 1;
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      stats.reads += 1;
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      stats.writes += 1;
+      attrs.delete(name);
+    },
+    hasAttribute(name) {
+      stats.reads += 1;
+      return attrs.has(name);
+    },
+    _rawHidden: () => hidden,
+    _rawAttrs: attrs,
+    _rawDataset: datasetStore,
+  };
+}
+
+function createRosterRowMock(player, stats) {
+  const item = createTrackedElement('li', stats);
+  const nameEl = createTrackedElement('span', stats);
+  nameEl.textContent = player.name;
+  const areaEl = createTrackedElement('span', stats);
+  areaEl.textContent = player.area ?? 'Plaza de la Cruz';
+  const voiceBadge = createTrackedElement('span', stats);
+  const rangeBadge = createTrackedElement('span', stats);
+  return { item, nameEl, areaEl, voiceBadge, rangeBadge };
+}
+
+test('empty-query applyRosterFilterState performs 0 districtOf, 0 localizeRegion, 0 DOM reads, and 0 DOM writes when already unfiltered', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0 };
+  const others = new Map();
+  const rosterRows = new Map([[self.id, createRosterRowMock(self, stats)]]);
+  for (let i = 0; i < 40; i++) {
+    const p = { id: `p${i}`, name: `Visitor ${i}`, x: i * 2, north: 0, floor: 0 };
+    others.set(p.id, p);
+    rosterRows.set(p.id, createRosterRowMock(p, stats));
+  }
+
+  const rosterSearchClear = createTrackedElement('button', stats);
+  const rosterEmpty = createTrackedElement('p', stats);
+  const rosterSoloEmpty = createTrackedElement('p', stats);
+  const state = createRosterFilterState();
+
+  let districtCalls = 0;
+  let localizeCalls = 0;
+  let filterChangedCalls = 0;
+
+  const runFilter = (query) =>
+    applyRosterFilterState({
+      state,
+      query,
+      rosterRows,
+      self,
+      others,
+      districtOf: () => {
+        districtCalls += 1;
+        return 'Marigold Bridge';
+      },
+      localizeRegion: (area, lang) => {
+        localizeCalls += 1;
+        return realLocalizeRegion(area, lang);
+      },
+      rosterSearchClear,
+      rosterEmpty,
+      rosterSoloEmpty,
+      onFilterChanged: () => {
+        filterChangedCalls += 1;
+      },
+    });
+
+  // First empty pass primes cached visibility flags without scanning rows.
+  const first = runFilter('');
+  assert.deepEqual(first, { count: 41, total: 41 });
+  assert.equal(districtCalls, 0);
+  assert.equal(localizeCalls, 0);
+  assert.equal(filterChangedCalls, 0);
+
+  // Subsequent empty passes perform 0 districtOf, 0 localizeRegion, 0 DOM reads, 0 DOM writes.
+  stats.reads = 0;
+  stats.writes = 0;
+  const second = runFilter('   ');
+  assert.deepEqual(second, { count: 41, total: 41 });
+  assert.equal(districtCalls, 0);
+  assert.equal(localizeCalls, 0);
+  assert.equal(stats.reads, 0, 'empty-query fast path must perform 0 DOM reads');
+  assert.equal(stats.writes, 0, 'empty-query fast path must perform 0 DOM writes');
+  assert.equal(filterChangedCalls, 0);
+
+  // Non-empty bilingual query filters accurately (EN name + KO district).
+  const enResult = runFilter('Visitor 7');
+  assert.deepEqual(enResult, { count: 1, total: 41 });
+  assert.equal(rosterRows.get('p7').item._rawHidden(), false);
+  assert.equal(rosterRows.get('p0').item._rawHidden(), true);
+  assert.equal(rosterSearchClear._rawHidden(), false);
+  assert.equal(filterChangedCalls, 1);
+
+  const koQuery = realLocalizeRegion('Marigold Bridge', 'ko').location;
+  assert.ok(koQuery && koQuery !== 'Marigold Bridge', 'expected Korean district localization');
+  const koResult = runFilter(koQuery);
+  assert.deepEqual(koResult, { count: 41, total: 41 });
+  assert.equal(filterChangedCalls, 2);
+
+  // Clearing a prior non-empty filter unhides rows once and notifies onFilterChanged.
+  districtCalls = 0;
+  localizeCalls = 0;
+  const cleared = runFilter('');
+  assert.deepEqual(cleared, { count: 41, total: 41 });
+  assert.equal(districtCalls, 0);
+  assert.equal(localizeCalls, 0);
+  assert.equal(filterChangedCalls, 3);
+  assert.equal(rosterSearchClear._rawHidden(), true);
+  for (const row of rosterRows.values()) {
+    assert.equal(row.item._rawHidden(), false);
+  }
+
+  // Subsequent empty pass after clearing is back to 0 reads and 0 writes.
+  stats.reads = 0;
+  stats.writes = 0;
+  runFilter('');
+  assert.equal(stats.reads, 0);
+  assert.equal(stats.writes, 0);
+
+  // Resetting state clears active flag cleanly.
+  resetRosterFilterState(state);
+  assert.equal(state.active, false);
+});
+
+test('syncRosterRowVoiceState performs at most 1 t() call and 4 DOM writes on speaking-only toggles', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0 };
+  const nearPeer = {
+    id: 'p1',
+    name: 'Marisol',
+    x: 2,
+    north: 0,
+    floor: 0,
+    mic: true,
+    speaking: false,
+  };
+  const farPeer = {
+    id: 'p2',
+    name: 'Diego',
+    x: 40,
+    north: 0,
+    floor: 0,
+    mic: true,
+    speaking: false,
+  };
+  const blockedPeers = new Set();
+  const voice = { isPeerMuted: () => false };
+
+  let tCalls = 0;
+  const countedT = (key, vars) => {
+    tCalls += 1;
+    return realT(key, vars);
+  };
+
+  // Prime in-range peer (mic on, not speaking)
+  const nearRow = createRosterRowMock(nearPeer, stats);
+  syncRosterRowVoiceState({
+    row: nearRow,
+    player: nearPeer,
+    self,
+    blockedPeers,
+    voice,
+    t: countedT,
+  });
+
+  // Toggle speaking: false -> true (in-range)
+  stats.reads = 0;
+  stats.writes = 0;
+  tCalls = 0;
+  nearPeer.speaking = true;
+  syncRosterRowVoiceState({
+    row: nearRow,
+    player: nearPeer,
+    self,
+    blockedPeers,
+    voice,
+    t: countedT,
+  });
+  assert.ok(tCalls <= 1, `expected <= 1 t() call on speaking toggle, got ${tCalls}`);
+  assert.ok(stats.writes <= 4, `expected <= 4 DOM writes on speaking toggle, got ${stats.writes}`);
+  assert.equal(nearRow.item._rawDataset.speaking, 'true');
+  assert.equal(nearRow.item._rawDataset.outOfRangeSpeaking, 'false');
+  assert.equal(nearRow.voiceBadge._rawAttrs.get('role'), 'img');
+  assert.equal(nearRow.voiceBadge._rawAttrs.get('aria-label'), realT('voice.speaking'));
+
+  // Toggle speaking: true -> false (in-range)
+  stats.reads = 0;
+  stats.writes = 0;
+  tCalls = 0;
+  nearPeer.speaking = false;
+  syncRosterRowVoiceState({
+    row: nearRow,
+    player: nearPeer,
+    self,
+    blockedPeers,
+    voice,
+    t: countedT,
+  });
+  assert.ok(tCalls <= 1, `expected <= 1 t() call on speaking off, got ${tCalls}`);
+  assert.ok(stats.writes <= 4, `expected <= 4 DOM writes on speaking off, got ${stats.writes}`);
+  assert.equal(nearRow.item._rawDataset.speaking, 'false');
+  assert.equal(nearRow.voiceBadge._rawAttrs.get('aria-label'), realT('voice.micOn'));
+
+  // Prime out-of-range peer, then toggle speaking: false -> true
+  const farRow = createRosterRowMock(farPeer, stats);
+  syncRosterRowVoiceState({ row: farRow, player: farPeer, self, blockedPeers, voice, t: countedT });
+  stats.reads = 0;
+  stats.writes = 0;
+  tCalls = 0;
+  farPeer.speaking = true;
+  syncRosterRowVoiceState({ row: farRow, player: farPeer, self, blockedPeers, voice, t: countedT });
+  assert.ok(tCalls <= 1, `expected <= 1 t() call on out-of-range speaking toggle, got ${tCalls}`);
+  assert.ok(
+    stats.writes <= 4,
+    `expected <= 4 DOM writes on out-of-range speaking toggle, got ${stats.writes}`,
+  );
+  assert.equal(farRow.item._rawDataset.speaking, 'false');
+  assert.equal(farRow.item._rawDataset.outOfRangeSpeaking, 'true');
+  assert.equal(farRow.voiceBadge._rawAttrs.get('aria-label'), realT('voice.speakingOutOfRange'));
+
+  // Mic off -> 0 t() calls and aria-hidden="true"
+  tCalls = 0;
+  nearPeer.mic = false;
+  syncRosterRowVoiceState({
+    row: nearRow,
+    player: nearPeer,
+    self,
+    blockedPeers,
+    voice,
+    t: countedT,
+  });
+  assert.equal(tCalls, 0);
+  assert.equal(nearRow.voiceBadge._rawAttrs.get('aria-hidden'), 'true');
+});
+
+test('syncRosterRowRange skips redundant rangeBadge DOM writes when distance tier and locale are unchanged', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0 };
+  const peer = { id: 'p1', name: 'Marisol', x: 2, north: 0, floor: 0 };
+  const row = createRosterRowMock(peer, stats);
+
+  let tCalls = 0;
+  const countedT = (key, vars) => {
+    tCalls += 1;
+    return realT(key, vars);
+  };
+
+  syncRosterRowRange({ row, player: peer, self, t: countedT, locale: 'en' });
+  assert.equal(row.rangeBadge._rawHidden(), false);
+  assert.equal(row.item._rawDataset.voiceRange, 'full');
+
+  // Repeating at same distance & locale writes 0 DOM mutations and 0 t() calls.
+  stats.writes = 0;
+  tCalls = 0;
+  syncRosterRowRange({ row, player: peer, self, t: countedT, locale: 'en' });
+  assert.equal(stats.writes, 0);
+  assert.equal(tCalls, 0);
+
+  // Locale change refreshes rangeBadge text and aria-label.
+  setLocale('ko');
+  syncRosterRowRange({ row, player: peer, self, t: countedT, locale: 'ko' });
+  assert.ok(tCalls > 0);
+  assert.ok(stats.writes > 0);
+  setLocale('en');
+});
+
+test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only the target row in O(1) and gate map sync on modal open', () => {
+  const self = { id: 'self', name: 'Miguel', status: 'active', afk: false, quietMode: false };
+  const others = new Map();
+  const rosterRows = new Map([[self.id, { id: self.id }]]);
+  for (let i = 0; i < 50; i++) {
+    const p = { id: `p${i}`, name: `Peer ${i}`, status: 'active', afk: false, quietMode: false };
+    others.set(p.id, p);
+    rosterRows.set(p.id, { id: p.id });
+  }
+
+  let statusPickerCalls = 0;
+  let mapSyncCalls = 0;
+  let mapOpen = false;
+  const presencePatched = [];
+  const voicePatched = [];
+  const worldCalls = [];
+
+  const world = {
+    setLocalPresence: (p) => worldCalls.push(['localPresence', p.status, p.afk]),
+    setPresence: (id, s) => worldCalls.push(['presence', id, s.status, s.afk]),
+    setQuietMode: (id, q) => worldCalls.push(['quiet', id, q]),
+  };
+  const districtMap = {
+    isOpen: () => mapOpen,
+    syncVisitors: () => {
+      mapSyncCalls += 1;
+    },
+  };
+
+  // Remote peer presence change with map closed: touches 1 row, 0 statusPicker calls, 0 map syncs
+  applySinglePeerPresenceUpdate({
+    id: 'p12',
+    status: 'busy',
+    afk: false,
+    self,
+    others,
+    world,
+    rosterRows,
+    updateStatusPickerUI: () => {
+      statusPickerCalls += 1;
+    },
+    updateRosterRowPresence: (row, player) => presencePatched.push([row.id, player.status]),
+    districtMap,
+  });
+  assert.deepEqual(presencePatched, [['p12', 'busy']]);
+  assert.equal(statusPickerCalls, 0);
+  assert.equal(mapSyncCalls, 0);
+
+  // Self presence change with map open: updates statusPicker, touches 1 row, syncs open map
+  mapOpen = true;
+  applySinglePeerPresenceUpdate({
+    id: 'self',
+    status: 'away',
+    afk: true,
+    self,
+    others,
+    world,
+    rosterRows,
+    updateStatusPickerUI: () => {
+      statusPickerCalls += 1;
+    },
+    updateRosterRowPresence: (row, player) => presencePatched.push([row.id, player.status]),
+    districtMap,
+  });
+  assert.deepEqual(presencePatched, [
+    ['p12', 'busy'],
+    ['self', 'away'],
+  ]);
+  assert.equal(statusPickerCalls, 1);
+  assert.equal(mapSyncCalls, 1);
+
+  // Remote quiet toggle with map closed: touches 1 row, 0 map syncs
+  mapOpen = false;
+  applySinglePeerQuietUpdate({
+    id: 'p33',
+    enabled: true,
+    self,
+    others,
+    world,
+    rosterRows,
+    updateRosterRowVoice: (row, player) => voicePatched.push([row.id, player.quietMode]),
+    districtMap,
+  });
+  assert.deepEqual(voicePatched, [['p33', true]]);
+  assert.equal(mapSyncCalls, 1);
+
+  // Remote quiet toggle with map open: touches 1 row, syncs open map
+  mapOpen = true;
+  applySinglePeerQuietUpdate({
+    id: 'p33',
+    enabled: false,
+    self,
+    others,
+    world,
+    rosterRows,
+    updateRosterRowVoice: (row, player) => voicePatched.push([row.id, player.quietMode]),
+    districtMap,
+  });
+  assert.deepEqual(voicePatched, [
+    ['p33', true],
+    ['p33', false],
+  ]);
+  assert.equal(mapSyncCalls, 2);
+});
+
+test('districtMap.syncVisitorBlock hides and restores a single peer pin in O(1) when modal is closed', () => {
+  setLocale('en');
+  const byId = new Map();
+  const makeEl = (tag, id = '') => {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      dataset: {},
+      parentElement: null,
+      children: [],
+      get childNodes() {
+        return el.children;
+      },
+      classList: {
+        add(...tokens) {
+          for (const x of tokens) classes.add(x);
+        },
+        remove(...tokens) {
+          for (const x of tokens) classes.delete(x);
+        },
+        toggle: (x, f) => {
+          const on = f === undefined ? !classes.has(x) : Boolean(f);
+          if (on) classes.add(x);
+          else classes.delete(x);
+          return on;
+        },
+        contains: (x) => classes.has(x),
+      },
+      style: { setProperty() {}, removeProperty() {} },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      append(...nodes) {
+        for (const n of nodes) {
+          if (n.parentElement) n.remove();
+          n.parentElement = el;
+          el.children.push(n);
+        }
+      },
+      removeChild(c) {
+        const i = el.children.indexOf(c);
+        if (i !== -1) {
+          el.children.splice(i, 1);
+          c.parentElement = null;
+        }
+        return c;
+      },
+      remove() {
+        el.parentElement?.removeChild(el);
+      },
+      replaceChildren(...nodes) {
+        for (const c of el.children) c.parentElement = null;
+        el.children.length = 0;
+        el.append(...nodes);
+      },
+      contains: (t) => t === el || el.children.some((c) => c.contains(t)),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+      getBoundingClientRect: () => ({ width: 800, height: 600, left: 0, top: 0 }),
+    };
+    if (id) byId.set(id, el);
+    return el;
+  };
+
+  const ids = [
+    'district-map-modal',
+    'district-map-backdrop',
+    'district-map-close',
+    'district-map-stage',
+    'district-map-svg',
+    'modal-map-regions',
+    'modal-map-transit',
+    'modal-map-landmarks',
+    'modal-map-visitors',
+    'modal-map-waypoint',
+    'modal-map-self',
+    'map-filter-bar',
+    'map-pan-north',
+    'map-pan-south',
+    'map-pan-west',
+    'map-pan-east',
+    'map-zoom-in',
+    'map-zoom-out',
+    'map-zoom-reset',
+    'map-detail-card',
+    'map-detail-title',
+    'map-detail-meta',
+    'map-detail-extra',
+    'map-detail-warp',
+    'map-detail-waypoint',
+    'map-detail-close',
+    'map-tab-journal',
+    'map-tab-visitors',
+    'map-search',
+    'map-search-clear',
+    'map-panel-journal',
+    'map-panel-visitors',
+    'journal-landmark-count',
+    'journal-landmark-bar',
+    'journal-event-count',
+    'journal-event-bar',
+    'journal-view-landmarks',
+    'journal-view-events',
+    'journal-district-filter',
+    'journal-undiscovered-only',
+    'journal-list',
+    'modal-visitors-list',
+    'map-visitors',
+    'map-waypoint',
+    'route-waypoint',
+    'map-toggle',
+  ];
+  for (const id of ids) makeEl('div', id);
+  byId.get('district-map-modal').hidden = true;
+  byId.get('map-detail-card').hidden = true;
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    body: makeEl('body'),
+    activeElement: null,
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, angle: 0, color: '#fff' };
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Marisol', x: 10, north: 10, floor: 0, color: '#45e3ce' }],
+      ['p2', { id: 'p2', name: 'Diego', x: -10, north: 10, floor: 0, color: '#e879f9' }],
+    ]);
+    const blockedPeers = new Set();
+    const geometry = buildMapGeometry({ spots, events, platforms: allTransitPlatforms, transit });
+    const map = createDistrictMap({
+      geometry,
+      getSelf: () => self,
+      getOthers: () => others,
+      isPeerBlocked: (id) => blockedPeers.has(id),
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+    map.syncVisitors();
+    assert.equal(byId.get('map-visitors').children.length, 2);
+
+    // Block p1 while modal is closed: removes only p1's minimap dot
+    blockedPeers.add('p1');
+    map.syncVisitorBlock('p1');
+    assert.equal(byId.get('map-visitors').children.length, 1);
+
+    // Unblock p1 while modal is closed: restores only p1's minimap dot
+    blockedPeers.delete('p1');
+    map.syncVisitorBlock('p1');
+    assert.equal(byId.get('map-visitors').children.length, 2);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('src/main.js gates refreshRosterAreas on presenceCard.open, flushes on open, and avoids full updatePresence on single-peer toggles', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const presenceOverlay = mainSrc.match(
+    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n\}\);/,
+  );
+  assert.ok(presenceOverlay, 'expected presence overlay registration in src/main.js');
+  assert.match(presenceOverlay[1], /onOpen:\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(rosterAreasDirty\)/);
+  assert.match(presenceOverlay[1], /refreshRosterAreas\(\)/);
+
+  const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(refreshFn, 'expected refreshRosterAreas in src/main.js');
+  assert.match(refreshFn[1], /if\s*\(!presenceCard\?\.open\)/);
+  assert.match(refreshFn[1], /rosterAreasDirty\s*=\s*true/);
+  assert.doesNotMatch(refreshFn[1], /updateRosterRowVoice\(/);
+
+  for (const fnName of [
+    'setQuietMode',
+    'applyQuietState',
+    'setPeerBlocked',
+    'applyPresenceState',
+    'sendPresenceStatus',
+  ]) {
+    const fnMatch = mainSrc.match(
+      new RegExp(`function ${fnName}\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\}`),
+    );
+    assert.ok(fnMatch, `expected ${fnName} in src/main.js`);
+    assert.doesNotMatch(
+      fnMatch[1],
+      /\bupdatePresence\(/,
+      `${fnName} must patch only the affected row instead of calling full updatePresence()`,
+    );
+  }
+
+  const applyVoiceFn = mainSrc.match(/function applyVoiceState\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(applyVoiceFn, 'expected applyVoiceState in src/main.js');
+  assert.match(applyVoiceFn[1], /updateRosterRowVoice:\s*updateRosterRowVoiceState/);
+});

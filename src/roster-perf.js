@@ -1,0 +1,277 @@
+import { normalizePresenceStatus } from '../shared/presence.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
+import { applyVoiceDataset, syncVoiceBadgeA11y } from './voice-badge.js';
+import { computePeerVoiceRange } from './voice-range.js';
+
+export function createRosterFilterState() {
+  return {
+    active: false,
+    lastClearHidden: null,
+    lastEmptyHidden: null,
+    lastSoloHidden: null,
+  };
+}
+
+export function resetRosterFilterState(state) {
+  state.active = false;
+  state.lastClearHidden = null;
+  state.lastEmptyHidden = null;
+  state.lastSoloHidden = null;
+}
+
+export function applyRosterFilterState({
+  state,
+  query,
+  rosterRows,
+  self,
+  others,
+  districtOf,
+  localizeRegion,
+  rosterSearchClear = null,
+  rosterEmpty = null,
+  rosterSoloEmpty = null,
+  onFilterChanged = null,
+}) {
+  const normalized = normalizeSearchQuery(query);
+  const total = rosterRows.size;
+
+  if (normalized.length === 0) {
+    const wasActive = state.active;
+    if (wasActive) {
+      state.active = false;
+      for (const row of rosterRows.values()) {
+        row.item.hidden = false;
+      }
+    }
+    if (rosterSearchClear && state.lastClearHidden !== true) {
+      rosterSearchClear.hidden = true;
+      state.lastClearHidden = true;
+    }
+    if (rosterEmpty && state.lastEmptyHidden !== true) {
+      rosterEmpty.hidden = true;
+      state.lastEmptyHidden = true;
+    }
+    const nextSoloHidden = !self || others.size > 0;
+    if (rosterSoloEmpty && state.lastSoloHidden !== nextSoloHidden) {
+      rosterSoloEmpty.hidden = nextSoloHidden;
+      state.lastSoloHidden = nextSoloHidden;
+    }
+    if (wasActive) {
+      onFilterChanged?.();
+    }
+    return { count: total, total };
+  }
+
+  state.active = true;
+  if (rosterSearchClear && state.lastClearHidden !== false) {
+    rosterSearchClear.hidden = false;
+    state.lastClearHidden = false;
+  }
+
+  let visibleCount = 0;
+  for (const [id, row] of rosterRows) {
+    const player = id === self?.id ? self : others.get(id);
+    const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+    const enRegion = rawDistrict ? localizeRegion(rawDistrict, 'en') : null;
+    const koRegion = rawDistrict ? localizeRegion(rawDistrict, 'ko') : null;
+    const matched = matchesSearchFields(normalized, [
+      player?.name,
+      row.nameEl.textContent,
+      row.areaEl.textContent,
+      rawDistrict,
+      enRegion?.location,
+      enRegion?.caption,
+      koRegion?.location,
+      koRegion?.caption,
+    ]);
+    row.item.hidden = !matched;
+    if (matched) visibleCount += 1;
+  }
+
+  onFilterChanged?.();
+
+  const nextEmptyHidden = visibleCount > 0 || total === 0;
+  if (rosterEmpty && state.lastEmptyHidden !== nextEmptyHidden) {
+    rosterEmpty.hidden = nextEmptyHidden;
+    state.lastEmptyHidden = nextEmptyHidden;
+  }
+  if (rosterSoloEmpty && state.lastSoloHidden !== true) {
+    rosterSoloEmpty.hidden = true;
+    state.lastSoloHidden = true;
+  }
+
+  return { count: visibleCount, total };
+}
+
+export function syncRosterRowVoiceState({
+  row,
+  player,
+  self,
+  blockedPeers = null,
+  voice = null,
+  t,
+  range = undefined,
+}) {
+  const micOn = Boolean(player.mic);
+  const own = Boolean(self && self.id === player.id);
+  const blocked = !own && Boolean(blockedPeers?.has?.(player.id));
+  const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
+  const resolvedRange =
+    range !== undefined ? range : own ? null : computePeerVoiceRange(self, player);
+  const inRange = own ? true : Boolean(resolvedRange?.inRange);
+  const outOfRangeSpeaking = Boolean(
+    !own && micOn && player.speaking && !blocked && !muted && !inRange,
+  );
+  const state = applyVoiceDataset(row.item, {
+    mic: micOn,
+    speaking: Boolean(player.speaking) && !blocked && inRange,
+    muted,
+  });
+  const outOfRangeStr = String(outOfRangeSpeaking);
+  if (row.item.dataset.outOfRangeSpeaking !== outOfRangeStr) {
+    row.item.dataset.outOfRangeSpeaking = outOfRangeStr;
+  }
+  if (blocked) {
+    syncVoiceBadgeA11y(row.voiceBadge, { mic: false, speaking: false, muted: false });
+  } else if (outOfRangeSpeaking) {
+    syncVoiceBadgeA11y(
+      row.voiceBadge,
+      { mic: true, speaking: true, muted: false },
+      { speakingLabel: t('voice.speakingOutOfRange') },
+    );
+  } else if (state.muted) {
+    syncVoiceBadgeA11y(row.voiceBadge, state, { mutedLabel: t('voice.mutedLocally') });
+  } else if (state.speaking) {
+    syncVoiceBadgeA11y(row.voiceBadge, state, { speakingLabel: t('voice.speaking') });
+  } else if (state.mic) {
+    syncVoiceBadgeA11y(row.voiceBadge, state, { micOnLabel: t('voice.micOn') });
+  } else {
+    syncVoiceBadgeA11y(row.voiceBadge, state);
+  }
+  return { state, range: resolvedRange, own, blocked, muted, inRange, outOfRangeSpeaking };
+}
+
+export function syncRosterRowRange({
+  row,
+  player,
+  self,
+  blockedPeers = null,
+  t,
+  locale = '',
+  range = undefined,
+}) {
+  const own = Boolean(self && self.id === player.id);
+  const blocked = !own && Boolean(blockedPeers?.has?.(player.id));
+  const resolvedRange =
+    range !== undefined ? range : own ? null : computePeerVoiceRange(self, player);
+  if (own) {
+    if ('voiceRange' in row.item.dataset) {
+      delete row.item.dataset.voiceRange;
+    }
+    return resolvedRange;
+  }
+  const nextDatasetRange = blocked ? 'blocked' : resolvedRange.tier;
+  if (row.item.dataset.voiceRange !== nextDatasetRange) {
+    row.item.dataset.voiceRange = nextDatasetRange;
+  }
+  if (!row.rangeBadge) return resolvedRange;
+
+  const cacheKey =
+    blocked || !resolvedRange
+      ? 'hidden'
+      : `${locale}|${resolvedRange.tier}|${resolvedRange.tier === 'out' ? '' : resolvedRange.roundedMetres}`;
+  if (row._rangeBadgeKey === cacheKey) return resolvedRange;
+  row._rangeBadgeKey = cacheKey;
+
+  if (blocked || !resolvedRange) {
+    row.rangeBadge.hidden = true;
+    return resolvedRange;
+  }
+  row.rangeBadge.hidden = false;
+  row.rangeBadge.dataset.voiceRange = resolvedRange.tier;
+  if (resolvedRange.tier === 'full') {
+    row.rangeBadge.textContent = t('roster.inRangeFullBadge', {
+      distance: resolvedRange.roundedMetres,
+    });
+    row.rangeBadge.setAttribute(
+      'aria-label',
+      t('roster.inRangeFullAria', { distance: resolvedRange.roundedMetres }),
+    );
+  } else if (resolvedRange.tier === 'fading') {
+    row.rangeBadge.textContent = t('roster.inRangeFadingBadge', {
+      distance: resolvedRange.roundedMetres,
+    });
+    row.rangeBadge.setAttribute(
+      'aria-label',
+      t('roster.inRangeFadingAria', { distance: resolvedRange.roundedMetres }),
+    );
+  } else {
+    row.rangeBadge.textContent = t('roster.outOfRangeBadge');
+    row.rangeBadge.setAttribute('aria-label', t('roster.outOfRangeAria'));
+  }
+  return resolvedRange;
+}
+
+export function applySinglePeerPresenceUpdate({
+  id,
+  status,
+  afk,
+  self,
+  others,
+  world,
+  rosterRows,
+  updateStatusPickerUI,
+  updateRosterRowPresence,
+  districtMap = null,
+}) {
+  const nextStatus = normalizePresenceStatus(status);
+  const nextAfk = Boolean(afk);
+  const isSelf = Boolean(self && self.id === id);
+  const target = isSelf ? self : others.get(id);
+  if (!target || (target.status === nextStatus && Boolean(target.afk) === nextAfk)) {
+    return false;
+  }
+  target.status = nextStatus;
+  target.afk = nextAfk;
+  if (isSelf) {
+    world?.setLocalPresence?.(self);
+    updateStatusPickerUI?.();
+  } else {
+    world?.setPresence?.(id, { status: nextStatus, afk: nextAfk });
+  }
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowPresence(row, target);
+  if (districtMap?.isOpen?.()) {
+    districtMap.syncVisitors();
+  }
+  return true;
+}
+
+export function applySinglePeerQuietUpdate({
+  id,
+  enabled,
+  self,
+  others,
+  world,
+  rosterRows,
+  updateRosterRowVoice,
+  districtMap = null,
+  onSelfQuiet = null,
+}) {
+  const nextQuiet = Boolean(enabled);
+  if (self && self.id === id) {
+    onSelfQuiet?.(nextQuiet);
+    return true;
+  }
+  const peer = others.get(id);
+  if (!peer) return false;
+  if (Boolean(peer.quietMode) === nextQuiet) return false;
+  peer.quietMode = nextQuiet;
+  world?.setQuietMode?.(id, nextQuiet);
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
+  if (districtMap?.isOpen?.()) {
+    districtMap.syncVisitors();
+  }
+  return true;
+}
