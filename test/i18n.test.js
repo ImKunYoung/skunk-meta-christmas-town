@@ -570,6 +570,23 @@ test('guarded HUD source files do not regress to hardcoded English or mixed-lang
     mainSrc.includes('districtMap?.refreshLocale?.()'),
     'applyLocale() must refresh districtMap locale state',
   );
+  const applyLocaleMatch = mainSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(applyLocaleMatch, 'expected applyLocale() function in src/main.js');
+  const applyLocaleBody = applyLocaleMatch[0];
+  assert.equal(
+    (applyLocaleBody.match(/districtMap\?\.refreshLocale\?\.\(\)/g) ?? []).length,
+    1,
+    'applyLocale() must call districtMap?.refreshLocale?.() exactly once',
+  );
+  assert.equal(
+    (applyLocaleBody.match(/\bupdateMotionButton\(\)/g) ?? []).length,
+    1,
+    'applyLocale() must call updateMotionButton() exactly once',
+  );
+  assert.ok(
+    applyLocaleBody.includes('updatePresence({ syncMap: false })'),
+    'applyLocale() must call updatePresence({ syncMap: false }) so refreshLocale() owns visitor sync',
+  );
   assert.ok(
     !mainSrc.includes('nameEl: name'),
     'visitorRow() must store the nameEl DOM element, not global window.name',

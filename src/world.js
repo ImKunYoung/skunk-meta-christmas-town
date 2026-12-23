@@ -366,11 +366,27 @@ export function freezeStaticMatrices(root) {
   });
 }
 
+function createAlebrijeMaterial(emissiveIntensity) {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity,
+    roughness: 0.3,
+  });
+  material.customProgramCacheKey = () => 'alebrije-emissive-vcolor';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance *= vColor.rgb;\n#endif',
+    );
+  };
+  return material;
+}
+
 /**
  * 8 Radiant Neon-Winged Alebrijes soaring gracefully through the glowing Coco purple sky!
  */
-function createSoaringAlebrijes(scene) {
-  const flock = [];
+export function createSoaringAlebrijes(scene) {
   const specs = [
     { cx: 0, cy: 26, cz: -78, rx: 32, rz: 24, speed: 0.24, colA: 0x35fff4, colB: 0xff42cc },
     { cx: 118, cy: 36, cz: -122, rx: 38, rz: 32, speed: 0.21, colA: 0xc8ff35, colB: 0x45f2ff },
@@ -381,56 +397,94 @@ function createSoaringAlebrijes(scene) {
     { cx: 0, cy: 46, cz: -465, rx: 52, rz: 34, speed: 0.23, colA: 0xffd04d, colB: 0x4df2ff },
     { cx: 48, cy: 24, cz: -28, rx: 44, rz: 22, speed: 0.26, colA: 0xff48c4, colB: 0x6bff4d },
   ];
+  const count = specs.length;
+
   const bodyGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
   bodyGeo.rotateX(Math.PI / 2);
   const wingGeo = new THREE.BoxGeometry(2.6, 0.08, 1.15);
   wingGeo.translate(1.3, 0, 0);
+  const tailGeo = new THREE.ConeGeometry(0.18, 2.2, 5);
+  tailGeo.rotateX(-Math.PI / 2);
+  tailGeo.translate(0, 0, -1.9);
 
-  for (let i = 0; i < specs.length; i++) {
-    const s = specs[i];
-    const g = new THREE.Group();
-    const matA = new THREE.MeshStandardMaterial({
-      color: s.colA,
-      emissive: s.colA,
-      emissiveIntensity: 1.65,
-      roughness: 0.3,
-    });
-    const matB = new THREE.MeshStandardMaterial({
-      color: s.colB,
-      emissive: s.colB,
-      emissiveIntensity: 1.85,
-      roughness: 0.3,
-    });
-    const body = new THREE.Mesh(bodyGeo, matA);
-    const wingL = new THREE.Mesh(wingGeo, matB);
-    const wingR = new THREE.Mesh(wingGeo, matB);
-    wingR.scale.x = -1;
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.18, 2.2, 5), matB);
-    tail.rotation.x = -Math.PI / 2;
-    tail.position.z = -1.9;
-    g.add(body, wingL, wingR, tail);
-    g.scale.setScalar(1.35 + (i % 3) * 0.25);
-    scene.add(g);
-    flock.push({ g, wingL, wingR, s, phase: i * 1.13 });
+  const matA = createAlebrijeMaterial(1.65);
+  const matB = createAlebrijeMaterial(1.85);
+
+  const bodies = new THREE.InstancedMesh(bodyGeo, matA, count);
+  const wings = new THREE.InstancedMesh(wingGeo, matB, count * 2);
+  const tails = new THREE.InstancedMesh(tailGeo, matB, count);
+
+  for (const batch of [bodies, wings, tails]) {
+    batch.frustumCulled = false;
+    batch.matrixAutoUpdate = false;
+    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   }
 
-  return {
-    update(time) {
-      for (const f of flock) {
-        const a = time * f.s.speed + f.phase;
-        const x = f.s.cx + Math.cos(a) * f.s.rx;
-        const z = f.s.cz + Math.sin(a) * f.s.rz;
-        const y = f.s.cy + Math.sin(a * 2.0 + f.phase) * 3.8;
-        const dx = -Math.sin(a) * f.s.rx;
-        const dz = Math.cos(a) * f.s.rz;
-        f.g.position.set(x, y, z);
-        f.g.rotation.y = Math.atan2(dx, dz);
-        const flap = Math.sin(time * 5.2 + f.phase) * 0.58;
-        f.wingL.rotation.z = flap;
-        f.wingR.rotation.z = -flap;
-      }
-    },
-  };
+  const color = new THREE.Color();
+  const flock = [];
+  for (let i = 0; i < count; i++) {
+    const s = specs[i];
+    bodies.setColorAt(i, color.setHex(s.colA));
+    color.setHex(s.colB);
+    wings.setColorAt(i * 2, color);
+    wings.setColorAt(i * 2 + 1, color);
+    tails.setColorAt(i, color);
+    flock.push({
+      s,
+      phase: i * 1.13,
+      scale: 1.35 + (i % 3) * 0.25,
+    });
+  }
+
+  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+  if (wings.instanceColor) wings.instanceColor.needsUpdate = true;
+  if (tails.instanceColor) tails.instanceColor.needsUpdate = true;
+
+  scene.add(bodies, wings, tails);
+
+  const bodyHelper = new THREE.Object3D();
+  const wingHelper = new THREE.Object3D();
+  const wingMatrix = new THREE.Matrix4();
+
+  function update(time) {
+    for (let i = 0; i < count; i++) {
+      const f = flock[i];
+      const a = time * f.s.speed + f.phase;
+      const x = f.s.cx + Math.cos(a) * f.s.rx;
+      const z = f.s.cz + Math.sin(a) * f.s.rz;
+      const y = f.s.cy + Math.sin(a * 2.0 + f.phase) * 3.8;
+      const dx = -Math.sin(a) * f.s.rx;
+      const dz = Math.cos(a) * f.s.rz;
+
+      bodyHelper.position.set(x, y, z);
+      bodyHelper.rotation.set(0, Math.atan2(dx, dz), 0);
+      bodyHelper.scale.setScalar(f.scale);
+      bodyHelper.updateMatrix();
+
+      bodies.setMatrixAt(i, bodyHelper.matrix);
+      tails.setMatrixAt(i, bodyHelper.matrix);
+
+      const flap = Math.sin(time * 5.2 + f.phase) * 0.58;
+      wingHelper.rotation.set(0, 0, flap);
+      wingHelper.updateMatrix();
+      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
+      wings.setMatrixAt(i * 2, wingMatrix);
+
+      // Mirror right wing with a PI Y-rotation (det > 0) instead of negative X scale.
+      wingHelper.rotation.set(0, Math.PI, flap);
+      wingHelper.updateMatrix();
+      wingMatrix.multiplyMatrices(bodyHelper.matrix, wingHelper.matrix);
+      wings.setMatrixAt(i * 2 + 1, wingMatrix);
+    }
+
+    bodies.instanceMatrix.needsUpdate = true;
+    wings.instanceMatrix.needsUpdate = true;
+    tails.instanceMatrix.needsUpdate = true;
+  }
+
+  update(0);
+
+  return { update };
 }
 
 /**
