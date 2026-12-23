@@ -39,8 +39,6 @@ import {
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
-import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
-import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -78,6 +76,9 @@ import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createAfkTracker } from './presence.js';
 import { createReconnectController } from './reconnect.js';
+import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
+import { createSearchFieldController } from './search-field.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -2302,6 +2303,7 @@ function ensureDistrictMap() {
             showToast(t('toast.waypointReachedTitle'), target.title);
           },
           onTeleport: requestTeleport,
+          announcer,
         });
         districtMap.syncProgress();
         districtMap.syncVisitors();
@@ -2836,30 +2838,35 @@ function applyRosterFilter() {
   if (rosterEmpty) {
     rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
   }
+  return { count: visibleCount, total: rosterRows.size };
 }
+
+const rosterSearchController = createSearchFieldController({
+  input: rosterSearchInput,
+  clearBtn: rosterSearchClear,
+  announcer,
+  dedupeKey: 'roster-search',
+  onFocus: clearInput,
+  onQueryChange: (nextValue) => {
+    rosterQuery = nextValue;
+    return applyRosterFilter();
+  },
+  formatStatus: ({ count, cleared }) => {
+    if (cleared) {
+      return count === 1
+        ? t('roster.searchClearedSingular')
+        : t('roster.searchClearedPlural', { count });
+    }
+    if (count === 0) return t('roster.noMatches');
+    return count === 1
+      ? t('roster.searchResultsSingular')
+      : t('roster.searchResultsPlural', { count });
+  },
+});
 
 function clearRosterSearch() {
-  rosterQuery = '';
-  if (rosterSearchInput) rosterSearchInput.value = '';
-  applyRosterFilter();
+  rosterSearchController.clear({ focusInput: false, announce: false });
 }
-
-rosterSearchInput?.addEventListener('input', () => {
-  rosterQuery = rosterSearchInput.value;
-  applyRosterFilter();
-});
-rosterSearchInput?.addEventListener('focus', clearInput);
-rosterSearchInput?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && normalizeSearchQuery(rosterQuery)) {
-    event.preventDefault();
-    event.stopPropagation();
-    clearRosterSearch();
-  }
-});
-rosterSearchClear?.addEventListener('click', () => {
-  clearRosterSearch();
-  rosterSearchInput?.focus();
-});
 
 function refreshRosterAreas() {
   rosterRefreshTimer = null;
@@ -4205,7 +4212,7 @@ window.addEventListener(
       !self ||
       actionCandidates.length < 2 ||
       isControlsHelpOpen() ||
-      Boolean(districtMap?.isOpen()) ||
+      districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;

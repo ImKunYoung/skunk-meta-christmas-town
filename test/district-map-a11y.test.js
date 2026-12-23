@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
+import { createAnnouncer } from '../src/announcer.js';
 import {
   buildMapGeometry,
   createDistrictMap,
   getFocusableWithin,
   getTransitLabelLayout,
+  isLiveRegionElement,
   matchesEventSearch,
   matchesSearchFields,
   matchesSpotSearch,
@@ -767,6 +769,9 @@ function createMockDom() {
   const undiscoveredToggle = new MockElement('input', 'journal-undiscovered-only');
   const journalList = new MockElement('div', 'journal-list');
   const visitorsList = new MockElement('div', 'modal-visitors-list');
+  const mapSearch = new MockElement('input', 'map-search');
+  const mapSearchClear = new MockElement('button', 'map-search-clear');
+  mapSearchClear.hidden = true;
 
   panelJournal.append(
     landmarkCount,
@@ -796,11 +801,23 @@ function createMockDom() {
     zoomReset,
     detailCard,
     tablist,
+    mapSearch,
+    mapSearchClear,
     panelJournal,
     panelVisitors,
   );
+  const livePolite = new MockElement('div', 'hud-live-polite');
+  livePolite.setAttribute('role', 'status');
+  livePolite.setAttribute('aria-live', 'polite');
+  livePolite.setAttribute('aria-atomic', 'true');
+  const liveAssertive = new MockElement('div', 'hud-live-assertive');
+  liveAssertive.setAttribute('role', 'alert');
+  liveAssertive.setAttribute('aria-live', 'assertive');
+  liveAssertive.setAttribute('aria-atomic', 'true');
+  const worldCanvas = new MockElement('canvas', 'world');
+
   hud.append(mapToggle, miniVisitors, miniWaypoint, routeWaypoint, modal);
-  body.append(hud);
+  body.append(worldCanvas, hud, livePolite, liveAssertive);
 
   return {
     doc,
@@ -823,6 +840,11 @@ function createMockDom() {
       undiscoveredToggle,
       journalList,
       visitorsList,
+      mapSearch,
+      mapSearchClear,
+      livePolite,
+      liveAssertive,
+      worldCanvas,
     },
   };
 }
@@ -1165,5 +1187,101 @@ test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, a
     setLocale(prevLocale);
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
+  }
+});
+
+test('District Map preserves live regions when opening modal and announces bilingual search results', async () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  const frames = [];
+  const announcer = createAnnouncer({
+    politeEl: elements.livePolite,
+    assertiveEl: elements.liveAssertive,
+    scheduleFrame: (fn) => {
+      frames.push(fn);
+      return frames.length;
+    },
+    cancelFrame: () => {},
+  });
+  const flushFrames = () => {
+    while (frames.length > 0) frames.shift()();
+  };
+
+  try {
+    assert.equal(isLiveRegionElement(elements.livePolite), true);
+    assert.equal(isLiveRegionElement(elements.liveAssertive), true);
+    assert.equal(isLiveRegionElement(elements.worldCanvas), false);
+
+    setLocale('en');
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#ffc174',
+    };
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Hector', x: 0, north: 10, floor: 0.9, color: '#45e3ce' }],
+    ]);
+
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+      announcer,
+    });
+
+    districtMap.open();
+
+    // Background siblings become inert, while #hud-live-polite and #hud-live-assertive stay active
+    assert.equal(elements.worldCanvas.inert, true);
+    assert.equal(elements.livePolite.inert, false);
+    assert.equal(elements.liveAssertive.inert, false);
+
+    // Search Journal tab for a non-existent query -> zero-match announcement after 300ms debounce
+    elements.mapSearch.value = 'definitely-no-match-xyz';
+    elements.mapSearch.dispatch('input');
+    assert.equal(elements.mapSearchClear.hidden, false);
+    await new Promise((resolve) => setTimeout(resolve, 340));
+    flushFrames();
+    assert.equal(elements.livePolite.textContent, 'No entries match your search.');
+
+    // Clear via button -> immediate reset announcement and focus returned to #map-search
+    elements.mapSearchClear.click();
+    flushFrames();
+    assert.equal(doc.activeElement, elements.mapSearch);
+    assert.equal(elements.mapSearch.value, '');
+    assert.equal(elements.mapSearchClear.hidden, true);
+    assert.match(elements.livePolite.textContent, /^Search cleared\. Showing \d+ entries\.$/);
+
+    // Switch to Visitors tab and test Korean search announcement + Escape clear
+    elements.tabVisitors.click();
+    setLocale('ko');
+    elements.mapSearch.value = 'Hector';
+    elements.mapSearch.dispatch('input');
+    await new Promise((resolve) => setTimeout(resolve, 340));
+    flushFrames();
+    assert.equal(elements.livePolite.textContent, '검색과 일치하는 방문자 1명.');
+
+    elements.mapSearch.dispatch('keydown', { key: 'Escape' });
+    flushFrames();
+    assert.equal(doc.activeElement, elements.mapSearch);
+    assert.equal(elements.mapSearch.value, '');
+    assert.equal(elements.livePolite.textContent, '방문자 검색을 지웠습니다. 방문자 2명 표시 중.');
+
+    districtMap.close();
+    assert.equal(elements.worldCanvas.inert, false);
+    assert.equal(elements.livePolite.inert, false);
+    assert.equal(elements.liveAssertive.inert, false);
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
   }
 });
