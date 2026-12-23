@@ -2889,3 +2889,241 @@ test('reconnecting with resumeToken preserves quietMode and blockedIds across di
   const tpErr = await b.take('teleport_rejected');
   assert.equal(tpErr.reason, 'target_unavailable');
 });
+
+test('single IP dropping maxRooms - 1 custom rooms enforces global resume cap and evicts empty rooms for new visitors and main-2 overflow', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front);
+
+  const ipHeaders = (ip) => ({
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': ip },
+  });
+
+  // One IP sequentially joins and drops maxRooms - 1 (7) custom rooms without explicit leave.
+  const attackerIp = '198.51.100.10';
+  const dropped = [];
+  for (let i = 1; i <= 7; i++) {
+    const roomId = `probe-${i}`;
+    const client = await connect(
+      origin,
+      `Probe-${i}`,
+      ipHeaders(attackerIp),
+      undefined,
+      undefined,
+      roomId,
+    );
+    assert.equal(client.welcome.roomId, roomId);
+    dropped.push({
+      roomId,
+      token: client.welcome.resumeToken,
+      id: client.welcome.self.id,
+    });
+    const closed = once(client.wire, 'close');
+    client.wire.close(1000);
+    await closed;
+  }
+
+  // Wait until the server finishes releasing the last closed socket.
+  await delay(25);
+  const afterDrops = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.equal(afterDrops.totalPlayers, 0);
+
+  // A distinct IP can immediately create and join a custom room despite 8/8 rooms being allocated.
+  const victim = await connect(
+    origin,
+    'VictimGuest',
+    ipHeaders('203.0.113.55'),
+    undefined,
+    undefined,
+    'victim-room',
+  );
+  assert.equal(victim.welcome.roomId, 'victim-room');
+
+  // Existing single-room resume behavior still works when slots are free (latest probe-7 token).
+  const latestProbe = dropped[dropped.length - 1];
+  const resumedProbe = await connect(
+    origin,
+    'Probe-7',
+    ipHeaders(attackerIp),
+    latestProbe.token,
+    undefined,
+    latestProbe.roomId,
+  );
+  assert.equal(resumedProbe.welcome.roomId, latestProbe.roomId);
+  assert.equal(resumedProbe.welcome.resumed, true);
+  assert.equal(resumedProbe.welcome.self.id, latestProbe.id);
+  const probeClosed = once(resumedProbe.wire, 'close');
+  resumedProbe.wire.close(1000);
+  await probeClosed;
+
+  // Fill main to capacity while empty resume-only custom rooms still occupy remaining slots.
+  const mainPlayers = [];
+  for (let i = 0; i < spawns.length; i++) {
+    const ip = `203.0.113.${10 + Math.floor(i / 4)}`;
+    const client = await connect(origin, `Main-${i + 1}`, ipHeaders(ip));
+    assert.equal(client.welcome.roomId, 'main');
+    mainPlayers.push(client);
+  }
+
+  // Next visitor to main automatically overflows into main-2 by evicting an empty room,
+  // while leaving active victim-room untouched.
+  const overflowVisitor = await connect(origin, 'OverflowGuest', ipHeaders('203.0.113.99'));
+  assert.equal(overflowVisitor.welcome.roomId, 'main-2');
+
+  const summary = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.ok(
+    summary.rooms.some((r) => r.id === 'victim-room' && r.players === 1),
+    'active custom room must not be evicted',
+  );
+  assert.ok(
+    summary.rooms.some((r) => r.id === 'main-2' && r.players === 1),
+    'overflow room main-2 should be allocated',
+  );
+
+  for (const p of mainPlayers) p.wire.terminate();
+  victim.wire.terminate();
+  overflowVisitor.wire.terminate();
+});
+
+test('global resume caps evict oldest sessions across rooms, trigger idle reclaim, and never evict active rooms', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, {
+    maxRooms: 4,
+    maxResumeSessionsPerIp: 2,
+    maxResumeSessions: 3,
+    resumeTtlMs: 60_000,
+    roomIdleTtlMs: 40,
+    joinRateBurst: 20,
+    maxConnectionsPerIp: 10,
+    maxPlayersPerIp: 10,
+  });
+
+  const ipHeaders = (ip) => ({
+    origin: front.origin,
+    headers: { Host: front.host, 'X-Forwarded-For': ip },
+  });
+
+  // One IP drops 3 custom rooms (r1, r2, r3). With maxResumeSessionsPerIp=2 globally,
+  // r1's resume session is evicted when r3 disconnects, scheduling r1 for idle reclaim.
+  const tokens = [];
+  for (const roomId of ['r1', 'r2', 'r3']) {
+    const client = await connect(
+      origin,
+      `User-${roomId}`,
+      ipHeaders('198.51.100.20'),
+      undefined,
+      undefined,
+      roomId,
+    );
+    tokens.push({ roomId, token: client.welcome.resumeToken, id: client.welcome.self.id });
+    const closed = once(client.wire, 'close');
+    client.wire.close(1000);
+    await closed;
+  }
+
+  // After roomIdleTtlMs (40ms) + buffer (well before 60s resumeTtlMs), r1 is reclaimed while r2 & r3 stay.
+  await delay(100);
+  const afterEvict = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.equal(
+    afterEvict.rooms.some((r) => r.id === 'r1'),
+    false,
+    'evicted resume room r1 should be reclaimed after roomIdleTtlMs',
+  );
+  assert.equal(
+    afterEvict.rooms.some((r) => r.id === 'r2'),
+    true,
+    'r2 should remain allocated within resumeTtlMs',
+  );
+  assert.equal(
+    afterEvict.rooms.some((r) => r.id === 'r3'),
+    true,
+    'r3 should remain allocated within resumeTtlMs',
+  );
+
+  // Two distinct IPs join and drop in g1 and main; with global maxResumeSessions=3,
+  // r2 (oldest remaining session) is evicted and reclaimed after roomIdleTtlMs.
+  for (const [ip, roomId] of [
+    ['198.51.100.21', 'g1'],
+    ['198.51.100.22', 'main'],
+  ]) {
+    const client = await connect(
+      origin,
+      `Global-${roomId}`,
+      ipHeaders(ip),
+      undefined,
+      undefined,
+      roomId,
+    );
+    const closed = once(client.wire, 'close');
+    client.wire.close(1000);
+    await closed;
+  }
+  await delay(100);
+  const afterGlobalCap = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.equal(
+    afterGlobalCap.rooms.some((r) => r.id === 'r2'),
+    false,
+    'r2 should be reclaimed after global maxResumeSessions evicted its session',
+  );
+
+  // Occupy all 3 non-default rooms with active players (maxRooms=4: main + a1 + a2 + a3).
+  const active = [];
+  for (const roomId of ['a1', 'a2', 'a3']) {
+    const client = await connect(
+      origin,
+      `Active-${roomId}`,
+      ipHeaders('198.51.100.30'),
+      undefined,
+      undefined,
+      roomId,
+    );
+    active.push(client);
+  }
+
+  // With all non-default rooms active, creating a 5th room is still rejected with 1013.
+  const blockedSocket = await openRaw(origin, ipHeaders('198.51.100.31'), 'a4');
+  const err = await expectRejectedJoin(blockedSocket, 'Blocked', 1013);
+  assert.match(err.message, /full/i);
+
+  // Disconnect a1 without leave, immediately evict it by creating a4, then disconnect a2 and re-create a1;
+  // wait past roomIdleTtlMs to confirm no dangling timer from the disposed a1 deletes the new a1.
+  const a1Closed = once(active[0].wire, 'close');
+  active[0].wire.close(1000);
+  await a1Closed;
+  await delay(10);
+
+  const a4 = await connect(
+    origin,
+    'Active-a4',
+    ipHeaders('198.51.100.31'),
+    undefined,
+    undefined,
+    'a4',
+  );
+  assert.equal(a4.welcome.roomId, 'a4');
+
+  const a2Closed = once(active[1].wire, 'close');
+  active[1].wire.close(1000);
+  await a2Closed;
+  await delay(10);
+
+  const recreatedA1 = await connect(
+    origin,
+    'New-a1',
+    ipHeaders('198.51.100.32'),
+    undefined,
+    undefined,
+    'a1',
+  );
+  assert.equal(recreatedA1.welcome.roomId, 'a1');
+  await delay(100);
+  const afterRecreate = await (await fetch(`${origin}/api/rooms`)).json();
+  assert.ok(
+    afterRecreate.rooms.some((r) => r.id === 'a1' && r.players === 1),
+    're-created room with evicted slug must not be deleted by stale timers',
+  );
+
+  active[2].wire.terminate();
+  a4.wire.terminate();
+  recreatedA1.wire.terminate();
+});
