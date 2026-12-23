@@ -52,7 +52,9 @@ const VOICE_BURST = 5;
 const MAX_CONNECTIONS = 48;
 const MAX_CONNECTIONS_PER_IP = 6;
 const MAX_PLAYERS_PER_IP = 4;
-const PRE_JOIN_TIMEOUT_MS = 5_000;
+// Allow slow clients (e.g. software WebGL blocking the main thread around the join click)
+// to finish sending their join message after the socket opens.
+const PRE_JOIN_TIMEOUT_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const MAX_MISSED_PONGS = 2;
 const RESUME_TTL_MS = 60_000;
