@@ -6032,9 +6032,8 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     localeDataPromise.catch(() => {});
     if (!world) {
-      world = createWorld(canvas, names);
+      world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
-      world.setGraphicsQuality(graphicsSettings);
       syncVoiceRangeHalo();
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
