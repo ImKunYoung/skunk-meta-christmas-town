@@ -903,6 +903,17 @@ async function districtTour() {
   );
 
   await a.page.bringToFront();
+  // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag
+  // before walking on, since the toast auto-hides after 4.8 s of wall time.
+  await runTo(a.page, 'ArrowUp', 'cy', 37);
+  await a.page.waitForFunction(
+    () => {
+      const toast = document.querySelector('#event-toast');
+      return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
+    },
+    null,
+    { timeout },
+  );
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
   const gateLangs = await a.page.evaluate(() => {
@@ -913,7 +924,6 @@ async function districtTour() {
       routeText: route.textContent,
       routeSpanLang: span?.getAttribute('lang'),
       routeSpanText: span?.textContent,
-      toastHidden: document.querySelector('#event-toast').hidden,
     };
   });
   assert.equal(gateLangs.routeLang, null);
@@ -922,7 +932,6 @@ async function districtTour() {
     `expected a lang-tagged route span, got ${gateLangs.routeSpanLang}`,
   );
   assert.equal(gateLangs.routeSpanText, gateLangs.routeText);
-  assert.equal(gateLangs.toastHidden, false);
   await runTo(a.page, 'ArrowUp', 'cy', 60);
   await query(a.page, '#location', 'Lantern Street');
   await runTo(a.page, 'ArrowUp', 'cy', 69.2);
