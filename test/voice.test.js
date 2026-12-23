@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { register } from 'node:module';
 import { test } from 'node:test';
 import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
+import { createMicLevelRenderer } from '../src/hud-controls.js';
 import { setLocale, t } from '../src/i18n.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 
@@ -891,4 +893,160 @@ test('executeTickStep forwards listener pose and remote peers to voice.updateSpa
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], ['audio', { x: 12, north: -5, floor: 1.5, yaw: 0.75 }]);
   assert.deepEqual(calls[1], ['voice', { x: 12, north: -5, floor: 1.5, yaw: 0.75 }, others]);
+});
+
+test('createVoice deduplicates repeated 0 callbacks in Push-to-Talk standby and repeated levels during capture and mic test', async () => {
+  const env = createVoiceTestEnv();
+  const levels = [];
+  const micStates = [];
+  const fakeSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send() {},
+  };
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(fakeSocket, (state) => micStates.push(state), {
+      onInputLevel: (lvl) => levels.push(lvl),
+    });
+
+    // Switch to Push-to-Talk and start capture in standby (pttActive === false).
+    voice.setMode('ptt');
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'standby');
+
+    const worklet = env.workletNodes.at(-1);
+    const frame = new ArrayBuffer(VOICE_SAMPLES);
+
+    // 10 consecutive standby frames should emit 0 only once.
+    for (let i = 0; i < 10; i++) {
+      worklet.port.onmessage({ data: { frame, speaking: false, level: 0.4 } });
+    }
+    assert.deepEqual(levels, [0]);
+
+    // Hold Push-to-Talk: duplicate non-zero levels are deduplicated, distinct levels emit.
+    voice.setPushToTalk(true);
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.75 } });
+    assert.deepEqual(levels, [0, 0.5, 0.75]);
+
+    // Release Push-to-Talk: subsequent standby frames emit 0 once.
+    voice.setPushToTalk(false);
+    for (let i = 0; i < 5; i++) {
+      worklet.port.onmessage({ data: { frame, speaking: false, level: 0.3 } });
+    }
+    assert.deepEqual(levels, [0, 0.5, 0.75, 0]);
+
+    // Stopping capture when already at 0 does not emit a redundant 0.
+    await voice.toggle();
+    assert.deepEqual(levels, [0, 0.5, 0.75, 0]);
+
+    // Mic test also deduplicates identical consecutive levels and resets cleanly on stopTest.
+    await voice.startTest();
+    const testWorklet = env.workletNodes.at(-1);
+    testWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    testWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    testWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.2 } });
+    voice.stopTest();
+    voice.stopTest();
+    assert.deepEqual(levels, [0, 0.5, 0.75, 0, 0.6, 0.2, 0]);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createMicLevelRenderer skips hidden and unchanged DOM writes, uses transform scaleX, flushes on open, and resets on force close', () => {
+  const createMockMeterTarget = () => {
+    const writes = { width: 0, transform: 0, aria: 0 };
+    let transformVal = '';
+    let widthVal = '';
+    let ariaVal = '0';
+    const container = { open: false };
+    const fill = {
+      style: {
+        get width() {
+          return widthVal;
+        },
+        set width(v) {
+          writes.width++;
+          widthVal = v;
+        },
+        get transform() {
+          return transformVal;
+        },
+        set transform(v) {
+          writes.transform++;
+          transformVal = v;
+        },
+      },
+    };
+    const meter = {
+      setAttribute(name, value) {
+        if (name === 'aria-valuenow') {
+          writes.aria++;
+          ariaVal = value;
+        }
+      },
+      getAttribute(name) {
+        return name === 'aria-valuenow' ? ariaVal : null;
+      },
+    };
+    return { container, fill, meter, writes };
+  };
+
+  const settings = createMockMeterTarget();
+  const arrival = createMockMeterTarget();
+  const renderer = createMicLevelRenderer([
+    { container: settings.container, fill: settings.fill, meter: settings.meter },
+    { container: arrival.container, fill: arrival.fill, meter: arrival.meter },
+  ]);
+
+  // Closed containers: 0 DOM writes even as levels vary.
+  renderer.render(0.25);
+  renderer.render(0.64);
+  assert.equal(renderer.latestPct, 64);
+  assert.deepEqual(settings.writes, { width: 0, transform: 0, aria: 0 });
+  assert.deepEqual(arrival.writes, { width: 0, transform: 0, aria: 0 });
+
+  // Opening Settings flushes latestPct immediately using transform: scaleX(...) without touching width.
+  settings.container.open = true;
+  renderer.flush();
+  assert.equal(settings.fill.style.transform, 'scaleX(0.64)');
+  assert.equal(settings.meter.getAttribute('aria-valuenow'), '64');
+  assert.deepEqual(settings.writes, { width: 0, transform: 1, aria: 1 });
+  assert.deepEqual(arrival.writes, { width: 0, transform: 0, aria: 0 });
+
+  // Unchanged rounded percentage skips DOM writes.
+  renderer.render(0.641);
+  renderer.render(0.639);
+  assert.deepEqual(settings.writes, { width: 0, transform: 1, aria: 1 });
+
+  // Distinct percentage writes once.
+  renderer.render(0.8);
+  assert.equal(settings.fill.style.transform, 'scaleX(0.8)');
+  assert.equal(settings.meter.getAttribute('aria-valuenow'), '80');
+  assert.deepEqual(settings.writes, { width: 0, transform: 2, aria: 2 });
+
+  // Closing Settings and forcing reset writes scaleX(0) and aria-valuenow="0" so reopen doesn't flash stale level.
+  settings.container.open = false;
+  renderer.render(0, { force: true });
+  assert.equal(settings.fill.style.transform, 'scaleX(0)');
+  assert.equal(settings.meter.getAttribute('aria-valuenow'), '0');
+  assert.deepEqual(settings.writes, { width: 0, transform: 3, aria: 3 });
+  // Arrival meter was already at 0, so force reset does not perform a redundant write on it.
+  assert.deepEqual(arrival.writes, { width: 0, transform: 0, aria: 0 });
+
+  // CSS regression check: .mic-meter-fill transitions transform instead of layout-triggering width.
+  const css = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const fillRule = css.match(/\.mic-meter-fill\s*\{([^}]+)\}/);
+  assert.ok(fillRule, 'expected .mic-meter-fill rule in src/style.css');
+  assert.match(fillRule[1], /width:\s*100%/);
+  assert.match(fillRule[1], /transform-origin:\s*left center/);
+  assert.match(fillRule[1], /transform:\s*scaleX\(0\)/);
+  assert.match(fillRule[1], /transition:\s*transform\s+60ms\s+linear/);
+  assert.doesNotMatch(fillRule[1], /transition:\s*width/);
 });

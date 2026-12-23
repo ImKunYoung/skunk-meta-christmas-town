@@ -997,9 +997,11 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
   background: #140e20; border: 1px solid var(--track-border); overflow: hidden;
 }
 .mic-meter-fill {
-  width: 0%; height: 100%; border-radius: 999px;
+  width: 100%; height: 100%; border-radius: 999px;
   background: linear-gradient(90deg, #45dfa4 0%, #f6ba70 72%, #ff7b6b 100%);
-  transition: width 60ms linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 60ms linear;
 }
 .audio-field-note {
   margin: 0; font-size: 11px; line-height: 1.35; color: var(--dim);

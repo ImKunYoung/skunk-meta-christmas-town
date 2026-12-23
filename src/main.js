@@ -51,6 +51,7 @@ import {
 import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
+  createMicLevelRenderer,
   createPhotoModeController,
   createSettingsTabsController,
   createShortcutDispatcher,
@@ -1528,12 +1529,13 @@ function updateMicHint() {
   }
 }
 
-function renderMicLevel(level) {
-  const pct = Math.round(Math.max(0, Math.min(1, Number(level) || 0)) * 100);
-  micLevelFill.style.width = `${pct}%`;
-  micLevelMeter.setAttribute('aria-valuenow', String(pct));
-  if (arrivalMicLevelFill) arrivalMicLevelFill.style.width = `${pct}%`;
-  if (arrivalMicLevelMeter) arrivalMicLevelMeter.setAttribute('aria-valuenow', String(pct));
+const micLevelRenderer = createMicLevelRenderer([
+  { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
+  { container: arrivalAudioCheck, fill: arrivalMicLevelFill, meter: arrivalMicLevelMeter },
+]);
+
+function renderMicLevel(level, options) {
+  micLevelRenderer.render(level, options);
 }
 
 function renderMicTestUI() {
@@ -2810,11 +2812,12 @@ overlayManager.register('audio-settings', {
   trigger: audioSettingsSummary,
   isDetails: true,
   onOpen: () => {
+    micLevelRenderer.flush();
     void refreshAudioDevices();
   },
   onClose: () => {
     voice?.stopTest();
-    renderMicLevel(0);
+    renderMicLevel(0, { force: true });
   },
 });
 
@@ -4382,7 +4385,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   micTestMessage = '';
   micTestMessageKey = null;
   speakerStatusKey = null;
-  renderMicLevel(0);
+  renderMicLevel(0, { force: true });
   renderMicTestUI();
   renderSpeakerStatus();
   renderArrivalJoinMuteUI();
@@ -5058,11 +5061,15 @@ arrivalJoinMutedSwitch?.addEventListener('click', toggleJoinMuted);
 arrivalJoinMutedLabel?.addEventListener('click', toggleJoinMuted);
 arrivalAudioCheck?.addEventListener('toggle', () => {
   if (arrivalAudioCheck.open) {
+    micLevelRenderer.flush();
     void ensurePrejoinVoice().then((controller) => {
       if (controller) void refreshAudioDevices();
     });
-  } else if (voice?.testing) {
-    voice.stopTest();
+  } else {
+    if (voice?.testing) {
+      voice.stopTest();
+    }
+    renderMicLevel(0, { force: true });
   }
 });
 graphicsPresetSelect?.addEventListener('change', () => {

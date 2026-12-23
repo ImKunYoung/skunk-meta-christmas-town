@@ -816,3 +816,53 @@ export function createSoloBannerController({
     },
   };
 }
+
+/**
+ * Guards microphone level meter DOM writes behind container visibility and dirty-checking,
+ * animating the fill bar via compositor-only `transform: scaleX(...)` instead of `width`.
+ */
+export function createMicLevelRenderer(targets) {
+  const entries = (Array.isArray(targets) ? targets : [targets])
+    .filter((target) => target && (target.fill || target.meter))
+    .map((target) => ({
+      isVisible:
+        typeof target.isVisible === 'function'
+          ? target.isVisible
+          : () => Boolean(target.container?.open),
+      fill: target.fill ?? null,
+      meter: target.meter ?? null,
+      lastRenderedPct: 0,
+    }));
+
+  let latestPct = 0;
+
+  function render(level, { force = false } = {}) {
+    const pct = Math.round(Math.max(0, Math.min(1, Number(level) || 0)) * 100);
+    latestPct = pct;
+    for (const entry of entries) {
+      if (!force && !entry.isVisible()) continue;
+      if (pct === entry.lastRenderedPct) continue;
+      entry.lastRenderedPct = pct;
+      if (entry.fill) entry.fill.style.transform = `scaleX(${pct / 100})`;
+      if (entry.meter) entry.meter.setAttribute('aria-valuenow', String(pct));
+    }
+    return pct;
+  }
+
+  function flush() {
+    return render(latestPct / 100);
+  }
+
+  function reset() {
+    return render(0, { force: true });
+  }
+
+  return {
+    render,
+    flush,
+    reset,
+    get latestPct() {
+      return latestPct;
+    },
+  };
+}

@@ -166,6 +166,7 @@ export function createVoice(
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  let lastInputLevel = null;
   let quietMode = false;
   let permissionStatus = null;
   let closed = false;
@@ -524,6 +525,14 @@ export function createVoice(
     }
   }
 
+  function emitInputLevel(level) {
+    const next =
+      typeof level === 'number' && Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
+    if (next === lastInputLevel) return;
+    lastInputLevel = next;
+    onInputLevel?.(next);
+  }
+
   function stopTest(message = '', messageKey = null) {
     clearTimeout(testTimer);
     testTimer = undefined;
@@ -537,7 +546,7 @@ export function createVoice(
       attempt.loopbackGain?.disconnect();
     }
     if (attempt?.stream) stopTracks(attempt.stream);
-    onInputLevel?.(0);
+    emitInputLevel(0);
     if (attempt) {
       onTestStateChange?.('off', message, messageKey);
     }
@@ -550,7 +559,7 @@ export function createVoice(
     const wasTransmitting = transmitting;
     transmitting = false;
     clearSpeaking();
-    onInputLevel?.(0);
+    emitInputLevel(0);
     if (attempt?.input) {
       attempt.input.disconnect();
       attempt.node.disconnect();
@@ -612,8 +621,7 @@ export function createVoice(
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
         if (testCapture !== attempt) return;
-        const level = typeof data?.level === 'number' ? Math.max(0, Math.min(1, data.level)) : 0;
-        onInputLevel?.(level);
+        emitInputLevel(data?.level);
       };
       const loopbackGain = context.createGain();
       loopbackGain.gain.value = computeLoopbackGain();
@@ -690,11 +698,11 @@ export function createVoice(
       node.port.onmessage = ({ data }) => {
         if (capture !== attempt) return;
         if (!transmitting) {
-          onInputLevel?.(0);
+          emitInputLevel(0);
           return;
         }
         if (typeof data?.level === 'number') {
-          onInputLevel?.(Math.max(0, Math.min(1, data.level)));
+          emitInputLevel(data.level);
         }
         const frame = data?.frame;
         if (
