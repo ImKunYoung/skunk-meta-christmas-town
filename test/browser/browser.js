@@ -503,12 +503,67 @@ async function touchWalk({ page, context }) {
   await touch('touchStart', point(0, 0));
   await resting();
   assert.equal(await position(), initial, 'Centered stick must not move');
+
+  // A second finger drags the view left; forward then follows the new heading. This runs
+  // first, while the visitor is still near the spawn on the wide part of the bridge, and
+  // waits for both effects in one page-side poll so slow frames add little drift.
+  const look = { id: 2, x: 325, y: 336 };
+  await touch('touchStart', point(0, -50), look);
+  await touch('touchMove', point(0, -50), { ...look, x: look.x - 65 });
+  const lookResult = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const turn = () => {
+          const match = document
+            .querySelector('#map-aim')
+            .getAttribute('transform')
+            .match(/rotate\(([-.0-9]+)\)/);
+          return Number(match?.[1]);
+        };
+        const north = () => Number(document.querySelector('#map-marker').getAttribute('cy'));
+        const deadline = performance.now() + 90_000;
+        let startNorth;
+        function step() {
+          if (performance.now() > deadline) {
+            reject(new Error('Touch look did not rotate the view and walk forward'));
+            return;
+          }
+          const angle = turn();
+          if (startNorth === undefined) {
+            if (angle > 12) startNorth = north();
+          } else if (north() > startNorth + 0.5) {
+            resolve({ angle, startNorth, north: north() });
+            return;
+          }
+          requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+      }),
+  );
+  assert.ok(lookResult.angle > 12, `Expected a leftward turn, got rotate(${lookResult.angle})`);
+  assert.ok(
+    lookResult.north > lookResult.startNorth + 0.5,
+    'forward should follow the turned heading',
+  );
+  // Drag the view back to north so later stick directions match the map axes, then release.
+  await touch('touchMove', point(0, -50), look);
+  await touch('touchEnd');
+  await resting();
+  assert.equal(await page.evaluate(() => document.pointerLockElement), null);
+
+  // Recentre the stick between phases so the visitor stops while the driver awaits the
+  // next step; at low frame rates a held stick otherwise keeps walking to the bridge edge.
+  const recentre = () => touch('touchMove', point(0, 0));
+  await touch('touchStart', point(0, 0));
+  await resting();
   await touch('touchMove', point(0, -10));
   const slow = await touchSpeed(page);
   assert.ok(Math.abs(slow - WALK_SPEED) < 0.5, `Near-center drag: ${slow} units/s`);
+  await recentre();
   await touch('touchMove', point(0, -80));
   const fast = await touchSpeed(page);
   assert.ok(Math.abs(fast - RUN_SPEED) < 0.5, `Full drag: ${fast} units/s`);
+  await recentre();
 
   const east = await coordinate(page, 'cx');
   const north = await coordinate(page, 'cy');
@@ -524,30 +579,9 @@ async function touchWalk({ page, context }) {
     [east, north],
     { timeout },
   );
-
-  const look = { id: 2, x: 325, y: 336 };
-  await touch('touchStart', point(0, -50), look);
-  await touch('touchMove', point(0, -50), { ...look, x: look.x + 65 });
-  await page.waitForFunction(
-    () => {
-      const turn = document
-        .querySelector('#map-aim')
-        .getAttribute('transform')
-        .match(/rotate\(([-.0-9]+)\)/);
-      return Number(turn?.[1]) < -12;
-    },
-    null,
-    { timeout },
-  );
-  const afterLook = await coordinate(page, 'cy');
-  await page.waitForFunction(
-    (north) => Number(document.querySelector('#map-marker').getAttribute('cy')) > north + 0.5,
-    afterLook,
-    { timeout },
-  );
+  await recentre();
   await touch('touchEnd');
   await resting();
-  assert.equal(await page.evaluate(() => document.pointerLockElement), null);
 
   await touch('touchStart', point(0, 28));
   await touchBackward(page);
