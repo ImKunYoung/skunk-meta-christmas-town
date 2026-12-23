@@ -124,8 +124,64 @@ html[lang="ko"] #entry-title { font-size: clamp(2.5rem, 2.4rem + 3vw, 5.25rem); 
   overflow-wrap: break-word;
 }
 html[lang="ko"] .entry-invite-destination { word-break: keep-all; }
-.entry-copy { color: #d6c4d8; font-size: 0.875rem; line-height: 1.68; margin: 0 0 24px; max-width: 18.125rem; }
+.entry-copy { color: #d6c4d8; font-size: 0.875rem; line-height: 1.68; margin: 0 0 16px; max-width: 18.125rem; }
 html[lang="ko"] .entry-copy { word-break: keep-all; }
+.entry-room {
+  display: grid; gap: 8px; margin: 0 0 18px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--edge);
+  background: #170f25d9; box-shadow: 0 6px 20px #0b061d52;
+}
+.room-occupancy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.room-occupancy-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 0.78rem; }
+.room-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: #7ee3b3; box-shadow: 0 0 8px #7ee3b399;
+}
+.room-dot[data-state="busy"] { background: #f6ba70; box-shadow: 0 0 8px #f6ba7099; }
+.room-dot[data-state="full"] { background: #f07b6e; box-shadow: 0 0 8px #f07b6e99; }
+.room-current-label { color: var(--cream); font-weight: 700; }
+.room-occupancy-count { color: #d8c8de; font-variant-numeric: tabular-nums; }
+.room-overflow-notice {
+  margin: 0; padding: 7px 10px; border-radius: 7px;
+  border: 1px solid #f6ba7066; background: #331e38cc;
+  color: #ffe2b8; font-size: 0.75rem; line-height: 1.45;
+}
+.room-overflow-notice.is-warning { border-color: #f07b6e75; background: #3b1927d4; color: #ffd0c7; }
+html[lang="ko"] .room-overflow-notice { word-break: keep-all; }
+.room-switcher { border-top: 1px solid #e9b28624; padding-top: 7px; }
+.room-switcher summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  font-size: 0.75rem; font-weight: 650; color: var(--gold); list-style: none;
+}
+.room-switcher summary::-webkit-details-marker { display: none; }
+.room-switcher summary:hover { color: var(--cream); }
+.room-total-meta { margin-left: auto; font-size: 0.7rem; font-weight: 500; color: var(--dim); font-variant-numeric: tabular-nums; }
+.room-switcher-body { display: grid; gap: 10px; margin-top: 9px; }
+.room-list-label { margin: 0; }
+.room-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.room-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px;
+  border-radius: 999px; border: 1px solid #e9b2863d; background: #221635e6;
+  color: var(--cream); font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.room-chip:hover { border-color: #f6ba70a6; background: #2f1f48; }
+.room-chip.is-active { border-color: #ffcf8f; background: #edac7029; color: #ffebc7; }
+.room-chip.is-full { border-color: #f07b6e66; color: #f5bfb8; }
+.room-chip-count { color: var(--dim); font-weight: 500; }
+.room-chip.is-active .room-chip-count { color: #ffcf8f; }
+.room-custom-group { display: grid; gap: 6px; }
+.room-custom-group label { margin: 0; }
+.room-custom-row { display: flex; gap: 6px; }
+.room-custom-row input {
+  flex: 1 1 auto; min-width: 0; padding: 7px 10px; border-radius: 5px;
+  border: 1px solid var(--input-border); background: #140f20b8; color: var(--cream); font-size: 0.78rem;
+}
+.room-custom-apply {
+  flex: none; padding: 7px 12px; border-radius: 5px; border: 1px solid #ffcf8f;
+  background: #edac70; color: #2d1730; font-size: 0.75rem; font-weight: 750;
+}
+.room-custom-apply:hover { background: #ffca88; }
+.room-slug-error { margin: 0; font-size: 0.72rem; color: #ffb9a8; }
 .entry form label { display: block; margin-bottom: 9px; }
 .entry-field { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
 .entry-field input {
@@ -223,6 +279,11 @@ input::placeholder { color: #a993aa; opacity: 1; }
   position: absolute; z-index: 3; top: 100%; right: 0; min-width: 276px; max-width: min(380px, calc(100vw - 24px));
   margin-top: 6px; padding: 7px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--glass);
   box-shadow: 0 10px 28px #0b082480;
+}
+.hud-room-badge {
+  margin: 0 0 6px; padding: 4px 8px; border-radius: 6px;
+  background: #271a3de0; border: 1px solid #f6ba7055;
+  color: #ffdc9e; font-size: 11px; font-weight: 650;
 }
 #roster {
   max-height: min(38vh, 300px); overflow-y: auto; overflow-x: hidden; padding: 0; margin: 0; list-style: none;

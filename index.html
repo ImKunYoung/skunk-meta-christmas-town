@@ -122,6 +122,35 @@
           <strong id="invite-destination" class="entry-invite-destination"></strong>
         </div>
         <p id="entry-copy" class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <div id="room-panel" class="entry-room">
+          <div class="room-occupancy-row">
+            <div class="room-occupancy-main">
+              <span id="room-status-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+              <strong id="room-current-label" class="room-current-label" data-i18n="room.mainName">Main District</strong>
+              <span id="room-occupancy-count" class="room-occupancy-count" role="status" aria-live="polite" data-i18n="room.checking">Checking live occupancy…</span>
+            </div>
+          </div>
+          <p id="room-overflow-notice" class="room-overflow-notice" role="status" aria-live="polite" hidden></p>
+          <details id="room-switcher" class="room-switcher">
+            <summary aria-label="Switch room or enter a custom room name" data-i18n-aria-label="room.switchAria">
+              <span data-i18n="room.switchSummary">Switch room</span>
+              <span id="room-total-meta" class="room-total-meta" hidden></span>
+              <span class="chevron" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="room-switcher-body">
+              <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
+              <div id="room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
+              <div class="room-custom-group">
+                <label for="room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
+                <div class="room-custom-row">
+                  <input id="room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
+                  <button id="room-slug-apply" type="button" class="room-custom-apply" data-i18n="room.customApply">Select</button>
+                </div>
+                <p id="room-slug-error" class="room-slug-error" role="alert" hidden></p>
+              </div>
+            </div>
+          </details>
+        </div>
         <form id="join-form" autocomplete="off">
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
@@ -166,6 +195,7 @@
             <details class="plaque presence-card">
               <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
               <div class="roster-popover">
+                <p id="hud-room-badge" class="hud-room-badge" hidden></p>
                 <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
                 <p id="voice-range-hint" class="roster-footer"></p>
                 <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
