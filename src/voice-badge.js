@@ -1,3 +1,5 @@
+import { invalidateNameplateSize } from './nameplate.js';
+
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function createVoiceIcon(symbolId, className = 'voice-icon', doc = document) {
@@ -27,9 +29,20 @@ export function applyVoiceDataset(element, { mic = false, speaking = false, mute
     const micStr = String(nextMic);
     const mutedStr = String(nextMuted);
     const speakingStr = String(nextSpeaking);
-    if (element.dataset.mic !== micStr) element.dataset.mic = micStr;
-    if (element.dataset.muted !== mutedStr) element.dataset.muted = mutedStr;
-    if (element.dataset.speaking !== speakingStr) element.dataset.speaking = speakingStr;
+    let changed = false;
+    if (element.dataset.mic !== micStr) {
+      element.dataset.mic = micStr;
+      changed = true;
+    }
+    if (element.dataset.muted !== mutedStr) {
+      element.dataset.muted = mutedStr;
+      changed = true;
+    }
+    if (element.dataset.speaking !== speakingStr) {
+      element.dataset.speaking = speakingStr;
+      changed = true;
+    }
+    if (changed) invalidateNameplateSize(element);
   }
   return { mic: nextMic, speaking: nextSpeaking, muted: nextMuted };
 }

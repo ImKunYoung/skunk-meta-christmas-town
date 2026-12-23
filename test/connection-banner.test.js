@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createAnnouncer } from '../src/announcer.js';
+import { createConnectionBannerController, isAriaDisabled } from '../src/connection-banner.js';
+import { createReconnectController } from '../src/reconnect.js';
+
+function createMockElement(id, docState) {
+  const attrs = new Map();
+  const children = new Set();
+  const el = {
+    id,
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    dataset: {},
+    focusCalls: [],
+    addChild(child) {
+      children.add(child);
+      return child;
+    },
+    contains(target) {
+      if (!target) return false;
+      if (target === el) return true;
+      for (const child of children) {
+        if (child.contains(target)) return true;
+      }
+      return false;
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    focus(opts) {
+      el.focusCalls.push(opts ?? null);
+      docState.activeElement = el;
+    },
+  };
+  return el;
+}
+
+function createHarness() {
+  const docState = { activeElement: null };
+  const bannerEl = createMockElement('connection-banner', docState);
+  bannerEl.hidden = true;
+  const messageEl = bannerEl.addChild(createMockElement('connection-message', docState));
+  const actionsEl = bannerEl.addChild(createMockElement('connection-actions', docState));
+  const retryButtonEl = actionsEl.addChild(createMockElement('retry-connect', docState));
+  const returnButtonEl = actionsEl.addChild(createMockElement('return-arrival', docState));
+  const hudTitleEl = createMockElement('hud-title', docState);
+  const worldEl = createMockElement('world', docState);
+  const politeEl = { textContent: '' };
+  const assertiveEl = { textContent: '' };
+
+  const frames = [];
+  const announcer = createAnnouncer({
+    politeEl,
+    assertiveEl,
+    scheduleFrame: (fn) => {
+      frames.push(fn);
+      return frames.length;
+    },
+    cancelFrame: () => {},
+  });
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const controller = createConnectionBannerController({
+    bannerEl,
+    messageEl,
+    actionsEl,
+    retryButtonEl,
+    doc: docState,
+    focusFallback: () => hudTitleEl.focus({ preventScroll: true }),
+    announcer,
+    schedule: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    unschedule: (id) => {
+      timers.delete(id);
+    },
+  });
+
+  function flushFrames() {
+    while (frames.length > 0) {
+      const fn = frames.shift();
+      fn();
+    }
+  }
+
+  function flushTimers() {
+    for (const [id, { fn }] of [...timers.entries()]) {
+      timers.delete(id);
+      fn();
+    }
+  }
+
+  return {
+    docState,
+    bannerEl,
+    messageEl,
+    actionsEl,
+    retryButtonEl,
+    returnButtonEl,
+    hudTitleEl,
+    worldEl,
+    politeEl,
+    assertiveEl,
+    controller,
+    flushFrames,
+    flushTimers,
+  };
+}
+
+test('activating #retry-connect keeps focus via aria-disabled="true" and blocks repeat activation', () => {
+  const h = createHarness();
+  let attempts = 0;
+
+  const reconnect = createReconnectController({
+    maxAttempts: 3,
+    baseDelayMs: 1000,
+    onAttempt: () => {
+      attempts += 1;
+    },
+    onStateChange: ({ state, attempt, maxAttempts }) => {
+      if (state === 'waiting') {
+        h.controller.show(
+          'reconnecting',
+          `Connection lost. Reconnecting (attempt ${attempt + 1} of ${maxAttempts})…`,
+          { showActions: true, retryDisabled: false },
+        );
+      } else if (state === 'connecting') {
+        h.controller.show('reconnecting', `Reconnecting (attempt ${attempt} of ${maxAttempts})…`, {
+          showActions: true,
+          retryDisabled: true,
+        });
+      }
+    },
+    schedule: () => 1,
+    unschedule: () => {},
+  });
+
+  reconnect.handleDisconnect();
+  h.retryButtonEl.focus();
+  assert.equal(h.docState.activeElement, h.retryButtonEl);
+  assert.equal(isAriaDisabled(h.retryButtonEl), false);
+
+  function activateRetry() {
+    if (isAriaDisabled(h.retryButtonEl)) return;
+    reconnect.retryNow();
+  }
+
+  // First activation enters connecting state synchronously
+  activateRetry();
+  assert.equal(attempts, 1);
+  assert.equal(h.retryButtonEl.disabled, false, 'must not set native disabled=true');
+  assert.equal(h.retryButtonEl.getAttribute('aria-disabled'), 'true');
+  assert.equal(
+    h.docState.activeElement,
+    h.retryButtonEl,
+    'focus must remain on #retry-connect during connecting',
+  );
+
+  // Repeat activation while connecting is ignored
+  activateRetry();
+  assert.equal(attempts, 1);
+
+  h.flushFrames();
+  assert.equal(h.politeEl.textContent, 'Reconnecting (attempt 1 of 3)…');
+});
+
+test('hiding #connection-banner or #connection-actions moves focus from inside the banner to #hud-title', () => {
+  const h = createHarness();
+
+  // Case 1: showActions: false (reconnected state) while focus is on #retry-connect
+  h.controller.show('reconnecting', 'Connection lost. Reconnecting…', {
+    showActions: true,
+    retryDisabled: false,
+  });
+  h.retryButtonEl.focus();
+  assert.equal(h.docState.activeElement, h.retryButtonEl);
+
+  h.controller.show('reconnected', 'Reconnected at Marigold Bridge.', {
+    showActions: false,
+    autoDismissMs: 4500,
+  });
+  assert.equal(h.actionsEl.hidden, true);
+  assert.equal(h.docState.activeElement, h.hudTitleEl);
+  assert.deepEqual(h.hudTitleEl.focusCalls.at(-1), { preventScroll: true });
+
+  // Case 2: autoDismissMs expires while focus is inside the banner
+  h.returnButtonEl.focus();
+  assert.equal(h.docState.activeElement, h.returnButtonEl);
+  h.flushTimers();
+  assert.equal(h.bannerEl.hidden, true);
+  assert.equal(h.docState.activeElement, h.hudTitleEl);
+
+  // Case 3: explicit hide() while focus is on #return-arrival
+  h.controller.show('offline', 'Unable to reconnect to the district.', {
+    showActions: true,
+    retryDisabled: false,
+  });
+  h.flushFrames();
+  assert.equal(h.assertiveEl.textContent, 'Unable to reconnect to the district.');
+
+  h.returnButtonEl.focus();
+  h.controller.hide();
+  assert.equal(h.bannerEl.hidden, true);
+  assert.equal(h.docState.activeElement, h.hudTitleEl);
+
+  // Case 4: focus outside the banner is preserved when banner hides
+  h.controller.show('reconnecting', 'Reconnecting…', { showActions: true });
+  h.worldEl.focus();
+  const prevHudFocusCalls = h.hudTitleEl.focusCalls.length;
+  h.controller.hide();
+  assert.equal(h.docState.activeElement, h.worldEl);
+  assert.equal(h.hudTitleEl.focusCalls.length, prevHudFocusCalls);
+});
