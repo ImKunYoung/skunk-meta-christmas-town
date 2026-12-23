@@ -255,7 +255,24 @@
                     </div>
                     <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
-              
+                </div>
+                <div class="settings-divider" role="separator"></div>
+                <div class="settings-graphics">
+                  <div class="settings-section-title" data-i18n="hud.graphics">Graphics</div>
+                  <div class="audio-field">
+                    <label for="graphics-preset" data-i18n="hud.graphicsQuality">Quality</label>
+                    <select id="graphics-preset" name="graphics-preset">
+                      <option value="low" data-i18n="hud.graphicsLow">Low</option>
+                      <option value="medium" data-i18n="hud.graphicsMedium">Medium</option>
+                      <option value="high" data-i18n="hud.graphicsHigh" selected>High</option>
+                    </select>
+                  </div>
+                  <div class="audio-field">
+                    <label class="graphics-checkbox" for="graphics-bloom">
+                      <input id="graphics-bloom" name="graphics-bloom" type="checkbox" checked />
+                      <span data-i18n="hud.graphicsBloom">Bloom glow</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </details>
@@ -290,10 +307,11 @@
       <div class="hud-bottom-center">
         <div id="emote-self-badge" class="emote-self-badge plaque" hidden></div>
         <div id="prompt-stack" class="prompt-stack">
+          <div id="prompt-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
           <div id="transit-eta" class="transit-eta plaque" hidden></div>
           <div id="prompt-bar" class="prompt-bar" hidden>
             <button id="spot-action" type="button" class="spot-action plaque" hidden></button>
-            <button id="spot-cycle" type="button" class="spot-cycle plaque" aria-label="Next nearby action" data-i18n-aria-label="prompt.nextActionAria" hidden></button>
+            <button id="spot-cycle" type="button" class="spot-cycle plaque" hidden></button>
           </div>
         </div>
         <div class="emote-bar plaque" id="emote-bar" role="group" aria-label="Avatar emotes" data-i18n-aria-label="emote.barAria">
@@ -474,9 +492,9 @@
             </div>
 
             <aside class="map-sidebar" aria-label="Exploration journal and visitors" data-i18n-aria-label="map.sidebarAria">
-              <div class="map-sidebar-tabs" role="tablist">
-                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" data-i18n="map.tabJournal">Journal</button>
-                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors">Visitors (1)</button>
+              <div class="map-sidebar-tabs" role="tablist" aria-label="District map sidebar" data-i18n-aria-label="map.sidebarTabsAria">
+                <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" tabindex="0" data-i18n="map.tabJournal">Journal</button>
+                <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors" tabindex="-1">Visitors (1)</button>
               </div>
 
               <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">
