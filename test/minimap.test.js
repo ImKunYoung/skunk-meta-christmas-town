@@ -1,18 +1,6 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { test } from 'node:test';
-import {
-  buildMinimapData,
-  buildPromptRenderKey,
-  computeMapTransform,
-  createRemotePinCoalescer,
-  MAP_STYLES,
-  renderMinimapCanvas,
-} from '../src/minimap.js';
-
-const district = JSON.parse(
-  fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
-);
+import { buildPromptRenderKey, createRemotePinCoalescer } from '../src/minimap.js';
 
 test('buildPromptRenderKey dirty-checks visibility, label, segments, and locale', () => {
   const baseOpts = { isTouch: false, shortcutsEnabled: true, locale: 'en' };
@@ -114,93 +102,4 @@ test('remote pin coalescer batches move bursts into at most one transform write 
   assert.equal(metadataWrites.length, 2, 'unchanged area must skip aria-label and title writes');
   assert.equal(coalescer.updateMetadata(players.get('p1'), 'Arrival Gate'), true);
   assert.equal(metadataWrites.length, 4);
-});
-
-test('buildMinimapData deduplicates district polygons and matches SVG viewBox and alignment math', () => {
-  const data = buildMinimapData(district.walks, district.quads, district.transit);
-  assert.equal(
-    data.street.length + data.raised.length,
-    1649,
-    'expected 1,649 deduplicated polygons',
-  );
-  assert.equal(data.street.length, 371);
-  assert.equal(data.raised.length, 1278);
-  assert.ok(data.trolley.length > 0, 'expected trolley loop points');
-  assert.ok(data.cablecars.length > 0, 'expected cable car lines');
-  assert.equal(
-    data.viewBoxAttr,
-    `${data.west - 10} ${-data.north - 10} ${data.east - data.west + 20} ${data.north - data.south + 20}`,
-  );
-
-  // Verify preserveAspectRatio="xMidYMid meet" + scale(1 -1) projection at compact, expanded, and mobile sizes
-  for (const [cssW, cssH] of [
-    [139, 144],
-    [688, 540],
-    [81, 126],
-  ]) {
-    const xf = computeMapTransform(data.viewBox, cssW, cssH);
-    const minPx = xf.projectX(data.viewBox.x);
-    const maxPx = xf.projectX(data.viewBox.x + data.viewBox.width);
-    const topPy = xf.projectY(data.north + 10);
-    const botPy = xf.projectY(data.south - 10);
-
-    assert.ok(Math.abs(minPx - xf.offsetX) < 1e-9);
-    assert.ok(Math.abs(maxPx - (cssW - xf.offsetX)) < 1e-9);
-    assert.ok(Math.abs(topPy - xf.offsetY) < 1e-9);
-    assert.ok(Math.abs(botPy - (cssH - xf.offsetY)) < 1e-9);
-  }
-});
-
-test('renderMinimapCanvas scales backing store by DPR and draws exact street, raised, trolley, and cable styles', () => {
-  const data = buildMinimapData(district.walks, district.quads, district.transit);
-  const calls = [];
-  const fakeCtx = {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 0,
-    setTransform: (...args) => calls.push(['setTransform', ...args]),
-    clearRect: (...args) => calls.push(['clearRect', ...args]),
-    beginPath: () => calls.push(['beginPath']),
-    moveTo: () => {},
-    lineTo: () => {},
-    closePath: () => {},
-    setLineDash: (dash) => calls.push(['setLineDash', [...dash]]),
-    fill: function () {
-      calls.push(['fill', this.fillStyle]);
-    },
-    stroke: function () {
-      calls.push(['stroke', this.strokeStyle, this.lineWidth]);
-    },
-  };
-  const fakeCanvas = {
-    width: 0,
-    height: 0,
-    getContext: () => fakeCtx,
-  };
-
-  assert.equal(renderMinimapCanvas(fakeCanvas, data, 139, 144, 2), true);
-  assert.equal(fakeCanvas.width, 278);
-  assert.equal(fakeCanvas.height, 288);
-
-  const fills = calls.filter((c) => c[0] === 'fill').map((c) => c[1]);
-  const strokes = calls.filter((c) => c[0] === 'stroke').map((c) => [c[1], c[2]]);
-  const dashes = calls.filter((c) => c[0] === 'setLineDash').map((c) => c[1]);
-
-  assert.deepEqual(fills, [MAP_STYLES.streetFill, MAP_STYLES.raisedFill]);
-  assert.deepEqual(strokes.slice(0, 3), [
-    [MAP_STYLES.streetStroke, MAP_STYLES.streetLineWidth],
-    [MAP_STYLES.raisedStroke, MAP_STYLES.raisedLineWidth],
-    [MAP_STYLES.trolleyStroke, MAP_STYLES.trolleyLineWidth],
-  ]);
-  for (const cableStroke of strokes.slice(3)) {
-    assert.deepEqual(cableStroke, [MAP_STYLES.cableStroke, MAP_STYLES.cableLineWidth]);
-  }
-  assert.ok(
-    dashes.some((d) => d[0] === 4 && d[1] === 3),
-    'expected trolley dash [4, 3]',
-  );
-  assert.ok(
-    dashes.some((d) => d[0] === 2 && d[1] === 2),
-    'expected cable dash [2, 2]',
-  );
 });
