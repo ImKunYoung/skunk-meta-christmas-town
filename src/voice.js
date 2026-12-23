@@ -19,7 +19,11 @@ function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onSpeaking } = {}) {
+export function createVoice(
+  initialConnection,
+  showMic,
+  { onPlaybackBlocked, onSpeaking, onPermissionChange } = {},
+) {
   let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const voiceGain = context ? context.createGain() : null;
@@ -36,7 +40,32 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  let quietMode = false;
+  let permissionStatus = null;
+  let closed = false;
   const mutedPeers = new Set();
+  const blockedPeers = new Set();
+
+  if (
+    typeof onPermissionChange === 'function' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
+    try {
+      Promise.resolve(navigator.permissions.query({ name: 'microphone' }))
+        .then((status) => {
+          if (closed || !status) return;
+          permissionStatus = status;
+          permissionStatus.onchange = () => {
+            if (closed) return;
+            onPermissionChange(status.state);
+          };
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore Permissions API errors on unsupported browsers (e.g., Safari).
+    }
+  }
 
   function isPeerMuted(id) {
     return mutedPeers.has(id);
@@ -54,6 +83,37 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
 
   function togglePeerMuted(id) {
     return setPeerMuted(id, !mutedPeers.has(id));
+  }
+
+  function setPeerBlocked(id, nextBlocked) {
+    if (nextBlocked) {
+      blockedPeers.add(id);
+      scheduled.delete(id);
+    } else {
+      blockedPeers.delete(id);
+    }
+    return blockedPeers.has(id);
+  }
+
+  function setBlockedPeers(ids) {
+    blockedPeers.clear();
+    if (ids) {
+      for (const id of ids) {
+        if (typeof id === 'string' && id) {
+          blockedPeers.add(id);
+          scheduled.delete(id);
+        }
+      }
+    }
+  }
+
+  function setQuietMode(next) {
+    quietMode = Boolean(next);
+    if (quietMode) {
+      scheduled.clear();
+      setBlocked(false);
+    }
+    return quietMode;
   }
 
   function setBlocked(next) {
@@ -256,7 +316,12 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       }
     } catch (error) {
       if (capture === attempt) {
-        const key = error.name === 'NotAllowedError' ? 'voice.denied' : 'voice.failed';
+        const key =
+          error?.name === 'NotAllowedError'
+            ? 'voice.denied'
+            : error?.name === 'NotFoundError'
+              ? 'voice.noDevice'
+              : 'voice.failed';
         stop(t(key), key);
       }
     }
@@ -339,6 +404,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
   }
 
   function receive(data) {
+    if (quietMode) return;
     if (data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     if (context?.state !== 'running') {
       if (context && !muted) setBlocked(true);
@@ -347,7 +413,7 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     if (blocked) setBlocked(false);
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
-    if (mutedPeers.has(id)) return;
+    if (mutedPeers.has(id) || blockedPeers.has(id)) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
     if (next - now > MAX_QUEUE) return;
@@ -373,6 +439,12 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
     isPeerMuted,
     setPeerMuted,
     togglePeerMuted,
+    setPeerBlocked,
+    setBlockedPeers,
+    setQuietMode,
+    get quietMode() {
+      return quietMode;
+    },
     unlock: resume,
     toggle,
     setMode,
@@ -394,11 +466,18 @@ export function createVoice(initialConnection, showMic, { onPlaybackBlocked, onS
       mutedPeers.delete(id);
     },
     close() {
+      closed = true;
+      if (permissionStatus) {
+        permissionStatus.onchange = null;
+        permissionStatus = null;
+      }
       connection = null;
       stop();
       setBlocked(false);
       scheduled.clear();
       mutedPeers.clear();
+      blockedPeers.clear();
+      quietMode = false;
       if (context) void context.close();
     },
   };
