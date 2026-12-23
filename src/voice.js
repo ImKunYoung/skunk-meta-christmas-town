@@ -14,6 +14,15 @@ const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
 const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
 const SPEAKING_THROTTLE_MS = 150;
+const MAX_LOOPBACK_GAIN = 0.45;
+const LOOPBACK_DELAY_SECONDS = 0.15;
+const MAX_TEST_DURATION_MS = 10_000;
+
+export function supportsAudioOutputSelection() {
+  return (
+    typeof AudioContext === 'function' && typeof AudioContext.prototype?.setSinkId === 'function'
+  );
+}
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
@@ -22,7 +31,7 @@ function stopTracks(stream) {
 export function createVoice(
   initialConnection,
   showMic,
-  { onPlaybackBlocked, onSpeaking, onPermissionChange } = {},
+  { onPlaybackBlocked, onSpeaking, onInputLevel, onTestStateChange, onPermissionChange } = {},
 ) {
   let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
@@ -30,10 +39,13 @@ export function createVoice(
   const scheduled = new Map();
   let volume = 1;
   let selectedDeviceId = '';
+  let selectedOutputDeviceId = '';
   let mode = 'toggle';
   let transmitting = false;
   let pttActive = false;
   let capture;
+  let testCapture;
+  let testTimer;
   let worklet;
   let muted = false;
   let blocked = false;
@@ -128,6 +140,13 @@ export function createVoice(
 
   function applyGain() {
     if (voiceGain) voiceGain.gain.value = muted ? 0 : volume;
+    if (testCapture?.loopbackGain) {
+      testCapture.loopbackGain.gain.value = computeLoopbackGain();
+    }
+  }
+
+  function computeLoopbackGain() {
+    return Math.min(MAX_LOOPBACK_GAIN, Math.max(0.2, volume * MAX_LOOPBACK_GAIN));
   }
 
   if (voiceGain) {
@@ -176,6 +195,60 @@ export function createVoice(
         }));
     } catch {
       return [];
+    }
+  }
+
+  async function listOutputDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((device) => device.kind === 'audiooutput')
+        .map((device, index) => ({
+          deviceId: device.deviceId,
+          label:
+            device.label ||
+            (device.deviceId === 'default'
+              ? t('hud.defaultSpeaker')
+              : t('hud.speakerNumbered', { index: index + 1 })),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async function setOutputDevice(deviceId) {
+    const nextDeviceId = typeof deviceId === 'string' ? deviceId : '';
+    if (!context || typeof context.setSinkId !== 'function') {
+      selectedOutputDeviceId = '';
+      return { supported: false, deviceId: '', fallback: false };
+    }
+    try {
+      await context.setSinkId(nextDeviceId);
+      selectedOutputDeviceId = nextDeviceId;
+      return { supported: true, deviceId: nextDeviceId, fallback: false };
+    } catch (error) {
+      if (nextDeviceId) {
+        selectedOutputDeviceId = '';
+        try {
+          await context.setSinkId('');
+        } catch {
+          // Ignore fallback errors when default sink cannot be set explicitly.
+        }
+        return {
+          supported: true,
+          deviceId: '',
+          fallback: true,
+          errorName: error?.name ?? 'Error',
+        };
+      }
+      selectedOutputDeviceId = '';
+      return {
+        supported: true,
+        deviceId: '',
+        fallback: false,
+        errorName: error?.name ?? 'Error',
+      };
     }
   }
 
@@ -229,6 +302,25 @@ export function createVoice(
     }
   }
 
+  function stopTest(message = '', messageKey = null) {
+    clearTimeout(testTimer);
+    testTimer = undefined;
+    const attempt = testCapture;
+    testCapture = undefined;
+    if (attempt?.input) {
+      attempt.input.disconnect();
+      attempt.node?.disconnect();
+      attempt.node?.port?.close();
+      attempt.loopbackDelay?.disconnect();
+      attempt.loopbackGain?.disconnect();
+    }
+    if (attempt?.stream) stopTracks(attempt.stream);
+    onInputLevel?.(0);
+    if (attempt) {
+      onTestStateChange?.('off', message, messageKey);
+    }
+  }
+
   function stop(message = '', messageKey = null) {
     const attempt = capture;
     capture = undefined;
@@ -236,6 +328,7 @@ export function createVoice(
     const wasTransmitting = transmitting;
     transmitting = false;
     clearSpeaking();
+    onInputLevel?.(0);
     if (attempt?.input) {
       attempt.input.disconnect();
       attempt.node.disconnect();
@@ -246,22 +339,97 @@ export function createVoice(
     showMic('off', message, messageKey);
   }
 
-  async function openStream() {
-    if (!selectedDeviceId) return navigator.mediaDevices.getUserMedia({ audio: true });
+  async function openStream({ echoCancelled = false } = {}) {
+    const baseAudio = echoCancelled ? { echoCancellation: true } : true;
+    if (!selectedDeviceId) return navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+    const exactAudio = echoCancelled
+      ? {
+          ...baseAudio,
+          deviceId: { exact: selectedDeviceId },
+        }
+      : { deviceId: { exact: selectedDeviceId } };
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: { deviceId: { exact: selectedDeviceId } },
-      });
+      return await navigator.mediaDevices.getUserMedia({ audio: exactAudio });
     } catch (error) {
       if (error?.name === 'OverconstrainedError' || error?.name === 'NotFoundError') {
         selectedDeviceId = '';
-        return navigator.mediaDevices.getUserMedia({ audio: true });
+        return navigator.mediaDevices.getUserMedia({ audio: baseAudio });
       }
       throw error;
     }
   }
 
+  async function startTest() {
+    if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
+      onTestStateChange?.('off', t('voice.unsupported'), 'voice.unsupported');
+      return false;
+    }
+    if (capture) stop();
+    if (testCapture) stopTest();
+    resume();
+    const attempt = {};
+    testCapture = attempt;
+    onTestStateChange?.('pending', '', null);
+    try {
+      const stream = await openStream({ echoCancelled: true });
+      if (testCapture !== attempt) {
+        stopTracks(stream);
+        return false;
+      }
+      attempt.stream = stream;
+      stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+        if (testCapture === attempt) stopTest(t('voice.disconnected'), 'voice.disconnected');
+      });
+      worklet ??= context.audioWorklet.addModule(captureUrl).catch((error) => {
+        worklet = undefined;
+        throw error;
+      });
+      await worklet;
+      if (testCapture !== attempt) return false;
+      const input = context.createMediaStreamSource(stream);
+      const node = new AudioWorkletNode(context, 'voice-capture');
+      node.port.onmessage = ({ data }) => {
+        if (testCapture !== attempt) return;
+        const level = typeof data?.level === 'number' ? Math.max(0, Math.min(1, data.level)) : 0;
+        onInputLevel?.(level);
+      };
+      const loopbackGain = context.createGain();
+      loopbackGain.gain.value = computeLoopbackGain();
+      const loopbackDelay =
+        typeof context.createDelay === 'function' ? context.createDelay(0.5) : null;
+      if (loopbackDelay) {
+        loopbackDelay.delayTime.value = LOOPBACK_DELAY_SECONDS;
+        input.connect(loopbackDelay).connect(loopbackGain).connect(context.destination);
+      } else {
+        input.connect(loopbackGain).connect(context.destination);
+      }
+      input.connect(node).connect(context.destination);
+      Object.assign(attempt, { input, node, loopbackDelay, loopbackGain });
+      clearTimeout(testTimer);
+      testTimer = setTimeout(() => {
+        if (testCapture === attempt) stopTest();
+      }, MAX_TEST_DURATION_MS);
+      onTestStateChange?.('on', '', null);
+      return true;
+    } catch (error) {
+      if (testCapture === attempt) {
+        const key = error?.name === 'NotAllowedError' ? 'voice.denied' : 'voice.failed';
+        stopTest(t(key), key);
+      }
+      return false;
+    }
+  }
+
+  async function toggleTest() {
+    if (testCapture) {
+      stopTest();
+      return false;
+    }
+    return startTest();
+  }
+
   async function startCapture() {
+    if (testCapture) stopTest();
     if (!connection || connection.readyState !== WebSocket.OPEN) {
       showMic('off', t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
       return;
@@ -293,7 +461,14 @@ export function createVoice(
       const input = context.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(context, 'voice-capture');
       node.port.onmessage = ({ data }) => {
-        if (capture !== attempt || !transmitting) return;
+        if (capture !== attempt) return;
+        if (!transmitting) {
+          onInputLevel?.(0);
+          return;
+        }
+        if (typeof data?.level === 'number') {
+          onInputLevel?.(Math.max(0, Math.min(1, data.level)));
+        }
         const frame = data?.frame;
         if (
           frame &&
@@ -400,6 +575,9 @@ export function createVoice(
     if (capture) {
       stop();
       await startCapture();
+    } else if (testCapture) {
+      stopTest();
+      await startTest();
     }
   }
 
@@ -458,6 +636,20 @@ export function createVoice(
     setVolume,
     listInputDevices,
     setInputDevice,
+    listOutputDevices,
+    setOutputDevice,
+    startTest,
+    stopTest,
+    toggleTest,
+    get testing() {
+      return Boolean(testCapture);
+    },
+    get supportsOutputDevice() {
+      return Boolean(context && typeof context.setSinkId === 'function');
+    },
+    get outputDeviceId() {
+      return selectedOutputDeviceId;
+    },
     get inputDeviceId() {
       return selectedDeviceId;
     },
@@ -472,6 +664,7 @@ export function createVoice(
         permissionStatus = null;
       }
       connection = null;
+      stopTest();
       stop();
       setBlocked(false);
       scheduled.clear();
