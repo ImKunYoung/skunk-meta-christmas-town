@@ -52,9 +52,11 @@ export function createVoice(
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  let quietMode = false;
   let permissionStatus = null;
   let closed = false;
   const mutedPeers = new Set();
+  const blockedPeers = new Set();
 
   if (
     typeof onPermissionChange === 'function' &&
@@ -93,6 +95,37 @@ export function createVoice(
 
   function togglePeerMuted(id) {
     return setPeerMuted(id, !mutedPeers.has(id));
+  }
+
+  function setPeerBlocked(id, nextBlocked) {
+    if (nextBlocked) {
+      blockedPeers.add(id);
+      scheduled.delete(id);
+    } else {
+      blockedPeers.delete(id);
+    }
+    return blockedPeers.has(id);
+  }
+
+  function setBlockedPeers(ids) {
+    blockedPeers.clear();
+    if (ids) {
+      for (const id of ids) {
+        if (typeof id === 'string' && id) {
+          blockedPeers.add(id);
+          scheduled.delete(id);
+        }
+      }
+    }
+  }
+
+  function setQuietMode(next) {
+    quietMode = Boolean(next);
+    if (quietMode) {
+      scheduled.clear();
+      setBlocked(false);
+    }
+    return quietMode;
   }
 
   function setBlocked(next) {
@@ -549,6 +582,7 @@ export function createVoice(
   }
 
   function receive(data) {
+    if (quietMode) return;
     if (data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
     if (context?.state !== 'running') {
       if (context && !muted) setBlocked(true);
@@ -557,7 +591,7 @@ export function createVoice(
     if (blocked) setBlocked(false);
     const frame = new Uint8Array(data);
     const id = decoder.decode(frame.subarray(0, VOICE_ID_BYTES));
-    if (mutedPeers.has(id)) return;
+    if (mutedPeers.has(id) || blockedPeers.has(id)) return;
     const now = context.currentTime;
     const next = scheduled.get(id) ?? 0;
     if (next - now > MAX_QUEUE) return;
@@ -583,6 +617,12 @@ export function createVoice(
     isPeerMuted,
     setPeerMuted,
     togglePeerMuted,
+    setPeerBlocked,
+    setBlockedPeers,
+    setQuietMode,
+    get quietMode() {
+      return quietMode;
+    },
     unlock: resume,
     toggle,
     setMode,
@@ -629,6 +669,8 @@ export function createVoice(
       setBlocked(false);
       scheduled.clear();
       mutedPeers.clear();
+      blockedPeers.clear();
+      quietMode = false;
       if (context) void context.close();
     },
   };
