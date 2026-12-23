@@ -25,3 +25,38 @@ export function getFocusableWithin(container) {
     return true;
   });
 }
+
+export function wireFocusTrap(container, { isOpen, target = document } = {}) {
+  if (!container || !target?.addEventListener) return () => {};
+
+  const onKeyDown = (event) => {
+    const open = typeof isOpen === 'function' ? isOpen() : !container.hidden;
+    if (!open || event.key !== 'Tab') return;
+    const focusables = getFocusableWithin(container);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active =
+      'activeElement' in target
+        ? target.activeElement
+        : (container.ownerDocument?.activeElement ??
+          (typeof document !== 'undefined' ? document.activeElement : null));
+    if (event.shiftKey) {
+      if (active === first || !container.contains(active)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (active === last || !container.contains(active)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  };
+
+  target.addEventListener('keydown', onKeyDown);
+  return () => {
+    target.removeEventListener?.('keydown', onKeyDown);
+  };
+}

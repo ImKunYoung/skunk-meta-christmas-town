@@ -1,6 +1,6 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
-import { getFocusableWithin } from './focus.js';
+import { getFocusableWithin, wireFocusTrap } from './focus.js';
 import {
   hasDistrictKoData,
   loadDistrictKo,
@@ -2357,26 +2357,7 @@ export function createDistrictMap({
     return !modal.hidden;
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (modal.hidden || e.key !== 'Tab') return;
-    const focusables = getFocusableWithin(modal);
-    if (focusables.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey) {
-      if (active === first || !modal.contains(active)) {
-        e.preventDefault();
-        last.focus({ preventScroll: true });
-      }
-    } else if (active === last || !modal.contains(active)) {
-      e.preventDefault();
-      first.focus({ preventScroll: true });
-    }
-  });
+  wireFocusTrap(modal, { isOpen });
 
   // Event wiring
   closeBtn.addEventListener('click', (event) => {
