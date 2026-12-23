@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { getFocusableWithin, resolveReturnFocusTarget } from '../src/district-map.js';
+import {
+  buildMapGeometry,
+  createDistrictMap,
+  getFocusableWithin,
+  resolveReturnFocusTarget,
+  wireTablist,
+} from '../src/district-map.js';
+import { getLocale, MESSAGES, setLocale } from '../src/i18n.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
 test('district map markup avoids nested-interactive violations and provides dialog semantics', () => {
   const svgTagMatch = indexHtml.match(/<svg\b[^>]*id="district-map-svg"[^>]*>/);
@@ -124,5 +132,690 @@ test('getFocusableWithin excludes disabled, hidden, aria-hidden, and zero-size e
     assert.deepEqual(getFocusableWithin(container), [okBtn, okPin]);
   } finally {
     globalThis.window = prevWin;
+  }
+});
+
+test('sidebar tablist markup defines aria-label, i18n binding, and roving tabindex', () => {
+  const tablistMatch = indexHtml.match(/<div\b[^>]*class="map-sidebar-tabs"[^>]*>/);
+  assert.ok(tablistMatch, 'expected .map-sidebar-tabs in index.html');
+  assert.match(tablistMatch[0], /\brole="tablist"/);
+  assert.match(tablistMatch[0], /\baria-label="[^"]+"/);
+  assert.match(tablistMatch[0], /\bdata-i18n-aria-label="map\.sidebarTabsAria"/);
+
+  const journalTabMatch = indexHtml.match(/<button\b[^>]*id="map-tab-journal"[^>]*>/);
+  assert.ok(journalTabMatch, 'expected #map-tab-journal in index.html');
+  assert.match(journalTabMatch[0], /\brole="tab"/);
+  assert.match(journalTabMatch[0], /\baria-selected="true"/);
+  assert.match(journalTabMatch[0], /\btabindex="0"/);
+
+  const visitorsTabMatch = indexHtml.match(/<button\b[^>]*id="map-tab-visitors"[^>]*>/);
+  assert.ok(visitorsTabMatch, 'expected #map-tab-visitors in index.html');
+  assert.match(visitorsTabMatch[0], /\brole="tab"/);
+  assert.match(visitorsTabMatch[0], /\baria-selected="false"/);
+  assert.match(visitorsTabMatch[0], /\btabindex="-1"/);
+});
+
+test('wireTablist supports ArrowLeft, ArrowRight, Home, and End with roving tabindex', () => {
+  const listeners = new Map();
+  let focused = null;
+
+  function makeTab(id, selected) {
+    const attrs = new Map([
+      ['role', 'tab'],
+      ['aria-selected', String(selected)],
+      ['tabindex', selected ? '0' : '-1'],
+    ]);
+    return {
+      id,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      closest: (sel) => (sel === '[role="tab"]' ? null : null),
+      focus: () => {
+        focused = id;
+      },
+    };
+  }
+
+  const tabA = makeTab('a', true);
+  const tabB = makeTab('b', false);
+  const tabC = makeTab('c', false);
+  const tablist = {
+    querySelectorAll: () => [tabA, tabB, tabC],
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+
+  const selectedLog = [];
+  const handle = wireTablist(tablist, {
+    onSelect: (tab) => selectedLog.push(tab.id),
+  });
+
+  const dispatch = (key, target) => {
+    let prevented = false;
+    listeners.get('keydown')({
+      key,
+      target,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    return prevented;
+  };
+
+  assert.equal(dispatch('ArrowRight', tabA), true);
+  assert.equal(focused, 'b');
+  assert.equal(tabA.getAttribute('tabindex'), '-1');
+  assert.equal(tabB.getAttribute('tabindex'), '0');
+  assert.equal(tabB.getAttribute('aria-selected'), 'true');
+
+  assert.equal(dispatch('End', tabB), true);
+  assert.equal(focused, 'c');
+  assert.equal(tabC.getAttribute('tabindex'), '0');
+
+  assert.equal(dispatch('ArrowRight', tabC), true);
+  assert.equal(focused, 'a');
+
+  assert.equal(dispatch('ArrowLeft', tabA), true);
+  assert.equal(focused, 'c');
+
+  assert.equal(dispatch('Home', tabC), true);
+  assert.equal(focused, 'a');
+  assert.deepEqual(selectedLog, ['b', 'c', 'a', 'c', 'a']);
+
+  handle.destroy();
+  assert.equal(listeners.has('keydown'), false);
+});
+
+test('CSS defines .sr-only utility and sizes .map-detail-dismiss to at least 24x24px', () => {
+  assert.match(styleCss, /\.sr-only\s*\{[^}]*clip-path:\s*inset\(50%\)/);
+
+  const dismissRule = styleCss.match(/\.map-detail-dismiss\s*\{([^}]+)\}/);
+  assert.ok(dismissRule, 'expected .map-detail-dismiss rule in src/style.css');
+  const minW = dismissRule[1].match(/min-width:\s*(\d+)px/);
+  const minH = dismissRule[1].match(/min-height:\s*(\d+)px/);
+  assert.ok(minW && Number(minW[1]) >= 24, 'expected .map-detail-dismiss min-width >= 24px');
+  assert.ok(minH && Number(minH[1]) >= 24, 'expected .map-detail-dismiss min-height >= 24px');
+});
+
+test('Label in Name: #map-detail-warp accessible name starts with visible label in EN and KO', () => {
+  for (const locale of ['en', 'ko']) {
+    const warpVisible = MESSAGES[locale]['teleport.warpHere'];
+    const warpAria = MESSAGES[locale]['teleport.warpToAria'].replace('{name}', 'Ofrenda');
+    assert.ok(
+      warpAria.startsWith(warpVisible),
+      `Expected teleport.warpToAria (${warpAria}) to start with teleport.warpHere (${warpVisible}) in ${locale}`,
+    );
+
+    const jumpVisible = MESSAGES[locale]['teleport.jumpTo'];
+    const jumpAria = MESSAGES[locale]['teleport.jumpToAria'].replace('{name}', 'Marisol');
+    assert.ok(
+      jumpAria.startsWith(jumpVisible),
+      `Expected teleport.jumpToAria (${jumpAria}) to start with teleport.jumpTo (${jumpVisible}) in ${locale}`,
+    );
+  }
+});
+
+function createMockDom() {
+  const byId = new Map();
+  let activeElement = null;
+
+  class MockClassList {
+    constructor(el) {
+      this.el = el;
+      this.set = new Set();
+    }
+    syncFromString(str) {
+      this.set = new Set(
+        String(str || '')
+          .split(/\s+/)
+          .filter(Boolean),
+      );
+    }
+    add(...names) {
+      for (const n of names) this.set.add(n);
+    }
+    remove(...names) {
+      for (const n of names) this.set.delete(n);
+    }
+    toggle(name, force) {
+      if (force === undefined) {
+        if (this.set.has(name)) {
+          this.set.delete(name);
+          return false;
+        }
+        this.set.add(name);
+        return true;
+      }
+      if (force) this.set.add(name);
+      else this.set.delete(name);
+      return Boolean(force);
+    }
+    contains(name) {
+      return this.set.has(name);
+    }
+  }
+
+  class MockElement {
+    constructor(tagName, id = null) {
+      this.tagName = tagName.toUpperCase();
+      this.id = id ?? '';
+      this.parentNode = null;
+      this.childNodes = [];
+      this.attributes = new Map();
+      this.listeners = new Map();
+      this.dataset = {};
+      this.hidden = false;
+      this.checked = false;
+      this.value = '';
+      this.inert = false;
+      this._textContent = '';
+      this.classList = new MockClassList(this);
+      const props = new Map();
+      this.style = {
+        width: '',
+        setProperty: (k, v) => props.set(k, String(v)),
+        getPropertyValue: (k) => props.get(k) ?? '',
+      };
+      if (id) byId.set(id, this);
+    }
+    get parentElement() {
+      return this.parentNode;
+    }
+    get children() {
+      return this.childNodes;
+    }
+    get className() {
+      return Array.from(this.classList.set).join(' ');
+    }
+    set className(val) {
+      this.classList.syncFromString(val);
+    }
+    get textContent() {
+      if (this.childNodes.length === 0) return this._textContent;
+      return this.childNodes.map((c) => c.textContent).join('');
+    }
+    set textContent(val) {
+      this._textContent = String(val ?? '');
+      this.childNodes = [];
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attributes.set(name, str);
+      if (name === 'class') this.classList.syncFromString(str);
+      if (name === 'id') {
+        this.id = str;
+        byId.set(str, this);
+      }
+    }
+    getAttribute(name) {
+      return this.attributes.get(name) ?? null;
+    }
+    hasAttribute(name) {
+      return this.attributes.has(name);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    }
+    dispatch(type, event = {}) {
+      const evt = {
+        type,
+        target: this,
+        stopPropagation() {},
+        preventDefault() {},
+        ...event,
+      };
+      let cur = this;
+      while (cur) {
+        for (const fn of cur.listeners.get(type) ?? []) fn(evt);
+        cur = cur.parentNode;
+      }
+    }
+    click() {
+      this.dispatch('click', { detail: 0 });
+    }
+    focus() {
+      activeElement = this;
+    }
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (selector.includes('[hidden]') && cur.hidden) return cur;
+        if (selector.includes('[inert]') && cur.inert) return cur;
+        if (selector === '[role="tab"]' && cur.getAttribute('role') === 'tab') return cur;
+        if (selector.startsWith('.') && cur.classList.contains(selector.slice(1))) return cur;
+        if (selector.startsWith('#') && cur.id === selector.slice(1)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        this.insertBefore(node, null);
+      }
+    }
+    insertBefore(node, refNode) {
+      const hadFocus = Boolean(activeElement && node.contains(activeElement));
+      if (node.parentNode) {
+        const oldIdx = node.parentNode.childNodes.indexOf(node);
+        if (oldIdx !== -1) node.parentNode.childNodes.splice(oldIdx, 1);
+      }
+      node.parentNode = this;
+      if (refNode) {
+        const idx = this.childNodes.indexOf(refNode);
+        if (idx !== -1) this.childNodes.splice(idx, 0, node);
+        else this.childNodes.push(node);
+      } else {
+        this.childNodes.push(node);
+      }
+      // Simulate Chromium/WebKit blurring a focused node moved via insertBefore
+      if (hadFocus) activeElement = body;
+      return node;
+    }
+    removeChild(node) {
+      const idx = this.childNodes.indexOf(node);
+      if (idx !== -1) this.childNodes.splice(idx, 1);
+      if (activeElement && node.contains(activeElement)) activeElement = body;
+      node.parentNode = null;
+      return node;
+    }
+    remove() {
+      this.parentNode?.removeChild(this);
+    }
+    replaceChildren(...nodes) {
+      for (const child of Array.from(this.childNodes)) {
+        this.removeChild(child);
+      }
+      this.append(...nodes);
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const matches = (el) => {
+        if (selector.startsWith('.')) return el.classList.contains(selector.slice(1));
+        if (selector === '[role="tab"]') return el.getAttribute('role') === 'tab';
+        if (selector === 'svg') return el.tagName === 'SVG';
+        if (selector === 'use') return el.tagName === 'USE';
+        return false;
+      };
+      const walk = (el) => {
+        for (const child of el.childNodes) {
+          if (matches(child)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  }
+
+  const docEl = new MockElement('html');
+  const body = new MockElement('body');
+  docEl.append(body);
+  activeElement = body;
+
+  const doc = {
+    documentElement: docEl,
+    body,
+    get activeElement() {
+      return activeElement;
+    },
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement: (tag) => new MockElement(tag),
+    createElementNS: (_ns, tag) => new MockElement(tag),
+    contains: (node) => docEl.contains(node),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  // Build District Map DOM skeleton
+  const hud = new MockElement('div', 'hud');
+  const mapToggle = new MockElement('button', 'map-toggle');
+  const modal = new MockElement('div', 'district-map-modal');
+  modal.hidden = true;
+  const backdrop = new MockElement('div', 'district-map-backdrop');
+  const closeBtn = new MockElement('button', 'district-map-close');
+  const mapStage = new MockElement('div', 'district-map-stage');
+  const mapSvg = new MockElement('svg', 'district-map-svg');
+  const modalRegions = new MockElement('g', 'modal-map-regions');
+  const modalTransit = new MockElement('g', 'modal-map-transit');
+  const modalLandmarks = new MockElement('g', 'modal-map-landmarks');
+  const modalVisitors = new MockElement('g', 'modal-map-visitors');
+  const modalWaypoint = new MockElement('g', 'modal-map-waypoint');
+  const modalSelf = new MockElement('g', 'modal-map-self');
+  const selfArrow = new MockElement('polygon');
+  selfArrow.className = 'self-arrow';
+  modalSelf.append(selfArrow);
+  mapSvg.append(
+    modalRegions,
+    modalTransit,
+    modalLandmarks,
+    modalVisitors,
+    modalWaypoint,
+    modalSelf,
+  );
+
+  const filterBar = new MockElement('div', 'map-filter-bar');
+  const filterAll = new MockElement('button');
+  filterAll.className = 'map-filter-chip is-active';
+  filterAll.dataset.filter = 'all';
+  filterBar.append(filterAll);
+
+  const zoomIn = new MockElement('button', 'map-zoom-in');
+  const zoomOut = new MockElement('button', 'map-zoom-out');
+  const zoomReset = new MockElement('button', 'map-zoom-reset');
+
+  const detailCard = new MockElement('div', 'map-detail-card');
+  detailCard.hidden = true;
+  const detailTitle = new MockElement('strong', 'map-detail-title');
+  const detailMeta = new MockElement('p', 'map-detail-meta');
+  const detailExtra = new MockElement('p', 'map-detail-extra');
+  const detailWarp = new MockElement('button', 'map-detail-warp');
+  const detailWaypoint = new MockElement('button', 'map-detail-waypoint');
+  const detailClose = new MockElement('button', 'map-detail-close');
+  detailCard.append(detailTitle, detailMeta, detailExtra, detailWarp, detailWaypoint, detailClose);
+
+  const tablist = new MockElement('div');
+  tablist.className = 'map-sidebar-tabs';
+  tablist.setAttribute('role', 'tablist');
+  const tabJournal = new MockElement('button', 'map-tab-journal');
+  tabJournal.setAttribute('role', 'tab');
+  tabJournal.setAttribute('aria-selected', 'true');
+  tabJournal.setAttribute('tabindex', '0');
+  const tabVisitors = new MockElement('button', 'map-tab-visitors');
+  tabVisitors.setAttribute('role', 'tab');
+  tabVisitors.setAttribute('aria-selected', 'false');
+  tabVisitors.setAttribute('tabindex', '-1');
+  tablist.append(tabJournal, tabVisitors);
+
+  const panelJournal = new MockElement('div', 'map-panel-journal');
+  const panelVisitors = new MockElement('div', 'map-panel-visitors');
+  panelVisitors.hidden = true;
+  const landmarkCount = new MockElement('span', 'journal-landmark-count');
+  const landmarkBar = new MockElement('div', 'journal-landmark-bar');
+  const eventCount = new MockElement('span', 'journal-event-count');
+  const eventBar = new MockElement('div', 'journal-event-bar');
+  const viewLandmarks = new MockElement('button', 'journal-view-landmarks');
+  const viewEvents = new MockElement('button', 'journal-view-events');
+  const districtSelect = new MockElement('select', 'journal-district-filter');
+  const undiscoveredToggle = new MockElement('input', 'journal-undiscovered-only');
+  const journalList = new MockElement('div', 'journal-list');
+  const visitorsList = new MockElement('div', 'modal-visitors-list');
+
+  panelJournal.append(
+    landmarkCount,
+    landmarkBar,
+    eventCount,
+    eventBar,
+    viewLandmarks,
+    viewEvents,
+    districtSelect,
+    undiscoveredToggle,
+    journalList,
+  );
+  panelVisitors.append(visitorsList);
+
+  const miniVisitors = new MockElement('g', 'map-visitors');
+  const miniWaypoint = new MockElement('g', 'map-waypoint');
+  const routeWaypoint = new MockElement('span', 'route-waypoint');
+
+  modal.append(
+    backdrop,
+    closeBtn,
+    filterBar,
+    mapStage,
+    mapSvg,
+    zoomIn,
+    zoomOut,
+    zoomReset,
+    detailCard,
+    tablist,
+    panelJournal,
+    panelVisitors,
+  );
+  hud.append(mapToggle, miniVisitors, miniWaypoint, routeWaypoint, modal);
+  body.append(hud);
+
+  return {
+    doc,
+    elements: {
+      modal,
+      closeBtn,
+      detailCard,
+      detailClose,
+      detailWarp,
+      modalVisitors,
+      tablist,
+      tabJournal,
+      tabVisitors,
+      undiscoveredToggle,
+      journalList,
+      visitorsList,
+    },
+  };
+}
+
+test('District Map keyed reconciliation preserves focus, exposes .sr-only discovery status, and restores focus on removal and detail dismiss', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const self = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#ffc174',
+    };
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Hector', x: 0, north: 10, floor: 0.9, color: '#45e3ce' }],
+      ['p2', { id: 'p2', name: 'Imelda', x: 10, north: 18, floor: 0.9, color: '#e879f9' }],
+    ]);
+    const discoveredSpots = new Set();
+    const triggeredEvents = new Set();
+
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots,
+      triggeredEvents,
+    });
+
+    districtMap.open();
+
+    // 1. Journal item activation keeps focus on the exact same button DOM node and exposes .sr-only status
+    const firstBtn = elements.journalList.querySelectorAll('.journal-item-btn')[0];
+    assert.ok(firstBtn, 'expected journal item buttons');
+    const srOnly = firstBtn.querySelector('.sr-only');
+    assert.ok(srOnly, 'expected .sr-only discovery status span inside .journal-item-btn');
+    assert.ok(srOnly.textContent.includes('Undiscovered'));
+    const iconSvg = firstBtn.querySelector('svg');
+    assert.equal(iconSvg.getAttribute('aria-hidden'), 'true');
+
+    firstBtn.focus();
+    firstBtn.click();
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'activating .journal-item-btn must keep focus on the exact same DOM node',
+    );
+    assert.equal(elements.detailCard.hidden, false);
+    assert.ok(
+      elements.detailWarp.getAttribute('aria-label').startsWith(elements.detailWarp.textContent),
+      '#map-detail-warp aria-label must start with its visible text in EN',
+    );
+
+    // 2. Dismissing #map-detail-card returns focus to the triggering .journal-item-btn
+    elements.detailClose.focus();
+    elements.detailClose.click();
+    assert.equal(elements.detailCard.hidden, true);
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'dismissing #map-detail-card must restore focus to triggering control',
+    );
+
+    // 3. syncProgress() updates .sr-only text in place and preserves node identity
+    const allSpotPins = Array.from(doc.getElementById('modal-map-landmarks').childNodes);
+    assert.ok(allSpotPins.length > 0);
+    // Find the first spot's ID by clicking firstBtn and checking its selected pin
+    firstBtn.focus();
+    firstBtn.click();
+    const selectedSpotId = allSpotPins
+      .find((el) => el.classList.contains('is-selected'))
+      ?.getAttribute('data-pin-id');
+    assert.ok(selectedSpotId, 'expected selected spot pin');
+
+    discoveredSpots.add(selectedSpotId);
+    districtMap.syncProgress();
+    assert.equal(
+      doc.activeElement,
+      firstBtn,
+      'syncProgress must preserve focus on .journal-item-btn',
+    );
+    assert.ok(
+      srOnly.textContent.includes('Discovered'),
+      'expected .sr-only status to update in place to Discovered',
+    );
+
+    // 4. Locale switch updates .sr-only text and Label in Name in Korean
+    setLocale('ko');
+    districtMap.refreshLocale();
+    assert.ok(srOnly.textContent.includes('발견함'));
+    assert.ok(
+      elements.detailWarp.getAttribute('aria-label').startsWith(elements.detailWarp.textContent),
+      '#map-detail-warp aria-label must start with its visible text in KO',
+    );
+    setLocale('en');
+    districtMap.refreshLocale();
+
+    // 5. Focused journal item disappearing under undiscoveredOnly moves focus to adjacent item
+    elements.undiscoveredToggle.checked = true;
+    elements.undiscoveredToggle.dispatch('change');
+    const remainingBtns = elements.journalList.querySelectorAll('.journal-item-btn');
+    assert.ok(remainingBtns.length >= 2);
+    const targetBtn = remainingBtns[0];
+    const nextBtn = remainingBtns[1];
+    targetBtn.focus();
+    targetBtn.click();
+    const targetSpotId = Array.from(doc.getElementById('modal-map-landmarks').childNodes)
+      .find((el) => el.classList.contains('is-selected'))
+      ?.getAttribute('data-pin-id');
+    assert.ok(targetSpotId && !discoveredSpots.has(targetSpotId));
+    discoveredSpots.add(targetSpotId);
+    districtMap.syncProgress();
+    assert.equal(
+      doc.activeElement,
+      nextBtn,
+      'removing focused journal item under undiscoveredOnly must move focus to adjacent item',
+    );
+
+    // 6. Tablist keyboard navigation switches to Visitors tab with roving tabindex
+    elements.tabJournal.focus();
+    elements.tablist.dispatch('keydown', { key: 'ArrowRight', target: elements.tabJournal });
+    assert.equal(doc.activeElement, elements.tabVisitors);
+    assert.equal(elements.tabVisitors.getAttribute('tabindex'), '0');
+    assert.equal(elements.tabJournal.getAttribute('tabindex'), '-1');
+
+    // 7. Repeated syncVisitors() calls preserve focus on .visitor-pin, .visitor-card-btn, and .visitor-card-jump
+    const visitorPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(visitorPin, 'expected .visitor-pin');
+    visitorPin.focus();
+    others.get('p1').x = 2;
+    others.get('p1').north = 12;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      visitorPin,
+      'syncVisitors must keep focus on the exact .visitor-pin node',
+    );
+
+    const visitorCardBtns = elements.visitorsList.querySelectorAll('.visitor-card-btn');
+    const hectorBtn = visitorCardBtns.find((b) => b.textContent.includes('Hector'));
+    assert.ok(hectorBtn, 'expected Hector .visitor-card-btn');
+    hectorBtn.focus();
+    // Move Hector to a different district (cross-district insertBefore move)
+    others.get('p1').x = 0;
+    others.get('p1').north = 180;
+    others.get('p1').floor = 8.1;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      hectorBtn,
+      'syncVisitors must preserve focus on .visitor-card-btn even across district changes',
+    );
+
+    const hectorJump = elements.visitorsList.querySelectorAll('.visitor-card-jump')[0];
+    assert.ok(hectorJump, 'expected .visitor-card-jump');
+    hectorJump.focus();
+    others.get('p1').x = 3;
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      hectorJump,
+      'syncVisitors must preserve focus on .visitor-card-jump',
+    );
+
+    // 8. When a selected visitor leaves while focus is inside #map-detail-card, focus restores deterministically
+    hectorBtn.focus();
+    hectorBtn.click();
+    assert.equal(elements.detailCard.hidden, false);
+    elements.detailClose.focus();
+    others.delete('p1');
+    districtMap.syncVisitors();
+    assert.equal(elements.detailCard.hidden, true);
+    assert.notEqual(
+      doc.activeElement,
+      doc.body,
+      'losing a selected visitor while focus is in #map-detail-card must not drop focus to body',
+    );
+    assert.ok(
+      doc.activeElement.classList.contains('visitor-card-btn'),
+      'expected focus to move to an adjacent remaining visitor row button',
+    );
+    assert.ok(
+      !doc.activeElement.textContent.includes('Hector'),
+      'focused button must belong to a remaining visitor',
+    );
+
+    // 9. When the last focused .visitor-pin leaves, focus falls back to the active sidebar tab
+    const lastPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(lastPin, 'expected remaining .visitor-pin for p2');
+    lastPin.focus();
+    others.delete('p2');
+    districtMap.syncVisitors();
+    assert.equal(
+      doc.activeElement,
+      elements.tabVisitors,
+      'removing the last focused .visitor-pin must fall back to the active sidebar tab',
+    );
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
   }
 });
