@@ -36,12 +36,22 @@ const THIRD_PERSON_LIFT = 0.55;
 const THIRD_PERSON_MIN_DIST = 0.55;
 const CAMERA_COLLISION_MARGIN = 0.24;
 const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
-const GLB_URL = '/assets/ciudad.glb?v=20261220-coco-wonderland';
-const GLB_BYTES = 6_110_976;
+const GLB_URL = '/assets/ciudad.glb?v=20261222-coco-consolidated';
+export const GLB_BYTES = 3_584_380;
 const nextPaint = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
+export function getDracoWorkerLimit(
+  hardwareConcurrency = globalThis.navigator?.hardwareConcurrency,
+) {
+  const cores = Number.isFinite(hardwareConcurrency) ? Math.floor(hardwareConcurrency) : 2;
+  return Math.max(2, Math.min(4, cores));
+}
+
 export function preloadCity() {
-  const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG).setWorkerLimit(2).preload();
+  const draco = new DRACOLoader()
+    .setDecoderPath(DRACO_GLTF_CONFIG)
+    .setWorkerLimit(getDracoWorkerLimit())
+    .preload();
   let progressListener = null;
   let lastProgress = { stage: 'download', loaded: 0, total: GLB_BYTES, ratio: 0 };
   const emit = (update) => {
@@ -793,7 +803,9 @@ export function createPostProcessing(renderer, scene, camera) {
 
   function setSize(width, height) {
     post.setSize(width, height);
-    setBloomSize(width, height);
+    // Never upscale bloom above the drawing buffer (e.g. when devicePixelRatio < 1).
+    const bloomScale = Math.min(1, renderer.getPixelRatio());
+    setBloomSize(width * bloomScale, height * bloomScale);
   }
 
   return { post, renderPass, bloomPass, outputPass, setSize };
