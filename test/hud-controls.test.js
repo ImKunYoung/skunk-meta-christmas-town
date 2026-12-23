@@ -949,3 +949,116 @@ test('photo mode controller manages keyboard focus, disabled shutter fallback, K
 
   overlayManager.destroy();
 });
+
+test('nav-pad focuses #nav-pad-close on keyboard open, restores focus to #audio-settings summary on close, preserves pointer/programmatic open, and falls back to focusWorld when triggers are hidden', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const settingsPopover = audioSettings.addChild(createMockElement('div'));
+  const navPadToggle = settingsPopover.addChild(
+    createMockElement('button', { id: 'nav-pad-toggle', interactive: true }),
+  );
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadClose = navPad.addChild(
+    createMockElement('button', { id: 'nav-pad-close', interactive: true }),
+  );
+
+  const doc = createMockDoc([canvas, audioSettings, navPad]);
+  let focusWorldCount = 0;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+  manager.register('nav-pad', {
+    element: navPad,
+    trigger: navPadToggle,
+    fallbackTrigger: audioSummary,
+    isOpen: () => !navPad.hidden,
+    open: (options) => {
+      navPad.hidden = false;
+      if (options?.reason === 'keyboard') {
+        navPadClose.focus({ preventScroll: true });
+      }
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  // 1. Keyboard open from inside open <details id="audio-settings"> closes details and focuses #nav-pad-close
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  navPadToggle.focus();
+  assert.equal(docState.activeElement, navPadToggle);
+
+  manager.open('nav-pad', { reason: 'keyboard' });
+  assert.equal(audioSettings.open, false);
+  assert.equal(navPad.hidden, false);
+  assert.equal(docState.activeElement, navPadClose);
+
+  // 2. Escape closes nav-pad, skips hidden #nav-pad-toggle inside closed <details>, and restores focus to #audio-settings > summary
+  const prevToggleFocusCalls = navPadToggle.focusCalls;
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(navPad.hidden, true);
+  assert.equal(navPadToggle.focusCalls, prevToggleFocusCalls);
+  assert.equal(docState.activeElement, audioSummary);
+  assert.equal(focusWorldCount, 0);
+
+  // 3. Keyboard close via #nav-pad-close also restores focus to #audio-settings > summary
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  manager.open('nav-pad', { reason: 'keyboard' });
+  assert.equal(docState.activeElement, navPadClose);
+  assert.equal(manager.close('nav-pad', { reason: 'keyboard' }), true);
+  assert.equal(navPad.hidden, true);
+  assert.equal(docState.activeElement, audioSummary);
+  assert.equal(focusWorldCount, 0);
+
+  // 4. Pointer open leaves focus behavior unchanged (does not focus #nav-pad-close)
+  docState.activeElement = canvas;
+  const prevCloseFocusCalls = navPadClose.focusCalls;
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  manager.open('nav-pad', { reason: 'pointer' });
+  assert.equal(navPad.hidden, false);
+  assert.equal(navPadClose.focusCalls, prevCloseFocusCalls);
+  assert.equal(docState.activeElement, canvas);
+  manager.close('nav-pad', { reason: 'pointer' });
+  assert.equal(focusWorldCount, 1);
+
+  // 5. Programmatic open (e.g. setTouchMode('pad')) does not steal focus
+  docState.activeElement = canvas;
+  manager.open('nav-pad');
+  assert.equal(navPad.hidden, false);
+  assert.equal(navPadClose.focusCalls, prevCloseFocusCalls);
+  assert.equal(docState.activeElement, canvas);
+
+  // 6. When both trigger and fallback trigger are hidden/unfocusable, keyboard close falls back to focusWorld()
+  audioSummary.hidden = true;
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(navPad.hidden, true);
+  assert.equal(focusWorldCount, 2);
+  assert.equal(docState.activeElement, canvas);
+
+  // 7. When fallback trigger is disabled, keyboard close also falls back to focusWorld()
+  audioSummary.hidden = false;
+  audioSummary.disabled = true;
+  manager.open('nav-pad', { reason: 'keyboard' });
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(focusWorldCount, 3);
+  assert.equal(docState.activeElement, canvas);
+
+  manager.destroy();
+});
