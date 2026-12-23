@@ -12,7 +12,7 @@ import {
   parseGlb,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
-import { freezeStaticMatrices, optimizeInstancing } from '../src/world.js';
+import { freezeStaticMatrices, optimizeInstancing, optimizeInstancingAsync } from '../src/world.js';
 
 const rootDir = new URL('../', import.meta.url);
 
@@ -364,20 +364,218 @@ test('batched ciudad.glb skips per-frame CPU culling and _indirectTexture upload
   );
 });
 
-test('src/world.js load() invokes optimizeInstancing(city) followed by freezeStaticMatrices(city)', () => {
+test('src/world.js load() invokes optimizeInstancingAsync(city, ...) followed by freezeStaticMatrices(city)', () => {
   const worldSource = readFileSync(new URL('src/world.js', rootDir), 'utf8');
   const loadMatch = worldSource.match(/async load\([\s\S]*?finally\s*\{/);
   assert.ok(loadMatch, 'expected async load() in src/world.js');
   const body = loadMatch[0];
-  const optIdx = body.indexOf('optimizeInstancing(city)');
+  const optIdx = body.indexOf('optimizeInstancingAsync(city');
   const freezeIdx = body.indexOf('freezeStaticMatrices(city)');
   const addIdx = body.indexOf('scene.add(city)');
-  assert.ok(optIdx !== -1, 'expected load() to call optimizeInstancing(city)');
+  assert.ok(optIdx !== -1, 'expected load() to call optimizeInstancingAsync(city, ...)');
   assert.ok(freezeIdx !== -1, 'expected load() to call freezeStaticMatrices(city)');
   assert.ok(
     optIdx < freezeIdx && freezeIdx < addIdx,
-    'expected load() to call optimizeInstancing(city), then freezeStaticMatrices(city), then scene.add(city)',
+    'expected load() to call optimizeInstancingAsync(city, ...), then freezeStaticMatrices(city), then scene.add(city)',
   );
+});
+
+test('cached-sphere batching never calls BatchedMesh.computeBoundingSphere, reuses precomputed spheres, and bounds every instance', async () => {
+  const originalBatchCompute = THREE.BatchedMesh.prototype.computeBoundingSphere;
+  let batchComputeCalls = 0;
+  THREE.BatchedMesh.prototype.computeBoundingSphere = function patchedComputeBoundingSphere() {
+    batchComputeCalls++;
+    return originalBatchCompute.call(this);
+  };
+
+  try {
+    const runScenario = async (mode) => {
+      const root = new THREE.Group();
+      root.position.set(12, -4, 7);
+      root.rotation.set(0.15, -0.4, 0.2);
+      root.scale.set(1.5, 1.5, 1.5);
+
+      const mat = new THREE.MeshStandardMaterial({ name: 'shared' });
+
+      // Geometry with pre-populated boundingSphere (like GLTFLoader): must NOT recompute.
+      const cachedGeo = new THREE.BoxGeometry(2, 4, 6);
+      cachedGeo.computeBoundingSphere();
+      let cachedComputeCalls = 0;
+      const origCachedCompute = cachedGeo.computeBoundingSphere.bind(cachedGeo);
+      cachedGeo.computeBoundingSphere = () => {
+        cachedComputeCalls++;
+        return origCachedCompute();
+      };
+
+      // Geometry with null boundingSphere: must compute at most once across multiple instances.
+      const nullSphereGeo = new THREE.BoxGeometry(3, 1, 2);
+      nullSphereGeo.boundingSphere = null;
+      let nullSphereComputeCalls = 0;
+      const origNullCompute = nullSphereGeo.computeBoundingSphere.bind(nullSphereGeo);
+      nullSphereGeo.computeBoundingSphere = () => {
+        nullSphereComputeCalls++;
+        return origNullCompute();
+      };
+
+      const configs = [
+        { geo: cachedGeo, pos: [5, 0, -2], rot: [0.3, 0.7, 0.1], scale: [1, 2, 0.5] },
+        { geo: cachedGeo, pos: [-8, 6, 4], rot: [-0.2, 1.1, 0.4], scale: [-1.5, 1, 2] },
+        { geo: nullSphereGeo, pos: [0, -10, 9], rot: [0.5, -0.3, 0.8], scale: [2, 0.5, 3] },
+        { geo: nullSphereGeo, pos: [14, 3, -11], rot: [0, 0.9, -0.5], scale: [0.75, 2.5, 1.25] },
+      ];
+
+      const sampleVertices = [];
+      for (const cfg of configs) {
+        const mesh = new THREE.Mesh(cfg.geo, mat);
+        mesh.position.set(...cfg.pos);
+        mesh.rotation.set(...cfg.rot);
+        mesh.scale.set(...cfg.scale);
+        root.add(mesh);
+      }
+
+      root.updateMatrixWorld(true);
+      const invRoot = root.matrixWorld.clone().invert();
+      const localMat = new THREE.Matrix4();
+      const v = new THREE.Vector3();
+      for (const child of root.children) {
+        if (!child.isMesh) continue;
+        localMat.multiplyMatrices(invRoot, child.matrixWorld);
+        const posAttr = child.geometry.getAttribute('position');
+        for (let i = 0; i < posAttr.count; i++) {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(localMat);
+          sampleVertices.push(v.clone());
+        }
+      }
+
+      if (mode === 'sync') {
+        optimizeInstancing(root);
+      } else {
+        await optimizeInstancingAsync(root, { frameBudgetMs: 0 });
+      }
+
+      assert.equal(
+        cachedComputeCalls,
+        0,
+        `${mode}: precomputed geometry.boundingSphere must be reused`,
+      );
+      assert.equal(
+        nullSphereComputeCalls,
+        1,
+        `${mode}: null geometry.boundingSphere must be computed once per unique geometry`,
+      );
+
+      const batches = [];
+      root.traverse((obj) => {
+        if (obj.isBatchedMesh) batches.push(obj);
+      });
+      assert.equal(batches.length, 1, `${mode}: expected 1 BatchedMesh`);
+      const batch = batches[0];
+      assert.ok(batch.boundingSphere !== null, `${mode}: expected non-null batch.boundingSphere`);
+      assert.ok(
+        Number.isFinite(batch.boundingSphere.radius) && batch.boundingSphere.radius > 0,
+        `${mode}: expected positive finite batch.boundingSphere.radius`,
+      );
+
+      for (const pt of sampleVertices) {
+        const dist = batch.boundingSphere.center.distanceTo(pt);
+        assert.ok(
+          dist <= batch.boundingSphere.radius + 1e-4,
+          `${mode}: vertex ${pt.toArray()} outside batch.boundingSphere (dist=${dist}, radius=${batch.boundingSphere.radius})`,
+        );
+      }
+    };
+
+    await runScenario('sync');
+    await runScenario('async');
+    assert.equal(
+      batchComputeCalls,
+      0,
+      `expected BatchedMesh.prototype.computeBoundingSphere to never be called, got ${batchComputeCalls}`,
+    );
+  } finally {
+    THREE.BatchedMesh.prototype.computeBoundingSphere = originalBatchCompute;
+  }
+});
+
+test('optimizeInstancingAsync yields across multiple slices, reports progress, and matches sync output on ciudad.glb', async () => {
+  const { city, gltf } = reconstructCiudadScene();
+
+  // Populate geometry.boundingSphere from glTF accessor bounds, matching GLTFLoader.
+  city.traverse((obj) => {
+    if (obj.isMesh && obj.geometry && obj.geometry.boundingSphere === null) {
+      obj.geometry.computeBoundingSphere();
+    }
+  });
+
+  const originalBatchCompute = THREE.BatchedMesh.prototype.computeBoundingSphere;
+  let batchComputeCalls = 0;
+  THREE.BatchedMesh.prototype.computeBoundingSphere = function patchedComputeBoundingSphere() {
+    batchComputeCalls++;
+    return originalBatchCompute.call(this);
+  };
+
+  let yieldCount = 0;
+  const progressEvents = [];
+
+  try {
+    await optimizeInstancingAsync(city, {
+      frameBudgetMs: 1,
+      onProgress: (event) => progressEvents.push(event),
+      yieldFrame: () => {
+        yieldCount++;
+        return new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    });
+  } finally {
+    THREE.BatchedMesh.prototype.computeBoundingSphere = originalBatchCompute;
+  }
+
+  freezeStaticMatrices(city);
+
+  assert.equal(batchComputeCalls, 0, 'expected BatchedMesh.computeBoundingSphere never called');
+  assert.ok(yieldCount >= 2, `expected multi-slice yielding (>=2 yields), got ${yieldCount}`);
+  assert.ok(
+    progressEvents.length >= 2,
+    `expected incremental progress updates, got ${progressEvents.length}`,
+  );
+  for (let i = 1; i < progressEvents.length; i++) {
+    assert.ok(
+      progressEvents[i].ratio >= progressEvents[i - 1].ratio,
+      'expected monotonically non-decreasing progress ratios',
+    );
+  }
+  const lastProgress = progressEvents.at(-1);
+  assert.equal(lastProgress.completed, 78);
+  assert.equal(lastProgress.total, 78);
+  assert.equal(lastProgress.ratio, 1);
+
+  let totalNodes = 0;
+  let drawCallObjects = 0;
+  let totalInstances = 0;
+  let totalPooledVertices = 0;
+  const batchedMeshes = [];
+
+  city.traverse((obj) => {
+    totalNodes++;
+    assert.equal(obj.matrixAutoUpdate, false);
+    if (obj.isMesh && obj.visible) drawCallObjects++;
+    if (obj.isBatchedMesh) {
+      batchedMeshes.push(obj);
+      totalInstances += obj.instanceCount;
+      totalPooledVertices += obj.geometry.getAttribute('position').count;
+      assert.equal(obj.frustumCulled, true);
+      assert.equal(obj.perObjectFrustumCulled, false);
+      assert.equal(obj.sortObjects, false);
+      assert.ok(obj.boundingSphere !== null);
+      assert.ok(Number.isFinite(obj.boundingSphere.radius) && obj.boundingSphere.radius >= 0);
+    }
+  });
+
+  assert.equal(batchedMeshes.length, gltf.materials.length + 5);
+  assert.equal(drawCallObjects, 78);
+  assert.equal(totalNodes, 79);
+  assert.equal(totalInstances, 16_735);
+  assert.equal(totalPooledVertices, 744_019);
 });
 
 test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated single-use meshes, and preserved instancing', () => {
