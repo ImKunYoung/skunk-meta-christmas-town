@@ -1566,13 +1566,17 @@ function ensureDistrictMap() {
         if (pendingMapOpen !== null) {
           const openOptions = pendingMapOpen;
           pendingMapOpen = null;
+          districtMapModal.hidden = true;
           districtMap.open(openOptions);
         }
         return districtMap;
       })
       .catch((error) => {
         districtMapPromise = null;
-        pendingMapOpen = null;
+        if (pendingMapOpen !== null) {
+          pendingMapOpen = null;
+          districtMapModal.hidden = true;
+        }
         console.error('Could not load district map:', error);
         return null;
       });
@@ -1628,14 +1632,20 @@ overlayManager.register('district-map', {
   open: (options) => {
     if (districtMap) {
       districtMap.open(options);
-    } else {
+    } else if (self) {
       pendingMapOpen = options ?? {};
+      districtMapModal.hidden = false;
+      clearInput();
       void ensureDistrictMap();
     }
   },
   close: (options) => {
     pendingMapOpen = null;
-    districtMap?.close(options);
+    if (districtMap) {
+      districtMap.close(options);
+    } else {
+      districtMapModal.hidden = true;
+    }
   },
 });
 
