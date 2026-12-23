@@ -116,6 +116,10 @@
       <symbol id="icon-quiet" viewBox="0 0 24 24">
         <path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-bell" viewBox="0 0 24 24">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -177,6 +181,75 @@
             </div>
           </details>
         </div>
+        <details id="arrival-audio-check" class="entry-audio-check">
+          <summary>
+            <svg class="entry-audio-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-mic"/></svg>
+            <span class="entry-audio-title" data-i18n="arrival.audioCheck">Audio check</span>
+            <span id="arrival-mic-state-badge" class="entry-audio-badge" data-state="muted" data-i18n="arrival.joinMutedBadge">Join muted</span>
+            <span class="chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="entry-audio-body">
+            <div class="audio-field">
+              <label for="arrival-mic-device" data-i18n="hud.micDevice">Microphone</label>
+              <select id="arrival-mic-device" name="arrival-mic-device">
+                <option value="" data-i18n="hud.defaultMic">Default microphone</option>
+              </select>
+              <div class="mic-test-row">
+                <button id="arrival-mic-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false" title="Test mic" data-i18n-title="arrival.testMic">
+                  <span id="arrival-mic-test-label" data-i18n="arrival.testMic">Test mic</span>
+                </button>
+                <div
+                  id="arrival-mic-level-meter"
+                  class="mic-meter"
+                  role="meter"
+                  aria-label="Microphone input level"
+                  data-i18n-aria-label="hud.micLevelAria"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                >
+                  <div id="arrival-mic-level-fill" class="mic-meter-fill"></div>
+                </div>
+              </div>
+              <p id="arrival-mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+              <p id="arrival-mic-recovery-note" class="audio-field-note entry-audio-recovery" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="entry-audio-row">
+              <div class="audio-field">
+                <label for="arrival-mic-mode" data-i18n="hud.micMode">Mic mode</label>
+                <select id="arrival-mic-mode" name="arrival-mic-mode">
+                  <option value="toggle" data-i18n="hud.micModeToggle">Toggle (V)</option>
+                  <option value="ptt" data-i18n="hud.micModePtt">Push-to-talk (Hold B)</option>
+                </select>
+              </div>
+              <div class="entry-switch-field">
+                <span id="arrival-join-muted-label" class="entry-switch-label" data-i18n="arrival.joinMuted">Join muted</span>
+                <button
+                  id="arrival-join-muted"
+                  type="button"
+                  class="entry-switch"
+                  role="switch"
+                  aria-checked="true"
+                  aria-labelledby="arrival-join-muted-label"
+                  data-state="muted"
+                >
+                  <span class="entry-switch-knob" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <div class="audio-field" id="arrival-speaker-field">
+              <div class="audio-field-head">
+                <label for="arrival-speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
+                <button id="arrival-speaker-test" type="button" class="button-quiet audio-action-btn" data-i18n="hud.speakerTest">Test speaker</button>
+              </div>
+              <select id="arrival-speaker-device" name="arrival-speaker-device">
+                <option value="" data-i18n="hud.defaultSpeaker">Default speaker</option>
+              </select>
+              <p id="arrival-speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
+              <p id="arrival-speaker-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+            </div>
+          </div>
+        </details>
         <form id="join-form" autocomplete="off">
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
@@ -524,7 +597,10 @@
         <div class="chat plaque">
           <header>
             <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread" hidden>0</span></h2>
-            <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
+            <div class="chat-header-actions">
+              <button type="button" class="chat-alert-toggle" id="chat-alert-toggle" aria-pressed="true" data-state="on" aria-label="Mute chat alerts" data-i18n-aria-label="chat.alertMuteAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
+            </div>
           </header>
           <div id="chat-body">
             <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
