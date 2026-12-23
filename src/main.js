@@ -21,6 +21,12 @@ import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import {
+  GRAPHICS_STORAGE_KEYS,
+  parseGraphicsBloom,
+  parseGraphicsPreset,
+  resolveGraphicsSettings,
+} from './graphics.js';
 import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
 import {
   getLocale,
@@ -157,7 +163,10 @@ const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
+const graphicsPresetSelect = get('graphics-preset');
+const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
+const promptStatus = get('prompt-status');
 const promptBar = get('prompt-bar');
 const spotAction = get('spot-action');
 const webglNotice = get('webgl-notice');
@@ -267,6 +276,11 @@ let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
+let graphicsSettings = resolveGraphicsSettings({
+  preset: savedGraphicsPreset,
+  bloom: parseGraphicsBloom(readStorage(GRAPHICS_STORAGE_KEYS.bloom), savedGraphicsPreset),
+});
 let world;
 let socket;
 let voice;
@@ -301,6 +315,7 @@ let activeActionIndex = -1;
 let manualSelectionId = null;
 let manualSelectionOrigin = null;
 let lastPromptKey = '';
+let lastPromptAnnouncement = '';
 let lastEtaText = '';
 let lastMarkerCx = '';
 let lastMarkerCy = '';
@@ -795,12 +810,18 @@ async function refreshAudioDevices() {
   await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
 }
 
+function syncGraphicsControls() {
+  if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
+  if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
+}
+
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 if (savedSpeakerDeviceId) {
   void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
 }
 void refreshOutputDevices();
 syncVolumeControls();
+syncGraphicsControls();
 updateMicHint();
 renderMicTestUI();
 renderSpeakerStatus();
@@ -1047,6 +1068,11 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
     spotAction.hidden = true;
     spotAction.replaceChildren();
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
+    if (lastPromptAnnouncement !== '') {
+      lastPromptAnnouncement = '';
+      promptStatus.textContent = '';
+    }
     return;
   }
   spotAction.replaceChildren();
@@ -1062,18 +1088,35 @@ function setPrompt(action, index = 0, total = action ? 1 : 0) {
 
   if (total > 1) {
     spotCycle.replaceChildren();
-    if (!isTouch) {
-      const tabKbd = document.createElement('kbd');
-      tabKbd.textContent = 'Tab';
-      spotCycle.append(tabKbd, document.createTextNode(`${index + 1}/${total} ⟳`));
+    const cycleLabel = document.createElement('span');
+    cycleLabel.textContent = t('prompt.nextCycle', { index: index + 1, total });
+    const cycleIcon = document.createElement('span');
+    cycleIcon.setAttribute('aria-hidden', 'true');
+    cycleIcon.textContent = '⟳';
+    spotCycle.append(cycleLabel, ' ', cycleIcon);
+    if (characterShortcutsEnabled && !isTouch) {
+      const qKbd = document.createElement('kbd');
+      qKbd.textContent = 'Q';
+      spotCycle.append(' ', qKbd);
+      spotCycle.setAttribute('aria-keyshortcuts', 'q');
     } else {
-      spotCycle.textContent = t('prompt.nextCycle', { index: index + 1, total });
+      spotCycle.removeAttribute('aria-keyshortcuts');
     }
     spotCycle.hidden = false;
   } else {
     spotCycle.hidden = true;
+    spotCycle.removeAttribute('aria-keyshortcuts');
   }
   promptBar.hidden = false;
+
+  const nextAnnouncement =
+    total > 1
+      ? t('prompt.statusOf', { label: action.label, index: index + 1, total })
+      : action.label;
+  if (nextAnnouncement !== lastPromptAnnouncement) {
+    lastPromptAnnouncement = nextAnnouncement;
+    promptStatus.textContent = nextAnnouncement;
+  }
 }
 
 function cycleAction(delta = 1) {
@@ -2790,6 +2833,23 @@ speakerTestButton.addEventListener('click', async () => {
     speakerTestButton.textContent = t('hud.speakerTest');
   }, 650);
 });
+graphicsPresetSelect?.addEventListener('change', () => {
+  const preset = parseGraphicsPreset(graphicsPresetSelect.value);
+  graphicsSettings = resolveGraphicsSettings({ preset });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.preset, graphicsSettings.preset);
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
+});
+graphicsBloomInput?.addEventListener('change', () => {
+  graphicsSettings = resolveGraphicsSettings({
+    preset: graphicsSettings.preset,
+    bloom: graphicsBloomInput.checked,
+  });
+  syncGraphicsControls();
+  writeStorage(GRAPHICS_STORAGE_KEYS.bloom, String(graphicsSettings.bloom));
+  world?.setGraphicsQuality(graphicsSettings);
+});
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   void refreshAudioDevices();
 });
@@ -2926,10 +2986,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   hasShortcutModifier,
   canUseCharacterShortcuts,
   isCharacterShortcutsEnabled: () => characterShortcutsEnabled,
-  isCanvasFocusedOrLocked: () =>
-    document.activeElement === canvas || document.pointerLockElement === canvas,
   overlayManager,
-  isRiding: () => Boolean(riding),
   getActionCount: () => actionCandidates.length,
   cycleAction,
   emoteKeys: EMOTE_KEYS,
@@ -3545,6 +3602,7 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
+      world.setGraphicsQuality(graphicsSettings);
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
         onContextRestored: resumeRenderLoop,
