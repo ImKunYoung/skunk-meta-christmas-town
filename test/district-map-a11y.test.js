@@ -1908,3 +1908,115 @@ test('District Map pins render shared <use> symbols with legend parity and expos
     globalThis.document = prevDoc;
   }
 });
+
+test('map legend exposes role="group" and presence badges never assign aria-label on bare spans', () => {
+  const legendMatch = indexHtml.match(/<div\b[^>]*class="map-legend"[^>]*>/);
+  assert.ok(legendMatch, 'expected <div class="map-legend"> in index.html');
+  assert.match(
+    legendMatch[0],
+    /\brole="group"/,
+    '.map-legend must declare role="group" so aria-label is valid on a non-generic role',
+  );
+  assert.match(legendMatch[0], /\baria-label="Map legend"/);
+  assert.match(legendMatch[0], /\bdata-i18n-aria-label="map\.legendAria"/);
+
+  const presenceSrc = fs.readFileSync(new URL('../src/presence.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(
+    presenceSrc,
+    /setAttribute\(\s*['"]aria-label['"]/,
+    'src/presence.js must never assign aria-label on bare .presence-badge spans',
+  );
+  assert.match(
+    districtMapSrc,
+    /import\s*\{[^}]*\bsyncPresenceBadge\b[^}]*\}\s*from\s*'\.\/presence\.js'/,
+    'src/district-map.js must share syncPresenceBadge from src/presence.js',
+  );
+  assert.doesNotMatch(
+    districtMapSrc,
+    /(?:badge|existing\.badge)\.setAttribute\(\s*['"]aria-label['"]|setAttrIfChanged\(\s*(?:badge|existing\.badge),\s*['"]aria-label['"]/,
+    'src/district-map.js must never assign aria-label on bare .presence-badge spans',
+  );
+});
+
+test('District Map visitor rows render .presence-badge with aria-hidden visual text and .sr-only status without aria-label', () => {
+  const { doc, elements } = createMockDom();
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  globalThis.document = doc;
+  setLocale('en');
+
+  try {
+    const selfPlayer = {
+      id: 'self',
+      name: 'Miguel',
+      color: '#ff9a3c',
+      x: 0,
+      north: 0,
+      floor: 0,
+      status: 'active',
+      afk: false,
+    };
+    const others = new Map([
+      [
+        'p1',
+        {
+          id: 'p1',
+          name: 'Hector',
+          color: '#7cc7ff',
+          x: 10,
+          north: 12,
+          floor: 0,
+          status: 'busy',
+          afk: false,
+        },
+      ],
+    ]);
+
+    const districtMap = createDistrictMap({
+      getSelf: () => selfPlayer,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+    districtMap.open({ tab: 'visitors' });
+
+    const badges = elements.visitorsList.querySelectorAll('.presence-badge');
+    assert.equal(badges.length, 2, 'expected presence badge spans for self and peer');
+
+    const activeBadge = badges.find((el) => el.hidden);
+    const busyBadge = badges.find((el) => !el.hidden);
+    assert.ok(activeBadge, 'active visitor should hide .presence-badge');
+    assert.ok(busyBadge, 'busy visitor should show .presence-badge');
+
+    assert.equal(activeBadge.getAttribute('aria-label'), null);
+    assert.equal(activeBadge.textContent, '');
+
+    assert.equal(busyBadge.getAttribute('aria-label'), null);
+    assert.equal(busyBadge.dataset.presence, 'busy');
+    const visualEl = busyBadge.querySelector('.presence-badge-text');
+    const srEl = busyBadge.querySelector('.sr-only');
+    assert.ok(visualEl && srEl, 'expected aria-hidden visual span and .sr-only span');
+    assert.equal(visualEl.getAttribute('aria-hidden'), 'true');
+    assert.equal(visualEl.textContent, 'Busy');
+    assert.equal(srEl.textContent, 'Status: Busy');
+
+    // Transition Hector from busy -> away -> active and verify updates keep zero aria-label
+    others.get('p1').status = 'away';
+    districtMap.syncVisitors();
+    assert.equal(busyBadge.hidden, false);
+    assert.equal(busyBadge.dataset.presence, 'away');
+    assert.equal(busyBadge.getAttribute('aria-label'), null);
+    assert.equal(busyBadge.querySelector('.presence-badge-text').textContent, 'Away');
+    assert.equal(busyBadge.querySelector('.sr-only').textContent, 'Status: Away');
+
+    others.get('p1').status = 'active';
+    districtMap.syncVisitors();
+    assert.equal(busyBadge.hidden, true);
+    assert.equal(busyBadge.dataset.presence, undefined);
+    assert.equal(busyBadge.getAttribute('aria-label'), null);
+    assert.equal(busyBadge.textContent, '');
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});

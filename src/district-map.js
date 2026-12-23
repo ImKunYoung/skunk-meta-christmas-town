@@ -5,6 +5,7 @@ import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from 
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
+import { syncPresenceBadge } from './presence.js';
 import {
   matchesEventSearch,
   matchesSpotSearch,
@@ -1755,18 +1756,18 @@ export function createDistrictMap({
           nameEl.className = 'visitor-card-name';
           nameEl.textContent = nameText;
           nameRow.append(nameEl);
-          let badge = null;
-          if (presenceInfo.badgeText) {
-            badge = document.createElement('span');
-            badge.className = 'presence-badge';
-            badge.dataset.presence = presenceInfo.effective;
-            badge.textContent = presenceInfo.badgeText;
-            badge.setAttribute(
-              'aria-label',
-              t('presence.badgeAria', { status: presenceInfo.badgeText }),
-            );
-            nameRow.append(badge);
-          }
+          const badge = document.createElement('span');
+          badge.className = 'presence-badge';
+          badge.hidden = true;
+          syncPresenceBadge(
+            badge,
+            presenceInfo.effective,
+            presenceInfo.badgeText,
+            presenceInfo.badgeText
+              ? t('presence.badgeAria', { status: presenceInfo.badgeText })
+              : '',
+          );
+          nameRow.append(badge);
           let quietBadge = null;
           if (availability.quiet) {
             quietBadge = document.createElement('span');
@@ -1836,24 +1837,12 @@ export function createDistrictMap({
           existing.dot.style.setProperty('--avatar-color', player.color);
         }
         setTextIfChanged(existing.nameEl, nameText);
-        if (presenceInfo.badgeText) {
-          if (!existing.badge) {
-            const badge = document.createElement('span');
-            badge.className = 'presence-badge';
-            existing.nameRow.append(badge);
-            existing.badge = badge;
-          }
-          existing.badge.dataset.presence = presenceInfo.effective;
-          setTextIfChanged(existing.badge, presenceInfo.badgeText);
-          setAttrIfChanged(
-            existing.badge,
-            'aria-label',
-            t('presence.badgeAria', { status: presenceInfo.badgeText }),
-          );
-        } else if (existing.badge) {
-          existing.badge.remove();
-          existing.badge = null;
-        }
+        syncPresenceBadge(
+          existing.badge,
+          presenceInfo.effective,
+          presenceInfo.badgeText,
+          presenceInfo.badgeText ? t('presence.badgeAria', { status: presenceInfo.badgeText }) : '',
+        );
         if (availability.quiet) {
           if (!existing.quietBadge) {
             const quietBadge = document.createElement('span');

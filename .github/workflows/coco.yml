@@ -226,10 +226,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coco-release-${{ github.sha }}
-      - name: Install verified release on OCI
+          fetch-depth: 0
+      - name: Check release freshness against oci-production
+        id: freshness
         shell: bash
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}
@@ -239,6 +239,86 @@ jobs:
         run: |
           set -euo pipefail
           [[ $OCI_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_USER =~ ^[a-z_][a-z_0-9-]*$ ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          : "${OCI_SSH_KEY:?missing deployment key}" "${OCI_KNOWN_HOSTS:?missing pinned host key}"
+          release_order=$(git rev-list --count "$GITHUB_SHA")
+          [[ $release_order =~ ^[1-9][0-9]*$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$OCI_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          target="$OCI_USER@$OCI_HOST"
+          ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
+          active_release=$(ssh "${ssh_opts[@]}" "$target" bash -s <<'EOF'
+          current=$(readlink "$HOME/coco/current" 2>/dev/null || true)
+          printf '%s\n' "${current##*/}"
+          EOF
+          )
+          active_sha=""
+          if [[ $active_release =~ ^([0-9a-f]{40})\..{6}$ ]]; then
+            active_sha="${BASH_REMATCH[1]}"
+          elif [[ -n $active_release ]]; then
+            echo "Warning: unrecognized active release '$active_release' on $OCI_HOST; skipping ancestry check" >&2
+          fi
+          should_deploy=true
+          skip_reason=""
+          if [[ -n $active_sha ]]; then
+            if ! git cat-file -e "${active_sha}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin main
+            fi
+            if [[ $GITHUB_SHA == "$active_sha" ]]; then
+              should_deploy=false
+              skip_reason="commit is already active in oci-production"
+            elif git cat-file -e "${active_sha}^{commit}" 2>/dev/null; then
+              if git merge-base --is-ancestor "$GITHUB_SHA" "$active_sha"; then
+                should_deploy=false
+                skip_reason="commit is an ancestor of active release"
+              else
+                rc=$?
+                if (( rc != 1 )); then
+                  echo "Unexpected git merge-base error (exit $rc) comparing $GITHUB_SHA to $active_sha" >&2
+                  exit "$rc"
+                fi
+              fi
+            else
+              echo "Warning: active release commit $active_sha not found in origin/main history; proceeding with deploy" >&2
+            fi
+          fi
+          {
+            printf 'should_deploy=%s\n' "$should_deploy"
+            printf 'active_sha=%s\n' "$active_sha"
+            printf 'release_order=%s\n' "$release_order"
+          } >> "$GITHUB_OUTPUT"
+          if [[ $should_deploy == false ]]; then
+            printf 'Skipping oci-production deploy for %s (%s: active %s).\n' "$GITHUB_SHA" "$skip_reason" "$active_sha"
+            {
+              echo "### OCI deploy skipped (stale commit)"
+              echo ""
+              echo "- **Target commit**: \`${GITHUB_SHA}\` (release order \`${release_order}\`)"
+              echo "- **Active production commit**: \`${active_sha}\`"
+              echo "- **Reason**: ${skip_reason}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Proceeding with oci-production deploy for %s (release order %s; active: %s).\n' "$GITHUB_SHA" "$release_order" "${active_sha:-none}"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.freshness.outputs.should_deploy == 'true'
+        with:
+          name: coco-release-${{ github.sha }}
+      - name: Install verified release on OCI
+        if: steps.freshness.outputs.should_deploy == 'true'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+          RELEASE_ORDER: ${{ steps.freshness.outputs.release_order }}
+        run: |
+          set -euo pipefail
+          [[ $OCI_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_USER =~ ^[a-z_][a-z_0-9-]*$ ]]
+          [[ $RELEASE_ORDER =~ ^[1-9][0-9]*$ ]]
           : "${OCI_SSH_KEY:?missing deployment key}" "${OCI_KNOWN_HOSTS:?missing pinned host key}"
           sha256sum -c --strict coco-release.tgz.sha256
           [[ $(wc -l < coco-release.tgz.sha256) -eq 1 ]]
@@ -252,6 +332,6 @@ jobs:
           target="$OCI_USER@$OCI_HOST"
           ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
           upload_ssh=("${ssh_opts[@]}" "$target" "umask 077; cat > \"\$HOME/.coco-${GITHUB_SHA}.tgz\"")
-          deploy_ssh=("${ssh_opts[@]}" "$target" "bash -s -- ${GITHUB_SHA} ${expected_sha256}")
+          deploy_ssh=("${ssh_opts[@]}" "$target" "bash -s -- ${GITHUB_SHA} ${expected_sha256} ${RELEASE_ORDER}")
           ssh "${upload_ssh[@]}" < coco-release.tgz
           ssh "${deploy_ssh[@]}" < ops/deploy-oci.sh

@@ -1056,3 +1056,26 @@ test('top-bar Invite pill and solo-room empty-state keys have EN and KO parity a
     );
   }
 });
+
+test('chat DM target and returned-to-public status keys have EN and KO parity', () => {
+  const keys = ['chat.inputAria', 'chat.dmTarget', 'chat.returnedToPublic'];
+  for (const key of keys) {
+    assert.ok(MESSAGES.en[key], `Missing MESSAGES.en['${key}']`);
+    assert.ok(MESSAGES.ko[key], `Missing MESSAGES.ko['${key}']`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en['${key}']`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Korean copy in MESSAGES.ko['${key}']`);
+  }
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    assert.equal(t('chat.inputAria'), 'Message');
+    assert.equal(t('chat.dmTarget', { name: 'Sol' }), 'Direct message to Sol');
+    assert.equal(t('chat.returnedToPublic'), 'Returned to public chat');
+    setLocale('ko');
+    assert.equal(t('chat.inputAria'), '메시지');
+    assert.equal(t('chat.dmTarget', { name: 'Sol' }), 'Sol에게 귓속말');
+    assert.ok(HANGUL.test(t('chat.returnedToPublic')));
+  } finally {
+    setLocale(prevLocale);
+  }
+});

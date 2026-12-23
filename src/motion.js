@@ -60,10 +60,10 @@ export function createMotionController({
     },
     step(dt) {
       const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
-      simTime += delta;
       if (motionPaused) {
-        return { ambientTime, ambientDt: 0, simTime, simDt: delta };
+        return { ambientTime, ambientDt: 0, simTime, simDt: 0 };
       }
+      simTime += delta;
       ambientTime += delta;
       return { ambientTime, ambientDt: delta, simTime, simDt: delta };
     },

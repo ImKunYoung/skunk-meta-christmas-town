@@ -16,6 +16,7 @@ import {
   announcePresenceChange,
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
+  syncPresenceBadge,
   syncPresenceSummary,
 } from '../src/presence.js';
 
@@ -337,4 +338,106 @@ test('AFK transitions announce politely only when effective presence changes and
 
   tracker.stop();
   announcer.destroy();
+});
+
+test('syncPresenceBadge renders aria-hidden visual text and .sr-only status without setting aria-label on bare spans', () => {
+  function createMockSpan(doc) {
+    const attrs = new Map();
+    const el = {
+      tagName: 'SPAN',
+      ownerDocument: doc,
+      className: '',
+      dataset: {},
+      hidden: false,
+      childNodes: [],
+      _textContent: '',
+      get textContent() {
+        if (this.childNodes.length === 0) return this._textContent;
+        return this.childNodes.map((child) => child.textContent).join('');
+      },
+      set textContent(value) {
+        this._textContent = String(value ?? '');
+        this.childNodes = [];
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      replaceChildren(...nodes) {
+        this._textContent = '';
+        this.childNodes = [...nodes];
+      },
+      append(...nodes) {
+        this.childNodes.push(...nodes);
+      },
+      querySelector(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : selector;
+        return (
+          this.childNodes.find((child) =>
+            String(child.className || '')
+              .split(/\s+/)
+              .includes(cls),
+          ) ?? null
+        );
+      },
+    };
+    return el;
+  }
+
+  const doc = {
+    createElement() {
+      return createMockSpan(doc);
+    },
+  };
+  const badge = createMockSpan(doc);
+  badge.className = 'presence-badge';
+  badge.setAttribute('aria-label', 'Stale prohibited label');
+
+  for (const locale of ['en', 'ko']) {
+    let firstVisualEl = null;
+    let firstSrEl = null;
+    for (const effective of ['busy', 'away', 'afk']) {
+      const label = t(`presence.${effective}`, null, locale);
+      const badgeAria = t('presence.badgeAria', { status: label }, locale);
+      syncPresenceBadge(badge, effective, label, badgeAria);
+
+      assert.equal(badge.hidden, false);
+      assert.equal(badge.dataset.presence, effective);
+      assert.equal(
+        badge.getAttribute('aria-label'),
+        null,
+        'bare .presence-badge span must never carry aria-label',
+      );
+      assert.equal(badge.childNodes.length, 2);
+
+      const visualEl = badge.querySelector('.presence-badge-text');
+      const srEl = badge.querySelector('.sr-only');
+      assert.ok(visualEl, 'expected .presence-badge-text child span');
+      assert.ok(srEl, 'expected .sr-only child span');
+      assert.equal(visualEl.getAttribute('aria-hidden'), 'true');
+      assert.equal(visualEl.textContent, label);
+      assert.equal(srEl.textContent, badgeAria);
+
+      if (!firstVisualEl) {
+        firstVisualEl = visualEl;
+        firstSrEl = srEl;
+      } else {
+        assert.equal(visualEl, firstVisualEl, 'should reuse visual span across updates');
+        assert.equal(srEl, firstSrEl, 'should reuse .sr-only span across updates');
+      }
+    }
+
+    // Active status hides badge cleanly and clears child text/nodes without setting aria-label
+    syncPresenceBadge(badge, 'active', '', '');
+    assert.equal(badge.hidden, true);
+    assert.equal(badge.dataset.presence, undefined);
+    assert.equal(badge.getAttribute('aria-label'), null);
+    assert.equal(badge.textContent, '');
+    assert.equal(badge.childNodes.length, 0);
+  }
 });
