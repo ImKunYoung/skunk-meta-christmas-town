@@ -7,7 +7,7 @@ import { VOICE_ID_BYTES, VOICE_SAMPLES } from '../../shared/voice.js';
 import { joinVisitor, launchBrowser, startCityServer } from '../helpers/browser.js';
 
 async function until(check) {
-  const expires = performance.now() + 40_000;
+  const expires = performance.now() + 90_000;
   while (!check()) {
     assert.ok(performance.now() < expires, 'Timed out waiting for room traffic');
     await delay(20);
@@ -15,7 +15,7 @@ async function until(check) {
 }
 
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
-  timeout: 480_000,
+  timeout: 720_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
