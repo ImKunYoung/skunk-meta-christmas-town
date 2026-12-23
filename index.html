@@ -70,6 +70,10 @@
       <symbol id="icon-close" viewBox="0 0 24 24">
         <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="m16.2 16.2 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </symbol>
       <symbol id="icon-motion" viewBox="0 0 24 24">
         <path d="M4 9c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0M4 15c2.2-2.2 5.8-2.2 8 0s5.8 2.2 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
@@ -126,6 +130,35 @@
           <strong id="invite-destination" class="entry-invite-destination"></strong>
         </div>
         <p id="entry-copy" class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <div id="room-panel" class="entry-room">
+          <div class="room-occupancy-row">
+            <div class="room-occupancy-main">
+              <span id="room-status-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
+              <strong id="room-current-label" class="room-current-label" data-i18n="room.mainName">Main District</strong>
+              <span id="room-occupancy-count" class="room-occupancy-count" role="status" aria-live="polite" data-i18n="room.checking">Checking live occupancy…</span>
+            </div>
+          </div>
+          <p id="room-overflow-notice" class="room-overflow-notice" role="status" aria-live="polite" hidden></p>
+          <details id="room-switcher" class="room-switcher">
+            <summary aria-label="Switch room or enter a custom room name" data-i18n-aria-label="room.switchAria">
+              <span data-i18n="room.switchSummary">Switch room</span>
+              <span id="room-total-meta" class="room-total-meta" hidden></span>
+              <span class="chevron" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="room-switcher-body">
+              <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
+              <div id="room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
+              <div class="room-custom-group">
+                <label for="room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
+                <div class="room-custom-row">
+                  <input id="room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
+                  <button id="room-slug-apply" type="button" class="room-custom-apply" data-i18n="room.customApply">Select</button>
+                </div>
+                <p id="room-slug-error" class="room-slug-error" role="alert" hidden></p>
+              </div>
+            </div>
+          </details>
+        </div>
         <form id="join-form" autocomplete="off">
           <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
           <div class="entry-field">
@@ -170,7 +203,33 @@
             <details class="plaque presence-card">
               <summary><span class="online-dot"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span class="chevron">⌄</span></summary>
               <div class="roster-popover">
+                <p id="hud-room-badge" class="hud-room-badge" hidden></p>
+                <div class="search-field roster-search">
+                  <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+                  <input
+                    id="roster-search"
+                    type="search"
+                    class="search-field-input"
+                    placeholder="Search visitors…"
+                    data-i18n-placeholder="roster.searchPlaceholder"
+                    aria-label="Search visitors"
+                    data-i18n-aria-label="roster.searchAria"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="roster-search-clear"
+                    type="button"
+                    class="search-field-clear"
+                    aria-label="Clear visitor search"
+                    data-i18n-aria-label="roster.searchClearAria"
+                    hidden
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+                  </button>
+                </div>
                 <ul id="roster" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></ul>
+                <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
                 <p id="voice-range-hint" class="roster-footer"></p>
                 <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
               </div>
@@ -244,6 +303,35 @@
                     <select id="mic-device" name="mic-device">
                       <option value="" data-i18n="hud.defaultMic">Default microphone</option>
                     </select>
+                    <div class="mic-test-row">
+                      <button id="mic-test-toggle" type="button" class="button-quiet audio-action-btn" data-state="off" aria-pressed="false">
+                        <span id="mic-test-label" data-i18n="hud.micTestStart">Test mic</span>
+                      </button>
+                      <div
+                        id="mic-level-meter"
+                        class="mic-meter"
+                        role="meter"
+                        aria-label="Microphone input level"
+                        data-i18n-aria-label="hud.micLevelAria"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow="0"
+                      >
+                        <div id="mic-level-fill" class="mic-meter-fill"></div>
+                      </div>
+                    </div>
+                    <p id="mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
+                  </div>
+                  <div class="audio-field" id="speaker-field">
+                    <div class="audio-field-head">
+                      <label for="speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
+                      <button id="speaker-test" type="button" class="button-quiet audio-action-btn audio-action-compact" data-i18n="hud.speakerTest">Test speaker</button>
+                    </div>
+                    <select id="speaker-device" name="speaker-device">
+                      <option value="" data-i18n="hud.defaultSpeaker">Default speaker</option>
+                    </select>
+                    <p id="speaker-unsupported" class="audio-field-note" data-i18n="hud.speakerUnsupported" hidden>Speaker selection is not supported in this browser; using system default.</p>
+                    <p id="speaker-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
                   </div>
                   <div class="audio-field">
                     <div class="audio-field-head">
@@ -259,6 +347,21 @@
                     </div>
                     <input id="voice-volume" type="range" min="0" max="100" step="1" value="100" />
                   </div>
+                </div>
+                <div class="settings-divider" role="separator"></div>
+                <div id="camera-settings" class="settings-camera" role="group" aria-label="Camera controls" data-i18n-aria-label="hud.cameraGroupAria">
+                  <div class="settings-section-title" data-i18n="hud.camera">Camera</div>
+                  <div class="audio-field">
+                    <div class="audio-field-head">
+                      <label for="look-sensitivity" data-i18n="hud.lookSensitivity">Look sensitivity</label>
+                      <output id="look-sensitivity-value" for="look-sensitivity">100%</output>
+                    </div>
+                    <input id="look-sensitivity" type="range" min="25" max="250" step="5" value="100" />
+                  </div>
+                  <label class="settings-checkbox" for="invert-y">
+                    <input id="invert-y" type="checkbox" />
+                    <span data-i18n="hud.invertY">Invert Y-axis</span>
+                  </label>
                 </div>
                 <div class="settings-divider" role="separator"></div>
                 <div class="settings-graphics">
@@ -503,6 +606,33 @@
               <div class="map-sidebar-tabs" role="tablist" aria-label="District map sidebar" data-i18n-aria-label="map.sidebarTabsAria">
                 <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" tabindex="0" data-i18n="map.tabJournal">Journal</button>
                 <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors" tabindex="-1">Visitors (1)</button>
+              </div>
+
+              <div class="map-sidebar-search">
+                <div class="search-field">
+                  <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+                  <input
+                    id="map-search"
+                    type="search"
+                    class="search-field-input"
+                    placeholder="Search landmarks, events, visitors…"
+                    data-i18n-placeholder="map.searchPlaceholder"
+                    aria-label="Search map and sidebar"
+                    data-i18n-aria-label="map.searchAria"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="map-search-clear"
+                    type="button"
+                    class="search-field-clear"
+                    aria-label="Clear search"
+                    data-i18n-aria-label="map.searchClearAria"
+                    hidden
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+                  </button>
+                </div>
               </div>
 
               <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">

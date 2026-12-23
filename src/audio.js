@@ -518,6 +518,8 @@ export function createCocoAudio() {
   let lastActive = false;
   const stateListeners = new Set();
   let musicVolume = 1;
+  let selectedOutputDeviceId = '';
+  let appliedOutputDeviceId = '';
 
   function isActive() {
     return !muted && ctx?.state === 'running';
@@ -627,6 +629,49 @@ export function createCocoAudio() {
     }
   }
 
+  function supportsOutputSelection(targetCtx = ctx) {
+    if (targetCtx) return typeof targetCtx.setSinkId === 'function';
+    const AudioCtor = typeof window !== 'undefined' ? window.AudioContext : globalThis.AudioContext;
+    return typeof AudioCtor === 'function' && typeof AudioCtor.prototype?.setSinkId === 'function';
+  }
+
+  async function applyOutputDevice(targetCtx = ctx) {
+    if (!targetCtx || typeof targetCtx.setSinkId !== 'function') {
+      return { supported: false, deviceId: '', fallback: false };
+    }
+    const desired = selectedOutputDeviceId;
+    if (appliedOutputDeviceId === desired) {
+      return { supported: true, deviceId: desired, fallback: false };
+    }
+    try {
+      await targetCtx.setSinkId(desired);
+      appliedOutputDeviceId = desired;
+      return { supported: true, deviceId: desired, fallback: false };
+    } catch (error) {
+      if (desired) {
+        selectedOutputDeviceId = '';
+        try {
+          await targetCtx.setSinkId('');
+          appliedOutputDeviceId = '';
+        } catch {
+          // Ignore fallback errors when default output cannot be reassigned.
+        }
+        return {
+          supported: true,
+          deviceId: '',
+          fallback: true,
+          errorName: error?.name ?? 'Error',
+        };
+      }
+      return {
+        supported: true,
+        deviceId: '',
+        fallback: false,
+        errorName: error?.name ?? 'Error',
+      };
+    }
+  }
+
   function ensureContext() {
     if (ctx) {
       resumeContext();
@@ -637,6 +682,7 @@ export function createCocoAudio() {
       const AudioCtor = window.AudioContext;
       if (!AudioCtor) return null;
       ctx = new AudioCtor();
+      appliedOutputDeviceId = '';
       ctx.addEventListener?.('statechange', notifyStateChange);
 
       const comp = ctx.createDynamicsCompressor();
@@ -672,6 +718,9 @@ export function createCocoAudio() {
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
       for (const st of Object.values(themeState)) st.nextTime = now;
+      if (selectedOutputDeviceId) {
+        void applyOutputDevice(ctx);
+      }
       resumeContext();
       notifyStateChange();
       return ctx;
@@ -1384,6 +1433,55 @@ export function createCocoAudio() {
     playNotes([783.99, 1046.5], 'celesta', 0.13, 0.95);
   }
 
+  async function setOutputDevice(deviceId) {
+    selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
+    if (!ctx) {
+      return {
+        supported: supportsOutputSelection(null),
+        deviceId: supportsOutputSelection(null) ? selectedOutputDeviceId : '',
+        fallback: false,
+      };
+    }
+    return applyOutputDevice(ctx);
+  }
+
+  async function playTestTone() {
+    const c = ensureContext();
+    if (!c) return false;
+    if (selectedOutputDeviceId && appliedOutputDeviceId !== selectedOutputDeviceId) {
+      await applyOutputDevice(c);
+    }
+    if (c.state === 'suspended' && typeof c.resume === 'function') {
+      try {
+        await c.resume();
+      } catch {
+        // Continue attempting to schedule tone if resume resolves later.
+      }
+    }
+    const notes = [523.25, 659.25, 783.99];
+    const now = c.currentTime + 0.02;
+    notes.forEach((freq, index) => {
+      const start = now + index * 0.11;
+      const dur = 0.24;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.18, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      osc.connect(gain).connect(c.destination);
+      osc.onended = () => {
+        osc.onended = null;
+        safeDisconnect(osc);
+        safeDisconnect(gain);
+      };
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    });
+    return true;
+  }
+
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
     if (master && ctx) {
@@ -1442,10 +1540,18 @@ export function createCocoAudio() {
     stepMovement,
     playNotes,
     playBell,
+    playTestTone,
+    setOutputDevice,
     setMuted,
     setMusicVolume,
     toggleMute,
     onStateChange,
+    get supportsOutputDevice() {
+      return supportsOutputSelection();
+    },
+    get outputDeviceId() {
+      return selectedOutputDeviceId;
+    },
     get active() {
       return isActive();
     },
