@@ -437,7 +437,7 @@ async function responsiveHud(mode = 'all') {
       );
       await maybeCapture(page, 'arrival-mobile-390');
 
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
 
       assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
       assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
@@ -497,7 +497,7 @@ async function responsiveHud(mode = 'all') {
     const touchCtx = await visit(390, 844, true);
     try {
       const { page } = touchCtx;
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
       // Sample (and trigger) the prompt in the same page task that sees it: the roaming guitarist
       // can walk out of range after a few slow frames.
       const touchPrompt = await walkToPrompt(page, { sprint: false, trigger: true });
@@ -657,7 +657,7 @@ async function mobileControls(saveEvidence = false) {
   const mobile = await visit(436, 748, true);
   const { page, context } = mobile;
   try {
-    await joinVisitor(page, { name: 'Mar', readyTimeout: timeout });
+    await joinVisitor(page, { name: 'Mar', joinReadyTimeout: timeout, readyTimeout: timeout });
     assert.equal(await page.locator('#chat-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('#chat-body').isVisible(), false);
     await touchLayout(page);
@@ -793,7 +793,7 @@ async function districtTour() {
     0,
     'Arrival input must not unlock audio before join',
   );
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
     text: document.querySelector('#route-name').textContent,
@@ -861,7 +861,7 @@ async function districtTour() {
   );
   await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
   await runTo(b.page, 'ArrowUp', 'cy', 9.5);
   await visibleName(a.page, 'Luna').waitFor({ timeout });
@@ -956,7 +956,7 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
@@ -971,7 +971,7 @@ async function districtTour() {
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   const c = await visit(1040, 720);
-  await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(c.page, { name: 'Luna', joinReadyTimeout: timeout, readyTimeout: timeout });
   await query(a.page, '#presence-count', '2');
   await c.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
@@ -1113,7 +1113,7 @@ async function districtTour() {
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
   server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);

@@ -54,6 +54,7 @@ export function launchBrowser({
 export function waitForJoinReady(page, { timeout = 28_000 } = {}) {
   return page.waitForFunction(() => !document.querySelector('#join-button')?.disabled, null, {
     timeout,
+    polling: 130,
   });
 }
 
