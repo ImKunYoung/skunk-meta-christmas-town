@@ -177,4 +177,18 @@ function stripUnusedDracoDecodersPlugin() {
 
 export default defineConfig({
   plugins: [districtClientPlugin(), stripUnusedDracoDecodersPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three',
+              test: /node_modules[\\/]three[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

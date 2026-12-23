@@ -6,7 +6,7 @@ import {
   VOICE_RATE,
   VOICE_SAMPLES,
 } from '../shared/voice.js';
-import { t } from './i18n.js';
+import { t } from './i18n-core.js';
 import captureUrl from './voice-capture.js?worker&url';
 
 const decoder = new TextDecoder();

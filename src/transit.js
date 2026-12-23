@@ -10,7 +10,13 @@ import {
   TROLLEY_SPECS,
   TROLLEY_SPEED,
 } from '../shared/transit.js';
-import { localizeCableCar, localizeStation, localizeTerminal, localizeTrolley, t } from './i18n.js';
+import {
+  localizeCableCar,
+  localizeStation,
+  localizeTerminal,
+  localizeTrolley,
+  t,
+} from './i18n-core.js';
 
 const TROLLEY_DOCK_DISTANCE = 7.0;
 export const CABLE_DOCK_THRESHOLD = 0.05;

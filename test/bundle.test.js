@@ -45,18 +45,38 @@ test('production build emits a pruned district JSON asset and excludes district.
     const indexBundleName = assetFiles.find((name) => /^index-.*\.js$/.test(name));
     assert.ok(indexBundleName, `expected index-*.js in ${assetsDir}`);
 
+    const threeBundleName = assetFiles.find((name) => /^three-.*\.js$/.test(name));
+    assert.ok(threeBundleName, `expected separate three-*.js vendor chunk in ${assetsDir}`);
+    assert.notEqual(threeBundleName, indexBundleName);
+
+    for (const chunkPrefix of ['audio', 'voice', 'district-map', 'locale-data']) {
+      const dynamicChunk = assetFiles.find((name) =>
+        new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
+      );
+      assert.ok(dynamicChunk, `expected dynamic ${chunkPrefix}-*.js chunk in ${assetsDir}`);
+    }
+
     const districtAssetName = assetFiles.find((name) =>
       /^district-client-[0-9a-f]+\.json$/.test(name),
     );
     assert.ok(districtAssetName, `expected hashed district-client-*.json asset in ${assetsDir}`);
 
     const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
+    const threeJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
     const districtJsonText = await readFile(path.join(assetsDir, districtAssetName), 'utf8');
 
-    // Main JS bundle must not inline shared/district.json (~422 KB literal)
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features)
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 1_000_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) is unexpectedly large; district.json may be inlined`,
+      Buffer.byteLength(indexJs, 'utf8') < 250_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds post-split budget; Three.js or deferred modules may have merged back in`,
+    );
+    assert.ok(
+      Buffer.byteLength(threeJs, 'utf8') > 400_000,
+      `three vendor chunk (${Buffer.byteLength(threeJs, 'utf8')} bytes) is unexpectedly small`,
+    );
+    assert.ok(
+      indexJs.includes(threeBundleName),
+      `expected index bundle to import ${threeBundleName}`,
     );
     assert.ok(
       indexJs.includes(districtAssetName),
@@ -127,13 +147,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       await sha256(path.join(gltfDracoDir, 'draco_wasm_wrapper.js')),
       'emitted draco_wasm_wrapper-*.js must match Three.js glTF Draco WASM wrapper',
     );
-    assert.ok(
-      indexJs.includes(dracoWasmFiles[0]),
-      `expected index bundle to reference emitted ${dracoWasmFiles[0]}`,
+    const emittedJsChunks = await Promise.all(
+      assetFiles
+        .filter((name) => name.endsWith('.js') && !/^draco_wasm_wrapper-/.test(name))
+        .map((name) => readFile(path.join(assetsDir, name), 'utf8')),
     );
     assert.ok(
-      indexJs.includes(dracoWrapperFiles[0]),
-      `expected index bundle to reference emitted ${dracoWrapperFiles[0]}`,
+      emittedJsChunks.some((chunk) => chunk.includes(dracoWasmFiles[0])),
+      `expected an emitted JS chunk to reference ${dracoWasmFiles[0]}`,
+    );
+    assert.ok(
+      emittedJsChunks.some((chunk) => chunk.includes(dracoWrapperFiles[0])),
+      `expected an emitted JS chunk to reference ${dracoWrapperFiles[0]}`,
     );
   } finally {
     await rm(outDir, { recursive: true, force: true });

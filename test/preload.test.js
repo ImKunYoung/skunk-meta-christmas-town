@@ -35,19 +35,28 @@ function assertPreloadLink(html, href, label) {
   );
 }
 
-function extractBuiltPreloadTargets(indexJs, assetFiles, base = '/') {
-  const districtMatch = indexJs.match(/(['"`])([^'"`]*district-client-[0-9a-f]+\.json)\1/);
-  assert.ok(
-    districtMatch,
-    'expected built index bundle to reference hashed district-client-*.json',
-  );
+function readEmittedJsChunks(assetsDir, assetFiles) {
+  return assetFiles
+    .filter((name) => name.endsWith('.js') && !/^draco_wasm_wrapper-/.test(name))
+    .map((name) => readFileSync(path.join(assetsDir, name), 'utf8'));
+}
 
-  const gltfConfigMatch = indexJs.match(
-    /js:\s*new URL\(\s*(['"`])([^'"`]*draco_wasm_wrapper-[^'"`]+\.js)\1[^)]*\)\.toString\(\)\s*,\s*wasm:\s*new URL\(\s*(['"`])([^'"`]*draco_decoder-[^'"`]+\.wasm)\3/,
-  );
+function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
+  const districtMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-client-[0-9a-f]+\.json)\1/))
+    .find(Boolean);
+  assert.ok(districtMatch, 'expected built JS chunks to reference hashed district-client-*.json');
+
+  const gltfConfigMatch = jsChunks
+    .map((src) =>
+      src.match(
+        /js:\s*new URL\(\s*(['"`])([^'"`]*draco_wasm_wrapper-[^'"`]+\.js)\1[^)]*\)\.toString\(\)\s*,\s*wasm:\s*new URL\(\s*(['"`])([^'"`]*draco_decoder-[^'"`]+\.wasm)\3/,
+      ),
+    )
+    .find(Boolean);
   assert.ok(
     gltfConfigMatch,
-    'expected built index bundle to reference DRACO_GLTF_CONFIG js and wasm URLs',
+    'expected built JS chunks to reference DRACO_GLTF_CONFIG js and wasm URLs',
   );
 
   const districtUrl = districtMatch[2];
@@ -83,11 +92,11 @@ function extractBuiltPreloadTargets(indexJs, assetFiles, base = '/') {
   };
 }
 
-function assertBuiltHtmlPreloads(html, indexJs, assetFiles, label, base = '/') {
+function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
   const glbUrl = extractGlbUrl(read('src/world.js'));
   const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
   const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
-    extractBuiltPreloadTargets(indexJs, assetFiles, base);
+    extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
   assertPreloadLink(html, expectedGlbUrl, label);
   assertPreloadLink(html, districtUrl, label);
@@ -116,10 +125,12 @@ test('index.html (and built dist/index.html when present) preloads ciudad.glb an
     const assetFiles = readdirSync(distAssetsDir);
     const indexBundleName = assetFiles.find((name) => /^index-.*\.js$/.test(name));
     assert.ok(indexBundleName, 'expected index-*.js in dist/assets');
-    const indexJs = readFileSync(path.join(distAssetsDir, indexBundleName), 'utf8');
+    const threeBundleName = assetFiles.find((name) => /^three-.*\.js$/.test(name));
+    assert.ok(threeBundleName, 'expected three-*.js in dist/assets');
+    const jsChunks = readEmittedJsChunks(distAssetsDir, assetFiles);
     assertBuiltHtmlPreloads(
       readFileSync(distHtmlUrl, 'utf8'),
-      indexJs,
+      jsChunks,
       assetFiles,
       'dist/index.html',
     );
@@ -148,9 +159,11 @@ test('vite production build injects hashed district JSON and glTF Draco preloads
       const assetFiles = await readdir(assetsDir);
       const indexBundleName = assetFiles.find((name) => /^index-.*\.js$/.test(name));
       assert.ok(indexBundleName, `expected index-*.js in ${assetsDir}`);
-      const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
+      const threeBundleName = assetFiles.find((name) => /^three-.*\.js$/.test(name));
+      assert.ok(threeBundleName, `expected three-*.js in ${assetsDir}`);
+      const jsChunks = readEmittedJsChunks(assetsDir, assetFiles);
 
-      assertBuiltHtmlPreloads(html, indexJs, assetFiles, `built index.html (base=${base})`, base);
+      assertBuiltHtmlPreloads(html, jsChunks, assetFiles, `built index.html (base=${base})`, base);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }

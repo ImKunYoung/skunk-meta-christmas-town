@@ -10,7 +10,7 @@ import {
   shoeMat,
   torsoGeo,
 } from './calavera.js';
-import { localizeNpc } from './i18n.js';
+import { localizeNpc } from './i18n-core.js';
 import { createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
