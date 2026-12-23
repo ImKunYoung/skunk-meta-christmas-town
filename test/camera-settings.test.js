@@ -108,12 +108,28 @@ test('loadCameraSettings and saveCameraSettings persist safely and ignore storag
   assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'true');
   assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.8, invertY: true });
 
+  saveCameraSettings(storage, { sensitivity: 1.25 });
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.lookSensitivity), '1.25');
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'true');
+  assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.25, invertY: true });
+
+  saveCameraSettings(storage, { invertY: false });
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.lookSensitivity), '1.25');
+  assert.equal(store.get(CAMERA_STORAGE_KEYS.invertY), 'false');
+  assert.deepEqual(loadCameraSettings(storage), { sensitivity: 1.25, invertY: false });
+
   store.set(CAMERA_STORAGE_KEYS.lookSensitivity, 'corrupt');
   store.set(CAMERA_STORAGE_KEYS.invertY, 'nope');
   assert.deepEqual(loadCameraSettings(storage), {
     sensitivity: DEFAULT_LOOK_SENSITIVITY,
     invertY: DEFAULT_INVERT_Y,
   });
+
+  assert.deepEqual(loadCameraSettings(null), {
+    sensitivity: DEFAULT_LOOK_SENSITIVITY,
+    invertY: DEFAULT_INVERT_Y,
+  });
+  assert.doesNotThrow(() => saveCameraSettings(null, { sensitivity: 1.5, invertY: true }));
 
   const brokenStorage = {
     getItem() {
