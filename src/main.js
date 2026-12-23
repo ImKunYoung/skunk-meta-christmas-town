@@ -39,8 +39,6 @@ import {
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
-import { createSearchFieldController } from './search-field.js';
-import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -78,6 +76,8 @@ import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createAfkTracker } from './presence.js';
 import { createReconnectController } from './reconnect.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
+import { createSearchFieldController } from './search-field.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -2747,7 +2747,7 @@ function applyRosterFilter() {
   return { count: visibleCount, total: rosterRows.size };
 }
 
-createSearchFieldController({
+const rosterSearchController = createSearchFieldController({
   input: rosterSearchInput,
   clearBtn: rosterSearchClear,
   announcer,
@@ -2769,6 +2769,10 @@ createSearchFieldController({
       : t('roster.searchResultsPlural', { count });
   },
 });
+
+function clearRosterSearch() {
+  rosterSearchController.clear({ focusInput: false, announce: false });
+}
 
 function refreshRosterAreas() {
   rosterRefreshTimer = null;
@@ -4114,7 +4118,7 @@ window.addEventListener(
       !self ||
       actionCandidates.length < 2 ||
       isControlsHelpOpen() ||
-      Boolean(districtMap?.isOpen()) ||
+      districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;

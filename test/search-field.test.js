@@ -316,3 +316,10 @@ test('refreshRosterAreas filters without emitting duplicate polite announcements
   assert.ok(filterMatch, 'expected applyRosterFilter in src/main.js');
   assert.doesNotMatch(filterMatch[1], /announcePolite/);
 });
+
+test('clearRosterSearch stays wired for presence overlay close and returnToLanding', () => {
+  assert.match(
+    mainSrc,
+    /function clearRosterSearch\(\)\s*\{\s*rosterSearchController\.clear\(\{\s*focusInput:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
+  );
+});
