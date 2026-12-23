@@ -88,6 +88,7 @@ import {
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
+import { setFieldErrorState, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 import {
@@ -139,6 +140,7 @@ const hudRoomSummary = get('hud-room-trigger');
 const hudRoomLabel = get('hud-room-label');
 const hudRoomPopoverTitle = get('hud-room-popover-title');
 const visitorName = get('visitor-name');
+const visitorNameError = get('visitor-name-error');
 const roster = get('roster');
 const rosterSearchInput = get('roster-search');
 const rosterSearchClear = get('roster-search-clear');
@@ -901,27 +903,12 @@ function applyLocale() {
       message: t('room.customInvalid'),
     });
   }
-}
-
-function setRoomSlugErrorState({ input, errorEl, message }) {
-  if (message) {
-    if (errorEl) {
-      errorEl.textContent = message;
-      errorEl.hidden = false;
-    }
-    if (input) {
-      input.setAttribute('aria-invalid', 'true');
-      if (errorEl?.id) input.setAttribute('aria-describedby', errorEl.id);
-    }
-    return;
-  }
-  if (errorEl) {
-    errorEl.hidden = true;
-    errorEl.textContent = '';
-  }
-  if (input) {
-    input.removeAttribute('aria-invalid');
-    input.removeAttribute('aria-describedby');
+  if (visitorNameError && !visitorNameError.hidden) {
+    setFieldErrorState({
+      input: visitorName,
+      errorEl: visitorNameError,
+      message: t('arrival.nameRequired'),
+    });
   }
 }
 
@@ -4423,6 +4410,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   } else {
     startOccupancyPolling();
   }
+  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
   visitorName.focus({ preventScroll: true });
 }
 
@@ -4828,8 +4816,18 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
 
 get('join-form').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (socket || entryButton.disabled) return;
   const name = visitorName.value.trim();
-  if (!name || socket || entryButton.disabled) return;
+  if (!name) {
+    setFieldErrorState({
+      input: visitorName,
+      errorEl: visitorNameError,
+      message: t('arrival.nameRequired'),
+    });
+    visitorName.focus();
+    return;
+  }
+  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
   if (roomSlugInput?.value.trim()) {
     if (!applyCustomRoomSlug()) {
       if (roomSwitcher) roomSwitcher.open = true;
@@ -4852,6 +4850,12 @@ get('join-form').addEventListener('submit', (event) => {
   entryButton.disabled = true;
   setEntryStatus('status.openingGate');
   connectRoom(name, { isReconnect: false });
+});
+
+visitorName.addEventListener('input', () => {
+  if ((visitorNameError && !visitorNameError.hidden) || visitorName.hasAttribute('aria-invalid')) {
+    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
+  }
 });
 
 micButton.addEventListener('click', (event) => {
