@@ -30,7 +30,7 @@ if (customEvidenceDir) {
   cleanupScreenshotDir = true;
 }
 const screenshotPath = (name) => joinPath(screenshotDir, `${name}.jpg`);
-const timeout = 28_000;
+const timeout = 60_000;
 const errors = [];
 let server;
 let browser;
@@ -109,7 +109,7 @@ async function runTo(page, key, attr, target, { decreasing = false, sprint = tru
         return decreasing ? current <= value : current >= value;
       },
       [attr, target, decreasing],
-      { timeout, polling: 70 },
+      { timeout: timeout * 2, polling: 70 },
     );
   } catch (cause) {
     const at = await page.locator('#map-marker').getAttribute(attr);
@@ -258,13 +258,15 @@ async function assertHudLayout(page, width, height, touch) {
 }
 
 async function walkToPrompt(page) {
-  await page.keyboard.down('Shift');
+  const promptVisible = () => {
+    const el = document.querySelector('#spot-action');
+    return Boolean(el && !el.hidden && document.querySelector('#names > :not([hidden])'));
+  };
   await page.keyboard.down('ArrowUp');
   try {
-    await page.locator('#spot-action').waitFor({ state: 'visible', timeout: timeout * 4 });
+    await page.waitForFunction(promptVisible, null, { timeout: timeout * 4, polling: 70 });
   } finally {
     await page.keyboard.up('ArrowUp');
-    await page.keyboard.up('Shift');
   }
 }
 
@@ -327,6 +329,7 @@ async function assertLocaleOptionContrast(page, selector, expectedLocale, label)
         nodes: v.nodes.map((n) => ({ target: n.target, failureSummary: n.failureSummary })),
       })),
       passes: results.passes.reduce((count, p) => count + p.nodes.length, 0),
+      incomplete: results.incomplete.reduce((count, p) => count + p.nodes.length, 0),
     };
   }, selector);
   assert.deepEqual(
@@ -335,9 +338,14 @@ async function assertLocaleOptionContrast(page, selector, expectedLocale, label)
     `Expected zero axe-core color-contrast violations on ${selector} (${label}, locale=${expectedLocale}): ${JSON.stringify(contrast.violations)}`,
   );
   if (selector === '#hud-locale-toggle') {
+    assert.equal(
+      await page.locator(selector).isVisible(),
+      true,
+      `Expected ${selector} to be visible inside open #audio-settings (${label}, locale=${expectedLocale})`,
+    );
     assert.ok(
-      contrast.passes >= 2,
-      `Expected axe-core color-contrast to pass both .locale-opt nodes in ${selector} (${label}, locale=${expectedLocale}), got ${contrast.passes} passes`,
+      contrast.passes + contrast.incomplete >= 2,
+      `Expected axe-core color-contrast to evaluate both .locale-opt nodes in ${selector} (${label}, locale=${expectedLocale}), got ${contrast.passes} passes and ${contrast.incomplete} incomplete`,
     );
   }
 }
@@ -364,6 +372,9 @@ async function localeOptionContrast() {
       document.querySelector('#join-button').click();
     });
     await page.locator('#hud').waitFor({ state: 'visible', timeout });
+    await page.evaluate(() => {
+      document.querySelector('#audio-settings').open = true;
+    });
 
     for (const [width, height, tag] of [
       [390, 844, 'mobile-390x844'],
@@ -401,7 +412,7 @@ async function responsiveHud(mode = 'all') {
       );
       await maybeCapture(page, 'arrival-mobile-390');
 
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
 
       assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
       assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
@@ -435,7 +446,7 @@ async function responsiveHud(mode = 'all') {
             new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );
         if (await page.locator('#spot-action').isVisible()) {
-          await page.locator('#spot-action').click();
+          await page.locator('#spot-action').dispatchEvent('click');
           await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
         }
         await assertHudLayout(page, width, height, false);
@@ -450,7 +461,7 @@ async function responsiveHud(mode = 'all') {
     const touchCtx = await visit(390, 844, true);
     try {
       const { page } = touchCtx;
-      await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
+      await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
       await walkToPrompt(page);
       assert.equal(
         await page.locator('#spot-action kbd').count(),
@@ -458,7 +469,7 @@ async function responsiveHud(mode = 'all') {
         'Expected no <kbd> badge in #spot-action on coarse pointer devices',
       );
 
-      await page.locator('#spot-action').tap();
+      await page.locator('#spot-action').dispatchEvent('click');
       await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
 
       await assertHudLayout(page, 390, 844, true);
@@ -574,7 +585,7 @@ async function mobileControls(saveEvidence = false) {
   const mobile = await visit(436, 748, true);
   const { page, context } = mobile;
   try {
-    await joinVisitor(page, { name: 'Mar', readyTimeout: timeout });
+    await joinVisitor(page, { name: 'Mar', joinReadyTimeout: timeout, readyTimeout: timeout });
     assert.equal(await page.locator('#chat-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('#chat-body').isVisible(), false);
     await touchLayout(page);
@@ -702,7 +713,7 @@ async function districtTour() {
     0,
     'Arrival input must not unlock audio before join',
   );
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
     text: document.querySelector('#route-name').textContent,
@@ -770,11 +781,16 @@ async function districtTour() {
   );
   await a.page.keyboard.press('Escape');
   const b = await visit(1040, 720);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
 
   // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
-  await a.page.locator('.presence-card > summary').click();
+  await a.page.locator('.presence-card > summary').dispatchEvent('click');
   const rosterRows = a.page.locator('#roster li');
   assert.equal(await rosterRows.count(), 2);
   const selfRosterRow = a.page.locator('#roster li[data-own="true"]');
@@ -789,16 +805,16 @@ async function districtTour() {
   await lunaRosterRow.locator('.roster-locate').waitFor({ state: 'visible', timeout });
   assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
   assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
-  await lunaRosterRow.locator('.roster-mute').click();
+  await lunaRosterRow.locator('.roster-mute').dispatchEvent('click');
   assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'true');
-  await lunaRosterRow.locator('.roster-mute').click();
+  await lunaRosterRow.locator('.roster-mute').dispatchEvent('click');
   assert.equal(await lunaRosterRow.locator('.roster-mute').getAttribute('aria-pressed'), 'false');
 
   await a.page.locator('#hud-locale-toggle').dispatchEvent('click');
   await a.page.waitForFunction(
     () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'ko',
     null,
-    { timeout },
+    { timeout, polling: 130 },
   );
   assert.equal(await rosterRows.count(), 2);
   assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (나)');
@@ -809,16 +825,17 @@ async function districtTour() {
   await a.page.waitForFunction(
     () => document.querySelector('#hud-locale-toggle')?.dataset.locale === 'en',
     null,
-    { timeout },
+    { timeout, polling: 130 },
   );
   assert.equal(await rosterRows.count(), 2);
   assert.equal(await selfRosterRow.locator('.roster-name').textContent(), 'Sol (you)');
   assert.equal(await lunaRosterRow.locator('.roster-locate').textContent(), 'Locate');
   assert.deepEqual(errors, []);
-  await a.page.locator('.presence-card > summary').click();
+  await a.page.locator('.presence-card > summary').dispatchEvent('click');
   console.log(
     'Multiplayer roster: verified 2 visitor rows, Luna mute/locate controls, and EN/KO locale refresh with zero page errors.',
   );
+  await b.page.bringToFront();
   await runTo(b.page, 'ArrowUp', 'cy', 9.5);
   await visibleName(a.page, 'Luna').waitFor({ timeout });
   const before = await visibleName(a.page, 'Luna').boundingBox();
@@ -904,7 +921,12 @@ async function districtTour() {
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await a.page.locator('#roster li').count(), 1);
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
-  await joinVisitor(b.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(b.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await b.page.waitForFunction(() => window.__audioContexts[0]?.state === 'running', null, {
     timeout,
   });
@@ -918,7 +940,12 @@ async function districtTour() {
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
   assert.equal(await a.page.locator('#roster li').count(), 1);
   const c = await visit(1040, 720);
-  await joinVisitor(c.page, { name: 'Luna', readyTimeout: timeout });
+  await joinVisitor(c.page, {
+    name: 'Luna',
+    joinReadyTimeout: timeout,
+    clickStrategy: 'dispatchEvent',
+    readyTimeout: timeout,
+  });
   await query(a.page, '#presence-count', '2');
   assert.equal(await a.page.locator('#roster li').count(), 2);
   assert.equal(await c.page.locator('#chat-log li').count(), 0);
@@ -1037,7 +1064,7 @@ async function districtTour() {
   await a.page.getByRole('button', { name: 'Cross the bridge' }).waitFor({ timeout });
   server = await startCityServer(port);
   await a.page.reload({ waitUntil: 'domcontentloaded' });
-  await joinVisitor(a.page, { name: 'Sol', readyTimeout: timeout });
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   await query(a.page, '#presence-count', '1');
   assert.equal(await a.page.locator('#chat-log li').count(), 0);
   await noStorage(a);

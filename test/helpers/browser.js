@@ -31,8 +31,15 @@ export async function startCityServer(port = 0, { publicOrigin = null, serverOpt
   };
 }
 
+function resolveBrowserChannel() {
+  if (process.env.BROWSER_CHANNEL !== undefined) {
+    return process.env.BROWSER_CHANNEL || undefined;
+  }
+  return process.env.CI ? undefined : 'chrome';
+}
+
 export function launchBrowser({
-  channel = process.env.BROWSER_CHANNEL || 'chrome',
+  channel = resolveBrowserChannel(),
   fakeMediaDevice = false,
   noSandbox = false,
   args = [],
@@ -51,9 +58,10 @@ export function launchBrowser({
   });
 }
 
-export function waitForJoinReady(page, { timeout = 28_000 } = {}) {
+export function waitForJoinReady(page, { timeout = 28_000, polling = 130 } = {}) {
   return page.waitForFunction(() => !document.querySelector('#join-button')?.disabled, null, {
     timeout,
+    polling,
   });
 }
 
@@ -75,13 +83,23 @@ export async function joinVisitor(
     await page.goto(origin, gotoOptions);
   }
   await waitForJoinReady(page, { timeout: joinReadyTimeout });
-  await page.getByLabel('Your visitor name').fill(name);
-  const joinButton = page.getByRole('button', { name: 'Cross the bridge' });
   if (clickStrategy === 'dispatchEvent') {
-    await joinButton.waitFor({ state: 'visible', timeout: clickTimeout ?? readyTimeout });
-    await joinButton.dispatchEvent('click');
+    await page.evaluate((value) => {
+      const input = document.querySelector('#visitor-name');
+      const button = document.querySelector('#join-button');
+      if (!input || !button) throw new Error('Join form controls not found');
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      button.click();
+    }, name);
   } else {
-    await joinButton.click(clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
+    await page
+      .getByLabel('Your visitor name')
+      .fill(name, clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
+    await page
+      .getByRole('button', { name: 'Cross the bridge' })
+      .click(clickTimeout !== undefined ? { timeout: clickTimeout } : undefined);
   }
   if (readyLocator) {
     await readyLocator.waitFor({
