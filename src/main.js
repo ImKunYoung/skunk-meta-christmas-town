@@ -700,6 +700,17 @@ function releaseHudFocus(event) {
   if (event.detail > 0) focusWorld();
 }
 
+hud.addEventListener('click', (event) => {
+  if (event.detail === 0) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) {
+    return;
+  }
+  if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+    focusWorld();
+  }
+});
+
 function clearChatStatus() {
   clearTimeout(chatStatusTimer);
   chatStatus.textContent = '';
