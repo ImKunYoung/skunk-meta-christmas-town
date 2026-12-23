@@ -42,6 +42,10 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
         else {
           const packet = JSON.parse(payload);
           if (packet.type === 'move') traffic.north = packet.north;
+          else if (packet.type === 'moves') {
+            const last = packet.moves?.at(-1);
+            if (last) traffic.north = last.north;
+          }
         }
       });
     });

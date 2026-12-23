@@ -2381,6 +2381,26 @@ function connectRoom(name, { isReconnect = false } = {}) {
         districtMap.syncVisitors();
         break;
       }
+      case 'moves': {
+        if (!Array.isArray(packet.moves) || packet.moves.length === 0) break;
+        let updated = false;
+        for (const entry of packet.moves) {
+          if (!entry || entry.id === self?.id) continue;
+          const remote = others.get(entry.id);
+          if (!remote) continue;
+          remote.x = entry.x;
+          remote.north = entry.north;
+          remote.floor = entry.floor;
+          remote.angle = entry.angle;
+          world.update(entry);
+          updated = true;
+        }
+        if (updated) {
+          scheduleRosterRefresh();
+          districtMap.syncVisitors();
+        }
+        break;
+      }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
         break;
