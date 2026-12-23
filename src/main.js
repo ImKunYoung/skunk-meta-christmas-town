@@ -351,6 +351,9 @@ function createLazyCocoAudio() {
       stateListeners.add(fn);
       return () => stateListeners.delete(fn);
     },
+    whenPendingLoad() {
+      return loadPromise ?? Promise.resolve(engine);
+    },
     get active() {
       return engine ? engine.active : false;
     },
@@ -2454,8 +2457,8 @@ function initVoiceForConnection(connection) {
       throw error;
     });
   }
-  const initPromise = voiceModulePromise
-    .then(({ createVoice }) => {
+  const initPromise = Promise.all([voiceModulePromise, cocoAudio.whenPendingLoad()])
+    .then(([{ createVoice }]) => {
       if (voice) {
         if (socket) voice.rebind(socket);
         return voice;
