@@ -339,3 +339,45 @@ export function createShortcutDispatcher({
     return true;
   };
 }
+
+/**
+ * Applies a voice-state change (mic / speaking) for either self or a remote peer
+ * and updates only that visitor's HUD roster row without triggering map syncs.
+ */
+export function applyVoiceStateUpdate({
+  id,
+  mic,
+  speaking,
+  self,
+  others,
+  rosterRows,
+  world,
+  voice,
+  blockedPeers = null,
+  updateRosterRowVoice,
+}) {
+  const nextMic = Boolean(mic);
+  const nextSpeaking = Boolean(nextMic && speaking);
+  if (self && self.id === id) {
+    if (self.mic === nextMic && self.speaking === nextSpeaking) return false;
+    self.mic = nextMic;
+    self.speaking = nextSpeaking;
+    const row = rosterRows.get(self.id);
+    if (row) updateRosterRowVoice(row, self);
+    return true;
+  }
+  const peer = others.get(id);
+  if (!peer) return false;
+  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return false;
+  peer.mic = nextMic;
+  peer.speaking = nextSpeaking;
+  const blocked = Boolean(blockedPeers?.has?.(id));
+  world?.setVoice?.(id, {
+    mic: peer.mic,
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
+  });
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
+  return true;
+}
