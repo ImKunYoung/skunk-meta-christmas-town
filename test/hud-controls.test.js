@@ -5,6 +5,7 @@ import {
   createHudOverlayManager,
   createPhotoModeController,
   createShortcutDispatcher,
+  syncToggleButton,
 } from '../src/hud-controls.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
@@ -769,6 +770,71 @@ test('shortcut dispatcher binds ? and H to toggle controls-help, respects editab
   assert.equal(dispatch(makeKeyEvent({ key: 'Escape', code: 'Escape', target: helpClose })), true);
   assert.equal(helpOpen, false);
   assert.deepEqual(calls, ['help-close', 'escape-help']);
+});
+
+test('syncToggleButton sets aria-pressed, data-state, stable label, title, and clears stale aria-label/describedBy', () => {
+  const attrs = new Map([['aria-label', 'Enable Quiet mode']]);
+  const button = {
+    dataset: {},
+    title: '',
+    textContent: '',
+    setAttribute(name, value) {
+      attrs.set(name, value);
+    },
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+  };
+  const labelEl = { textContent: '' };
+
+  syncToggleButton(button, {
+    pressed: false,
+    state: 'off',
+    label: 'Quiet mode',
+    labelEl,
+    ariaLabel: null,
+  });
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(button.dataset.state, 'off');
+  assert.equal(labelEl.textContent, 'Quiet mode');
+  assert.equal(button.title, 'Quiet mode');
+  assert.equal(button.getAttribute('aria-label'), null);
+  assert.equal(button.getAttribute('aria-describedby'), null);
+
+  // Toggling to pressed keeps visible label and tooltip identical while updating aria-pressed and data-state.
+  syncToggleButton(button, {
+    pressed: true,
+    state: 'on',
+    label: 'Quiet mode',
+    labelEl,
+    ariaLabel: null,
+    describedBy: 'mic-status',
+  });
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.equal(button.dataset.state, 'on');
+  assert.equal(labelEl.textContent, 'Quiet mode');
+  assert.equal(button.title, 'Quiet mode');
+  assert.equal(button.getAttribute('aria-describedby'), 'mic-status');
+
+  // Clearing describedBy and setting direct textContent + custom title works without labelEl.
+  syncToggleButton(button, {
+    pressed: true,
+    state: null,
+    label: 'Tap pad',
+    title: 'Tap pad',
+    describedBy: null,
+  });
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.equal('state' in button.dataset, false);
+  assert.equal(button.textContent, 'Tap pad');
+  assert.equal(button.title, 'Tap pad');
+  assert.equal(button.getAttribute('aria-describedby'), null);
+
+  // Null button is safely ignored.
+  assert.doesNotThrow(() => syncToggleButton(null, { pressed: true, label: 'Music' }));
 });
 
 test('photo mode controller manages keyboard focus, disabled shutter fallback, KeyP canvas focus, pointer focus, and announcements', () => {

@@ -552,3 +552,63 @@ export function applyVoiceStateUpdate({
   if (row) updateRosterRowVoice(row, peer);
   return true;
 }
+
+/**
+ * Synchronizes a binary toggle button with WCAG 2.2 SC 4.1.2 / SC 2.5.3 and
+ * W3C ARIA APG Button Pattern semantics:
+ * - Keeps a stable localized label and accessible name regardless of state.
+ * - Sets `aria-pressed` ("true" / "false") and optional `data-state`.
+ * - Sets tooltip text (`title`) from the stable label or an explicit tooltip.
+ * - Clears or sets `aria-label` and `aria-describedby` cleanly.
+ */
+export function syncToggleButton(
+  button,
+  {
+    pressed,
+    label = undefined,
+    labelEl = null,
+    state = undefined,
+    title = undefined,
+    ariaLabel = undefined,
+    describedBy = undefined,
+  } = {},
+) {
+  if (!button) return;
+  const isPressed = Boolean(pressed);
+  button.setAttribute('aria-pressed', String(isPressed));
+  if (state !== undefined) {
+    if (state === null) {
+      if (button.dataset) delete button.dataset.state;
+      button.removeAttribute?.('data-state');
+    } else if (button.dataset) {
+      button.dataset.state = String(state);
+    } else {
+      button.setAttribute('data-state', String(state));
+    }
+  }
+  if (label !== undefined) {
+    if (labelEl) {
+      labelEl.textContent = label;
+    } else {
+      button.textContent = label;
+    }
+  }
+  if (ariaLabel === null) {
+    button.removeAttribute?.('aria-label');
+  } else if (typeof ariaLabel === 'string') {
+    button.setAttribute('aria-label', ariaLabel);
+  }
+  const nextTitle = title !== undefined ? title : label;
+  if (nextTitle === null) {
+    button.removeAttribute?.('title');
+  } else if (typeof nextTitle === 'string') {
+    button.title = nextTitle;
+  }
+  if (describedBy !== undefined) {
+    if (typeof describedBy === 'string' && describedBy.trim()) {
+      button.setAttribute('aria-describedby', describedBy.trim());
+    } else {
+      button.removeAttribute?.('aria-describedby');
+    }
+  }
+}

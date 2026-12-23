@@ -296,9 +296,49 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
   const requiredElementPatterns = [
     {
       name: '#motion-toggle',
-      re: /<button[^>]*id="motion-toggle"[^>]*data-i18n-aria-label="hud\.motionPause"/,
+      re: /<button[^>]*id="motion-toggle"[^>]*data-i18n-title="hud\.motionPause"/,
     },
     { name: '#motion-label', re: /<span[^>]*id="motion-label"[^>]*data-i18n="hud\.motionPause"/ },
+    {
+      name: '#camera-toggle',
+      re: /<button[^>]*id="camera-toggle"[^>]*data-i18n-title="hud\.cameraThirdPersonTitle"/,
+    },
+    {
+      name: '#camera-label',
+      re: /<span[^>]*id="camera-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
+    },
+    {
+      name: '#audio-label',
+      re: /<span[^>]*id="audio-label"[^>]*data-i18n="hud\.music"/,
+    },
+    {
+      name: '#voice-label',
+      re: /<span[^>]*id="voice-label"[^>]*data-i18n="hud\.voice"/,
+    },
+    {
+      name: '#mic-label',
+      re: /<span[^>]*id="mic-label"[^>]*data-i18n="hud\.mic"/,
+    },
+    {
+      name: '#quiet-label',
+      re: /<span[^>]*id="quiet-label"[^>]*data-i18n="hud\.quietMode"/,
+    },
+    {
+      name: '#settings-quiet-label',
+      re: /<span[^>]*id="settings-quiet-label"[^>]*data-i18n="hud\.quietMode"/,
+    },
+    {
+      name: '#shortcuts-label',
+      re: /<span[^>]*id="shortcuts-label"[^>]*data-i18n="hud\.shortcuts"/,
+    },
+    {
+      name: '#mic-test-label',
+      re: /<span[^>]*id="mic-test-label"[^>]*data-i18n="hud\.micTest"/,
+    },
+    {
+      name: '#photo-view-label',
+      re: /<span[^>]*id="photo-view-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
+    },
     { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
     {
       name: '#invite-copy',
@@ -438,6 +478,52 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     );
     assert.match(html, pattern, `Expected updated markup for emote "${emote}" in index.html`);
   }
+
+  // Standardized binary toggles expose stable noun/toggle labels without mutating aria-label overrides.
+  const expectedStableToggleKeys = [
+    ['hud.music', 'Music', '음악'],
+    ['hud.voice', 'Voice', '음성'],
+    ['hud.mic', 'Mic', '마이크'],
+    ['hud.shortcuts', 'Keys', '키'],
+    ['hud.quietMode', 'Quiet mode', '조용한 모드'],
+    ['hud.micTest', 'Mic test', '마이크 테스트'],
+    ['hud.motionPause', 'Pause motion', '모션 일시정지'],
+    ['hud.cameraThirdPerson', 'Third-person view', '3인칭 시점'],
+    ['touch.modeTapPad', 'Tap pad', '탭 패드'],
+  ];
+  for (const [key, enExpected, koExpected] of expectedStableToggleKeys) {
+    assert.equal(MESSAGES.en[key], enExpected, `Expected stable EN label for ${key}`);
+    assert.equal(MESSAGES.ko[key], koExpected, `Expected stable KO label for ${key}`);
+  }
+  for (const locale of ['en', 'ko']) {
+    const camLabel = MESSAGES[locale]['hud.cameraThirdPerson'];
+    const camTitle = MESSAGES[locale]['hud.cameraThirdPersonTitle'];
+    assert.ok(
+      camTitle.includes(camLabel),
+      `hud.cameraThirdPersonTitle in ${locale} must include hud.cameraThirdPerson`,
+    );
+  }
+  const toggleIdsWithoutAriaLabelOverride = [
+    'audio-toggle',
+    'voice-toggle',
+    'mic-toggle',
+    'shortcuts-toggle',
+    'quiet-toggle',
+    'settings-quiet-toggle',
+    'mic-test-toggle',
+    'motion-toggle',
+    'camera-toggle',
+    'photo-view-toggle',
+    'touch-mode-toggle',
+  ];
+  for (const id of toggleIdsWithoutAriaLabelOverride) {
+    const tagMatch = html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `Expected <button id="${id}"> in index.html`);
+    assert.ok(
+      !tagMatch[0].includes('aria-label='),
+      `#${id} should not set a mutating/overriding aria-label attribute: ${tagMatch[0]}`,
+    );
+  }
 });
 
 function normalizeLabelText(text) {
@@ -529,37 +615,15 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
   // 3. Validate dynamically updated control pairs from src/main.js across EN and KO.
   const dynamicPairs = [
     {
-      name: '#camera-toggle / #photo-view-toggle (first-person)',
-      visibleKey: 'hud.cameraFirst',
-      ariaKey: 'hud.cameraToggleAriaFirst',
+      name: '#camera-toggle / #photo-view-toggle (stable label + tooltip)',
+      visibleKey: 'hud.cameraThirdPerson',
+      ariaKey: 'hud.cameraThirdPersonTitle',
       requireStart: true,
     },
     {
-      name: '#camera-toggle / #photo-view-toggle (third-person)',
-      visibleKey: 'hud.cameraThird',
-      ariaKey: 'hud.cameraToggleAriaThird',
-      requireStart: true,
-    },
-    {
-      name: '#quiet-toggle (enable)',
-      visibleKey: 'hud.quietMode',
-      ariaKey: 'hud.quietModeEnableAria',
-    },
-    {
-      name: '#quiet-toggle (disable)',
-      visibleKey: 'hud.quietMode',
-      ariaKey: 'hud.quietModeDisableAria',
-    },
-    {
-      name: '#motion-toggle (pause)',
+      name: '#motion-toggle (stable label + tooltip)',
       visibleKey: 'hud.motionPause',
       ariaKey: 'hud.motionPause',
-      requireStart: true,
-    },
-    {
-      name: '#motion-toggle (resume)',
-      visibleKey: 'hud.motionResume',
-      ariaKey: 'hud.motionResume',
       requireStart: true,
     },
     {

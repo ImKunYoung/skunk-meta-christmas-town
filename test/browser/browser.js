@@ -592,12 +592,14 @@ async function responsiveHud(mode = 'all') {
 
       await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
 
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
-      assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic off');
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
+      assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic');
       await page.locator('#audio-toggle').click();
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music off');
+      assert.equal(await page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
       await page.locator('#audio-toggle').click();
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music on');
+      assert.equal(await page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
 
       const chevron = await page.locator('.presence .chevron').boundingBox();
       assert.ok(
@@ -902,7 +904,7 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
-  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music off');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music');
   await shot(a.page, '01-arrival-vista');
   const arrivalRender = await a.page.evaluate(() =>
     document.querySelector('#world')?.__renderInfo?.(),
@@ -981,7 +983,7 @@ async function districtTour({ includeExtras = true } = {}) {
     { timeout },
   );
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
-  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music on');
+  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music');
 
   // Clicking HUD buttons should return focus to #world so Enter reliably opens chat.
   await a.page.locator('#audio-toggle').click();

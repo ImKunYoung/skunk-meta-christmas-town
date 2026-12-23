@@ -182,11 +182,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const rooms = new Map();
   const socketToRoom = new Map();
+  const globalResumeSessions = new Map();
   const connectionsByIp = new Map();
   const playersByIp = new Map();
   const joinRateByIp = new Map();
   const preJoinTimers = new Map();
   const missedPongs = new WeakMap();
+  let emptyRoomSeq = 0;
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -393,6 +395,46 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
+  function evictOldestGlobalResumeSessionForIp(ip, currentRoom) {
+    for (const [token, entry] of globalResumeSessions) {
+      if (entry.ip === ip) {
+        entry.room.clearResumeSession(token);
+        if (entry.room !== currentRoom) entry.room.scheduleIdleReclaim();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function evictOldestGlobalResumeSession(currentRoom) {
+    const oldest = globalResumeSessions.entries().next().value;
+    if (!oldest) return false;
+    const [token, entry] = oldest;
+    entry.room.clearResumeSession(token);
+    if (entry.room !== currentRoom) entry.room.scheduleIdleReclaim();
+    return true;
+  }
+
+  function reclaimOldestEmptyRoom() {
+    let oldestId = null;
+    let oldestRoom = null;
+    let oldestOrder = Infinity;
+    for (const [roomId, roomInstance] of rooms) {
+      if (roomId === DEFAULT_ROOM_ID) continue;
+      if (roomInstance.players.size > 0) continue;
+      const order = roomInstance.getEmptyOrder();
+      if (order < oldestOrder) {
+        oldestOrder = order;
+        oldestId = roomId;
+        oldestRoom = roomInstance;
+      }
+    }
+    if (!oldestRoom) return false;
+    oldestRoom.dispose();
+    rooms.delete(oldestId);
+    return true;
+  }
+
   function createRoomInstance(id) {
     const players = new Map();
     const chatHistory = [];
@@ -401,6 +443,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const isOverflow = isOverflowRoomId(id);
     let moveFlushTimer = null;
     let idleTimer = null;
+    let emptyOrder = ++emptyRoomSeq;
 
     function clearMoveFlushTimer() {
       if (!moveFlushTimer) return;
@@ -479,26 +522,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function evictOldestResumeSessionForIp(ip) {
-      for (const [token, record] of resumeSessions) {
-        if (record.ip === ip) {
-          clearTimeout(record.timer);
-          resumeSessions.delete(token);
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function evictOldestResumeSession() {
-      const oldest = resumeSessions.entries().next().value;
-      if (!oldest) return false;
-      const [token, record] = oldest;
-      clearTimeout(record.timer);
-      resumeSessions.delete(token);
-      return true;
-    }
-
     function storeResumeSession(peer) {
       const token = peer.resumeToken;
       if (!token) return;
@@ -506,19 +529,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (maxResumeSessions <= 0 || maxResumeSessionsPerIp <= 0) return;
 
       let ipCount = 0;
-      for (const record of resumeSessions.values()) {
-        if (record.ip === peer.ip) ipCount += 1;
+      for (const entry of globalResumeSessions.values()) {
+        if (entry.ip === peer.ip) ipCount += 1;
       }
       while (ipCount >= maxResumeSessionsPerIp) {
-        if (!evictOldestResumeSessionForIp(peer.ip)) break;
+        if (!evictOldestGlobalResumeSessionForIp(peer.ip, instance)) break;
         ipCount -= 1;
       }
-      while (resumeSessions.size >= maxResumeSessions) {
-        if (!evictOldestResumeSession()) break;
+      while (globalResumeSessions.size >= maxResumeSessions) {
+        if (!evictOldestGlobalResumeSession(instance)) break;
       }
 
       const timer = setTimeout(() => {
         resumeSessions.delete(token);
+        globalResumeSessions.delete(token);
         scheduleIdleReclaim();
       }, resumeTtlMs);
       timer.unref?.();
@@ -537,6 +561,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         blockedIds: [...peer.blockedIds],
         timer,
       });
+      globalResumeSessions.set(token, { room: instance, ip: peer.ip });
     }
 
     function clearResumeSession(token) {
@@ -545,6 +570,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!record) return;
       clearTimeout(record.timer);
       resumeSessions.delete(token);
+      globalResumeSessions.delete(token);
     }
 
     function remove(socket, { explicitLeave = false } = {}) {
@@ -552,6 +578,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const peer = players.get(socket);
       if (!peer) return;
       players.delete(socket);
+      if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
       decrement(playersByIp, peer.ip);
       if (explicitLeave) clearResumeSession(peer.resumeToken);
@@ -562,6 +589,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function join(socket, name, ip, resumeToken, invite = null) {
       cancelIdleReclaim();
+      emptyOrder = null;
       const existingPeers = [...players.values()];
       const existing = existingPeers.map((peer) => peer.player);
       clearPreJoinTimer(socket);
@@ -1169,8 +1197,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       cancelIdleReclaim();
       clearMoveFlushTimer();
       dirtyMoves.clear();
-      for (const record of resumeSessions.values()) clearTimeout(record.timer);
+      for (const [token, record] of resumeSessions) {
+        clearTimeout(record.timer);
+        globalResumeSessions.delete(token);
+      }
       resumeSessions.clear();
+    }
+
+    function getEmptyOrder() {
+      return emptyOrder ?? Infinity;
     }
 
     const instance = {
@@ -1178,6 +1213,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isOverflow,
       players,
       resumeSessions,
+      clearResumeSession,
+      scheduleIdleReclaim,
+      getEmptyOrder,
       join,
       remove,
       relayVoice,
@@ -1195,11 +1233,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const requested = rooms.get(requestedRoomId);
       if (requested) {
         if (requested.players.size < ROOM_CAPACITY) return { room: requested };
-      } else if (rooms.size < maxRooms) {
+      } else if (rooms.size < maxRooms || reclaimOldestEmptyRoom()) {
         return { room: createRoomInstance(requestedRoomId) };
       }
       // Requested main/overflow room is full (or unavailable): pick next open main-N room.
       const maxSearch = maxRooms + 16;
+      let firstMissingId = null;
       for (let n = 2; n <= maxSearch; n++) {
         const candidateId = `${DEFAULT_ROOM_ID}-${n}`;
         const existing = rooms.get(candidateId);
@@ -1210,6 +1249,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (rooms.size < maxRooms) {
           return { room: createRoomInstance(candidateId) };
         }
+        if (!firstMissingId) firstMissingId = candidateId;
+      }
+      if (firstMissingId && reclaimOldestEmptyRoom()) {
+        return { room: createRoomInstance(firstMissingId) };
       }
       return { room: null, error: 'The district is full. Try again shortly.' };
     }
@@ -1221,7 +1264,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
       return { room: existing };
     }
-    if (rooms.size >= maxRooms) {
+    if (rooms.size >= maxRooms && !reclaimOldestEmptyRoom()) {
       return { room: null, error: 'The district is full. Try again shortly.' };
     }
     return { room: createRoomInstance(requestedRoomId) };
@@ -1384,6 +1427,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     preJoinTimers.clear();
     for (const roomInstance of rooms.values()) roomInstance.dispose();
     rooms.clear();
+    globalResumeSessions.clear();
     socketToRoom.clear();
     for (const socket of wss.clients) socket.terminate();
     wss.close();

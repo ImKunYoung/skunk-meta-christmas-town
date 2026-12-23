@@ -50,6 +50,7 @@ import {
   createHudOverlayManager,
   createPhotoModeController,
   createShortcutDispatcher,
+  syncToggleButton,
 } from './hud-controls.js';
 import {
   getLocale,
@@ -1082,9 +1083,13 @@ function canUseCharacterShortcuts(event) {
 
 function updateShortcutsUI() {
   const on = characterShortcutsEnabled;
-  shortcutsButton.dataset.state = on ? 'on' : 'off';
-  shortcutsButton.setAttribute('aria-pressed', String(on));
-  shortcutsLabel.textContent = on ? t('hud.shortcutsOn') : t('hud.shortcutsOff');
+  syncToggleButton(shortcutsButton, {
+    pressed: on,
+    state: on ? 'on' : 'off',
+    label: t('hud.shortcuts'),
+    labelEl: shortcutsLabel,
+    ariaLabel: null,
+  });
   walkHint.replaceChildren();
   if (on) {
     for (const key of ['W', 'A', 'S', 'D']) {
@@ -1124,11 +1129,13 @@ function playBell() {
 
 function updateAudioButton() {
   const on = cocoAudio.active;
-  const label = on ? t('hud.musicOn') : t('hud.musicOff');
-  audioButton.dataset.state = on ? 'on' : 'off';
-  audioButton.setAttribute('aria-pressed', String(on));
-  audioButton.title = label;
-  audioLabel.textContent = label;
+  syncToggleButton(audioButton, {
+    pressed: on,
+    state: on ? 'on' : 'off',
+    label: t('hud.music'),
+    labelEl: audioLabel,
+    ariaLabel: null,
+  });
 }
 cocoAudio.onStateChange(updateAudioButton);
 updateAudioButton();
@@ -1285,16 +1292,17 @@ function renderMicLevel(level) {
 function renderMicTestUI() {
   const active = micTestState === 'on';
   const pending = micTestState === 'pending';
-  micTestToggle.dataset.state = micTestState;
-  micTestToggle.setAttribute('aria-pressed', String(active));
-  micTestLabel.textContent = pending
-    ? t('hud.micTestPending')
-    : active
-      ? t('hud.micTestStop')
-      : t('hud.micTestStart');
   const noteText = micTestMessageKey
     ? t(micTestMessageKey)
-    : micTestMessage || (active ? t('hud.micTestActive') : '');
+    : micTestMessage || (pending ? t('hud.micTestPending') : active ? t('hud.micTestActive') : '');
+  syncToggleButton(micTestToggle, {
+    pressed: active,
+    state: micTestState,
+    label: t('hud.micTest'),
+    labelEl: micTestLabel,
+    ariaLabel: null,
+    describedBy: noteText ? 'mic-test-status' : null,
+  });
   if (!noteText) {
     micTestStatus.hidden = true;
     micTestStatus.textContent = '';
@@ -1302,7 +1310,7 @@ function renderMicTestUI() {
     return;
   }
   micTestStatus.hidden = false;
-  micTestStatus.dataset.tone = active ? 'active' : 'error';
+  micTestStatus.dataset.tone = active ? 'active' : pending ? 'warning' : 'error';
   micTestStatus.textContent = noteText;
 }
 
@@ -1408,31 +1416,33 @@ renderSpeakerStatus();
 
 function updateVoiceButton() {
   const on = !(voice ? voice.muted : voiceMuted);
-  voiceButton.dataset.state = on ? 'on' : 'off';
-  voiceButton.setAttribute('aria-pressed', String(on));
-  voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
+  syncToggleButton(voiceButton, {
+    pressed: on,
+    state: on ? 'on' : 'off',
+    label: t('hud.voice'),
+    labelEl: voiceLabel,
+    ariaLabel: null,
+  });
 }
 
 function updateQuietModeUI() {
   const on = Boolean(quietMode);
   const state = on ? 'on' : 'off';
-  const ariaLabel = on ? t('hud.quietModeDisableAria') : t('hud.quietModeEnableAria');
-  if (quietButton) {
-    quietButton.dataset.state = state;
-    quietButton.setAttribute('aria-pressed', String(on));
-    quietButton.setAttribute('aria-label', ariaLabel);
-    quietButton.title = ariaLabel;
-  }
-  if (quietLabel) {
-    quietLabel.textContent = t('hud.quietMode');
-  }
-  if (settingsQuietButton) {
-    settingsQuietButton.dataset.state = state;
-    settingsQuietButton.setAttribute('aria-pressed', String(on));
-  }
-  if (settingsQuietLabel) {
-    settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
-  }
+  const label = t('hud.quietMode');
+  syncToggleButton(quietButton, {
+    pressed: on,
+    state,
+    label,
+    labelEl: quietLabel,
+    ariaLabel: null,
+  });
+  syncToggleButton(settingsQuietButton, {
+    pressed: on,
+    state,
+    label,
+    labelEl: settingsQuietLabel,
+    ariaLabel: null,
+  });
   if (quietRosterHint) {
     quietRosterHint.hidden = !on;
     quietRosterHint.textContent = t('hud.quietRosterHint');
@@ -1513,6 +1523,15 @@ const MIC_RECOVERY_GUIDES = {
   'voice.unsupported': 'voice.unsupportedGuide',
 };
 
+function syncMicDescribedBy() {
+  if (!micButton) return;
+  if (micStatus?.textContent) {
+    micButton.setAttribute('aria-describedby', 'mic-status');
+  } else {
+    micButton.removeAttribute('aria-describedby');
+  }
+}
+
 function hideMicRecovery() {
   const active = document.activeElement;
   if (!micRecovery.hidden && active && micRecovery.contains(active)) {
@@ -1532,6 +1551,7 @@ function renderMicStatus() {
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
     return;
   }
   const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
@@ -1551,12 +1571,14 @@ function renderMicStatus() {
       micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
       micRecovery.hidden = false;
       announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
+      syncMicDescribedBy();
       return;
     }
     hideMicRecovery();
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
     return;
   }
   hideMicRecovery();
@@ -1568,6 +1590,15 @@ function renderMicStatus() {
     micStatus.dataset.tone = 'active';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
+    return;
+  }
+  if (micState === 'pending') {
+    const message = t('voice.micPending');
+    micStatus.dataset.tone = 'standby';
+    micStatus.textContent = message;
+    announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
     return;
   }
   if (micState === 'standby') {
@@ -1575,20 +1606,24 @@ function renderMicStatus() {
     micStatus.dataset.tone = 'standby';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
+    syncMicDescribedBy();
     return;
   }
   delete micStatus.dataset.tone;
   micStatus.textContent = '';
   announcer.resetKey('mic-status');
+  syncMicDescribedBy();
 }
 
 function updateMotionButton() {
   const paused = motion.paused;
-  const label = paused ? t('hud.motionResume') : t('hud.motionPause');
-  motionButton.dataset.state = paused ? 'paused' : 'running';
-  motionButton.setAttribute('aria-pressed', String(paused));
-  motionButton.setAttribute('aria-label', label);
-  motionLabel.textContent = label;
+  syncToggleButton(motionButton, {
+    pressed: paused,
+    state: paused ? 'paused' : 'running',
+    label: t('hud.motionPause'),
+    labelEl: motionLabel,
+    ariaLabel: null,
+  });
   document.documentElement.dataset.motion = paused ? 'paused' : 'running';
   if (riding && self) checkInteractions();
 }
@@ -1599,17 +1634,23 @@ updateMotionButton();
 function updateCameraUI() {
   const mode = world?.cameraMode ?? 'first-person';
   const isThird = mode === 'third-person';
-  const label = isThird ? t('hud.cameraThird') : t('hud.cameraFirst');
-  const aria = isThird ? t('hud.cameraToggleAriaThird') : t('hud.cameraToggleAriaFirst');
+  const label = t('hud.cameraThirdPerson');
+  const title = t('hud.cameraThirdPersonTitle');
   cameraButton.dataset.mode = mode;
-  cameraButton.setAttribute('aria-pressed', String(isThird));
-  cameraButton.setAttribute('aria-label', aria);
-  cameraButton.title = aria;
-  cameraLabel.textContent = label;
-  photoViewToggle.setAttribute('aria-pressed', String(isThird));
-  photoViewToggle.setAttribute('aria-label', aria);
-  photoViewToggle.title = aria;
-  photoViewLabel.textContent = label;
+  syncToggleButton(cameraButton, {
+    pressed: isThird,
+    label,
+    labelEl: cameraLabel,
+    title,
+    ariaLabel: null,
+  });
+  syncToggleButton(photoViewToggle, {
+    pressed: isThird,
+    label,
+    labelEl: photoViewLabel,
+    title,
+    ariaLabel: null,
+  });
   const selfie = Boolean(world?.selfieOrbit);
   photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
   photoSelfieToggle.title = t('photo.selfieOrbitAria');
@@ -3191,8 +3232,12 @@ function setPadRun(enabled) {
 
 function updateTouchModeButton() {
   const usingPad = navInput.touchMode === 'pad';
-  touchModeToggle.setAttribute('aria-pressed', String(usingPad));
-  touchModeToggle.textContent = usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad');
+  syncToggleButton(touchModeToggle, {
+    pressed: usingPad,
+    state: usingPad ? 'on' : 'off',
+    label: t('touch.modeTapPad'),
+    ariaLabel: null,
+  });
 }
 
 function syncTouchModeUI(mode) {
@@ -3460,22 +3505,18 @@ function showMic(state, message = '', messageKey = null) {
   micState = state;
   micMessage = message;
   micMessageKey = messageKey;
-  const label =
-    state === 'pending'
-      ? t('hud.micPending')
-      : state === 'on'
-        ? t('hud.micOn')
-        : state === 'standby'
-          ? t('hud.micStandby')
-          : t('hud.micOff');
-  micButton.dataset.state = state;
-  micButton.setAttribute('aria-pressed', String(state === 'on'));
-  micButton.title = label;
-  micLabel.textContent = label;
+  renderMicStatus();
+  syncToggleButton(micButton, {
+    pressed: state === 'on',
+    state,
+    label: t('hud.mic'),
+    labelEl: micLabel,
+    ariaLabel: null,
+    describedBy: micStatus.textContent ? 'mic-status' : null,
+  });
   if (self) {
     applyVoiceState(self.id, state === 'on', self.speaking);
   }
-  renderMicStatus();
   syncTouchPttUI();
   if (state === 'on' || state === 'standby') {
     if (voice && savedMicDeviceId && !voice.inputDeviceId) {

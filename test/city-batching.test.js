@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
+import draco3d from 'draco3dgltf';
 import * as THREE from 'three';
-import { inspectGlb } from '../scripts/optimize-city-glb.js';
+import {
+  buildGlb,
+  inspectGlb,
+  optimizeCityGlbBuffer,
+  parseGlb,
+} from '../scripts/optimize-city-glb.js';
 import { freezeStaticMatrices, optimizeInstancing } from '../src/world.js';
 
 const rootDir = new URL('../', import.meta.url);
@@ -402,4 +408,371 @@ test('public/assets/ciudad.glb has zero duplicate Draco buffers, consolidated si
   assert.equal(stats.instancedMeshes, 47, 'expected all 47 instanced meshes preserved');
   assert.equal(stats.singleUseMeshes, 1, 'expected single-use meshes consolidated into 1 mesh');
   assert.equal(stats.nodes, 1_014, 'expected 1,013 instanced nodes + 1 consolidated static node');
+});
+
+async function encodeTestDracoMesh(encModule, positions, normals, indices) {
+  const numVertices = positions.length / 3;
+  const numFaces = indices.length / 3;
+  const meshBuilder = new encModule.MeshBuilder();
+  const mesh = new encModule.Mesh();
+  const encoder = new encModule.Encoder();
+  const encodedData = new encModule.DracoInt8Array();
+  try {
+    meshBuilder.AddFacesToMesh(mesh, numFaces, indices);
+    const posAttrId = meshBuilder.AddFloatAttributeToMesh(
+      mesh,
+      encModule.POSITION,
+      numVertices,
+      3,
+      positions,
+    );
+    const dracoAttrs = { POSITION: posAttrId };
+    if (normals) {
+      dracoAttrs.NORMAL = meshBuilder.AddFloatAttributeToMesh(
+        mesh,
+        encModule.NORMAL,
+        numVertices,
+        3,
+        normals,
+      );
+    }
+    const encodedLen = encoder.EncodeMeshToDracoBuffer(mesh, encodedData);
+    assert.ok(encodedLen > 0, 'expected non-empty Draco test buffer');
+    const bytes = Buffer.allocUnsafe(encodedLen);
+    for (let i = 0; i < encodedLen; i++) {
+      bytes[i] = encodedData.GetValue(i) & 0xff;
+    }
+    return { bytes, dracoAttrs, vertexCount: numVertices, indexCount: indices.length };
+  } finally {
+    encModule.destroy(encodedData);
+    encModule.destroy(encoder);
+    encModule.destroy(mesh);
+    encModule.destroy(meshBuilder);
+  }
+}
+
+function buildSyntheticDracoGlb({ materials, buffers, accessors, meshes, nodes, sceneNodes }) {
+  const bufferViews = [];
+  const chunks = [];
+  let offset = 0;
+  for (const bytes of buffers) {
+    const paddedLen = (bytes.length + 3) & ~3;
+    const chunk = Buffer.alloc(paddedLen, 0x00);
+    bytes.copy(chunk);
+    bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: bytes.length });
+    chunks.push(chunk);
+    offset += paddedLen;
+  }
+  const bin = Buffer.concat(chunks);
+  const gltf = {
+    asset: { version: '2.0' },
+    extensionsUsed: ['KHR_draco_mesh_compression'],
+    extensionsRequired: ['KHR_draco_mesh_compression'],
+    scene: 0,
+    scenes: [{ nodes: sceneNodes }],
+    nodes,
+    materials,
+    meshes,
+    accessors,
+    bufferViews,
+    buffers: [{ byteLength: bin.length }],
+  };
+  return buildGlb(gltf, bin);
+}
+
+test('optimizeCityGlbBuffer is idempotent on public/assets/ciudad.glb', async () => {
+  const input = readFileSync(new URL('public/assets/ciudad.glb', rootDir));
+  const before = inspectGlb(input);
+
+  const pass1 = await optimizeCityGlbBuffer(input);
+  const afterPass1 = inspectGlb(pass1);
+  const parsed = parseGlb(pass1);
+
+  assert.equal(parsed.gltf.meshes.length, before.meshes);
+  assert.equal(parsed.gltf.nodes.length, before.nodes);
+  assert.equal(afterPass1.rawBytes, before.rawBytes);
+  assert.equal(afterPass1.jsonBytes, before.jsonBytes);
+  assert.equal(afterPass1.binBytes, before.binBytes);
+  assert.equal(afterPass1.accessors, before.accessors);
+  assert.equal(afterPass1.bufferViews, before.bufferViews);
+  assert.equal(afterPass1.duplicateBufferViews, 0);
+  assert.equal(afterPass1.totalPrimitives, before.totalPrimitives);
+  assert.equal(afterPass1.instancedMeshes, before.instancedMeshes);
+  assert.equal(afterPass1.singleUseMeshes, before.singleUseMeshes);
+
+  const pass2 = await optimizeCityGlbBuffer(pass1);
+  assert.equal(
+    Buffer.compare(pass1, pass2),
+    0,
+    'expected second optimizeCityGlbBuffer pass to produce identical bytes',
+  );
+});
+
+test('optimizeCityGlbBuffer handles instanced pass-through with bufferView deduplication and mode normalization', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  const encoded = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'mat_default_mode' }, { name: 'mat_lines_mode' }],
+    // Store the same Draco payload in two separate bufferViews to verify deduplication.
+    buffers: [encoded.bytes, Buffer.from(encoded.bytes)],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5126, count: 3, type: 'VEC3' },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Instanced_Prop',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            mode: 4, // Default TRIANGLES should be omitted in output.
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: encoded.dracoAttrs },
+            },
+          },
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 1,
+            mode: 1, // Non-default LINES must be preserved.
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: encoded.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      { name: 'Inst_A', mesh: 0, translation: [1, 0, 0] },
+      { name: 'Inst_B', mesh: 0, translation: [5, 0, 0] },
+    ],
+    sceneNodes: [0, 1],
+  });
+
+  const output = await optimizeCityGlbBuffer(input);
+  const { gltf, bin } = parseGlb(output);
+  const stats = inspectGlb(output);
+
+  assert.equal(stats.instancedMeshes, 1);
+  assert.equal(stats.singleUseMeshes, 0);
+  assert.equal(stats.duplicateBufferViews, 0);
+  assert.equal(gltf.bufferViews.length, 1);
+  assert.equal(gltf.meshes.length, 1);
+  assert.equal(gltf.meshes[0].name, 'Instanced_Prop');
+
+  const [prim0, prim1] = gltf.meshes[0].primitives;
+  assert.deepEqual(Object.keys(prim0.attributes), ['NORMAL', 'POSITION']);
+  assert.equal(prim0.material, 0);
+  assert.equal(prim0.mode, undefined, 'default mode 4 should be omitted');
+  assert.notEqual(prim0.indices, undefined);
+  assert.equal(prim0.extensions.KHR_draco_mesh_compression.bufferView, 0);
+
+  assert.equal(prim1.material, 1);
+  assert.equal(prim1.mode, 1, 'non-default mode 1 should be preserved');
+  assert.equal(
+    prim1.extensions.KHR_draco_mesh_compression.bufferView,
+    0,
+    'duplicate Draco bufferView should be deduplicated',
+  );
+
+  const bv = gltf.bufferViews[0];
+  const outBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+  assert.equal(Buffer.compare(outBytes, encoded.bytes), 0);
+});
+
+test('optimizeCityGlbBuffer passes through single-use identity-matrix primitives without re-encoding', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const triPos = new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 0]);
+  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  const encoded = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'mat_identity' }],
+    buffers: [encoded.bytes],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [2, 3, 0] },
+      { componentType: 5126, count: 3, type: 'VEC3' },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Single_Identity',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            mode: 4,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: encoded.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [{ name: 'Identity_Node', mesh: 0 }],
+    sceneNodes: [0],
+  });
+
+  const output = await optimizeCityGlbBuffer(input);
+  const { gltf, bin } = parseGlb(output);
+
+  assert.equal(gltf.meshes.length, 1);
+  assert.equal(gltf.meshes[0].name, 'City_Static_Consolidated');
+  assert.equal(gltf.nodes.length, 1);
+  assert.equal(gltf.meshes[0].primitives.length, 1);
+
+  const prim = gltf.meshes[0].primitives[0];
+  assert.deepEqual(Object.keys(prim.attributes), ['NORMAL', 'POSITION']);
+  assert.equal(prim.material, 0);
+  assert.equal(prim.mode, undefined);
+  assert.notEqual(prim.indices, undefined);
+
+  const bv = gltf.bufferViews[prim.extensions.KHR_draco_mesh_compression.bufferView];
+  const outBytes = bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+  assert.equal(
+    Buffer.compare(outBytes, encoded.bytes),
+    0,
+    'expected identity single-use primitive Draco bytes to pass through untouched',
+  );
+});
+
+test('optimizeCityGlbBuffer merges transformed single-use primitives with and without NORMAL attributes', async () => {
+  const encModule = await draco3d.createEncoderModule({});
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const triNorm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const triIdx = new Uint32Array([0, 1, 2]);
+
+  const withNormals = await encodeTestDracoMesh(encModule, triPos, triNorm, triIdx);
+  const posOnly = await encodeTestDracoMesh(encModule, triPos, null, triIdx);
+
+  const input = buildSyntheticDracoGlb({
+    materials: [{ name: 'mat_with_normals' }, { name: 'mat_pos_only' }],
+    buffers: [withNormals.bytes, posOnly.bytes],
+    accessors: [
+      { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { componentType: 5126, count: 3, type: 'VEC3' },
+      { componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+    meshes: [
+      {
+        name: 'Normal_A',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: withNormals.dracoAttrs },
+            },
+          },
+        ],
+      },
+      {
+        name: 'Normal_B',
+        primitives: [
+          {
+            attributes: { POSITION: 0, NORMAL: 1 },
+            indices: 2,
+            material: 0,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 0, attributes: withNormals.dracoAttrs },
+            },
+          },
+        ],
+      },
+      {
+        name: 'PosOnly_A',
+        primitives: [
+          {
+            attributes: { POSITION: 0 },
+            indices: 2,
+            material: 1,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: posOnly.dracoAttrs },
+            },
+          },
+        ],
+      },
+      {
+        name: 'PosOnly_B',
+        primitives: [
+          {
+            attributes: { POSITION: 0 },
+            indices: 2,
+            material: 1,
+            extensions: {
+              KHR_draco_mesh_compression: { bufferView: 1, attributes: posOnly.dracoAttrs },
+            },
+          },
+        ],
+      },
+    ],
+    nodes: [
+      { name: 'N0', mesh: 0, translation: [10, 0, 0] },
+      { name: 'N1', mesh: 1, translation: [0, 5, 0] },
+      { name: 'N2', mesh: 2, translation: [2, 0, 0] },
+      { name: 'N3', mesh: 3, translation: [0, 3, 0], scale: [-1, 1, 1] },
+    ],
+    sceneNodes: [0, 1, 2, 3],
+  });
+
+  const output = await optimizeCityGlbBuffer(input);
+  const { gltf } = parseGlb(output);
+
+  assert.equal(gltf.meshes.length, 1);
+  assert.equal(gltf.meshes[0].name, 'City_Static_Consolidated');
+  assert.equal(gltf.nodes.length, 1);
+  assert.equal(gltf.meshes[0].primitives.length, 2);
+
+  const [mergedWithNormals, mergedPosOnly] = gltf.meshes[0].primitives;
+
+  assert.equal(mergedWithNormals.material, 0);
+  assert.notEqual(mergedWithNormals.attributes.POSITION, undefined);
+  assert.notEqual(mergedWithNormals.attributes.NORMAL, undefined);
+  assert.notEqual(
+    mergedWithNormals.extensions.KHR_draco_mesh_compression.attributes.NORMAL,
+    undefined,
+  );
+  const normPosAcc = gltf.accessors[mergedWithNormals.attributes.POSITION];
+  const normIdxAcc = gltf.accessors[mergedWithNormals.indices];
+  assert.equal(normPosAcc.count, 6);
+  assert.equal(normIdxAcc.count, 6);
+  assert.ok(
+    normPosAcc.max[0] >= 10.9,
+    `expected baked X translation >= 10.9, got ${normPosAcc.max[0]}`,
+  );
+  assert.ok(
+    normPosAcc.max[1] >= 5.9,
+    `expected baked Y translation >= 5.9, got ${normPosAcc.max[1]}`,
+  );
+
+  assert.equal(mergedPosOnly.material, 1);
+  assert.notEqual(mergedPosOnly.attributes.POSITION, undefined);
+  assert.equal(mergedPosOnly.attributes.NORMAL, undefined);
+  assert.equal(mergedPosOnly.extensions.KHR_draco_mesh_compression.attributes.NORMAL, undefined);
+  const posOnlyPosAcc = gltf.accessors[mergedPosOnly.attributes.POSITION];
+  const posOnlyIdxAcc = gltf.accessors[mergedPosOnly.indices];
+  assert.equal(posOnlyPosAcc.count, 6);
+  assert.equal(posOnlyIdxAcc.count, 6);
+  assert.ok(
+    posOnlyPosAcc.min[0] <= -0.9,
+    `expected baked negative scale min X <= -0.9, got ${posOnlyPosAcc.min[0]}`,
+  );
+  assert.ok(
+    posOnlyPosAcc.max[0] >= 2.9,
+    `expected baked X translation >= 2.9, got ${posOnlyPosAcc.max[0]}`,
+  );
+  assert.ok(
+    posOnlyPosAcc.max[1] >= 3.9,
+    `expected baked Y translation >= 3.9, got ${posOnlyPosAcc.max[1]}`,
+  );
 });
