@@ -39,7 +39,6 @@ import {
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
-import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -77,6 +76,9 @@ import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
 import { createAfkTracker } from './presence.js';
 import { createReconnectController } from './reconnect.js';
+import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
+import { matchesSearchFields, normalizeSearchQuery } from './search.js';
+import { createSearchFieldController } from './search-field.js';
 import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
@@ -109,6 +111,8 @@ const roomStatusDot = get('room-status-dot');
 const roomCurrentLabel = get('room-current-label');
 const roomOccupancyCount = get('room-occupancy-count');
 const roomOverflowNotice = get('room-overflow-notice');
+const roomSwitcher = get('room-switcher');
+const roomSwitcherSummary = roomSwitcher?.querySelector('summary') ?? null;
 const roomTotalMeta = get('room-total-meta');
 const roomList = get('room-list');
 const roomSlugInput = get('room-slug-input');
@@ -762,7 +766,11 @@ function applyLocale() {
   renderRoomOccupancy();
   updateHudRoomBadge();
   if (!roomSlugError.hidden) {
-    roomSlugError.textContent = t('room.customInvalid');
+    setRoomSlugErrorState({
+      input: roomSlugInput,
+      errorEl: roomSlugError,
+      message: t('room.customInvalid'),
+    });
   }
 }
 
@@ -810,11 +818,19 @@ function findNextOpenOverflowRoom(summary) {
   return null;
 }
 
+const roomChipReconciler = createRoomChipReconciler({
+  roomList,
+  focusFallback: roomSwitcherSummary,
+  onSelect: selectRoom,
+  formatRoomName,
+  getFullLabel: () => t('room.chipFull'),
+});
+
 function selectRoom(nextRoomId) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
-  roomSlugError.hidden = true;
+  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
 }
@@ -912,26 +928,7 @@ function renderRoomOccupancy() {
   if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
     chipRooms.push(nextOverflow);
   }
-  roomList.replaceChildren();
-  for (const r of chipRooms) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'room-chip';
-    if (r.id === activeRoomId) chip.classList.add('is-active');
-    if (r.players >= r.capacity) chip.classList.add('is-full');
-    chip.setAttribute('aria-pressed', String(r.id === activeRoomId));
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = formatRoomName(r.id);
-    const countSpan = document.createElement('span');
-    countSpan.className = 'room-chip-count';
-    countSpan.textContent =
-      r.players >= r.capacity
-        ? `${r.players}/${r.capacity} · ${t('room.chipFull')}`
-        : `${r.players}/${r.capacity}`;
-    chip.append(labelSpan, countSpan);
-    chip.addEventListener('click', () => selectRoom(r.id));
-    roomList.append(chip);
-  }
+  roomChipReconciler.render(chipRooms, activeRoomId);
 }
 
 async function fetchRoomOccupancy() {
@@ -1153,6 +1150,43 @@ function syncCameraControls() {
 }
 
 let touchPttPointerId = null;
+let touchPttKeyHeld = false;
+let touchPttToggled = false;
+let suppressTouchPttClick = false;
+let suppressTouchPttClickTimer = null;
+let lastTouchPttLive = false;
+
+function clearTouchPttClickSuppression() {
+  if (suppressTouchPttClickTimer !== null) {
+    clearTimeout(suppressTouchPttClickTimer);
+    suppressTouchPttClickTimer = null;
+  }
+  suppressTouchPttClick = false;
+}
+
+function scheduleTouchPttClickSuppressionReset() {
+  if (suppressTouchPttClickTimer !== null) {
+    clearTimeout(suppressTouchPttClickTimer);
+  }
+  suppressTouchPttClickTimer = setTimeout(() => {
+    suppressTouchPttClickTimer = null;
+    suppressTouchPttClick = false;
+  }, 0);
+}
+
+function activateTouchPtt(isStillActive) {
+  if (voice) {
+    voice.setPushToTalk(true);
+  } else {
+    void voiceInitPromise?.then((v) => {
+      if (v && isStillActive()) v.setPushToTalk(true);
+    });
+  }
+}
+
+function isTouchPttKey(event) {
+  return event.code === 'Space' || event.key === ' ' || event.key === 'Enter';
+}
 
 function syncMicModeOptionLabel() {
   const pttOption = micModeSelect.querySelector('option[value="ptt"]');
@@ -1160,29 +1194,71 @@ function syncMicModeOptionLabel() {
   pttOption.textContent = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt');
 }
 
-function releaseTouchPttHold(pointerId = touchPttPointerId) {
-  if (touchPttPointerId === null) return;
-  if (pointerId !== null && pointerId !== touchPttPointerId) return;
-  const activeId = touchPttPointerId;
-  touchPttPointerId = null;
-  try {
-    if (touchPttButton.hasPointerCapture?.(activeId)) {
-      touchPttButton.releasePointerCapture(activeId);
+function releaseTouchPttHold(scope = 'all', pointerId = touchPttPointerId) {
+  const releasePointer = scope === 'all' || scope === 'pointer';
+  const releaseKeyboard = scope === 'all' || scope === 'keyboard';
+  const releaseToggle = scope === 'all' || scope === 'toggle';
+  let released = false;
+
+  if (releasePointer && touchPttPointerId !== null) {
+    if (pointerId === null || pointerId === touchPttPointerId) {
+      const activeId = touchPttPointerId;
+      touchPttPointerId = null;
+      released = true;
+      try {
+        if (touchPttButton.hasPointerCapture?.(activeId)) {
+          touchPttButton.releasePointerCapture(activeId);
+        }
+      } catch {}
     }
-  } catch {}
-  voice?.setPushToTalk(false);
+  }
+
+  if (releaseKeyboard && touchPttKeyHeld) {
+    touchPttKeyHeld = false;
+    released = true;
+  }
+
+  if (releaseToggle && touchPttToggled) {
+    touchPttToggled = false;
+    released = true;
+  }
+
+  if (scope === 'all') {
+    clearTouchPttClickSuppression();
+  } else if (released && suppressTouchPttClick) {
+    scheduleTouchPttClickSuppressionReset();
+  }
+
+  if (!released) return;
+  if (touchPttPointerId === null && !touchPttKeyHeld && !touchPttToggled) {
+    voice?.setPushToTalk(false);
+  }
 }
 
 function syncTouchPttUI() {
   const visible = coarsePointer.matches && savedMicMode === 'ptt';
   touchPttButton.hidden = !visible;
-  if (!visible && touchPttPointerId !== null) {
-    releaseTouchPttHold();
+  if (!visible) {
+    if (touchPttPointerId !== null || touchPttKeyHeld || touchPttToggled || suppressTouchPttClick) {
+      releaseTouchPttHold('all');
+    }
+    lastTouchPttLive = false;
+    announcer.resetKey('touch-ptt');
   }
   const isLive = micState === 'on';
   touchPttButton.dataset.state = micState;
   touchPttButton.setAttribute('aria-pressed', String(isLive));
-  touchPttLabel.textContent = isLive ? t('touch.pttLive') : t('touch.pttHold');
+  touchPttLabel.textContent = t('touch.pttHold');
+  if (visible && isLive !== lastTouchPttLive) {
+    lastTouchPttLive = isLive;
+    if (isLive) {
+      announcer.announcePolite(t('touch.pttLive'), { dedupeKey: 'touch-ptt' });
+    } else if (micState === 'standby') {
+      announcer.announcePolite(t('voice.pttStandbyTouch'), { dedupeKey: 'touch-ptt' });
+    } else {
+      announcer.resetKey('touch-ptt');
+    }
+  }
 }
 
 function updateMicHint() {
@@ -1352,7 +1428,6 @@ function updateQuietModeUI() {
   if (settingsQuietButton) {
     settingsQuietButton.dataset.state = state;
     settingsQuietButton.setAttribute('aria-pressed', String(on));
-    settingsQuietButton.setAttribute('aria-label', ariaLabel);
   }
   if (settingsQuietLabel) {
     settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
@@ -1437,10 +1512,22 @@ const MIC_RECOVERY_GUIDES = {
   'voice.unsupported': 'voice.unsupportedGuide',
 };
 
+function hideMicRecovery() {
+  const active = document.activeElement;
+  if (!micRecovery.hidden && active && micRecovery.contains(active)) {
+    if (!hud.hidden && !micButton.hidden && !micButton.disabled) {
+      micButton.focus({ preventScroll: true });
+    } else {
+      focusWorld();
+    }
+  }
+  micRecovery.hidden = true;
+}
+
 function renderMicStatus() {
   if (voiceBlocked) {
     const message = t('voice.playbackBlocked');
-    micRecovery.hidden = true;
+    hideMicRecovery();
     micStatus.dataset.tone = 'warning';
     micStatus.textContent = message;
     announcer.announcePolite(message, { dedupeKey: 'mic-status' });
@@ -1455,19 +1542,23 @@ function renderMicStatus() {
       micStatus.textContent = '';
       micRecoveryTitle.textContent = activeMicMessage;
       micRecoverySteps.textContent = steps;
-      micRetryButton.hidden = micMessageKey === 'voice.unsupported';
+      const hideRetry = micMessageKey === 'voice.unsupported';
+      if (hideRetry && document.activeElement === micRetryButton) {
+        micDismissButton.focus({ preventScroll: true });
+      }
+      micRetryButton.hidden = hideRetry;
       micRecovery.dataset.reason = micMessageKey.slice('voice.'.length);
       micRecovery.hidden = false;
       announcer.announceAssertive(`${activeMicMessage} ${steps}`, { dedupeKey: 'mic-status' });
       return;
     }
-    micRecovery.hidden = true;
+    hideMicRecovery();
     micStatus.dataset.tone = 'error';
     micStatus.textContent = activeMicMessage;
     announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
     return;
   }
-  micRecovery.hidden = true;
+  hideMicRecovery();
   if (micState === 'on') {
     const message = t('voice.micOnRange', {
       full: FULL_VOLUME_METRES,
@@ -2212,6 +2303,7 @@ function ensureDistrictMap() {
             showToast(t('toast.waypointReachedTitle'), target.title);
           },
           onTeleport: requestTeleport,
+          announcer,
         });
         districtMap.syncProgress();
         districtMap.syncVisitors();
@@ -2282,10 +2374,14 @@ overlayManager.register('audio-settings', {
 overlayManager.register('nav-pad', {
   element: navPad,
   trigger: navPadToggle,
+  fallbackTrigger: audioSettingsSummary,
   isOpen: () => !navPad.hidden,
-  open: () => {
+  open: (options) => {
     navPad.hidden = false;
     navPadToggle.setAttribute('aria-expanded', 'true');
+    if (options?.reason === 'keyboard') {
+      navPadClose.focus({ preventScroll: true });
+    }
   },
   close: () => {
     navPad.hidden = true;
@@ -2742,30 +2838,35 @@ function applyRosterFilter() {
   if (rosterEmpty) {
     rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
   }
+  return { count: visibleCount, total: rosterRows.size };
 }
+
+const rosterSearchController = createSearchFieldController({
+  input: rosterSearchInput,
+  clearBtn: rosterSearchClear,
+  announcer,
+  dedupeKey: 'roster-search',
+  onFocus: clearInput,
+  onQueryChange: (nextValue) => {
+    rosterQuery = nextValue;
+    return applyRosterFilter();
+  },
+  formatStatus: ({ count, cleared }) => {
+    if (cleared) {
+      return count === 1
+        ? t('roster.searchClearedSingular')
+        : t('roster.searchClearedPlural', { count });
+    }
+    if (count === 0) return t('roster.noMatches');
+    return count === 1
+      ? t('roster.searchResultsSingular')
+      : t('roster.searchResultsPlural', { count });
+  },
+});
 
 function clearRosterSearch() {
-  rosterQuery = '';
-  if (rosterSearchInput) rosterSearchInput.value = '';
-  applyRosterFilter();
+  rosterSearchController.clear({ focusInput: false, announce: false });
 }
-
-rosterSearchInput?.addEventListener('input', () => {
-  rosterQuery = rosterSearchInput.value;
-  applyRosterFilter();
-});
-rosterSearchInput?.addEventListener('focus', clearInput);
-rosterSearchInput?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && normalizeSearchQuery(rosterQuery)) {
-    event.preventDefault();
-    event.stopPropagation();
-    clearRosterSearch();
-  }
-});
-rosterSearchClear?.addEventListener('click', () => {
-  clearRosterSearch();
-  rosterSearchInput?.focus();
-});
 
 function refreshRosterAreas() {
   rosterRefreshTimer = null;
@@ -3939,7 +4040,7 @@ invertYInput?.addEventListener('change', () => {
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
-  if (savedMicMode !== 'ptt') releaseTouchPttHold();
+  if (savedMicMode !== 'ptt') releaseTouchPttHold('all');
   voice?.setMode(savedMicMode);
   updateMicHint();
   syncTouchPttUI();
@@ -4053,7 +4154,7 @@ spotCycle.addEventListener('click', (event) => {
 navPadToggle.addEventListener('click', (event) => {
   const reason = event.detail > 0 ? 'pointer' : 'keyboard';
   if (navPad.hidden) {
-    overlayManager.open('nav-pad');
+    overlayManager.open('nav-pad', { reason });
     releaseHudFocus(event);
   } else {
     overlayManager.close('nav-pad', { reason });
@@ -4111,7 +4212,7 @@ window.addEventListener(
       !self ||
       actionCandidates.length < 2 ||
       isControlsHelpOpen() ||
-      Boolean(districtMap?.isOpen()) ||
+      districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;
@@ -4180,7 +4281,10 @@ const handleShortcutKeyDown = createShortcutDispatcher({
 });
 function handleExtraShortcutKeyDown(event) {
   if (!self) return false;
-  if (event.key === 'Escape') voice?.setPushToTalk(false);
+  if (event.key === 'Escape') {
+    releaseTouchPttHold('all');
+    voice?.setPushToTalk(false);
+  }
   if (event.key === 'Escape' && photoMode) {
     event.preventDefault();
     setPhotoMode(false);
@@ -4355,23 +4459,54 @@ touchPttButton.addEventListener('pointerdown', (event) => {
   if (!self || savedMicMode !== 'ptt' || touchPttPointerId !== null || event.button !== 0) return;
   event.preventDefault();
   if (document.activeElement === chatInput) chatInput.blur();
+  clearTouchPttClickSuppression();
+  suppressTouchPttClick = true;
+  touchPttToggled = false;
   touchPttPointerId = event.pointerId;
   try {
     touchPttButton.setPointerCapture?.(event.pointerId);
   } catch {}
-  if (voice) {
-    voice.setPushToTalk(true);
-  } else {
-    void voiceInitPromise?.then((v) => {
-      if (v && touchPttPointerId === event.pointerId) v.setPushToTalk(true);
-    });
-  }
+  activateTouchPtt(() => touchPttPointerId === event.pointerId);
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   touchPttButton.addEventListener(type, (event) => {
-    releaseTouchPttHold(event.pointerId);
+    releaseTouchPttHold('pointer', event.pointerId);
   });
 }
+touchPttButton.addEventListener('keydown', (event) => {
+  if (!self || savedMicMode !== 'ptt' || hasShortcutModifier(event) || !isTouchPttKey(event)) {
+    return;
+  }
+  event.preventDefault();
+  if (event.repeat || touchPttKeyHeld) return;
+  clearTouchPttClickSuppression();
+  suppressTouchPttClick = true;
+  touchPttToggled = false;
+  touchPttKeyHeld = true;
+  activateTouchPtt(() => touchPttKeyHeld);
+});
+touchPttButton.addEventListener('keyup', (event) => {
+  if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
+  event.preventDefault();
+  releaseTouchPttHold('keyboard');
+});
+touchPttButton.addEventListener('blur', () => {
+  releaseTouchPttHold('keyboard');
+});
+touchPttButton.addEventListener('click', () => {
+  if (suppressTouchPttClick) {
+    clearTouchPttClickSuppression();
+    return;
+  }
+  if (!self || savedMicMode !== 'ptt') return;
+  if (touchPttPointerId !== null || touchPttKeyHeld) return;
+  touchPttToggled = !touchPttToggled;
+  if (touchPttToggled) {
+    activateTouchPtt(() => touchPttToggled);
+  } else {
+    voice?.setPushToTalk(false);
+  }
+});
 touchPttButton.addEventListener('contextmenu', (event) => {
   event.preventDefault();
 });
@@ -4381,7 +4516,7 @@ function clearInput() {
   releasePadHolds();
   releaseStick();
   releaseLook();
-  releaseTouchPttHold();
+  releaseTouchPttHold('all');
   voice?.setPushToTalk(false);
 }
 
@@ -4858,8 +4993,11 @@ async function openDistrict() {
 function applyCustomRoomSlug() {
   const normalized = normalizeRoomId(roomSlugInput.value);
   if (!normalized) {
-    roomSlugError.textContent = t('room.customInvalid');
-    roomSlugError.hidden = false;
+    setRoomSlugErrorState({
+      input: roomSlugInput,
+      errorEl: roomSlugError,
+      message: t('room.customInvalid'),
+    });
     return;
   }
   roomSlugInput.value = normalized;
@@ -4867,6 +5005,11 @@ function applyCustomRoomSlug() {
 }
 
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
+roomSlugInput.addEventListener('input', () => {
+  if (!roomSlugError.hidden || roomSlugInput.hasAttribute('aria-invalid')) {
+    setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
+  }
+});
 roomSlugInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();

@@ -145,7 +145,7 @@
           </div>
           <p id="room-overflow-notice" class="room-overflow-notice" role="status" aria-live="polite" hidden></p>
           <details id="room-switcher" class="room-switcher">
-            <summary aria-label="Switch room or enter a custom room name" data-i18n-aria-label="room.switchAria">
+            <summary>
               <span data-i18n="room.switchSummary">Switch room</span>
               <span id="room-total-meta" class="room-total-meta" hidden></span>
               <span class="chevron" aria-hidden="true">⌄</span>
@@ -256,7 +256,7 @@
                 <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
               </div>
             </details>
-            <button id="camera-toggle" type="button" class="plaque button-quiet" data-mode="first-person" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
+            <button id="camera-toggle" type="button" class="plaque button-quiet" data-mode="first-person" aria-pressed="false" aria-label="1st Person, switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="1st Person, switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
               <span id="camera-label" data-i18n="hud.cameraFirst">1st Person</span>
             </button>
@@ -289,11 +289,11 @@
               </summary>
               <div class="audio-popover settings-popover" role="group" aria-label="Settings menu" data-i18n-aria-label="hud.settingsGroupAria">
                 <div id="settings-actions" class="settings-actions">
-                  <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle" data-state="off" aria-pressed="false" aria-label="Enable Quiet mode" data-i18n-aria-label="hud.quietModeEnableAria">
+                  <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle" data-state="off" aria-pressed="false">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
                     <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
                   </button>
-                  <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+                  <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
                     <span class="settings-item-label" data-i18n="hud.language">Language</span>
                     <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
                   </button>
@@ -907,11 +907,11 @@
       </section>
 
       <div id="photo-bar" class="photo-bar plaque" role="toolbar" aria-label="Photo mode controls" data-i18n-aria-label="photo.toolbarAria" hidden>
-        <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter" aria-label="Take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
+        <button id="photo-shutter" type="button" class="photo-btn photo-btn-shutter" aria-label="Shutter, take photo snapshot (Space)" data-i18n-aria-label="photo.shutterAria">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
           <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
         </button>
-        <button id="photo-view-toggle" type="button" class="photo-btn" aria-pressed="false" aria-label="Switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="Switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
+        <button id="photo-view-toggle" type="button" class="photo-btn" aria-pressed="false" aria-label="1st Person, switch to third-person view (C)" data-i18n-aria-label="hud.cameraToggleAriaFirst" title="1st Person, switch to third-person view (C)" data-i18n-title="hud.cameraToggleAriaFirst">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
           <span id="photo-view-label" data-i18n="hud.cameraFirst">1st Person</span>
         </button>
