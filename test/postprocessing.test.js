@@ -102,3 +102,17 @@ test('createPostProcessing keeps EffectComposer at DPR resolution and UnrealBloo
   assert.equal(bloomPass.renderTargetBright.width, 640);
   assert.equal(bloomPass.renderTargetBright.height, 360);
 });
+
+test('createPostProcessing never upscales bloom above the drawing buffer when devicePixelRatio is below 1', () => {
+  const renderer = createMockRenderer(0.25);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.085, 1400);
+
+  const { post, bloomPass, setSize } = createPostProcessing(renderer, scene, camera);
+  setSize(1440, 900);
+
+  assert.equal(post.renderTarget1.width, 360);
+  assert.equal(post.renderTarget1.height, 225);
+  assert.equal(bloomPass.renderTargetBright.width, 180);
+  assert.equal(bloomPass.renderTargetBright.height, 113);
+});
