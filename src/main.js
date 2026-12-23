@@ -3945,6 +3945,12 @@ function initVoiceForConnection(connection) {
       voice.setMode(savedMicMode);
       voice.setQuietMode(quietMode);
       voice.setBlockedPeers(blockedPeers);
+      if (self) {
+        voice.updateSpatial(
+          { x: self.x, north: self.north, floor: self.floor, yaw: world?.yaw ?? 0 },
+          others,
+        );
+      }
       if (voiceMuted && !voice.muted) voice.toggleMute();
       if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
       if (savedSpeakerDeviceId) {
@@ -5118,6 +5124,8 @@ function tick(time) {
     world,
     districtMap,
     cocoAudio,
+    voice,
+    others,
     applyContinuousLook,
     walk,
     shouldCheckInteractions: (now) => {
