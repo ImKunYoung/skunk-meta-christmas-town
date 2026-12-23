@@ -40,7 +40,11 @@ import {
   parseGraphicsPreset,
   resolveGraphicsSettings,
 } from './graphics.js';
-import { createHudOverlayManager, createShortcutDispatcher } from './hud-controls.js';
+import {
+  applyVoiceStateUpdate,
+  createHudOverlayManager,
+  createShortcutDispatcher,
+} from './hud-controls.js';
 import {
   getLocale,
   hasSpotLocale,
@@ -2749,27 +2753,18 @@ async function copyInviteLink() {
 }
 
 function applyVoiceState(id, mic, speaking) {
-  const nextMic = Boolean(mic);
-  const nextSpeaking = Boolean(nextMic && speaking);
-  if (self && self.id === id) {
-    if (self.mic === nextMic && self.speaking === nextSpeaking) return;
-    self.mic = nextMic;
-    self.speaking = nextSpeaking;
-    updatePresence();
-    return;
-  }
-  const peer = others.get(id);
-  if (!peer) return;
-  if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
-  peer.mic = nextMic;
-  peer.speaking = nextSpeaking;
-  const blocked = blockedPeers.has(id);
-  world.setVoice(id, {
-    mic: peer.mic,
-    speaking: peer.speaking && !blocked,
-    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
+  applyVoiceStateUpdate({
+    id,
+    mic,
+    speaking,
+    self,
+    others,
+    rosterRows,
+    world,
+    voice,
+    blockedPeers,
+    updateRosterRowVoice,
   });
-  updatePresence();
 }
 
 function updatePlace() {
@@ -3165,13 +3160,7 @@ function showMic(state, message = '', messageKey = null) {
   micButton.title = label;
   micLabel.textContent = label;
   if (self) {
-    const nextMic = state === 'on';
-    const nextSpeaking = nextMic ? Boolean(self.speaking) : false;
-    if (self.mic !== nextMic || self.speaking !== nextSpeaking) {
-      self.mic = nextMic;
-      self.speaking = nextSpeaking;
-      updatePresence();
-    }
+    applyVoiceState(self.id, state === 'on', self.speaking);
   }
   renderMicStatus();
   syncTouchPttUI();
@@ -3473,9 +3462,9 @@ function connectRoom(name, { isReconnect = false } = {}) {
           remote.floor = packet.floor;
           remote.angle = packet.angle;
           scheduleRosterRefresh();
+          districtMap?.markVisitorDirty(packet.id);
         }
         world.update(packet);
-        districtMap?.syncVisitors();
         break;
       }
       case 'moves': {
@@ -4402,6 +4391,7 @@ function tick(time) {
   if (self) {
     applyContinuousLook(dt);
     walk(dt, time);
+    districtMap?.flushVisitorMoves();
     if (time - lastInteractionCheck >= 150) {
       lastInteractionCheck = time;
       checkInteractions();
