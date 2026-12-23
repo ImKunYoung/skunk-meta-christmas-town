@@ -16,11 +16,31 @@ import {
   spots,
   WALK_SPEED,
 } from '../shared/navigation.js';
+import {
+  applyRoomParam,
+  DEFAULT_ROOM_ID,
+  isAutoOverflowRoom,
+  isOverflowRoomId,
+  normalizeRoomId,
+  parseRoomSearch,
+} from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
+import {
+  CAMERA_STORAGE_KEYS,
+  clampLookSensitivity,
+  parseSavedInvertY,
+  parseSavedLookSensitivity,
+} from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
-import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
+import {
+  buildMapGeometry,
+  createDistrictMap,
+  matchesSearchFields,
+  normalizeSearchQuery,
+  renderBaseMapPaths,
+} from './district-map.js';
 import {
   GRAPHICS_STORAGE_KEYS,
   parseGraphicsBloom,
@@ -75,8 +95,21 @@ const joinButtonLabel = get('join-button-label');
 const entryCopy = get('entry-copy');
 const invitePreview = get('invite-preview');
 const inviteDestination = get('invite-destination');
+const roomStatusDot = get('room-status-dot');
+const roomCurrentLabel = get('room-current-label');
+const roomOccupancyCount = get('room-occupancy-count');
+const roomOverflowNotice = get('room-overflow-notice');
+const roomTotalMeta = get('room-total-meta');
+const roomList = get('room-list');
+const roomSlugInput = get('room-slug-input');
+const roomSlugApply = get('room-slug-apply');
+const roomSlugError = get('room-slug-error');
+const hudRoomBadge = get('hud-room-badge');
 const visitorName = get('visitor-name');
 const roster = get('roster');
+const rosterSearchInput = get('roster-search');
+const rosterSearchClear = get('roster-search-clear');
+const rosterEmpty = get('roster-empty');
 const presenceCard = roster.closest('details');
 const presenceSummary = presenceCard?.querySelector('summary') ?? null;
 const presence = get('presence-count');
@@ -140,6 +173,11 @@ const audioLabel = get('audio-label');
 const voiceButton = get('voice-toggle');
 const voiceLabel = get('voice-label');
 const voiceRangeHint = get('voice-range-hint');
+const quietButton = get('quiet-toggle');
+const quietLabel = get('quiet-label');
+const settingsQuietButton = get('settings-quiet-toggle');
+const settingsQuietLabel = get('settings-quiet-label');
+const quietRosterHint = get('quiet-roster-hint');
 const shortcutsButton = get('shortcuts-toggle');
 const shortcutsLabel = get('shortcuts-label');
 const walkHint = get('walk-hint');
@@ -152,10 +190,22 @@ const audioSettings = get('audio-settings');
 const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
+const micTestToggle = get('mic-test-toggle');
+const micTestLabel = get('mic-test-label');
+const micLevelMeter = get('mic-level-meter');
+const micLevelFill = get('mic-level-fill');
+const micTestStatus = get('mic-test-status');
+const speakerDeviceSelect = get('speaker-device');
+const speakerTestButton = get('speaker-test');
+const speakerUnsupported = get('speaker-unsupported');
+const speakerStatus = get('speaker-status');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
+const lookSensitivityInput = get('look-sensitivity');
+const lookSensitivityValue = get('look-sensitivity-value');
+const invertYInput = get('invert-y');
 const graphicsPresetSelect = get('graphics-preset');
 const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
@@ -188,6 +238,8 @@ const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
 const keys = new Set();
 const others = new Map();
 const rosterRows = new Map();
+const blockedPeers = new Set();
+let quietMode = false;
 const discoveredSpots = new Set();
 const triggeredEvents = new Set();
 const eventCooldowns = new Map();
@@ -235,6 +287,7 @@ const AUDIO_STORAGE_KEYS = {
   musicVolume: 'coco.musicVolume',
   voiceVolume: 'coco.voiceVolume',
   micDeviceId: 'coco.micDeviceId',
+  speakerDeviceId: 'coco.speakerDeviceId',
   micMode: 'coco.micMode',
 };
 
@@ -266,7 +319,10 @@ function parseSavedMicMode(raw) {
 const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
+let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
+let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
 const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
 let graphicsSettings = resolveGraphicsSettings({
   preset: savedGraphicsPreset,
@@ -279,6 +335,11 @@ let self;
 let micState = 'off';
 let micMessage = '';
 let micMessageKey = null;
+let micTestState = 'off';
+let micTestMessage = '';
+let micTestMessageKey = null;
+let speakerStatusKey = null;
+let speakerTestTimer;
 let voiceBlocked = false;
 let dirty = false;
 let positionDirty = false;
@@ -325,6 +386,16 @@ let worldLoaded = false;
 let districtLoaded = false;
 let loadingDistrict = false;
 let pendingInvite = parseInviteSearch(window.location.search);
+const initialRoomSearch = parseRoomSearch(window.location.search);
+let activeRoomId = initialRoomSearch.roomId ?? DEFAULT_ROOM_ID;
+let invalidRoomUrlNotice = initialRoomSearch.invalid;
+let requestedRoomOnJoin = activeRoomId;
+let roomSummary = null;
+let roomFetchFailed = false;
+let roomPollTimer = null;
+let roomPollToken = 0;
+const ROOM_POLL_INTERVAL_MS = 5_000;
+const ROOM_POLL_RETRY_MS = 15_000;
 let rosterRefreshTimer = null;
 let lastRosterRefresh = 0;
 
@@ -399,6 +470,7 @@ function clearChatTarget() {
 }
 
 function startDirectMessage(id) {
+  if (blockedPeers.has(id)) return;
   const target = others.get(id);
   if (!target) return;
   setChatTarget(target);
@@ -459,6 +531,15 @@ function applyLocale() {
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
+  if (speakerDeviceSelect.options[0]?.value === '') {
+    speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
+  }
+  renderMicTestUI();
+  renderSpeakerStatus();
+  speakerTestButton.textContent =
+    speakerTestButton.dataset.state === 'playing'
+      ? t('hud.speakerTestPlaying')
+      : t('hud.speakerTest');
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
@@ -466,6 +547,7 @@ function applyLocale() {
   updateMotionButton();
   updateAudioButton();
   updateVoiceButton();
+  updateQuietModeUI();
   updateCameraUI();
   updatePhotoUI();
   updateTouchModeButton();
@@ -496,6 +578,227 @@ function applyLocale() {
   districtMap?.refreshLocale?.();
   world?.refreshLocale?.();
   updateInvitePreview();
+  renderRoomOccupancy();
+  updateHudRoomBadge();
+  if (!roomSlugError.hidden) {
+    roomSlugError.textContent = t('room.customInvalid');
+  }
+}
+
+function formatRoomName(roomId) {
+  if (!roomId || roomId === DEFAULT_ROOM_ID) return t('room.mainName');
+  if (isOverflowRoomId(roomId)) {
+    return t('room.overflowName', { index: roomId.slice(5) });
+  }
+  return t('room.customName', { room: roomId });
+}
+
+function syncRoomUrl(roomId) {
+  try {
+    window.history.replaceState(null, '', applyRoomParam(window.location.href, roomId));
+  } catch {
+    // Ignore history errors in restricted browsing contexts.
+  }
+}
+
+function updateHudRoomBadge() {
+  if (!hudRoomBadge) return;
+  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
+    hudRoomBadge.textContent = t('room.hudBadge', { room: formatRoomName(activeRoomId) });
+    hudRoomBadge.hidden = false;
+  } else {
+    hudRoomBadge.hidden = true;
+  }
+}
+
+function findNextOpenOverflowRoom(summary) {
+  if (!summary) return null;
+  const byId = new Map(summary.rooms.map((r) => [r.id, r]));
+  const maxSearch = (summary.maxRooms ?? 8) + 16;
+  for (let n = 2; n <= maxSearch; n++) {
+    const id = `${DEFAULT_ROOM_ID}-${n}`;
+    const existing = byId.get(id);
+    if (existing) {
+      if (existing.players < existing.capacity) return existing;
+      continue;
+    }
+    if (summary.rooms.length < (summary.maxRooms ?? 8)) {
+      return { id, players: 0, capacity: summary.capacityPerRoom ?? 24, isOverflow: true };
+    }
+  }
+  return null;
+}
+
+function selectRoom(nextRoomId) {
+  if (!nextRoomId) return;
+  activeRoomId = nextRoomId;
+  invalidRoomUrlNotice = false;
+  roomSlugError.hidden = true;
+  syncRoomUrl(activeRoomId);
+  renderRoomOccupancy();
+}
+
+function renderRoomOccupancy() {
+  if (!roomCurrentLabel || !roomOccupancyCount) return;
+  roomCurrentLabel.textContent = formatRoomName(activeRoomId);
+  if (!roomSummary) {
+    roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
+    roomStatusDot.dataset.state = 'open';
+    if (invalidRoomUrlNotice) {
+      roomOverflowNotice.textContent = t('room.invalidUrlNotice');
+      roomOverflowNotice.classList.add('is-warning');
+      roomOverflowNotice.hidden = false;
+    } else {
+      roomOverflowNotice.hidden = true;
+    }
+    roomTotalMeta.hidden = true;
+    return;
+  }
+
+  const capacity = roomSummary.capacityPerRoom ?? 24;
+  const byId = new Map(roomSummary.rooms.map((r) => [r.id, r]));
+  const current = byId.get(activeRoomId) ?? {
+    id: activeRoomId,
+    players: 0,
+    capacity,
+    isOverflow: isOverflowRoomId(activeRoomId),
+  };
+  roomOccupancyCount.textContent = t('room.occupancyOnline', {
+    players: current.players,
+    capacity: current.capacity,
+  });
+
+  if (current.players >= current.capacity) {
+    roomStatusDot.dataset.state = 'full';
+  } else if (current.players >= Math.ceil(current.capacity * 0.75)) {
+    roomStatusDot.dataset.state = 'busy';
+  } else {
+    roomStatusDot.dataset.state = 'open';
+  }
+
+  let nextOverflow = null;
+  if (invalidRoomUrlNotice) {
+    roomOverflowNotice.textContent = t('room.invalidUrlNotice');
+    roomOverflowNotice.classList.add('is-warning');
+    roomOverflowNotice.hidden = false;
+  } else if (current.players >= current.capacity) {
+    if (isAutoOverflowRoom(activeRoomId)) {
+      nextOverflow = findNextOpenOverflowRoom(roomSummary);
+      if (nextOverflow) {
+        roomOverflowNotice.textContent = t('room.overflowAutoNotice', {
+          room: formatRoomName(activeRoomId),
+          players: current.players,
+          capacity: current.capacity,
+          next: formatRoomName(nextOverflow.id),
+          nextPlayers: nextOverflow.players,
+        });
+        roomOverflowNotice.classList.remove('is-warning');
+        roomOverflowNotice.hidden = false;
+      } else {
+        roomOverflowNotice.textContent = t('room.allFullNotice', {
+          total: roomSummary.totalPlayers,
+        });
+        roomOverflowNotice.classList.add('is-warning');
+        roomOverflowNotice.hidden = false;
+      }
+    } else {
+      roomOverflowNotice.textContent = t('room.customFullNotice', {
+        room: formatRoomName(activeRoomId),
+        players: current.players,
+        capacity: current.capacity,
+      });
+      roomOverflowNotice.classList.add('is-warning');
+      roomOverflowNotice.hidden = false;
+    }
+  } else {
+    roomOverflowNotice.hidden = true;
+  }
+
+  if (roomSummary.rooms.length > 1) {
+    roomTotalMeta.textContent = t('room.totalOnline', {
+      total: roomSummary.totalPlayers,
+      rooms: roomSummary.rooms.length,
+    });
+    roomTotalMeta.hidden = false;
+  } else {
+    roomTotalMeta.hidden = true;
+  }
+
+  const chipRooms = [...roomSummary.rooms];
+  if (!byId.has(activeRoomId)) {
+    chipRooms.push(current);
+  }
+  if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
+    chipRooms.push(nextOverflow);
+  }
+  roomList.replaceChildren();
+  for (const r of chipRooms) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'room-chip';
+    if (r.id === activeRoomId) chip.classList.add('is-active');
+    if (r.players >= r.capacity) chip.classList.add('is-full');
+    chip.setAttribute('aria-pressed', String(r.id === activeRoomId));
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = formatRoomName(r.id);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'room-chip-count';
+    countSpan.textContent =
+      r.players >= r.capacity
+        ? `${r.players}/${r.capacity} · ${t('room.chipFull')}`
+        : `${r.players}/${r.capacity}`;
+    chip.append(labelSpan, countSpan);
+    chip.addEventListener('click', () => selectRoom(r.id));
+    roomList.append(chip);
+  }
+}
+
+async function fetchRoomOccupancy() {
+  if (self || arrival.hidden) return;
+  try {
+    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+    roomSummary = data;
+    roomFetchFailed = false;
+  } catch {
+    roomFetchFailed = true;
+  }
+  renderRoomOccupancy();
+}
+
+function stopOccupancyPolling() {
+  roomPollToken += 1;
+  if (roomPollTimer !== null) {
+    clearTimeout(roomPollTimer);
+    roomPollTimer = null;
+  }
+}
+
+function scheduleOccupancyPoll(delayMs, token) {
+  if (token !== roomPollToken || self || arrival.hidden) return;
+  roomPollTimer = setTimeout(() => {
+    roomPollTimer = null;
+    if (token !== roomPollToken || self || arrival.hidden) return;
+    void pollRoomOccupancy(token);
+  }, delayMs);
+}
+
+async function pollRoomOccupancy(token) {
+  await fetchRoomOccupancy();
+  if (token !== roomPollToken || self || arrival.hidden) return;
+  scheduleOccupancyPoll(roomFetchFailed ? ROOM_POLL_RETRY_MS : ROOM_POLL_INTERVAL_MS, token);
+}
+
+function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_INTERVAL_MS } = {}) {
+  stopOccupancyPolling();
+  const token = roomPollToken;
+  if (immediate) {
+    void pollRoomOccupancy(token);
+  } else {
+    scheduleOccupancyPoll(initialDelayMs, token);
+  }
 }
 
 function resolveInvitePreview(invite) {
@@ -661,6 +964,13 @@ function syncVolumeControls() {
   micModeSelect.value = savedMicMode;
 }
 
+function syncCameraControls() {
+  const pct = Math.round(lookSensitivity * 100);
+  if (lookSensitivityInput) lookSensitivityInput.value = String(pct);
+  if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+  if (invertYInput) invertYInput.checked = invertY;
+}
+
 let touchPttPointerId = null;
 
 function syncMicModeOptionLabel() {
@@ -708,6 +1018,74 @@ function updateMicHint() {
   micHint.append(kbdV, document.createTextNode(` ${t('controls.mute')}`));
 }
 
+function renderMicLevel(level) {
+  const pct = Math.round(Math.max(0, Math.min(1, Number(level) || 0)) * 100);
+  micLevelFill.style.width = `${pct}%`;
+  micLevelMeter.setAttribute('aria-valuenow', String(pct));
+}
+
+function renderMicTestUI() {
+  const active = micTestState === 'on';
+  const pending = micTestState === 'pending';
+  micTestToggle.dataset.state = micTestState;
+  micTestToggle.setAttribute('aria-pressed', String(active));
+  micTestLabel.textContent = pending
+    ? t('hud.micTestPending')
+    : active
+      ? t('hud.micTestStop')
+      : t('hud.micTestStart');
+  const noteText = micTestMessageKey
+    ? t(micTestMessageKey)
+    : micTestMessage || (active ? t('hud.micTestActive') : '');
+  if (!noteText) {
+    micTestStatus.hidden = true;
+    micTestStatus.textContent = '';
+    delete micTestStatus.dataset.tone;
+    return;
+  }
+  micTestStatus.hidden = false;
+  micTestStatus.dataset.tone = active ? 'active' : 'error';
+  micTestStatus.textContent = noteText;
+}
+
+function renderSpeakerStatus() {
+  if (!speakerStatusKey) {
+    speakerStatus.hidden = true;
+    speakerStatus.textContent = '';
+    delete speakerStatus.dataset.tone;
+    return;
+  }
+  speakerStatus.hidden = false;
+  speakerStatus.dataset.tone = 'warning';
+  speakerStatus.textContent = t(speakerStatusKey);
+}
+
+async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
+  const nextId = typeof deviceId === 'string' ? deviceId : '';
+  const [parkResult, voiceResult] = await Promise.all([
+    cocoAudio.setOutputDevice(nextId),
+    voice ? voice.setOutputDevice(nextId) : Promise.resolve(null),
+  ]);
+  const fellBack = Boolean(parkResult?.fallback || voiceResult?.fallback);
+  if (fellBack) {
+    savedSpeakerDeviceId = '';
+    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, '');
+    if (parkResult?.supported && parkResult.deviceId) {
+      await cocoAudio.setOutputDevice('');
+    }
+    if (voice && voiceResult?.supported && voiceResult.deviceId) {
+      await voice.setOutputDevice('');
+    }
+    speakerDeviceSelect.value = '';
+    speakerStatusKey = notifyFallback ? 'hud.speakerFallback' : null;
+  } else {
+    savedSpeakerDeviceId = nextId;
+    writeStorage(AUDIO_STORAGE_KEYS.speakerDeviceId, savedSpeakerDeviceId);
+    speakerStatusKey = null;
+  }
+  renderSpeakerStatus();
+}
+
 async function refreshMicDevices() {
   if (!voice) return;
   const devices = await voice.listInputDevices();
@@ -727,21 +1105,147 @@ async function refreshMicDevices() {
   }
 }
 
+async function refreshOutputDevices() {
+  const supported = Boolean(voice ? voice.supportsOutputDevice : cocoAudio.supportsOutputDevice);
+  speakerDeviceSelect.hidden = !supported;
+  speakerUnsupported.hidden = supported;
+  if (!supported || !voice) return;
+  const devices = await voice.listOutputDevices();
+  const options = [new Option(t('hud.defaultSpeaker'), '')];
+  const seen = new Set(['', 'default']);
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    options.push(new Option(device.label, device.deviceId));
+  }
+  speakerDeviceSelect.replaceChildren(...options);
+  const activeId = voice.outputDeviceId || savedSpeakerDeviceId;
+  if (activeId && seen.has(activeId)) {
+    speakerDeviceSelect.value = activeId;
+  } else {
+    speakerDeviceSelect.value = '';
+  }
+}
+
+async function refreshAudioDevices() {
+  await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
+}
+
 function syncGraphicsControls() {
   if (graphicsPresetSelect) graphicsPresetSelect.value = graphicsSettings.preset;
   if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
 }
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
+if (savedSpeakerDeviceId) {
+  void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
+}
+void refreshOutputDevices();
 syncVolumeControls();
+syncCameraControls();
 syncGraphicsControls();
 updateMicHint();
+renderMicTestUI();
+renderSpeakerStatus();
 
 function updateVoiceButton() {
   const on = !(voice?.muted ?? false);
   voiceButton.dataset.state = on ? 'on' : 'off';
   voiceButton.setAttribute('aria-pressed', String(on));
   voiceLabel.textContent = on ? t('hud.voiceOn') : t('hud.voiceOff');
+}
+
+function updateQuietModeUI() {
+  const on = Boolean(quietMode);
+  const state = on ? 'on' : 'off';
+  const ariaLabel = on ? t('hud.quietModeDisableAria') : t('hud.quietModeEnableAria');
+  if (quietButton) {
+    quietButton.dataset.state = state;
+    quietButton.setAttribute('aria-pressed', String(on));
+    quietButton.setAttribute('aria-label', ariaLabel);
+    quietButton.title = ariaLabel;
+  }
+  if (quietLabel) {
+    quietLabel.textContent = t('hud.quietMode');
+  }
+  if (settingsQuietButton) {
+    settingsQuietButton.dataset.state = state;
+    settingsQuietButton.setAttribute('aria-pressed', String(on));
+    settingsQuietButton.setAttribute('aria-label', ariaLabel);
+  }
+  if (settingsQuietLabel) {
+    settingsQuietLabel.textContent = on ? t('hud.quietModeOn') : t('hud.quietModeOff');
+  }
+  if (quietRosterHint) {
+    quietRosterHint.hidden = !on;
+    quietRosterHint.textContent = t('hud.quietRosterHint');
+  }
+}
+
+function setQuietMode(next, { syncServer = true, notify = true } = {}) {
+  const enabled = Boolean(next);
+  const changed = quietMode !== enabled;
+  quietMode = enabled;
+  if (self) self.quietMode = enabled;
+  voice?.setQuietMode?.(enabled);
+  world.setLocalQuietMode?.(enabled);
+  updateQuietModeUI();
+  if (self) updatePresence();
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'quiet_mode', enabled }));
+  }
+  if (notify && changed) {
+    const title = enabled ? t('quiet.toastOnTitle') : t('quiet.toastOffTitle');
+    const detail = enabled ? t('quiet.toastOnDetail') : t('quiet.toastOffDetail');
+    showToast(title, detail);
+    announcer.announcePolite(`${title}. ${detail}`);
+  }
+}
+
+function applyQuietState(id, enabled) {
+  const nextQuiet = Boolean(enabled);
+  if (self && self.id === id) {
+    if (self.quietMode === nextQuiet && quietMode === nextQuiet) return;
+    setQuietMode(nextQuiet, { syncServer: false, notify: false });
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  if (Boolean(peer.quietMode) === nextQuiet) return;
+  peer.quietMode = nextQuiet;
+  world.setQuietMode?.(id, nextQuiet);
+  updatePresence();
+}
+
+function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = {}) {
+  if (!id || (self && id === self.id)) return;
+  const blocked = Boolean(nextBlocked);
+  const changed = blockedPeers.has(id) !== blocked;
+  if (blocked) blockedPeers.add(id);
+  else blockedPeers.delete(id);
+  voice?.setPeerBlocked?.(id, blocked);
+  const peer = others.get(id);
+  if (blocked) {
+    world.clearBubble?.(id);
+    if (chatTarget && chatTarget.id === id) {
+      const targetName = peer?.name ?? chatTarget.name;
+      clearChatTarget();
+      showChatStatus(t('chat.recipientBlocked', { name: targetName }));
+    }
+  }
+  if (peer) syncVisitorMute(id);
+  if (syncServer && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
+  }
+  if (self) updatePresence();
+  if (notify && changed && peer) {
+    const title = blocked
+      ? t('block.toastBlockedTitle', { name: peer.name })
+      : t('block.toastUnblockedTitle', { name: peer.name });
+    const detail = blocked ? t('block.toastBlockedDetail') : t('block.toastUnblockedDetail');
+    showToast(title, detail);
+    announcer.announcePolite(title);
+  }
 }
 
 const MIC_RECOVERY_GUIDES = {
@@ -1542,6 +2046,9 @@ overlayManager.register('presence', {
   element: presenceCard,
   trigger: presenceSummary,
   isDetails: true,
+  onClose: () => {
+    clearRosterSearch();
+  },
 });
 
 overlayManager.register('audio-settings', {
@@ -1549,7 +2056,11 @@ overlayManager.register('audio-settings', {
   trigger: audioSettingsSummary,
   isDetails: true,
   onOpen: () => {
-    void refreshMicDevices();
+    void refreshAudioDevices();
+  },
+  onClose: () => {
+    voice?.stopTest();
+    renderMicLevel(0);
   },
 });
 
@@ -1643,12 +2154,27 @@ function locateVisitor(id) {
 function updateRosterRowVoice(row, player) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
+  const blocked = !own && blockedPeers.has(player.id);
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
-  const speaking = Boolean(micOn && player.speaking && !muted);
+  const quiet = Boolean(player.quietMode);
+  const speaking = Boolean(micOn && player.speaking && !muted && !blocked);
   row.item.dataset.mic = String(micOn);
   row.item.dataset.speaking = String(speaking);
   row.item.dataset.muted = String(muted);
-  if (muted) {
+  row.item.dataset.blocked = String(blocked);
+  row.item.dataset.quiet = String(quiet);
+  if (row.quietBadge) {
+    row.quietBadge.hidden = !quiet || blocked;
+    if (row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
+  }
+  if (row.blockedBadge) {
+    row.blockedBadge.hidden = !blocked;
+    row.blockedBadge.textContent = t('roster.blockedBadge');
+  }
+  if (blocked) {
+    row.voiceBadge.removeAttribute('aria-label');
+    row.voiceBadge.setAttribute('aria-hidden', 'true');
+  } else if (muted) {
     row.voiceBadge.removeAttribute('aria-hidden');
     row.voiceBadge.setAttribute('aria-label', t('voice.mutedLocally'));
   } else if (speaking) {
@@ -1665,22 +2191,48 @@ function updateRosterRowVoice(row, player) {
     const label = muted
       ? t('hud.unmutePeerAria', { name: player.name })
       : t('hud.mutePeerAria', { name: player.name });
+    row.muteButton.hidden = blocked;
     row.muteButton.setAttribute('aria-pressed', String(muted));
     row.muteButton.setAttribute('aria-label', label);
     row.muteButton.title = label;
     row.muteButton.textContent = muted ? t('hud.unmutePeer') : t('hud.mutePeer');
   }
+  if (row.blockButton) {
+    const label = blocked
+      ? t('roster.unblockAria', { name: player.name })
+      : t('roster.blockAria', { name: player.name });
+    row.blockButton.setAttribute('aria-pressed', String(blocked));
+    row.blockButton.setAttribute('aria-label', label);
+    row.blockButton.title = label;
+    row.blockButton.textContent = blocked ? t('roster.unblock') : t('roster.block');
+  }
   if (row.locateBtn) {
+    row.locateBtn.hidden = blocked;
     row.locateBtn.textContent = t('hud.locate');
     row.locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
+  }
+  if (row.jumpBtn) {
+    row.jumpBtn.hidden = blocked;
+    row.jumpBtn.textContent = t('teleport.jumpTo');
+    row.jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
+  }
+  if (row.messageBtn) {
+    row.messageBtn.disabled = blocked;
+    row.messageBtn.textContent = t('roster.message');
+    row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
   }
 }
 
 function syncVisitorMute(id) {
   const peer = others.get(id);
   if (!peer) return;
-  const muted = Boolean(voice?.isPeerMuted?.(id));
-  world.setVoice(id, { mic: Boolean(peer.mic), speaking: Boolean(peer.speaking), muted });
+  const blocked = blockedPeers.has(id);
+  const muted = Boolean(voice?.isPeerMuted?.(id)) || blocked;
+  world.setVoice(id, {
+    mic: Boolean(peer.mic),
+    speaking: Boolean(peer.speaking && !blocked),
+    muted,
+  });
   const row = rosterRows.get(id);
   if (row) updateRosterRowVoice(row, peer);
 }
@@ -1691,6 +2243,9 @@ function visitorRow(player, own) {
   item.dataset.playerId = player.id;
   if (own) item.dataset.own = 'true';
 
+  const mainRow = document.createElement('div');
+  mainRow.className = 'roster-main';
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'roster-btn';
@@ -1699,13 +2254,26 @@ function visitorRow(player, own) {
   dot.style.setProperty('--avatar-color', player.color);
   const info = document.createElement('span');
   info.className = 'roster-info';
+  const nameRow = document.createElement('span');
+  nameRow.className = 'roster-name-row';
   const nameEl = document.createElement('span');
   nameEl.className = 'roster-name';
   nameEl.textContent = `${player.name}${own ? t('hud.youSuffix') : ''}`;
+  nameRow.append(nameEl);
+
+  let blockedBadge = null;
+  if (!own) {
+    blockedBadge = document.createElement('span');
+    blockedBadge.className = 'roster-blocked-badge';
+    blockedBadge.textContent = t('roster.blockedBadge');
+    blockedBadge.hidden = true;
+    nameRow.append(blockedBadge);
+  }
+
   const areaEl = document.createElement('span');
   areaEl.className = 'roster-district';
   areaEl.textContent = areaFor(player, own);
-  info.append(nameEl, areaEl);
+  info.append(nameRow, areaEl);
   btn.append(dot, info);
   btn.addEventListener('click', () => {
     overlayManager.open('district-map', {
@@ -1715,6 +2283,13 @@ function visitorRow(player, own) {
     });
   });
 
+  const quietBadge = document.createElement('span');
+  quietBadge.className = 'roster-quiet-badge';
+  quietBadge.hidden = true;
+  const quietBadgeText = document.createElement('span');
+  quietBadgeText.textContent = t('hud.quietBadge');
+  quietBadge.append(voiceBadgeIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
+
   const voiceBadge = document.createElement('span');
   voiceBadge.className = 'roster-voice';
   voiceBadge.append(
@@ -1722,19 +2297,31 @@ function visitorRow(player, own) {
     voiceBadgeIcon('icon-speaking', 'voice-icon-speaking'),
   );
 
-  item.append(btn, voiceBadge);
+  mainRow.append(btn, quietBadge, voiceBadge);
+  item.append(mainRow);
 
   let muteButton = null;
+  let blockButton = null;
   let locateBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
   if (!own) {
+    const actions = document.createElement('div');
+    actions.className = 'roster-actions';
+
     muteButton = document.createElement('button');
     muteButton.type = 'button';
     muteButton.className = 'roster-mute';
     muteButton.addEventListener('click', () => {
       voice?.togglePeerMuted?.(player.id);
       syncVisitorMute(player.id);
+    });
+
+    blockButton = document.createElement('button');
+    blockButton.type = 'button';
+    blockButton.className = 'roster-block';
+    blockButton.addEventListener('click', () => {
+      setPeerBlocked(player.id, !blockedPeers.has(player.id));
     });
 
     locateBtn = document.createElement('button');
@@ -1761,9 +2348,23 @@ function visitorRow(player, own) {
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
-    item.append(muteButton, locateBtn, jumpBtn, messageBtn);
+    actions.append(muteButton, blockButton, locateBtn, jumpBtn, messageBtn);
+    item.append(actions);
   }
-  const row = { item, nameEl, areaEl, voiceBadge, muteButton, locateBtn, jumpBtn, messageBtn };
+  const row = {
+    item,
+    nameEl,
+    areaEl,
+    voiceBadge,
+    quietBadge,
+    quietBadgeText,
+    blockedBadge,
+    muteButton,
+    blockButton,
+    locateBtn,
+    jumpBtn,
+    messageBtn,
+  };
   updateRosterRowVoice(row, player);
   return row;
 }
@@ -1775,6 +2376,58 @@ function updateRosterRowArea(player, own = false, resolvedArea = undefined) {
   if (row.areaEl.textContent !== nextArea) row.areaEl.textContent = nextArea;
 }
 
+let rosterQuery = '';
+
+function applyRosterFilter() {
+  const normalized = normalizeSearchQuery(rosterQuery);
+  if (rosterSearchClear) rosterSearchClear.hidden = normalized.length === 0;
+  let visibleCount = 0;
+  for (const [id, row] of rosterRows) {
+    const player = id === self?.id ? self : others.get(id);
+    const rawDistrict = player ? districtOf(player.x, player.north, player.floor) : '';
+    const enRegion = rawDistrict ? localizeRegion(rawDistrict, 'en') : null;
+    const koRegion = rawDistrict ? localizeRegion(rawDistrict, 'ko') : null;
+    const matched = matchesSearchFields(normalized, [
+      player?.name,
+      row.nameEl.textContent,
+      row.areaEl.textContent,
+      rawDistrict,
+      enRegion?.location,
+      enRegion?.caption,
+      koRegion?.location,
+      koRegion?.caption,
+    ]);
+    row.item.hidden = !matched;
+    if (matched) visibleCount += 1;
+  }
+  if (rosterEmpty) {
+    rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
+  }
+}
+
+function clearRosterSearch() {
+  rosterQuery = '';
+  if (rosterSearchInput) rosterSearchInput.value = '';
+  applyRosterFilter();
+}
+
+rosterSearchInput?.addEventListener('input', () => {
+  rosterQuery = rosterSearchInput.value;
+  applyRosterFilter();
+});
+rosterSearchInput?.addEventListener('focus', clearInput);
+rosterSearchInput?.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && normalizeSearchQuery(rosterQuery)) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearRosterSearch();
+  }
+});
+rosterSearchClear?.addEventListener('click', () => {
+  clearRosterSearch();
+  rosterSearchInput?.focus();
+});
+
 function refreshRosterAreas() {
   rosterRefreshTimer = null;
   lastRosterRefresh = performance.now();
@@ -1782,6 +2435,7 @@ function refreshRosterAreas() {
   for (const player of others.values()) {
     updateRosterRowArea(player, false);
   }
+  applyRosterFilter();
 }
 
 function scheduleRosterRefresh() {
@@ -1848,6 +2502,7 @@ function updatePresence({ syncMap = true } = {}) {
       }
     }
   }
+  applyRosterFilter();
   if (syncMap) districtMap.syncVisitors();
 }
 
@@ -1857,6 +2512,7 @@ async function copyInviteLink() {
     ? buildInviteUrl({
         origin: window.location.origin,
         pathname: window.location.pathname,
+        roomId: activeRoomId,
         hostId: self.id,
         x: self.x,
         north: self.north,
@@ -1910,10 +2566,11 @@ function applyVoiceState(id, mic, speaking) {
   if (peer.mic === nextMic && peer.speaking === nextSpeaking) return;
   peer.mic = nextMic;
   peer.speaking = nextSpeaking;
+  const blocked = blockedPeers.has(id);
   world.setVoice(id, {
     mic: peer.mic,
-    speaking: peer.speaking,
-    muted: Boolean(voice?.isPeerMuted?.(id)),
+    speaking: peer.speaking && !blocked,
+    muted: Boolean(voice?.isPeerMuted?.(id)) || blocked,
   });
   updatePresence();
 }
@@ -2186,7 +2843,15 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
 }
 
 function arrive(packet, isReconnect = false) {
+  stopOccupancyPolling();
   resumeToken = packet.resumeToken ?? null;
+  const assignedRoomId =
+    typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : activeRoomId;
+  const autoOverflowed =
+    !isReconnect && requestedRoomOnJoin !== assignedRoomId && isOverflowRoomId(assignedRoomId);
+  activeRoomId = assignedRoomId;
+  syncRoomUrl(activeRoomId);
+  updateHudRoomBadge();
   setChatEnabled(true);
   if (isReconnect) {
     resetSessionState({ preserveCameraMode: true });
@@ -2202,18 +2867,44 @@ function arrive(packet, isReconnect = false) {
     setNavPadOpen(false);
   }
   self = packet.self;
+  quietMode = Boolean(self.quietMode);
+  blockedPeers.clear();
+  if (Array.isArray(packet.blockedIds)) {
+    for (const blockedId of packet.blockedIds) {
+      if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
+        blockedPeers.add(blockedId);
+      }
+    }
+  }
+  voice?.setQuietMode?.(quietMode);
+  voice?.setBlockedPeers?.(blockedPeers);
   world.setLocalPlayer(self);
+  world.setLocalQuietMode?.(quietMode);
+  updateQuietModeUI();
   updateCameraUI();
   updatePhotoUI();
   for (const player of packet.players) {
     others.set(player.id, player);
     world.add(player);
+    world.setQuietMode?.(player.id, Boolean(player.quietMode));
+    if (blockedPeers.has(player.id)) {
+      world.setVoice(player.id, {
+        mic: Boolean(player.mic),
+        speaking: false,
+        muted: true,
+      });
+    }
   }
-  if (isReconnect && chatTarget && !others.has(chatTarget.id)) {
+  if (
+    isReconnect &&
+    chatTarget &&
+    (!others.has(chatTarget.id) || blockedPeers.has(chatTarget.id))
+  ) {
     clearChatTarget();
   }
   if (Array.isArray(packet.history)) {
     for (const entry of packet.history) {
+      if (entry.id && blockedPeers.has(entry.id)) continue;
       const key = chatMessageKey(entry);
       if (renderedChatKeys.has(key)) continue;
       say(entry, { fromHistory: true });
@@ -2233,6 +2924,12 @@ function arrive(packet, isReconnect = false) {
       } catch {
         // Ignore history errors in restricted browsing contexts.
       }
+    }
+    if (autoOverflowed) {
+      showToast(
+        t('toast.overflowJoinedTitle', { room: formatRoomName(activeRoomId) }),
+        t('toast.overflowJoinedDetail'),
+      );
     }
     setChatOpen(!coarsePointer.matches);
     inviteCopy.before(motionButton);
@@ -2285,7 +2982,7 @@ function showMic(state, message = '', messageKey = null) {
       savedMicDeviceId = '';
       writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
     }
-    void refreshMicDevices();
+    void refreshAudioDevices();
   }
 }
 
@@ -2353,9 +3050,23 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceBlocked = false;
+  clearTimeout(speakerTestTimer);
+  speakerTestTimer = undefined;
+  delete speakerTestButton.dataset.state;
+  speakerTestButton.textContent = t('hud.speakerTest');
+  micTestState = 'off';
+  micTestMessage = '';
+  micTestMessageKey = null;
+  speakerStatusKey = null;
+  renderMicLevel(0);
+  renderMicTestUI();
+  renderSpeakerStatus();
+  quietMode = false;
+  blockedPeers.clear();
   micMessage = '';
   micMessageKey = null;
   updateVoiceButton();
+  updateQuietModeUI();
   renderMicStatus();
   sessionName = '';
   self = undefined;
@@ -2372,6 +3083,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastEmote = -Infinity;
   resetUnread();
   rosterRows.clear();
+  clearRosterSearch();
   districtMap.syncVisitors();
   roster.replaceChildren();
   chatInput.value = '';
@@ -2390,13 +3102,28 @@ function returnToLanding(statusKey, rawMessage = null) {
   entryButton.disabled = !worldLoaded;
   entryStatus.classList.remove('is-error');
   setEntryStatus(statusKey, rawMessage);
+  const serverUnavailable =
+    statusKey === 'status.connectionLost' || statusKey === 'status.unreachable';
+  if (serverUnavailable) {
+    roomSummary = null;
+    roomFetchFailed = true;
+    renderRoomOccupancy();
+    startOccupancyPolling({ immediate: false, initialDelayMs: ROOM_POLL_RETRY_MS });
+  } else {
+    startOccupancyPolling();
+  }
   visitorName.focus({ preventScroll: true });
 }
 
 function connectRoom(name, { isReconnect = false } = {}) {
-  const connection = new WebSocket(
-    new URL('/room', window.location.href).href.replace(/^http/, 'ws'),
-  );
+  if (!isReconnect) {
+    requestedRoomOnJoin = activeRoomId;
+  }
+  const wsUrl = new URL('/room', window.location.href);
+  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
+    wsUrl.searchParams.set('room', activeRoomId);
+  }
+  const connection = new WebSocket(wsUrl.href.replace(/^http/, 'ws'));
   connection.binaryType = 'arraybuffer';
   socket = connection;
   if (voice) {
@@ -2409,6 +3136,20 @@ function connectRoom(name, { isReconnect = false } = {}) {
       },
       onSpeaking(speaking) {
         if (self) applyVoiceState(self.id, self.mic, speaking);
+      },
+      onInputLevel: renderMicLevel,
+      onTestStateChange(state, message = '', messageKey = null) {
+        micTestState = state;
+        micTestMessage = message;
+        micTestMessageKey = messageKey;
+        renderMicTestUI();
+        if (state === 'on') {
+          if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+            savedMicDeviceId = '';
+            writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+          }
+          void refreshAudioDevices();
+        }
       },
       onPermissionChange(state) {
         if (state === 'granted' && micMessageKey === 'voice.denied') {
@@ -2424,7 +3165,10 @@ function connectRoom(name, { isReconnect = false } = {}) {
     voice.setVolume(voiceVolume);
     voice.setMode(savedMicMode);
     if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
-    void refreshMicDevices();
+    if (savedSpeakerDeviceId) {
+      void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
+    }
+    void refreshAudioDevices();
   }
   updateVoiceButton();
 
@@ -2479,6 +3223,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
       case 'join':
         others.set(packet.player.id, packet.player);
         world.add(packet.player);
+        world.setQuietMode?.(packet.player.id, Boolean(packet.player.quietMode));
+        if (blockedPeers.has(packet.player.id)) {
+          world.setVoice(packet.player.id, {
+            mic: Boolean(packet.player.mic),
+            speaking: false,
+            muted: true,
+          });
+        }
         updatePresence();
         break;
       case 'move': {
@@ -2516,6 +3268,14 @@ function connectRoom(name, { isReconnect = false } = {}) {
       }
       case 'voice':
         applyVoiceState(packet.id, packet.mic, packet.speaking);
+        break;
+      case 'quiet_mode':
+        applyQuietState(packet.id, packet.enabled);
+        break;
+      case 'block_peer':
+        if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
+          setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
+        }
         break;
       case 'leave': {
         voice?.forget(packet.id);
@@ -2590,6 +3350,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
           detail = t('teleport.cooldownDetail', { seconds });
         } else if (packet.reason === 'player_not_found') {
           detail = t('teleport.playerUnavailableDetail');
+        } else if (packet.reason === 'target_unavailable') {
+          detail = t('teleport.targetUnavailableDetail');
         } else if (packet.reason === 'target_in_transit') {
           detail = t('teleport.targetInTransitDetail');
         } else {
@@ -2599,9 +3361,11 @@ function connectRoom(name, { isReconnect = false } = {}) {
         break;
       }
       case 'chat':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         say(packet);
         break;
       case 'emote':
+        if (packet.id && blockedPeers.has(packet.id)) break;
         if (packet.id && self && packet.id === self.id) {
           world.triggerLocalEmote(packet.emote);
           if (world.cameraMode === 'third-person') {
@@ -2620,6 +3384,8 @@ function connectRoom(name, { isReconnect = false } = {}) {
         if (packet.code === 'recipient_offline') {
           clearChatTarget();
           showChatStatus(t('chat.recipientOffline'));
+        } else if (packet.code === 'recipient_unavailable') {
+          showChatStatus(t('chat.recipientUnavailable'));
         } else if (packet.message) {
           showChatStatus(packet.message);
         }
@@ -2664,6 +3430,15 @@ voiceButton.addEventListener('click', (event) => {
   updateVoiceButton();
   releaseHudFocus(event);
 });
+quietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+settingsQuietButton?.addEventListener('click', (event) => {
+  setQuietMode(!quietMode);
+  releaseHudFocus(event);
+});
+updateQuietModeUI();
 shortcutsButton.addEventListener('click', (event) => {
   setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
   releaseHudFocus(event);
@@ -2689,6 +3464,18 @@ voiceVolumeInput.addEventListener('input', () => {
   voiceVolumeValue.textContent = `${pct}%`;
   writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
 });
+lookSensitivityInput?.addEventListener('input', () => {
+  lookSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
+  world?.setLookConfig({ sensitivity: lookSensitivity });
+  const pct = Math.round(lookSensitivity * 100);
+  if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+  writeStorage(CAMERA_STORAGE_KEYS.lookSensitivity, String(lookSensitivity));
+});
+invertYInput?.addEventListener('change', () => {
+  invertY = Boolean(invertYInput.checked);
+  world?.setLookConfig({ invertY });
+  writeStorage(CAMERA_STORAGE_KEYS.invertY, String(invertY));
+});
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
@@ -2701,6 +3488,22 @@ micDeviceSelect.addEventListener('change', () => {
   savedMicDeviceId = micDeviceSelect.value;
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   void voice?.setInputDevice(savedMicDeviceId);
+});
+micTestToggle.addEventListener('click', () => {
+  void voice?.toggleTest();
+});
+speakerDeviceSelect.addEventListener('change', () => {
+  void applyOutputDevice(speakerDeviceSelect.value);
+});
+speakerTestButton.addEventListener('click', async () => {
+  clearTimeout(speakerTestTimer);
+  speakerTestButton.dataset.state = 'playing';
+  speakerTestButton.textContent = t('hud.speakerTestPlaying');
+  await cocoAudio.playTestTone();
+  speakerTestTimer = setTimeout(() => {
+    delete speakerTestButton.dataset.state;
+    speakerTestButton.textContent = t('hud.speakerTest');
+  }, 650);
 });
 graphicsPresetSelect?.addEventListener('change', () => {
   const preset = parseGraphicsPreset(graphicsPresetSelect.value);
@@ -2720,7 +3523,7 @@ graphicsBloomInput?.addEventListener('change', () => {
   world?.setGraphicsQuality(graphicsSettings);
 });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-  void refreshMicDevices();
+  void refreshAudioDevices();
 });
 motionButton.addEventListener('click', () => {
   motion.toggle();
@@ -3138,7 +3941,7 @@ function releaseLook() {
 }
 
 function applyTurn(dYaw, dPitch = 0) {
-  lookController.applyTurn(dYaw, dPitch);
+  lookController.applyTurn(dYaw * lookSensitivity, dPitch * lookSensitivity);
 }
 
 function resetCameraPitch() {
@@ -3337,8 +4140,8 @@ function applyContinuousLook(dt) {
     Number(keys.has('PageUp') || navInput.held.has('look-up')) -
     Number(keys.has('PageDown') || navInput.held.has('look-down'));
   lookController.flushFrame({
-    yawDelta: yawDir * HOLD_YAW_SPEED * dt,
-    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt,
+    yawDelta: yawDir * HOLD_YAW_SPEED * dt * lookSensitivity,
+    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt * lookSensitivity,
   });
 }
 
@@ -3495,6 +4298,7 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
+      world.setLookConfig({ sensitivity: lookSensitivity, invertY });
       world.setGraphicsQuality(graphicsSettings);
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
@@ -3543,8 +4347,28 @@ async function openDistrict() {
   }
 }
 
+function applyCustomRoomSlug() {
+  const normalized = normalizeRoomId(roomSlugInput.value);
+  if (!normalized) {
+    roomSlugError.textContent = t('room.customInvalid');
+    roomSlugError.hidden = false;
+    return;
+  }
+  roomSlugInput.value = normalized;
+  selectRoom(normalized);
+}
+
+roomSlugApply.addEventListener('click', applyCustomRoomSlug);
+roomSlugInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    applyCustomRoomSlug();
+  }
+});
+
 retryLoadButton.addEventListener('click', () => {
   void openDistrict();
 });
 
+startOccupancyPolling();
 void openDistrict();
