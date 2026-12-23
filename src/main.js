@@ -39,6 +39,7 @@ import {
 } from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { getFocusableWithin } from './focus.js';
+import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import {
   GRAPHICS_STORAGE_KEYS,
@@ -109,6 +110,8 @@ const roomStatusDot = get('room-status-dot');
 const roomCurrentLabel = get('room-current-label');
 const roomOccupancyCount = get('room-occupancy-count');
 const roomOverflowNotice = get('room-overflow-notice');
+const roomSwitcher = get('room-switcher');
+const roomSwitcherSummary = roomSwitcher?.querySelector('summary') ?? null;
 const roomTotalMeta = get('room-total-meta');
 const roomList = get('room-list');
 const roomSlugInput = get('room-slug-input');
@@ -762,7 +765,11 @@ function applyLocale() {
   renderRoomOccupancy();
   updateHudRoomBadge();
   if (!roomSlugError.hidden) {
-    roomSlugError.textContent = t('room.customInvalid');
+    setRoomSlugErrorState({
+      input: roomSlugInput,
+      errorEl: roomSlugError,
+      message: t('room.customInvalid'),
+    });
   }
 }
 
@@ -810,11 +817,19 @@ function findNextOpenOverflowRoom(summary) {
   return null;
 }
 
+const roomChipReconciler = createRoomChipReconciler({
+  roomList,
+  focusFallback: roomSwitcherSummary,
+  onSelect: selectRoom,
+  formatRoomName,
+  getFullLabel: () => t('room.chipFull'),
+});
+
 function selectRoom(nextRoomId) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
-  roomSlugError.hidden = true;
+  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
 }
@@ -912,26 +927,7 @@ function renderRoomOccupancy() {
   if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
     chipRooms.push(nextOverflow);
   }
-  roomList.replaceChildren();
-  for (const r of chipRooms) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'room-chip';
-    if (r.id === activeRoomId) chip.classList.add('is-active');
-    if (r.players >= r.capacity) chip.classList.add('is-full');
-    chip.setAttribute('aria-pressed', String(r.id === activeRoomId));
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = formatRoomName(r.id);
-    const countSpan = document.createElement('span');
-    countSpan.className = 'room-chip-count';
-    countSpan.textContent =
-      r.players >= r.capacity
-        ? `${r.players}/${r.capacity} · ${t('room.chipFull')}`
-        : `${r.players}/${r.capacity}`;
-    chip.append(labelSpan, countSpan);
-    chip.addEventListener('click', () => selectRoom(r.id));
-    roomList.append(chip);
-  }
+  roomChipReconciler.render(chipRooms, activeRoomId);
 }
 
 async function fetchRoomOccupancy() {
@@ -4858,8 +4854,11 @@ async function openDistrict() {
 function applyCustomRoomSlug() {
   const normalized = normalizeRoomId(roomSlugInput.value);
   if (!normalized) {
-    roomSlugError.textContent = t('room.customInvalid');
-    roomSlugError.hidden = false;
+    setRoomSlugErrorState({
+      input: roomSlugInput,
+      errorEl: roomSlugError,
+      message: t('room.customInvalid'),
+    });
     return;
   }
   roomSlugInput.value = normalized;
@@ -4867,6 +4866,11 @@ function applyCustomRoomSlug() {
 }
 
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
+roomSlugInput.addEventListener('input', () => {
+  if (!roomSlugError.hidden || roomSlugInput.hasAttribute('aria-invalid')) {
+    setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
+  }
+});
 roomSlugInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();
