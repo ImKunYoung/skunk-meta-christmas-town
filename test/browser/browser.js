@@ -258,13 +258,46 @@ async function assertHudLayout(page, width, height, touch) {
   }
 }
 
-async function walkToPrompt(page, { sprint = true } = {}) {
+async function walkToPrompt(page, { sprint = true, trigger = false } = {}) {
   // Walking (instead of sprinting) keeps the player beside the roaming guitarist long enough
-  // for slow software-rendered frames to inspect the prompt.
+  // for slow software-rendered frames to inspect the prompt. The guitarist keeps walking, so a
+  // separate visibility check and click can straddle the moment it steps out of range: check on
+  // the page's own animation frames and sample (and optionally trigger) the prompt in that
+  // same page task once it is on screen.
   if (sprint) await page.keyboard.down('Shift');
   await page.keyboard.down('ArrowUp');
   try {
-    await page.locator('#spot-action').waitFor({ state: 'visible', timeout: timeout * 4 });
+    return await page.evaluate(
+      ({ trigger, timeoutMs }) =>
+        new Promise((resolve) => {
+          const deadline = performance.now() + timeoutMs;
+          const check = () => {
+            const action = document.querySelector('#spot-action');
+            if (action && !action.hidden) {
+              const rect = (el) => {
+                const r = el.getBoundingClientRect();
+                return { x: r.x, y: r.y, width: r.width, height: r.height };
+              };
+              const sample = {
+                kbd: action.querySelectorAll('kbd').length,
+                action: rect(action),
+                panels: rect(document.querySelector('.side-panels')),
+                stick: rect(document.querySelector('.touch-controls')),
+              };
+              if (trigger) action.click();
+              resolve(sample);
+              return;
+            }
+            if (performance.now() >= deadline) {
+              resolve(null);
+              return;
+            }
+            requestAnimationFrame(check);
+          };
+          requestAnimationFrame(check);
+        }),
+      { trigger, timeoutMs: timeout * 4 },
+    );
   } finally {
     await page.keyboard.up('ArrowUp');
     if (sprint) await page.keyboard.up('Shift');
@@ -419,10 +452,16 @@ async function responsiveHud(mode = 'all') {
         'Expected visible .presence .chevron at 390x844',
       );
 
-      // Walk north on Marigold Bridge until Héctor's interaction prompt appears.
-      await walkToPrompt(page);
+      // Walk north on Marigold Bridge until Héctor's interaction prompt appears. The prompt is
+      // sampled and triggered in the same page task that sees it, so the roaming guitarist
+      // cannot step out of range in between.
+      const pointerPrompt = await walkToPrompt(page, { sprint: false, trigger: true });
+      assert.ok(
+        pointerPrompt,
+        'Expected the guitarist prompt while walking north on Marigold Bridge',
+      );
       assert.equal(
-        await page.locator('#spot-action kbd').count(),
+        pointerPrompt.kbd,
         1,
         'Expected <kbd>E</kbd> badge in #spot-action on pointer devices',
       );
@@ -437,8 +476,13 @@ async function responsiveHud(mode = 'all') {
           () =>
             new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );
-        if (await page.locator('#spot-action').isVisible()) {
-          await page.locator('#spot-action').click();
+        const clickedPrompt = await page.evaluate(() => {
+          const action = document.querySelector('#spot-action');
+          if (!action || action.hidden) return false;
+          action.click();
+          return true;
+        });
+        if (clickedPrompt) {
           await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
         }
         await assertHudLayout(page, width, height, false);
@@ -454,23 +498,9 @@ async function responsiveHud(mode = 'all') {
     try {
       const { page } = touchCtx;
       await joinVisitor(page, { name: 'Elena', readyTimeout: timeout });
-      await walkToPrompt(page, { sprint: false });
-      // Sample the prompt layout in one page call while it is on screen: the roaming guitarist
+      // Sample (and trigger) the prompt in the same page task that sees it: the roaming guitarist
       // can walk out of range after a few slow frames.
-      const touchPrompt = await page.evaluate(() => {
-        const action = document.querySelector('#spot-action');
-        if (!action || action.hidden) return null;
-        const rect = (el) => {
-          const r = el.getBoundingClientRect();
-          return { x: r.x, y: r.y, width: r.width, height: r.height };
-        };
-        return {
-          kbd: action.querySelectorAll('kbd').length,
-          action: rect(action),
-          panels: rect(document.querySelector('.side-panels')),
-          stick: rect(document.querySelector('.touch-controls')),
-        };
-      });
+      const touchPrompt = await walkToPrompt(page, { sprint: false, trigger: true });
       assert.ok(touchPrompt, 'Expected the touch prompt to be visible beside the guitarist');
       assert.equal(
         touchPrompt.kbd,
@@ -489,7 +519,6 @@ async function responsiveHud(mode = 'all') {
         `Expected #spot-action unobstructed by .touch-controls: ${JSON.stringify(actionBox)} vs ${JSON.stringify(stickBox)}`,
       );
 
-      await page.locator('#spot-action').tap();
       await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
 
       await assertHudLayout(page, 390, 844, true);
