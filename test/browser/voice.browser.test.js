@@ -406,8 +406,14 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     boxes.brand.right <= boxes.presence.left + 0.5,
     `brand (${boxes.brand.right}) overlaps presence (${boxes.presence.left})`,
   );
-  assert.ok(boxes.voice.right <= boxes.mic.left + 0.5, 'voice toggle overlaps mic toggle');
-  assert.ok(boxes.mic.right <= boxes.leave.left + 0.5, 'mic toggle overlaps leave button');
+  // Controls may wrap to a second row on narrow viewports, so check 2D overlap rather than x-order.
+  const overlaps = (a, b) =>
+    a.left < b.right - 0.5 &&
+    a.right > b.left + 0.5 &&
+    a.top < b.bottom - 0.5 &&
+    a.bottom > b.top + 0.5;
+  assert.ok(!overlaps(boxes.voice, boxes.mic), 'voice toggle overlaps mic toggle');
+  assert.ok(!overlaps(boxes.mic, boxes.leave), 'mic toggle overlaps leave button');
   assert.ok(
     boxes.leave.right <= 320.5,
     `leave button overflows 320px viewport (${boxes.leave.right})`,
