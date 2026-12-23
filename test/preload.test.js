@@ -263,10 +263,14 @@ test('src/main.js starts city preload before createWorld() and passes it to worl
   assert.ok(openDistrictMatch, 'expected openDistrict() in src/main.js');
   const body = openDistrictMatch[0];
   const preloadIdx = body.indexOf('preloadCity()');
-  const createWorldIdx = body.indexOf('createWorld(canvas, names)');
+  const createWorldIdx = body.indexOf('createWorld(canvas, names, graphicsSettings)');
   assert.ok(
     preloadIdx !== -1 && createWorldIdx !== -1 && preloadIdx < createWorldIdx,
-    'expected preloadCity() to run before createWorld(canvas, names)',
+    'expected preloadCity() to run before createWorld(canvas, names, graphicsSettings)',
+  );
+  assert.ok(
+    !body.includes('world.setGraphicsQuality(graphicsSettings)'),
+    'expected openDistrict() to pass graphicsSettings into createWorld() without a redundant setGraphicsQuality() call',
   );
   assert.match(body, /await world\.load\([^)]+\)/);
 });

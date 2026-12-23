@@ -1092,13 +1092,22 @@ export function createPostProcessing(renderer, scene, camera) {
   post.addPass(outputPass);
 
   function setSize(width, height) {
+    const pixelRatio = renderer.getPixelRatio();
+    post.setPixelRatio(pixelRatio);
     post.setSize(width, height);
     // Never upscale bloom above the drawing buffer (e.g. when devicePixelRatio < 1).
-    const bloomScale = Math.min(1, renderer.getPixelRatio());
+    const bloomScale = Math.min(1, pixelRatio);
     setBloomSize(width * bloomScale, height * bloomScale);
   }
 
-  return { post, renderPass, bloomPass, outputPass, setSize };
+  function dispose() {
+    post.dispose();
+    bloomPass.dispose();
+    outputPass.dispose();
+    renderPass.dispose?.();
+  }
+
+  return { post, renderPass, bloomPass, outputPass, setSize, dispose };
 }
 
 export function createWorld(canvas, names, initialGraphics) {
@@ -1222,8 +1231,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const accentGoal = new THREE.Vector3();
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
-  const postProcessing = createPostProcessing(renderer, scene, camera);
-  const { post } = postProcessing;
+  let postProcessing = null;
   const actors = createCharacterSystem(scene, names);
   let width = 1;
   let height = 1;
@@ -1234,9 +1242,23 @@ export function createWorld(canvas, names, initialGraphics) {
   let invertY = DEFAULT_INVERT_Y;
   let stationChimeCb = null;
 
+  function ensurePostProcessing() {
+    if (!postProcessing) {
+      postProcessing = createPostProcessing(renderer, scene, camera);
+      postProcessing.setSize(width, height);
+    }
+    return postProcessing;
+  }
+
+  function disposePostProcessing() {
+    if (!postProcessing) return;
+    postProcessing.dispose();
+    postProcessing = null;
+  }
+
   function renderScene(dt) {
     if (graphics.bloom) {
-      post.render(dt);
+      ensurePostProcessing().post.render(dt);
     } else {
       renderer.render(scene, camera);
     }
@@ -1250,7 +1272,12 @@ export function createWorld(canvas, names, initialGraphics) {
     height = nextHeight;
     if (contextLost) return;
     renderer.setSize(width, height, false);
-    postProcessing.setSize(width, height);
+    if (graphics.bloom) {
+      if (!postProcessing) {
+        postProcessing = createPostProcessing(renderer, scene, camera);
+      }
+      postProcessing.setSize(width, height);
+    }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     const pointScale = height * renderer.getPixelRatio() * 0.5;
@@ -1325,6 +1352,9 @@ export function createWorld(canvas, names, initialGraphics) {
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
       applyPixelRatio();
       applyParticleDensity();
+      if (!graphics.bloom) {
+        disposePostProcessing();
+      }
       resize();
       return { ...graphics };
     },
@@ -1399,7 +1429,7 @@ export function createWorld(canvas, names, initialGraphics) {
       if (contextLost) return Promise.resolve(null);
       renderer.info.reset();
       if (graphics.bloom) {
-        post.render(0);
+        ensurePostProcessing().post.render(0);
       } else {
         renderer.render(scene, camera);
       }
