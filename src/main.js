@@ -19,6 +19,12 @@ import {
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
 import { createCocoAudio } from './audio.js';
+import {
+  CAMERA_STORAGE_KEYS,
+  clampLookSensitivity,
+  parseSavedInvertY,
+  parseSavedLookSensitivity,
+} from './camera-settings.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { buildMapGeometry, createDistrictMap, renderBaseMapPaths } from './district-map.js';
 import {
@@ -161,6 +167,9 @@ const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
+const lookSensitivityInput = get('look-sensitivity');
+const lookSensitivityValue = get('look-sensitivity-value');
+const invertYInput = get('invert-y');
 const graphicsPresetSelect = get('graphics-preset');
 const graphicsBloomInput = get('graphics-bloom');
 const eventToast = get('event-toast');
@@ -274,6 +283,8 @@ const cocoAudio = createCocoAudio();
 let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
+let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
+let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
 const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
 let graphicsSettings = resolveGraphicsSettings({
   preset: savedGraphicsPreset,
@@ -670,6 +681,13 @@ function syncVolumeControls() {
   micModeSelect.value = savedMicMode;
 }
 
+function syncCameraControls() {
+  const pct = Math.round(lookSensitivity * 100);
+  if (lookSensitivityInput) lookSensitivityInput.value = String(pct);
+  if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+  if (invertYInput) invertYInput.checked = invertY;
+}
+
 let touchPttPointerId = null;
 
 function syncMicModeOptionLabel() {
@@ -743,6 +761,7 @@ function syncGraphicsControls() {
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 syncVolumeControls();
+syncCameraControls();
 syncGraphicsControls();
 updateMicHint();
 
@@ -2942,6 +2961,18 @@ voiceVolumeInput.addEventListener('input', () => {
   voiceVolumeValue.textContent = `${pct}%`;
   writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(voiceVolume));
 });
+lookSensitivityInput?.addEventListener('input', () => {
+  lookSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
+  world?.setLookConfig({ sensitivity: lookSensitivity });
+  const pct = Math.round(lookSensitivity * 100);
+  if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+  writeStorage(CAMERA_STORAGE_KEYS.lookSensitivity, String(lookSensitivity));
+});
+invertYInput?.addEventListener('change', () => {
+  invertY = Boolean(invertYInput.checked);
+  world?.setLookConfig({ invertY });
+  writeStorage(CAMERA_STORAGE_KEYS.invertY, String(invertY));
+});
 micModeSelect.addEventListener('change', () => {
   savedMicMode = parseSavedMicMode(micModeSelect.value);
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
@@ -3391,7 +3422,7 @@ function releaseLook() {
 }
 
 function applyTurn(dYaw, dPitch = 0) {
-  lookController.applyTurn(dYaw, dPitch);
+  lookController.applyTurn(dYaw * lookSensitivity, dPitch * lookSensitivity);
 }
 
 function resetCameraPitch() {
@@ -3590,8 +3621,8 @@ function applyContinuousLook(dt) {
     Number(keys.has('PageUp') || navInput.held.has('look-up')) -
     Number(keys.has('PageDown') || navInput.held.has('look-down'));
   lookController.flushFrame({
-    yawDelta: yawDir * HOLD_YAW_SPEED * dt,
-    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt,
+    yawDelta: yawDir * HOLD_YAW_SPEED * dt * lookSensitivity,
+    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt * lookSensitivity,
   });
 }
 
@@ -3748,6 +3779,7 @@ async function openDistrict() {
     districtPromise.catch(() => {});
     if (!world) {
       world = createWorld(canvas, names);
+      world.setLookConfig({ sensitivity: lookSensitivity, invertY });
       world.setGraphicsQuality(graphicsSettings);
       world.setContextHandlers({
         onContextLost: pauseRenderLoop,
