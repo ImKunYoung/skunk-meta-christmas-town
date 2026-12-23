@@ -53,6 +53,7 @@ import {
   createPhotoModeController,
   createSettingsTabsController,
   createShortcutDispatcher,
+  createSoloBannerController,
   syncToggleButton,
 } from './hud-controls.js';
 import {
@@ -134,8 +135,16 @@ const roster = get('roster');
 const rosterSearchInput = get('roster-search');
 const rosterSearchClear = get('roster-search-clear');
 const rosterEmpty = get('roster-empty');
-const presenceCard = roster.closest('details');
+const rosterSoloEmpty = get('roster-solo-empty');
+const rosterSoloInvite = get('roster-solo-invite');
+const rosterSoloMap = get('roster-solo-map');
+const presenceCard = get('presence-menu') ?? roster.closest('details');
 const presenceSummary = presenceCard?.querySelector('summary') ?? null;
+const hudInviteButton = get('hud-invite-btn');
+const soloWelcomeBanner = get('solo-welcome-banner');
+const soloWelcomeInvite = get('solo-welcome-invite');
+const soloWelcomeMap = get('solo-welcome-map');
+const soloWelcomeDismiss = get('solo-welcome-dismiss');
 const presence = get('presence-count');
 const presenceLabel = get('presence-label');
 const presenceDot = get('presence-dot');
@@ -2481,6 +2490,10 @@ const photoModeController = createPhotoModeController({
   },
 });
 
+const soloBannerController = createSoloBannerController({
+  element: soloWelcomeBanner,
+});
+
 overlayManager.register('presence', {
   element: presenceCard,
   trigger: presenceSummary,
@@ -3021,6 +3034,9 @@ function applyRosterFilter() {
   if (rosterEmpty) {
     rosterEmpty.hidden = visibleCount > 0 || rosterRows.size === 0;
   }
+  if (rosterSoloEmpty) {
+    rosterSoloEmpty.hidden = !self || others.size > 0 || normalized.length > 0;
+  }
   return { count: visibleCount, total: rosterRows.size };
 }
 
@@ -3117,6 +3133,7 @@ function updatePresence({ syncMap = true } = {}) {
     }
   }
   applyRosterFilter();
+  soloBannerController.syncPresence(others.size);
   if (syncMap) districtMap?.syncVisitors();
 }
 
@@ -3611,6 +3628,7 @@ function arrive(packet, isReconnect = false) {
     window.scrollTo(0, 0);
     updateAudioButton();
     hideConnectionBanner();
+    soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
     hudTitle.focus({ preventScroll: true });
   } else {
     showConnectionBanner(
@@ -3744,6 +3762,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   clearTimeout(selfEmoteTimer);
   eventToast.hidden = true;
   emoteSelfBadge.hidden = true;
+  soloBannerController.reset();
+  if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
   lastMessage = -Infinity;
   lastEmote = -Infinity;
   resetUnread();
@@ -4377,8 +4397,25 @@ navRunToggle.addEventListener('click', (event) => {
   setPadRun(!navInput.padRun);
   releaseHudFocus(event);
 });
-inviteCopy.addEventListener('click', (event) => {
+const handleInviteClick = (event) => {
   void copyInviteLink();
+  releaseHudFocus(event);
+};
+inviteCopy.addEventListener('click', handleInviteClick);
+hudInviteButton?.addEventListener('click', handleInviteClick);
+rosterSoloInvite?.addEventListener('click', handleInviteClick);
+soloWelcomeInvite?.addEventListener('click', handleInviteClick);
+rosterSoloMap?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  overlayManager.close('presence', { reason: 'programmatic', restoreFocus: false });
+  overlayManager.open('district-map', { opener: presenceSummary ?? mapToggle });
+});
+soloWelcomeMap?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  overlayManager.open('district-map', { opener: soloWelcomeMap });
+});
+soloWelcomeDismiss?.addEventListener('click', (event) => {
+  soloBannerController.dismiss();
   releaseHudFocus(event);
 });
 cameraButton.addEventListener('click', (event) => {

@@ -274,7 +274,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 14px; padding: 22px;
 }
-#hud button, #hud input, #hud select, #hud details, #hud .chat, #hud .mic-recovery, #hud .connection-banner, #hud .emote-bar, #hud .route, #hud .map-backdrop, #hud .map-modal, #hud .help-modal, #hud .nav-pad { pointer-events: auto; }
+#hud button, #hud input, #hud select, #hud details, #hud .chat, #hud .mic-recovery, #hud .solo-welcome-banner, #hud .connection-banner, #hud .emote-bar, #hud .route, #hud .map-backdrop, #hud .map-modal, #hud .help-modal, #hud .nav-pad { pointer-events: auto; }
 .plaque { background: var(--glass); border: 1px solid var(--edge); box-shadow: 0 5px 22px #0b082437; border-radius: 10px; }
 .hud-top {
   grid-row: 1; grid-column: 1 / -1; min-width: 0;
@@ -309,6 +309,15 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .presence-card { position: relative; }
 .presence-card summary { display: flex; gap: 6px; align-items: center; padding: 9px 12px; cursor: pointer; font-size: 12px; }
 .presence-card summary::-webkit-details-marker { display: none; }
+.hud-invite-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 12px; font-size: 12px; font-weight: 750; white-space: nowrap;
+  color: #2d1730; background: #edac70; border-color: #ffcf8f;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.hud-invite-btn:hover { background: #ffca88; border-color: #ffe0a8; color: #241126; }
+.hud-invite-btn:active { transform: scale(0.97); }
+.hud-invite-btn svg { width: 15px; height: 15px; flex: none; }
 .audio-quick-group { display: flex; align-items: center; gap: 5px; flex: none; }
 .online-dot {
   position: relative;
@@ -344,7 +353,7 @@ input::placeholder { color: #a993aa; opacity: 1; }
 }
 .chevron { color: var(--gold); align-self: center; }
 .roster-popover {
-  position: absolute; z-index: 3; top: 100%; right: 0; min-width: min(420px, calc(100vw - 24px)); max-width: min(468px, calc(100vw - 24px));
+  position: absolute; z-index: 3; top: 100%; left: 0; right: auto; min-width: min(380px, calc(100vw - 24px)); max-width: min(468px, calc(100vw - 24px));
   margin-top: 6px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--glass);
   box-shadow: 0 10px 28px #0b082480;
 }
@@ -421,6 +430,30 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .roster-search { margin-bottom: 7px; }
 .roster-search .search-field-input { padding: 6px 36px 6px 28px; font-size: 11.5px; }
 .roster-empty { margin: 8px 4px 4px; font-size: 11.5px; color: #b8a6c8; text-align: center; }
+.roster-solo-empty {
+  margin: 8px 0 4px; padding: 10px 11px; border-radius: 8px;
+  background: #140e20b8; border: 1px solid #f6ba7047;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.roster-solo-empty[hidden] { display: none; }
+.roster-solo-copy { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--dim); }
+.roster-solo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.roster-solo-actions button { flex: 1 1 auto; }
+.solo-btn-primary, .solo-btn-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 12px; border-radius: 999px; font-size: 11.5px; line-height: 1.25; white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.solo-btn-primary {
+  border: 1px solid #ffcf8f; background: #edac70; color: #2d1730; font-weight: 750;
+}
+.solo-btn-primary:hover { background: #ffca88; border-color: #ffe0a8; color: #241126; }
+.solo-btn-primary:active, .solo-btn-secondary:active { transform: scale(0.97); }
+.solo-btn-secondary {
+  border: 1px solid #f6ba7055; background: #140e20cc; color: var(--cream); font-weight: 650;
+}
+.solo-btn-secondary:hover { background: #2b1d3ee6; border-color: #ffcf87; color: #fff6e5; }
+.solo-btn-primary svg, .solo-btn-secondary svg { width: 14px; height: 14px; flex: none; }
 #roster {
   max-height: min(38vh, 300px); overflow-y: auto; overflow-x: hidden; padding: 0; margin: 0; list-style: none;
 }
@@ -702,6 +735,27 @@ input::placeholder { color: #a993aa; opacity: 1; }
   padding: 7px 11px; border: 1px solid var(--edge); border-radius: 7px;
   background: #140e20cc; color: var(--cream); white-space: nowrap;
 }
+.solo-welcome-banner {
+  position: static; z-index: 4;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px;
+  width: min(440px, calc(100vw - 24px)); padding: 14px 18px 11px;
+  border-color: #f6ba7075; box-shadow: 0 10px 28px #0b061fcc;
+}
+.solo-welcome-banner[hidden] { display: none; }
+.solo-welcome-copy { display: flex; flex-direction: column; gap: 4px; }
+.solo-welcome-title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--cream); }
+.solo-welcome-subtitle { margin: 0; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.solo-welcome-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; width: 100%;
+}
+.solo-welcome-actions .solo-btn-primary,
+.solo-welcome-actions .solo-btn-secondary { padding: 8px 14px; font-size: 12px; }
+.solo-welcome-dismiss {
+  background: transparent; border: 0; padding: 3px 10px; border-radius: 6px;
+  color: var(--dim); font-size: 11.5px; font-weight: 600;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.solo-welcome-dismiss:hover { color: var(--cream); background: #ffffff14; }
 .connection-banner {
   position: static; z-index: 4;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px;
@@ -939,11 +993,12 @@ body.in-world .webgl-notice { top: 76px; }
   .presence { gap: 5px; }
   .audio-quick-group { gap: 4px; }
   .presence-card summary { padding: 8px 8px; gap: 4px; }
-  #camera-label, #photo-label, #audio-label, #voice-label, #mic-label, #quiet-label, .audio-settings-label {
+  #hud-invite-label, #camera-label, #photo-label, #audio-label, #voice-label, #mic-label, #quiet-label, .audio-settings-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
   #camera-toggle, #photo-toggle, .audio-quick-group > button, #quiet-toggle, .audio-settings summary { padding: 8px 10px; }
+  #hud-invite-btn { padding: 8px 10px; gap: 0; }
   #leave { padding: 8px 8px; }
 }
 @media (max-width: 650px) {
@@ -973,6 +1028,12 @@ body.in-world .webgl-notice { top: 76px; }
   .controls { font-size: 9px; padding: 5px 8px; }
   .mic-recovery { width: min(340px, 100%); padding: 11px 12px; gap: 10px; }
   .mic-recovery-title { font-size: 13px; }
+  .solo-welcome-banner { width: min(340px, 100%); padding: 11px 12px 9px; gap: 8px; }
+  .solo-welcome-title { font-size: 13.5px; }
+  .solo-welcome-subtitle { font-size: 11.5px; }
+  .solo-welcome-actions { gap: 6px; }
+  .solo-welcome-actions .solo-btn-primary,
+  .solo-welcome-actions .solo-btn-secondary { padding: 7px 11px; font-size: 11.5px; }
   .connection-banner { width: min(340px, 100%); padding: 8px 10px; gap: 6px 8px; }
   .emote-btn { min-width: 32px; height: 28px; padding: 0 5px; font-size: 14px; }
   #camera-label, #photo-label {
@@ -981,6 +1042,7 @@ body.in-world .webgl-notice { top: 76px; }
   }
   .presence { gap: 5px; }
   #camera-toggle, #photo-toggle, .audio-quick-group > button, #quiet-toggle, .audio-settings summary { padding: 8px 9px; }
+  #hud-invite-btn { padding: 7px 9px; gap: 5px; }
   .audio-popover { width: min(312px, calc(100vw - 20px)); }
   #hud .route.is-expanded .route-footer { flex-direction: column; align-items: stretch; gap: 3px; }
   #hud .route.is-expanded .map-inspect { text-align: left; }
@@ -990,7 +1052,7 @@ body.in-world .webgl-notice { top: 76px; }
   .brand { flex: none; min-width: 0; padding: 5px; gap: 0; }
   .brand-icon { flex: none; padding: 3px; }
   .brand-icon svg { width: 18px; height: 18px; }
-  .brand-icon + div, #presence-label {
+  .brand-icon + div, #presence-label, #hud-invite-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
@@ -1000,6 +1062,7 @@ body.in-world .webgl-notice { top: 76px; }
   .settings-actions > .settings-phone-action { display: flex; }
   .presence-card, .audio-settings { position: static; }
   .presence-card summary { padding-inline: 6px; gap: 3px; }
+  #hud-invite-btn { padding: 8px 7px; gap: 0; }
   #presence-status-pill { display: none; }
   .audio-quick-group > button, .audio-settings summary, #leave { padding-inline: 5px; }
   .audio-popover {
@@ -1037,6 +1100,7 @@ body.in-world .webgl-notice { top: 76px; }
   .hud-bottom-center { display: contents; }
   .controls, #nav-pad-toggle, #shortcuts-toggle { display: none; }
   .presence-card summary,
+  #hud-invite-btn,
   #camera-toggle,
   #photo-toggle,
   .audio-quick-group > button,
@@ -1044,6 +1108,11 @@ body.in-world .webgl-notice { top: 76px; }
   .audio-settings summary,
   #leave {
     min-width: 44px; min-height: 44px; justify-content: center;
+  }
+  .solo-btn-primary,
+  .solo-btn-secondary,
+  .solo-welcome-dismiss {
+    min-height: 40px;
   }
   .settings-tab,
   .settings-actions > button,
@@ -1230,20 +1299,35 @@ body.in-world .webgl-notice { top: 76px; }
   }
   .touch-hint { text-align: center; color: var(--cream); font-size: 10px; text-shadow: 0 1px 3px var(--ink); }
 }
+@media (pointer: coarse) and (max-width: 900px) {
+  #hud { --touch-inset: 10px; }
+  .top-bar { gap: 6px; }
+  .presence { gap: 3px; }
+  .audio-quick-group { gap: 3px; }
+  #leave svg { display: none; }
+}
 @media (pointer: coarse) and (max-width: 650px) {
   .route { width: min(132px, 100%); padding: 6px; }
   .route-caption { font-size: 7.5px; text-align: left; }
 }
 @media (pointer: coarse) and (max-width: 520px) {
   #hud { --touch-inset: 10px; gap: 6px; }
-  .brand { padding: 5px; }
+  .brand { padding: 4px; }
+  .presence { gap: 2px; }
   .presence-card summary { padding: 0 6px; }
+  #hud-invite-btn { min-width: 36px; padding: 0 6px; }
   #camera-toggle,
   #photo-toggle,
   .audio-quick-group > button,
   #quiet-toggle,
   .audio-settings summary { padding: 0 6px; }
   #leave { padding: 0 6px; }
+}
+@media (pointer: coarse) and (max-width: 380px) {
+  #hud { --touch-inset: 6px; }
+  .brand { padding: 3px; }
+  .presence { gap: 2px; }
+  #hud-invite-btn { min-width: 28px; padding: 0 4px; }
 }
 @media (max-height: 560px) {
   #entry-title { font-size: clamp(2.75rem, 2.5rem + 3vw, 4.25rem); }
@@ -1685,6 +1769,7 @@ body.photo-mode .emote-self-badge,
 body.photo-mode .nav-pad,
 body.photo-mode .touch-controls,
 body.photo-mode .help-modal,
+body.photo-mode .solo-welcome-banner,
 body.photo-mode .connection-banner {
   display: none !important;
 }

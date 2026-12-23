@@ -172,7 +172,7 @@ test('AFK tracker triggers after 60s in a hidden tab and cancels if visible befo
 test('index.html collapsed presence summary marks decorative icons hidden and exposes status pill and sr-only text', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const summaryMatch = html.match(
-    /<details class="plaque presence-card">\s*<summary>([\s\S]*?)<\/summary>/,
+    /<details[^>]*class="plaque presence-card"[^>]*>\s*<summary>([\s\S]*?)<\/summary>/,
   );
   assert.ok(summaryMatch, 'collapsed .presence-card > summary should exist in index.html');
   const summaryHtml = summaryMatch[1];
