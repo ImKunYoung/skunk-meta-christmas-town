@@ -7,7 +7,7 @@ set -euo pipefail
 repo=${REPO:-ImKunYoung/skunk-meta-christmas-town}
 branch=${BRANCH:-main}
 environment=${ENVIRONMENT:-oci-production}
-required_check=${REQUIRED_CHECK:-verify}
+required_check=${REQUIRED_CHECK:-ci-gate}
 
 if [[ ! $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
   printf 'Invalid REPO: %s\n' "$repo" >&2

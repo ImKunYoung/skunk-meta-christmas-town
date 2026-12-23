@@ -7,6 +7,72 @@ function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
 }
 
+export function normalizeSearchQuery(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+export function matchesSearchFields(query, fields) {
+  const normalized = normalizeSearchQuery(query);
+  if (!normalized) return true;
+  for (const field of fields) {
+    if (typeof field === 'string' && field.toLowerCase().includes(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function districtSearchFields(rawDistrict) {
+  if (!rawDistrict) return [];
+  const en = localizeRegion(rawDistrict, 'en');
+  const ko = localizeRegion(rawDistrict, 'ko');
+  return [rawDistrict, en.location, en.caption, ko.location, ko.caption];
+}
+
+export function matchesSpotSearch(spot, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeSpot(spot, 'en');
+  const ko = localizeSpot(spot, 'ko');
+  return matchesSearchFields(query, [
+    spot?.name,
+    en?.name,
+    ko?.name,
+    ...districtSearchFields(spot?.district),
+  ]);
+}
+
+export function matchesEventSearch(ev, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  const en = localizeEvent(ev, 'en');
+  const ko = localizeEvent(ev, 'ko');
+  return matchesSearchFields(query, [
+    ev?.title,
+    en?.title,
+    ko?.title,
+    ...districtSearchFields(ev?.district),
+  ]);
+}
+
+export function matchesStationSearch(station, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  return matchesSearchFields(query, [
+    station?.name,
+    localizeStation(station, 'en'),
+    localizeStation(station, 'ko'),
+    ...districtSearchFields(station?.district),
+  ]);
+}
+
+export function matchesVisitorSearch(visitor, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  return matchesSearchFields(query, [visitor?.name, ...districtSearchFields(visitor?.district)]);
+}
+
+export function resolveJournalEmptyKey({ undiscoveredOnly = false, hasSearchQuery = false } = {}) {
+  if (hasSearchQuery) return 'map.searchNoMatches';
+  return undiscoveredOnly ? 'map.journalAllDiscovered' : 'map.journalNoMatches';
+}
+
 function localizedCategoryLabel(category) {
   return t(`map.category.${category}`);
 }
@@ -262,6 +328,8 @@ export function createDistrictMap({
 
   const tabJournalBtn = get('map-tab-journal');
   const tabVisitorsBtn = get('map-tab-visitors');
+  const mapSearchInput = get('map-search');
+  const mapSearchClearBtn = get('map-search-clear');
   const panelJournal = get('map-panel-journal');
   const panelVisitors = get('map-panel-visitors');
   const landmarkCountEl = get('journal-landmark-count');
@@ -293,6 +361,7 @@ export function createDistrictMap({
   let journalView = 'landmarks';
   let selectedDistrictFilter = 'all';
   let undiscoveredOnly = false;
+  let searchQuery = '';
   let selectedPin = null; // { kind: 'spot'|'transit'|'visitor'|'event', id, title, x, north, floor, district, ... }
   let waypoint = null; // { kind, id, title, x, north, floor }
   let zoom = 1;
@@ -314,6 +383,7 @@ export function createDistrictMap({
   let journalEmptyEl = null;
   let lastSidebarKey = '';
   let pendingSidebarRefresh = false;
+  let visitorsEmptyEl = null;
 
   function getActiveTabBtn() {
     return activeTab === 'journal' ? tabJournalBtn : tabVisitorsBtn;
@@ -677,13 +747,17 @@ export function createDistrictMap({
   }
 
   function updatePinStates() {
+    const hasSearch = searchQuery.length > 0;
     for (const s of enrichedSpots) {
       const el = spotPinEls.get(s.id);
       if (!el) continue;
       el.classList.toggle('is-discovered', discoveredSpots.has(s.id));
       el.classList.toggle('is-selected', selectedPin?.kind === 'spot' && selectedPin.id === s.id);
-      const visible = activeFilter === 'all' || activeFilter === s.category;
+      const visible =
+        (activeFilter === 'all' || activeFilter === s.category) &&
+        matchesSpotSearch(s, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     for (const p of platforms) {
@@ -693,19 +767,33 @@ export function createDistrictMap({
         'is-selected',
         selectedPin?.kind === 'transit' && selectedPin.id === p.id,
       );
-      const visible = activeFilter === 'all' || activeFilter === 'transit';
+      const visible =
+        (activeFilter === 'all' || activeFilter === 'transit') &&
+        matchesStationSearch(p, searchQuery);
       el.classList.toggle('is-dimmed', !visible);
+      el.classList.toggle('is-search-match', hasSearch && visible);
       setPinInteractive(el, visible);
     }
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     modalVisitorsLayer.classList.toggle('is-dimmed', !visitorsVisible);
+    const others = getOthers();
     for (const entry of visitorPins.values()) {
       if (!entry.modalGroup) continue;
+      const player = others.get(entry.id);
+      const rawDistrict = player
+        ? districtOf(player.x, player.north, player.floor)
+        : entry.lastDistrict;
+      const pinVisible =
+        visitorsVisible &&
+        (!player ||
+          matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
       entry.modalGroup.classList.toggle(
         'is-selected',
         selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
       );
-      setPinInteractive(entry.modalGroup, visitorsVisible);
+      entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
+      entry.modalGroup.classList.toggle('is-search-match', hasSearch && pinVisible);
+      setPinInteractive(entry.modalGroup, pinVisible);
     }
   }
 
@@ -1051,7 +1139,13 @@ export function createDistrictMap({
     entry.lastName = player.name;
   }
 
-  function ensureModalVisitorPin(entry, player, visitorsVisible) {
+  function visitorPinVisible(player, visitorsVisible) {
+    if (!visitorsVisible) return false;
+    const district = districtOf(player.x, player.north, player.floor);
+    return matchesVisitorSearch({ name: player.name, district }, searchQuery);
+  }
+
+  function ensureModalVisitorPin(entry, player, pinVisible) {
     const x = player.x.toFixed(2);
     const modalY = (-player.north).toFixed(2);
     const modalTransform = `translate(${x} ${modalY})`;
@@ -1084,13 +1178,15 @@ export function createDistrictMap({
         ariaLabel,
         hitRadius: 12,
         selected: selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
-        interactive: visitorsVisible,
+        interactive: pinVisible,
         children: [modalDot, tagText],
         onActivate: (el) => {
           const live = getOthers().get(entry.id);
           if (live) selectVisitor(live, { center: false, trigger: el });
         },
       });
+      g.classList.toggle('is-dimmed', !pinVisible);
+      g.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
       modalVisitorsLayer.append(g);
       entry.modalGroup = g;
       entry.modalDot = modalDot;
@@ -1124,7 +1220,9 @@ export function createDistrictMap({
       'is-selected',
       selectedPin?.kind === 'visitor' && selectedPin.id === player.id,
     );
-    setPinInteractive(entry.modalGroup, visitorsVisible);
+    setPinInteractive(entry.modalGroup, pinVisible);
+    entry.modalGroup.classList.toggle('is-dimmed', !pinVisible);
+    entry.modalGroup.classList.toggle('is-search-match', searchQuery.length > 0 && pinVisible);
     if (entry.lastDistrict !== district || entry.lastElevation !== elevation) {
       entry.lastDistrict = district;
       entry.lastElevation = elevation;
@@ -1171,7 +1269,7 @@ export function createDistrictMap({
       const entry = createVisitorEntry(player);
       if (!modal.hidden) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-        if (ensureModalVisitorPin(entry, player, visitorsVisible)) {
+        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
           pendingSidebarRefresh = true;
         }
       }
@@ -1191,7 +1289,7 @@ export function createDistrictMap({
     onFlushPlayer: (player, entry) => {
       if (!modal.hidden && entry) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-        if (ensureModalVisitorPin(entry, player, visitorsVisible)) {
+        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
           pendingSidebarRefresh = true;
         }
       }
@@ -1278,6 +1376,7 @@ export function createDistrictMap({
 
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     for (const player of others.values()) {
+      const pinVisible = visitorPinVisible(player, visitorsVisible);
       let entry = visitorPins.get(player.id);
       if (!entry) {
         entry = createVisitorEntry(player);
@@ -1288,7 +1387,7 @@ export function createDistrictMap({
         updateVisitorMiniPin(entry, player, x, north);
       }
       if (!modal.hidden) {
-        ensureModalVisitorPin(entry, player, visitorsVisible);
+        ensureModalVisitorPin(entry, player, pinVisible);
       }
     }
 
@@ -1327,7 +1426,28 @@ export function createDistrictMap({
         elevation: formatLocalizedElevation(p.floor),
       });
     }
-    const groups = groupByDistrict(all, (p) => p.district);
+    const activeEl = document.activeElement;
+    const wasFocusedInList = Boolean(activeEl && visitorsList.contains(activeEl));
+    const filtered = all.filter((p) => matchesVisitorSearch(p, searchQuery));
+    if (filtered.length === 0 && searchQuery) {
+      const emptyKey = `empty:${searchQuery}:${t('map.visitorsNoMatches')}`;
+      if (emptyKey === lastSidebarKey) return;
+      lastSidebarKey = emptyKey;
+      if (!visitorsEmptyEl) {
+        visitorsEmptyEl = document.createElement('p');
+        visitorsEmptyEl.className = 'journal-empty';
+      }
+      setTextIfChanged(visitorsEmptyEl, t('map.visitorsNoMatches'));
+      reconcileChildren(visitorsList, [visitorsEmptyEl]);
+      visitorGroupEls.clear();
+      visitorRowEls.clear();
+      if (wasFocusedInList) {
+        const target = resolveReturnFocusTarget(null, null, getActiveTabBtn());
+        target?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const groups = groupByDistrict(filtered, (p) => p.district);
     const youSuffix = t('hud.youSuffix');
     const hereLabel = t('map.here');
     const locateLabel = t('hud.locate');
@@ -1348,7 +1468,7 @@ export function createDistrictMap({
 
     renderDistrictSidebarGroups({
       container: visitorsList,
-      items: all,
+      items: filtered,
       getDistrict: (p) => p.district,
       groupMap: visitorGroupEls,
       itemMap: visitorRowEls,
@@ -1465,6 +1585,11 @@ export function createDistrictMap({
         const found = isLandmarks ? discoveredSpots.has(item.id) : triggeredEvents.has(item.id);
         if (found) return false;
       }
+      if (searchQuery) {
+        return isLandmarks
+          ? matchesSpotSearch(item, searchQuery)
+          : matchesEventSearch(item, searchQuery);
+      }
       return true;
     });
 
@@ -1475,7 +1600,7 @@ export function createDistrictMap({
       }
       setTextIfChanged(
         journalEmptyEl,
-        undiscoveredOnly ? t('map.journalAllDiscovered') : t('map.journalNoMatches'),
+        t(resolveJournalEmptyKey({ undiscoveredOnly, hasSearchQuery: Boolean(searchQuery) })),
       );
       reconcileChildren(journalList, [journalEmptyEl]);
       journalGroupEls.clear();
@@ -1826,6 +1951,34 @@ export function createDistrictMap({
   wireTablist(tabJournalBtn.parentElement, {
     tabs: [tabJournalBtn, tabVisitorsBtn],
     onSelect: (tabEl) => setTab(tabEl === tabJournalBtn ? 'journal' : 'visitors'),
+  });
+
+  function setSearchQuery(nextValue) {
+    searchQuery = normalizeSearchQuery(nextValue);
+    if (mapSearchInput && mapSearchInput.value !== nextValue) {
+      mapSearchInput.value = nextValue;
+    }
+    if (mapSearchClearBtn) {
+      mapSearchClearBtn.hidden = searchQuery.length === 0;
+    }
+    updatePinStates();
+    if (activeTab === 'journal') renderJournalSidebar();
+    else renderVisitorsSidebar();
+  }
+
+  mapSearchInput?.addEventListener('input', () => {
+    setSearchQuery(mapSearchInput.value);
+  });
+  mapSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchQuery) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchQuery('');
+    }
+  });
+  mapSearchClearBtn?.addEventListener('click', () => {
+    setSearchQuery('');
+    mapSearchInput?.focus();
   });
 
   journalViewLandmarksBtn.addEventListener('click', () => {
