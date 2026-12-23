@@ -503,30 +503,40 @@ async function labelInNameAccessibility() {
         { timeout },
       );
 
-      // 2. Open Settings menu (quiet mode off and on)
+      // 2. Top-bar Quiet mode (off and on) and open Settings menu tabs
+      assert.equal(
+        await page.locator('#settings-quiet-toggle').isHidden(),
+        true,
+        `Phone-only #settings-quiet-toggle must stay hidden at desktop width (${locale})`,
+      );
+      await page.locator('#quiet-toggle').waitFor({ state: 'visible', timeout });
+      assert.equal(
+        await page.locator('#quiet-toggle').getAttribute('aria-label'),
+        null,
+        `#quiet-toggle must rely on visible text rather than aria-label (${locale})`,
+      );
+      await assertLabelContentNameMismatch(page, `HUD quiet-off (${locale})`);
+      await page.locator('#quiet-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#quiet-toggle')?.dataset.state === 'on',
+        null,
+        { timeout },
+      );
+      await assertLabelContentNameMismatch(page, `HUD quiet-on (${locale})`);
+      await page.locator('#quiet-toggle').click();
+      await page.waitForFunction(
+        () => document.querySelector('#quiet-toggle')?.dataset.state === 'off',
+        null,
+        { timeout },
+      );
       await page.evaluate(() => {
         document.querySelector('#audio-settings').open = true;
       });
-      await page.locator('#settings-quiet-toggle').waitFor({ state: 'visible', timeout });
-      assert.equal(
-        await page.locator('#settings-quiet-toggle').getAttribute('aria-label'),
-        null,
-        `#settings-quiet-toggle must rely on visible text rather than aria-label (${locale})`,
-      );
-      await assertLabelContentNameMismatch(page, `Settings quiet-off (${locale})`);
-      await page.locator('#settings-quiet-toggle').click();
-      await page.waitForFunction(
-        () => document.querySelector('#settings-quiet-toggle')?.dataset.state === 'on',
-        null,
-        { timeout },
-      );
-      await assertLabelContentNameMismatch(page, `Settings quiet-on (${locale})`);
-      await page.locator('#settings-quiet-toggle').click();
-      await page.waitForFunction(
-        () => document.querySelector('#settings-quiet-toggle')?.dataset.state === 'off',
-        null,
-        { timeout },
-      );
+      for (const tabId of ['settings-tab-general', 'settings-tab-audio', 'settings-tab-display']) {
+        await page.locator(`#${tabId}`).click();
+        await assertLabelContentNameMismatch(page, `Settings ${tabId} (${locale})`);
+      }
+      await page.locator('#settings-tab-general').click();
       await page.evaluate(() => {
         document.querySelector('#audio-settings').open = false;
       });

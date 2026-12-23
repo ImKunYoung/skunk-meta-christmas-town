@@ -50,6 +50,7 @@ import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
   createPhotoModeController,
+  createSettingsTabsController,
   createShortcutDispatcher,
   syncToggleButton,
 } from './hud-controls.js';
@@ -224,6 +225,12 @@ const motionButton = get('motion-toggle');
 const motionLabel = get('motion-label');
 const audioSettings = get('audio-settings');
 const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
+const settingsTabGeneral = get('settings-tab-general');
+const settingsTabAudio = get('settings-tab-audio');
+const settingsTabDisplay = get('settings-tab-display');
+const settingsPanelGeneral = get('settings-panel-general');
+const settingsPanelAudio = get('settings-panel-audio');
+const settingsPanelDisplay = get('settings-panel-display');
 const controlsHelpToggle = get('controls-help-toggle');
 const controlsHelpModal = get('controls-help-modal');
 const controlsHelpBackdrop = get('controls-help-backdrop');
@@ -2489,6 +2496,15 @@ overlayManager.register('audio-settings', {
     voice?.stopTest();
     renderMicLevel(0);
   },
+});
+
+createSettingsTabsController({
+  initialTab: 'general',
+  tabs: [
+    { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
+    { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
+    { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
+  ],
 });
 
 overlayManager.register('nav-pad', {

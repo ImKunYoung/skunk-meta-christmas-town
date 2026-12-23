@@ -624,3 +624,76 @@ export function syncToggleButton(
     }
   }
 }
+
+/**
+ * Coordinates an ARIA tablist inside the Settings popover.
+ * Supports click selection, ArrowLeft / ArrowRight / Home / End keyboard
+ * navigation with wrap-around, and preserves the active tab across the session.
+ */
+export function createSettingsTabsController({ tabs = [], initialTab = null } = {}) {
+  const entries = tabs.filter((entry) => entry?.id && entry?.button && entry?.panel);
+  const cleanupFns = [];
+  let activeId = entries.find((entry) => entry.id === initialTab)?.id ?? entries[0]?.id ?? null;
+
+  function applyState(nextId, { focus = false } = {}) {
+    if (!entries.some((entry) => entry.id === nextId)) return activeId;
+    activeId = nextId;
+    for (const entry of entries) {
+      const selected = entry.id === activeId;
+      entry.button.classList?.toggle('is-active', selected);
+      entry.button.setAttribute('aria-selected', String(selected));
+      entry.button.tabIndex = selected ? 0 : -1;
+      entry.panel.hidden = !selected;
+      if (selected && focus) {
+        entry.button.focus?.({ preventScroll: true });
+      }
+    }
+    return activeId;
+  }
+
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    const onClick = () => {
+      applyState(entry.id);
+    };
+    const onKeyDown = (event) => {
+      if (entries.length === 0) return;
+      let targetIndex = -1;
+      if (event.key === 'ArrowRight') {
+        targetIndex = (index + 1) % entries.length;
+      } else if (event.key === 'ArrowLeft') {
+        targetIndex = (index - 1 + entries.length) % entries.length;
+      } else if (event.key === 'Home') {
+        targetIndex = 0;
+      } else if (event.key === 'End') {
+        targetIndex = entries.length - 1;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      applyState(entries[targetIndex].id, { focus: true });
+    };
+    entry.button.addEventListener?.('click', onClick);
+    entry.button.addEventListener?.('keydown', onKeyDown);
+    cleanupFns.push(() => {
+      entry.button.removeEventListener?.('click', onClick);
+      entry.button.removeEventListener?.('keydown', onKeyDown);
+    });
+  }
+
+  if (activeId) {
+    applyState(activeId);
+  }
+
+  return {
+    getActiveTab() {
+      return activeId;
+    },
+    setActiveTab(id, options) {
+      return applyState(id, options);
+    },
+    destroy() {
+      for (const fn of cleanupFns.splice(0)) fn();
+    },
+  };
+}
