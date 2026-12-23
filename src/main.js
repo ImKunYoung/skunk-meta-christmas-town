@@ -364,7 +364,9 @@ function createLazyCocoAudio() {
         })
         .catch((error) => {
           loadPromise = null;
+          pendingUnlock = false;
           console.error('Could not load audio engine:', error);
+          notify();
           return null;
         });
     }
@@ -481,6 +483,7 @@ let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let voiceMuted = false;
 let voiceModulePromise = null;
 let voiceInitPromise = null;
+let pendingMicToggle = false;
 let lookSensitivity = parseSavedLookSensitivity(readStorage(CAMERA_STORAGE_KEYS.lookSensitivity));
 let invertY = parseSavedInvertY(readStorage(CAMERA_STORAGE_KEYS.invertY));
 const savedGraphicsPreset = parseGraphicsPreset(readStorage(GRAPHICS_STORAGE_KEYS.preset));
@@ -2200,7 +2203,9 @@ function ensureDistrictMap() {
           const openOptions = pendingMapOpen;
           pendingMapOpen = null;
           districtMapModal.hidden = true;
-          districtMap.open(openOptions);
+          if (self) {
+            districtMap.open(openOptions);
+          }
         }
         return districtMap;
       })
@@ -2308,6 +2313,11 @@ document.addEventListener('pointerdown', (event) => {
 routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
+get('district-map-close').addEventListener('click', () => {
+  if (!districtMap && pendingMapOpen !== null) {
+    overlayManager.close('district-map', { reason: 'pointer' });
+  }
+});
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
@@ -3225,6 +3235,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   voice?.close();
   voice = undefined;
   voiceInitPromise = null;
+  pendingMicToggle = false;
   voiceBlocked = false;
   clearTimeout(speakerTestTimer);
   speakerTestTimer = undefined;
@@ -3291,7 +3302,22 @@ function returnToLanding(statusKey, rawMessage = null) {
   visitorName.focus({ preventScroll: true });
 }
 
+function requestMicToggle() {
+  if (voice) {
+    void voice.toggle();
+    return;
+  }
+  if (voiceInitPromise) {
+    pendingMicToggle = !pendingMicToggle;
+  }
+}
+
 function initVoiceForConnection(connection) {
+  if (voice) {
+    if (socket) voice.rebind(socket);
+    return Promise.resolve(voice);
+  }
+  if (voiceInitPromise) return voiceInitPromise;
   if (!voiceModulePromise) {
     voiceModulePromise = import('./voice.js').catch((error) => {
       voiceModulePromise = null;
@@ -3300,12 +3326,17 @@ function initVoiceForConnection(connection) {
   }
   const initPromise = Promise.all([voiceModulePromise, cocoAudio.whenPendingLoad()])
     .then(([{ createVoice }]) => {
+      if (voiceInitPromise !== initPromise) return null;
       if (voice) {
         if (socket) voice.rebind(socket);
         return voice;
       }
       const activeSocket = socket ?? connection;
-      if (!activeSocket && !self) return null;
+      if (!activeSocket && !self) {
+        voiceInitPromise = null;
+        pendingMicToggle = false;
+        return null;
+      }
       voice = createVoice(activeSocket, showMic, {
         onPlaybackBlocked(blocked) {
           voiceBlocked = blocked;
@@ -3348,14 +3379,22 @@ function initVoiceForConnection(connection) {
       if (savedSpeakerDeviceId) {
         void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
       }
+      const shouldToggleMic = pendingMicToggle;
+      pendingMicToggle = false;
       if (!socket && self) {
         voice.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
+      } else if (shouldToggleMic) {
+        void voice.toggle();
       }
       void refreshAudioDevices();
       updateVoiceButton();
       return voice;
     })
     .catch((error) => {
+      if (voiceInitPromise === initPromise) {
+        voiceInitPromise = null;
+      }
+      pendingMicToggle = false;
       console.error('Could not load voice module:', error);
       return null;
     });
@@ -3616,7 +3655,7 @@ get('join-form').addEventListener('submit', (event) => {
 });
 
 micButton.addEventListener('click', (event) => {
-  void (voice ? voice.toggle() : voiceInitPromise?.then((v) => v?.toggle()));
+  requestMicToggle();
   releaseHudFocus(event);
 });
 micRetryButton.addEventListener('click', (event) => {
@@ -3713,7 +3752,12 @@ speakerTestButton.addEventListener('click', async () => {
   clearTimeout(speakerTestTimer);
   speakerTestButton.dataset.state = 'playing';
   speakerTestButton.textContent = t('hud.speakerTestPlaying');
-  await cocoAudio.playTestTone();
+  const played = await cocoAudio.playTestTone();
+  if (!played) {
+    delete speakerTestButton.dataset.state;
+    speakerTestButton.textContent = t('hud.speakerTest');
+    return;
+  }
   speakerTestTimer = setTimeout(() => {
     delete speakerTestButton.dataset.state;
     speakerTestButton.textContent = t('hud.speakerTest');
@@ -3878,7 +3922,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   emoteKeys: EMOTE_KEYS,
   sendEmote,
   toggleMic: () => {
-    void (voice ? voice.toggle() : voiceInitPromise?.then((v) => v?.toggle()));
+    requestMicToggle();
   },
   hasActiveAction: () => Boolean(activeAction),
   triggerInteraction,

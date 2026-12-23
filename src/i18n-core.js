@@ -5,16 +5,20 @@ let localeDataPromise = null;
 
 export function registerLocaleData(data) {
   localeData = data ?? null;
+  if (!localeData) {
+    localeDataPromise = null;
+  }
 }
 
 export function hasLocaleData() {
   return localeData !== null;
 }
 
-export function loadLocaleData() {
+export function loadLocaleData(loader = () => import('./locale-data.js')) {
   if (localeData) return Promise.resolve(localeData);
   if (!localeDataPromise) {
-    localeDataPromise = import('./locale-data.js')
+    localeDataPromise = Promise.resolve()
+      .then(() => loader())
       .then((mod) => {
         registerLocaleData(mod);
         return mod;

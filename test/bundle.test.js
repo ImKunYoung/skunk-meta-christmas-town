@@ -65,9 +65,10 @@ test('production build emits a pruned district JSON asset and excludes district.
     const threeJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
     const districtJsonText = await readFile(path.join(assetsDir, districtAssetName), 'utf8');
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features)
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features).
+    // Headroom (~24 KB) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 250_000,
+      Buffer.byteLength(indexJs, 'utf8') < 245_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds post-split budget; Three.js or deferred modules may have merged back in`,
     );
     assert.ok(
@@ -183,4 +184,22 @@ test('navigation-core builds the spatial index lazily on first spatial query', (
   assert.equal(nav.isIndexed(), true, 'first spatial query must build the spatial index');
   assert.equal(region?.[0], 'Plaza of Memories');
   assert.equal(nav.floorAt(0, 74, 0.9), 0.9);
+});
+
+test('runtime src/ modules import i18n-core.js instead of the full i18n.js compatibility wrapper', async () => {
+  const srcDir = path.join(rootDir, 'src');
+  const entries = await readdir(srcDir);
+  const offenders = [];
+  for (const name of entries) {
+    if (!name.endsWith('.js') || name === 'i18n.js') continue;
+    const source = await readFile(path.join(srcDir, name), 'utf8');
+    if (/from\s+['"]\.\/i18n\.js['"]/.test(source)) {
+      offenders.push(`src/${name}`);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `runtime modules must import ./i18n-core.js to keep locale-data lazy-loaded: ${offenders.join(', ')}`,
+  );
 });

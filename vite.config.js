@@ -179,6 +179,8 @@ export default defineConfig({
           groups: [
             {
               name: 'three',
+              // Intentionally matches core `three` plus `three/examples/jsm` (e.g. DRACOLoader),
+              // while trailing path separators exclude sibling packages such as `three-stdlib`.
               test: /node_modules[\\/]three[\\/]/,
             },
           ],
