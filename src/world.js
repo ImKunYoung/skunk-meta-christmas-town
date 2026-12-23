@@ -283,7 +283,7 @@ export function optimizeInstancing(root) {
     const batch = new THREE.BatchedMesh(list.length, maxVertexCount, maxIndexCount, material);
     batch.name = material.name ? `Coco_Batch_${material.name}` : 'Coco_Batch';
     batch.frustumCulled = true;
-    batch.perObjectFrustumCulled = true;
+    batch.perObjectFrustumCulled = false;
     batch.sortObjects = Boolean(material.transparent);
 
     const geoIds = new Map();
