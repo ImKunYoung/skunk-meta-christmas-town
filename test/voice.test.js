@@ -30,6 +30,7 @@ function createVoiceTestEnv({
   const createdPanners = [];
   const createdStereoPanners = [];
   const createdSources = [];
+  const createdBufferSources = createdSources;
   const workletNodes = [];
   let ctxInstance = null;
 
@@ -126,7 +127,8 @@ function createVoiceTestEnv({
       node.startSnapshot = null;
       node.start = (at) => {
         node.startedAt = at;
-        const firstDest = [...node.connections][0];
+        let firstDest = [...node.connections][0];
+        if (firstDest?.kind === 'GainNode') firstDest = [...firstDest.connections][0];
         if (firstDest?.kind === 'PannerNode') {
           node.startSnapshot =
             firstDest.positionX != null
@@ -284,6 +286,7 @@ function createVoiceTestEnv({
     createdPanners,
     createdStereoPanners,
     createdSources,
+    createdBufferSources,
     workletNodes,
     setDevices(next) {
       mockDevices = next;
@@ -549,13 +552,17 @@ test('createVoice routes each peer through an HRTF PannerNode with rolloffFactor
     assert.equal(pannerA.panningModel, 'HRTF');
     assert.equal(pannerA.rolloffFactor, 0);
     assert.ok(pannerA.connections.has(voiceGain));
-    assert.ok(env.createdSources[0].connections.has(pannerA));
+    const [peerGainA] = [...env.createdSources[0].connections];
+    assert.notEqual(peerGainA, voiceGain);
+    assert.ok(peerGainA.connections.has(pannerA));
     assert.deepEqual(env.createdSources[0].startSnapshot, { x: 4, y: 1.5, z: -10 });
 
-    // Receive a second frame from peerA -> reuses the same panner node.
+    // Receive a second frame from peerA -> reuses the same gain and panner nodes.
     voice.receive(peerA.buffer);
     assert.equal(env.createdPanners.length, 1);
-    assert.ok(env.createdSources[1].connections.has(pannerA));
+    const [peerGainA2] = [...env.createdSources[1].connections];
+    assert.equal(peerGainA2, peerGainA);
+    assert.ok(peerGainA2.connections.has(pannerA));
 
     // Receive from peerB -> creates a distinct panner for peerB.
     voice.receive(peerB.buffer);
@@ -651,7 +658,9 @@ test('createVoice falls back to StereoPannerNode bearing projection when createP
     voice.receive(peer.buffer);
     assert.equal(noPannerEnv.createdPanners.length, 0);
     assert.equal(noPannerEnv.createdStereoPanners.length, 0);
-    assert.ok(noPannerEnv.createdSources[0].connections.has(voiceGain));
+    const [plainGain] = [...noPannerEnv.createdSources[0].connections];
+    assert.notEqual(plainGain, voiceGain);
+    assert.ok(plainGain.connections.has(voiceGain));
     voice.close();
   } finally {
     noPannerEnv.restore();
@@ -719,6 +728,120 @@ test('createVoice guards against missing or non-finite peer coordinates and clea
     voice.close();
     assert.equal(pannerBeforeClose.disconnected, true);
     assert.doesNotThrow(() => voice.updateSpatial({ x: 1, north: 2, floor: 3, yaw: 1 }, peers));
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes each peer through an independent GainNode ahead of its panner', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const peerA = '00000000-0000-4000-8000-000000000001';
+  const peerB = '00000000-0000-4000-8000-000000000002';
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const sharedVoiceGain = env.createdGains[0];
+    assert.ok(sharedVoiceGain, 'expected shared voiceGain node');
+
+    // Default peer volume is 1.
+    assert.equal(voice.getPeerVolume(peerA), 1);
+    assert.equal(voice.getPeerVolume(''), 1);
+
+    // Clamping out-of-range and non-finite inputs to [0, 2].
+    assert.equal(voice.setPeerVolume(peerA, -0.5), 0);
+    assert.equal(voice.getPeerVolume(peerA), 0);
+    assert.equal(voice.setPeerVolume(peerA, 3.2), 2);
+    assert.equal(voice.getPeerVolume(peerA), 2);
+    assert.equal(voice.setPeerVolume(peerA, Number.NEGATIVE_INFINITY), 0);
+    assert.equal(voice.setPeerVolume(peerA, Number.POSITIVE_INFINITY), 2);
+    assert.equal(voice.setPeerVolume(peerA, 0.65), 0.65);
+    assert.equal(voice.setPeerVolume(peerA, Number.NaN), 0.65);
+    assert.equal(voice.setPeerVolume(peerB, 1.45), 1.45);
+
+    // Receiving frames creates one lazy GainNode per peer feeding its own panner into voiceGain.
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    voice.receive(makeVoiceFrame(peerB).buffer);
+    assert.equal(env.createdBufferSources.length, 2);
+    assert.equal(env.createdGains.length, 3);
+    assert.equal(env.createdPanners.length, 2);
+
+    const [sourceA, sourceB] = env.createdBufferSources;
+    const [peerGainA] = [...sourceA.connections];
+    const [peerGainB] = [...sourceB.connections];
+    assert.notEqual(peerGainA, sharedVoiceGain);
+    assert.notEqual(peerGainB, sharedVoiceGain);
+    assert.notEqual(peerGainA, peerGainB);
+    const [pannerA] = [...peerGainA.connections];
+    const [pannerB] = [...peerGainB.connections];
+    assert.notEqual(pannerA, pannerB);
+    assert.ok(pannerA.connections.has(sharedVoiceGain));
+    assert.ok(pannerB.connections.has(sharedVoiceGain));
+    assert.equal(peerGainA.gain.value, 0.65);
+    assert.equal(peerGainB.gain.value, 1.45);
+
+    // Subsequent frames reuse the existing per-peer GainNode and setPeerVolume updates it live.
+    voice.setPeerVolume(peerA, 1.8);
+    assert.equal(peerGainA.gain.value, 1.8);
+    assert.equal(peerGainB.gain.value, 1.45);
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    assert.equal(env.createdGains.length, 3);
+    assert.equal(env.createdPanners.length, 2);
+    assert.ok(env.createdBufferSources[2].connections.has(peerGainA));
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice mute and block drop frames while preserving saved peer volume, and forget/close disconnect and clear peer gain nodes', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const peerA = '00000000-0000-4000-8000-000000000003';
+  const peerB = '00000000-0000-4000-8000-000000000004';
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+
+    voice.setPeerVolume(peerA, 1.35);
+    voice.setPeerVolume(peerB, 0.55);
+
+    // Muted peer frames are dropped, but saved peer volume survives mute/unmute.
+    voice.setPeerMuted(peerA, true);
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    assert.equal(env.createdBufferSources.length, 0);
+    assert.equal(voice.getPeerVolume(peerA), 1.35);
+
+    voice.setPeerMuted(peerA, false);
+    voice.receive(makeVoiceFrame(peerA).buffer);
+    assert.equal(env.createdBufferSources.length, 1);
+    const [peerGainA] = [...env.createdBufferSources[0].connections];
+    const pannerA = env.createdPanners[0];
+    assert.equal(peerGainA.gain.value, 1.35);
+    assert.ok(peerGainA.connections.has(pannerA));
+
+    // Blocked peer frames are dropped even with a custom peer volume.
+    voice.setPeerBlocked(peerB, true);
+    voice.receive(makeVoiceFrame(peerB).buffer);
+    assert.equal(env.createdBufferSources.length, 1);
+
+    voice.setPeerBlocked(peerB, false);
+    voice.receive(makeVoiceFrame(peerB).buffer);
+    assert.equal(env.createdBufferSources.length, 2);
+    const [peerGainB] = [...env.createdBufferSources[1].connections];
+    assert.equal(peerGainB.gain.value, 0.55);
+
+    // forget(peerA) disconnects and removes peerA's gain and panner without affecting peerB.
+    voice.forget(peerA);
+    assert.equal(peerGainA.disconnected, true);
+    assert.equal(pannerA.disconnected, true);
+    assert.equal(voice.getPeerVolume(peerA), 1);
+    assert.equal(peerGainB.disconnected, false);
+    assert.equal(voice.getPeerVolume(peerB), 0.55);
+
+    // close() disconnects and clears remaining peer gain nodes and saved levels.
+    voice.close();
+    assert.equal(peerGainB.disconnected, true);
+    assert.equal(voice.getPeerVolume(peerB), 1);
   } finally {
     env.restore();
   }

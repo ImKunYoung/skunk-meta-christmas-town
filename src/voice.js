@@ -17,6 +17,9 @@ const SPEAKING_THROTTLE_MS = 150;
 const MAX_LOOPBACK_GAIN = 0.45;
 const LOOPBACK_DELAY_SECONDS = 0.15;
 const MAX_TEST_DURATION_MS = 10_000;
+const MIN_PEER_VOLUME = 0;
+const MAX_PEER_VOLUME = 2;
+const DEFAULT_PEER_VOLUME = 1;
 
 export function supportsAudioOutputSelection() {
   return (
@@ -168,6 +171,8 @@ export function createVoice(
   let closed = false;
   const mutedPeers = new Set();
   const blockedPeers = new Set();
+  const peerGains = new Map();
+  const peerGainNodes = new Map();
 
   if (
     typeof onPermissionChange === 'function' &&
@@ -206,6 +211,50 @@ export function createVoice(
 
   function togglePeerMuted(id) {
     return setPeerMuted(id, !mutedPeers.has(id));
+  }
+
+  function getPeerVolume(id) {
+    if (typeof id !== 'string' || !id) return DEFAULT_PEER_VOLUME;
+    return peerGains.get(id) ?? DEFAULT_PEER_VOLUME;
+  }
+
+  function setPeerVolume(id, level) {
+    if (typeof id !== 'string' || !id) return DEFAULT_PEER_VOLUME;
+    const num = Number(level);
+    const next = Number.isFinite(num)
+      ? Math.max(MIN_PEER_VOLUME, Math.min(MAX_PEER_VOLUME, num))
+      : num === Infinity
+        ? MAX_PEER_VOLUME
+        : num === -Infinity
+          ? MIN_PEER_VOLUME
+          : getPeerVolume(id);
+    if (next === DEFAULT_PEER_VOLUME) {
+      peerGains.delete(id);
+    } else {
+      peerGains.set(id, next);
+    }
+    const node = peerGainNodes.get(id);
+    if (node) node.gain.value = next;
+    return next;
+  }
+
+  function removePeerGainNode(id) {
+    const node = peerGainNodes.get(id);
+    if (!node) return;
+    safeDisconnect(node);
+    peerGainNodes.delete(id);
+  }
+
+  function getOrCreatePeerGainNode(id, destination) {
+    if (!context) return null;
+    let node = peerGainNodes.get(id);
+    if (!node) {
+      node = context.createGain();
+      node.gain.value = getPeerVolume(id);
+      node.connect(destination ?? voiceGain ?? context.destination);
+      peerGainNodes.set(id, node);
+    }
+    return node;
   }
 
   function setPeerBlocked(id, nextBlocked) {
@@ -267,14 +316,18 @@ export function createVoice(
 
   function removePeerPanner(id) {
     const entry = peerPanners.get(id);
-    if (!entry) return;
-    safeDisconnect(entry.node);
-    peerPanners.delete(id);
+    if (entry) {
+      safeDisconnect(entry.node);
+      peerPanners.delete(id);
+    }
+    // The per-peer gain feeds the panner, so it is torn down with it; saved peer
+    // volume stays in peerGains and is reapplied when the peer is heard again.
+    removePeerGainNode(id);
   }
 
   function clearPeerPanners() {
-    for (const entry of peerPanners.values()) {
-      safeDisconnect(entry.node);
+    for (const id of Array.from(peerPanners.keys())) {
+      removePeerPanner(id);
     }
     peerPanners.clear();
     lastPeers = null;
@@ -784,10 +837,10 @@ export function createVoice(
       const pose = lastListener ?? normalizeListener(null);
       const peer = lookupPeer(lastPeers, id);
       applyPannerCoords(pannerEntry, resolvePeerCoords(peer, pose), pose);
-      source.connect(pannerEntry.node);
-    } else {
-      source.connect(voiceGain ?? context.destination);
     }
+    // Per-peer volume feeds the spatial panner, which feeds the shared voiceGain.
+    const peerGain = getOrCreatePeerGainNode(id, pannerEntry?.node);
+    source.connect(peerGain ?? pannerEntry?.node ?? voiceGain ?? context.destination);
     source.start(at);
     scheduled.set(id, at + FRAME_SECONDS);
   }
@@ -801,6 +854,8 @@ export function createVoice(
     isPeerMuted,
     setPeerMuted,
     togglePeerMuted,
+    getPeerVolume,
+    setPeerVolume,
     setPeerBlocked,
     setBlockedPeers,
     setQuietMode,
@@ -842,6 +897,7 @@ export function createVoice(
       scheduled.delete(id);
       mutedPeers.delete(id);
       removePeerPanner(id);
+      peerGains.delete(id);
     },
     close() {
       closed = true;
@@ -858,6 +914,11 @@ export function createVoice(
       lastListener = null;
       mutedPeers.clear();
       blockedPeers.clear();
+      for (const node of peerGainNodes.values()) {
+        node.disconnect();
+      }
+      peerGainNodes.clear();
+      peerGains.clear();
       quietMode = false;
       if (context) void context.close();
     },
