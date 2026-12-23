@@ -42,7 +42,7 @@ npm run test:voice
 - `npm run test:voice` builds `dist/` and runs `node --test test/browser/voice.browser.test.js` (proximity voice audio, distance attenuation, and audio mixer controls).
 - Additional browser reconnect tests can be run after building with `node --test test/browser/reconnect.browser.test.js`.
 
-In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg) and the `browser-tests` job runs the browser and voice suites in parallel against that artifact, uploading failure screenshots when a suite fails.
+In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg) and the `browser-tests` job runs the browser and voice suites in parallel against that artifact, uploading failure screenshots when a suite fails. The non-matrix `ci-gate` job (`if: always()`, `needs: [verify, browser-tests]`) aggregates both jobs into the single required branch-protection status check for `main`, succeeding only when both `verify` and `browser-tests` pass. Running the required verification commands above together with `npm run test:browser` and `npm run test:voice` locally covers everything gated by `ci-gate`.
 
 ### Browser Selection & Screenshots
 
