@@ -120,6 +120,29 @@
         <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <defs>
+        <pattern id="map-skyway-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="6" height="6" fill="#45e3ce" fill-opacity="0.22"/>
+          <path d="M0 0 L0 6" fill="none" stroke="#45e3ce" stroke-opacity="0.72" stroke-width="1.4"/>
+        </pattern>
+      </defs>
+      <symbol id="map-pin-trolley" viewBox="-10 -10 20 20">
+        <polygon points="0,-6.5 6.5,0 0,6.5 -6.5,0"/>
+      </symbol>
+      <symbol id="map-pin-cable" viewBox="-10 -10 20 20">
+        <rect x="-5.5" y="-5.5" width="11" height="11" rx="1.2"/>
+      </symbol>
+      <symbol id="map-pin-landmark-undiscovered" viewBox="-10 -10 20 20">
+        <circle cx="0" cy="0" r="5"/>
+      </symbol>
+      <symbol id="map-pin-landmark-discovered" viewBox="-10 -10 20 20">
+        <circle cx="0" cy="0" r="6"/>
+        <path d="M-2.6 0.2 L-0.7 2.2 L2.9 -2.1" fill="none" stroke="#120b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="map-pin-visitor" viewBox="-10 -10 20 20">
+        <circle cx="0" cy="0" r="6.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.9"/>
+        <circle cx="0" cy="0" r="3.6" fill="currentColor"/>
+      </symbol>
     </svg>
 
     <main id="app">
@@ -833,13 +856,60 @@
 
               <div class="map-legend" role="group" aria-label="Map legend" data-i18n-aria-label="map.legendAria">
                 <div class="map-legend-items">
-                  <span class="legend-item"><span class="legend-swatch swatch-walk"></span><span data-i18n="map.legendWalkways">Walkways</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-sky"></span><span data-i18n="map.legendSkyways">Skyways</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-trolley"></span><span data-i18n="map.legendTrolley">Trolley</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-cable"></span><span data-i18n="map.legendCableCar">Cable Car</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-station"></span><span data-i18n="map.legendStation">Station</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-landmark"></span><span data-i18n="map.legendLandmark">Landmark</span></span>
-                  <span class="legend-item"><span class="legend-swatch swatch-visitor"></span><span data-i18n="map.legendVisitors">Visitors</span></span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                      <rect class="walk-route" x="1" y="2" width="22" height="8" rx="1.5"/>
+                    </svg>
+                    <span data-i18n="map.legendWalkways">Walkways</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                      <rect class="walk-route high-route" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-skyway-hatch"/>
+                    </svg>
+                    <span data-i18n="map.legendSkyways">Skyways</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                      <line class="transit-route" x1="1" y1="6" x2="23" y2="6"/>
+                    </svg>
+                    <span data-i18n="map.legendTrolley">Trolley</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                      <line class="cable-route" x1="2" y1="6" x2="22" y2="6"/>
+                    </svg>
+                    <span data-i18n="map.legendCableCar">Cable Car</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-pin transit-pin trolley-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                      <use class="pin-shape" href="#map-pin-trolley" x="-10" y="-10" width="20" height="20"/>
+                    </svg>
+                    <span data-i18n="map.trolleyStation">Trolley Station</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-pin transit-pin cable-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                      <use class="pin-shape" href="#map-pin-cable" x="-10" y="-10" width="20" height="20"/>
+                    </svg>
+                    <span data-i18n="map.cableCarTerminal">Cable Car Terminal</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-pin landmark-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                      <use class="pin-dot" href="#map-pin-landmark-undiscovered" x="-10" y="-10" width="20" height="20"/>
+                    </svg>
+                    <span data-i18n="map.legendLandmarkUndiscovered">Undiscovered Landmark</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-pin landmark-pin is-discovered" viewBox="-10 -10 20 20" aria-hidden="true">
+                      <use class="pin-dot" href="#map-pin-landmark-discovered" x="-10" y="-10" width="20" height="20"/>
+                    </svg>
+                    <span data-i18n="map.legendLandmarkDiscovered">Discovered Landmark</span>
+                  </span>
+                  <span class="legend-item">
+                    <svg class="legend-swatch legend-swatch-pin visitor-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                      <use class="visitor-dot" href="#map-pin-visitor" x="-10" y="-10" width="20" height="20"/>
+                    </svg>
+                    <span data-i18n="map.legendVisitors">Visitors</span>
+                  </span>
                 </div>
                 <span id="map-legend-hint" class="map-legend-hint" data-i18n="map.legendHint">Drag, arrows, or buttons to pan · Click pin to inspect</span>
               </div>

@@ -1634,6 +1634,281 @@ test('District Map auto-pans viewBox when off-screen or overlay-obscured pins re
   }
 });
 
+test('index.html defines shared SVG symbol and pattern primitives for the District Map and legend', () => {
+  const iconLibraryMatch = indexHtml.match(
+    /<svg\b[^>]*class="icon-library"[^>]*>([\s\S]*?)<\/svg>/,
+  );
+  assert.ok(iconLibraryMatch, 'expected .icon-library SVG container in index.html');
+  const libraryBody = iconLibraryMatch[1];
+
+  const patternMatch = libraryBody.match(
+    /<pattern\b[^>]*id="map-skyway-hatch"[^>]*>([\s\S]*?)<\/pattern>/,
+  );
+  assert.ok(patternMatch, 'expected shared #map-skyway-hatch <pattern> in .icon-library');
+  assert.match(patternMatch[0], /\bpatternUnits="userSpaceOnUse"/);
+  assert.match(patternMatch[0], /\bpatternTransform="rotate\(45\)"/);
+
+  const requiredSymbols = [
+    { id: 'map-pin-trolley', shape: /<polygon\b/ },
+    { id: 'map-pin-cable', shape: /<rect\b/ },
+    { id: 'map-pin-landmark-undiscovered', shape: /<circle\b/ },
+    { id: 'map-pin-landmark-discovered', shape: /<path\b/ },
+    { id: 'map-pin-visitor', shape: /<circle\b[\s\S]*<circle\b/ },
+  ];
+  for (const { id, shape } of requiredSymbols) {
+    const symMatch = libraryBody.match(
+      new RegExp(`<symbol\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)<\\/symbol>`),
+    );
+    assert.ok(symMatch, `expected shared <symbol id="${id}"> in .icon-library`);
+    assert.match(
+      symMatch[0],
+      /\bviewBox="-10 -10 20 20"/,
+      `<symbol id="${id}"> must use a centered uniform viewBox so --pin-scale zooms consistently`,
+    );
+    assert.match(symMatch[1], shape, `<symbol id="${id}"> must define its expected silhouette`);
+  }
+});
+
+test('CSS encodes non-color visual cues for walkways, skyways, trolley routes, and cable car routes', () => {
+  const walkRule = styleCss.match(
+    /\.map-canvas-svg\s+\.walk-route,\s*\.legend-swatch\s+\.walk-route\s*\{([^}]+)\}/,
+  );
+  assert.ok(walkRule, 'expected shared .walk-route rule for map canvas and legend');
+  assert.match(walkRule[1], /vector-effect:\s*non-scaling-stroke/);
+  assert.doesNotMatch(walkRule[1], /stroke-dasharray:/);
+
+  const highRule = styleCss.match(
+    /\.map-canvas-svg\s+\.high-route,\s*\.legend-swatch\s+\.high-route\s*\{([^}]+)\}/,
+  );
+  assert.ok(highRule, 'expected shared .high-route rule for map canvas and legend');
+  assert.match(highRule[1], /fill:\s*url\(#map-skyway-hatch\)/);
+  assert.match(highRule[1], /stroke-dasharray:\s*[^;]+/);
+  assert.match(highRule[1], /vector-effect:\s*non-scaling-stroke/);
+
+  const trolleyRule = styleCss.match(
+    /\.map-canvas-svg\s+\.transit-route,\s*\.legend-swatch\s+\.transit-route\s*\{([^}]+)\}/,
+  );
+  assert.ok(trolleyRule, 'expected shared .transit-route rule for map canvas and legend');
+  const trolleyDash = trolleyRule[1].match(/stroke-dasharray:\s*([^;]+)/)?.[1]?.trim();
+  assert.ok(trolleyDash, 'expected stroke-dasharray on .transit-route');
+  assert.match(trolleyRule[1], /vector-effect:\s*non-scaling-stroke/);
+
+  const cableRule = styleCss.match(
+    /\.map-canvas-svg\s+\.cable-route,\s*\.legend-swatch\s+\.cable-route\s*\{([^}]+)\}/,
+  );
+  assert.ok(cableRule, 'expected shared .cable-route rule for map canvas and legend');
+  const cableDash = cableRule[1].match(/stroke-dasharray:\s*([^;]+)/)?.[1]?.trim();
+  assert.ok(cableDash, 'expected stroke-dasharray on .cable-route');
+  assert.notEqual(
+    cableDash,
+    trolleyDash,
+    '.cable-route and .transit-route must use distinct stroke-dasharray cadences',
+  );
+  assert.match(cableRule[1], /stroke-linecap:\s*round/);
+  assert.match(cableRule[1], /vector-effect:\s*non-scaling-stroke/);
+});
+
+test('District Map legend renders inline aria-hidden SVG swatches matching map primitives and pin symbols', () => {
+  const legendMatch = indexHtml.match(/<div\b[^>]*class="map-legend-items"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(legendMatch, 'expected .map-legend-items in index.html');
+  const legendHtml = legendMatch[1];
+
+  // No legacy CSS-only span swatches
+  assert.doesNotMatch(
+    legendHtml,
+    /<span\b[^>]*class="[^"]*\blegend-swatch\b/,
+    'legend must not use CSS-only <span> swatches',
+  );
+
+  // Every legend SVG swatch must be aria-hidden="true"
+  const swatchSvgs = Array.from(
+    legendHtml.matchAll(/<svg\b[^>]*class="[^"]*\blegend-swatch\b[^"]*"[^>]*>/g),
+  );
+  assert.equal(swatchSvgs.length, 9, 'expected 9 inline SVG legend swatches');
+  for (const [tag] of swatchSvgs) {
+    assert.match(tag, /\baria-hidden="true"/, `legend SVG swatch must be aria-hidden: ${tag}`);
+  }
+
+  // Route swatches share the exact route classes and pattern attribute
+  assert.match(legendHtml, /<rect\b[^>]*class="walk-route"/);
+  assert.match(
+    legendHtml,
+    /<rect\b[^>]*class="walk-route high-route"[^>]*data-pattern="map-skyway-hatch"/,
+  );
+  assert.match(legendHtml, /<line\b[^>]*class="transit-route"/);
+  assert.match(legendHtml, /<line\b[^>]*class="cable-route"/);
+
+  // Pin swatches reference the exact shared symbol IDs and classes
+  const expectedLegendUses = [
+    '#map-pin-trolley',
+    '#map-pin-cable',
+    '#map-pin-landmark-undiscovered',
+    '#map-pin-landmark-discovered',
+    '#map-pin-visitor',
+  ];
+  for (const href of expectedLegendUses) {
+    assert.ok(
+      legendHtml.includes(`href="${href}"`),
+      `expected legend swatch referencing shared symbol ${href}`,
+    );
+  }
+
+  // Distinct legend text labels for trolley stations, cable car terminals, and landmark discovery states
+  for (const key of [
+    'map.legendWalkways',
+    'map.legendSkyways',
+    'map.legendTrolley',
+    'map.legendCableCar',
+    'map.trolleyStation',
+    'map.cableCarTerminal',
+    'map.legendLandmarkUndiscovered',
+    'map.legendLandmarkDiscovered',
+    'map.legendVisitors',
+  ]) {
+    assert.ok(legendHtml.includes(`data-i18n="${key}"`), `expected legend label bound to ${key}`);
+    assert.ok(MESSAGES.en[key], `expected EN copy for ${key}`);
+    assert.ok(MESSAGES.ko[key], `expected KO copy for ${key}`);
+  }
+});
+
+test('District Map pins render shared <use> symbols with legend parity and expose type/status in EN and KO aria-labels', () => {
+  const prevDoc = globalThis.document;
+  const prevLocale = getLocale();
+  const { doc, elements, byId } = createMockDom();
+  globalThis.document = doc;
+
+  try {
+    setLocale('en');
+    const discovered = new Set([spots[0].id]);
+    const others = new Map([
+      ['p1', { id: 'p1', name: 'Marisol', color: '#45e3ce', x: 20, north: 10, floor: 0 }],
+    ]);
+    const districtMap = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => ({ x: 0, north: 0, yaw: 0, floor: 0 }),
+      getOthers: () => others,
+      discoveredSpots: discovered,
+      triggeredEvents: new Set(),
+    });
+    districtMap.open();
+
+    // Extract legend <use href="..."> set from index.html for parity assertions
+    const legendHtml = indexHtml.match(
+      /<div\b[^>]*class="map-legend-items"[^>]*>([\s\S]*?)<\/div>/,
+    )[1];
+    const legendSymbolHrefs = new Set(
+      Array.from(legendHtml.matchAll(/<use\b[^>]*href="([^"]+)"/g), (m) => m[1]),
+    );
+
+    // Base map routes match legend route classes and skyway pattern
+    const modalRegions = byId.get('modal-map-regions');
+    const highRoutePath = modalRegions.querySelector('.high-route');
+    assert.ok(highRoutePath, 'expected .high-route path on map canvas');
+    assert.equal(highRoutePath.getAttribute('data-pattern'), 'map-skyway-hatch');
+    assert.ok(modalRegions.querySelector('.walk-route'), 'expected .walk-route path');
+    assert.ok(modalRegions.querySelector('.transit-route'), 'expected .transit-route path');
+    assert.ok(modalRegions.querySelector('.cable-route'), 'expected .cable-route path');
+
+    // Transit pins: trolley vs cable car use distinct shared symbols present in the legend
+    const trolleyPin = elements.modalTransit.querySelectorAll('.trolley-pin')[0];
+    const cablePin = elements.modalTransit.querySelectorAll('.cable-pin')[0];
+    assert.ok(trolleyPin && cablePin, 'expected both trolley and cable car pins');
+    const trolleyUse = trolleyPin.querySelector('use');
+    const cableUse = cablePin.querySelector('use');
+    assert.equal(trolleyUse?.getAttribute('href'), '#map-pin-trolley');
+    assert.equal(cableUse?.getAttribute('href'), '#map-pin-cable');
+    assert.ok(legendSymbolHrefs.has(trolleyUse.getAttribute('href')));
+    assert.ok(legendSymbolHrefs.has(cableUse.getAttribute('href')));
+
+    // Landmark pins: discovered vs undiscovered use distinct shared symbols and update in place
+    const discoveredPin = elements.modalLandmarks.children.find(
+      (el) => el.getAttribute('data-pin-id') === spots[0].id,
+    );
+    const undiscoveredSpot = spots[1];
+    const undiscoveredPin = elements.modalLandmarks.children.find(
+      (el) => el.getAttribute('data-pin-id') === undiscoveredSpot.id,
+    );
+    assert.ok(
+      discoveredPin && undiscoveredPin,
+      'expected discovered and undiscovered landmark pins',
+    );
+    assert.equal(
+      discoveredPin.querySelector('use')?.getAttribute('href'),
+      '#map-pin-landmark-discovered',
+    );
+    assert.equal(
+      undiscoveredPin.querySelector('use')?.getAttribute('href'),
+      '#map-pin-landmark-undiscovered',
+    );
+    assert.ok(legendSymbolHrefs.has('#map-pin-landmark-discovered'));
+    assert.ok(legendSymbolHrefs.has('#map-pin-landmark-undiscovered'));
+
+    // Visitor pin uses shared #map-pin-visitor symbol present in the legend
+    const visitorPin = elements.modalVisitors.querySelectorAll('.visitor-pin')[0];
+    assert.ok(visitorPin, 'expected visitor pin');
+    const visitorUse = visitorPin.querySelector('use');
+    assert.equal(visitorUse?.getAttribute('href'), '#map-pin-visitor');
+    assert.equal(visitorUse?.getAttribute('color'), '#45e3ce');
+    assert.ok(legendSymbolHrefs.has('#map-pin-visitor'));
+
+    // WCAG G14 / F13: EN aria-labels include station type and discovery status
+    assert.ok(
+      trolleyPin.getAttribute('aria-label').includes(MESSAGES.en['map.trolleyStation']),
+      `expected trolley pin aria-label to include Trolley Station, got: ${trolleyPin.getAttribute('aria-label')}`,
+    );
+    assert.ok(
+      cablePin.getAttribute('aria-label').includes(MESSAGES.en['map.cableCarTerminal']),
+      `expected cable pin aria-label to include Cable Car Terminal, got: ${cablePin.getAttribute('aria-label')}`,
+    );
+    assert.ok(
+      discoveredPin.getAttribute('aria-label').includes(MESSAGES.en['map.discovered']),
+      `expected discovered landmark aria-label to include Discovered, got: ${discoveredPin.getAttribute('aria-label')}`,
+    );
+    assert.ok(
+      undiscoveredPin.getAttribute('aria-label').includes(MESSAGES.en['map.undiscovered']),
+      `expected undiscovered landmark aria-label to include Undiscovered, got: ${undiscoveredPin.getAttribute('aria-label')}`,
+    );
+
+    // Discovering a landmark updates both its <use href> symbol and aria-label in place
+    discovered.add(undiscoveredSpot.id);
+    districtMap.syncProgress();
+    assert.equal(
+      undiscoveredPin.querySelector('use')?.getAttribute('href'),
+      '#map-pin-landmark-discovered',
+    );
+    assert.ok(
+      undiscoveredPin.getAttribute('aria-label').includes(MESSAGES.en['map.discovered']),
+      'newly discovered landmark pin aria-label should update to Discovered',
+    );
+
+    // Switching to KO localizes station type and discovery status in pin aria-labels
+    setLocale('ko');
+    districtMap.refreshLocale();
+    assert.ok(
+      trolleyPin.getAttribute('aria-label').includes(MESSAGES.ko['map.trolleyStation']),
+      `expected KO trolley pin aria-label to include 트램 정류장, got: ${trolleyPin.getAttribute('aria-label')}`,
+    );
+    assert.ok(
+      cablePin.getAttribute('aria-label').includes(MESSAGES.ko['map.cableCarTerminal']),
+      `expected KO cable pin aria-label to include 케이블카 승강장, got: ${cablePin.getAttribute('aria-label')}`,
+    );
+    assert.ok(
+      discoveredPin.getAttribute('aria-label').includes(MESSAGES.ko['map.discovered']),
+      `expected KO discovered landmark aria-label to include 발견함, got: ${discoveredPin.getAttribute('aria-label')}`,
+    );
+    const stillUndiscoveredPin = elements.modalLandmarks.children.find(
+      (el) => el.getAttribute('data-pin-id') === spots[2].id,
+    );
+    assert.ok(
+      stillUndiscoveredPin.getAttribute('aria-label').includes(MESSAGES.ko['map.undiscovered']),
+      `expected KO undiscovered landmark aria-label to include 미발견, got: ${stillUndiscoveredPin.getAttribute('aria-label')}`,
+    );
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+  }
+});
+
 test('map legend exposes role="group" and presence badges never assign aria-label on bare spans', () => {
   const legendMatch = indexHtml.match(/<div\b[^>]*class="map-legend"[^>]*>/);
   assert.ok(legendMatch, 'expected <div class="map-legend"> in index.html');
