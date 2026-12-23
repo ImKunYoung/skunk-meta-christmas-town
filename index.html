@@ -50,6 +50,18 @@
       <symbol id="icon-minus" viewBox="0 0 24 24">
         <path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
       </symbol>
+      <symbol id="icon-chevron-up" viewBox="0 0 24 24">
+        <path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-chevron-down" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-chevron-left" viewBox="0 0 24 24">
+        <path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="icon-chevron-right" viewBox="0 0 24 24">
+        <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
       <symbol id="icon-check" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/>
         <path d="m8.5 12.2 2.4 2.4 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -563,7 +575,7 @@
                 <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false" data-i18n="map.filterVisitors">Visitors</button>
               </div>
 
-              <div id="district-map-stage" class="map-stage">
+              <div id="district-map-stage" class="map-stage" tabindex="0" role="region" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria" aria-describedby="map-legend-hint">
                 <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria">
                   <defs>
                     <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -585,11 +597,27 @@
                   </g>
                 </svg>
 
-                <div class="map-zoom-controls" role="group" aria-label="Map zoom controls" data-i18n-aria-label="map.zoomGroupAria">
-                  <button id="map-zoom-in" type="button" class="map-zoom-btn" aria-label="Zoom in" data-i18n-aria-label="map.zoomIn" title="Zoom in" data-i18n-title="map.zoomIn">
+                <div class="map-zoom-controls" role="group" aria-label="Map pan and zoom controls" data-i18n-aria-label="map.zoomGroupAria">
+                  <div class="map-pan-pad">
+                    <button id="map-pan-north" type="button" class="map-zoom-btn map-pan-btn map-pan-north" aria-label="Pan north" data-i18n-aria-label="map.panNorth" title="Pan north" data-i18n-title="map.panNorth">
+                      <svg aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+                    </button>
+                    <button id="map-pan-west" type="button" class="map-zoom-btn map-pan-btn map-pan-west" aria-label="Pan west" data-i18n-aria-label="map.panWest" title="Pan west" data-i18n-title="map.panWest">
+                      <svg aria-hidden="true"><use href="#icon-chevron-left"/></svg>
+                    </button>
+                    <span class="map-pan-center" aria-hidden="true"></span>
+                    <button id="map-pan-east" type="button" class="map-zoom-btn map-pan-btn map-pan-east" aria-label="Pan east" data-i18n-aria-label="map.panEast" title="Pan east" data-i18n-title="map.panEast">
+                      <svg aria-hidden="true"><use href="#icon-chevron-right"/></svg>
+                    </button>
+                    <button id="map-pan-south" type="button" class="map-zoom-btn map-pan-btn map-pan-south" aria-label="Pan south" data-i18n-aria-label="map.panSouth" title="Pan south" data-i18n-title="map.panSouth">
+                      <svg aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+                    </button>
+                  </div>
+                  <div class="map-zoom-divider"></div>
+                  <button id="map-zoom-in" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom in" data-i18n-aria-label="map.zoomIn" title="Zoom in" data-i18n-title="map.zoomIn">
                     <svg aria-hidden="true"><use href="#icon-plus"/></svg>
                   </button>
-                  <button id="map-zoom-out" type="button" class="map-zoom-btn" aria-label="Zoom out" data-i18n-aria-label="map.zoomOut" title="Zoom out" data-i18n-title="map.zoomOut">
+                  <button id="map-zoom-out" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom out" data-i18n-aria-label="map.zoomOut" title="Zoom out" data-i18n-title="map.zoomOut">
                     <svg aria-hidden="true"><use href="#icon-minus"/></svg>
                   </button>
                   <div class="map-zoom-divider"></div>
@@ -624,7 +652,7 @@
                   <span class="legend-item"><span class="legend-swatch swatch-landmark"></span><span data-i18n="map.legendLandmark">Landmark</span></span>
                   <span class="legend-item"><span class="legend-swatch swatch-visitor"></span><span data-i18n="map.legendVisitors">Visitors</span></span>
                 </div>
-                <span class="map-legend-hint" data-i18n="map.legendHint">Drag to pan · Click pin to inspect</span>
+                <span id="map-legend-hint" class="map-legend-hint" data-i18n="map.legendHint">Drag, arrows, or buttons to pan · Click pin to inspect</span>
               </div>
             </div>
 

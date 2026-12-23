@@ -86,6 +86,10 @@ function visitorPresenceInfo(player) {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 6;
+const PAN_STEP_RATIO = 0.2;
+const PAN_BOUNDARY_EPS = 0.01;
+const PIN_VISIBILITY_MARGIN_RATIO = 0.08;
+const PIN_OVERLAY_BUFFER_PX = 14;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
 
@@ -226,9 +230,14 @@ export function createDistrictMap({
   const modalSelfGroup = get('modal-map-self');
   const modalSelfArrow = modalSelfGroup?.querySelector('.self-arrow') ?? null;
   const filterBar = get('map-filter-bar');
+  const panNorthBtn = get('map-pan-north');
+  const panSouthBtn = get('map-pan-south');
+  const panWestBtn = get('map-pan-west');
+  const panEastBtn = get('map-pan-east');
   const zoomInBtn = get('map-zoom-in');
   const zoomOutBtn = get('map-zoom-out');
   const zoomResetBtn = get('map-zoom-reset');
+  const zoomControls = mapStage?.querySelector?.('.map-zoom-controls') ?? null;
   const detailCard = get('map-detail-card');
   const detailTitle = get('map-detail-title');
   const detailMeta = get('map-detail-meta');
@@ -429,6 +438,25 @@ export function createDistrictMap({
     });
   }
 
+  function setButtonDisabled(btn, disabled) {
+    if (!btn) return;
+    if (disabled) {
+      if (btn.getAttribute('aria-disabled') !== 'true') {
+        btn.setAttribute('aria-disabled', 'true');
+      }
+    } else if (btn.hasAttribute('aria-disabled')) {
+      btn.removeAttribute('aria-disabled');
+    }
+  }
+
+  function syncPanButtonStates(minCx, maxCx, minCy, maxCy) {
+    const canPan = zoom > MIN_ZOOM;
+    setButtonDisabled(panNorthBtn, !canPan || centerY <= minCy + PAN_BOUNDARY_EPS);
+    setButtonDisabled(panSouthBtn, !canPan || centerY >= maxCy - PAN_BOUNDARY_EPS);
+    setButtonDisabled(panWestBtn, !canPan || centerX <= minCx + PAN_BOUNDARY_EPS);
+    setButtonDisabled(panEastBtn, !canPan || centerX >= maxCx - PAN_BOUNDARY_EPS);
+  }
+
   function applyViewBox() {
     cancelScheduledViewBox();
     const w = vbW / zoom;
@@ -446,6 +474,86 @@ export function createDistrictMap({
     if (zoom !== lastPinScaleZoom) {
       lastPinScaleZoom = zoom;
       mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
+    }
+    syncPanButtonStates(minCx, maxCx, minCy, maxCy);
+  }
+
+  function zoomIn() {
+    zoom = Math.min(MAX_ZOOM, Number((zoom * 1.4).toFixed(2)));
+    applyViewBox();
+  }
+
+  function zoomOut() {
+    zoom = Math.max(MIN_ZOOM, Number((zoom / 1.4).toFixed(2)));
+    applyViewBox();
+  }
+
+  function panBy(dxSteps, dySteps, multiplier = 1) {
+    if (zoom <= MIN_ZOOM) return;
+    const w = vbW / zoom;
+    const h = vbH / zoom;
+    centerX += dxSteps * w * PAN_STEP_RATIO * multiplier;
+    centerY += dySteps * h * PAN_STEP_RATIO * multiplier;
+    applyViewBox();
+  }
+
+  function isPointObscuredByOverlay(px, py, left, top, w, h) {
+    if (typeof mapSvg.getBoundingClientRect !== 'function') return false;
+    const svgRect = mapSvg.getBoundingClientRect();
+    if (!svgRect || svgRect.width <= 0 || svgRect.height <= 0) return false;
+    const scale = Math.min(svgRect.width / w, svgRect.height / h);
+    if (!Number.isFinite(scale) || scale <= 0) return false;
+    const originX = (svgRect.left ?? 0) + (svgRect.width - w * scale) / 2;
+    const originY = (svgRect.top ?? 0) + (svgRect.height - h * scale) / 2;
+    const screenX = originX + (px - left) * scale;
+    const screenY = originY + (py - top) * scale;
+
+    const overlays = [];
+    if (
+      detailCard &&
+      !detailCard.hidden &&
+      typeof detailCard.getBoundingClientRect === 'function'
+    ) {
+      overlays.push(detailCard.getBoundingClientRect());
+    }
+    if (zoomControls && typeof zoomControls.getBoundingClientRect === 'function') {
+      overlays.push(zoomControls.getBoundingClientRect());
+    }
+    for (const rect of overlays) {
+      if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+      const rLeft = rect.left ?? 0;
+      const rTop = rect.top ?? 0;
+      const rRight = rect.right ?? rLeft + rect.width;
+      const rBottom = rect.bottom ?? rTop + rect.height;
+      if (
+        screenX + PIN_OVERLAY_BUFFER_PX >= rLeft &&
+        screenX - PIN_OVERLAY_BUFFER_PX <= rRight &&
+        screenY + PIN_OVERLAY_BUFFER_PX >= rTop &&
+        screenY - PIN_OVERLAY_BUFFER_PX <= rBottom
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function ensurePinVisible(px, py) {
+    if (!Number.isFinite(px) || !Number.isFinite(py) || zoom <= MIN_ZOOM) return;
+    const w = vbW / zoom;
+    const h = vbH / zoom;
+    const left = centerX - w / 2;
+    const right = centerX + w / 2;
+    const top = centerY - h / 2;
+    const bottom = centerY + h / 2;
+    const padX = w * PIN_VISIBILITY_MARGIN_RATIO;
+    const padY = h * PIN_VISIBILITY_MARGIN_RATIO;
+
+    const outsideView =
+      px < left + padX || px > right - padX || py < top + padY || py > bottom - padY;
+    if (outsideView || isPointObscuredByOverlay(px, py, left, top, w, h)) {
+      centerX = px;
+      centerY = py;
+      applyViewBox();
     }
   }
 
@@ -467,6 +575,7 @@ export function createDistrictMap({
     className,
     x,
     y,
+    getCoords = null,
     category,
     idAttr,
     idValue,
@@ -499,6 +608,10 @@ export function createDistrictMap({
       onActivate(g);
     };
     g.addEventListener('click', activate);
+    g.addEventListener('focus', () => {
+      const coords = getCoords ? getCoords() : { x, y };
+      ensurePinVisible(coords.x, coords.y);
+    });
     g.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -1145,6 +1258,10 @@ export function createDistrictMap({
         className: 'map-pin visitor-pin',
         x: player.x,
         y: -player.north,
+        getCoords: () => {
+          const live = getOthers().get(entry.id);
+          return live ? { x: live.x, y: -live.north } : { x: player.x, y: -player.north };
+        },
         category: 'visitors',
         idAttr: 'data-visitor-id',
         idValue: player.id,
@@ -1888,15 +2005,51 @@ export function createDistrictMap({
     setFilter(btn.dataset.filter);
   });
 
-  zoomInBtn.addEventListener('click', () => {
-    zoom = Math.min(MAX_ZOOM, Number((zoom * 1.4).toFixed(2)));
-    applyViewBox();
-  });
-  zoomOutBtn.addEventListener('click', () => {
-    zoom = Math.max(MIN_ZOOM, Number((zoom / 1.4).toFixed(2)));
-    applyViewBox();
-  });
+  function wirePanButton(btn, dxSteps, dySteps) {
+    btn?.addEventListener('click', () => {
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      panBy(dxSteps, dySteps);
+    });
+  }
+  wirePanButton(panNorthBtn, 0, -1);
+  wirePanButton(panSouthBtn, 0, 1);
+  wirePanButton(panWestBtn, -1, 0);
+  wirePanButton(panEastBtn, 1, 0);
+
+  zoomInBtn.addEventListener('click', zoomIn);
+  zoomOutBtn.addEventListener('click', zoomOut);
   zoomResetBtn.addEventListener('click', resetView);
+
+  mapStage.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = e.target;
+    const isStageOrPin =
+      target === mapStage || target === mapSvg || Boolean(target?.closest?.('.map-pin'));
+    if (!isStageOrPin) return;
+    const stepMultiplier = e.shiftKey ? 2 : 1;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      panBy(0, -1, stepMultiplier);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      panBy(0, 1, stepMultiplier);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      panBy(-1, 0, stepMultiplier);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      panBy(1, 0, stepMultiplier);
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomIn();
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      zoomOut();
+    } else if (e.key === '0' || e.key === 'Home') {
+      e.preventDefault();
+      resetView();
+    }
+  });
 
   function invalidateMapRect() {
     cachedMapRect = null;
@@ -1917,7 +2070,12 @@ export function createDistrictMap({
 
   // Pointer drag panning (mouse + touch) with threshold so pin clicks stay crisp
   mapStage.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button') || e.target.closest('#map-detail-card'))
+    if (
+      e.button !== 0 ||
+      e.target.closest('button') ||
+      e.target.closest('.map-zoom-controls') ||
+      e.target.closest('#map-detail-card')
+    )
       return;
     cachedMapRect = mapSvg.getBoundingClientRect();
     panDrag = {
