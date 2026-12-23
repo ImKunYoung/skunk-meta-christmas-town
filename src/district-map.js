@@ -1,7 +1,15 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
 import { getFocusableWithin } from './focus.js';
-import { localizeEvent, localizeRegion, localizeSpot, localizeStation, t } from './i18n-core.js';
+import {
+  hasDistrictKoData,
+  loadDistrictKo,
+  localizeEvent,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+  t,
+} from './i18n-core.js';
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
@@ -2475,6 +2483,15 @@ export function createDistrictMap({
     }
     if (mapSearchClearBtn) {
       mapSearchClearBtn.hidden = searchQuery.length === 0;
+    }
+    if (/[가-힣]/.test(searchQuery) && !hasDistrictKoData()) {
+      void loadDistrictKo()
+        .then((data) => {
+          if (data && searchQuery) {
+            setSearchQuery(searchQuery);
+          }
+        })
+        .catch(() => {});
     }
 
     const counts = computeSearchCounts();
