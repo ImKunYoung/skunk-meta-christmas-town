@@ -7,9 +7,8 @@ import {
 } from '../shared/invite.js';
 import {
   benches,
-  canStand,
   events,
-  floorAt,
+  findStandableOffset,
   loadDistrict,
   moveFloor,
   RUN_SPEED,
@@ -42,6 +41,7 @@ import {
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
+import { createLookController } from './look.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController } from './motion.js';
 import { formatPhotoFilename } from './photo.js';
@@ -260,6 +260,7 @@ let micMessage = '';
 let micMessageKey = null;
 let voiceBlocked = false;
 let dirty = false;
+let positionDirty = false;
 let lastMove = 0;
 let lastMessage = -Infinity;
 let lastEmote = -Infinity;
@@ -282,7 +283,6 @@ let lastPromptKey = '';
 let lastEtaText = '';
 let lastMarkerCx = '';
 let lastMarkerCy = '';
-let lastAimTransform = '';
 let lastInteractionCheck = 0;
 let lastWheelCycle = 0;
 let lastRideMoveHintAt = -Infinity;
@@ -453,7 +453,6 @@ function applyLocale() {
   showMic(micState, micMessage, micMessageKey);
   updateMicHint();
   updateShortcutsUI();
-  updateMotionButton();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
   if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
@@ -463,7 +462,7 @@ function applyLocale() {
   lastPromptKey = '';
   lastEtaText = '';
   if (self) {
-    updatePresence();
+    updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
   } else {
@@ -471,32 +470,9 @@ function applyLocale() {
     locationLabel.textContent = start.location;
     routeName.textContent = start.caption;
   }
-  world?.refreshLocale?.();
   districtMap?.refreshLocale?.();
+  world?.refreshLocale?.();
   updateInvitePreview();
-}
-
-function hasStandableNear(x, north, nearFloor) {
-  const centerFloor = floorAt(x, north, nearFloor);
-  if (
-    centerFloor !== undefined &&
-    Math.abs(centerFloor - nearFloor) <= 1.5 &&
-    canStand(x, north, centerFloor)
-  ) {
-    return centerFloor;
-  }
-  for (const r of [0.9, 1.85, 3.0]) {
-    for (let i = 0; i < 8; i++) {
-      const theta = (i * Math.PI * 2) / 8;
-      const cx = x + Math.sin(theta) * r;
-      const cn = north + Math.cos(theta) * r;
-      const cf = floorAt(cx, cn, nearFloor);
-      if (cf !== undefined && Math.abs(cf - nearFloor) <= 1.5 && canStand(cx, cn, cf)) {
-        return cf;
-      }
-    }
-  }
-  return undefined;
 }
 
 function resolveInvitePreview(invite) {
@@ -519,7 +495,11 @@ function resolveInvitePreview(invite) {
     Number.isFinite(invite.north) &&
     Number.isFinite(invite.floor)
   ) {
-    const validFloor = hasStandableNear(invite.x, invite.north, invite.floor);
+    const validFloor = findStandableOffset(invite.x, invite.north, invite.floor, {
+      radii: [0, 0.9, 1.85, 3.0],
+      angles: 8,
+      maxFloorDelta: 1.5,
+    })?.floor;
     if (validFloor !== undefined) {
       const area = regionAt(invite.x, invite.north, validFloor)?.[0];
       if (area) {
@@ -1301,6 +1281,8 @@ function triggerInteraction() {
     world.setSitting(true, act.bench.yaw);
     self.angle = act.bench.yaw;
     dirty = true;
+    lookController.syncAimMarker();
+    districtMap.syncSelf({ positionChanged: false });
     world.celebrate('lanterns', self.x, self.north, self.floor);
     playNotes([261.63, 329.63, 392.0], 'sine', 0.09, 0.85);
     const locBench = localizeBench(act.bench);
@@ -1425,6 +1407,17 @@ const districtMap = createDistrictMap({
     showToast(t('toast.waypointReachedTitle'), target.title);
   },
   onTeleport: requestTeleport,
+});
+
+const lookController = createLookController({
+  getSelf: () => self,
+  getWorld: () => world,
+  hud,
+  mapAim,
+  onHeadingChanged: () => {
+    dirty = true;
+    districtMap.syncSelf({ positionChanged: false });
+  },
 });
 
 const overlayManager = createHudOverlayManager({
@@ -1696,7 +1689,7 @@ function scheduleRosterRefresh() {
   }
 }
 
-function updatePresence() {
+function updatePresence({ syncMap = true } = {}) {
   if (!self) return;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
@@ -1744,7 +1737,7 @@ function updatePresence() {
       }
     }
   }
-  districtMap.syncVisitors();
+  if (syncMap) districtMap.syncVisitors();
 }
 
 async function copyInviteLink() {
@@ -1852,11 +1845,7 @@ function updatePlace() {
     lastMarkerCy = northing;
     mapMarker.setAttribute('cy', northing);
   }
-  const aimTransform = `translate(${easting} ${northing}) rotate(${((-self.angle * 180) / Math.PI).toFixed(1)})`;
-  if (aimTransform !== lastAimTransform) {
-    lastAimTransform = aimTransform;
-    mapAim.setAttribute('transform', aimTransform);
-  }
+  lookController.syncAimMarker();
   districtMap.syncSelf();
   updateRosterRowArea(self, true, resolvedArea);
   checkInteractions();
@@ -2073,8 +2062,9 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
   lastRideMoveHintAt = -Infinity;
   lastMarkerCx = '';
   lastMarkerCy = '';
-  lastAimTransform = '';
+  lookController.reset();
   dirty = false;
+  positionDirty = false;
   lastMove = 0;
   place = undefined;
   setPrompt(null);
@@ -2118,7 +2108,7 @@ function arrive(packet, isReconnect = false) {
       say(entry, { fromHistory: true });
     }
   }
-  hud.dataset.pitch = world.pitch.toFixed(3);
+  lookController.syncPitch();
   updatePresence();
   updatePlace();
   districtMap.syncProgress();
@@ -2432,6 +2422,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
         world.setSitting(false);
         navInput.pendingWalk = null;
         dirty = false;
+        positionDirty = false;
         lastMove = performance.now();
         self.x = packet.x;
         self.north = packet.north;
@@ -2963,6 +2954,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 }
 
 function releaseLook() {
+  lookController.clearPending();
   if (drag) {
     const { id } = drag;
     drag = undefined;
@@ -2971,33 +2963,12 @@ function releaseLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
-function syncLook(updateMap = false) {
-  if (!self) return;
-  hud.dataset.pitch = world.pitch.toFixed(3);
-  if (world.selfieOrbit) return;
-  if (self.angle !== world.yaw) {
-    self.angle = world.yaw;
-    dirty = true;
-    if (updateMap) updatePlace();
-    else checkInteractions();
-  }
-}
-
 function applyTurn(dYaw, dPitch = 0) {
-  if (!self) return;
-  world.turnBy(dYaw, dPitch);
-  syncLook(true);
+  lookController.applyTurn(dYaw, dPitch);
 }
 
 function resetCameraPitch() {
-  if (!self) return;
-  world.resetPitch();
-  hud.dataset.pitch = world.pitch.toFixed(3);
-}
-
-function aim(dx, dy) {
-  world.look(dx, dy);
-  syncLook(true);
+  lookController.resetPitch();
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -3020,11 +2991,13 @@ document.addEventListener('pointerlockchange', () => {
   lookHint.textContent = t(lookHintKey);
 });
 document.addEventListener('mousemove', (event) => {
-  if (self && document.pointerLockElement === canvas) aim(event.movementX, event.movementY);
+  if (self && document.pointerLockElement === canvas) {
+    lookController.queuePointerLook(event.movementX, event.movementY);
+  }
 });
 canvas.addEventListener('pointermove', (event) => {
   if (!self || drag?.id !== event.pointerId || document.pointerLockElement === canvas) return;
-  aim(event.clientX - drag.x, event.clientY - drag.y);
+  lookController.queuePointerLook(event.clientX - drag.x, event.clientY - drag.y);
   drag.x = event.clientX;
   drag.y = event.clientY;
 });
@@ -3156,6 +3129,7 @@ function walk(dt, time) {
       self.north = n1;
       self.floor = nextFloor;
       dirty = true;
+      positionDirty = true;
       cocoAudio.stepMovement(moved, place, isRunning);
       if (!hasManualMove && navInput.pendingWalk) {
         navInput.pendingWalk.remaining -= distance;
@@ -3170,21 +3144,28 @@ function walk(dt, time) {
     socket.send(JSON.stringify({ type: 'move', x, north, angle }));
     dirty = false;
     lastMove = time;
-    updatePlace();
+    if (positionDirty) {
+      positionDirty = false;
+      updatePlace();
+    }
   }
 }
 
 function applyContinuousLook(dt) {
-  if (!dt) return;
+  if (!dt) {
+    lookController.flushFrame();
+    return;
+  }
   const yawDir =
     Number(keys.has('ArrowRight') || navInput.held.has('turn-right')) -
     Number(keys.has('ArrowLeft') || navInput.held.has('turn-left'));
   const pitchDir =
     Number(keys.has('PageUp') || navInput.held.has('look-up')) -
     Number(keys.has('PageDown') || navInput.held.has('look-down'));
-  if (yawDir || pitchDir) {
-    applyTurn(yawDir * HOLD_YAW_SPEED * dt, pitchDir * HOLD_PITCH_SPEED * dt);
-  }
+  lookController.flushFrame({
+    yawDelta: yawDir * HOLD_YAW_SPEED * dt,
+    pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt,
+  });
 }
 
 // The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,

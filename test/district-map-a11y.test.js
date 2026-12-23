@@ -4,11 +4,19 @@ import { test } from 'node:test';
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import {
   buildMapGeometry,
+  createDistrictMap,
   getFocusableWithin,
   getTransitLabelLayout,
   resolveReturnFocusTarget,
 } from '../src/district-map.js';
-import { localizeEvent, localizeRegion, localizeSpot, localizeStation } from '../src/i18n.js';
+import {
+  getLocale,
+  localizeEvent,
+  localizeRegion,
+  localizeSpot,
+  localizeStation,
+  setLocale,
+} from '../src/i18n.js';
 import { districtOf } from '../src/journal.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -205,5 +213,266 @@ test('English-mode district map localization emits zero Hangul characters across
   for (const p of allTransitPlatforms()) {
     const loc = localizeStation(p, 'en');
     assert.doesNotMatch(loc, hangul, `station ${p.id} leaked Hangul in EN: ${loc}`);
+  }
+});
+
+test('refreshLocale preserves static pin nodes, skips hidden sidebar rebuilds, and caps replaceChildren to once per active container', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLocale = getLocale();
+  const elementsById = new Map();
+
+  function makeStubEl(tag, id = '') {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      children: [],
+      textContent: '',
+      value: 'all',
+      hidden: id === 'district-map-modal' || id === 'map-detail-card',
+      checked: false,
+      inert: false,
+      parentElement: null,
+      dataset: {},
+      replaceChildrenCount: 0,
+      style: {
+        width: '',
+        setProperty() {},
+      },
+      classList: {
+        add(...names) {
+          for (const name of names) {
+            if (name) classes.add(name);
+          }
+        },
+        remove(...names) {
+          for (const name of names) classes.delete(name);
+        },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) {
+              classes.delete(name);
+              return false;
+            }
+            classes.add(name);
+            return true;
+          }
+          if (force) classes.add(name);
+          else classes.delete(name);
+          return Boolean(force);
+        },
+        contains(name) {
+          return classes.has(name);
+        },
+      },
+      get className() {
+        return Array.from(classes).join(' ');
+      },
+      set className(val) {
+        classes.clear();
+        for (const name of String(val).split(/\s+/)) {
+          if (name) classes.add(name);
+        }
+      },
+      setAttribute(name, value) {
+        const str = String(value);
+        attrs.set(name, str);
+        if (name === 'class') el.className = str;
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      append(...nodes) {
+        for (const node of nodes) {
+          node.parentElement = el;
+          el.children.push(node);
+        }
+      },
+      replaceChildren(...nodes) {
+        el.replaceChildrenCount += 1;
+        el.children = [];
+        el.append(...nodes);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      trigger(type, event = {}) {
+        const evt = {
+          stopPropagation() {},
+          preventDefault() {},
+          ...event,
+        };
+        for (const fn of listeners.get(type) ?? []) fn(evt);
+      },
+      querySelector(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : null;
+        for (const child of el.children) {
+          if (cls && child.classList.contains(cls)) return child;
+          const nested = child.querySelector(selector);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      closest() {
+        return null;
+      },
+      focus() {},
+      getBoundingClientRect() {
+        return { width: 520, height: 520 };
+      },
+    };
+    return el;
+  }
+
+  const getById = (id) => {
+    let el = elementsById.get(id);
+    if (!el) {
+      el = makeStubEl('div', id);
+      elementsById.set(id, el);
+    }
+    return el;
+  };
+
+  const body = makeStubEl('body');
+  const documentElement = makeStubEl('html');
+  globalThis.document = {
+    body,
+    documentElement,
+    activeElement: body,
+    getElementById: getById,
+    createElement: (tag) => makeStubEl(tag),
+    createElementNS: (_ns, tag) => makeStubEl(tag),
+    addEventListener() {},
+    contains: () => true,
+  };
+  globalThis.window = {
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  };
+
+  const resetReplaceCounters = () => {
+    for (const el of elementsById.values()) {
+      el.replaceChildrenCount = 0;
+    }
+  };
+
+  try {
+    setLocale('en');
+    const selfPlayer = {
+      id: 'self',
+      name: 'Miguel',
+      x: 0,
+      north: 0,
+      floor: 0,
+      angle: 0,
+      color: '#f90',
+    };
+    const otherPlayers = new Map([
+      ['p2', { id: 'p2', name: 'Hector', x: 20, north: 30, floor: 0, color: '#0cf' }],
+    ]);
+
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => selfPlayer,
+      getOthers: () => otherPlayers,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    const modal = getById('district-map-modal');
+    const transitLayer = getById('modal-map-transit');
+    const landmarksLayer = getById('modal-map-landmarks');
+    const districtSelect = getById('journal-district-filter');
+    const journalList = getById('journal-list');
+    const visitorsList = getById('modal-visitors-list');
+    const routeWaypoint = getById('route-waypoint');
+
+    assert.ok(transitLayer.children.length > 0, 'expected transit pins to be rendered');
+    assert.ok(landmarksLayer.children.length > 0, 'expected landmark pins to be rendered');
+
+    const initialTransitPins = [...transitLayer.children];
+    const initialLandmarkPins = [...landmarksLayer.children];
+
+    // Select a landmark pin and set it as the active waypoint so both paths are exercised.
+    initialLandmarkPins[0].trigger('click');
+    getById('map-detail-waypoint').trigger('click');
+    const enPinLabel = initialLandmarkPins[0].querySelector('.pin-label').textContent;
+    const enPinAria = initialLandmarkPins[0].getAttribute('aria-label');
+    const enWaypointText = routeWaypoint.textContent;
+
+    // 1. Modal hidden: static pins preserved, labels updated in place, hidden sidebars skipped.
+    modal.hidden = true;
+    resetReplaceCounters();
+    setLocale('ko');
+    map.refreshLocale();
+
+    assert.equal(transitLayer.replaceChildrenCount, 0, 'modal-map-transit must not be rebuilt');
+    assert.equal(landmarksLayer.replaceChildrenCount, 0, 'modal-map-landmarks must not be rebuilt');
+    assert.deepEqual(transitLayer.children, initialTransitPins);
+    assert.deepEqual(landmarksLayer.children, initialLandmarkPins);
+    assert.notEqual(
+      initialLandmarkPins[0].querySelector('.pin-label').textContent,
+      enPinLabel,
+      'landmark pin label should update in place for KO',
+    );
+    assert.notEqual(
+      initialLandmarkPins[0].getAttribute('aria-label'),
+      enPinAria,
+      'landmark pin aria-label should update in place for KO',
+    );
+    assert.notEqual(
+      routeWaypoint.textContent,
+      enWaypointText,
+      'visible corner HUD waypoint label must localize even when modal is hidden',
+    );
+    assert.equal(districtSelect.replaceChildrenCount, 0, 'hidden district filter must be skipped');
+    assert.equal(journalList.replaceChildrenCount, 0, 'hidden journal list must be skipped');
+    assert.equal(visitorsList.replaceChildrenCount, 0, 'hidden visitors list must be skipped');
+    for (const [id, el] of elementsById) {
+      assert.ok(
+        el.replaceChildrenCount <= 1,
+        `expected at most 1 replaceChildren() on #${id} when modal is hidden, got ${el.replaceChildrenCount}`,
+      );
+    }
+
+    // 2. Modal open: static pins still preserved, active containers rebuild at most once.
+    modal.hidden = false;
+    resetReplaceCounters();
+    setLocale('en');
+    map.refreshLocale();
+
+    assert.equal(transitLayer.replaceChildrenCount, 0, 'modal-map-transit must not be rebuilt');
+    assert.equal(landmarksLayer.replaceChildrenCount, 0, 'modal-map-landmarks must not be rebuilt');
+    assert.deepEqual(transitLayer.children, initialTransitPins);
+    assert.deepEqual(landmarksLayer.children, initialLandmarkPins);
+    assert.equal(initialLandmarkPins[0].querySelector('.pin-label').textContent, enPinLabel);
+    assert.equal(initialLandmarkPins[0].getAttribute('aria-label'), enPinAria);
+    assert.equal(routeWaypoint.textContent, enWaypointText);
+    assert.equal(districtSelect.replaceChildrenCount, 1);
+    assert.equal(journalList.replaceChildrenCount, 1);
+    assert.equal(visitorsList.replaceChildrenCount, 1);
+    for (const [id, el] of elementsById) {
+      assert.ok(
+        el.replaceChildrenCount <= 1,
+        `expected at most 1 replaceChildren() on #${id} when modal is open, got ${el.replaceChildrenCount}`,
+      );
+    }
+  } finally {
+    setLocale(prevLocale);
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
