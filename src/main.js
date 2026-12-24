@@ -191,11 +191,15 @@ const photoExit = get('photo-exit');
 const photoFlash = get('photo-flash');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
+const chatJumpLatest = get('chat-jump-latest');
+const chatTyping = get('chat-typing');
 const chatTargetBar = get('chat-target');
 const chatTargetLabel = get('chat-target-label');
 const chatTargetClear = get('chat-target-clear');
 const chatForm = get('chat-form');
 const chatInput = get('chat-input');
+const chatEmojiToggle = get('chat-emoji-toggle');
+const chatEmojiPopover = get('chat-emoji-popover');
 const chatSubmit = chatForm.querySelector('button[type="submit"]');
 const chatStatus = get('chat-status');
 const chatBody = get('chat-body');
@@ -437,6 +441,16 @@ function parseSavedChatAlerts(raw) {
 let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
 let chatFormatMod = null;
 let chatFormatPromise = null;
+let scrolledUpUnreadCount = 0;
+let localTypingActive = false;
+let localTypingTargetId = null;
+let lastTypingSentAt = -Infinity;
+let localTypingStopTimer = null;
+const remoteTypingPeers = new Map();
+const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
+const CHAT_TYPING_THROTTLE_MS = 2000;
+const CHAT_TYPING_IDLE_STOP_MS = 3000;
+const CHAT_TYPING_EXPIRE_MS = 4000;
 
 function ensureChatFormat() {
   if (chatFormatMod) return Promise.resolve(chatFormatMod);
@@ -778,6 +792,10 @@ function setChatTarget(player, { announce = false } = {}) {
     clearChatTarget({ announce });
     return;
   }
+  const prevTargetId = chatTarget?.id ?? null;
+  if (localTypingActive && prevTargetId !== player.id) {
+    stopLocalTyping();
+  }
   chatTarget = { id: player.id, name: player.name, color: player.color };
   renderChatTarget();
   if (announce) {
@@ -790,6 +808,9 @@ function setChatTarget(player, { announce = false } = {}) {
 
 function clearChatTarget({ announce = false } = {}) {
   const hadTarget = chatTarget !== null;
+  if (localTypingActive && hadTarget) {
+    stopLocalTyping();
+  }
   chatTarget = null;
   renderChatTarget();
   if (announce && hadTarget) {
@@ -845,6 +866,8 @@ function refreshChatLocale() {
   }
   updateChatAlertButton();
   renderChatTarget();
+  updateChatJumpLatest();
+  renderChatTyping();
 }
 
 function setEntryStatus(key, rawMessage = null) {
@@ -1805,6 +1828,7 @@ function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = 
   if (blocked) {
     world.clearBubble?.(id);
     wayfinding?.handlePeerBlocked(id);
+    clearRemotePeerTyping(id);
     if (chatTarget && chatTarget.id === id) {
       const targetName = peer?.name ?? chatTarget.name;
       clearChatTarget();
@@ -3925,6 +3949,146 @@ function resetUnread() {
   updateUnread();
 }
 
+function isChatLogNearBottom() {
+  if (chatFormatMod?.isChatNearBottom) {
+    return chatFormatMod.isChatNearBottom(chatLog, CHAT_SCROLL_BOTTOM_THRESHOLD);
+  }
+  return (
+    chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight <= CHAT_SCROLL_BOTTOM_THRESHOLD
+  );
+}
+
+function updateChatJumpLatest() {
+  if (!chatJumpLatest) return;
+  if (scrolledUpUnreadCount <= 0 || chatBody.hidden) {
+    chatJumpLatest.hidden = true;
+    chatJumpLatest.textContent = '';
+  } else {
+    chatJumpLatest.textContent =
+      scrolledUpUnreadCount === 1
+        ? t('chat.jumpLatestSingular')
+        : t('chat.jumpLatestPlural', { count: scrolledUpUnreadCount });
+    chatJumpLatest.hidden = false;
+  }
+}
+
+function resetScrolledUpUnread() {
+  scrolledUpUnreadCount = 0;
+  updateChatJumpLatest();
+}
+
+function scrollChatToLatest() {
+  chatLog.scrollTop = chatLog.scrollHeight;
+  resetScrolledUpUnread();
+}
+
+function setEmojiPopoverOpen(open, { restoreFocus = false } = {}) {
+  if (!chatEmojiPopover || !chatEmojiToggle) return;
+  const next = Boolean(open);
+  chatEmojiPopover.hidden = !next;
+  chatEmojiToggle.setAttribute('aria-expanded', String(next));
+  chatEmojiToggle.dataset.open = next ? 'true' : 'false';
+  if (!next && restoreFocus) {
+    chatEmojiToggle.focus();
+  }
+}
+
+function sendTypingPacket(typing, targetId = chatTarget?.id ?? null) {
+  if (!self || socket?.readyState !== WebSocket.OPEN) return;
+  const payload = targetId ? { type: 'typing', typing, to: targetId } : { type: 'typing', typing };
+  socket.send(JSON.stringify(payload));
+}
+
+function stopLocalTyping({ send = true } = {}) {
+  clearTimeout(localTypingStopTimer);
+  localTypingStopTimer = null;
+  if (localTypingActive && send) {
+    sendTypingPacket(false, localTypingTargetId);
+  }
+  localTypingActive = false;
+  localTypingTargetId = null;
+  lastTypingSentAt = -Infinity;
+}
+
+function handleLocalChatInput() {
+  if (!self || socket?.readyState !== WebSocket.OPEN) return;
+  const hasText = chatInput.value.trim().length > 0;
+  const targetId = chatTarget?.id ?? null;
+  if (!hasText) {
+    stopLocalTyping({ send: true });
+    return;
+  }
+  const now = performance.now();
+  if (
+    !localTypingActive ||
+    localTypingTargetId !== targetId ||
+    now - lastTypingSentAt >= CHAT_TYPING_THROTTLE_MS
+  ) {
+    if (localTypingActive && localTypingTargetId !== targetId) {
+      sendTypingPacket(false, localTypingTargetId);
+    }
+    sendTypingPacket(true, targetId);
+    localTypingActive = true;
+    localTypingTargetId = targetId;
+    lastTypingSentAt = now;
+  }
+  clearTimeout(localTypingStopTimer);
+  localTypingStopTimer = setTimeout(() => {
+    stopLocalTyping({ send: true });
+  }, CHAT_TYPING_IDLE_STOP_MS);
+}
+
+function renderChatTyping() {
+  if (!chatTyping) return;
+  const entries = [...remoteTypingPeers.values()];
+  if (entries.length === 0) {
+    chatTyping.hidden = true;
+    chatTyping.textContent = '';
+    return;
+  }
+  const text = chatFormatMod?.formatTypingIndicator
+    ? chatFormatMod.formatTypingIndicator(entries, t)
+    : entries.length === 1
+      ? entries[0].dm
+        ? t('chat.typingSingleDm', { name: entries[0].name })
+        : t('chat.typingSingle', { name: entries[0].name })
+      : entries.length === 2
+        ? t('chat.typingTwo', { first: entries[0].name, second: entries[1].name })
+        : t('chat.typingMany', { first: entries[0].name, count: entries.length - 1 });
+  chatTyping.textContent = text;
+  chatTyping.hidden = !text;
+}
+
+function clearRemotePeerTyping(id) {
+  const existing = remoteTypingPeers.get(id);
+  if (!existing) return;
+  clearTimeout(existing.timer);
+  remoteTypingPeers.delete(id);
+  renderChatTyping();
+}
+
+function setRemotePeerTyping(id, name, { dm = false } = {}) {
+  if (!id || (self && id === self.id) || blockedPeers.has(id)) return;
+  const displayName = (typeof name === 'string' && name.trim()) || others.get(id)?.name || '';
+  if (!displayName) return;
+  const existing = remoteTypingPeers.get(id);
+  if (existing) clearTimeout(existing.timer);
+  const timer = setTimeout(() => {
+    remoteTypingPeers.delete(id);
+    renderChatTyping();
+  }, CHAT_TYPING_EXPIRE_MS);
+  remoteTypingPeers.set(id, { id, name: displayName, dm: Boolean(dm), timer });
+  renderChatTyping();
+}
+
+function clearAllRemoteTyping() {
+  for (const entry of remoteTypingPeers.values()) {
+    clearTimeout(entry.timer);
+  }
+  remoteTypingPeers.clear();
+  renderChatTyping();
+}
+
 function highlightEmoteButton(emote) {
   const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
   if (activeBtn) {
@@ -3965,7 +4129,15 @@ function setChatOpen(open) {
   chatToggle.textContent = open ? '−' : '+';
   chatToggle.setAttribute('aria-expanded', String(open));
   chatToggle.setAttribute('aria-label', open ? t('chat.hide') : t('chat.show'));
-  if (open) resetUnread();
+  if (open) {
+    resetUnread();
+    if (scrolledUpUnreadCount === 0) {
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+    updateChatJumpLatest();
+  } else {
+    setEmojiPopoverOpen(false);
+  }
 }
 
 function setPadRun(enabled) {
@@ -4043,10 +4215,25 @@ function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = 
     });
   }
 
+  const wasNearBottom = isChatLogNearBottom();
   chatLog.append(line);
   if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
   chatEmpty.hidden = true;
-  chatLog.scrollTop = chatLog.scrollHeight;
+  const isSelfMsg = Boolean(self && id === self.id);
+  const shouldScroll = chatFormatMod?.shouldAutoScrollChat
+    ? chatFormatMod.shouldAutoScrollChat({
+        isNearBottom: wasNearBottom,
+        isSelf: isSelfMsg,
+        fromHistory,
+      })
+    : Boolean(fromHistory || isSelfMsg || wasNearBottom);
+  if (shouldScroll) {
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+  } else if (isRemoteLive && !chatBody.hidden) {
+    scrolledUpUnreadCount += 1;
+    updateChatJumpLatest();
+  }
   const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
   if (bubbleTarget === 'remote') {
     world.showBubble(id, text, 'chat');
@@ -4172,6 +4359,10 @@ function arrive(packet, options = false) {
     chatLog.replaceChildren();
     chatEmpty.hidden = false;
     resetUnread();
+    resetScrolledUpUnread();
+    setEmojiPopoverOpen(false);
+    stopLocalTyping({ send: false });
+    clearAllRemoteTyping();
     districtMap?.clearWaypoint();
   }
   self = {
@@ -4432,6 +4623,10 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastMessage = -Infinity;
   lastEmote = -Infinity;
   resetUnread();
+  resetScrolledUpUnread();
+  setEmojiPopoverOpen(false);
+  stopLocalTyping({ send: false });
+  clearAllRemoteTyping();
   rosterRows.clear();
   clearRosterSearch();
   districtMap?.syncVisitors();
@@ -4741,6 +4936,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         others.delete(packet.id);
         world.remove(packet.id);
         wayfinding?.handlePeerLeft(packet.id);
+        clearRemotePeerTyping(packet.id);
         if (chatTarget && chatTarget.id === packet.id) {
           const departedName = departed?.name ?? chatTarget.name;
           clearChatTarget();
@@ -4822,7 +5018,16 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
       }
       case 'chat':
         if (packet.id && blockedPeers.has(packet.id)) break;
+        if (packet.id) clearRemotePeerTyping(packet.id);
         say(packet);
+        break;
+      case 'typing':
+        if (!packet.id || (self && packet.id === self.id) || blockedPeers.has(packet.id)) break;
+        if (packet.typing) {
+          setRemotePeerTyping(packet.id, packet.name, { dm: Boolean(packet.dm) });
+        } else {
+          clearRemotePeerTyping(packet.id);
+        }
         break;
       case 'emote':
         if (packet.id && blockedPeers.has(packet.id)) break;
@@ -5179,6 +5384,62 @@ chatTargetClear.addEventListener('click', () => {
   clearChatTarget({ announce: true });
   chatInput.focus();
 });
+chatLog.addEventListener(
+  'scroll',
+  () => {
+    if (scrolledUpUnreadCount > 0 && isChatLogNearBottom()) {
+      resetScrolledUpUnread();
+    }
+  },
+  { passive: true },
+);
+chatJumpLatest?.addEventListener('click', (event) => {
+  scrollChatToLatest();
+  if (event.detail === 0) chatLog.focus({ preventScroll: true });
+  else releaseHudFocus(event);
+});
+chatInput.addEventListener('input', () => {
+  handleLocalChatInput();
+});
+chatEmojiToggle?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setEmojiPopoverOpen(chatEmojiPopover.hidden);
+});
+chatEmojiPopover?.addEventListener('click', (event) => {
+  const btn = event.target.closest('.chat-emoji-item');
+  if (!btn) return;
+  const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
+  const start = chatInput.selectionStart ?? chatInput.value.length;
+  const end = chatInput.selectionEnd ?? start;
+  const maxLen = Number(chatInput.getAttribute('maxlength')) || 280;
+  const result = chatFormatMod?.insertEmojiAtCursor
+    ? chatFormatMod.insertEmojiAtCursor(chatInput.value, emoji, start, end, maxLen)
+    : (() => {
+        const nextVal = chatInput.value.slice(0, start) + emoji + chatInput.value.slice(end);
+        if (nextVal.length > maxLen) {
+          return { value: chatInput.value, cursor: end, inserted: false };
+        }
+        return { value: nextVal, cursor: start + emoji.length, inserted: true };
+      })();
+  if (result.inserted) {
+    chatInput.value = result.value;
+    chatInput.focus();
+    chatInput.setSelectionRange(result.cursor, result.cursor);
+    handleLocalChatInput();
+  } else {
+    chatInput.focus();
+  }
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
+  if (
+    event.target instanceof Node &&
+    (chatEmojiPopover.contains(event.target) || chatEmojiToggle?.contains(event.target))
+  ) {
+    return;
+  }
+  setEmojiPopoverOpen(false);
+});
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const text = chatInput.value.trim();
@@ -5191,6 +5452,8 @@ chatForm.addEventListener('submit', (event) => {
   lastMessage = now;
   markLocalActivity();
   clearChatStatus();
+  setEmojiPopoverOpen(false);
+  stopLocalTyping({ send: false });
   const payload = chatTarget ? { type: 'chat', text, to: chatTarget.id } : { type: 'chat', text };
   socket.send(JSON.stringify(payload));
   chatInput.value = '';
@@ -5401,6 +5664,11 @@ function handleExtraShortcutKeyDown(event) {
     }
     event.preventDefault();
     setPhotoMode(false, { reason: 'keyboard' });
+    return true;
+  }
+  if (event.key === 'Escape' && chatEmojiPopover && !chatEmojiPopover.hidden) {
+    event.preventDefault();
+    setEmojiPopoverOpen(false, { restoreFocus: true });
     return true;
   }
   if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
