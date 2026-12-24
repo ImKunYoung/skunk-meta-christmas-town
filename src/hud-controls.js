@@ -384,6 +384,8 @@ export function createShortcutDispatcher({
   cycleAction,
   emoteKeys,
   sendEmote,
+  raiseHandKey = 'Digit5',
+  toggleRaiseHand = () => {},
   toggleMic,
   hasActiveAction,
   triggerInteraction,
@@ -474,6 +476,13 @@ export function createShortcutDispatcher({
       if (isPhotoMode() || !canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       sendEmote(emoteKeys[event.code]);
+      return true;
+    }
+
+    if (raiseHandKey && event.code === raiseHandKey) {
+      if (isPhotoMode() || event.repeat || !canUseCharacterShortcuts(event)) return false;
+      event.preventDefault();
+      toggleRaiseHand();
       return true;
     }
 

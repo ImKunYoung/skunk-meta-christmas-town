@@ -328,6 +328,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     canLocate: false,
     canJump: false,
     canMessage: false,
+    canRing: false,
   });
 
   assert.deepEqual(projectVisitorAvailability(peer), {
@@ -336,6 +337,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     canLocate: true,
     canJump: true,
     canMessage: true,
+    canRing: true,
   });
 
   assert.deepEqual(projectVisitorAvailability(quietPeer), {
@@ -344,6 +346,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     canLocate: true,
     canJump: false,
     canMessage: false,
+    canRing: false,
   });
 
   assert.deepEqual(projectVisitorAvailability(peer, { blockedPeers }), {
@@ -352,6 +355,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     canLocate: false,
     canJump: false,
     canMessage: false,
+    canRing: false,
   });
 
   assert.deepEqual(projectVisitorAvailability(quietPeer, { isBlocked: (id) => id === 'p3' }), {
@@ -360,6 +364,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     canLocate: false,
     canJump: false,
     canMessage: false,
+    canRing: false,
   });
 });
 

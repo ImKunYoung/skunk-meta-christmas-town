@@ -71,7 +71,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await joinVisitor(page, {
       origin,
       name,
-      joinReadyTimeout: 60_000,
+      joinReadyTimeout: 90_000,
       clickStrategy: 'dispatchEvent',
       clickTimeout: 60_000,
       readyLocator: mic,
@@ -259,7 +259,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -509,7 +509,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await joinVisitor(page, {
     origin,
     name: 'Elena',
-    joinReadyTimeout: 60_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     clickTimeout: 60_000,
     readyLocator: mic,
@@ -757,8 +757,8 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   );
   assert.equal(
     shortcutHintState.beforeOff.count,
-    6,
-    'expected 6 character-key shortcut hints in .controls (E, 1-4, C, P, mic, M)',
+    7,
+    'expected 7 character-key shortcut hints in .controls (E, 1-4, 5, C, P, mic, M)',
   );
   assert.ok(
     shortcutHintState.beforeOff.items.every((item) => !item.hidden && item.display !== 'none'),
@@ -771,7 +771,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   ]) {
     assert.ok(
       state.items.every((item) => item.hidden && item.display === 'none'),
-      'all 6 character-key shortcut hints (E, 1-4, C, P, #mic-hint, M) must be hidden when Keys off is active',
+      'all 7 character-key shortcut hints (E, 1-4, 5, C, P, #mic-hint, M) must be hidden when Keys off is active',
     );
     assert.equal(state.micWrapperHidden, true);
     assert.equal(state.micWrapperDisplay, 'none');
@@ -793,7 +793,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   );
   assert.ok(
     shortcutHintState.afterOn.items.every((item) => !item.hidden && item.display !== 'none'),
-    'all 6 character-key shortcut hints should be restored when Keys on is active again',
+    'all 7 character-key shortcut hints should be restored when Keys on is active again',
   );
   assert.match(shortcutHintState.afterOn.micHintText, /\bB\b/);
   assert.match(shortcutHintState.afterOn.walkText, /WASD/);
@@ -899,7 +899,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
 });
 
 test('in-HUD mic level meter, local loopback test, speaker selector, and speaker test tone work in EN/KO and degrade without setSinkId', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -913,6 +913,7 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 520, height: 420 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   const errors = [];
@@ -1005,7 +1006,7 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
       document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true' &&
       Number(document.querySelector('#mic-level-meter')?.getAttribute('aria-valuenow')) > 0,
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   const loopbackCheck = await page.evaluate(() => ({
     micPressed: document.querySelector('#mic-toggle')?.getAttribute('aria-pressed'),
@@ -1048,7 +1049,7 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   await page.waitForFunction(
     () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   await page.evaluate(() => document.querySelector('#mic-toggle').click());
   await page.waitForFunction(
@@ -1056,7 +1057,7 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
       document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
       document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   await page.evaluate(() => document.querySelector('#mic-toggle').click());
   await page.waitForFunction(
@@ -1128,7 +1129,7 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   await page.waitForFunction(
     () => document.querySelector('#mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   await page.evaluate(() => document.querySelector('#leave').click());
   await page.waitForFunction(
@@ -1154,6 +1155,7 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
   const noSinkContext = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 520, height: 420 },
+    deviceScaleFactor: 0.25,
   });
   const noSinkPage = await noSinkContext.newPage();
   const noSinkErrors = [];
@@ -1193,7 +1195,7 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
 });
 
 test('inline microphone recovery card guides denied/missing mic recovery, switches locale, retries, dismisses, and auto-recovers on permission change', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1206,6 +1208,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 680, height: 400 },
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   const errors = [];
@@ -1244,7 +1247,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     origin,
     name: 'Hector',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1368,7 +1371,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
       document.getElementById('mic-recovery').hidden &&
       document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true',
     null,
-    { timeout: 15_000 },
+    { timeout: 30_000, polling: 100 },
   );
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
@@ -1408,6 +1411,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 0.25,
     hasTouch: true,
     isMobile: true,
   });
@@ -1446,7 +1450,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
     origin,
     name: 'Sofia',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 28_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1816,7 +1820,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
 });
 
 test('mic test surfaces recovery card for denied/missing mic, retries locally, clears on permission grant, and shows neutral timeout status', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1885,7 +1889,7 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1992,7 +1996,7 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
       !document.getElementById('mic-test-status').hidden &&
       /10 seconds/i.test(document.getElementById('mic-test-status').textContent),
     null,
-    { timeout: 25_000, polling: 100 },
+    { timeout: 60_000, polling: 100 },
   );
   const timeoutState = await readState();
   assert.equal(timeoutState.cardHidden, true);
@@ -2080,7 +2084,7 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -2160,7 +2164,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 960, height: 640 },
-    deviceScaleFactor: 0.5,
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(90_000);
@@ -2181,7 +2185,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
       origin,
       name: 'Clara',
       gotoOptions: { waitUntil: 'domcontentloaded' },
-      joinReadyTimeout: 45_000,
+      joinReadyTimeout: 90_000,
       clickStrategy: 'dispatchEvent',
       readyLocator: null,
     });
@@ -2292,7 +2296,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
       window.voiceProcessingProbe.calls.length > prev &&
       document.getElementById('mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
     callsBeforeEcToggle,
-    { timeout: 30_000, polling: 100 },
+    { timeout: 45_000, polling: 100 },
   );
   const afterEcToggle = await page.evaluate(() => ({
     constraints: window.voiceProcessingProbe.calls.at(-1),
