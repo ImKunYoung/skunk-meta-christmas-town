@@ -3679,3 +3679,64 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
   presenter.wire.terminate();
   listener.wire.terminate();
 });
+
+test('transit platform warp allows valid same-line platform jumps and rejects off-platform or invalid targets', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const traveler = await connect(origin, 'Traveler');
+  const observer = await connect(origin, 'Observer');
+  await traveler.take('join');
+
+  // Off-platform warp from Marigold Bridge must be ignored
+  const startPose = { ...traveler.welcome.self };
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'teleferico-norte',
+    x: 0,
+    north: 464,
+    floor: 18.9,
+    angle: 0,
+  });
+  traveler.send({ type: 'block_peer', targetId: observer.welcome.self.id, blocked: false });
+  await traveler.take('block_peer');
+  assert.equal(traveler.inbox.filter((m) => m.type === 'position').length, 0);
+
+  // Teleport to a spot near Estación Central (grand-central-station) and warp to Estación Mirador Este
+  traveler.send({ type: 'teleport', targetType: 'spot', spotId: 'grand-central-station' });
+  await traveler.take('teleport');
+  await observer.take('move');
+
+  // Invalid destination coordinates off the line are ignored
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: startPose.x,
+    north: startPose.north,
+    floor: startPose.floor,
+    angle: 0,
+  });
+  traveler.send({ type: 'block_peer', targetId: observer.welcome.self.id, blocked: false });
+  await traveler.take('block_peer');
+  assert.equal(traveler.inbox.filter((m) => m.type === 'position').length, 0);
+
+  // Valid same-line warp to Estación Mirador Este [204.5, 218, 8.1] succeeds and broadcasts move
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    angle: 0.5,
+  });
+  const warpedPos = await traveler.take('position');
+  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+  const broadcastMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(broadcastMove.x, 204.5);
+  assert.equal(broadcastMove.north, 218);
+  assert.equal(broadcastMove.floor, 8.1);
+
+  traveler.wire.terminate();
+  observer.wire.terminate();
+});

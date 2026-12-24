@@ -1194,3 +1194,36 @@ test('compacted spots, NPCs, and events localize cleanly in EN before loadDistri
     registerDistrictKoData(null);
   }
 });
+
+test('paused-motion platform notice, warp toast, and riding fallback localize cleanly in EN and KO', () => {
+  const prevLocale = getLocale();
+  try {
+    setLocale('en');
+    const enNotice = t('transit.pausedPlatformNotice', { station: 'Estación Central' });
+    assert.equal(enNotice, 'Estación Central · Motion paused, use instant travel');
+    assert.doesNotMatch(enNotice, /\d+s/);
+    assert.equal(
+      t('toast.platformWarpTitle', { station: 'Estación Norte' }),
+      'Arrived · Estación Norte',
+    );
+    assert.ok(t('toast.platformWarpDetail').length > 0);
+    assert.equal(
+      t('prompt.teleportToStation', { station: t('transit.nextStationFallback') }),
+      'Go to the next station',
+    );
+
+    setLocale('ko');
+    const koNotice = t('transit.pausedPlatformNotice', { station: '중앙역' });
+    assert.ok(HANGUL.test(koNotice));
+    assert.doesNotMatch(koNotice, /\d+초/);
+    assert.ok(HANGUL.test(t('toast.platformWarpTitle', { station: '북쪽 성소역' })));
+    assert.ok(HANGUL.test(t('toast.platformWarpDetail')));
+    const koFallbackPrompt = t('prompt.teleportToStation', {
+      station: t('transit.nextStationFallback'),
+    });
+    assert.equal(koFallbackPrompt, '다음 승강장로 바로 이동');
+    assert.ok(!koFallbackPrompt.includes('Next Station'));
+  } finally {
+    setLocale(prevLocale);
+  }
+});

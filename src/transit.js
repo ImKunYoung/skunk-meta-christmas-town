@@ -466,7 +466,27 @@ export function createTransitSystem(scene) {
     }
   }
 
-  function nearestBoardable(x, north, floor) {
+  function getNextTrolleyStation(currentStation) {
+    if (!currentStation || trolleyStations.length === 0) return null;
+    let nextStation = null;
+    let bestDelta = Infinity;
+    for (const candidate of trolleyStations) {
+      if (candidate.id === currentStation.id) continue;
+      const delta = (((candidate.t - currentStation.t) % 1) + 1) % 1;
+      if (delta > 1e-4 && delta < bestDelta) {
+        bestDelta = delta;
+        nextStation = candidate;
+      }
+    }
+    if (!nextStation) {
+      nextStation =
+        trolleyStations.find((candidate) => candidate.id !== currentStation.id) ??
+        trolleyStations[0];
+    }
+    return nextStation;
+  }
+
+  function nearestBoardable(x, north, floor, { motionPaused = false } = {}) {
     const matches = [];
 
     // 1. Check Trolley Stations (4 stations around the 4x city!)
@@ -497,6 +517,29 @@ export function createTransitSystem(scene) {
             floor: st.platform[2],
             label: t('prompt.boardTrolley', {
               vehicle: localizeTrolley(dockedTr),
+              station: localizeStation(st),
+            }),
+          });
+        } else if (motionPaused) {
+          const nextStation = getNextTrolleyStation(st);
+          const warpTarget = toPlatformDestination(nextStation);
+          matches.push({
+            id: `warp:trolley:${st.id}`,
+            kind: 'trolley',
+            lineId: 'trolley',
+            boardable: false,
+            paused: true,
+            vehicle: null,
+            station: st,
+            etaSeconds: null,
+            warpTarget,
+            warpLabel: warpTarget
+              ? t('prompt.teleportToStation', { station: localizeStation(nextStation) })
+              : null,
+            x: st.track[0],
+            north: st.track[1],
+            floor: st.platform[2],
+            label: t('transit.pausedPlatformNotice', {
               station: localizeStation(st),
             }),
           });
@@ -551,6 +594,37 @@ export function createTransitSystem(scene) {
               label: t('prompt.rideCableCar', {
                 line: localizeCableCar(line),
                 terminal: localizeTerminal(line.id, endKey, term.name),
+              }),
+            });
+          } else if (motionPaused) {
+            const oppositeEndKey = endKey === 'start' ? 'end' : 'start';
+            const oppositeTerm = line[oppositeEndKey];
+            const oppositeStation = {
+              id: `${line.id}:${oppositeEndKey}`,
+              name: oppositeTerm.name,
+              platform: oppositeTerm.platform,
+            };
+            const warpTarget = toPlatformDestination(oppositeStation);
+            matches.push({
+              id: `warp:cablecar:${line.id}:${endKey}`,
+              kind: 'cablecar',
+              lineId: line.id,
+              boardable: false,
+              paused: true,
+              vehicle: null,
+              station,
+              etaSeconds: null,
+              warpTarget,
+              warpLabel: warpTarget
+                ? t('prompt.teleportToStation', {
+                    station: localizeTerminal(line.id, oppositeEndKey, oppositeTerm.name),
+                  })
+                : null,
+              x: term.platform[0],
+              north: term.platform[1],
+              floor: term.platform[2],
+              label: t('transit.pausedPlatformNotice', {
+                station: localizeTerminal(line.id, endKey, term.name),
               }),
             });
           } else {
