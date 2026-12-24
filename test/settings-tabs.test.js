@@ -109,6 +109,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
   assert.match(audioPanel[1], /id="mic-device"/);
   assert.match(audioPanel[1], /id="speaker-device"/);
   assert.match(audioPanel[1], /id="music-volume"/);
+  assert.match(audioPanel[1], /id="sfx-volume"/);
   assert.match(audioPanel[1], /id="voice-volume"/);
 
   const displayPanel = indexHtml.match(
@@ -138,6 +139,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
     'hud.settingsTabGeneral',
     'hud.settingsTabAudio',
     'hud.settingsTabDisplay',
+    'hud.sfxVolume',
   ]) {
     assert.ok(MESSAGES.en[key], `Missing EN message for ${key}`);
     assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);

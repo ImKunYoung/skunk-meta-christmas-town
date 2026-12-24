@@ -290,6 +290,8 @@ const arrivalSpeakerUnsupported = get('arrival-speaker-unsupported');
 const arrivalSpeakerStatus = get('arrival-speaker-status');
 const musicVolumeInput = get('music-volume');
 const musicVolumeValue = get('music-volume-value');
+const sfxVolumeInput = get('sfx-volume');
+const sfxVolumeValue = get('sfx-volume-value');
 const voiceVolumeInput = get('voice-volume');
 const voiceVolumeValue = get('voice-volume-value');
 const lookSensitivityInput = get('look-sensitivity');
@@ -374,6 +376,7 @@ const EMOTE_COOLDOWN = 1000;
 
 const AUDIO_STORAGE_KEYS = {
   musicVolume: 'coco.musicVolume',
+  sfxVolume: 'coco.sfxVolume',
   voiceVolume: 'coco.voiceVolume',
   micDeviceId: 'coco.micDeviceId',
   speakerDeviceId: 'coco.speakerDeviceId',
@@ -447,6 +450,7 @@ function createLazyCocoAudio() {
   let engine = null;
   let loadPromise = null;
   let musicVolume = 1;
+  let sfxVolume = 1;
   let muted = false;
   let suspended = false;
   let pendingUnlock = false;
@@ -456,9 +460,9 @@ function createLazyCocoAudio() {
     for (const fn of stateListeners) fn();
   }
 
-  function clamp(level) {
+  function clamp(level, fallback) {
     const num = Number(level);
-    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
   }
 
   let selectedOutputDeviceId = '';
@@ -470,6 +474,7 @@ function createLazyCocoAudio() {
         .then(({ createCocoAudio }) => {
           engine = createCocoAudio();
           engine.setMusicVolume(musicVolume);
+          engine.setSfxVolume(sfxVolume);
           if (selectedOutputDeviceId) {
             void engine.setOutputDevice(selectedOutputDeviceId);
           }
@@ -554,11 +559,18 @@ function createLazyCocoAudio() {
       return muted;
     },
     setMusicVolume(level) {
-      musicVolume = clamp(level);
+      musicVolume = clamp(level, musicVolume);
       if (engine) {
         return engine.setMusicVolume(musicVolume);
       }
       return musicVolume;
+    },
+    setSfxVolume(level) {
+      sfxVolume = clamp(level, sfxVolume);
+      if (engine) {
+        return engine.setSfxVolume(sfxVolume);
+      }
+      return sfxVolume;
     },
     toggleMute() {
       if (engine) {
@@ -593,6 +605,9 @@ function createLazyCocoAudio() {
     },
     get musicVolume() {
       return engine ? engine.musicVolume : musicVolume;
+    },
+    get sfxVolume() {
+      return engine ? engine.sfxVolume : sfxVolume;
     },
   };
 }
@@ -1355,6 +1370,9 @@ function syncVolumeControls() {
   const musicPct = Math.round(cocoAudio.musicVolume * 100);
   musicVolumeInput.value = String(musicPct);
   musicVolumeValue.textContent = `${musicPct}%`;
+  const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
+  sfxVolumeInput.value = String(sfxPct);
+  sfxVolumeValue.textContent = `${sfxPct}%`;
   const voicePct = Math.round(voiceVolume * 100);
   voiceVolumeInput.value = String(voicePct);
   voiceVolumeValue.textContent = `${voicePct}%`;
@@ -1678,6 +1696,7 @@ function syncGraphicsControls() {
 }
 
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
+cocoAudio.setSfxVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.sfxVolume)));
 if (savedSpeakerDeviceId) {
   void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
 }
@@ -4928,6 +4947,12 @@ musicVolumeInput.addEventListener('input', () => {
   const pct = Math.round(level * 100);
   musicVolumeValue.textContent = `${pct}%`;
   writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
+});
+sfxVolumeInput.addEventListener('input', () => {
+  const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
+  const pct = Math.round(level * 100);
+  sfxVolumeValue.textContent = `${pct}%`;
+  writeStorage(AUDIO_STORAGE_KEYS.sfxVolume, String(level));
 });
 voiceVolumeInput.addEventListener('input', () => {
   const num = Number(voiceVolumeInput.value) / 100;
