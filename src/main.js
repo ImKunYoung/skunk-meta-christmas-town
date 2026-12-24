@@ -693,8 +693,63 @@ const rosterFilterState = createRosterFilterState();
 const ROSTER_REFRESH_MS = 450;
 let entryStatusKey = 'status.loading';
 let entryStatusRaw = null;
-let lookHintKey = 'controls.clickToLook';
+let lookHintKey = 'controls.dragToLook';
 let chatStatusTimer;
+const CLICK_DRAG_THRESHOLD_PX = 5;
+const CLICK_CANCEL_KEYS = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
+let clickToMoveMod = null;
+let clickToMove = null;
+let clickToMovePromise = null;
+let lastGroundClick = null;
+let lastHoverPickAt = 0;
+
+function ensureClickToMove() {
+  if (clickToMove) return Promise.resolve(clickToMove);
+  if (!clickToMovePromise) {
+    clickToMovePromise = import('./click-to-move.js')
+      .then((mod) => {
+        clickToMoveMod = mod;
+        clickToMove = mod.createClickToMoveController({
+          moveFloor,
+          resolveSlidingStep,
+          walkSpeed: WALK_SPEED,
+          runSpeed: RUN_SPEED,
+          angleLerp: mod.lerpAngle,
+        });
+        return clickToMove;
+      })
+      .catch(() => {
+        clickToMovePromise = null;
+        return null;
+      });
+  }
+  return clickToMovePromise;
+}
+
+function syncGroundRing({ hover } = {}) {
+  world?.setGroundRing?.({
+    hover,
+    target: clickToMove?.getTarget() ?? null,
+    reducedMotion: motion.paused,
+  });
+}
+
+function cancelClickToMove({ clearHover = false } = {}) {
+  const canceled = clickToMove?.cancel() ?? false;
+  if (canceled || clearHover) {
+    syncGroundRing(clearHover ? { hover: null } : undefined);
+  }
+  return canceled;
+}
 
 function focusWorld() {
   canvas.focus({ preventScroll: true });
@@ -1867,6 +1922,7 @@ function syncVoiceRangeHalo() {
     photoMode,
     reducedMotion: motion.paused,
   });
+  syncGroundRing(photoMode ? { hover: null } : undefined);
 }
 
 function renderMicStatus({ announce = true } = {}) {
@@ -2474,6 +2530,7 @@ function triggerInteraction() {
 
   if (act.type === 'board') {
     const b = act.boardable;
+    cancelClickToMove({ clearHover: true });
     wayfinding?.stopFollowing({ reason: 'transit', silent: true });
     sitting = false;
     world.setSitting(false);
@@ -2539,6 +2596,7 @@ function triggerInteraction() {
   }
 
   if (act.type === 'bench') {
+    cancelClickToMove({ clearHover: true });
     wayfinding?.stopFollowing({ reason: 'sit', silent: true });
     sitting = true;
     world.setSitting(true, act.bench.yaw);
@@ -2655,6 +2713,7 @@ function drawMap() {
 
 function requestTeleport(payload) {
   if (!self || socket?.readyState !== WebSocket.OPEN) return;
+  cancelClickToMove({ clearHover: true });
   socket.send(JSON.stringify({ type: 'teleport', ...payload }));
 }
 
@@ -3016,6 +3075,7 @@ function locateVisitor(id) {
 }
 
 function toggleFollowVisitor(id) {
+  cancelClickToMove({ clearHover: true });
   if (wayfinding) {
     wayfinding.toggleFollow(id);
   } else {
@@ -4079,6 +4139,8 @@ function showConnectionBanner(
 
 function resetSessionState({ preserveCameraMode = false } = {}) {
   others.clear();
+  cancelClickToMove({ clearHover: true });
+  lastGroundClick = null;
   wayfinding?.reset();
   world.clear(preserveCameraMode ? { preserveCameraMode: true } : undefined);
   riding = null;
@@ -4102,6 +4164,7 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
 }
 
 function arrive(packet, options = false) {
+  void ensureClickToMove();
   const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
   const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
   stopOccupancyPolling();
@@ -5314,6 +5377,17 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (
     event.key === 'Escape' &&
+    clickToMove?.isActive() &&
+    !overlayManager.hasOpenOverlay() &&
+    !isControlsHelpOpen() &&
+    !isEditableTarget(event.target)
+  ) {
+    event.preventDefault();
+    cancelClickToMove();
+    return true;
+  }
+  if (
+    event.key === 'Escape' &&
     wayfinding?.isFollowingAny() &&
     !overlayManager.hasOpenOverlay() &&
     !isControlsHelpOpen() &&
@@ -5324,6 +5398,9 @@ function handleExtraShortcutKeyDown(event) {
     return true;
   }
   if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
+  if (CLICK_CANCEL_KEYS.has(event.code) && clickToMove?.isActive()) {
+    cancelClickToMove();
+  }
   if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
     event.preventDefault();
     setPhotoMode(!photoMode, { reason: 'keyboard', opener: canvas });
@@ -5624,15 +5701,24 @@ canvas.addEventListener('pointerdown', (event) => {
   }
   canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  if (event.pointerType === 'mouse') {
-    canvas.requestPointerLock?.()?.catch(() => {});
-  }
+  drag = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    startX: event.clientX,
+    startY: event.clientY,
+    downAt: event.timeStamp || performance.now(),
+    pointerType: event.pointerType || 'mouse',
+    dragged: false,
+  };
 });
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
-  if (locked) drag = undefined;
-  lookHintKey = locked ? 'controls.mouseLook' : 'controls.clickOrDragToLook';
+  if (locked) {
+    drag = undefined;
+    syncGroundRing({ hover: null });
+  }
+  lookHintKey = locked ? 'controls.mouseLook' : 'controls.dragToLook';
   lookHint.textContent = t(lookHintKey);
 });
 document.addEventListener('mousemove', (event) => {
@@ -5641,12 +5727,76 @@ document.addEventListener('mousemove', (event) => {
   }
 });
 canvas.addEventListener('pointermove', (event) => {
-  if (!self || drag?.id !== event.pointerId || document.pointerLockElement === canvas) return;
-  lookController.queuePointerLook(event.clientX - drag.x, event.clientY - drag.y);
-  drag.x = event.clientX;
-  drag.y = event.clientY;
+  if (!self || document.pointerLockElement === canvas) return;
+  if (drag?.id === event.pointerId) {
+    if (!drag.dragged) {
+      const movedPx = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+      if (movedPx <= CLICK_DRAG_THRESHOLD_PX) return;
+      drag.dragged = true;
+      syncGroundRing({ hover: null });
+    }
+    lookController.queuePointerLook(event.clientX - drag.x, event.clientY - drag.y);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    return;
+  }
+  if (
+    drag ||
+    riding ||
+    photoMode ||
+    event.pointerType === 'touch' ||
+    overlayManager.hasOpenOverlay()
+  ) {
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHoverPickAt < 28) return;
+  lastHoverPickAt = now;
+  const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
+  syncGroundRing({ hover: hit });
 });
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+canvas.addEventListener('pointerleave', () => {
+  if (!drag) syncGroundRing({ hover: null });
+});
+canvas.addEventListener('pointerup', (event) => {
+  if (drag?.id !== event.pointerId) return;
+  const activeDrag = drag;
+  drag = undefined;
+  try {
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  } catch {}
+  if (!self || riding || document.pointerLockElement === canvas) return;
+  if (!clickToMove || !clickToMoveMod) {
+    void ensureClickToMove();
+    return;
+  }
+  const upAt = event.timeStamp || performance.now();
+  const gesture = clickToMoveMod.classifyCanvasPointerRelease({
+    startX: activeDrag.startX,
+    startY: activeDrag.startY,
+    endX: event.clientX,
+    endY: event.clientY,
+    durationMs: upAt - activeDrag.downAt,
+    dragged: activeDrag.dragged,
+    pointerType: activeDrag.pointerType,
+  });
+  if (gesture !== 'click') return;
+  const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
+  if (!hit) return;
+  const clickSample = { x: event.clientX, y: event.clientY, at: upAt };
+  const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
+  lastGroundClick = clickSample;
+  if (sitting) {
+    sitting = false;
+    world.setSitting(false);
+  }
+  if (wayfinding?.isFollowingAny()) {
+    wayfinding.stopFollowing({ reason: 'manual' });
+  }
+  clickToMove.setTarget(hit, { running });
+  syncGroundRing({ hover: hit });
+});
+for (const type of ['pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, (event) => {
     if (drag?.id === event.pointerId) drag = undefined;
   });
@@ -5743,8 +5893,12 @@ function walk(dt, time) {
     Number(keys.has('KeyD') || navInput.held.has('strafe-right')) -
     Number(keys.has('KeyA') || navInput.held.has('strafe-left'));
   const hasManualMove = Boolean(forward || right || stick?.speed);
+  const hasArrowTurn = keys.has('ArrowLeft') || keys.has('ArrowRight');
   if (hasManualMove) {
     navInput.pendingWalk = null;
+  }
+  if ((hasManualMove || hasArrowTurn || navInput.pendingWalk) && clickToMove?.isActive()) {
+    cancelClickToMove();
   }
   if ((hasManualMove || navInput.pendingWalk) && wayfinding?.isFollowingAny()) {
     wayfinding.stopFollowing({ reason: 'manual' });
@@ -5787,6 +5941,7 @@ function walk(dt, time) {
       navInput.pendingWalk = null;
     }
   } else if (dt && wayfinding?.isFollowingAny() && !sitting) {
+    if (clickToMove?.isActive()) cancelClickToMove();
     wayfinding.stepFollow({
       dt,
       time,
@@ -5806,6 +5961,31 @@ function walk(dt, time) {
         markLocalActivity({ throttle: true });
         positionDirty = true;
         cocoAudio.stepMovement(moved, place, running);
+      },
+    });
+  } else if (dt && clickToMove?.isActive() && !sitting) {
+    clickToMove.step({
+      dt,
+      self,
+      currentYaw: world.yaw,
+      canTurn: !drag?.dragged && !world.selfieOrbit,
+      onStepMoved: ({ x: x1, north: n1, floor: nextFloor, yaw: nextYaw, moved, running }) => {
+        self.x = x1;
+        self.north = n1;
+        self.floor = nextFloor;
+        world.setYaw(nextYaw);
+        self.angle = nextYaw;
+        lookController.syncAimMarker();
+        dirty = true;
+        markLocalActivity({ throttle: true });
+        positionDirty = true;
+        cocoAudio.stepMovement(moved, place, running);
+      },
+      onArrived: () => {
+        syncGroundRing();
+      },
+      onStalled: () => {
+        syncGroundRing();
       },
     });
   }
