@@ -180,6 +180,30 @@ function refreshQuietBadgeLocale(label) {
     invalidateNameplateSize(label);
   }
 }
+
+function applyHandRaisedDataset(label, handRaised = false) {
+  if (!label.dataset) return;
+  const active = Boolean(handRaised);
+  const nextVal = String(active);
+  const badge = label.querySelector?.('.avatar-hand-badge');
+  if (badge) {
+    badge.hidden = !active;
+    badge.title = active ? t('emote.handRaisedTag') : '';
+  }
+  if (label.dataset.handRaised !== nextVal) {
+    label.dataset.handRaised = nextVal;
+    invalidateNameplateSize(label);
+  }
+}
+
+function refreshHandRaisedBadgeLocale(label) {
+  const badge = label.querySelector?.('.avatar-hand-badge');
+  if (badge && label.dataset?.handRaised === 'true') {
+    badge.title = t('emote.handRaisedTag');
+    invalidateNameplateSize(label);
+  }
+}
+
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -202,13 +226,26 @@ function createNameplateLabel(names, player) {
     quietText.className = 'avatar-quiet-badge-text';
     quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
     quietBadge.append(createVoiceIcon('icon-quiet', 'quiet-icon'), quietText);
-    label.append(presenceDot, nameText, presenceTag, quietBadge, ...createVoiceIconGroup());
+    const handBadge = document.createElement('span');
+    handBadge.className = 'avatar-hand-badge';
+    handBadge.setAttribute('aria-hidden', 'true');
+    handBadge.hidden = !player.handRaised;
+    handBadge.append(createVoiceIcon('icon-hand', 'hand-icon'));
+    label.append(
+      presenceDot,
+      nameText,
+      presenceTag,
+      quietBadge,
+      handBadge,
+      ...createVoiceIconGroup(),
+    );
   } else {
     label.textContent = player.name;
   }
   applyVoiceDataset(label, player);
   applyPresenceDataset(label, player);
   applyQuietDataset(label, player.quietMode);
+  applyHandRaisedDataset(label, player.handRaised);
   label.hidden = true;
   names.append(label);
   return label;
@@ -376,6 +413,9 @@ function computeAvatarPose(state, emoteScratch, outPose) {
       const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
       armX = walkArmX + (targetX - walkArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (!activeEmote && state.handRaised && side === 1) {
+      armX = 2.65;
+      armZ = 0.22;
     }
 
     outPose.armX[li] = armX;
@@ -434,6 +474,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       pace: 0,
       status: normalizePresenceStatus(player.status),
       afk: Boolean(player.afk),
+      handRaised: Boolean(player.handRaised),
       activeEmote: null,
       emoteStartAt: 0,
     };
@@ -472,6 +513,13 @@ export function createCharacterSystem(scene, names, options = {}) {
     applyQuietDataset(actor.label, enabled);
   }
 
+  function setHandRaised(id, raised) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    actor.handRaised = Boolean(raised);
+    applyHandRaisedDataset(actor.label, actor.handRaised);
+  }
+
   function clearBubble(id) {
     const actor = actors.get(id);
     if (!actor) return;
@@ -488,6 +536,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     for (const actor of actors.values()) {
       applyPresenceDataset(actor.label, actor);
       refreshQuietBadgeLocale(actor.label);
+      refreshHandRaisedBadgeLocale(actor.label);
     }
   }
 
@@ -620,6 +669,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     setVoice,
     setPresence,
     setQuietMode,
+    setHandRaised,
     clearBubble,
     refreshLocale,
     showBubble,
@@ -675,9 +725,15 @@ export function createCharacter(scene, names, player) {
     applyQuietDataset(label, enabled);
   }
 
+  function setHandRaised(raised) {
+    motion.handRaised = Boolean(raised);
+    applyHandRaisedDataset(label, motion.handRaised);
+  }
+
   function refreshLocale() {
     applyPresenceDataset(label, presenceState);
     refreshQuietBadgeLocale(label);
+    refreshHandRaisedBadgeLocale(label);
   }
 
   const bubbleState = {
@@ -702,6 +758,7 @@ export function createCharacter(scene, names, player) {
     targetAngle: player.angle,
     stride: 0,
     pace: 0,
+    handRaised: Boolean(player.handRaised),
     activeEmote: null,
     emoteStartAt: 0,
   };
@@ -746,6 +803,7 @@ export function createCharacter(scene, names, player) {
     setVoice,
     setPresence,
     setQuietMode,
+    setHandRaised,
     refreshLocale,
     showBubble,
     triggerEmote,
