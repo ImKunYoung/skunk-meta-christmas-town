@@ -150,3 +150,74 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
   assert.doesNotMatch(mainJs, /function voiceBadgeIcon\(/);
   assert.doesNotMatch(characterJs, /function voiceIcon\(/);
 });
+
+test('syncVoiceBadgeA11y performs zero attribute writes on repeated identical calls and updates cleanly on state or locale changes', () => {
+  const base = makeMockElement('span');
+  let attrWrites = 0;
+  const badge = {
+    ...base,
+    setAttribute(name, value) {
+      attrWrites += 1;
+      base.setAttribute(name, value);
+    },
+    removeAttribute(name) {
+      attrWrites += 1;
+      base.removeAttribute(name);
+    },
+  };
+
+  const enLabels = {
+    mutedLabel: MESSAGES.en['voice.mutedLocally'],
+    speakingLabel: MESSAGES.en['voice.speaking'],
+    micOnLabel: MESSAGES.en['voice.micOn'],
+  };
+  const koLabels = {
+    mutedLabel: MESSAGES.ko['voice.mutedLocally'],
+    speakingLabel: MESSAGES.ko['voice.speaking'],
+    micOnLabel: MESSAGES.ko['voice.micOn'],
+  };
+
+  // Initial idle sync writes attributes once; repeating idle writes 0 times.
+  syncVoiceBadgeA11y(badge, { mic: false, speaking: false, muted: false }, enLabels);
+  assert.equal(badge.getAttribute('aria-hidden'), 'true');
+  assert.ok(attrWrites > 0);
+  attrWrites = 0;
+  syncVoiceBadgeA11y(badge, { mic: false, speaking: false, muted: false }, enLabels);
+  assert.equal(attrWrites, 0);
+
+  // Transition idle -> micOn writes role/aria-label/remove aria-hidden; repeating writes 0 times.
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: false, muted: false }, enLabels);
+  assert.equal(badge.getAttribute('role'), 'img');
+  assert.equal(badge.getAttribute('aria-label'), enLabels.micOnLabel);
+  assert.equal(badge.hasAttribute('aria-hidden'), false);
+  assert.equal(attrWrites, 3);
+  attrWrites = 0;
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: false, muted: false }, enLabels);
+  assert.equal(attrWrites, 0);
+
+  // Active -> active transition (micOn -> speaking) only updates aria-label (1 write).
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: true, muted: false }, enLabels);
+  assert.equal(attrWrites, 1);
+  assert.equal(badge.getAttribute('aria-label'), enLabels.speakingLabel);
+  attrWrites = 0;
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: true, muted: false }, enLabels);
+  assert.equal(attrWrites, 0);
+
+  // Locale change while speaking updates aria-label cleanly (1 write); repeat is 0 writes.
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: true, muted: false }, koLabels);
+  assert.equal(attrWrites, 1);
+  assert.equal(badge.getAttribute('aria-label'), koLabels.speakingLabel);
+  attrWrites = 0;
+  syncVoiceBadgeA11y(badge, { mic: true, speaking: true, muted: false }, koLabels);
+  assert.equal(attrWrites, 0);
+
+  // Transition active -> idle clears role/aria-label and sets aria-hidden="true".
+  syncVoiceBadgeA11y(badge, { mic: false, speaking: false, muted: false }, koLabels);
+  assert.equal(attrWrites, 3);
+  assert.equal(badge.getAttribute('aria-hidden'), 'true');
+  assert.equal(badge.hasAttribute('role'), false);
+  assert.equal(badge.hasAttribute('aria-label'), false);
+  attrWrites = 0;
+  syncVoiceBadgeA11y(badge, { mic: false, speaking: false, muted: false }, koLabels);
+  assert.equal(attrWrites, 0);
+});

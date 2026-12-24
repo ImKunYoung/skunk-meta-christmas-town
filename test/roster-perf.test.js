@@ -874,3 +874,73 @@ test('reconciling existing roster rows updates voice, range, quiet, blocked, pre
   assert.equal(peerRow.rangeBadge._rawHidden(), true);
   assert.equal(blockedVoice.blocked, true);
 });
+
+test('applyRosterFilterState skips redundant row.item.hidden writes on repeated identical active queries and only unhides hidden rows on clear', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0 };
+  const others = new Map();
+  const rosterRows = new Map([[self.id, createRosterRowMock(self, stats)]]);
+  for (let i = 0; i < 24; i++) {
+    const p = { id: `p${i}`, name: `Visitor ${i}`, x: i * 2, north: 0, floor: 0 };
+    others.set(p.id, p);
+    rosterRows.set(p.id, createRosterRowMock(p, stats));
+  }
+  const state = createRosterFilterState();
+  const rosterSearchClear = createTrackedElement('button', stats);
+  const rosterEmpty = createTrackedElement('p', stats);
+  const rosterSoloEmpty = createTrackedElement('p', stats);
+
+  const run = (query) =>
+    applyRosterFilterState({
+      state,
+      query,
+      rosterRows,
+      self,
+      others,
+      districtOf: () => 'Plaza de la Cruz',
+      localizeRegion: realLocalizeRegion,
+      rosterSearchClear,
+      rosterEmpty,
+      rosterSoloEmpty,
+    });
+
+  // First active query hides 24 non-matching rows (leaving Visitor 7 visible).
+  const first = run('Visitor 7');
+  assert.deepEqual(first, { count: 1, total: 25 });
+
+  // Repeating the same active query performs 0 DOM writes across all 25 rows + controls.
+  stats.writes = 0;
+  const second = run('Visitor 7');
+  assert.deepEqual(second, { count: 1, total: 25 });
+  assert.equal(stats.writes, 0, 'repeated identical active query must perform 0 DOM writes');
+
+  // Clearing the query only writes hidden = false to the 24 actually-hidden rows (+ 1 clear btn).
+  stats.writes = 0;
+  run('');
+  assert.equal(stats.writes, 24 + 1);
+});
+
+test('src/main.js uses single-pass rangeByPeer snapshots, in-place reconcileChildren, and dirty-checked mic status writes', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const syncGroupsFn = mainSrc.match(
+    /function syncRosterGroups\(\{ rangeByPeer = null \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(syncGroupsFn, 'expected syncRosterGroups({ rangeByPeer = null } = {}) in src/main.js');
+  assert.match(syncGroupsFn[1], /quantizeMetres:\s*true/);
+  assert.match(syncGroupsFn[1], /reconcileChildren\(roster, desired, document\)/);
+  assert.doesNotMatch(syncGroupsFn[1], /roster\.replaceChildren\(/);
+
+  const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(refreshFn, 'expected refreshRosterAreas in src/main.js');
+  assert.match(refreshFn[1], /const rangeByPeer = new Map\(\);/);
+  assert.match(refreshFn[1], /syncRosterGroups\(\{ rangeByPeer \}\);/);
+  assert.match(refreshFn[1], /renderMicStatus\(\{ announce: false, inRangeCount \}\);/);
+
+  const micFn = mainSrc.match(
+    /function renderMicStatus\(\{ announce = true, inRangeCount = undefined \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(micFn, 'expected renderMicStatus with inRangeCount option in src/main.js');
+  assert.match(micFn[1], /setMicStatusText\(/);
+});
