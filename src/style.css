@@ -13,6 +13,8 @@
   --track-border: #9a84a8;
   --state-selected-border: #d4c6b8;
   --glass: #1c132be8;
+  --touch-min: 44px;
+  --touch-gap: 8px;
 }
 
 * { box-sizing: border-box; }
@@ -1609,6 +1611,124 @@ body.in-world .webgl-notice { top: 76px; }
   #leave svg { display: none; }
 }
 @media (pointer: coarse) {
+  /* Reusable coarse-pointer touch-target primitives (WCAG 2.5.5 / 44x44px minimum) */
+  .touch-target {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .touch-icon-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .touch-chip {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .touch-tab {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .touch-switch {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .touch-range {
+    min-height: var(--touch-min);
+  }
+
+  /* Arrival & Room Switcher coarse-pointer targets */
+  #motion-toggle,
+  #arrival-locale-toggle,
+  #visitor-name,
+  #join-button,
+  #retry-load,
+  #room-switcher > summary,
+  #room-slug-input,
+  #room-slug-apply,
+  #hud-room-slug-input,
+  #hud-room-slug-apply {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  #motion-toggle,
+  #arrival-locale-toggle {
+    justify-content: center;
+    padding: 8px 12px;
+  }
+  #room-switcher > summary {
+    padding: 6px 2px;
+  }
+  .room-switcher-body {
+    max-height: clamp(160px, 32dvh, 260px);
+    gap: 10px;
+  }
+  .room-chips {
+    gap: var(--touch-gap);
+  }
+  .room-chip,
+  .hud-room-popover .room-chip {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 14px;
+    justify-content: center;
+  }
+  .room-custom-row {
+    gap: var(--touch-gap);
+  }
+  #room-slug-apply,
+  #hud-room-slug-apply {
+    padding: 10px 14px;
+  }
+  .entry-switch {
+    width: 52px;
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    border-color: transparent;
+    background: transparent;
+  }
+  .entry-switch::before {
+    content: '';
+    position: absolute;
+    left: 4px;
+    top: 50%;
+    width: 44px;
+    height: 24px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    border: 1px solid var(--input-border);
+    background: #140e20;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  .entry-switch[aria-checked="true"] {
+    background: transparent;
+    border-color: transparent;
+  }
+  .entry-switch[aria-checked="true"]::before {
+    background: #edac70;
+    border-color: #ffcf8f;
+  }
+  .entry-switch-knob {
+    top: 50%;
+    left: 7px;
+    width: 18px;
+    height: 18px;
+    transform: translateY(-50%);
+  }
+  .entry-switch[aria-checked="true"] .entry-switch-knob {
+    transform: translate(20px, -50%);
+    background: #2d1730;
+  }
+
   #hud {
     --touch-inset: 14px; --joystick-size: 128px;
     display: grid;
@@ -1620,6 +1740,8 @@ body.in-world .webgl-notice { top: 76px; }
     grid-template-rows: auto minmax(0, 1fr) auto minmax(0, auto) auto;
   }
   .top-bar { position: relative; inset: auto; z-index: 5; }
+  .presence { gap: var(--touch-gap); }
+  .audio-quick-group { gap: var(--touch-gap); }
   .hud-room-switcher, .presence-card { position: static; }
   .hud-room-popover {
     position: absolute; top: calc(100% + 6px); left: 0; right: auto; margin: 0;
@@ -1643,7 +1765,7 @@ body.in-world .webgl-notice { top: 76px; }
   #quiet-toggle,
   .audio-settings summary,
   #leave {
-    min-width: 44px; min-height: 44px; justify-content: center;
+    min-width: var(--touch-min); min-height: var(--touch-min); justify-content: center;
   }
   .hud-room-switcher summary { padding: 0; gap: 0; }
   .hud-room-label,
@@ -1653,8 +1775,22 @@ body.in-world .webgl-notice { top: 76px; }
   }
   .solo-btn-primary,
   .solo-btn-secondary,
-  .solo-welcome-dismiss {
-    min-height: 40px;
+  .solo-welcome-dismiss,
+  .wayfinding-btn,
+  .mic-retry,
+  .mic-dismiss,
+  .connection-retry,
+  .connection-return,
+  #spot-action,
+  #spot-cycle {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .roster-solo-actions,
+  .solo-welcome-actions,
+  .mic-recovery-actions,
+  .connection-actions {
+    gap: var(--touch-gap);
   }
   .settings-tab,
   .settings-actions > button,
@@ -1671,25 +1807,62 @@ body.in-world .webgl-notice { top: 76px; }
   .entry-switch-field,
   .settings-checkbox,
   .audio-popover input[type="range"] {
-    min-width: 44px; min-height: 44px;
+    min-width: var(--touch-min); min-height: var(--touch-min);
   }
+  .settings-tabs { gap: var(--touch-gap); }
+  .settings-actions { gap: var(--touch-gap); }
   .audio-popover { gap: 8px; padding: 10px 12px; }
   .settings-tabpanel,
   .settings-mixer,
   .settings-camera,
   .settings-graphics { gap: 8px; }
   .audio-field { gap: 4px; }
-  .chat header { padding: 2px 0; min-height: 44px; }
+  .chat header { padding: 2px 0; min-height: var(--touch-min); }
+  .chat-header-actions { gap: var(--touch-gap); }
   #chat-toggle,
   #chat-alert-toggle {
-    min-width: 44px; min-height: 44px;
+    min-width: var(--touch-min); min-height: var(--touch-min);
     display: inline-flex; align-items: center; justify-content: center;
   }
-  #chat-form .chat-emoji-item {
-    width: 40px; height: 40px; font-size: 18px;
+  .chat-reply-btn,
+  .chat-target-clear,
+  .chat-jump-latest {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
-  .chat-scope-btn { min-height: 36px; padding: 5px 10px; }
-  #map-toggle { min-width: 44px; min-height: 44px; padding: 0; }
+  .chat-reply-btn {
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+  .chat-target-clear {
+    padding: 0;
+    font-size: 18px;
+  }
+  .chat-scope { gap: var(--touch-gap); }
+  .chat-scope-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+  }
+  #chat-form { gap: var(--touch-gap); }
+  #chat-input { min-height: var(--touch-min); }
+  #chat-form > button {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .chat-emoji-grid { gap: var(--touch-gap); }
+  #chat-form .chat-emoji-item {
+    width: var(--touch-min); height: var(--touch-min);
+    min-width: var(--touch-min); min-height: var(--touch-min);
+    font-size: 18px;
+  }
+  #map-toggle { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; }
   #map-toggle svg { width: 16px; height: 16px; }
   .search-field-input,
   .roster-search .search-field-input {
@@ -1701,6 +1874,21 @@ body.in-world .webgl-notice { top: 76px; }
     min-width: 44px;
     min-height: 44px;
   }
+  .roster-status-bar {
+    flex-wrap: wrap;
+    gap: var(--touch-gap);
+  }
+  .status-picker {
+    flex-wrap: wrap;
+    gap: var(--touch-gap);
+  }
+  .status-pill {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    justify-content: center;
+    font-size: 12px;
+  }
   #roster li {
     flex-wrap: wrap;
     row-gap: 8px;
@@ -1708,6 +1896,9 @@ body.in-world .webgl-notice { top: 76px; }
   }
   #roster li .roster-btn {
     flex: 1 1 calc(100% - 28px);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 8px;
   }
   .roster-actions {
     flex-direction: column;
@@ -1751,6 +1942,8 @@ body.in-world .webgl-notice { top: 76px; }
   .roster-action {
     min-width: 44px;
     min-height: 44px;
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
     padding: 10px 14px;
     font-size: 12px;
   }
@@ -1760,12 +1953,29 @@ body.in-world .webgl-notice { top: 76px; }
   .roster-volume {
     padding-left: 0;
     width: 100%;
-    gap: 8px;
+    gap: var(--touch-gap);
+  }
+  .roster-volume-slider {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+    border-radius: 0;
+    background-size: 100% 4px;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  .roster-volume-slider::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
+  .roster-volume-slider::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
   }
   .roster-volume-reset {
-    min-height: 32px;
-    padding: 4px 8px;
-    font-size: 11px;
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    font-size: 12px;
   }
   .emote-self-badge {
     grid-row: 2; grid-column: 1 / -1; align-self: start; justify-self: center;
@@ -1774,13 +1984,17 @@ body.in-world .webgl-notice { top: 76px; }
     grid-row: 2; grid-column: 1 / -1; align-self: end; justify-self: center;
     max-width: 100%;
   }
-  .prompt-bar { flex-wrap: wrap; }
+  .prompt-bar { flex-wrap: wrap; gap: var(--touch-gap); }
   .spot-action { white-space: normal; text-align: center; }
   .emote-bar {
     grid-row: 3; grid-column: 2; justify-self: end; align-self: end;
-    max-width: 100%; padding: 4px 5px; gap: 4px;
+    max-width: 100%; padding: 6px; gap: var(--touch-gap);
   }
-  .emote-btn { flex: 1 1 0; min-width: 32px; min-height: 34px; height: auto; padding: 4px 6px; font-size: 16px; }
+  .emote-btn {
+    flex: 0 0 auto;
+    min-width: var(--touch-min); min-height: var(--touch-min);
+    height: auto; padding: 6px 8px; font-size: 18px;
+  }
   .emote-btn kbd { display: none; }
   .emote-hand-label { display: none; }
   .side-panels {
@@ -1870,14 +2084,15 @@ body.in-world .webgl-notice { top: 76px; }
   .top-bar { gap: 6px; }
   .brand { padding: 4px 6px; gap: 5px; }
   .brand-title { font-size: 15px; }
-  .presence { gap: 2px; }
-  .audio-quick-group { gap: 2px; }
+  .presence { gap: var(--touch-gap); }
+  .audio-quick-group { gap: var(--touch-gap); }
   .presence-card summary { padding: 8px 6px; }
   #presence-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
-  #hud-invite-btn { min-width: 36px; padding: 8px 6px; }
+  .hud-room-switcher { order: 20; }
+  #hud-invite-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; order: 21; }
   #leave svg { display: none; }
 }
 @media (pointer: coarse) and (max-width: 650px) {
@@ -1887,9 +2102,9 @@ body.in-world .webgl-notice { top: 76px; }
 @media (pointer: coarse) and (max-width: 520px) {
   #hud { --touch-inset: 10px; gap: 6px; }
   .brand { padding: 4px; }
-  .presence { gap: 2px; }
+  .presence { gap: var(--touch-gap); }
   .presence-card summary { padding: 0 6px; }
-  #hud-invite-btn { min-width: 36px; padding: 0 6px; order: 21; }
+  #hud-invite-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; order: 21; }
   #camera-toggle,
   #photo-toggle,
   .audio-quick-group > button,
@@ -1899,14 +2114,16 @@ body.in-world .webgl-notice { top: 76px; }
 }
 @media (pointer: coarse) and (max-width: 380px) {
   #hud { --touch-inset: 6px; }
-  .brand { padding: 3px; }
-  .presence { gap: 2px; }
-  #hud-invite-btn { min-width: 28px; padding: 0 4px; }
+  .brand { padding: 2px; }
+  .brand-icon { padding: 2px; }
+  .presence { gap: var(--touch-gap); flex-wrap: wrap; }
+  .presence-card summary { padding: 0 4px; }
+  #hud-invite-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; }
+  #leave { padding: 0 3px; }
 }
 @media (pointer: coarse) and (max-width: 340px) {
-  /* Keep the six phone top-bar controls on one row on very narrow screens; the room
-     switcher stays available on the entry screen and wider touch devices. */
-  .presence { flex-wrap: nowrap; }
+  /* Reflow narrow top-bar controls across wrapped rows while keeping every target >= 44x44px. */
+  .presence { flex-wrap: wrap; gap: var(--touch-gap); }
   .hud-room-switcher { display: none; }
 }
 @media (max-height: 560px) {
@@ -2344,6 +2561,196 @@ body.in-world .webgl-notice { top: 76px; }
   .help-modal-body { grid-template-columns: 1fr; padding: 14px 16px; gap: 12px; }
   .help-col { gap: 12px; }
   .help-modal-footer { padding: 10px 16px; }
+}
+/* Coarse-pointer touch adaptations for District Map & Help modals */
+@media (pointer: coarse) {
+  .map-shortcut-pill,
+  .help-shortcut-pill {
+    display: none;
+  }
+  .map-icon-btn {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    border-radius: 10px;
+    border: 1px solid #f6ba7073;
+    background: #1b1722;
+    color: #ebdef4;
+  }
+  .map-icon-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .map-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: var(--touch-gap);
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .map-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .map-filter-chip {
+    flex: none;
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 0 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .map-stage {
+    min-height: 280px;
+  }
+  .map-zoom-controls {
+    top: auto;
+    bottom: 12px;
+    right: 12px;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--touch-gap);
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .map-pan-pad,
+  .map-zoom-divider {
+    display: none;
+  }
+  .map-zoom-action,
+  .map-zoom-reset {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 0;
+    border-radius: 11px;
+    border: 1px solid #f6ba7055;
+    background: #1b1722eb;
+    color: #ebdef4;
+    box-shadow: 0 4px 14px #09051480;
+  }
+  .map-zoom-action svg {
+    width: 18px;
+    height: 18px;
+  }
+  .map-zoom-reset {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .map-detail-dismiss {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .map-detail-actions {
+    gap: var(--touch-gap);
+  }
+  .map-follow-btn,
+  .map-warp-btn,
+  .map-waypoint-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 10px 14px;
+  }
+  .map-sidebar-tabs {
+    gap: 20px;
+    padding: 6px 16px 0;
+  }
+  .map-tab-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 4px;
+    font-size: 14px;
+  }
+  .journal-subtabs {
+    gap: var(--touch-gap);
+  }
+  .journal-subtab {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .journal-filter-row {
+    gap: var(--touch-gap);
+  }
+  .journal-select {
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .journal-toggle {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 0 6px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .journal-toggle input[type="checkbox"],
+  .settings-checkbox input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  .sidebar-items {
+    gap: var(--touch-gap);
+  }
+  .journal-item-btn,
+  .visitor-card-btn,
+  .visitor-card-jump {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+  .visitor-card-row {
+    gap: var(--touch-gap);
+  }
+  .help-tabs {
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .help-tab-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    font-size: 13.5px;
+  }
+  .help-modal-body {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (max-width: 900px) {
+  .map-modal-body {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+  .map-stage {
+    min-height: 280px;
+    height: clamp(280px, 40dvh, 340px);
+  }
+  .map-sidebar {
+    flex: 0 0 auto;
+    min-height: auto;
+  }
+  .map-sidebar-panel {
+    flex: 0 0 auto;
+    padding: 14px 14px max(24px, env(safe-area-inset-bottom));
+  }
+  .sidebar-scroll {
+    max-height: 45dvh;
+  }
 }
 /* Photo Mode */
 body.photo-mode #names,
