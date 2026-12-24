@@ -74,7 +74,8 @@ test('arrival audio check EN and KO i18n keys exist and match expectations', () 
   }
 });
 
-test('src/main.js lazily initializes voice on drawer toggle, stops loopback on collapse/join, and applies joinMuted after welcome', () => {
+test('src/main.js lazily initializes voice on drawer toggle, stops loopback on collapse/join, and src/hud-session.js applies joinMuted after welcome', () => {
+  const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(mainSrc, /joinMuted:\s*'coco\.joinMuted'/);
   assert.match(mainSrc, /function ensurePrejoinVoice\(\)/);
   assert.match(
@@ -83,7 +84,7 @@ test('src/main.js lazily initializes voice on drawer toggle, stops loopback on c
   );
 
   const submitMatch = mainSrc.match(
-    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+    /get\('join-form'\)\.addEventListener\('submit',\s*async\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
   );
   assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
   assert.match(
@@ -93,12 +94,12 @@ test('src/main.js lazily initializes voice on drawer toggle, stops loopback on c
   );
 
   assert.match(
-    mainSrc,
+    hudSrc,
     /if \(!savedJoinMuted\)\s*\{\s*requestMicToggle\(\);/,
     'handleWelcome must start live capture when visitor chose to join unmuted',
   );
   assert.match(
-    mainSrc,
+    hudSrc,
     /if \(arrivalAudioCheck\)\s*\{\s*arrivalAudioCheck\.open = false;/,
     'returnToLanding must collapse #arrival-audio-check',
   );

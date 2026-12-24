@@ -452,19 +452,19 @@ test('populateChatLine invokes onReplyUnavailable for blocked and offline sender
 });
 
 test('startDirectMessage displays localized #chat-status and announces politely for departed, blocked, and Quiet Mode peers', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const showStatusMatch = mainSrc.match(/function showChatStatus\([\s\S]*?\n\}/);
-  const getMsgMatch = mainSrc.match(/function getUnavailableDmMessage\([\s\S]*?\n\}/);
-  const reportMatch = mainSrc.match(/function reportUnavailableDm\([\s\S]*?\n\}/);
-  const startDmMatch = mainSrc.match(/function startDirectMessage\(id\) \{[\s\S]*?\n\}/);
-  const sayMatch = mainSrc.match(/function say\([\s\S]*?\n\}/);
+  const showStatusMatch = hudSrc.match(/function showChatStatus\([\s\S]*?\n {2}\}/);
+  const getMsgMatch = hudSrc.match(/function getUnavailableDmMessage\([\s\S]*?\n {2}\}/);
+  const reportMatch = hudSrc.match(/function reportUnavailableDm\([\s\S]*?\n {2}\}/);
+  const startDmMatch = hudSrc.match(/function startDirectMessage\(id\) \{[\s\S]*?\n {2}\}/);
+  const sayMatch = hudSrc.match(/function say\([\s\S]*?\n {2}\}/);
 
-  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/main.js');
-  assert.ok(getMsgMatch, 'Expected getUnavailableDmMessage() in src/main.js');
-  assert.ok(reportMatch, 'Expected reportUnavailableDm() in src/main.js');
-  assert.ok(startDmMatch, 'Expected startDirectMessage(id) in src/main.js');
-  assert.ok(sayMatch, 'Expected say() in src/main.js');
+  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/hud-session.js');
+  assert.ok(getMsgMatch, 'Expected getUnavailableDmMessage() in src/hud-session.js');
+  assert.ok(reportMatch, 'Expected reportUnavailableDm() in src/hud-session.js');
+  assert.ok(startDmMatch, 'Expected startDirectMessage(id) in src/hud-session.js');
+  assert.ok(sayMatch, 'Expected say() in src/hud-session.js');
   assert.match(
     sayMatch[0],
     /onReplyUnavailable:\s*\(reason,\s*info\)\s*=>\s*reportUnavailableDm\(reason,\s*info\?\.name \?\? name\)/,

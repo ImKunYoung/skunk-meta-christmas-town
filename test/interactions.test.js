@@ -357,22 +357,22 @@ test('paused-motion platform warp candidates cycle cleanly at Crown Hub and main
   assert.equal(cycled.active.id, secondId);
   assert.notEqual(cycled.active.destination.id, first.active.destination.id);
 
-  // Verify src/main.js removes hardcoded 'Next Station' and wires platform-warp execution
-  const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  // Verify src/hud-session.js removes hardcoded 'Next Station' and wires platform-warp execution
+  const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.ok(
-    !mainSrc.includes("station: 'Next Station'"),
+    !hudSrc.includes("station: 'Next Station'"),
     'paused riding fallback must not hardcode English Next Station',
   );
   assert.ok(
-    mainSrc.includes("t('transit.nextStationFallback')"),
+    hudSrc.includes("t('transit.nextStationFallback')"),
     'paused riding fallback must use t(transit.nextStationFallback)',
   );
   assert.ok(
-    mainSrc.includes("type: 'platform-warp'"),
+    hudSrc.includes("type: 'platform-warp'"),
     'checkInteractions must push platform-warp candidates',
   );
   assert.ok(
-    mainSrc.includes("act.type === 'platform-warp'"),
+    hudSrc.includes("act.type === 'platform-warp'"),
     'triggerInteraction must handle platform-warp actions',
   );
 });

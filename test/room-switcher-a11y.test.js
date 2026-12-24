@@ -375,17 +375,17 @@ test('#room-status-dot uses checking and offline states with non-green styling w
 
 test('#join-form auto-applies pending custom room slug and aborts with error + focus when invalid', () => {
   const submitMatch = mainSrc.match(
-    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+    /get\('join-form'\)\.addEventListener\('submit',\s*async\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
   );
   assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
   const handlerBody = submitMatch[0];
   const applyIdx = handlerBody.indexOf('applyCustomRoomSlug()');
-  const connectIdx = handlerBody.indexOf('connectRoom(');
+  const connectIdx = handlerBody.indexOf('ensureHudSession()');
   assert.ok(applyIdx !== -1, 'join-form submit handler must call applyCustomRoomSlug()');
-  assert.ok(connectIdx !== -1, 'join-form submit handler must call connectRoom()');
+  assert.ok(connectIdx !== -1, 'join-form submit handler must call ensureHudSession()');
   assert.ok(
     applyIdx < connectIdx,
-    'applyCustomRoomSlug() must run before connectRoom() on join submit',
+    'applyCustomRoomSlug() must run before ensureHudSession() on join submit',
   );
   assert.match(handlerBody, /roomSlugInput\?\.value\.trim\(\)/);
   assert.match(handlerBody, /roomSwitcher\.open\s*=\s*true/);
@@ -436,18 +436,23 @@ test('#join-form provides novalidate, required #visitor-name, and hidden role="a
 
 test('src/main.js wires setFieldErrorState and input-clear listener for #visitor-name', () => {
   const submitMatch = mainSrc.match(
-    /get\('join-form'\)\.addEventListener\('submit',\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
+    /get\('join-form'\)\.addEventListener\('submit',\s*async\s*\(event\)\s*=>\s*\{[\s\S]*?\n\}\);/,
   );
   assert.ok(submitMatch, 'expected #join-form submit handler in src/main.js');
   const handlerBody = submitMatch[0];
 
-  const guardIdx = handlerBody.indexOf('if (socket || entryButton.disabled) return;');
+  const guardIdx = handlerBody.indexOf(
+    'if (joining || hudSession?.hasActiveSocket?.() || entryButton.disabled) return;',
+  );
   const emptyCheckIdx = handlerBody.indexOf('if (!name)');
-  assert.ok(guardIdx !== -1, 'submit handler must guard socket || entryButton.disabled');
+  assert.ok(
+    guardIdx !== -1,
+    'submit handler must guard joining || hudSession?.hasActiveSocket?.() || entryButton.disabled',
+  );
   assert.ok(emptyCheckIdx !== -1, 'submit handler must check !name');
   assert.ok(
     guardIdx < emptyCheckIdx,
-    'socket || entryButton.disabled guard must run before empty name validation',
+    'active-join / entryButton.disabled guard must run before empty name validation',
   );
 
   assert.match(handlerBody, /setFieldErrorState\(\s*\{[\s\S]*?input:\s*visitorName/);

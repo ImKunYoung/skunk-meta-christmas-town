@@ -182,15 +182,16 @@ test('src/main.js guards voice init races, pendingMapOpen close cancellation, an
   );
 
   // District map: close path cancels pendingMapOpen and checks self before opening
-  const mapRegStart = mainJs.indexOf("overlayManager.register('district-map'");
+  const hudJs = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+  const mapRegStart = hudJs.indexOf("overlayManager.register('district-map'");
   assert.ok(mapRegStart >= 0);
-  const mapRegBlock = mainJs.slice(mapRegStart, mapRegStart + 900);
+  const mapRegBlock = hudJs.slice(mapRegStart, mapRegStart + 900);
   assert.ok(
     /close:\s*\([^)]*\)\s*=>\s*\{[\s\S]*pendingMapOpen = null;/.test(mapRegBlock),
     'district-map close handler must cancel pendingMapOpen',
   );
   assert.ok(
-    mainJs.includes('if (self) {\n            districtMap.open(openOptions);'),
+    hudJs.includes('if (self) {\n              districtMap.open(openOptions);'),
     'ensureDistrictMap must only open pending map if still in-world (self is set)',
   );
 
@@ -211,5 +212,54 @@ test('src/main.js guards voice init races, pendingMapOpen close cancellation, an
   assert.ok(
     mainJs.includes('const played = await cocoAudio.playTestTone();\n  if (!played)'),
     'speakerTestButton must immediately clear playing state when lazy audio load fails',
+  );
+});
+
+test('src/main.js lazily loads room-switcher on toggle and hud-session on entry with retry recovery', async () => {
+  const mainJs = await readFile(path.join(rootDir, 'src/main.js'), 'utf8');
+
+  // Must not statically import room-switcher.js or hud-session.js
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/room-switcher\.js['"]/.test(mainJs),
+    false,
+    'src/main.js must not statically import ./room-switcher.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/hud-session\.js['"]/.test(mainJs),
+    false,
+    'src/main.js must not statically import ./hud-session.js',
+  );
+
+  // fetchRoomOccupancy must not eagerly trigger ensureRoomChipReconciler
+  const fetchMatch = mainJs.match(/async function fetchRoomOccupancy\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fetchMatch, 'expected fetchRoomOccupancy() in src/main.js');
+  assert.equal(
+    fetchMatch[0].includes('ensureRoomChipReconciler'),
+    false,
+    'fetchRoomOccupancy() must not eagerly load room-switcher.js before #room-switcher opens',
+  );
+
+  // ensureRoomChipReconciler deduplicates in-flight loads and resets promise on failure
+  const switcherMatch = mainJs.match(/function ensureRoomChipReconciler\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(switcherMatch, 'expected ensureRoomChipReconciler() in src/main.js');
+  assert.ok(
+    switcherMatch[0].includes("import('./room-switcher.js')"),
+    'ensureRoomChipReconciler() must dynamically import ./room-switcher.js',
+  );
+  assert.ok(
+    switcherMatch[0].includes('roomChipReconcilerPromise = null;'),
+    'ensureRoomChipReconciler() must reset roomChipReconcilerPromise on failure for retry',
+  );
+
+  // ensureHudSession deduplicates in-flight loads and resets promise on failure
+  const hudMatch = mainJs.match(/function ensureHudSession\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(hudMatch, 'expected ensureHudSession() in src/main.js');
+  assert.ok(
+    hudMatch[0].includes("import('./hud-session.js')"),
+    'ensureHudSession() must dynamically import ./hud-session.js',
+  );
+  assert.ok(
+    hudMatch[0].includes('hudSessionPromise = null;'),
+    'ensureHudSession() must reset hudSessionPromise on failure for retry',
   );
 });

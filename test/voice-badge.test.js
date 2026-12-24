@@ -130,7 +130,7 @@ test('syncVoiceBadgeA11y exposes role="img" with localized label when active and
 test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice indicators in sync', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-  const mainJs = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudJs = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const characterJs = readFileSync(new URL('../src/character.js', import.meta.url), 'utf8');
 
   assert.match(html, /<symbol id="icon-mic-muted" viewBox="0 0 24 24">/);
@@ -145,8 +145,8 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
     /@media \(pointer: coarse\)[\s\S]*?\.roster-action\s*\{[^}]*min-height:\s*44px;/,
   );
 
-  assert.match(mainJs, /from '\.\/voice-badge\.js'/);
+  assert.match(hudJs, /from '\.\/voice-badge\.js'/);
   assert.match(characterJs, /from '\.\/voice-badge\.js'/);
-  assert.doesNotMatch(mainJs, /function voiceBadgeIcon\(/);
+  assert.doesNotMatch(hudJs, /function voiceBadgeIcon\(/);
   assert.doesNotMatch(characterJs, /function voiceIcon\(/);
 });

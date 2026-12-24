@@ -933,8 +933,8 @@ test('pausing motion freezes motion.ambientTime and stops 3D beacon animation wh
   h.controller.syncFrame(motion.ambientTime);
   assert.notEqual(diamond.rotation.y, rot1, 'diamond rotation must resume after unpausing');
 
-  // Verify src/main.js wires motion.ambientTime into wayfinding.syncFrame
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /wayfinding\?\.syncFrame\(motion\.ambientTime\)/);
-  assert.doesNotMatch(mainSrc, /wayfinding\?\.syncFrame\(time\s*\/\s*1_000\)/);
+  // Verify src/hud-session.js wires motion.ambientTime into wayfinding.syncFrame
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSrc, /wayfinding\?\.syncFrame\(motion\.ambientTime\)/);
+  assert.doesNotMatch(hudSrc, /wayfinding\?\.syncFrame\(time\s*\/\s*1_000\)/);
 });

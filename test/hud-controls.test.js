@@ -1903,12 +1903,12 @@ test('roster block and mute toggles keep stable localized labels and Label in Na
   }
 });
 
-test('updateRosterRowVoice in src/main.js routes muteButton and blockButton through syncToggleButton without swapping block labels', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const fnMatch = mainSrc.match(
-    /function updateRosterRowVoice\(row, player\)\s*\{([\s\S]*?)\nfunction syncVisitorMute\(/,
+test('updateRosterRowVoice in src/hud-session.js routes muteButton and blockButton through syncToggleButton without swapping block labels', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(
+    /function updateRosterRowVoice\(row, player\)\s*\{([\s\S]*?)\n {2}function syncVisitorMute\(/,
   );
-  assert.ok(fnMatch, 'expected updateRosterRowVoice in src/main.js');
+  assert.ok(fnMatch, 'expected updateRosterRowVoice in src/hud-session.js');
   const body = fnMatch[1];
 
   assert.match(
@@ -2116,17 +2116,17 @@ test('photo mode keyboard exit restores savedOpener when #photo-toggle is hidden
 
 test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label across on and off states', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
   const btnMatch = html.match(/<button\b[^>]*id="chat-alert-toggle"[^>]*>/);
   assert.ok(btnMatch, 'Expected #chat-alert-toggle in index.html');
   assert.match(btnMatch[0], /\baria-label="Chat alerts"/);
   assert.match(btnMatch[0], /\bdata-i18n-aria-label="chat\.alertAria"/);
 
-  const fnMatch = mainSrc.match(
-    /function updateChatAlertButton\(\)\s*\{([\s\S]*?)\nfunction setChatAlertsEnabled\(/,
+  const fnMatch = hudSrc.match(
+    /function updateChatAlertButton\(\)\s*\{([\s\S]*?)\n {2}function setChatAlertsEnabled\(/,
   );
-  assert.ok(fnMatch, 'Expected updateChatAlertButton in src/main.js');
+  assert.ok(fnMatch, 'Expected updateChatAlertButton in src/hud-session.js');
   const body = fnMatch[1];
   assert.match(body, /syncToggleButton\(\s*chatAlertToggle,/);
   assert.match(body, /ariaLabel:\s*t\('chat\.alertAria'\)/);

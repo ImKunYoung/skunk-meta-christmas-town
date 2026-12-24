@@ -7,6 +7,7 @@ import { createMotionController, executeTickStep } from '../src/motion.js';
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const worldSrc = fs.readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
 
 function extractRuleBody(css, selector) {
@@ -25,9 +26,9 @@ function parseHexAlpha(ruleBody, selector) {
 function extractOverlayRegistration(src, id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = src.match(
-    new RegExp(`overlayManager\\.register\\('${escaped}',\\s*\\{([\\s\\S]*?)\\n\\}\\);`),
+    new RegExp(`overlayManager\\.register\\('${escaped}',\\s*\\{([\\s\\S]*?)\\n  \\}\\);`),
   );
-  assert.ok(match, `expected overlayManager.register('${id}', ...) in src/main.js`);
+  assert.ok(match, `expected overlayManager.register('${id}', ...) in src/hud-session.js`);
   return match[1];
 }
 
@@ -79,7 +80,7 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on ove
     'src/world.js must expose resetRenderInfo()',
   );
   for (const modalId of ['district-map', 'controls-help']) {
-    const configBody = extractOverlayRegistration(mainSrc, modalId);
+    const configBody = extractOverlayRegistration(hudSrc, modalId);
     assert.match(
       configBody,
       /\bpausesWorldRender:\s*true\b/,
@@ -87,7 +88,7 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on ove
     );
   }
   for (const popoverId of ['room-switcher', 'presence', 'audio-settings', 'nav-pad']) {
-    const configBody = extractOverlayRegistration(mainSrc, popoverId);
+    const configBody = extractOverlayRegistration(hudSrc, popoverId);
     assert.doesNotMatch(
       configBody,
       /\bpausesWorldRender:\s*true\b/,
@@ -95,9 +96,9 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on ove
     );
   }
   assert.match(
-    mainSrc,
+    hudSrc,
     /modalOpen:\s*overlayManager\.hasRenderPausingOverlay\(\)/,
-    'src/main.js tick() must gate 3D rendering on overlayManager.hasRenderPausingOverlay()',
+    'src/hud-session.js tickFrame() must gate 3D rendering on overlayManager.hasRenderPausingOverlay()',
   );
   assert.match(
     mainSrc,

@@ -28,6 +28,7 @@ const EXPECTED_CLIENT_KEYS = [
 
 test('production build emits a pruned district JSON asset and excludes district.json and dead keys from index bundle', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'coco-dist-'));
+  const buildWarnings = [];
   try {
     await build({
       root: rootDir,
@@ -36,8 +37,24 @@ test('production build emits a pruned district JSON asset and excludes district.
       build: {
         outDir,
         emptyOutDir: true,
+        rolldownOptions: {
+          onwarn(warning) {
+            buildWarnings.push(warning);
+          },
+        },
       },
     });
+
+    const ineffectiveWarnings = buildWarnings.filter(
+      (warning) =>
+        warning?.code === 'INEFFECTIVE_DYNAMIC_IMPORT' ||
+        String(warning?.message ?? warning).includes('INEFFECTIVE_DYNAMIC_IMPORT'),
+    );
+    assert.deepEqual(
+      ineffectiveWarnings.map((warning) => warning?.message ?? String(warning)),
+      [],
+      'production build must not emit INEFFECTIVE_DYNAMIC_IMPORT warnings',
+    );
 
     const assetsDir = path.join(outDir, 'assets');
     const assetFiles = await readdir(assetsDir);
@@ -49,11 +66,23 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.ok(threeBundleName, `expected separate three-*.js vendor chunk in ${assetsDir}`);
     assert.notEqual(threeBundleName, indexBundleName);
 
-    for (const chunkPrefix of ['audio', 'voice', 'district-map', 'locale-data']) {
+    for (const chunkPrefix of [
+      'audio',
+      'voice',
+      'district-map',
+      'locale-data',
+      'room-switcher',
+      'hud-session',
+    ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
       );
       assert.ok(dynamicChunk, `expected dynamic ${chunkPrefix}-*.js chunk in ${assetsDir}`);
+      assert.notEqual(
+        dynamicChunk,
+        indexBundleName,
+        `${chunkPrefix} must emit as a separate chunk from ${indexBundleName}`,
+      );
     }
 
     const districtAssetName = assetFiles.find((name) =>
@@ -90,11 +119,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       `index.html must not preload deferred ${districtKoAssetName}`,
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features).
-    // Headroom (~4 KB after PR #232-#259; 3D halo is lazy-loaded in voice-range-halo-*.js) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry HUD session, room switcher, and deferred features).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 320_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds post-split budget; Three.js or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 220_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 220,000 B post-split budget; Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,

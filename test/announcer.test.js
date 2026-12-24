@@ -262,27 +262,33 @@ test('chat-target announcements re-announce repeated DM exits with forceRepeat',
   assert.equal(politeEl.textContent, 'Returned to public chat');
 });
 
-test('src/main.js syncs #chat-input aria-label and announces DM transitions politely', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+test('src/hud-session.js syncs #chat-input aria-label and announces DM transitions politely', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const renderMatch = mainSrc.match(/function renderChatTarget\(\) \{[\s\S]*?\n\}/);
-  assert.ok(renderMatch, 'Expected renderChatTarget() in src/main.js');
+  const renderMatch = hudSrc.match(/function renderChatTarget\(\) \{[\s\S]*?\n {2}\}/);
+  assert.ok(renderMatch, 'Expected renderChatTarget() in src/hud-session.js');
   assert.match(renderMatch[0], /chatInput\.setAttribute\('aria-label', dmLabel\)/);
   assert.match(renderMatch[0], /chatInput\.setAttribute\('aria-label', t\('chat\.inputAria'\)\)/);
 
-  const setMatch = mainSrc.match(
-    /function setChatTarget\(player, \{ announce = false \} = \{\}\) \{[\s\S]*?\n\}/,
+  const setMatch = hudSrc.match(
+    /function setChatTarget\(player, \{ announce = false \} = \{\}\) \{[\s\S]*?\n {2}\}/,
   );
-  assert.ok(setMatch, 'Expected setChatTarget(player, { announce = false } = {}) in src/main.js');
+  assert.ok(
+    setMatch,
+    'Expected setChatTarget(player, { announce = false } = {}) in src/hud-session.js',
+  );
   assert.match(
     setMatch[0],
     /announcer\.announcePolite\(t\('chat\.dmTarget', \{ name: chatTarget\.name \}\), \{[\s\S]*?dedupeKey: 'chat-target'[\s\S]*?forceRepeat: true/,
   );
 
-  const clearMatch = mainSrc.match(
-    /function clearChatTarget\(\{ announce = false \} = \{\}\) \{[\s\S]*?\n\}/,
+  const clearMatch = hudSrc.match(
+    /function clearChatTarget\(\{ announce = false \} = \{\}\) \{[\s\S]*?\n {2}\}/,
   );
-  assert.ok(clearMatch, 'Expected clearChatTarget({ announce = false } = {}) in src/main.js');
+  assert.ok(
+    clearMatch,
+    'Expected clearChatTarget({ announce = false } = {}) in src/hud-session.js',
+  );
   assert.match(clearMatch[0], /const hadTarget = chatTarget !== null;/);
   assert.match(
     clearMatch[0],
@@ -290,11 +296,11 @@ test('src/main.js syncs #chat-input aria-label and announces DM transitions poli
   );
 
   assert.match(
-    mainSrc,
+    hudSrc,
     /chatTargetClear\.addEventListener\('click', \(\) => \{\s*clearChatTarget\(\{ announce: true \}\);/,
   );
   assert.match(
-    mainSrc,
+    hudSrc,
     /event\.key === 'Escape' && document\.activeElement === chatInput && chatTarget\) \{\s*event\.preventDefault\(\);\s*clearChatTarget\(\{ announce: true \}\);/,
   );
 });

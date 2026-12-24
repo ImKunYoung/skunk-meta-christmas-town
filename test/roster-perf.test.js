@@ -629,18 +629,18 @@ test('districtMap.syncVisitorBlock hides and restores a single peer pin in O(1) 
   }
 });
 
-test('src/main.js gates refreshRosterAreas on presenceCard.open, flushes on open, and avoids full updatePresence on single-peer toggles', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+test('src/hud-session.js gates refreshRosterAreas on presenceCard.open, flushes on open, and avoids full updatePresence on single-peer toggles', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const presenceOverlay = mainSrc.match(
-    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n\}\);/,
+  const presenceOverlay = hudSrc.match(
+    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n {2}\}\);/,
   );
-  assert.ok(presenceOverlay, 'expected presence overlay registration in src/main.js');
+  assert.ok(presenceOverlay, 'expected presence overlay registration in src/hud-session.js');
   assert.match(presenceOverlay[1], /onOpen:\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(rosterAreasDirty\)/);
   assert.match(presenceOverlay[1], /refreshRosterAreas\(\)/);
 
-  const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(refreshFn, 'expected refreshRosterAreas in src/main.js');
+  const refreshFn = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
   assert.match(refreshFn[1], /if\s*\(!presenceCard\?\.open\)/);
   assert.match(refreshFn[1], /rosterAreasDirty\s*=\s*true/);
   assert.doesNotMatch(refreshFn[1], /updateRosterRowVoice\(/);
@@ -652,10 +652,10 @@ test('src/main.js gates refreshRosterAreas on presenceCard.open, flushes on open
     'applyPresenceState',
     'sendPresenceStatus',
   ]) {
-    const fnMatch = mainSrc.match(
-      new RegExp(`function ${fnName}\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\}`),
+    const fnMatch = hudSrc.match(
+      new RegExp(`function ${fnName}\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n  \\}`),
     );
-    assert.ok(fnMatch, `expected ${fnName} in src/main.js`);
+    assert.ok(fnMatch, `expected ${fnName} in src/hud-session.js`);
     assert.doesNotMatch(
       fnMatch[1],
       /\bupdatePresence\(/,
@@ -663,20 +663,20 @@ test('src/main.js gates refreshRosterAreas on presenceCard.open, flushes on open
     );
   }
 
-  const applyVoiceFn = mainSrc.match(/function applyVoiceState\([^)]*\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(applyVoiceFn, 'expected applyVoiceState in src/main.js');
+  const applyVoiceFn = hudSrc.match(/function applyVoiceState\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(applyVoiceFn, 'expected applyVoiceState in src/hud-session.js');
   assert.match(applyVoiceFn[1], /updateRosterRowVoice:\s*updateRosterRowVoiceState/);
 });
 
-test('src/main.js refreshes existing roster rows in place on WebSocket reconnect without regressing incremental join/leave', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+test('src/hud-session.js refreshes existing roster rows in place on WebSocket reconnect without regressing incremental join/leave', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const updatePresenceFn = mainSrc.match(
-    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  const updatePresenceFn = hudSrc.match(
+    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n {2}\}/,
   );
   assert.ok(
     updatePresenceFn,
-    'expected updatePresence({ syncMap = true, refreshExisting = false } = {}) in src/main.js',
+    'expected updatePresence({ syncMap = true, refreshExisting = false } = {}) in src/hud-session.js',
   );
   const body = updatePresenceFn[1];
   assert.match(body, /const shouldRefreshRows = refreshStaticLabels \|\| refreshExisting;/);
@@ -690,16 +690,16 @@ test('src/main.js refreshes existing roster rows in place on WebSocket reconnect
   );
   assert.match(body, /if \(shouldRefreshRows\)\s*\{\s*rosterAreasDirty = false;\s*\}/);
 
-  const arriveFn = mainSrc.match(/function arrive\([^)]*\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(arriveFn, 'expected arrive() in src/main.js');
+  const arriveFn = hudSrc.match(/function arrive\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(arriveFn, 'expected arrive() in src/hud-session.js');
   assert.match(arriveFn[1], /updatePresence\(\{\s*refreshExisting:\s*isReconnect\s*\}\);/);
 
-  const joinCase = mainSrc.match(/case 'join':\s*\{?([\s\S]*?)break;/);
-  assert.ok(joinCase, 'expected join handler in src/main.js');
+  const joinCase = hudSrc.match(/case 'join':\s*\{?([\s\S]*?)break;/);
+  assert.ok(joinCase, 'expected join handler in src/hud-session.js');
   assert.match(joinCase[1], /updatePresence\(\);/);
 
-  const leaveCase = mainSrc.match(/case 'leave':\s*\{?([\s\S]*?)break;/);
-  assert.ok(leaveCase, 'expected leave handler in src/main.js');
+  const leaveCase = hudSrc.match(/case 'leave':\s*\{?([\s\S]*?)break;/);
+  assert.ok(leaveCase, 'expected leave handler in src/hud-session.js');
   assert.match(leaveCase[1], /updatePresence\(\);/);
 });
 

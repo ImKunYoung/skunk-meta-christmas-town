@@ -729,9 +729,9 @@ test('applyVoiceStateUpdate updates only the affected roster row and never calls
     speaking: false,
   });
 
-  // Verify src/main.js applyVoiceState delegates to applyVoiceStateUpdate without updatePresence/syncVisitors
-  const mainSource = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const applyVoiceFn = mainSource.match(/function applyVoiceState\([\s\S]*?\n\}/)?.[0] ?? '';
+  // Verify src/hud-session.js applyVoiceState delegates to applyVoiceStateUpdate without updatePresence/syncVisitors
+  const hudSource = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const applyVoiceFn = hudSource.match(/function applyVoiceState\([\s\S]*?\n {2}\}/)?.[0] ?? '';
   assert.ok(
     applyVoiceFn.includes('applyVoiceStateUpdate'),
     'applyVoiceState must use applyVoiceStateUpdate',
@@ -743,10 +743,10 @@ test('applyVoiceStateUpdate updates only the affected roster row and never calls
   assert.ok(!applyVoiceFn.includes('syncVisitors'), 'applyVoiceState must not call syncVisitors');
 });
 
-test("src/main.js case 'moves' coalesces moved remote visitors via markVisitorDirty and never calls syncVisitors", () => {
-  const mainSource = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const movesBranch = mainSource.match(/case 'moves': \{[\s\S]*?break;\n\s*\}/)?.[0] ?? '';
-  assert.ok(movesBranch.length > 0, "expected case 'moves' handler in src/main.js");
+test("src/hud-session.js case 'moves' coalesces moved remote visitors via markVisitorDirty and never calls syncVisitors", () => {
+  const hudSource = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const movesBranch = hudSource.match(/case 'moves': \{[\s\S]*?break;\n\s*\}/)?.[0] ?? '';
+  assert.ok(movesBranch.length > 0, "expected case 'moves' handler in src/hud-session.js");
   assert.ok(
     movesBranch.includes('districtMap?.markVisitorDirty(entry.id)'),
     "case 'moves' must mark each updated remote visitor dirty via markVisitorDirty(entry.id)",

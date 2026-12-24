@@ -7,7 +7,7 @@ import { createSearchFieldController, DEFAULT_SEARCH_DEBOUNCE_MS } from '../src/
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function createTimerQueue() {
   let nextId = 1;
@@ -307,19 +307,19 @@ test('CSS hardens .search-field-input border contrast and .search-field-clear ta
 });
 
 test('refreshRosterAreas filters without emitting duplicate polite announcements', () => {
-  const refreshMatch = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(refreshMatch, 'expected refreshRosterAreas in src/main.js');
+  const refreshMatch = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(refreshMatch, 'expected refreshRosterAreas in src/hud-session.js');
   assert.match(refreshMatch[1], /applyRosterFilter\(\)/);
   assert.doesNotMatch(refreshMatch[1], /announcePolite/);
 
-  const filterMatch = mainSrc.match(/function applyRosterFilter\(\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(filterMatch, 'expected applyRosterFilter in src/main.js');
+  const filterMatch = hudSrc.match(/function applyRosterFilter\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(filterMatch, 'expected applyRosterFilter in src/hud-session.js');
   assert.doesNotMatch(filterMatch[1], /announcePolite/);
 });
 
 test('clearRosterSearch stays wired for presence overlay close and returnToLanding', () => {
   assert.match(
-    mainSrc,
+    hudSrc,
     /function clearRosterSearch\(\)\s*\{\s*rosterSearchController\.clear\(\{\s*focusInput:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
   );
 });
