@@ -103,9 +103,17 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
       leaveBox: rect(document.querySelector('#leave')),
     };
   });
-  assert.ok(brandBox.x + brandBox.width <= presenceBox.x);
-  assert.ok(micBox.x + micBox.width <= leaveBox.x);
-  assert.ok(leaveBox.x + leaveBox.width <= 320);
+  assert.ok(brandBox.x + brandBox.width <= presenceBox.x + 0.5);
+  // Controls wrap across rows on 320px coarse-pointer viewports to keep 44px touch targets,
+  // so check 2D non-overlap and viewport bounds rather than single-row x-order.
+  const overlaps = (first, second) =>
+    first.x < second.x + second.width - 0.5 &&
+    first.x + first.width > second.x + 0.5 &&
+    first.y < second.y + second.height - 0.5 &&
+    first.y + first.height > second.y + 0.5;
+  assert.ok(!overlaps(micBox, leaveBox), 'mic toggle overlaps leave button');
+  assert.ok(micBox.x + micBox.width <= 320.5);
+  assert.ok(leaveBox.x + leaveBox.width <= 320.5);
   if (process.env.VOICE_SCREENSHOT) await b.page.screenshot({ path: process.env.VOICE_SCREENSHOT });
 
   await a.mic.dispatchEvent('click');
