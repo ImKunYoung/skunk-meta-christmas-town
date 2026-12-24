@@ -84,7 +84,13 @@ import {
   syncPresenceSummary,
 } from './presence.js';
 import { createReconnectController } from './reconnect.js';
-import { setFieldErrorState, setRoomSlugErrorState } from './room-switcher.js';
+import {
+  closeRoomSocketGracefully,
+  deriveRoomOccupancySnapshot,
+  openRoomWebSocket,
+  setFieldErrorState,
+  setRoomSlugErrorState,
+} from './room-switcher.js';
 import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,
@@ -1065,35 +1071,24 @@ function renderRoomOccupancy() {
     return;
   }
 
-  const capacity = roomSummary.capacityPerRoom ?? 24;
-  const byId = new Map(roomSummary.rooms.map((r) => [r.id, r]));
-  const current = byId.get(activeRoomId) ?? {
-    id: activeRoomId,
-    players: 0,
-    capacity,
-    isOverflow: isOverflowRoomId(activeRoomId),
-  };
+  const { current, isFull, dotState, nextOverflow, chipRooms } = deriveRoomOccupancySnapshot({
+    roomSummary,
+    activeRoomId,
+    findNextOpenOverflowRoom,
+    includeOverflow: !invalidRoomUrlNotice,
+  });
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
     capacity: current.capacity,
   });
+  roomStatusDot.dataset.state = dotState;
 
-  if (current.players >= current.capacity) {
-    roomStatusDot.dataset.state = 'full';
-  } else if (current.players >= Math.ceil(current.capacity * 0.75)) {
-    roomStatusDot.dataset.state = 'busy';
-  } else {
-    roomStatusDot.dataset.state = 'open';
-  }
-
-  let nextOverflow = null;
   if (invalidRoomUrlNotice) {
     roomOverflowNotice.textContent = t('room.invalidUrlNotice');
     roomOverflowNotice.classList.add('is-warning');
     roomOverflowNotice.hidden = false;
-  } else if (current.players >= current.capacity) {
+  } else if (isFull) {
     if (isAutoOverflowRoom(activeRoomId)) {
-      nextOverflow = findNextOpenOverflowRoom(roomSummary);
       if (nextOverflow) {
         roomOverflowNotice.textContent = t('room.overflowAutoNotice', {
           room: formatRoomName(activeRoomId),
@@ -1134,13 +1129,6 @@ function renderRoomOccupancy() {
     roomTotalMeta.hidden = true;
   }
 
-  const chipRooms = [...roomSummary.rooms];
-  if (!byId.has(activeRoomId)) {
-    chipRooms.push(current);
-  }
-  if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
-    chipRooms.push(nextOverflow);
-  }
   if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
   hudRoomController?.render();
 }
@@ -4303,13 +4291,7 @@ function disconnectSocket(sendLeave = false) {
   hudRoomController?.cancelPendingSwitch();
   const current = socket;
   socket = undefined;
-  if (!current) return;
-  if (sendLeave && current.readyState === WebSocket.OPEN) {
-    current.send(JSON.stringify({ type: 'leave' }));
-  }
-  if (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING) {
-    current.close(1000);
-  }
+  closeRoomSocketGracefully(current, sendLeave);
 }
 
 const reconnect = createReconnectController({
@@ -4580,15 +4562,7 @@ function promoteRoomSocket(connection, targetRoomId, packet) {
   activeRoomId = targetRoomId;
   syncRoomUrl(activeRoomId);
   if (previousSocket && previousSocket !== connection) {
-    if (previousSocket.readyState === WebSocket.OPEN) {
-      previousSocket.send(JSON.stringify({ type: 'leave' }));
-    }
-    if (
-      previousSocket.readyState === WebSocket.OPEN ||
-      previousSocket.readyState === WebSocket.CONNECTING
-    ) {
-      previousSocket.close(1000);
-    }
+    closeRoomSocketGracefully(previousSocket, true);
   }
   bindRoomSocketEvents(connection);
   if (voice) voice.rebind(connection);
@@ -4602,12 +4576,7 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
   }
-  const wsUrl = new URL('/room', window.location.href);
-  if (activeRoomId && activeRoomId !== DEFAULT_ROOM_ID) {
-    wsUrl.searchParams.set('room', activeRoomId);
-  }
-  const connection = new WebSocket(wsUrl.href.replace(/^http/, 'ws'));
-  connection.binaryType = 'arraybuffer';
+  const connection = openRoomWebSocket(activeRoomId);
   socket = connection;
   if (voice) {
     voice.rebind(connection);

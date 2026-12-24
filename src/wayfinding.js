@@ -57,14 +57,14 @@ function wt(key, params) {
 
 export const FOLLOW_STOP_DIST = 2.5;
 export const FOLLOW_RUN_THRESHOLD = 8.0;
-export const FOLLOW_BLOCKED_PAUSE_MS = 1200;
-export const ELEVATION_SAME_LEVEL_EPS = 0.8;
+const FOLLOW_BLOCKED_PAUSE_MS = 1200;
+const ELEVATION_SAME_LEVEL_EPS = 0.8;
 
 const OFFSCREEN_FRUSTUM_LIMIT = 0.96;
 const FOLLOW_RESUME_DIST = 2.85;
 const FOLLOW_TRAIL_BLEND_DIST = 3.6;
 
-export function normalizeAngleDelta(delta) {
+function normalizeAngleDelta(delta) {
   let d = delta;
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;

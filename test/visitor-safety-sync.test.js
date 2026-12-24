@@ -448,6 +448,115 @@ test('District Map hides blocked peers from map pins, minimap, Visitors tab, and
   }
 });
 
+test('District Map syncVisitorBlock updates modal pins, waypoint, detail card, focus restoration, and sidebar counts when modal is open', () => {
+  setLocale('en');
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, angle: 0, color: '#ffc174' };
+  const marisol = {
+    id: 'p1',
+    name: 'Marisol',
+    x: 18,
+    north: 12,
+    floor: 0,
+    color: '#45e3ce',
+    quietMode: false,
+  };
+  const diego = {
+    id: 'p2',
+    name: 'Diego',
+    x: -14,
+    north: 22,
+    floor: 0,
+    color: '#e879f9',
+    quietMode: false,
+  };
+  const others = new Map([
+    [marisol.id, marisol],
+    [diego.id, diego],
+  ]);
+  const blockedPeers = new Set();
+
+  const harness = createMapHarness({ self, others, blockedPeers });
+  try {
+    const { map, byId } = harness;
+    map.open({ tab: 'visitors', focusVisitorId: marisol.id });
+
+    assert.equal(byId.get('modal-map-visitors').children.length, 2);
+    assert.equal(byId.get('map-visitors').children.length, 2);
+    assert.equal(byId.get('map-tab-visitors').textContent, t('map.tabVisitors', { count: 3 }));
+    assert.equal(byId.get('map-detail-card').hidden, false);
+    assert.equal(byId.get('map-detail-title').textContent, 'Marisol');
+
+    // Set a waypoint targeting Marisol and focus inside the detail card
+    byId.get('map-detail-waypoint').click();
+    assert.equal(map.getWaypoint()?.id, marisol.id);
+    byId.get('map-detail-close').focus();
+
+    // Block Marisol via syncVisitorBlock while modal is open
+    blockedPeers.add(marisol.id);
+    map.syncVisitorBlock(marisol.id);
+
+    assert.equal(byId.get('modal-map-visitors').children.length, 1);
+    assert.equal(byId.get('map-visitors').children.length, 1);
+    assert.equal(byId.get('map-tab-visitors').textContent, t('map.tabVisitors', { count: 2 }));
+    assert.equal(byId.get('map-detail-card').hidden, true);
+    assert.equal(map.getWaypoint(), null);
+    assert.ok(
+      globalThis.document.activeElement &&
+        globalThis.document.activeElement !== globalThis.document.body,
+      'focus must restore deterministically when selected visitor is blocked via syncVisitorBlock',
+    );
+    const visitorNames = byId
+      .get('modal-visitors-list')
+      .querySelectorAll('.visitor-card-name')
+      .map((el) => el.textContent);
+    assert.ok(!visitorNames.includes('Marisol'));
+    assert.ok(visitorNames.includes('Diego'));
+
+    // Unblock Marisol via syncVisitorBlock while modal is open
+    blockedPeers.delete(marisol.id);
+    map.syncVisitorBlock(marisol.id);
+
+    assert.equal(byId.get('modal-map-visitors').children.length, 2);
+    assert.equal(byId.get('map-visitors').children.length, 2);
+    assert.equal(byId.get('map-tab-visitors').textContent, t('map.tabVisitors', { count: 3 }));
+    const restoredNames = byId
+      .get('modal-visitors-list')
+      .querySelectorAll('.visitor-card-name')
+      .map((el) => el.textContent);
+    assert.ok(restoredNames.includes('Marisol'));
+    assert.ok(restoredNames.includes('Diego'));
+
+    // Focus Marisol's modal pin and block her: focus must move to the adjacent remaining pin (Diego)
+    const modalPins = byId.get('modal-map-visitors').querySelectorAll('.visitor-pin');
+    assert.equal(modalPins.length, 2);
+    const diegoPin = modalPins[0];
+    const marisolPin = modalPins[1];
+    marisolPin.focus();
+    blockedPeers.add(marisol.id);
+    map.syncVisitorBlock(marisol.id);
+    assert.equal(
+      globalThis.document.activeElement,
+      diegoPin,
+      'blocking a focused modal pin must move focus to an adjacent remaining pin',
+    );
+
+    // Focus the last remaining modal pin (Diego) and block him: focus must fall back to the active tab
+    diegoPin.focus();
+    blockedPeers.add(diego.id);
+    map.syncVisitorBlock(diego.id);
+    assert.equal(byId.get('modal-map-visitors').children.length, 0);
+    assert.equal(byId.get('map-visitors').children.length, 0);
+    assert.equal(byId.get('map-tab-visitors').textContent, t('map.tabVisitors', { count: 1 }));
+    assert.equal(
+      globalThis.document.activeElement,
+      byId.get('map-tab-visitors'),
+      'blocking the last focused modal pin must fall back to the active sidebar tab',
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test('District Map renders Quiet badge and disables Jump to with explanation for Quiet Mode visitors', () => {
   setLocale('en');
   const teleports = [];

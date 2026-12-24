@@ -1,21 +1,12 @@
-import {
-  DEFAULT_ROOM_ID,
-  isAutoOverflowRoom,
-  isOverflowRoomId,
-  normalizeRoomId,
-} from '../shared/rooms.js';
+import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { t } from './i18n-core.js';
-import { createRoomChipReconciler, setRoomSlugErrorState } from './room-switcher.js';
-
-function closeSocketGracefully(ws, sendLeave = false) {
-  if (!ws) return;
-  if (sendLeave && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'leave' }));
-  }
-  if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-    ws.close(1000);
-  }
-}
+import {
+  closeRoomSocketGracefully,
+  createRoomChipReconciler,
+  deriveRoomOccupancySnapshot,
+  openRoomWebSocket,
+  setRoomSlugErrorState,
+} from './room-switcher.js';
 
 export function createHudRoomSwitcherController({
   switcherEl,
@@ -88,7 +79,7 @@ export function createHudRoomSwitcherController({
     const pending = pendingSwitch;
     pendingSwitch = null;
     if (pending?.socket) {
-      closeSocketGracefully(pending.socket, false);
+      closeRoomSocketGracefully(pending.socket, false);
     }
     renderStatus();
   }
@@ -130,12 +121,7 @@ export function createHudRoomSwitcherController({
     onCancelReconnect?.();
     switchTokenSeq += 1;
     const token = switchTokenSeq;
-    const wsUrl = new URL('/room', window.location.href);
-    if (normalized !== DEFAULT_ROOM_ID) {
-      wsUrl.searchParams.set('room', normalized);
-    }
-    const connection = new WebSocket(wsUrl.href.replace(/^http/, 'ws'));
-    connection.binaryType = 'arraybuffer';
+    const connection = openRoomWebSocket(normalized);
     pendingSwitch = { targetRoomId: normalized, socket: connection, token };
     renderStatus();
 
@@ -225,18 +211,20 @@ export function createHudRoomSwitcherController({
     if (summaryEl) {
       summaryEl.setAttribute('aria-label', t('room.hudTriggerAria', { room: label }));
     }
+    const snapshot =
+      roomSummary && (dotEl || listEl)
+        ? deriveRoomOccupancySnapshot({
+            roomSummary,
+            activeRoomId,
+            findNextOpenOverflowRoom,
+            includeOverflow: Boolean(listEl),
+          })
+        : null;
     if (dotEl) {
       if (!roomSummary) {
         dotEl.dataset.state = roomFetchFailed && switcherEl?.open ? 'offline' : 'open';
       } else {
-        const current = roomSummary.rooms.find((r) => r.id === activeRoomId);
-        if (current && current.players >= current.capacity) {
-          dotEl.dataset.state = 'full';
-        } else if (current && current.players >= Math.ceil(current.capacity * 0.75)) {
-          dotEl.dataset.state = 'busy';
-        } else {
-          dotEl.dataset.state = 'open';
-        }
+        dotEl.dataset.state = snapshot.dotState;
       }
     }
     renderStatus();
@@ -248,18 +236,11 @@ export function createHudRoomSwitcherController({
       });
     }
     if (!listEl) return;
-    if (!roomSummary) {
+    if (!snapshot) {
       if (totalMetaEl) totalMetaEl.hidden = true;
       return;
     }
-    const capacity = roomSummary.capacityPerRoom ?? 24;
-    const byId = new Map(roomSummary.rooms.map((r) => [r.id, r]));
-    const current = byId.get(activeRoomId) ?? {
-      id: activeRoomId,
-      players: 0,
-      capacity,
-      isOverflow: isOverflowRoomId(activeRoomId),
-    };
+    const { current, chipRooms } = snapshot;
     if (totalMetaEl) {
       totalMetaEl.textContent =
         roomSummary.rooms.length > 1
@@ -272,14 +253,6 @@ export function createHudRoomSwitcherController({
               capacity: current.capacity,
             });
       totalMetaEl.hidden = false;
-    }
-    const chipRooms = [...roomSummary.rooms];
-    if (!byId.has(activeRoomId)) chipRooms.push(current);
-    if (current.players >= current.capacity && isAutoOverflowRoom(activeRoomId)) {
-      const nextOverflow = findNextOpenOverflowRoom(roomSummary);
-      if (nextOverflow && !byId.has(nextOverflow.id) && nextOverflow.id !== activeRoomId) {
-        chipRooms.push(nextOverflow);
-      }
     }
     chipReconciler.render(chipRooms, activeRoomId);
   }
