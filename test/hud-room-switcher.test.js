@@ -126,6 +126,14 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
   assert.equal(indexHtml.includes('id="hud-room-badge"'), false);
   assert.match(indexHtml, /<details id="hud-room-switcher" class="plaque hud-room-switcher">/);
   assert.match(indexHtml, /<summary id="hud-room-trigger">/);
+  assert.match(
+    indexHtml,
+    /<summary id="hud-room-trigger">[\s\S]*?<svg class="hud-room-icon"[^>]*><use href="#icon-door"\/>/,
+  );
+  assert.match(
+    indexHtml,
+    /<button id="settings-room-toggle"[^>]*settings-narrow-action[^>]*aria-controls="hud-room-switcher"/,
+  );
   assert.match(indexHtml, /id="hud-room-list"/);
   assert.match(indexHtml, /id="hud-room-custom-form"/);
   assert.match(indexHtml, /id="hud-room-slug-input"/);

@@ -61,17 +61,34 @@ function createMockTabButton(id) {
   };
 }
 
-test('Settings popover defines three ARIA tabs (General, Audio, Display) with unified controls and a phone-only Quiet mode item', () => {
-  assert.match(
-    indexHtml,
-    /<button id="settings-quiet-toggle"[^>]*settings-phone-action[^>]*>/,
-    'Phone-only #settings-quiet-toggle must exist inside Settings for narrow viewports',
-  );
-  assert.match(
-    indexHtml,
-    /<button id="quiet-toggle"[^>]*>/,
-    'Top-bar #quiet-toggle must remain the wide-viewport Quiet mode control',
-  );
+test('Settings popover defines three ARIA tabs (General, Audio, Display) with always-visible view toggles and narrow-viewport overflow actions', () => {
+  for (const removedId of ['camera-toggle', 'photo-toggle', 'quiet-toggle']) {
+    assert.doesNotMatch(
+      indexHtml,
+      new RegExp(`<button[^>]*id="${removedId}"`),
+      `Top-bar #${removedId} must be removed from index.html`,
+    );
+  }
+  for (const alwaysVisibleId of [
+    'settings-quiet-toggle',
+    'settings-camera-toggle',
+    'settings-photo-toggle',
+  ]) {
+    const match = indexHtml.match(new RegExp(`<button id="${alwaysVisibleId}"[^>]*>`));
+    assert.ok(match, `Expected #${alwaysVisibleId} inside Settings -> General`);
+    assert.doesNotMatch(
+      match[0],
+      /settings-phone-action|settings-narrow-action/,
+      `#${alwaysVisibleId} must remain always visible in Settings -> General`,
+    );
+  }
+  for (const narrowId of ['settings-room-toggle', 'settings-audio-toggle', 'invite-copy']) {
+    assert.match(
+      indexHtml,
+      new RegExp(`<button id="${narrowId}"[^>]*settings-narrow-action[^>]*>`),
+      `#${narrowId} must be gated with settings-narrow-action for narrow viewports`,
+    );
+  }
 
   // Tablist and three tab buttons
   assert.match(
