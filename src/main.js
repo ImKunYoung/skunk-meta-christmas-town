@@ -1011,13 +1011,12 @@ function startDirectMessage(id) {
 
 function updateChatAlertButton() {
   const on = Boolean(chatAlertsEnabled);
-  chatAlertToggle.setAttribute('aria-pressed', String(on));
-  chatAlertToggle.dataset.state = on ? 'on' : 'off';
-  chatAlertToggle.setAttribute(
-    'aria-label',
-    on ? t('chat.alertMuteAria') : t('chat.alertUnmuteAria'),
-  );
-  chatAlertToggle.title = on ? t('chat.alertOnTitle') : t('chat.alertOffTitle');
+  syncToggleButton(chatAlertToggle, {
+    pressed: on,
+    state: on ? 'on' : 'off',
+    ariaLabel: t('chat.alertAria'),
+    title: on ? t('chat.alertOnTitle') : t('chat.alertOffTitle'),
+  });
 }
 
 function setChatAlertsEnabled(enabled, { persist = false, announce = false } = {}) {
