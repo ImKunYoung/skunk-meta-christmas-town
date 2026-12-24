@@ -52,6 +52,11 @@ const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
+const RAISE_HAND_INTERVAL = 250;
+const RAISE_HAND_BURST = 4;
+const RING_GLOBAL_COOLDOWN_MS = 5_000;
+const RING_TARGET_COOLDOWN_MS = 15_000;
+const MAX_RING_TARGET_TRACKED = 64;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
@@ -176,6 +181,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const roomIdleTtlMs = options.roomIdleTtlMs ?? ROOM_IDLE_TTL_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
+  const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
+  const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
@@ -552,6 +559,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         status: normalizePresenceStatus(peer.player.status),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
+        handRaised: Boolean(peer.player.handRaised),
         blockedIds: [...peer.blockedIds],
         timer,
       });
@@ -595,6 +603,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let color;
       let status = 'active';
       let quietMode = false;
+      let handRaised = false;
       const blockedIds = new Set();
       if (record) {
         clearResumeSession(resumeToken);
@@ -604,6 +613,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         color = record.color || pickVisitorColor(existing);
         status = normalizePresenceStatus(record.status);
         quietMode = Boolean(record.quietMode);
+        handRaised = Boolean(record.handRaised);
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
             if (typeof blockedId === 'string' && blockedId && blockedId !== playerId) {
@@ -631,6 +641,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         status,
         afk: false,
         quietMode,
+        handRaised,
       };
       const idBytes = Buffer.from(player.id, 'ascii');
       const nextResumeToken = randomUUID();
@@ -645,6 +656,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         chatAt: -Infinity,
         emoteAt: -Infinity,
         teleportAt: -Infinity,
+        ringGlobalAt: -Infinity,
+        ringTargetsAt: new Map(),
         rateLimits: {
           move: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
           correction: createTokenBucket(MOVE_BURST, MOVE_INTERVAL, now),
@@ -652,6 +665,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
@@ -1165,6 +1179,110 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (now - peer.emoteAt < EMOTE_INTERVAL) return;
         peer.emoteAt = now;
         broadcast({ type: 'emote', id: peer.player.id, emote: message.emote });
+      }
+      if (message.type === 'raise_hand' && typeof message.raised === 'boolean') {
+        const nextRaised = message.raised;
+        if (peer.player.handRaised !== nextRaised && consumeToken(peer.rateLimits.raiseHand)) {
+          peer.player.handRaised = nextRaised;
+          broadcast({
+            type: 'raise_hand',
+            id: peer.player.id,
+            raised: peer.player.handRaised,
+          });
+        }
+      }
+      if (message.type === 'ring') {
+        const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
+        if (!targetId || targetId === peer.player.id) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'ring_rejected',
+              targetId,
+              reason: 'invalid_target',
+            }),
+          );
+          return;
+        }
+        let targetSocket = null;
+        let targetPeer = null;
+        for (const [candidateSocket, candidatePeer] of players) {
+          if (candidatePeer.player.id === targetId) {
+            targetSocket = candidateSocket;
+            targetPeer = candidatePeer;
+            break;
+          }
+        }
+        if (!targetSocket || !targetPeer || targetSocket.readyState !== WebSocket.OPEN) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'ring_rejected',
+              targetId,
+              reason: 'player_not_found',
+            }),
+          );
+          return;
+        }
+        if (
+          targetPeer.player.quietMode ||
+          targetPeer.blockedIds.has(peer.player.id) ||
+          peer.blockedIds.has(targetId)
+        ) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'ring_rejected',
+              targetId,
+              reason: 'target_unavailable',
+            }),
+          );
+          return;
+        }
+        const now = performance.now();
+        const lastTargetAt = peer.ringTargetsAt.get(targetId) ?? -Infinity;
+        const targetRemaining = ringTargetCooldownMs - (now - lastTargetAt);
+        const globalRemaining = ringGlobalCooldownMs - (now - peer.ringGlobalAt);
+        const remaining = Math.max(targetRemaining, globalRemaining);
+        if (remaining > 0) {
+          send(
+            socket,
+            JSON.stringify({
+              type: 'ring_rejected',
+              targetId,
+              reason: 'cooldown',
+              retryAfterMs: Math.ceil(remaining),
+            }),
+          );
+          return;
+        }
+        peer.ringGlobalAt = now;
+        peer.ringTargetsAt.set(targetId, now);
+        if (peer.ringTargetsAt.size > MAX_RING_TARGET_TRACKED) {
+          for (const [trackedId, ts] of peer.ringTargetsAt) {
+            if (now - ts >= ringTargetCooldownMs) peer.ringTargetsAt.delete(trackedId);
+          }
+        }
+        send(
+          targetSocket,
+          JSON.stringify({
+            type: 'ring',
+            fromId: peer.player.id,
+            fromName: peer.player.name,
+            fromColor: peer.player.color,
+            x: peer.player.x,
+            north: peer.player.north,
+            floor: peer.player.floor,
+          }),
+        );
+        send(
+          socket,
+          JSON.stringify({
+            type: 'ring_sent',
+            targetId: targetPeer.player.id,
+            targetName: targetPeer.player.name,
+          }),
+        );
       }
       if (message.type === 'status') {
         const hasStatus = Object.hasOwn(message, 'status') && message.status !== undefined;

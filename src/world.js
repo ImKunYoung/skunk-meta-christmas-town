@@ -1463,6 +1463,9 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalQuietMode(enabled) {
       localAvatar?.setQuietMode?.(enabled);
     },
+    setLocalHandRaised(raised) {
+      localAvatar?.setHandRaised?.(raised);
+    },
     setVoiceRangeHalo({ micState, photoMode, reducedMotion } = {}) {
       if (micState !== undefined) voiceRangeState.micState = micState;
       if (photoMode !== undefined) voiceRangeState.photoMode = Boolean(photoMode);
@@ -1609,6 +1612,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     setQuietMode(id, enabled) {
       actors.setQuietMode(id, enabled);
+    },
+    setHandRaised(id, raised) {
+      actors.setHandRaised(id, raised);
     },
     clearBubble(id) {
       actors.clearBubble(id);
