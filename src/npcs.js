@@ -303,6 +303,7 @@ export function createNpcSystem(scene, namesContainer) {
   const movingStartVertex = stationaryMusical.length * sparksPerMusician;
   const movingStartFloat = movingStartVertex * 3;
   const movingFloatCount = movingMusical.length * sparksPerMusician * 3;
+  let sparkPosUploaded = false;
 
   // Reusable scratch objects (zero per-frame heap allocations inside update)
   const projected = new THREE.Vector3();
@@ -319,6 +320,7 @@ export function createNpcSystem(scene, namesContainer) {
 
   function update(time, dt, camera, frameW, frameH) {
     batcher.beginFrame(camera);
+    let movingMusicalMoved = false;
 
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
@@ -327,6 +329,9 @@ export function createNpcSystem(scene, namesContainer) {
 
       // Always advance moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
       if (path.length >= 2 && a.def.speed > 0.05) {
+        const prevX = a.x;
+        const prevNorth = a.north;
+        const prevFloor = a.floor;
         const p0 = path[a.seg % path.length];
         const p1 = path[(a.seg + 1) % path.length];
         const dist = Math.max(0.01, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
@@ -340,6 +345,9 @@ export function createNpcSystem(scene, namesContainer) {
         a.x = q0[0] + (q1[0] - q0[0]) * a.segT;
         a.north = q0[1] + (q1[1] - q0[1]) * a.segT;
         a.floor = q0[2] + (q1[2] - q0[2]) * a.segT;
+        if (a.isMusical && (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)) {
+          movingMusicalMoved = true;
+        }
         const goalYaw = -Math.atan2(q1[0] - q0[0], q1[1] - q0[1]);
         const da = goalYaw - a.yaw;
         a.yaw += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
@@ -452,7 +460,7 @@ export function createNpcSystem(scene, namesContainer) {
 
     // Animate rising glowing musical sparkle motes on GPU; copy only moving musician anchors
     sparkMat.uniforms.uTime.value = time;
-    if (movingFloatCount > 0) {
+    if (movingFloatCount > 0 && (!sparkPosUploaded || movingMusicalMoved)) {
       for (let m = 0; m < movingMusical.length; m++) {
         const a = movingMusical[m];
         const base = movingStartFloat + m * sparksPerMusician * 3;
@@ -469,6 +477,7 @@ export function createNpcSystem(scene, namesContainer) {
       sparkPosAttr.clearUpdateRanges();
       sparkPosAttr.addUpdateRange(movingStartFloat, movingFloatCount);
       sparkPosAttr.needsUpdate = true;
+      sparkPosUploaded = true;
     }
   }
 

@@ -147,3 +147,45 @@ test('alebrije instance matrices stay positive-determinant and preserve symmetri
     );
   }
 });
+
+test('createSoaringAlebrijes skips instanceMatrix uploads when time is unchanged', () => {
+  const scene = new THREE.Scene();
+  const alebrijes = createSoaringAlebrijes(scene);
+  const { instancedMeshes } = collectBatches(scene);
+  assert.equal(instancedMeshes.length, 3);
+
+  const initialVersions = instancedMeshes.map((m) => m.instanceMatrix.version);
+  assert.ok(
+    initialVersions.every((v) => v > 0),
+    'initial setup update(0) must upload all 3 alebrije batches',
+  );
+
+  // Repeated steady reduced-motion ticks at t = 0 must not increment version
+  for (let i = 0; i < 30; i++) {
+    alebrijes.update(0);
+  }
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    initialVersions,
+    'steady time=0 ticks must not increment alebrije instanceMatrix.version',
+  );
+
+  // Advancing time increments all 3 batches once
+  alebrijes.update(0.5);
+  const afterAdvanceVersions = instancedMeshes.map((m) => m.instanceMatrix.version);
+  assert.deepEqual(
+    afterAdvanceVersions,
+    initialVersions.map((v) => v + 1),
+    'advancing time must upload all 3 alebrije batches',
+  );
+
+  // Repeating the new frozen time again skips uploads
+  for (let i = 0; i < 10; i++) {
+    alebrijes.update(0.5);
+  }
+  assert.deepEqual(
+    instancedMeshes.map((m) => m.instanceMatrix.version),
+    afterAdvanceVersions,
+    'steady time=0.5 ticks must not increment alebrije instanceMatrix.version',
+  );
+});

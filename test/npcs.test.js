@@ -277,3 +277,50 @@ test('nearbyNpcs and talk preserve baseline interaction contract', () => {
     assert.ok(Number.isFinite(target.yaw));
   });
 });
+
+test('musicSparks skips sparkPosAttr uploads on steady reduced-motion ticks after initial upload', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new THREE.Scene();
+    const sys = createNpcSystem(scene, namesContainer);
+    const posAttr = sys.musicSparks.geometry.attributes.position;
+
+    const camera = new THREE.PerspectiveCamera(46, 1440 / 900, 0.085, 1400);
+    camera.position.set(-13.4, 8.2, 21.5);
+    camera.lookAt(2.5, 11.4, -56);
+    camera.updateMatrixWorld();
+
+    // Initial warmup tick performs the initial upload
+    sys.update(0, 0, camera, 1440, 900);
+    const afterWarmupVersion = posAttr.version;
+    assert.ok(afterWarmupVersion > 0, 'initial update must upload sparkPosAttr');
+
+    // Steady reduced-motion ticks (dt = 0) must not increment sparkPosAttr.version
+    for (let i = 0; i < 30; i++) {
+      sys.update(0, 0, camera, 1440, 900);
+    }
+    assert.equal(
+      posAttr.version,
+      afterWarmupVersion,
+      'steady dt=0 ticks must not increment sparkPosAttr.version',
+    );
+
+    // Advancing moving musicians (dt > 0) must upload sparkPosAttr once per moving tick
+    sys.update(1 / 60, 1 / 60, camera, 1440, 900);
+    assert.equal(
+      posAttr.version,
+      afterWarmupVersion + 1,
+      'moving tick (dt > 0) must increment sparkPosAttr.version',
+    );
+
+    // Pausing again at the new position must skip further uploads
+    const afterMoveVersion = posAttr.version;
+    for (let i = 0; i < 10; i++) {
+      sys.update(1 / 60, 0, camera, 1440, 900);
+    }
+    assert.equal(
+      posAttr.version,
+      afterMoveVersion,
+      'steady dt=0 ticks after movement must not increment sparkPosAttr.version',
+    );
+  });
+});

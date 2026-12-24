@@ -97,7 +97,7 @@ export function executeTickStep({
 }) {
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (modalOpen || mapOpen) {
-    world.stepTransit(simTime, simDt, ambientTime);
+    world.stepTransit(simTime, simDt, ambientTime, false);
     world.resetRenderInfo?.();
     if (self) {
       if (riding) walk(dt, time);
