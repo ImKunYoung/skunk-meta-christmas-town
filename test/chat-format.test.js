@@ -6,6 +6,7 @@ import { projectVisitorAvailability } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
 import {
   applyMentionSelection,
+  buildMentionNames,
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   CURATED_EMOJIS,
@@ -17,13 +18,14 @@ import {
   isChatNearBottom,
   populateChatLine,
   refreshChatLogLocale,
+  renderChatHistoryFragment,
   renderChatTokens,
   renderMentionSuggestions,
   shouldAutoScrollChat,
   TYPING_EXPIRE_MS,
   tokenizeChatText,
 } from '../src/chat-format.js';
-import { getLocale, t as realT, setLocale } from '../src/i18n-core.js';
+import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 function createFakeDocument() {
   class FakeNode {
@@ -811,4 +813,430 @@ test('renderMentionSuggestions builds accessible option nodes using text nodes o
   assert.equal(popover.children[1].attributes['aria-selected'], 'true');
   assert.equal(popover.children[1].children[2].tagName, 'kbd');
   assert.equal(popover.children[1].children[2].children[0].text, 'Enter');
+});
+
+test('buildMentionNames deduplicates case-insensitively, marks self, sorts longest-first, and accepts arrays or Map', () => {
+  const fromArray = buildMentionNames(' Alex ', ['Mateo', 'alex', 'Elena Ruiz', 'Elena', '']);
+  assert.deepEqual(fromArray, [
+    { name: 'Elena Ruiz', lower: 'elena ruiz', isSelf: false },
+    { name: 'Mateo', lower: 'mateo', isSelf: false },
+    { name: 'Elena', lower: 'elena', isSelf: false },
+    { name: 'Alex', lower: 'alex', isSelf: true },
+  ]);
+
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Mateo' }],
+    ['p2', { id: 'p2', name: 'alex' }],
+    ['p3', { id: 'p3', name: 'Elena Ruiz' }],
+    ['p4', { id: 'p4', name: 'Elena' }],
+  ]);
+  const fromMap = buildMentionNames('Alex', others);
+  assert.deepEqual(fromMap, fromArray);
+});
+
+test('tokenizeChatText fast-paths no-@ messages, accepts prebuilt mentionNames, and reuses link/mention cursors', () => {
+  // No-@ message skips mention building even if activeNames iterable would throw on iteration
+  const throwingIterable = {
+    [Symbol.iterator]() {
+      throw new Error('activeNames should not be iterated when message has no @');
+    },
+  };
+  const plain = tokenizeChatText('Hello plaza, see https://coco.plaza/events today!', {
+    selfName: 'Alex',
+    activeNames: throwingIterable,
+  });
+  assert.equal(plain.hasMention, false);
+  assert.equal(plain.hasSelfMention, false);
+  assert.equal(plain.hasLink, true);
+  assert.deepEqual(plain.tokens, [
+    { type: 'text', value: 'Hello plaza, see ' },
+    { type: 'link', href: 'https://coco.plaza/events', label: 'https://coco.plaza/events' },
+    { type: 'text', value: ' today!' },
+  ]);
+
+  // Prebuilt mentionNames produces identical tokens to selfName/activeNames, including interleaved links & mentions
+  const message =
+    'Hi @Elena Ruiz, check https://coco.plaza/@Alex then ping @Alex and https://example.org/x @Mateo!';
+  const activeNames = ['Elena', 'Elena Ruiz', 'Mateo'];
+  const mentionNames = buildMentionNames('Alex', activeNames);
+  const viaPrebuilt = tokenizeChatText(message, { mentionNames });
+  const viaRaw = tokenizeChatText(message, { selfName: 'Alex', activeNames });
+  assert.deepEqual(viaPrebuilt, viaRaw);
+  assert.equal(viaPrebuilt.hasLink, true);
+  assert.equal(viaPrebuilt.hasMention, true);
+  assert.equal(viaPrebuilt.hasSelfMention, true);
+  assert.deepEqual(viaPrebuilt.tokens, [
+    { type: 'text', value: 'Hi ' },
+    { type: 'mention', value: '@Elena Ruiz', targetName: 'Elena Ruiz', isSelf: false },
+    { type: 'text', value: ', check ' },
+    { type: 'link', href: 'https://coco.plaza/@Alex', label: 'https://coco.plaza/@Alex' },
+    { type: 'text', value: ' then ping ' },
+    { type: 'mention', value: '@Alex', targetName: 'Alex', isSelf: true },
+    { type: 'text', value: ' and ' },
+    { type: 'link', href: 'https://example.org/x', label: 'https://example.org/x' },
+    { type: 'text', value: ' ' },
+    { type: 'mention', value: '@Mateo', targetName: 'Mateo', isSelf: false },
+    { type: 'text', value: '!' },
+  ]);
+});
+
+test('populateChatLine reuses prebuilt mentionNames without iterating others', () => {
+  const doc = createFakeDocument();
+  const line = doc.createElement('li');
+  const mentionNames = buildMentionNames('Alex', ['Elena']);
+  const throwingOthers = {
+    values() {
+      throw new Error('others.values() should not be called when mentionNames is provided');
+    },
+    has: () => true,
+  };
+  const formatted = populateChatLine(
+    line,
+    {
+      id: 'p1',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: 'Hey @Alex and @Elena!',
+      timestamp: 1_700_000_000_000,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: throwingOthers,
+      mentionNames,
+      blockedPeers: new Set(),
+      t: (k) => k,
+      formatChatTime: () => '1:00 PM',
+      doc,
+    },
+  );
+  assert.equal(formatted.hasSelfMention, true);
+  assert.equal(formatted.hasMention, true);
+  const mentions = line.querySelectorAll('.chat-mention');
+  assert.equal(mentions.length, 2);
+  assert.equal(mentions[0].dataset.mentionSelf, 'true');
+  assert.equal(mentions[1].dataset.mentionSelf, 'false');
+});
+
+test('src/main.js caches sorted mention names and invalidates cache on self/others mutations', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const invalidateMatch = mainSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n\}/);
+  const getMatch = mainSrc.match(/function getMentionNames\([\s\S]*?\n\}/);
+  assert.ok(invalidateMatch, 'Expected invalidateMentionNamesCache() in src/main.js');
+  assert.ok(getMatch, 'Expected getMentionNames() in src/main.js');
+
+  // Verify all roster/self mutation sites invalidate the cache
+  assert.match(mainSrc, /others\.clear\(\);\s*\n\s*invalidateMentionNamesCache\(\);/);
+  assert.match(
+    mainSrc,
+    /others\.set\(joinedPlayer\.id, joinedPlayer\);\s*\n\s*invalidateMentionNamesCache\(\);/,
+  );
+  assert.match(mainSrc, /others\.delete\(packet\.id\);\s*\n\s*invalidateMentionNamesCache\(\);/);
+  assert.match(
+    mainSrc,
+    /self = undefined;\s*\n\s*chatHistoryEpoch \+= 1;\s*\n\s*invalidateMentionNamesCache\(\);/,
+  );
+
+  let buildCount = 0;
+  const mod = {
+    buildMentionNames(selfName, others) {
+      buildCount += 1;
+      return buildMentionNames(selfName, others);
+    },
+  };
+  const others = new Map([['p1', { id: 'p1', name: 'Elena' }]]);
+  const sandbox = {
+    cachedMentionNames: null,
+    chatFormatMod: mod,
+    self: { id: 's1', name: 'Alex' },
+    others,
+  };
+  vm.runInNewContext(`${invalidateMatch[0]}\n${getMatch[0]}`, sandbox);
+
+  const first = sandbox.getMentionNames();
+  const second = sandbox.getMentionNames();
+  assert.equal(first, second, 'Repeated calls should return the cached array instance');
+  assert.equal(buildCount, 1);
+
+  others.set('p2', { id: 'p2', name: 'Mateo' });
+  sandbox.invalidateMentionNamesCache();
+  const third = sandbox.getMentionNames();
+  assert.notEqual(third, first);
+  assert.equal(buildCount, 2);
+  assert.deepEqual(
+    third.map((e) => e.name),
+    ['Elena', 'Mateo', 'Alex'],
+  );
+});
+
+test('replayChatHistory batches 30 rows into one fragment append, one scrollHeight read, and handles async/epoch/fallback edge cases', async () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const keyMatch = mainSrc.match(/function chatMessageKey\([\s\S]*?\n\}/);
+  const invalidateMatch = mainSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n\}/);
+  const getMatch = mainSrc.match(/function getMentionNames\([\s\S]*?\n\}/);
+  const ctxMatch = mainSrc.match(/function makeChatCtx\([\s\S]*?\n\}/);
+  const replayMatch = mainSrc.match(/function replayChatHistory\([\s\S]*?\n\}/);
+  assert.ok(keyMatch && invalidateMatch && getMatch && ctxMatch && replayMatch);
+  const replaySrc = `${keyMatch[0]}\n${invalidateMatch[0]}\n${getMatch[0]}\n${ctxMatch[0]}\n${replayMatch[0]}`;
+
+  function createTrackedChatDom() {
+    const baseDoc = createFakeDocument();
+    const counters = {
+      liveAppends: 0,
+      liveInsertBefores: 0,
+      scrollHeightReads: 0,
+      liveReplaceChildren: 0,
+    };
+
+    const makeElement = (tag) => {
+      const el = baseDoc.createElement(tag);
+      el.parentNode = null;
+      el.isConnected = false;
+      const origReplace = el.replaceChildren.bind(el);
+      el.replaceChildren = (...items) => {
+        if (el.isConnected) counters.liveReplaceChildren += 1;
+        return origReplace(...items);
+      };
+      el.remove = () => {
+        if (!el.parentNode) return;
+        const idx = el.parentNode.children.indexOf(el);
+        if (idx !== -1) el.parentNode.children.splice(idx, 1);
+        el.parentNode = null;
+        el.isConnected = false;
+      };
+      Object.defineProperty(el, 'nextSibling', {
+        get() {
+          if (!el.parentNode) return null;
+          const idx = el.parentNode.children.indexOf(el);
+          return idx >= 0 && idx + 1 < el.parentNode.children.length
+            ? el.parentNode.children[idx + 1]
+            : null;
+        },
+      });
+      return el;
+    };
+
+    const chatLog = makeElement('ul');
+    chatLog.isConnected = true;
+    chatLog.scrollTop = 0;
+    Object.defineProperty(chatLog, 'scrollHeight', {
+      get() {
+        counters.scrollHeightReads += 1;
+        return chatLog.children.length * 24;
+      },
+    });
+    Object.defineProperty(chatLog, 'childElementCount', {
+      get() {
+        return chatLog.children.length;
+      },
+    });
+    Object.defineProperty(chatLog, 'firstElementChild', {
+      get() {
+        return chatLog.children[0] ?? null;
+      },
+    });
+    Object.defineProperty(chatLog, 'firstChild', {
+      get() {
+        return chatLog.children[0] ?? null;
+      },
+    });
+    Object.defineProperty(chatLog, 'lastElementChild', {
+      get() {
+        return chatLog.children.at(-1) ?? null;
+      },
+    });
+
+    const attachNodes = (item, insertIdx) => {
+      const nodes = item.tagName === '#fragment' ? [...item.children] : [item];
+      if (item.tagName === '#fragment') item.children = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        node.parentNode = chatLog;
+        node.isConnected = true;
+        chatLog.children.splice(insertIdx + i, 0, node);
+      }
+    };
+
+    chatLog.append = (...items) => {
+      counters.liveAppends += 1;
+      for (const item of items) attachNodes(item, chatLog.children.length);
+    };
+    chatLog.insertBefore = (item, refNode) => {
+      counters.liveInsertBefores += 1;
+      const idx = refNode ? chatLog.children.indexOf(refNode) : chatLog.children.length;
+      attachNodes(item, idx === -1 ? chatLog.children.length : idx);
+    };
+
+    const document = {
+      createDocumentFragment: () => baseDoc.createDocumentFragment(),
+      createElement: (tag) => makeElement(tag),
+      createTextNode: (val) => baseDoc.createTextNode(val),
+    };
+    return { document, chatLog, counters };
+  }
+
+  const makeHistory = (count, startTs = 1_700_000_000_000) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `peer-${(i % 24) + 1}`,
+      name: `Visitor ${(i % 24) + 1}`,
+      color: '#4ad8c8',
+      text: i % 5 === 0 ? `Hello @Alex message ${i}` : `Plain plaza message ${i}`,
+      ts: startTs + i * 1000,
+    }));
+
+  // 1. Async path: 30 entries -> 1 live insertion, 1 scrollHeight read, 0 live double-renders,
+  //    and live message arriving while ensureChatFormat() loads stays AFTER history.
+  {
+    const { document, chatLog, counters } = createTrackedChatDom();
+    let resolveMod;
+    const modPromise = new Promise((r) => {
+      resolveMod = r;
+    });
+    const chatEmpty = { hidden: false };
+    let resetUnreadCalls = 0;
+    const renderedChatKeys = new Set();
+    const blockedPeers = new Set(['peer-24']);
+    const others = new Map(
+      Array.from({ length: 24 }, (_, i) => [
+        `peer-${i + 1}`,
+        { id: `peer-${i + 1}`, name: `Visitor ${i + 1}` },
+      ]),
+    );
+    const sandbox = {
+      document,
+      chatLog,
+      chatEmpty,
+      renderedChatKeys,
+      blockedPeers,
+      others,
+      self: { id: 'self-1', name: 'Alex' },
+      chatFormatMod: null,
+      cachedMentionNames: null,
+      chatHistoryEpoch: 1,
+      scrolledUpUnreadCount: 2,
+      resetScrolledUpUnread: () => {
+        resetUnreadCalls += 1;
+        sandbox.scrolledUpUnreadCount = 0;
+      },
+      t: (k) => k,
+      formatChatTime: () => '1:00 PM',
+      startDirectMessage: () => {},
+      reportUnavailableDm: () => {},
+      ensureChatFormat: () => modPromise,
+    };
+    vm.runInNewContext(replaySrc, sandbox);
+
+    const history = makeHistory(30);
+    // Add a duplicate entry to verify deduplication
+    history.push({ ...history[0] });
+    sandbox.replayChatHistory(history);
+
+    // Keys recorded immediately (30 entries minus 1 blocked peer-24 = 29 unique entries)
+    assert.equal(renderedChatKeys.size, 29);
+    assert.equal(chatLog.childElementCount, 0, 'Nothing appended before ensureChatFormat resolves');
+
+    // Simulate a live message arriving before ensureChatFormat() resolves
+    const liveLine = document.createElement('li');
+    liveLine.dataset.live = 'true';
+    liveLine.textContent = 'Live: hello!';
+    chatLog.append(liveLine);
+    assert.equal(counters.liveAppends, 1);
+
+    resolveMod({
+      buildMentionNames,
+      renderChatHistoryFragment: (entries, ctx) =>
+        renderChatHistoryFragment(entries, { ...ctx, doc: document }),
+    });
+    await modPromise;
+    await Promise.resolve();
+
+    assert.equal(chatLog.childElementCount, 30);
+    assert.equal(chatLog.children.at(-1), liveLine, 'History must be inserted before live message');
+    assert.equal(counters.liveInsertBefores, 1, 'Expected 1 batched insertBefore for history');
+    assert.equal(counters.scrollHeightReads, 1, 'Expected 1 scrollHeight read for history');
+    assert.equal(counters.liveReplaceChildren, 0, 'Expected 0 live DOM double-renders');
+    assert.equal(chatEmpty.hidden, true);
+    assert.equal(resetUnreadCalls, 1);
+  }
+
+  // 2. Room epoch guard drops stale history if room switches or disconnects before resolve
+  {
+    const { document, chatLog, counters } = createTrackedChatDom();
+    let resolveMod;
+    const modPromise = new Promise((r) => {
+      resolveMod = r;
+    });
+    const sandbox = {
+      document,
+      chatLog,
+      chatEmpty: { hidden: false },
+      renderedChatKeys: new Set(),
+      blockedPeers: new Set(),
+      others: new Map(),
+      self: { id: 'self-1', name: 'Alex' },
+      chatFormatMod: null,
+      cachedMentionNames: null,
+      chatHistoryEpoch: 5,
+      scrolledUpUnreadCount: 0,
+      resetScrolledUpUnread: () => {},
+      t: (k) => k,
+      formatChatTime: () => '1:00 PM',
+      startDirectMessage: () => {},
+      reportUnavailableDm: () => {},
+      ensureChatFormat: () => modPromise,
+    };
+    vm.runInNewContext(replaySrc, sandbox);
+
+    sandbox.replayChatHistory(makeHistory(5));
+    // Simulate room switch / disconnect incrementing epoch before import resolves
+    sandbox.chatHistoryEpoch += 1;
+    resolveMod({ buildMentionNames, renderChatHistoryFragment });
+    await modPromise;
+    await Promise.resolve();
+
+    assert.equal(chatLog.childElementCount, 0, 'Stale history must be dropped on epoch mismatch');
+    assert.equal(counters.liveAppends, 0);
+    assert.equal(counters.scrollHeightReads, 0);
+  }
+
+  // 3. Fallback to plain-text <li> rows when ensureChatFormat() resolves to null, plus >80 trimming
+  {
+    const { document, chatLog, counters } = createTrackedChatDom();
+    for (let i = 0; i < 60; i += 1) {
+      const old = document.createElement('li');
+      old.textContent = `Old ${i}`;
+      chatLog.append(old);
+    }
+    counters.liveAppends = 0;
+
+    const sandbox = {
+      document,
+      chatLog,
+      chatEmpty: { hidden: false },
+      renderedChatKeys: new Set(),
+      blockedPeers: new Set(),
+      others: new Map(),
+      self: { id: 'self-1', name: 'Alex' },
+      chatFormatMod: null,
+      cachedMentionNames: null,
+      chatHistoryEpoch: 1,
+      scrolledUpUnreadCount: 0,
+      resetScrolledUpUnread: () => {},
+      t: (k) => k,
+      formatChatTime: () => '1:00 PM',
+      startDirectMessage: () => {},
+      reportUnavailableDm: () => {},
+      ensureChatFormat: () => Promise.resolve(null),
+    };
+    vm.runInNewContext(replaySrc, sandbox);
+
+    sandbox.replayChatHistory(makeHistory(30));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(chatLog.childElementCount, 80, 'History replay must trim excess rows over 80');
+    assert.equal(counters.liveAppends, 1, 'Expected 1 batched append for 30 fallback rows');
+    assert.equal(counters.scrollHeightReads, 1, 'Expected 1 scrollHeight read');
+    assert.equal(chatLog.children.at(-1).textContent, 'Visitor 6: Plain plaza message 29');
+  }
 });

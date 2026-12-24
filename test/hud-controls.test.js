@@ -9,7 +9,7 @@ import {
   createSoloBannerController,
   syncToggleButton,
 } from '../src/hud-controls.js';
-import { t } from '../src/i18n-core.js';
+import { t } from '../src/i18n.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
@@ -1141,8 +1141,12 @@ test('nav-pad focuses #nav-pad-close on keyboard open, restores focus to #audio-
 });
 
 test('controls-help tab panels are keyboard-focusable with inset focus ring and Tab trap excludes inactive tab', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/controls-help-modal.js', import.meta.url), 'utf8');
+  const css =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/controls-help-modal.css', import.meta.url), 'utf8');
 
   // Both scrollable help tab panels must declare tabindex="0", and touch panel starts hidden
   const kbPanelMatch = html.match(/<div\b[^>]*id="controls-panel-keyboard"[^>]*>/);

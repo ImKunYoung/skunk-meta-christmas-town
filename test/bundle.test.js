@@ -49,7 +49,15 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.ok(threeBundleName, `expected separate three-*.js vendor chunk in ${assetsDir}`);
     assert.notEqual(threeBundleName, indexBundleName);
 
-    for (const chunkPrefix of ['audio', 'voice', 'district-map', 'locale-data']) {
+    for (const chunkPrefix of [
+      'audio',
+      'voice',
+      'district-map',
+      'i18n-ko',
+      'locale-data-shared',
+      'locale-data-en',
+      'locale-data-ko',
+    ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
       );
@@ -90,10 +98,34 @@ test('production build emits a pruned district JSON asset and excludes district.
       `index.html must not preload deferred ${districtKoAssetName}`,
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, and deferred features).
-    // Headroom (~4 KB after PR #232-#259; 3D halo is lazy-loaded in voice-range-halo-*.js) is intentionally smaller than locale-data-*.js (~38 KB) so re-importing i18n.js trips this budget.
+    // Dynamic locale chunks must never be preloaded in index.html or merged into index-*.js.
+    for (const prefix of [
+      'i18n-ko-',
+      'locale-data-shared-',
+      'locale-data-en-',
+      'locale-data-ko-',
+    ]) {
+      assert.equal(
+        indexHtml.includes(prefix),
+        false,
+        `index.html must not preload dynamic locale chunk ${prefix}*.js`,
+      );
+    }
+    assert.equal(
+      indexJs.includes('마리골드 꽃잎을 따라오세요.'),
+      false,
+      'index bundle must not embed Korean UI catalog strings from i18n-ko.js',
+    );
+    assert.equal(
+      indexJs.includes('Guide Guitarist'),
+      false,
+      'index bundle must not embed English entity overlays from locale-data-en.js',
+    );
+
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, i18n-ko.js, and deferred features).
+    // Headroom (~8 KB after splitting i18n-ko.js) is intentionally smaller than i18n-ko-*.js (~35 KB) and locale-data-en-*.js (~25 KB) so re-importing i18n.js trips this budget.
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 320_000,
+      Buffer.byteLength(indexJs, 'utf8') < 295_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds post-split budget; Three.js or deferred modules may have merged back in`,
     );
     assert.ok(

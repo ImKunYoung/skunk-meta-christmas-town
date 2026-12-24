@@ -957,3 +957,165 @@ test('nearestBoardable suppresses countdown ETAs and exposes instant station war
     assert.ok(m.vehicle);
   }
 });
+
+test('route sampler getPointAtInto and getTangentAtInto match allocating helpers across closed and open curves', () => {
+  const vehicles = [
+    getTransitVehicle('trolley-red'),
+    getTransitVehicle(`${transit.cablecars[0].id}-0`),
+  ];
+  const scratchPt = [0, 0, 0];
+  const scratchTan = [0, 0, 0];
+
+  for (const vehicle of vehicles) {
+    assert.ok(vehicle?.sampler, 'expected transit vehicle sampler');
+    const { sampler } = vehicle;
+    for (const u of [0, 0.00005, 0.25, 0.5, 0.75, 0.99995, 1]) {
+      const freshPt = sampler.getPointAt(u);
+      const freshPt2 = sampler.getPointAt(u);
+      assert.notEqual(freshPt, freshPt2, 'getPointAt must return a fresh array');
+
+      const outPt = sampler.getPointAtInto(u, scratchPt);
+      assert.equal(outPt, scratchPt, 'getPointAtInto must return the caller scratch array');
+      assert.deepEqual(outPt, freshPt, `getPointAtInto(${u}) must match getPointAt(${u})`);
+
+      const freshTan = sampler.getTangentAt(u);
+      const freshTan2 = sampler.getTangentAt(u);
+      assert.notEqual(freshTan, freshTan2, 'getTangentAt must return a fresh array');
+
+      const outTan = sampler.getTangentAtInto(u, scratchTan);
+      assert.equal(outTan, scratchTan, 'getTangentAtInto must return the caller scratch array');
+      assert.deepEqual(outTan, freshTan, `getTangentAtInto(${u}) must match getTangentAt(${u})`);
+    }
+  }
+});
+
+test('createTransitSystem dirty-gates instanceMatrix uploads during reduced motion, modal pause, and station dwell', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  const instancedMeshes = [];
+  scene.traverse((obj) => {
+    if (obj.isInstancedMesh) instancedMeshes.push(obj);
+  });
+  assert.equal(instancedMeshes.length, 14);
+  const trolleyMeshes = instancedMeshes.filter((im) => im.count === 3);
+  const gondolaMeshes = instancedMeshes.filter((im) => im.count !== 3);
+
+  // Initial warmup frame uploads all 14 instanced meshes once
+  sys.update(0, 0, null, 0, true);
+  const afterWarmupVersions = instancedMeshes.map((im) => im.instanceMatrix.version);
+  assert.ok(
+    afterWarmupVersions.every((v) => v > 0),
+    'initial frame must upload all 14 transit InstancedMeshes',
+  );
+
+  // 1. Steady reduced-motion ticks (dt = 0, constant time & swayTime): 0 uploads
+  for (let i = 0; i < 30; i++) {
+    sys.update(0, 0, null, 0, true);
+  }
+  assert.deepEqual(
+    instancedMeshes.map((im) => im.instanceMatrix.version),
+    afterWarmupVersions,
+    'steady reduced-motion ticks must not increment instanceMatrix.version',
+  );
+
+  // 2. Modal-open ticks (syncInstances = false): logical pose and chimes advance, 0 GPU uploads
+  const beforeModalVersions = instancedMeshes.map((im) => im.instanceMatrix.version);
+  const crownMatches = sys.nearestBoardable(-24, 158, 8.1);
+  const dockedCable = crownMatches.find((m) => m.kind === 'cablecar' && m.boardable);
+  assert.ok(dockedCable, 'expected docked cable car at t = 0');
+  const riderPoseBefore = sys.getRiderPose({ kind: 'cablecar', vehicle: dockedCable.vehicle });
+
+  let simTime = 0;
+  let chimeCount = 0;
+  for (let i = 0; i < 60; i++) {
+    simTime += 0.25;
+    sys.update(
+      simTime,
+      0.25,
+      () => {
+        chimeCount += 1;
+      },
+      simTime,
+      false,
+    );
+  }
+  assert.deepEqual(
+    instancedMeshes.map((im) => im.instanceMatrix.version),
+    beforeModalVersions,
+    'modal-open ticks (syncInstances=false) must not increment instanceMatrix.version',
+  );
+  const riderPoseDuringModal = sys.getRiderPose({ kind: 'cablecar', vehicle: dockedCable.vehicle });
+  assert.ok(
+    Math.hypot(
+      riderPoseDuringModal.x - riderPoseBefore.x,
+      riderPoseDuringModal.north - riderPoseBefore.north,
+    ) > 1.0,
+    'rider pose must continue advancing during modal-open ticks',
+  );
+  assert.ok(chimeCount > 0, 'station chimes must still fire during modal-open ticks');
+
+  // Closing the modal (syncInstances = true, even with dt = 0) immediately flushes all pending matrices
+  sys.update(simTime, 0, null, simTime, true);
+  const afterFlushVersions = instancedMeshes.map((im) => im.instanceMatrix.version);
+  for (let i = 0; i < instancedMeshes.length; i++) {
+    assert.equal(
+      afterFlushVersions[i],
+      beforeModalVersions[i] + 1,
+      `closing modal must flush pending matrix changes for instanced mesh ${i}`,
+    );
+  }
+  const flushedMat = new THREE.Matrix4();
+  gondolaMeshes[0].getMatrixAt(dockedCable.vehicle.sharedIndex, flushedMat);
+  assert.deepEqual(
+    Array.from(flushedMat.elements),
+    Array.from(dockedCable.vehicle.mesh.matrix.elements, (v) => Math.fround(v)),
+    'flushed instanceMatrix must match vehicle latest mesh.matrix',
+  );
+
+  // 3. Docked-trolley ticks skip spline sampling for docked trolleys
+  let dockedTrolley = null;
+  for (let step = 0; step < 600 && !dockedTrolley; step++) {
+    simTime += 0.1;
+    sys.update(simTime, 0.1, null, simTime, true);
+    for (const st of transit.trolley.stations) {
+      const m = sys
+        .nearestBoardable(st.platform[0], st.platform[1], st.platform[2])
+        .find((x) => x.kind === 'trolley' && x.boardable);
+      if (m && m.vehicle.dwell > 1.0) {
+        dockedTrolley = m.vehicle;
+        break;
+      }
+    }
+  }
+  assert.ok(dockedTrolley, 'expected a trolley to enter station dwell');
+
+  // Wrap the shared trolley sampler to count getPointAtInto calls during dwell
+  const origGetPointAtInto = dockedTrolley.sampler.getPointAtInto;
+  let pointCalls = 0;
+  dockedTrolley.sampler.getPointAtInto = (...args) => {
+    pointCalls += 1;
+    return origGetPointAtInto(...args);
+  };
+  try {
+    // One active step while 1 trolley is docked and 2 are moving -> only 2 spline point calls
+    simTime += 1 / 60;
+    sys.update(simTime, 1 / 60, null, simTime, true);
+    assert.equal(
+      pointCalls,
+      2,
+      'docked trolley must skip spline sampling during station dwell (only 2 moving trolleys sampled)',
+    );
+  } finally {
+    dockedTrolley.sampler.getPointAtInto = origGetPointAtInto;
+  }
+
+  // Steady dt=0 tick while docked does not upload trolley meshes
+  const trolleyVersionsBefore = trolleyMeshes.map((im) => im.instanceMatrix.version);
+  sys.update(simTime, 0, null, simTime, true);
+  assert.deepEqual(
+    trolleyMeshes.map((im) => im.instanceMatrix.version),
+    trolleyVersionsBefore,
+    'steady trolley tick must not increment trolley instanceMatrix.version',
+  );
+});

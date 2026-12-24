@@ -83,6 +83,16 @@ function query(page, selector, pattern) {
   );
 }
 
+function waitForLocaleApplied(page, locale) {
+  return page.waitForFunction(
+    (target) =>
+      document.documentElement.lang === target &&
+      (target === 'ko' ? /[가-힣]/.test(document.title) : !/[가-힣]/.test(document.title)),
+    locale,
+    { timeout },
+  );
+}
+
 function visibleName(page, name) {
   return page.locator('.avatar-name:not([hidden])').filter({ hasText: name });
 }
@@ -481,7 +491,7 @@ async function labelInNameAccessibility() {
           document.querySelector('#audio-settings').open = true;
         });
         await page.locator('#hud-locale-toggle').dispatchEvent('click');
-        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+        await waitForLocaleApplied(page, 'ko');
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = false;
         });
@@ -1353,7 +1363,7 @@ async function reflowAndTextSpacing() {
     for (const locale of ['en', 'ko']) {
       if (locale === 'ko') {
         await page.locator('#arrival-locale-toggle').dispatchEvent('click');
-        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+        await waitForLocaleApplied(page, 'ko');
       }
       for (const spacing of [false, true]) {
         await setWcagTextSpacing(page, spacing);
@@ -1368,7 +1378,7 @@ async function reflowAndTextSpacing() {
     }
     // Reset Arrival to English before joining.
     await page.locator('#arrival-locale-toggle').dispatchEvent('click');
-    await page.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout });
+    await waitForLocaleApplied(page, 'en');
 
     // 2. Join the world and verify Settings, Chat unread badge, Emotes, Photo Mode, and District Map.
     await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
@@ -1379,7 +1389,7 @@ async function reflowAndTextSpacing() {
           document.querySelector('#audio-settings').open = true;
         });
         await page.locator('#hud-locale-toggle').dispatchEvent('click');
-        await page.waitForFunction(() => document.documentElement.lang === 'ko', null, { timeout });
+        await waitForLocaleApplied(page, 'ko');
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = false;
         });
@@ -1853,10 +1863,8 @@ async function districtTour({ includeExtras = true } = {}) {
   await Promise.all([query(a.page, '#presence-count', '2'), query(b.page, '#presence-count', '2')]);
 
   // Verify #roster renders both visitors, remote controls, and updates cleanly across locale toggles.
-  const rosterCheck = await a.page.evaluate(() => {
-    const summary = document.querySelector('.presence-card > summary');
-    summary?.click();
-    const readState = () => {
+  const readRosterState = () =>
+    a.page.evaluate(() => {
       const rows = [...document.querySelectorAll('#roster li:not(.roster-group-header)')];
       const selfRow = document.querySelector('#roster li[data-own="true"]');
       const remoteRow = document.querySelector(
@@ -1881,8 +1889,12 @@ async function districtTour({ includeExtras = true } = {}) {
         locateText: locateBtn?.textContent ?? null,
         mutePressed: muteBtn?.getAttribute('aria-pressed') ?? null,
       };
-    };
-    const initial = readState();
+    });
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card > summary')?.click();
+  });
+  const initial = await readRosterState();
+  const { muteAfterFirst, muteAfterSecond, koLocale } = await a.page.evaluate(() => {
     const muteBtn = document.querySelector(
       '#roster li:not([data-own="true"]):not(.roster-group-header) .roster-mute',
     );
@@ -1893,17 +1905,26 @@ async function districtTour({ includeExtras = true } = {}) {
 
     const localeToggle = document.querySelector('#hud-locale-toggle');
     localeToggle?.click();
-    const koLocale = localeToggle?.dataset.locale ?? null;
-    const ko = readState();
-
-    localeToggle?.click();
-    const enLocale = localeToggle?.dataset.locale ?? null;
-    const en = readState();
-    localStorage.removeItem('coco-locale');
-
-    summary?.click();
-    return { initial, muteAfterFirst, muteAfterSecond, koLocale, ko, enLocale, en };
+    return {
+      muteAfterFirst,
+      muteAfterSecond,
+      koLocale: localeToggle?.dataset.locale ?? null,
+    };
   });
+  await waitForLocaleApplied(a.page, 'ko');
+  const ko = await readRosterState();
+  const enLocale = await a.page.evaluate(() => {
+    const localeToggle = document.querySelector('#hud-locale-toggle');
+    localeToggle?.click();
+    return localeToggle?.dataset.locale ?? null;
+  });
+  await waitForLocaleApplied(a.page, 'en');
+  const en = await readRosterState();
+  await a.page.evaluate(() => {
+    localStorage.removeItem('coco-locale');
+    document.querySelector('.presence-card > summary')?.click();
+  });
+  const rosterCheck = { initial, muteAfterFirst, muteAfterSecond, koLocale, ko, enLocale, en };
   assert.equal(rosterCheck.initial.rowCount, 2);
   assert.equal(rosterCheck.initial.selfCount, 1);
   assert.equal(rosterCheck.initial.remoteCount, 1);

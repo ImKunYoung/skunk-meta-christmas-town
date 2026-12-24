@@ -1122,14 +1122,19 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
   );
 
   // Switching to Korean renders localized labels cleanly.
-  const koLabels = await page.evaluate(() => {
+  await page.evaluate(() => {
     document.querySelector('#hud-locale-toggle').click();
-    return {
-      micTest: document.querySelector('#mic-test-label')?.textContent,
-      speakerTest: document.querySelector('#speaker-test')?.textContent,
-      defaultSpeaker: document.querySelector('#speaker-device option[value=""]')?.textContent,
-    };
   });
+  await page.waitForFunction(
+    () => document.documentElement.lang === 'ko' && /[가-힣]/.test(document.title),
+    null,
+    { timeout: 10_000 },
+  );
+  const koLabels = await page.evaluate(() => ({
+    micTest: document.querySelector('#mic-test-label')?.textContent,
+    speakerTest: document.querySelector('#speaker-test')?.textContent,
+    defaultSpeaker: document.querySelector('#speaker-device option[value=""]')?.textContent,
+  }));
   assert.equal(koLabels.micTest, '마이크 테스트');
   assert.equal(koLabels.speakerTest, '스피커 테스트');
   assert.equal(koLabels.defaultSpeaker, '기본 스피커');
@@ -1316,6 +1321,11 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   await page.evaluate(() => {
     document.getElementById('hud-locale-toggle').click();
   });
+  await page.waitForFunction(
+    () => document.documentElement.lang === 'ko' && /[가-힣]/.test(document.title),
+    null,
+    { timeout: 10_000 },
+  );
   const koState = await readCardState();
   assert.equal(koState.title, '마이크 권한이 거부되었습니다.');
   assert.match(koState.steps, /주소창/);
@@ -1324,6 +1334,11 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   await page.evaluate(() => {
     document.getElementById('hud-locale-toggle').click();
   });
+  await page.waitForFunction(
+    () => document.documentElement.lang === 'en' && !/[가-힣]/.test(document.title),
+    null,
+    { timeout: 10_000 },
+  );
   assert.equal((await readCardState()).title, 'Microphone permission denied.');
 
   // 3. Automatic permission recovery via navigator.permissions onchange clears voice.denied card
@@ -2040,6 +2055,11 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
 
   // Switching locale to Korean translates timeout copy while keeping neutral tone.
   await page.evaluate(() => document.getElementById('hud-locale-toggle').click());
+  await page.waitForFunction(
+    () => document.documentElement.lang === 'ko' && /[가-힣]/.test(document.title),
+    null,
+    { timeout: 10_000 },
+  );
   const koTimeout = await readState();
   assert.equal(koTimeout.testStatusText, '10초가 지나 마이크 테스트가 종료되었습니다.');
   assert.equal(koTimeout.testStatusTone, null);

@@ -1,0 +1,241 @@
+export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-modal" role="dialog" aria-modal="true" aria-labelledby="district-map-title" hidden>
+  <div id="district-map-backdrop" class="map-modal-backdrop"></div>
+  <div class="map-modal-shell">
+    <header class="map-modal-header">
+      <div class="map-modal-heading">
+        <h2 id="district-map-title" data-i18n="map.modalTitle">District Map</h2>
+        <span class="eyebrow map-modal-subtitle" data-i18n="map.modalSubtitle">NOCTURNAL ATLAS · 145 AREAS</span>
+      </div>
+      <div class="map-modal-actions">
+        <span class="map-shortcut-pill">M / Esc</span>
+        <button id="district-map-close" type="button" class="map-icon-btn" aria-label="Close district map" data-i18n-aria-label="map.closeAria">
+          <svg aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="map-modal-body">
+      <div class="map-main-col">
+        <div id="map-filter-bar" class="map-filter-bar" role="group" aria-label="Filter map markers" data-i18n-aria-label="map.filterAria">
+          <button type="button" class="map-filter-chip is-active" data-filter="all" aria-pressed="true" data-i18n="map.filterAll">All</button>
+          <button type="button" class="map-filter-chip" data-filter="transit" aria-pressed="false" data-i18n="map.filterTransit">Transit</button>
+          <button type="button" class="map-filter-chip" data-filter="cafes" aria-pressed="false" data-i18n="map.filterCafes">Cafes</button>
+          <button type="button" class="map-filter-chip" data-filter="shrines" aria-pressed="false" data-i18n="map.filterShrines">Shrines &amp; Culture</button>
+          <button type="button" class="map-filter-chip" data-filter="shops" aria-pressed="false" data-i18n="map.filterShops">Shops &amp; Markets</button>
+          <button type="button" class="map-filter-chip" data-filter="visitors" aria-pressed="false" data-i18n="map.filterVisitors">Visitors</button>
+        </div>
+
+        <div id="district-map-stage" class="map-stage" tabindex="0" role="region" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria" aria-describedby="map-legend-hint">
+          <svg id="district-map-svg" class="map-canvas-svg" role="group" aria-label="Interactive map of the Land of the Dead" data-i18n-aria-label="map.canvasAria">
+            <defs>
+              <pattern id="modal-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#3a3142" stroke-opacity="0.4" stroke-width="0.8"/>
+              </pattern>
+            </defs>
+            <rect x="-400" y="-600" width="1200" height="1200" fill="url(#modal-map-grid)"/>
+            <g transform="scale(1 -1)">
+              <g id="modal-map-regions"></g>
+            </g>
+            <g id="modal-map-transit"></g>
+            <g id="modal-map-landmarks"></g>
+            <g id="modal-map-visitors"></g>
+            <g id="modal-map-waypoint"></g>
+            <g id="modal-map-self" class="map-self-marker">
+              <g class="pin-scale-group">
+                <polygon class="self-arrow" points="0,-11 8,8 0,4 -8,8"/>
+              </g>
+            </g>
+          </svg>
+
+          <div class="map-zoom-controls" role="group" aria-label="Map pan and zoom controls" data-i18n-aria-label="map.zoomGroupAria">
+            <div class="map-pan-pad">
+              <button id="map-pan-north" type="button" class="map-zoom-btn map-pan-btn map-pan-north" aria-label="Pan north" data-i18n-aria-label="map.panNorth" title="Pan north" data-i18n-title="map.panNorth">
+                <svg aria-hidden="true"><use href="#icon-chevron-up"/></svg>
+              </button>
+              <button id="map-pan-west" type="button" class="map-zoom-btn map-pan-btn map-pan-west" aria-label="Pan west" data-i18n-aria-label="map.panWest" title="Pan west" data-i18n-title="map.panWest">
+                <svg aria-hidden="true"><use href="#icon-chevron-left"/></svg>
+              </button>
+              <span class="map-pan-center" aria-hidden="true"></span>
+              <button id="map-pan-east" type="button" class="map-zoom-btn map-pan-btn map-pan-east" aria-label="Pan east" data-i18n-aria-label="map.panEast" title="Pan east" data-i18n-title="map.panEast">
+                <svg aria-hidden="true"><use href="#icon-chevron-right"/></svg>
+              </button>
+              <button id="map-pan-south" type="button" class="map-zoom-btn map-pan-btn map-pan-south" aria-label="Pan south" data-i18n-aria-label="map.panSouth" title="Pan south" data-i18n-title="map.panSouth">
+                <svg aria-hidden="true"><use href="#icon-chevron-down"/></svg>
+              </button>
+            </div>
+            <div class="map-zoom-divider"></div>
+            <button id="map-zoom-in" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom in" data-i18n-aria-label="map.zoomIn" title="Zoom in" data-i18n-title="map.zoomIn">
+              <svg aria-hidden="true"><use href="#icon-plus"/></svg>
+            </button>
+            <button id="map-zoom-out" type="button" class="map-zoom-btn map-zoom-action" aria-label="Zoom out" data-i18n-aria-label="map.zoomOut" title="Zoom out" data-i18n-title="map.zoomOut">
+              <svg aria-hidden="true"><use href="#icon-minus"/></svg>
+            </button>
+            <div class="map-zoom-divider"></div>
+            <button id="map-zoom-reset" type="button" class="map-zoom-reset" data-i18n="map.zoomReset">Reset</button>
+          </div>
+
+          <div id="map-detail-card" class="map-detail-card" hidden>
+            <div class="map-detail-text" aria-live="polite" aria-atomic="true">
+              <div class="map-detail-top">
+                <strong id="map-detail-title"></strong>
+                <button id="map-detail-close" type="button" class="map-detail-dismiss" aria-label="Dismiss selection" data-i18n-aria-label="map.dismissDetailAria">
+                  <svg aria-hidden="true"><use href="#icon-close"/></svg>
+                </button>
+              </div>
+              <p id="map-detail-meta" class="map-detail-meta"></p>
+              <p id="map-detail-extra" class="map-detail-extra" hidden></p>
+            </div>
+            <div class="map-detail-actions reflow-row">
+              <button id="map-detail-follow" type="button" class="map-follow-btn reflow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
+              <button id="map-detail-warp" type="button" class="map-warp-btn reflow-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
+              <button id="map-detail-waypoint" type="button" class="map-waypoint-btn reflow-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="map-legend" role="group" aria-label="Map legend" data-i18n-aria-label="map.legendAria">
+          <div class="map-legend-items">
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route" x="1" y="2" width="22" height="8" rx="1.5"/>
+              </svg>
+              <span data-i18n="map.legendWalkways">Walkways</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <rect class="walk-route high-route" x="1" y="2" width="22" height="8" rx="1.5" data-pattern="map-skyway-hatch"/>
+              </svg>
+              <span data-i18n="map.legendSkyways">Skyways</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <line class="transit-route" x1="1" y1="6" x2="23" y2="6"/>
+              </svg>
+              <span data-i18n="map.legendTrolley">Trolley</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-route" viewBox="0 0 24 12" aria-hidden="true">
+                <line class="cable-route" x1="2" y1="6" x2="22" y2="6"/>
+              </svg>
+              <span data-i18n="map.legendCableCar">Cable Car</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin transit-pin trolley-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-shape" href="#map-pin-trolley" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.trolleyStation">Trolley Station</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin transit-pin cable-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-shape" href="#map-pin-cable" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.cableCarTerminal">Cable Car Terminal</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin landmark-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-dot" href="#map-pin-landmark-undiscovered" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.legendLandmarkUndiscovered">Undiscovered Landmark</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin landmark-pin is-discovered" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="pin-dot" href="#map-pin-landmark-discovered" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.legendLandmarkDiscovered">Discovered Landmark</span>
+            </span>
+            <span class="legend-item">
+              <svg class="legend-swatch legend-swatch-pin visitor-pin" viewBox="-10 -10 20 20" aria-hidden="true">
+                <use class="visitor-dot" href="#map-pin-visitor" x="-10" y="-10" width="20" height="20"/>
+              </svg>
+              <span data-i18n="map.legendVisitors">Visitors</span>
+            </span>
+          </div>
+          <span id="map-legend-hint" class="map-legend-hint" data-i18n="map.legendHint">Drag, arrows, or buttons to pan · Click pin to inspect</span>
+        </div>
+      </div>
+
+      <aside class="map-sidebar" aria-label="Exploration journal and visitors" data-i18n-aria-label="map.sidebarAria">
+        <div class="map-sidebar-tabs" role="tablist" aria-label="District map sidebar" data-i18n-aria-label="map.sidebarTabsAria">
+          <button id="map-tab-journal" type="button" class="map-tab-btn is-active" role="tab" aria-selected="true" aria-controls="map-panel-journal" tabindex="0" data-i18n="map.tabJournal">Journal</button>
+          <button id="map-tab-visitors" type="button" class="map-tab-btn" role="tab" aria-selected="false" aria-controls="map-panel-visitors" tabindex="-1">Visitors (1)</button>
+        </div>
+
+        <div class="map-sidebar-search">
+          <div class="search-field">
+            <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+            <input
+              id="map-search"
+              type="search"
+              class="search-field-input"
+              placeholder="Search landmarks, events, visitors…"
+              data-i18n-placeholder="map.searchPlaceholder"
+              aria-label="Search map and sidebar"
+              data-i18n-aria-label="map.searchAria"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button
+              id="map-search-clear"
+              type="button"
+              class="search-field-clear"
+              aria-label="Clear search"
+              data-i18n-aria-label="map.searchClearAria"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="map-panel-journal" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-journal">
+          <div class="journal-progress">
+            <div class="progress-row">
+              <div class="progress-labels">
+                <span data-i18n="map.journalLandmarks">Landmarks</span>
+                <span id="journal-landmark-count" class="progress-value-gold">0 / 27</span>
+              </div>
+              <div class="progress-track"><div id="journal-landmark-bar" class="progress-fill-gold"></div></div>
+            </div>
+            <div class="progress-row">
+              <div class="progress-labels">
+                <span data-i18n="map.journalEvents">Walking Events</span>
+                <span id="journal-event-count" class="progress-value-teal">0 / 71</span>
+              </div>
+              <div class="progress-track"><div id="journal-event-bar" class="progress-fill-teal"></div></div>
+            </div>
+          </div>
+
+          <div class="journal-controls">
+            <div class="journal-subtabs" role="group" aria-label="Journal entry type" data-i18n-aria-label="map.journalTypeAria">
+              <button id="journal-view-landmarks" type="button" class="journal-subtab is-active" aria-pressed="true">Landmarks (27)</button>
+              <button id="journal-view-events" type="button" class="journal-subtab" aria-pressed="false">Events (71)</button>
+            </div>
+            <div class="journal-filter-row reflow-row">
+              <select id="journal-district-filter" class="journal-select" aria-label="Filter by district" data-i18n-aria-label="map.journalDistrictFilterAria"></select>
+              <label class="journal-toggle">
+                <input id="journal-undiscovered-only" type="checkbox" />
+                <span data-i18n="map.journalUndiscovered">Undiscovered</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="journal-list" class="sidebar-scroll"></div>
+        </div>
+
+        <div id="map-panel-visitors" class="map-sidebar-panel" role="tabpanel" aria-labelledby="map-tab-visitors" hidden>
+          <div id="modal-visitors-list" class="sidebar-scroll"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>`;
+
+export function mountDistrictMapModal(container, doc = document) {
+  const existing = doc.getElementById('district-map-modal');
+  if (existing) return existing;
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = DISTRICT_MAP_MODAL_HTML;
+  const modal = tpl.content.firstElementChild;
+  container.append(modal);
+  return modal;
+}

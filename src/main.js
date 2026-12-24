@@ -59,9 +59,13 @@ import {
 } from './hud-controls.js';
 import {
   getLocale,
+  hasLocaleData,
+  hasLocaleMessages,
   hasSpotLocale,
+  loadAllLocaleData,
   loadDistrictKo,
   loadLocaleData,
+  loadLocaleMessages,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -172,7 +176,7 @@ const statusPickerButtons = statusPicker
   : [];
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
-const districtMapModal = get('district-map-modal');
+let districtMapModal = null;
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
@@ -271,13 +275,6 @@ const settingsPanelGeneral = get('settings-panel-general');
 const settingsPanelAudio = get('settings-panel-audio');
 const settingsPanelDisplay = get('settings-panel-display');
 const controlsHelpToggle = get('controls-help-toggle');
-const controlsHelpModal = get('controls-help-modal');
-const controlsHelpBackdrop = get('controls-help-backdrop');
-const controlsHelpClose = get('controls-help-close');
-const controlsTabKeyboard = get('controls-tab-keyboard');
-const controlsTabTouch = get('controls-tab-touch');
-const controlsPanelKeyboard = get('controls-panel-keyboard');
-const controlsPanelTouch = get('controls-panel-touch');
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const micTestToggle = get('mic-test-toggle');
@@ -457,6 +454,8 @@ function parseSavedChatAlerts(raw) {
 let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
 let chatFormatMod = null;
 let chatFormatPromise = null;
+let cachedMentionNames = null;
+let chatHistoryEpoch = 0;
 let mentionCandidates = [];
 let mentionRange = null;
 let mentionActiveIndex = 0;
@@ -471,6 +470,18 @@ const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
 const CHAT_TYPING_THROTTLE_MS = 2000;
 const CHAT_TYPING_IDLE_STOP_MS = 3000;
 const CHAT_TYPING_EXPIRE_MS = 4000;
+
+function invalidateMentionNamesCache() {
+  cachedMentionNames = null;
+}
+
+function getMentionNames(mod = chatFormatMod) {
+  if (!mod?.buildMentionNames) return null;
+  if (!cachedMentionNames) {
+    cachedMentionNames = mod.buildMentionNames(self?.name ?? '', others);
+  }
+  return cachedMentionNames;
+}
 
 function ensureChatFormat() {
   if (chatFormatMod) return Promise.resolve(chatFormatMod);
@@ -725,12 +736,32 @@ let photoCapturing = false;
 let photoTimerEnabled = false;
 let photoZoomFov = PHOTO_FOV_DEFAULT;
 let photoModulePromise = null;
+let photoStyleLoaded = false;
+let photoStylePromise = null;
+let pendingPhotoOpen = null;
 let photoCountdownTimer = null;
 let photoCaptureToken = 0;
+let controlsHelp = null;
+let controlsHelpPromise = null;
+let pendingControlsHelpOpen = null;
+let appliedStaticLocale = 'en';
 
 function loadPhotoModule() {
   photoModulePromise ??= import('./photo.js');
   return photoModulePromise;
+}
+
+function loadPhotoStyle() {
+  if (photoStyleLoaded) return Promise.resolve();
+  photoStylePromise ??= import('./photo-mode.css')
+    .then(() => {
+      photoStyleLoaded = true;
+    })
+    .catch((error) => {
+      photoStylePromise = null;
+      console.error('Could not load photo mode styles:', error);
+    });
+  return photoStylePromise;
 }
 let wayfinding = null;
 let wayfindingPromise = null;
@@ -755,6 +786,7 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
+let roomFetchPromise = null;
 let hudRoomController = null;
 let hudRoomInitPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
@@ -1063,22 +1095,46 @@ function updateLocaleButtons() {
   }
 }
 
-function applyLocale() {
-  document.title = t('doc.title');
-  for (const el of document.querySelectorAll('[data-i18n]')) {
+function applyStaticLocale(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) {
     el.textContent = t(el.dataset.i18n);
   }
-  for (const el of document.querySelectorAll('[data-i18n-html]')) {
+  for (const el of root.querySelectorAll('[data-i18n-html]')) {
     el.innerHTML = t(el.dataset.i18nHtml);
   }
-  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   }
-  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
+  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
-  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+  for (const el of root.querySelectorAll('[data-i18n-title]')) {
     el.title = t(el.dataset.i18nTitle);
+  }
+}
+
+function refreshDistrictLocale() {
+  if (self) {
+    place = undefined;
+    updatePlace();
+    if (world) checkInteractions();
+  } else {
+    const start = localizeRegion('Marigold Bridge');
+    locationLabel.textContent = start.location;
+    routeName.textContent = start.caption;
+  }
+  districtMap?.refreshLocale?.();
+  world?.refreshLocale?.();
+  updateInvitePreview();
+}
+
+function applyLocale() {
+  const locale = getLocale();
+  const staticLocaleKey = hasLocaleMessages(locale) ? locale : 'en';
+  document.title = t('doc.title');
+  if (staticLocaleKey !== appliedStaticLocale) {
+    applyStaticLocale(document);
+    appliedStaticLocale = staticLocaleKey;
   }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -1354,27 +1410,34 @@ function renderRoomOccupancy() {
 }
 
 function shouldPollRoomOccupancy() {
+  if (document.hidden) return false;
   const arrivalOpen = !self && !arrival.hidden;
   const hudPopoverOpen = Boolean(self && !hud.hidden && hudRoomSwitcher?.open);
   return arrivalOpen || hudPopoverOpen;
 }
 
-async function fetchRoomOccupancy() {
-  if (!shouldPollRoomOccupancy()) return;
-  try {
-    const [res] = await Promise.all([
-      fetch('/api/rooms', { cache: 'no-store' }),
-      !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
-    ]);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
-    roomSummary = data;
-    roomFetchFailed = false;
-  } catch {
-    roomFetchFailed = true;
-  }
-  renderRoomOccupancy();
+function fetchRoomOccupancy() {
+  if (!shouldPollRoomOccupancy()) return Promise.resolve();
+  if (roomFetchPromise) return roomFetchPromise;
+  roomFetchPromise = (async () => {
+    try {
+      const [res] = await Promise.all([
+        fetch('/api/rooms', { cache: 'no-store' }),
+        !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
+      ]);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+      roomSummary = data;
+      roomFetchFailed = false;
+    } catch {
+      roomFetchFailed = true;
+    } finally {
+      roomFetchPromise = null;
+    }
+    renderRoomOccupancy();
+  })();
+  return roomFetchPromise;
 }
 
 function stopOccupancyPolling() {
@@ -1412,6 +1475,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
 
 function resolveInvitePreview(invite) {
   if (!invite) return null;
+  const hasCoordTarget =
+    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        updateInvitePreview();
+      })
+      .catch(() => {});
+  }
   if (invite.spotId) {
     const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
     if (spot) {
@@ -2268,7 +2340,24 @@ function updatePhotoUI() {
 }
 
 function setPhotoMode(active, options = {}) {
-  return photoModeController.setActive(active, options);
+  if (!active) {
+    pendingPhotoOpen = null;
+    return photoModeController.setActive(false, options);
+  }
+  if (!self) return false;
+  if (photoStyleLoaded) {
+    return photoModeController.setActive(true, options);
+  }
+  pendingPhotoOpen = options;
+  void Promise.all([loadPhotoStyle(), loadPhotoModule()]).then(() => {
+    if (pendingPhotoOpen === null) return;
+    const openOptions = pendingPhotoOpen;
+    pendingPhotoOpen = null;
+    if (self) {
+      photoModeController.setActive(true, openOptions);
+    }
+  });
+  return true;
 }
 
 function toggleCameraView() {
@@ -3086,10 +3175,25 @@ function requestTeleport(payload) {
 }
 
 function ensureDistrictMap() {
+  if (!hasLocaleData('all')) {
+    void loadAllLocaleData()
+      .then(() => {
+        districtMap?.refreshLocale?.();
+      })
+      .catch(() => {});
+  }
   if (districtMap) return Promise.resolve(districtMap);
   if (!districtMapPromise) {
-    districtMapPromise = import('./district-map.js')
-      .then(({ createDistrictMap }) => {
+    districtMapPromise = Promise.all([
+      import('./district-map-modal.css'),
+      import('./district-map.js'),
+    ])
+      .then(([, { createDistrictMap, mountDistrictMapModal }]) => {
+        districtMapModal = mountDistrictMapModal(hud);
+        districtMapOverlay.element = districtMapModal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(districtMapModal);
+        }
         districtMap = createDistrictMap({
           getSelf: () => self,
           getOthers: () => others,
@@ -3126,7 +3230,6 @@ function ensureDistrictMap() {
         if (pendingMapOpen !== null) {
           const openOptions = pendingMapOpen;
           pendingMapOpen = null;
-          districtMapModal.hidden = true;
           if (self) {
             districtMap.open(openOptions);
           }
@@ -3137,7 +3240,7 @@ function ensureDistrictMap() {
         districtMapPromise = null;
         if (pendingMapOpen !== null) {
           pendingMapOpen = null;
-          districtMapModal.hidden = true;
+          if (districtMapModal) districtMapModal.hidden = true;
         }
         console.error('Could not load district map:', error);
         return null;
@@ -3288,8 +3391,8 @@ overlayManager.register('nav-pad', {
   },
 });
 
-overlayManager.register('district-map', {
-  element: districtMapModal,
+const districtMapOverlay = overlayManager.register('district-map', {
+  element: null,
   trigger: mapToggle,
   triggers: [mapToggle, routeCard],
   pausesWorldRender: true,
@@ -3299,7 +3402,6 @@ overlayManager.register('district-map', {
       districtMap.open(options);
     } else if (self) {
       pendingMapOpen = options ?? {};
-      districtMapModal.hidden = false;
       clearInput();
       void ensureDistrictMap();
     }
@@ -3308,43 +3410,76 @@ overlayManager.register('district-map', {
     pendingMapOpen = null;
     if (districtMap) {
       districtMap.close(options);
-    } else {
+    } else if (districtMapModal) {
       districtMapModal.hidden = true;
     }
   },
 });
 
-function setControlsHelpTab(tab) {
-  const isTouch = tab === 'touch';
-  controlsTabKeyboard.classList.toggle('is-active', !isTouch);
-  controlsTabKeyboard.setAttribute('aria-selected', String(!isTouch));
-  controlsTabKeyboard.tabIndex = isTouch ? -1 : 0;
-  controlsTabTouch.classList.toggle('is-active', isTouch);
-  controlsTabTouch.setAttribute('aria-selected', String(isTouch));
-  controlsTabTouch.tabIndex = isTouch ? 0 : -1;
-  controlsPanelKeyboard.hidden = isTouch;
-  controlsPanelTouch.hidden = !isTouch;
-}
-
 function isControlsHelpOpen() {
-  return Boolean(controlsHelpModal && !controlsHelpModal.hidden);
+  return Boolean(
+    (controlsHelp?.modal && !controlsHelp.modal.hidden) || pendingControlsHelpOpen !== null,
+  );
 }
 
-overlayManager.register('controls-help', {
-  element: controlsHelpModal,
+function ensureControlsHelp() {
+  if (controlsHelp) return Promise.resolve(controlsHelp);
+  if (!controlsHelpPromise) {
+    controlsHelpPromise = Promise.all([
+      import('./controls-help-modal.css'),
+      import('./controls-help-modal.js'),
+    ])
+      .then(([, { createControlsHelpModal }]) => {
+        controlsHelp = createControlsHelpModal({
+          container: hud,
+          isOpen: isControlsHelpOpen,
+          onClose: (reason) => overlayManager.close('controls-help', { reason }),
+          wireFocusTrap,
+        });
+        controlsHelpOverlay.element = controlsHelp.modal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(controlsHelp.modal);
+        }
+        if (pendingControlsHelpOpen !== null) {
+          const { tab } = pendingControlsHelpOpen;
+          pendingControlsHelpOpen = null;
+          controlsHelp.open(tab);
+          controlsHelpToggle.setAttribute('aria-expanded', 'true');
+        }
+        return controlsHelp;
+      })
+      .catch((error) => {
+        controlsHelpPromise = null;
+        pendingControlsHelpOpen = null;
+        controlsHelpToggle.setAttribute('aria-expanded', 'false');
+        console.error('Could not load controls help:', error);
+        return null;
+      });
+  }
+  return controlsHelpPromise;
+}
+
+const controlsHelpOverlay = overlayManager.register('controls-help', {
+  element: null,
   trigger: audioSettingsSummary,
   triggers: [audioSettingsSummary, controlsHelpToggle],
   pausesWorldRender: true,
   isOpen: isControlsHelpOpen,
   open: ({ tab } = {}) => {
     clearInput();
-    setControlsHelpTab(tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'));
-    controlsHelpModal.hidden = false;
-    controlsHelpToggle.setAttribute('aria-expanded', 'true');
-    controlsHelpClose.focus({ preventScroll: true });
+    const resolvedTab = tab ?? (coarsePointer.matches ? 'touch' : 'keyboard');
+    if (controlsHelp) {
+      controlsHelp.open(resolvedTab);
+      controlsHelpToggle.setAttribute('aria-expanded', 'true');
+    } else {
+      pendingControlsHelpOpen = { tab: resolvedTab };
+      controlsHelpToggle.setAttribute('aria-expanded', 'true');
+      void ensureControlsHelp();
+    }
   },
   close: () => {
-    controlsHelpModal.hidden = true;
+    pendingControlsHelpOpen = null;
+    if (controlsHelp) controlsHelp.close();
     controlsHelpToggle.setAttribute('aria-expanded', 'false');
   },
 });
@@ -3353,25 +3488,6 @@ controlsHelpToggle.addEventListener('click', (event) => {
   event.stopPropagation();
   overlayManager.open('controls-help', { opener: audioSettingsSummary });
 });
-controlsHelpClose.addEventListener('click', (event) => {
-  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-  overlayManager.close('controls-help', { reason });
-});
-controlsHelpBackdrop.addEventListener('click', () => {
-  overlayManager.close('controls-help', { reason: 'pointer' });
-});
-controlsTabKeyboard.addEventListener('click', () => setControlsHelpTab('keyboard'));
-controlsTabTouch.addEventListener('click', () => setControlsHelpTab('touch'));
-for (const tabBtn of [controlsTabKeyboard, controlsTabTouch]) {
-  tabBtn.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    const nextTab = tabBtn === controlsTabKeyboard ? 'touch' : 'keyboard';
-    setControlsHelpTab(nextTab);
-    (nextTab === 'touch' ? controlsTabTouch : controlsTabKeyboard).focus({ preventScroll: true });
-  });
-}
-wireFocusTrap(controlsHelpModal, { isOpen: isControlsHelpOpen });
 
 document.addEventListener('pointerdown', (event) => {
   if (!self) return;
@@ -3381,11 +3497,6 @@ document.addEventListener('pointerdown', (event) => {
 routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
-get('district-map-close').addEventListener('click', () => {
-  if (!districtMap && pendingMapOpen !== null) {
-    overlayManager.close('district-map', { reason: 'pointer' });
-  }
-});
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
@@ -3511,6 +3622,11 @@ function updateRosterRowVoiceState(row, player) {
   });
 }
 
+function getRosterLocaleKey() {
+  const currentLocale = getLocale();
+  return `${currentLocale}:${hasLocaleMessages(currentLocale) ? 1 : 0}:${hasLocaleData(currentLocale) ? 1 : 0}`;
+}
+
 function updateRosterRowRange(row, player) {
   const range = syncRosterRowRange({
     row,
@@ -3518,7 +3634,7 @@ function updateRosterRowRange(row, player) {
     self,
     blockedPeers,
     t,
-    locale: getLocale(),
+    locale: getRosterLocaleKey(),
   });
   syncRosterRowVoiceState({
     row,
@@ -3535,15 +3651,15 @@ function updateRosterRowVoice(row, player) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
-  const currentLocale = getLocale();
-  const refreshStatic = row.staticLocale !== currentLocale || row.staticName !== player.name;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStatic = row.staticLocale !== rosterLocaleKey || row.staticName !== player.name;
   const range = syncRosterRowRange({
     row,
     player,
     self,
     blockedPeers,
     t,
-    locale: currentLocale,
+    locale: rosterLocaleKey,
   });
   const { state } = syncRosterRowVoiceState({
     row,
@@ -3687,7 +3803,7 @@ function updateRosterRowVoice(row, player) {
     row.volumeReset.disabled = !state.muted && displayPercent === 100;
   }
   if (refreshStatic) {
-    row.staticLocale = currentLocale;
+    row.staticLocale = rosterLocaleKey;
     row.staticName = player.name;
   }
 }
@@ -4155,10 +4271,10 @@ function scheduleRosterRefresh() {
 
 function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
   if (!self) return;
-  const currentLocale = getLocale();
-  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== currentLocale;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== rosterLocaleKey;
   const shouldRefreshRows = refreshStaticLabels || refreshExisting;
-  lastRosterLocale = currentLocale;
+  lastRosterLocale = rosterLocaleKey;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
   updateStatusPickerUI();
@@ -4842,6 +4958,20 @@ function setTouchMode(mode) {
   }
 }
 
+function makeChatCtx(mod) {
+  return {
+    selfId: self?.id,
+    selfName: self?.name ?? '',
+    others,
+    mentionNames: getMentionNames(mod),
+    blockedPeers,
+    t,
+    formatChatTime,
+    onReply: startDirectMessage,
+    onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? ''),
+  };
+}
+
 function say(
   { id, name, color, text, ts, dm = false, toName, scope },
   { fromHistory = false } = {},
@@ -4865,13 +4995,7 @@ function say(
     isRemoteLive,
   };
   const ctx = {
-    selfId: self?.id,
-    selfName: self?.name ?? '',
-    others,
-    blockedPeers,
-    t,
-    formatChatTime,
-    onReply: startDirectMessage,
+    ...makeChatCtx(chatFormatMod),
     onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
     onFeedback(hasSelfMention) {
       if (!chatBody.hidden && (dm || hasSelfMention)) {
@@ -4890,7 +5014,10 @@ function say(
   } else {
     line.textContent = `${name ?? ''}: ${text}`;
     void ensureChatFormat().then((mod) => {
-      if (mod && line.isConnected) mod.populateChatLine(line, payload, ctx);
+      if (mod && line.isConnected) {
+        ctx.mentionNames = getMentionNames(mod);
+        mod.populateChatLine(line, payload, ctx);
+      }
     });
   }
 
@@ -4923,6 +5050,52 @@ function say(
     unreadCount += 1;
     updateUnread();
   }
+}
+
+function replayChatHistory(history) {
+  if (!Array.isArray(history) || !history.length) return;
+  const pending = [];
+  for (const e of history) {
+    if (e.id && blockedPeers.has(e.id)) continue;
+    const timestamp = Number.isFinite(e.ts) ? e.ts : Date.now();
+    const dm = Boolean(e.dm);
+    const scope = !dm && e.scope === 'nearby' ? 'nearby' : 'room';
+    const key = chatMessageKey(e);
+    if (renderedChatKeys.has(key)) continue;
+    if (!dm && scope !== 'nearby') {
+      renderedChatKeys.add(key);
+      renderedChatKeys.add(chatMessageKey({ id: e.id, text: e.text, ts: timestamp }));
+    }
+    pending.push({ ...e, timestamp, dm, scope, isRemoteLive: false });
+  }
+  if (!pending.length) return;
+
+  const epoch = chatHistoryEpoch;
+  const tail = chatLog.lastElementChild;
+  const commit = (mod) => {
+    if (epoch !== chatHistoryEpoch) return;
+    let frag;
+    if (mod?.renderChatHistoryFragment) {
+      frag = mod.renderChatHistoryFragment(pending, makeChatCtx(mod));
+    } else {
+      frag = document.createDocumentFragment();
+      for (const p of pending) {
+        const line = document.createElement('li');
+        line.textContent = `${p.name ?? ''}: ${p.text}`;
+        frag.append(line);
+      }
+    }
+    const anchor = tail?.parentNode === chatLog ? tail.nextSibling : chatLog.firstChild;
+    if (anchor) chatLog.insertBefore(frag, anchor);
+    else chatLog.append(frag);
+    while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    chatEmpty.hidden = true;
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+  };
+
+  if (chatFormatMod) commit(chatFormatMod);
+  else void ensureChatFormat().then(commit);
 }
 
 function setChatEnabled(enabled) {
@@ -4977,6 +5150,7 @@ function showConnectionBanner(
 
 function resetSessionState({ preserveCameraMode = false } = {}) {
   others.clear();
+  invalidateMentionNamesCache();
   cancelClickToMove({ clearHover: true });
   lastGroundClick = null;
   wayfinding?.reset();
@@ -5002,6 +5176,7 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
 }
 
 function arrive(packet, options = false) {
+  chatHistoryEpoch += 1;
   void ensureClickToMove();
   const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
   const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
@@ -5055,6 +5230,7 @@ function arrive(packet, options = false) {
     sitting: Boolean(packet.self?.sitting),
     handRaised: Boolean(packet.self?.handRaised),
   };
+  invalidateMentionNamesCache();
   sitting = self.sitting;
   blockedPeers.clear();
   if (!isRoomSwitch) {
@@ -5113,6 +5289,7 @@ function arrive(packet, options = false) {
       });
     }
   }
+  invalidateMentionNamesCache();
   if (
     isReconnect &&
     chatTarget &&
@@ -5120,14 +5297,7 @@ function arrive(packet, options = false) {
   ) {
     clearChatTarget({ announce: true });
   }
-  if (Array.isArray(packet.history)) {
-    for (const entry of packet.history) {
-      if (entry.id && blockedPeers.has(entry.id)) continue;
-      const key = chatMessageKey(entry);
-      if (renderedChatKeys.has(key)) continue;
-      say(entry, { fromHistory: true });
-    }
-  }
+  replayChatHistory(packet.history);
   lookController.syncPitch();
   updatePresence({ refreshExisting: isReconnect });
   updatePlace();
@@ -5302,6 +5472,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   renderMicStatus();
   sessionName = '';
   self = undefined;
+  chatHistoryEpoch += 1;
+  invalidateMentionNamesCache();
   resetSessionState();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
@@ -5508,6 +5680,13 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
   }
+  if (!hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        applyLocale();
+      })
+      .catch(() => {});
+  }
   const connection = openRoomWebSocket(activeRoomId);
   socket = connection;
   if (voice) {
@@ -5576,6 +5755,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           handRaised: Boolean(packet.player.handRaised),
         };
         others.set(joinedPlayer.id, joinedPlayer);
+        invalidateMentionNamesCache();
         world.add(joinedPlayer);
         world.setQuietMode?.(joinedPlayer.id, Boolean(joinedPlayer.quietMode));
         world.setHandRaised?.(joinedPlayer.id, Boolean(joinedPlayer.handRaised));
@@ -5668,6 +5848,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         voice?.forget(packet.id);
         const departed = others.get(packet.id);
         others.delete(packet.id);
+        invalidateMentionNamesCache();
         world.remove(packet.id);
         wayfinding?.handlePeerLeft(packet.id);
         clearRemotePeerTyping(packet.id);
@@ -6632,7 +6813,12 @@ chatInput.addEventListener('focus', () => {
   void ensureChatFormat();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearInput();
+  if (document.hidden) {
+    clearInput();
+    stopOccupancyPolling();
+  } else if (shouldPollRoomOccupancy()) {
+    startOccupancyPolling({ immediate: true });
+  }
   afkTracker.handleVisibilityChange(document.hidden);
 });
 
@@ -7205,6 +7391,7 @@ function tick(time) {
     modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
+    wayfinding,
     cocoAudio,
     voice,
     others,
@@ -7219,7 +7406,6 @@ function tick(time) {
     },
     checkInteractions,
   });
-  wayfinding?.syncFrame(motion.ambientTime);
   rafId = requestAnimationFrame(tick);
 }
 
@@ -7347,11 +7533,18 @@ async function openDistrict() {
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
-    const localeDataPromise = loadLocaleData();
-    const districtKoPromise = getLocale() === 'ko' ? loadDistrictKo() : null;
+    const activeLocale = getLocale();
+    const localeMessagesPromise = activeLocale === 'ko' ? loadLocaleMessages('ko') : null;
+    const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
+    const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});
-    localeDataPromise.catch(() => {});
+    localeMessagesPromise?.catch(() => {});
     districtKoPromise?.catch(() => {});
+    koLocaleDataPromise
+      ?.then(() => {
+        if (getLocale() === 'ko') applyLocale();
+      })
+      .catch(() => {});
     if (!world) {
       world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
@@ -7373,10 +7566,12 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(async () => {
+    const districtReady = Promise.all(
+      localeMessagesPromise ? [districtPromise, localeMessagesPromise] : [districtPromise],
+    ).then(async () => {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
-      applyLocale();
+      refreshDistrictLocale();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
       for (const id of saved.spots) discoveredSpots.add(id);
       for (const id of saved.events) triggeredEvents.add(id);
