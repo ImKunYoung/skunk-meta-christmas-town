@@ -192,6 +192,15 @@ function buildPrunedDistrictAsset() {
   };
 }
 
+function minifyHtml(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/>\s*\r?\n\s*</g, '><')
+    .replace(/<[^>]+>/g, (tag) => tag.replace(/\s*\r?\n\s*/g, ' ').replace(/\s+(\/?>)/g, '$1'))
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .trim();
+}
+
 function districtClientPlugin() {
   let command = 'serve';
   let base = '/';
@@ -277,29 +286,18 @@ function districtClientPlugin() {
           emittedAsset?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
-        const tags = preloadFileNames.map((fileName) => ({
-          tag: 'link',
-          attrs: {
-            rel: 'preload',
-            href: `${base}${fileName}`,
-            as: 'fetch',
-            crossorigin: 'anonymous',
-          },
-          injectTo: 'head',
-        }));
+        const headLinks = preloadFileNames.map(
+          (fileName) =>
+            `<link rel="preload" href="${base}${fileName}" as="fetch" crossorigin="anonymous">`,
+        );
         const localeDataFileName = findLocaleDataChunkFileName(ctx.bundle);
         if (localeDataFileName) {
-          tags.push({
-            tag: 'link',
-            attrs: {
-              rel: 'modulepreload',
-              crossorigin: true,
-              href: `${base}${localeDataFileName}`,
-            },
-            injectTo: 'head',
-          });
+          headLinks.push(
+            `<link rel="modulepreload" crossorigin href="${base}${localeDataFileName}">`,
+          );
         }
-        return tags;
+        const withPreloads = html.replace('</head>', `${headLinks.join('')}</head>`);
+        return minifyHtml(withPreloads);
       },
     },
   };

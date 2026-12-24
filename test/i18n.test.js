@@ -322,7 +322,15 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
 
 test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
   const { readFile } = await import('node:fs/promises');
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
+    import('../src/district-map-modal.js'),
+    import('../src/controls-help-modal.js'),
+  ]);
+  const html = [
+    await readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    DISTRICT_MAP_MODAL_HTML,
+    CONTROLS_HELP_MODAL_HTML,
+  ].join('\n');
 
   const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
   const boundKeys = new Set();
@@ -808,7 +816,15 @@ test('EN and KO message catalogs have identical placeholders and clean single-la
 
 test('index.html data-i18n* attributes resolve in EN/KO and cover all static HUD controls', async () => {
   const { readFile } = await import('node:fs/promises');
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
+    import('../src/district-map-modal.js'),
+    import('../src/controls-help-modal.js'),
+  ]);
+  const html = [
+    await readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    DISTRICT_MAP_MODAL_HTML,
+    CONTROLS_HELP_MODAL_HTML,
+  ].join('\n');
 
   const attrPattern = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
   const referencedKeys = [...html.matchAll(attrPattern)].map((m) => m[1]);

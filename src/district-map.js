@@ -1,5 +1,8 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
+
+export { mountDistrictMapModal } from './district-map-modal.js';
+
 import {
   findAdjacentEntry,
   getFocusableWithin,

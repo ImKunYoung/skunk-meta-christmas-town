@@ -4,8 +4,17 @@ import { test } from 'node:test';
 import { createHudOverlayManager } from '../src/hud-controls.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const styleCss = [
+  '../src/style.css',
+  '../src/district-map-modal.css',
+  '../src/controls-help-modal.css',
+  '../src/photo-mode.css',
+]
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
+const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const worldSrc = fs.readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
 
