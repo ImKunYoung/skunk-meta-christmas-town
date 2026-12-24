@@ -346,16 +346,24 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
     },
     { name: '#motion-label', re: /<span[^>]*id="motion-label"[^>]*data-i18n="hud\.motionPause"/ },
     {
-      name: '#camera-toggle',
-      re: /<button[^>]*id="camera-toggle"[^>]*data-i18n-title="hud\.cameraThirdPersonTitle"/,
+      name: '#settings-camera-toggle',
+      re: /<button[^>]*id="settings-camera-toggle"[^>]*data-i18n-title="hud\.cameraThirdPersonTitle"/,
     },
     {
-      name: '#camera-label',
-      re: /<span[^>]*id="camera-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
+      name: '#settings-camera-label',
+      re: /<span[^>]*id="settings-camera-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
     },
     {
       name: '#audio-label',
       re: /<span[^>]*id="audio-label"[^>]*data-i18n="hud\.music"/,
+    },
+    {
+      name: '#settings-audio-label',
+      re: /<span[^>]*id="settings-audio-label"[^>]*data-i18n="hud\.music"/,
+    },
+    {
+      name: '#settings-room-label',
+      re: /<span[^>]*id="settings-room-label"[^>]*data-i18n="room\.switchSummary"/,
     },
     {
       name: '#voice-label',
@@ -366,8 +374,8 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="mic-label"[^>]*data-i18n="hud\.mic"/,
     },
     {
-      name: '#quiet-label',
-      re: /<span[^>]*id="quiet-label"[^>]*data-i18n="hud\.quietMode"/,
+      name: '#settings-quiet-label',
+      re: /<span[^>]*id="settings-quiet-label"[^>]*data-i18n="hud\.quietMode"/,
     },
     {
       name: '.settings-tabs',
@@ -563,13 +571,14 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   }
   const toggleIdsWithoutAriaLabelOverride = [
     'audio-toggle',
+    'settings-audio-toggle',
+    'settings-room-toggle',
     'voice-toggle',
     'mic-toggle',
     'shortcuts-toggle',
-    'quiet-toggle',
+    'settings-quiet-toggle',
     'mic-test-toggle',
     'motion-toggle',
-    'camera-toggle',
     'settings-camera-toggle',
     'photo-view-toggle',
     'touch-mode-toggle',
@@ -618,25 +627,24 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
 
-  // 1. Verify #quiet-toggle (wide viewports) and phone-only #settings-quiet-toggle both use G211 (no aria-label override).
-  assert.match(
-    html,
-    /<button id="settings-quiet-toggle"[^>]*settings-phone-action[^>]*>/,
-    '#settings-quiet-toggle must be a phone-only Settings action in index.html',
-  );
-  const quietMatch = html.match(/<button\b[^>]*\bid="quiet-toggle"[^>]*>/);
-  assert.ok(quietMatch, 'Expected #quiet-toggle in index.html');
+  // 1. Verify #settings-quiet-toggle is always-visible in Settings -> General and uses G211 (no aria-label override).
+  const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
+  assert.ok(settingsQuietMatch, 'Expected #settings-quiet-toggle in index.html');
   assert.ok(
-    !/\baria-label=/.test(quietMatch[0]),
-    '#quiet-toggle must not declare aria-label (Technique G211)',
+    !/settings-phone-action/.test(settingsQuietMatch[0]),
+    '#settings-quiet-toggle must remain always visible in Settings -> General',
   );
   assert.ok(
-    !/\bdata-i18n-aria-label=/.test(quietMatch[0]),
-    '#quiet-toggle must not declare data-i18n-aria-label (Technique G211)',
+    !/\baria-label=/.test(settingsQuietMatch[0]),
+    '#settings-quiet-toggle must not declare aria-label (Technique G211)',
   );
   assert.ok(
-    !/quietButton\.setAttribute\(['"]aria-label['"]/.test(mainSrc),
-    'updateQuietModeUI() must not set aria-label on quietButton',
+    !/\bdata-i18n-aria-label=/.test(settingsQuietMatch[0]),
+    '#settings-quiet-toggle must not declare data-i18n-aria-label (Technique G211)',
+  );
+  assert.ok(
+    !/settingsQuietButton\.setAttribute\(['"]aria-label['"]/.test(mainSrc),
+    'updateQuietModeUI() must not set aria-label on settingsQuietButton',
   );
 
   // 2. Scan every <button> and <summary> in index.html that carries data-i18n-aria-label.
