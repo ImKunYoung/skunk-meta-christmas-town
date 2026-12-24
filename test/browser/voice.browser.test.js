@@ -1114,6 +1114,12 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
     oscsBeforeTone,
     { timeout: 6_000 },
   );
+  // Wait for the tone to finish so the label returns from "playing" before switching locales.
+  await page.waitForFunction(
+    () => document.querySelector('#speaker-test')?.dataset.state !== 'playing',
+    null,
+    { timeout: 6_000 },
+  );
 
   // Switching to Korean renders localized labels cleanly.
   const koLabels = await page.evaluate(() => {
