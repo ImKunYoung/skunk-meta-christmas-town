@@ -179,12 +179,9 @@ const routeCard = get('route-card');
 const lookHint = get('look-hint');
 const routeName = get('route-name');
 const inviteCopy = get('invite-copy');
-const cameraButton = get('camera-toggle');
-const cameraLabel = get('camera-label');
+const settingsRoomToggle = get('settings-room-toggle');
 const settingsCameraButton = get('settings-camera-toggle');
 const settingsCameraLabel = get('settings-camera-label');
-const photoButton = get('photo-toggle');
-const photoLabel = get('photo-label');
 const settingsPhotoButton = get('settings-photo-toggle');
 const settingsPhotoLabel = get('settings-photo-label');
 const photoBar = get('photo-bar');
@@ -246,11 +243,11 @@ const micRetryButton = get('mic-retry');
 const micDismissButton = get('mic-dismiss');
 const audioButton = get('audio-toggle');
 const audioLabel = get('audio-label');
+const settingsAudioButton = get('settings-audio-toggle');
+const settingsAudioLabel = get('settings-audio-label');
 const voiceButton = get('voice-toggle');
 const voiceLabel = get('voice-label');
 const voiceRangeHint = get('voice-range-hint');
-const quietButton = get('quiet-toggle');
-const quietLabel = get('quiet-label');
 const settingsQuietButton = get('settings-quiet-toggle');
 const settingsQuietLabel = get('settings-quiet-label');
 const quietRosterHint = get('quiet-roster-hint');
@@ -1190,6 +1187,11 @@ function ensureHudRoomSwitcher() {
         formatRoomName,
         findNextOpenOverflowRoom,
         onCancelReconnect: () => reconnect.cancel(),
+        onSwitchFailed: () => {
+          if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
+            reconnect.handleDisconnect();
+          }
+        },
         onClosePopover: () =>
           overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
         onPromoteSocket: promoteRoomSocket,
@@ -1558,11 +1560,20 @@ function playBell() {
 
 function updateAudioButton() {
   const on = cocoAudio.active;
+  const state = on ? 'on' : 'off';
+  const label = t('hud.music');
   syncToggleButton(audioButton, {
     pressed: on,
-    state: on ? 'on' : 'off',
-    label: t('hud.music'),
+    state,
+    label,
     labelEl: audioLabel,
+    ariaLabel: null,
+  });
+  syncToggleButton(settingsAudioButton, {
+    pressed: on,
+    state,
+    label,
+    labelEl: settingsAudioLabel,
     ariaLabel: null,
   });
 }
@@ -1940,13 +1951,6 @@ function updateQuietModeUI() {
   const on = Boolean(quietMode);
   const state = on ? 'on' : 'off';
   const label = t('hud.quietMode');
-  syncToggleButton(quietButton, {
-    pressed: on,
-    state,
-    label,
-    labelEl: quietLabel,
-    ariaLabel: null,
-  });
   syncToggleButton(settingsQuietButton, {
     pressed: on,
     state,
@@ -2201,14 +2205,6 @@ function updateCameraUI() {
   const isThird = mode === 'third-person';
   const label = t('hud.cameraThirdPerson');
   const title = t('hud.cameraThirdPersonTitle');
-  cameraButton.dataset.mode = mode;
-  syncToggleButton(cameraButton, {
-    pressed: isThird,
-    label,
-    labelEl: cameraLabel,
-    title,
-    ariaLabel: null,
-  });
   if (settingsCameraButton) {
     settingsCameraButton.dataset.mode = mode;
     syncToggleButton(settingsCameraButton, {
@@ -2247,10 +2243,6 @@ function syncPhotoZoomUI(fov = photoZoomFov) {
 function updatePhotoUI() {
   const photoAria = t('hud.photoModeAria');
   const photoText = t('hud.photoMode');
-  photoButton.setAttribute('aria-pressed', String(photoMode));
-  photoButton.setAttribute('aria-label', photoAria);
-  photoButton.title = photoAria;
-  photoLabel.textContent = photoText;
   if (settingsPhotoButton) {
     settingsPhotoButton.setAttribute('aria-pressed', String(photoMode));
     settingsPhotoButton.setAttribute('aria-label', photoAria);
@@ -3172,7 +3164,7 @@ const overlayManager = createHudOverlayManager({
 const photoModeController = createPhotoModeController({
   doc: document,
   canvas,
-  trigger: photoButton,
+  trigger: audioSettingsSummary,
   photoBar,
   primaryFocus: photoShutter,
   fallbackFocus: [photoTimerToggle, photoCopy, photoViewToggle, photoSelfieToggle, photoExit],
@@ -3211,6 +3203,7 @@ const photoModeController = createPhotoModeController({
 overlayManager.register('room-switcher', {
   element: hudRoomSwitcher,
   trigger: hudRoomSummary,
+  fallbackTrigger: audioSettingsSummary,
   isDetails: true,
   onOpen: () => {
     void ensureHudRoomSwitcher().then((ctrl) => {
@@ -4998,6 +4991,7 @@ function arrive(packet, options = false) {
   setChatEnabled(true);
   const preservedQuietMode = isRoomSwitch ? quietMode : false;
   const preservedMicActive = isRoomSwitch && micState === 'on';
+  const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
   if (isReconnect || isRoomSwitch) {
     resetSessionState({ preserveCameraMode: true });
     if (
@@ -5030,15 +5024,15 @@ function arrive(packet, options = false) {
   }
   self = {
     ...packet.self,
-    status: normalizePresenceStatus(packet.self?.status),
-    afk: Boolean(packet.self?.afk),
+    status: isRoomSwitch ? preservedStatus : normalizePresenceStatus(packet.self?.status),
+    afk: isRoomSwitch ? false : Boolean(packet.self?.afk),
     sitting: Boolean(packet.self?.sitting),
     handRaised: Boolean(packet.self?.handRaised),
   };
   sitting = self.sitting;
+  blockedPeers.clear();
   if (!isRoomSwitch) {
     quietMode = Boolean(self.quietMode);
-    blockedPeers.clear();
   } else {
     quietMode = preservedQuietMode;
     self.quietMode = preservedQuietMode;
@@ -5055,8 +5049,8 @@ function arrive(packet, options = false) {
   if (isRoomSwitch && socket?.readyState === WebSocket.OPEN) {
     if (quietMode) socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
     if (preservedMicActive) socket.send(JSON.stringify({ type: 'mic', enabled: true }));
-    for (const blockedId of blockedPeers) {
-      socket.send(JSON.stringify({ type: 'block_peer', targetId: blockedId, blocked: true }));
+    if (preservedStatus !== 'active') {
+      socket.send(JSON.stringify({ type: 'status', status: preservedStatus, afk: false }));
     }
   }
   voice?.setQuietMode?.(quietMode);
@@ -5070,6 +5064,7 @@ function arrive(packet, options = false) {
     Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
   );
   updateQuietModeUI();
+  updateStatusPickerUI();
   updateRaiseHandUI();
   afkTracker.start();
   updateCameraUI();
@@ -5189,7 +5184,7 @@ function showMic(state, message = '', messageKey = null) {
 }
 
 function disconnectSocket(sendLeave = false) {
-  hudRoomController?.cancelPendingSwitch();
+  hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
   const current = socket;
   socket = undefined;
   closeRoomSocketGracefully(current, sendLeave);
@@ -5877,11 +5872,13 @@ micDismissButton.addEventListener('click', (event) => {
   renderMicStatus();
   releaseHudFocus(event);
 });
-audioButton.addEventListener('click', (event) => {
+const handleAudioToggleClick = (event) => {
   cocoAudio.toggleMute();
   updateAudioButton();
   releaseHudFocus(event);
-});
+};
+audioButton.addEventListener('click', handleAudioToggleClick);
+settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
 voiceButton.addEventListener('click', (event) => {
   if (voice) {
     voice.toggleMute();
@@ -5892,13 +5889,23 @@ voiceButton.addEventListener('click', (event) => {
   updateVoiceButton();
   releaseHudFocus(event);
 });
-quietButton?.addEventListener('click', (event) => {
-  setQuietMode(!quietMode);
-  releaseHudFocus(event);
-});
 settingsQuietButton?.addEventListener('click', (event) => {
   setQuietMode(!quietMode);
   releaseHudFocus(event);
+});
+settingsRoomToggle?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+  overlayManager.open('room-switcher', {
+    opener: audioSettingsSummary,
+    reason,
+  });
+  if (reason === 'keyboard') {
+    const firstFocusable = hudRoomSwitcher?.querySelector(
+      '.hud-room-popover button, .hud-room-popover input',
+    );
+    firstFocusable?.focus({ preventScroll: true });
+  }
 });
 updateQuietModeUI();
 shortcutsButton.addEventListener('click', (event) => {
@@ -6331,20 +6338,9 @@ soloWelcomeDismiss?.addEventListener('click', (event) => {
   soloBannerController.dismiss();
   releaseHudFocus(event);
 });
-cameraButton.addEventListener('click', (event) => {
-  toggleCameraView();
-  releaseHudFocus(event);
-});
 settingsCameraButton?.addEventListener('click', (event) => {
   toggleCameraView();
   releaseHudFocus(event);
-});
-photoButton.addEventListener('click', (event) => {
-  const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-  setPhotoMode(!photoMode, {
-    reason,
-    opener: reason === 'keyboard' ? photoButton : null,
-  });
 });
 settingsPhotoButton?.addEventListener('click', (event) => {
   const reason = event.detail === 0 ? 'keyboard' : 'pointer';
