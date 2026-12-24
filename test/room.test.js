@@ -3406,3 +3406,155 @@ test('nearby chat routes only to sender and eligible peers within 12 m, skips qu
   assert.equal(lateJoiner.welcome.history[0].text, 'Room-wide barrier');
   assert.equal('scope' in lateJoiner.welcome.history[0], false);
 });
+
+test('meeting_slide syncs slide index across room, hydrates welcome for late joiners and reconnects, and validates proximity', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Luna');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  assert.equal(a.welcome.meetingSlideIndex, 0);
+  assert.equal(b.welcome.meetingSlideIndex, 0);
+
+  // Out-of-range sender at spawn is ignored (both with explicit spotId and omitted spotId).
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'next' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(
+    b.inbox.filter((m) => m.type === 'meeting_slide').length,
+    0,
+    'out-of-range meeting_slide requests must not broadcast',
+  );
+
+  // Teleport Luna to Casa del Consejo and advance the slide.
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await a.take('teleport');
+
+  // Invalid action or non-meeting spotId is rejected even when standing in a meeting room.
+  const nonMeetingSpot = spots.find((s) => s.kind !== 'meeting');
+  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'next', spotId: nonMeetingSpot.id });
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-mirador' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(
+    b.inbox.filter((m) => m.type === 'meeting_slide').length,
+    0,
+    'invalid action, non-meeting spotId, or mismatched meeting spotId must be ignored',
+  );
+
+  // Valid meeting_slide at meeting-consejo increments slideIndex to 1 and broadcasts to all clients.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const slide1ForA = await a.take('meeting_slide');
+  const slide1ForB = await b.take('meeting_slide');
+  const expected1 = {
+    type: 'meeting_slide',
+    slideIndex: 1,
+    presenterId: a.welcome.self.id,
+    presenterName: 'Luna',
+    spotId: 'meeting-consejo',
+  };
+  assert.deepEqual(slide1ForA, expected1);
+  assert.deepEqual(slide1ForB, expected1);
+
+  // Teleport Mateo to Sala Mirador and advance without explicit spotId (resolves nearest meeting spot).
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await b.take('teleport');
+  b.send({ type: 'meeting_slide', action: 'next' });
+  const slide2ForA = await a.take('meeting_slide');
+  const slide2ForB = await b.take('meeting_slide');
+  const expected2 = {
+    type: 'meeting_slide',
+    slideIndex: 2,
+    presenterId: b.welcome.self.id,
+    presenterName: 'Mateo',
+    spotId: 'meeting-mirador',
+  };
+  assert.deepEqual(slide2ForA, expected2);
+  assert.deepEqual(slide2ForB, expected2);
+
+  // Late joiner in the same room receives meetingSlideIndex: 2 in welcome.
+  const late = await connect(origin, 'Sofia');
+  assert.equal(late.welcome.meetingSlideIndex, 2);
+
+  // A separate room keeps its own independent slide index (starts at 0).
+  const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
+  assert.equal(otherRoom.welcome.meetingSlideIndex, 0);
+
+  // Reconnecting with a resumeToken also receives the current active meetingSlideIndex.
+  const resumeToken = b.welcome.resumeToken;
+  const bClosed = once(b.wire, 'close');
+  b.wire.close(1000);
+  await bClosed;
+  await a.take('leave');
+
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 3);
+  assert.equal((await late.take('meeting_slide')).slideIndex, 3);
+
+  const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
+  assert.equal(reconnectedB.welcome.resumed, true);
+  assert.equal(reconnectedB.welcome.meetingSlideIndex, 3);
+
+  // Next advance wraps modulo 4 back to 0.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 0);
+  assert.equal((await reconnectedB.take('meeting_slide')).slideIndex, 0);
+
+  a.wire.terminate();
+  late.wire.terminate();
+  otherRoom.wire.terminate();
+  reconnectedB.wire.terminate();
+});
+
+test('meeting_slide enforces per-peer token-bucket rate limiting without dropping the connection', async (t) => {
+  let fakeNow = 90_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const presenter = await connect(origin, 'Luna');
+  const listener = await connect(origin, 'Mateo');
+  await presenter.take('join');
+
+  presenter.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await presenter.take('teleport');
+
+  // Sending 6 rapid meeting_slide requests at the same timestamp broadcasts only the initial burst (3).
+  for (let i = 0; i < 6; i++) {
+    presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  }
+  presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
+  await presenter.take('block_peer');
+  await listener.take('meeting_slide');
+  await listener.take('meeting_slide');
+  await listener.take('meeting_slide');
+
+  // Sync one more round-trip on presenter socket to ensure no 4th slide was broadcast.
+  presenter.send({ type: 'chat', text: 'slide-rate-limit-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(presenter.wire.readyState, WebSocket.OPEN);
+
+  // Advancing less than one refill interval (500 ms) does not refill a token.
+  fakeNow += 499;
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  presenter.send({ type: 'chat', text: 'before-refill-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+
+  // Completing the refill interval allows one more slide advance (wrapping to 0), dropping a second.
+  fakeNow += 1;
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const refilled = await listener.take('meeting_slide');
+  assert.equal(refilled.slideIndex, 0);
+
+  presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
+  await presenter.take('block_peer');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(presenter.wire.readyState, WebSocket.OPEN);
+
+  presenter.wire.terminate();
+  listener.wire.terminate();
+});

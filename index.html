@@ -539,6 +539,24 @@
                       </div>
                       <p id="mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
                     </div>
+                    <div class="settings-divider" role="separator"></div>
+                    <div class="settings-voice-processing" role="group" aria-labelledby="voice-processing-heading">
+                      <div id="voice-processing-heading" class="settings-section-title" data-i18n="hud.voiceProcessing">Voice processing</div>
+                      <label class="settings-checkbox" for="voice-echo-cancellation">
+                        <input id="voice-echo-cancellation" name="voice-echo-cancellation" type="checkbox" checked />
+                        <span data-i18n="hud.echoCancellation">Echo cancellation</span>
+                      </label>
+                      <label class="settings-checkbox" for="voice-noise-suppression">
+                        <input id="voice-noise-suppression" name="voice-noise-suppression" type="checkbox" checked />
+                        <span data-i18n="hud.noiseSuppression">Noise suppression</span>
+                      </label>
+                      <label class="settings-checkbox" for="voice-auto-gain-control">
+                        <input id="voice-auto-gain-control" name="voice-auto-gain-control" type="checkbox" checked />
+                        <span data-i18n="hud.autoGainControl">Auto gain control</span>
+                      </label>
+                      <p class="audio-field-note" data-i18n="hud.voiceProcessingHint">Recommended on for laptop speakers.</p>
+                    </div>
+                    <div class="settings-divider" role="separator"></div>
                     <div class="audio-field" id="speaker-field">
                       <div class="audio-field-head">
                         <label for="speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
@@ -1070,6 +1088,10 @@
                   <li class="help-row">
                     <span class="help-keys"><kbd>C</kbd></span>
                     <span class="help-desc" data-i18n="help.kbCamera">1st / 3rd person view</span>
+                  </li>
+                  <li class="help-row">
+                    <span class="help-keys"><kbd data-i18n="help.keyWheel">Wheel</kbd></span>
+                    <span class="help-desc" data-i18n="help.kbZoom">Zoom camera / 1st person</span>
                   </li>
                   <li class="help-row">
                     <span class="help-keys"><kbd>P</kbd></span>

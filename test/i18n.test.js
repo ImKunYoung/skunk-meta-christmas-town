@@ -226,6 +226,15 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
     assert.ok(t('teleport.cooldownDetail', { seconds: 3 }).includes('3'));
+    assert.equal(
+      t('toast.meetingSyncedDetail', {
+        presenter: 'Luna',
+        current: 2,
+        total: 4,
+        title: '트램 & 스카이 케이블카 노선',
+      }),
+      'Luna님이 슬라이드 2 / 4로 전환했습니다: 트램 & 스카이 케이블카 노선',
+    );
 
     assert.equal(toggleLocale(), 'en');
     assert.equal(getLocale(), 'en');
@@ -251,6 +260,15 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
+    assert.equal(
+      t('toast.meetingSyncedDetail', {
+        presenter: 'Luna',
+        current: 2,
+        total: 4,
+        title: 'TRANVÍA & TELEFÉRICO OPERATIONS',
+      }),
+      'Luna switched to Slide 2 / 4: TRANVÍA & TELEFÉRICO OPERATIONS',
+    );
     assert.deepEqual(seen, ['ko', 'en']);
     unsubscribe();
   } finally {
