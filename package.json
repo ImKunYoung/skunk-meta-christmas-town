@@ -31,6 +31,6 @@
     "draco3dgltf": "^1.5.9",
     "lefthook": "2.3.3",
     "playwright-core": "^1.66.1",
-    "vite": "^8.4.4"
+    "vite": "^8.4.5"
   }
 }
