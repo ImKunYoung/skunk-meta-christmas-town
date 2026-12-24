@@ -1398,29 +1398,41 @@ test('sloped walks and convex quads achieve interior fast-path parity with flat 
   const slopedSamples = buildSamples(slopedWalks, count);
   const quadSamples = buildSamples(quads, count);
 
-  const measure = (samples) => {
-    for (let w = 0; w < 2; w++) {
-      for (let i = 0; i < samples.length; i++) {
-        const [x0, n0, x1, n1, f] = samples[i];
-        moveFloor(x0, n0, x1, n1, f);
-      }
+  const runOnce = (samples) => {
+    const t0 = performance.now();
+    for (let i = 0; i < samples.length; i++) {
+      const [x0, n0, x1, n1, f] = samples[i];
+      moveFloor(x0, n0, x1, n1, f);
     }
-    const runs = [];
-    for (let r = 0; r < 5; r++) {
-      const t0 = performance.now();
-      for (let i = 0; i < samples.length; i++) {
-        const [x0, n0, x1, n1, f] = samples[i];
-        moveFloor(x0, n0, x1, n1, f);
-      }
-      runs.push(performance.now() - t0);
-    }
-    runs.sort((a, b) => a - b);
-    return runs[2];
+    return performance.now() - t0;
   };
 
-  const flatMs = measure(flatSamples);
-  const slopedMs = measure(slopedSamples);
-  const quadMs = measure(quadSamples);
+  // Warm up all three surface branches before timing so V8's tiered JIT optimizes
+  // flat, sloped, and quad paths equally prior to measurement.
+  for (let w = 0; w < 5; w++) {
+    runOnce(flatSamples);
+    runOnce(slopedSamples);
+    runOnce(quadSamples);
+  }
+
+  // Interleave measurement rounds so transient CPU contention from parallel test
+  // workers affects all three surface categories evenly.
+  const flatRuns = [];
+  const slopedRuns = [];
+  const quadRuns = [];
+  for (let r = 0; r < 7; r++) {
+    flatRuns.push(runOnce(flatSamples));
+    slopedRuns.push(runOnce(slopedSamples));
+    quadRuns.push(runOnce(quadSamples));
+  }
+  const median = (arr) => {
+    arr.sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)];
+  };
+
+  const flatMs = median(flatRuns);
+  const slopedMs = median(slopedRuns);
+  const quadMs = median(quadRuns);
 
   assert.ok(
     slopedMs <= flatMs * 1.75,

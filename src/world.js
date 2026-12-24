@@ -1304,6 +1304,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let eyeHeight = EYE_HEIGHT;
   let hadPlayer = false;
   let localAvatar = null;
+  const localAvatarUpdate = { x: 0, north: 0, floor: 0, angle: 0, sitting: false };
   let cameraMode = 'first-person';
   let selfieOrbit = false;
   let photoFov = null;
@@ -2005,10 +2006,18 @@ export function createWorld(canvas, names, initialGraphics) {
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
       npcSystem?.update(ambientTime, ambientDt, camera, width, height);
+      const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
       if (localAvatar) {
-        if (player) localAvatar.update(player);
+        if (player) {
+          localAvatarUpdate.x = player.x;
+          localAvatarUpdate.north = player.north;
+          localAvatarUpdate.floor = player.floor;
+          localAvatarUpdate.angle = player.angle;
+          localAvatarUpdate.sitting = sitting;
+          localAvatar.update(localAvatarUpdate);
+        }
         localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
-        localAvatar.animate(camera, width, height, dt);
+        localAvatar.animate(camera, width, height, dt, reducedMotion);
       }
       const haloVisible = shouldShowVoiceRangeHalo({
         micState: voiceRangeState.micState,
@@ -2021,7 +2030,7 @@ export function createWorld(canvas, names, initialGraphics) {
         visible: haloVisible,
         standby: voiceRangeState.micState === 'standby',
         ambientTime,
-        reducedMotion: voiceRangeState.reducedMotion || ambientDt === 0,
+        reducedMotion,
       });
       groundRing?.update({
         hover: player ? groundRingState.hover : null,
@@ -2030,7 +2039,7 @@ export function createWorld(canvas, names, initialGraphics) {
         ambientTime,
         reducedMotion: groundRingState.reducedMotion || ambientDt === 0,
       });
-      actors.animate(camera, width, height, dt);
+      actors.animate(camera, width, height, dt, reducedMotion);
       renderer.info.reset();
       renderScene(dt);
     },
