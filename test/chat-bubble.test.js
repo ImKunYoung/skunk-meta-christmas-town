@@ -50,3 +50,26 @@ test('returns null when sender id or self id is missing', () => {
   assert.equal(resolveChatBubbleTarget({ id: 'self-1', selfId: undefined }), null);
   assert.equal(resolveChatBubbleTarget(), null);
 });
+
+test('shows local and remote bubbles for live nearby messages received by the client', () => {
+  assert.equal(
+    resolveChatBubbleTarget({
+      id: 'self-1',
+      selfId: 'self-1',
+      dm: false,
+      scope: 'nearby',
+      fromHistory: false,
+    }),
+    'local',
+  );
+  assert.equal(
+    resolveChatBubbleTarget({
+      id: 'peer-2',
+      selfId: 'self-1',
+      dm: false,
+      scope: 'nearby',
+      fromHistory: false,
+    }),
+    'remote',
+  );
+});

@@ -287,3 +287,50 @@ test('populateChatLine renders incoming DM with clickable author, Reply button, 
   assert.equal(replyBtns[0].attributes['aria-label'], 'Elena에게 답장');
   assert.equal(authorBtns[0].attributes['aria-label'], 'Elena에게 답장');
 });
+
+test('populateChatLine renders Nearby badge and row styling, and refreshChatLogLocale updates Nearby badge', () => {
+  const doc = createFakeDocument();
+  const chatLog = doc.createElement('ol');
+  const line = doc.createElement('li');
+  chatLog.append(line);
+
+  const enDict = { 'chat.nearbyBadge': 'Nearby' };
+  const koDict = { 'chat.nearbyBadge': '주변' };
+  const makeT = (dict) => (key) => dict[key] ?? key;
+
+  populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: 'Check https://coco.plaza',
+      timestamp: 1_700_000_000_000,
+      scope: 'nearby',
+      isRemoteLive: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map(),
+      blockedPeers: new Set(),
+      t: makeT(enDict),
+      formatChatTime: (_ts, locale = 'en') => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+      doc,
+    },
+  );
+
+  assert.equal(line.dataset.scope, 'nearby');
+  assert.equal(line.dataset.dm, undefined);
+  assert.match(line.className, /\bchat-nearby\b/);
+  const badges = chatLog.querySelectorAll('.chat-nearby-badge');
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].textContent, 'Nearby');
+
+  refreshChatLogLocale(chatLog, {
+    t: makeT(koDict),
+    formatChatTime: (_ts, locale) => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+    locale: 'ko',
+  });
+  assert.equal(badges[0].textContent, '주변');
+});

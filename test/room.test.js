@@ -3324,3 +3324,85 @@ test('global resume caps evict oldest sessions across rooms, trigger idle reclai
   a4.wire.terminate();
   recreatedA1.wire.terminate();
 });
+
+test('nearby chat routes only to sender and eligible peers within 12 m, skips quiet/blocked peers, and stays out of history', async (t) => {
+  let fakeNow = 400_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, undefined, {
+    maxPlayersPerIp: 10,
+    maxConnectionsPerIp: 12,
+  });
+  const alma = await connect(origin, 'Alma');
+  const nearPeer = await connect(origin, 'Beto');
+  const farPeer = await connect(origin, 'Carla');
+  const quietPeer = await connect(origin, 'Dante');
+  const blockerPeer = await connect(origin, 'Elena');
+
+  // Move farPeer to a distant landmark (>12 m away from spawn)
+  farPeer.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-cantina-musica' });
+  const farArrival = await farPeer.take('teleport');
+  assert.ok(
+    Math.hypot(farArrival.x - alma.welcome.self.x, farArrival.north - alma.welcome.self.north) >
+      SILENT_METRES,
+  );
+
+  // Enable quiet mode on quietPeer and block Alma on blockerPeer
+  quietPeer.send({ type: 'quiet_mode', enabled: true });
+  await quietPeer.take('quiet_mode');
+  blockerPeer.send({ type: 'block_peer', targetId: alma.welcome.self.id, blocked: true });
+  await blockerPeer.take('block_peer');
+
+  // Send a Nearby message from Alma
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Local notes https://coco.plaza', scope: 'nearby' });
+
+  const senderMsg = await alma.take('chat');
+  const nearMsg = await nearPeer.take('chat');
+  for (const msg of [senderMsg, nearMsg]) {
+    assert.equal(msg.id, alma.welcome.self.id);
+    assert.equal(msg.name, 'Alma');
+    assert.equal(msg.text, 'Local notes https://coco.plaza');
+    assert.equal(msg.scope, 'nearby');
+    assert.equal('dm' in msg, false);
+  }
+
+  // Shared 420ms rate limit applies immediately after a Nearby message
+  alma.send({ type: 'chat', text: 'Too fast after nearby', scope: 'room' });
+  const rateLimited = await alma.take('chat_rate_limited');
+  assert.ok(rateLimited.retryAfterMs > 0);
+
+  // DM still takes priority even if scope: 'nearby' is also passed
+  fakeNow += 500;
+  alma.send({
+    type: 'chat',
+    text: 'Direct takes priority',
+    to: nearPeer.welcome.self.id,
+    scope: 'nearby',
+  });
+  const dmSender = await alma.take('chat');
+  const dmRecipient = await nearPeer.take('chat');
+  assert.equal(dmSender.dm, true);
+  assert.equal(dmRecipient.dm, true);
+  assert.equal('scope' in dmRecipient, false);
+
+  // Send an omitted-scope room message as a barrier and verify far/quiet/blocker never received the Nearby message
+  fakeNow += 500;
+  nearPeer.send({ type: 'chat', text: 'Room-wide barrier' });
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    const barrier = await peer.take('chat');
+    assert.equal(barrier.text, 'Room-wide barrier');
+    assert.equal(
+      peer.inbox.filter((p) => p.type === 'chat' && p.text === 'Local notes https://coco.plaza')
+        .length,
+      0,
+      'ineligible peer must not receive nearby chat',
+    );
+  }
+
+  // Late joiner must see only the room message in chatHistory, never Nearby messages
+  const lateJoiner = await connect(origin, 'Mateo');
+  assert.equal(lateJoiner.welcome.history.length, 1);
+  assert.equal(lateJoiner.welcome.history[0].text, 'Room-wide barrier');
+  assert.equal('scope' in lateJoiner.welcome.history[0], false);
+});

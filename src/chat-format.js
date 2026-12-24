@@ -137,7 +137,17 @@ export function renderChatTokens(tokens, doc = document) {
 }
 
 export function populateChatLine(line, payload, ctx) {
-  const { id, name, color, text, timestamp, dm = false, toName, isRemoteLive = false } = payload;
+  const {
+    id,
+    name,
+    color,
+    text,
+    timestamp,
+    dm = false,
+    toName,
+    scope = 'room',
+    isRemoteLive = false,
+  } = payload;
   const {
     selfId,
     selfName = '',
@@ -153,6 +163,7 @@ export function populateChatLine(line, payload, ctx) {
   line.replaceChildren();
   line.className = '';
   delete line.dataset.dm;
+  delete line.dataset.scope;
 
   const timeEl = doc.createElement('time');
   timeEl.className = 'chat-time';
@@ -178,6 +189,13 @@ export function populateChatLine(line, payload, ctx) {
       badge.dataset.dmDir = 'in';
       badge.textContent = t('chat.dmBadgeFrom');
     }
+    contentContainer.append(badge);
+  } else if (scope === 'nearby') {
+    line.classList.add('chat-nearby');
+    line.dataset.scope = 'nearby';
+    const badge = doc.createElement('span');
+    badge.className = 'chat-nearby-badge';
+    badge.textContent = t('chat.nearbyBadge');
     contentContainer.append(badge);
   }
 
@@ -240,6 +258,9 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
       badge.dataset.dmDir === 'out'
         ? t('chat.dmBadgeTo', { name: badge.dataset.dmPeer ?? '' })
         : t('chat.dmBadgeFrom');
+  }
+  for (const badge of chatLog.querySelectorAll('.chat-nearby-badge')) {
+    badge.textContent = t('chat.nearbyBadge');
   }
   for (const replyBtn of chatLog.querySelectorAll('.chat-reply-btn')) {
     const peerName = replyBtn.dataset.dmSenderName ?? '';

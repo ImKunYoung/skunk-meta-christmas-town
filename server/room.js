@@ -1146,6 +1146,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         peer.chatAt = now;
+        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
         const entry = {
           id: peer.player.id,
           name: peer.player.name,
@@ -1153,6 +1154,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
           text: line,
           ts: Date.now(),
         };
+        if (scope === 'nearby') {
+          const payload = JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' });
+          send(socket, payload);
+          for (const [target, listener] of players) {
+            if (
+              target === socket ||
+              target.readyState !== WebSocket.OPEN ||
+              listener.player.quietMode ||
+              listener.blockedIds.has(peer.player.id)
+            )
+              continue;
+            const volume = voiceVolume(
+              peer.player,
+              listener.player,
+              peer.player.floor - listener.player.floor,
+            );
+            if (volume > 0) send(target, payload);
+          }
+          return;
+        }
         chatHistory.push(entry);
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
