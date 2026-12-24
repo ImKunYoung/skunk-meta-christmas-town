@@ -19,6 +19,16 @@ export const WHEEL_LINE_HEIGHT_PX = 16;
 export const WHEEL_PAGE_HEIGHT_PX = 480;
 export const CAMERA_ZOOM_STEP_PER_PX = 0.0045;
 
+export const PHOTO_FOV_MIN = 30;
+export const PHOTO_FOV_MAX = 85;
+export const PHOTO_FOV_DEFAULT = 65;
+
+export function clampPhotoFov(fov) {
+  const numeric = Number(fov);
+  if (!Number.isFinite(numeric)) return PHOTO_FOV_DEFAULT;
+  return Math.min(PHOTO_FOV_MAX, Math.max(PHOTO_FOV_MIN, Math.round(numeric)));
+}
+
 export function clampCameraZoomDistance(value) {
   if (
     value === null ||
