@@ -514,12 +514,14 @@ export function createCocoAudio() {
   let npcBus = null;
   let sfxBus = null;
   let alertBus = null;
-  let reverbSend = null;
+  let bgmReverbSend = null;
+  let sfxReverbSend = null;
   let noiseBuffer = null;
   let muted = false;
   let lastActive = false;
   const stateListeners = new Set();
   let musicVolume = 1;
+  let sfxVolume = 1;
   let selectedOutputDeviceId = '';
   let appliedOutputDeviceId = '';
 
@@ -540,9 +542,9 @@ export function createCocoAudio() {
     return () => stateListeners.delete(listener);
   }
 
-  function clampVolume(level) {
+  function clampVolume(level, fallback) {
     const num = Number(level);
-    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : musicVolume;
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
   }
 
   // Per-theme smooth crossfade state (all 8 themes, starting silent until near a speaker)
@@ -670,31 +672,35 @@ export function createCocoAudio() {
       comp.release.value = 0.18;
 
       master = ctx.createGain();
-      master.gain.value = muted ? 0.0 : 0.85 * musicVolume;
+      master.gain.value = 0.85;
       master.connect(comp).connect(ctx.destination);
 
       bgmBus = ctx.createGain();
-      bgmBus.gain.value = 0.34; // pleasant lush park background music level
+      bgmBus.gain.value = muted ? 0.0 : 0.34 * musicVolume; // pleasant lush park background music level
       bgmBus.connect(master);
 
       npcBus = ctx.createGain();
-      npcBus.gain.value = 0.56; // clear spatial street musicians & character ambience
+      npcBus.gain.value = 0.56 * sfxVolume; // clear spatial street musicians & character ambience
       npcBus.connect(master);
 
       sfxBus = ctx.createGain();
-      sfxBus.gain.value = 0.72; // footsteps + gentle chimes
+      sfxBus.gain.value = 0.72 * sfxVolume; // footsteps + gentle chimes
       sfxBus.connect(master);
 
       alertBus = ctx.createGain();
       alertBus.gain.value = 0.72; // chat alert chimes bypass park music mute
       alertBus.connect(comp);
 
-      // Warm open-air theme-park reverb bus
+      // Warm open-air theme-park reverb bus with separate pre-convolver music & SFX sends
       const convolver = ctx.createConvolver();
       convolver.buffer = createParkReverbImpulse(ctx);
-      reverbSend = ctx.createGain();
-      reverbSend.gain.value = 0.34;
-      reverbSend.connect(convolver).connect(master);
+      convolver.connect(master);
+      bgmReverbSend = ctx.createGain();
+      bgmReverbSend.gain.value = muted ? 0.0 : 0.34 * musicVolume;
+      bgmReverbSend.connect(convolver);
+      sfxReverbSend = ctx.createGain();
+      sfxReverbSend.gain.value = 0.34 * sfxVolume;
+      sfxReverbSend.connect(convolver);
 
       noiseBuffer = createNoiseBuffer(ctx, 1.2);
       const now = ctx.currentTime + 0.05;
@@ -714,11 +720,12 @@ export function createCocoAudio() {
     if (!ctx) return null;
     reclaimStaleLeases(ctx.currentTime);
 
+    const targetReverbSend = bus === bgmBus ? bgmReverbSend : sfxReverbSend;
     const pool = freePools.get(bus);
     let lease = pool && pool.length > 0 ? pool.pop() : null;
     if (!lease) {
       const panner = ctx.createStereoPanner();
-      const send = reverbSend ? ctx.createGain() : null;
+      const send = targetReverbSend ? ctx.createGain() : null;
       lease = {
         bus,
         panner,
@@ -739,8 +746,8 @@ export function createCocoAudio() {
     }
     if (!lease.connected) {
       lease.panner.connect(bus);
-      if (lease.send && reverbSend) {
-        lease.panner.connect(lease.send).connect(reverbSend);
+      if (lease.send && targetReverbSend) {
+        lease.panner.connect(lease.send).connect(targetReverbSend);
       }
       lease.connected = true;
     }
@@ -1296,7 +1303,7 @@ export function createCocoAudio() {
   // SOFT SURFACE-AWARE PLAYER FOOTSTEPS ("발자국 소리 작게 낫으면 좋겠어 내가 걸을때")
   // --------------------------------------------------------------------------
   function playFootstep(placeName = '', running = false) {
-    if (muted || !ctx || ctx.state !== 'running' || !noiseBuffer) return;
+    if (sfxVolume <= 0 || !ctx || ctx.state !== 'running' || !noiseBuffer) return;
     const now = ctx.currentTime;
     const surf = classifySurface(placeName);
     footLeft = !footLeft;
@@ -1348,7 +1355,7 @@ export function createCocoAudio() {
   // MAIN FRAME UPDATE: SPATIAL INVISIBLE SPEAKERS + NPC PROXIMITY SCHEDULING
   // --------------------------------------------------------------------------
   function update(dt, listener, agents) {
-    if (ctx?.state !== 'running' || muted || !listener) return;
+    if (ctx?.state !== 'running' || !listener) return;
     const now = ctx.currentTime;
     reclaimStaleLeases(now);
 
@@ -1361,6 +1368,7 @@ export function createCocoAudio() {
     activeSpeakerName = activeSpeaker;
     activeThemeName = activeTheme;
 
+    const musicAudible = !muted && musicVolume > 0;
     for (const [key, st] of Object.entries(themeState)) {
       const match = top2.find(([k]) => k === key);
       if (match && totalW > 0.001) {
@@ -1380,14 +1388,18 @@ export function createCocoAudio() {
       const stepDur = (60 / THEMES[key].bpm) * 0.5;
       if (st.nextTime < now - 0.15) st.nextTime = now + 0.04;
       while (st.nextTime < now + 0.14) {
-        scheduleThemeStep(key, st, st.nextTime);
+        if (musicAudible) {
+          scheduleThemeStep(key, st, st.nextTime);
+        }
         st.step = (st.step + 1) % THEMES[key].steps;
         st.nextTime += stepDur;
       }
     }
 
     // 2. Update Proximity NPC Instrument & Ambient Character Audio!
-    updateNpcs(listener, agents, now);
+    if (sfxVolume > 0) {
+      updateNpcs(listener, agents, now);
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1399,8 +1411,9 @@ export function createCocoAudio() {
     step = 0.068,
     dur = 0.85,
   ) {
+    if (sfxVolume <= 0) return;
     const c = ensureContext();
-    if (!c || muted) return;
+    if (!c) return;
     const now = c.currentTime + 0.01;
     const dest = makePannedDest(sfxBus, 0, 0.35);
     notes.forEach((freq, i) => {
@@ -1490,19 +1503,33 @@ export function createCocoAudio() {
 
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
-    if (master && ctx) {
-      master.gain.setTargetAtTime(muted ? 0.0 : 0.85 * musicVolume, ctx.currentTime, 0.05);
+    if (ctx) {
+      const targetBgm = muted ? 0.0 : 0.34 * musicVolume;
+      bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
+      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
     notifyStateChange();
     return muted;
   }
 
   function setMusicVolume(level) {
-    musicVolume = clampVolume(level);
-    if (master && ctx && !muted) {
-      master.gain.setTargetAtTime(0.85 * musicVolume, ctx.currentTime, 0.05);
+    musicVolume = clampVolume(level, musicVolume);
+    if (ctx && !muted) {
+      const targetBgm = 0.34 * musicVolume;
+      bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
+      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
     return musicVolume;
+  }
+
+  function setSfxVolume(level) {
+    sfxVolume = clampVolume(level, sfxVolume);
+    if (ctx) {
+      sfxBus?.gain.setTargetAtTime(0.72 * sfxVolume, ctx.currentTime, 0.05);
+      npcBus?.gain.setTargetAtTime(0.56 * sfxVolume, ctx.currentTime, 0.05);
+      sfxReverbSend?.gain.setTargetAtTime(0.34 * sfxVolume, ctx.currentTime, 0.05);
+    }
+    return sfxVolume;
   }
 
   function toggleMute() {
@@ -1552,6 +1579,7 @@ export function createCocoAudio() {
     setOutputDevice,
     setMuted,
     setMusicVolume,
+    setSfxVolume,
     toggleMute,
     onStateChange,
     get supportsOutputDevice() {
@@ -1568,6 +1596,9 @@ export function createCocoAudio() {
     },
     get musicVolume() {
       return musicVolume;
+    },
+    get sfxVolume() {
+      return sfxVolume;
     },
     get activeSpeaker() {
       return activeSpeakerName;

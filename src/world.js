@@ -7,14 +7,17 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   benches as benchDefs,
+  canStand,
   clipCameraSegment,
   doorwayCount,
   events as eventDefs,
+  floorAt,
   npcs as npcDefs,
   spots as spotDefs,
 } from '../shared/navigation.js';
 import {
   clampLookSensitivity,
+  clampPhotoFov,
   computeLookDelta,
   DEFAULT_CAMERA_ZOOM_DISTANCE,
   DEFAULT_INVERT_Y,
@@ -1303,6 +1306,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let localAvatar = null;
   let cameraMode = 'first-person';
   let selfieOrbit = false;
+  let photoFov = null;
   let cameraBlend = 0;
   let targetZoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
   let zoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
@@ -1312,6 +1316,40 @@ export function createWorld(canvas, names, initialGraphics) {
   const accentGoal = new THREE.Vector3();
 
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let groundRing = null;
+  let groundRingPromise = null;
+  let pickGroundPointFn = null;
+  let groundRingState = {
+    hover: null,
+    target: null,
+    reducedMotion: false,
+  };
+  const emptyGroundRingState = () => ({
+    hoverVisible: false,
+    targetVisible: false,
+    running: false,
+    reducedMotion: groundRingState.reducedMotion,
+    rippleScale: 1,
+    chevronY: 0.42,
+    target: groundRingState.target ? { ...groundRingState.target } : null,
+    hover: groundRingState.hover ? { ...groundRingState.hover } : null,
+  });
+  function ensureGroundRing() {
+    if ((groundRing && pickGroundPointFn) || groundRingPromise) return;
+    groundRingPromise = Promise.all([import('./ground-ring.js'), import('./click-to-move.js')])
+      .then(([{ createGroundRing }, { pickGroundPoint }]) => {
+        if (!groundRing) {
+          groundRing = createGroundRing();
+          scene.add(groundRing.group);
+        }
+        pickGroundPointFn = pickGroundPoint;
+      })
+      .catch(() => {
+        groundRingPromise = null;
+      });
+  }
   let postProcessing = null;
   const actors = createCharacterSystem(scene, names);
   let width = 1;
@@ -1416,6 +1454,9 @@ export function createWorld(canvas, names, initialGraphics) {
     get selfieOrbit() {
       return selfieOrbit;
     },
+    get photoFov() {
+      return photoFov;
+    },
     get transit() {
       return transitSystem;
     },
@@ -1487,6 +1528,14 @@ export function createWorld(canvas, names, initialGraphics) {
     toggleSelfieOrbit() {
       return this.setSelfieOrbit(!selfieOrbit);
     },
+    setPhotoFov(fov) {
+      photoFov = clampPhotoFov(fov);
+      return photoFov;
+    },
+    resetPhotoFov() {
+      photoFov = null;
+      return FIRST_PERSON_FOV;
+    },
     setRiding(active) {
       riding = Boolean(active);
     },
@@ -1497,6 +1546,7 @@ export function createWorld(canvas, names, initialGraphics) {
       localAvatar?.dispose();
       localAvatar = player ? createCharacter(scene, names, player) : null;
       localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      if (player) ensureGroundRing();
     },
     triggerLocalEmote(emote) {
       localAvatar?.triggerEmote(emote);
@@ -1532,6 +1582,46 @@ export function createWorld(canvas, names, initialGraphics) {
       return getVoiceRangeHaloState();
     },
     getVoiceRangeHaloState,
+    pickGround(clientX, clientY) {
+      if (contextLost) return null;
+      if (!pickGroundPointFn) {
+        ensureGroundRing();
+        return null;
+      }
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      pointerNdc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(pointerNdc, camera);
+      return pickGroundPointFn({
+        origin: raycaster.ray.origin,
+        direction: raycaster.ray.direction,
+        floorAt,
+        canStand,
+        clipCameraSegment,
+      });
+    },
+    setGroundRing({ hover, target, reducedMotion } = {}) {
+      if (hover !== undefined) groundRingState.hover = hover ? { ...hover } : null;
+      if (target !== undefined) groundRingState.target = target ? { ...target } : null;
+      if (reducedMotion !== undefined) groundRingState.reducedMotion = Boolean(reducedMotion);
+      if (groundRingState.hover || groundRingState.target) {
+        ensureGroundRing();
+      } else if (groundRing) {
+        groundRing.update({
+          hover: null,
+          target: null,
+          reducedMotion: groundRingState.reducedMotion,
+        });
+      }
+      return groundRing ? groundRing.getState() : emptyGroundRingState();
+    },
+    getGroundRingState() {
+      return groundRing ? groundRing.getState() : emptyGroundRingState();
+    },
     captureFrame() {
       if (contextLost) return Promise.resolve(null);
       renderer.info.reset();
@@ -1694,6 +1784,16 @@ export function createWorld(canvas, names, initialGraphics) {
         standby: false,
         reducedMotion: voiceRangeState.reducedMotion,
       });
+      groundRingState = {
+        ...groundRingState,
+        hover: null,
+        target: null,
+      };
+      groundRing?.update({
+        hover: null,
+        target: null,
+        reducedMotion: groundRingState.reducedMotion,
+      });
       yaw = 0;
       pitch = START_PITCH;
       sitting = false;
@@ -1702,6 +1802,7 @@ export function createWorld(canvas, names, initialGraphics) {
       targetMood = 'outdoor';
       armDistance = 0;
       selfieOrbit = false;
+      photoFov = null;
       if (!preserveCameraMode) {
         cameraMode = 'first-person';
         cameraBlend = 0;
@@ -1762,7 +1863,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
-      const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
+      const fov = player ? (photoFov ?? FIRST_PERSON_FOV) : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
@@ -1921,6 +2022,13 @@ export function createWorld(canvas, names, initialGraphics) {
         standby: voiceRangeState.micState === 'standby',
         ambientTime,
         reducedMotion: voiceRangeState.reducedMotion || ambientDt === 0,
+      });
+      groundRing?.update({
+        hover: player ? groundRingState.hover : null,
+        target: player ? groundRingState.target : null,
+        cameraPosition: camera.position,
+        ambientTime,
+        reducedMotion: groundRingState.reducedMotion || ambientDt === 0,
       });
       actors.animate(camera, width, height, dt);
       renderer.info.reset();
