@@ -4147,10 +4147,11 @@ function scheduleRosterRefresh() {
   }
 }
 
-function updatePresence({ syncMap = true } = {}) {
+function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
   if (!self) return;
   const currentLocale = getLocale();
   const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== currentLocale;
+  const shouldRefreshRows = refreshStaticLabels || refreshExisting;
   lastRosterLocale = currentLocale;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
@@ -4169,8 +4170,11 @@ function updatePresence({ syncMap = true } = {}) {
     selfRow = visitorRow(self, true);
     rosterRows.set(self.id, selfRow);
     roster.prepend(selfRow.item);
-  } else if (refreshStaticLabels) {
+  } else if (shouldRefreshRows) {
     selfRow.nameEl.textContent = `${self.name}${t('hud.youSuffix')}`;
+    if (selfRow.dot && self.color) {
+      selfRow.dot.style.setProperty('--avatar-color', self.color);
+    }
     updateRosterRowArea(self, true);
     updateRosterRowVoice(selfRow, self);
     updateRosterRowPresence(selfRow, self);
@@ -4182,14 +4186,17 @@ function updatePresence({ syncMap = true } = {}) {
       row = visitorRow(player, false);
       rosterRows.set(player.id, row);
       roster.append(row.item);
-    } else if (refreshStaticLabels) {
+    } else if (shouldRefreshRows) {
       row.nameEl.textContent = player.name;
+      if (row.dot && player.color) {
+        row.dot.style.setProperty('--avatar-color', player.color);
+      }
       updateRosterRowArea(player, false);
       updateRosterRowVoice(row, player);
       updateRosterRowPresence(row, player);
     }
   }
-  if (refreshStaticLabels) {
+  if (shouldRefreshRows) {
     rosterAreasDirty = false;
   }
   applyRosterFilter();
@@ -5006,7 +5013,7 @@ function arrive(packet, options = false) {
     }
   }
   lookController.syncPitch();
-  updatePresence();
+  updatePresence({ refreshExisting: isReconnect });
   updatePlace();
   void ensureDistrictMap();
   districtMap?.syncProgress();
