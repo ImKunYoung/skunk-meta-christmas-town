@@ -180,6 +180,50 @@ function buildPrunedDistrictAsset() {
   };
 }
 
+const INLINE_PHRASING_TAGS = new Set([
+  'a',
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'label',
+  'mark',
+  'q',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+]);
+
+function minifyHtml(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/(<\/([a-zA-Z0-9-]+)>)\s*\r?\n\s*(?=<([a-zA-Z0-9-]+)\b)/g, (match, close, t1, t2) =>
+      INLINE_PHRASING_TAGS.has(t1.toLowerCase()) && INLINE_PHRASING_TAGS.has(t2.toLowerCase())
+        ? `${close} `
+        : match,
+    )
+    .replace(/>\s*\r?\n\s*</g, '><')
+    .replace(/<[^>]+>/g, (tag) => tag.replace(/\s*\r?\n\s*/g, ' ').replace(/\s+(\/?>)/g, '$1'))
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .trim();
+}
+
 function districtClientPlugin() {
   let command = 'serve';
   let base = '/';
@@ -265,16 +309,12 @@ function districtClientPlugin() {
           emittedAsset?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
-        return preloadFileNames.map((fileName) => ({
-          tag: 'link',
-          attrs: {
-            rel: 'preload',
-            href: `${base}${fileName}`,
-            as: 'fetch',
-            crossorigin: 'anonymous',
-          },
-          injectTo: 'head',
-        }));
+        const headLinks = preloadFileNames.map(
+          (fileName) =>
+            `<link rel="preload" href="${base}${fileName}" as="fetch" crossorigin="anonymous">`,
+        );
+        const withPreloads = html.replace('</head>', `${headLinks.join('')}</head>`);
+        return minifyHtml(withPreloads);
       },
     },
   };

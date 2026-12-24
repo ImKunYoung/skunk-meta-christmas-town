@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const styleCss = [
+  '../src/style.css',
+  '../src/district-map-modal.css',
+  '../src/controls-help-modal.css',
+  '../src/photo-mode.css',
+]
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
 
 function extractCoarseBlocks(css) {
   const matches = [...css.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g)];

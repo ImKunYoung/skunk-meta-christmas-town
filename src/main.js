@@ -176,7 +176,7 @@ const statusPickerButtons = statusPicker
   : [];
 const locationLabel = get('location');
 const mapToggle = get('map-toggle');
-const districtMapModal = get('district-map-modal');
+let districtMapModal = null;
 const mapMarker = get('map-marker');
 const mapAim = get('map-aim');
 const routeCard = get('route-card');
@@ -275,13 +275,6 @@ const settingsPanelGeneral = get('settings-panel-general');
 const settingsPanelAudio = get('settings-panel-audio');
 const settingsPanelDisplay = get('settings-panel-display');
 const controlsHelpToggle = get('controls-help-toggle');
-const controlsHelpModal = get('controls-help-modal');
-const controlsHelpBackdrop = get('controls-help-backdrop');
-const controlsHelpClose = get('controls-help-close');
-const controlsTabKeyboard = get('controls-tab-keyboard');
-const controlsTabTouch = get('controls-tab-touch');
-const controlsPanelKeyboard = get('controls-panel-keyboard');
-const controlsPanelTouch = get('controls-panel-touch');
 const micModeSelect = get('mic-mode');
 const micDeviceSelect = get('mic-device');
 const micTestToggle = get('mic-test-toggle');
@@ -743,12 +736,32 @@ let photoCapturing = false;
 let photoTimerEnabled = false;
 let photoZoomFov = PHOTO_FOV_DEFAULT;
 let photoModulePromise = null;
+let photoStyleLoaded = false;
+let photoStylePromise = null;
+let pendingPhotoOpen = null;
 let photoCountdownTimer = null;
 let photoCaptureToken = 0;
+let controlsHelp = null;
+let controlsHelpPromise = null;
+let pendingControlsHelpOpen = null;
+let appliedStaticLocale = 'en';
 
 function loadPhotoModule() {
   photoModulePromise ??= import('./photo.js');
   return photoModulePromise;
+}
+
+function loadPhotoStyle() {
+  if (photoStyleLoaded) return Promise.resolve();
+  photoStylePromise ??= import('./photo-mode.css')
+    .then(() => {
+      photoStyleLoaded = true;
+    })
+    .catch((error) => {
+      photoStylePromise = null;
+      console.error('Could not load photo mode styles:', error);
+    });
+  return photoStylePromise;
 }
 let wayfinding = null;
 let wayfindingPromise = null;
@@ -1082,22 +1095,46 @@ function updateLocaleButtons() {
   }
 }
 
-function applyLocale() {
-  document.title = t('doc.title');
-  for (const el of document.querySelectorAll('[data-i18n]')) {
+function applyStaticLocale(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) {
     el.textContent = t(el.dataset.i18n);
   }
-  for (const el of document.querySelectorAll('[data-i18n-html]')) {
+  for (const el of root.querySelectorAll('[data-i18n-html]')) {
     el.innerHTML = t(el.dataset.i18nHtml);
   }
-  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   }
-  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
+  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
-  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+  for (const el of root.querySelectorAll('[data-i18n-title]')) {
     el.title = t(el.dataset.i18nTitle);
+  }
+}
+
+function refreshDistrictLocale() {
+  if (self) {
+    place = undefined;
+    updatePlace();
+    if (world) checkInteractions();
+  } else {
+    const start = localizeRegion('Marigold Bridge');
+    locationLabel.textContent = start.location;
+    routeName.textContent = start.caption;
+  }
+  districtMap?.refreshLocale?.();
+  world?.refreshLocale?.();
+  updateInvitePreview();
+}
+
+function applyLocale() {
+  const locale = getLocale();
+  const staticLocaleKey = hasLocaleMessages(locale) ? locale : 'en';
+  document.title = t('doc.title');
+  if (staticLocaleKey !== appliedStaticLocale) {
+    applyStaticLocale(document);
+    appliedStaticLocale = staticLocaleKey;
   }
   if (micDeviceSelect.options[0]?.value === '') {
     micDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -2303,7 +2340,24 @@ function updatePhotoUI() {
 }
 
 function setPhotoMode(active, options = {}) {
-  return photoModeController.setActive(active, options);
+  if (!active) {
+    pendingPhotoOpen = null;
+    return photoModeController.setActive(false, options);
+  }
+  if (!self) return false;
+  if (photoStyleLoaded) {
+    return photoModeController.setActive(true, options);
+  }
+  pendingPhotoOpen = options;
+  void Promise.all([loadPhotoStyle(), loadPhotoModule()]).then(() => {
+    if (pendingPhotoOpen === null) return;
+    const openOptions = pendingPhotoOpen;
+    pendingPhotoOpen = null;
+    if (self) {
+      photoModeController.setActive(true, openOptions);
+    }
+  });
+  return true;
 }
 
 function toggleCameraView() {
@@ -3130,8 +3184,16 @@ function ensureDistrictMap() {
   }
   if (districtMap) return Promise.resolve(districtMap);
   if (!districtMapPromise) {
-    districtMapPromise = import('./district-map.js')
-      .then(({ createDistrictMap }) => {
+    districtMapPromise = Promise.all([
+      import('./district-map-modal.css'),
+      import('./district-map.js'),
+    ])
+      .then(([, { createDistrictMap, mountDistrictMapModal }]) => {
+        districtMapModal = mountDistrictMapModal(hud);
+        districtMapOverlay.element = districtMapModal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(districtMapModal);
+        }
         districtMap = createDistrictMap({
           getSelf: () => self,
           getOthers: () => others,
@@ -3168,7 +3230,6 @@ function ensureDistrictMap() {
         if (pendingMapOpen !== null) {
           const openOptions = pendingMapOpen;
           pendingMapOpen = null;
-          districtMapModal.hidden = true;
           if (self) {
             districtMap.open(openOptions);
           }
@@ -3179,7 +3240,7 @@ function ensureDistrictMap() {
         districtMapPromise = null;
         if (pendingMapOpen !== null) {
           pendingMapOpen = null;
-          districtMapModal.hidden = true;
+          if (districtMapModal) districtMapModal.hidden = true;
         }
         console.error('Could not load district map:', error);
         return null;
@@ -3330,8 +3391,8 @@ overlayManager.register('nav-pad', {
   },
 });
 
-overlayManager.register('district-map', {
-  element: districtMapModal,
+const districtMapOverlay = overlayManager.register('district-map', {
+  element: null,
   trigger: mapToggle,
   triggers: [mapToggle, routeCard],
   pausesWorldRender: true,
@@ -3341,7 +3402,6 @@ overlayManager.register('district-map', {
       districtMap.open(options);
     } else if (self) {
       pendingMapOpen = options ?? {};
-      districtMapModal.hidden = false;
       clearInput();
       void ensureDistrictMap();
     }
@@ -3350,43 +3410,76 @@ overlayManager.register('district-map', {
     pendingMapOpen = null;
     if (districtMap) {
       districtMap.close(options);
-    } else {
+    } else if (districtMapModal) {
       districtMapModal.hidden = true;
     }
   },
 });
 
-function setControlsHelpTab(tab) {
-  const isTouch = tab === 'touch';
-  controlsTabKeyboard.classList.toggle('is-active', !isTouch);
-  controlsTabKeyboard.setAttribute('aria-selected', String(!isTouch));
-  controlsTabKeyboard.tabIndex = isTouch ? -1 : 0;
-  controlsTabTouch.classList.toggle('is-active', isTouch);
-  controlsTabTouch.setAttribute('aria-selected', String(isTouch));
-  controlsTabTouch.tabIndex = isTouch ? 0 : -1;
-  controlsPanelKeyboard.hidden = isTouch;
-  controlsPanelTouch.hidden = !isTouch;
-}
-
 function isControlsHelpOpen() {
-  return Boolean(controlsHelpModal && !controlsHelpModal.hidden);
+  return Boolean(
+    (controlsHelp?.modal && !controlsHelp.modal.hidden) || pendingControlsHelpOpen !== null,
+  );
 }
 
-overlayManager.register('controls-help', {
-  element: controlsHelpModal,
+function ensureControlsHelp() {
+  if (controlsHelp) return Promise.resolve(controlsHelp);
+  if (!controlsHelpPromise) {
+    controlsHelpPromise = Promise.all([
+      import('./controls-help-modal.css'),
+      import('./controls-help-modal.js'),
+    ])
+      .then(([, { createControlsHelpModal }]) => {
+        controlsHelp = createControlsHelpModal({
+          container: hud,
+          isOpen: isControlsHelpOpen,
+          onClose: (reason) => overlayManager.close('controls-help', { reason }),
+          wireFocusTrap,
+        });
+        controlsHelpOverlay.element = controlsHelp.modal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(controlsHelp.modal);
+        }
+        if (pendingControlsHelpOpen !== null) {
+          const { tab } = pendingControlsHelpOpen;
+          pendingControlsHelpOpen = null;
+          controlsHelp.open(tab);
+          controlsHelpToggle.setAttribute('aria-expanded', 'true');
+        }
+        return controlsHelp;
+      })
+      .catch((error) => {
+        controlsHelpPromise = null;
+        pendingControlsHelpOpen = null;
+        controlsHelpToggle.setAttribute('aria-expanded', 'false');
+        console.error('Could not load controls help:', error);
+        return null;
+      });
+  }
+  return controlsHelpPromise;
+}
+
+const controlsHelpOverlay = overlayManager.register('controls-help', {
+  element: null,
   trigger: audioSettingsSummary,
   triggers: [audioSettingsSummary, controlsHelpToggle],
   pausesWorldRender: true,
   isOpen: isControlsHelpOpen,
   open: ({ tab } = {}) => {
     clearInput();
-    setControlsHelpTab(tab ?? (coarsePointer.matches ? 'touch' : 'keyboard'));
-    controlsHelpModal.hidden = false;
-    controlsHelpToggle.setAttribute('aria-expanded', 'true');
-    controlsHelpClose.focus({ preventScroll: true });
+    const resolvedTab = tab ?? (coarsePointer.matches ? 'touch' : 'keyboard');
+    if (controlsHelp) {
+      controlsHelp.open(resolvedTab);
+      controlsHelpToggle.setAttribute('aria-expanded', 'true');
+    } else {
+      pendingControlsHelpOpen = { tab: resolvedTab };
+      controlsHelpToggle.setAttribute('aria-expanded', 'true');
+      void ensureControlsHelp();
+    }
   },
   close: () => {
-    controlsHelpModal.hidden = true;
+    pendingControlsHelpOpen = null;
+    if (controlsHelp) controlsHelp.close();
     controlsHelpToggle.setAttribute('aria-expanded', 'false');
   },
 });
@@ -3395,25 +3488,6 @@ controlsHelpToggle.addEventListener('click', (event) => {
   event.stopPropagation();
   overlayManager.open('controls-help', { opener: audioSettingsSummary });
 });
-controlsHelpClose.addEventListener('click', (event) => {
-  const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-  overlayManager.close('controls-help', { reason });
-});
-controlsHelpBackdrop.addEventListener('click', () => {
-  overlayManager.close('controls-help', { reason: 'pointer' });
-});
-controlsTabKeyboard.addEventListener('click', () => setControlsHelpTab('keyboard'));
-controlsTabTouch.addEventListener('click', () => setControlsHelpTab('touch'));
-for (const tabBtn of [controlsTabKeyboard, controlsTabTouch]) {
-  tabBtn.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    const nextTab = tabBtn === controlsTabKeyboard ? 'touch' : 'keyboard';
-    setControlsHelpTab(nextTab);
-    (nextTab === 'touch' ? controlsTabTouch : controlsTabKeyboard).focus({ preventScroll: true });
-  });
-}
-wireFocusTrap(controlsHelpModal, { isOpen: isControlsHelpOpen });
 
 document.addEventListener('pointerdown', (event) => {
   if (!self) return;
@@ -3423,11 +3497,6 @@ document.addEventListener('pointerdown', (event) => {
 routeCard.addEventListener('click', () =>
   overlayManager.open('district-map', { opener: mapToggle }),
 );
-get('district-map-close').addEventListener('click', () => {
-  if (!districtMap && pendingMapOpen !== null) {
-    overlayManager.close('district-map', { reason: 'pointer' });
-  }
-});
 
 function areaFor(player, own = false) {
   if (own && riding && place) return place;
@@ -7502,7 +7571,7 @@ async function openDistrict() {
     ).then(async () => {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
-      applyLocale();
+      refreshDistrictLocale();
       const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
       for (const id of saved.spots) discoveredSpots.add(id);
       for (const id of saved.events) triggeredEvents.add(id);
