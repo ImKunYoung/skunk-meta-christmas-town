@@ -401,6 +401,9 @@ function syncMicModeOptionLabel() {
   if (pttOption) pttOption.textContent = label;
   hudSession?.syncMicModeOptionLabel?.(label);
 }
+coarsePointer.addEventListener?.('change', () => {
+  syncMicModeOptionLabel();
+});
 
 function applyLocale() {
   document.title = t('doc.title');

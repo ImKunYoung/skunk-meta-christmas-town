@@ -1700,8 +1700,15 @@ export function createHudSession(bridge) {
     setPrompt(next, nextIdx, count);
   }
 
+  function syncHudMicModeOptionLabel(
+    label = coarsePointer.matches ? t('hud.micModePttTouch') : t('hud.micModePtt'),
+  ) {
+    const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
+    if (pttOption) pttOption.textContent = label;
+  }
+
   coarsePointer.addEventListener?.('change', () => {
-    syncMicModeOptionLabel();
+    syncHudMicModeOptionLabel();
     syncTouchPttUI();
     renderMicStatus();
     if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
@@ -6149,6 +6156,7 @@ export function createHudSession(bridge) {
       silent: SILENT_METRES,
     });
     showMic(micState, micMessage, micMessageKey);
+    syncHudMicModeOptionLabel();
     updateMicHint();
     updateShortcutsUI();
     setChatOpen(!chatBody.hidden);
@@ -6297,10 +6305,7 @@ export function createHudSession(bridge) {
       updateMicHint();
       syncTouchPttUI();
     },
-    syncMicModeOptionLabel(label) {
-      const pttOption = micModeSelect?.querySelector('option[value="ptt"]');
-      if (pttOption) pttOption.textContent = label;
-    },
+    syncMicModeOptionLabel: syncHudMicModeOptionLabel,
     onMotionChanged() {
       syncVoiceRangeHalo();
       if (self && world) checkInteractions();
