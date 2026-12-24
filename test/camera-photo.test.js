@@ -4,7 +4,15 @@ import test from 'node:test';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
 import { createCharacter } from '../src/character.js';
-import { formatPhotoFilename } from '../src/photo.js';
+import {
+  clampPhotoFov,
+  copyOrDownloadPhotoBlob,
+  createPhotoCountdown,
+  formatPhotoFilename,
+  PHOTO_FOV_DEFAULT,
+  PHOTO_FOV_MAX,
+  PHOTO_FOV_MIN,
+} from '../src/photo.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 test('clipCameraSegment returns 1 in open space and clamps before box, OBB, and circle obstacles', () => {
@@ -145,4 +153,156 @@ test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape
     overlayIdx < exitIdx,
     'overlayManager.handleEscape() must run before setPhotoMode(false)',
   );
+});
+
+test('clampPhotoFov clamps values to [30, 85] and world/main reset FOV on Photo Mode exit', async () => {
+  assert.equal(PHOTO_FOV_MIN, 30);
+  assert.equal(PHOTO_FOV_MAX, 85);
+  assert.equal(PHOTO_FOV_DEFAULT, 65);
+  assert.equal(clampPhotoFov(10), 30);
+  assert.equal(clampPhotoFov(30), 30);
+  assert.equal(clampPhotoFov(65), 65);
+  assert.equal(clampPhotoFov(85), 85);
+  assert.equal(clampPhotoFov(120), 85);
+  assert.equal(clampPhotoFov(47.6), 48);
+  assert.equal(clampPhotoFov(Number.NaN), 65);
+  assert.equal(clampPhotoFov('invalid'), 65);
+
+  const [worldSrc, mainSrc] = await Promise.all([
+    readFile(new URL('../src/world.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(worldSrc.includes('setPhotoFov(fov)'), 'world API must expose setPhotoFov(fov)');
+  assert.ok(worldSrc.includes('resetPhotoFov()'), 'world API must expose resetPhotoFov()');
+  assert.match(
+    worldSrc,
+    /const\s+fov\s*=\s*player\s*\?\s*\(photoFov\s*\?\?\s*FIRST_PERSON_FOV\)\s*:\s*VISTA_FOV/,
+    'world.frame() must apply photoFov override when active',
+  );
+  assert.match(
+    mainSrc,
+    /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?if\s*\(!photoMode\)\s*\{[\s\S]*?world\?\.resetPhotoFov\?\.\(\)/,
+    'photoModeController onStateChange must call world.resetPhotoFov() when Photo Mode closes',
+  );
+});
+
+test('createPhotoCountdown ticks 3..1 before capture and cancels cleanly without firing onComplete', () => {
+  const scheduled = [];
+  let nextId = 1;
+  const setTimer = (fn, ms) => {
+    const entry = { id: nextId++, fn, ms, cleared: false };
+    scheduled.push(entry);
+    return entry.id;
+  };
+  const clearTimer = (id) => {
+    const entry = scheduled.find((item) => item.id === id);
+    if (entry) entry.cleared = true;
+  };
+
+  // Full 3-second countdown completes cleanly
+  const ticks = [];
+  let completed = 0;
+  const countdown = createPhotoCountdown({ setTimer, clearTimer });
+  assert.equal(countdown.isRunning(), false);
+
+  countdown.start({
+    onTick: (sec) => ticks.push(sec),
+    onComplete: () => {
+      completed += 1;
+    },
+  });
+  assert.equal(countdown.isRunning(), true);
+  assert.deepEqual(ticks, [3]);
+
+  scheduled[0].fn();
+  assert.deepEqual(ticks, [3, 2]);
+  assert.equal(completed, 0);
+
+  scheduled[1].fn();
+  assert.deepEqual(ticks, [3, 2, 1]);
+  assert.equal(completed, 0);
+
+  scheduled[2].fn();
+  assert.equal(completed, 1);
+  assert.equal(countdown.isRunning(), false);
+  assert.equal(countdown.getRemaining(), 0);
+
+  // Cancellation before completion stops timer and never calls onComplete
+  const cancelTicks = [];
+  let cancelCompleted = 0;
+  const cancelReasons = [];
+  countdown.start({
+    onTick: (sec) => cancelTicks.push(sec),
+    onComplete: () => {
+      cancelCompleted += 1;
+    },
+    onCancel: (reason) => cancelReasons.push(reason),
+  });
+  assert.deepEqual(cancelTicks, [3]);
+  const pendingTimer = scheduled.at(-1);
+  assert.equal(countdown.cancel('exit'), true);
+  assert.equal(countdown.cancel('exit'), false);
+  assert.equal(pendingTimer.cleared, true);
+  assert.equal(countdown.isRunning(), false);
+  assert.deepEqual(cancelReasons, ['exit']);
+
+  // Firing a stale timer callback after cancel must remain a no-op
+  pendingTimer.fn();
+  assert.equal(cancelCompleted, 0);
+  assert.deepEqual(cancelTicks, [3]);
+});
+
+test('copyOrDownloadPhotoBlob writes image/png via ClipboardItem and falls back to download on error or missing API', async () => {
+  const sampleBlob = new Blob(['png-bytes'], { type: 'image/png' });
+  const filename = 'coco-land-of-the-dead-20261223-220000.png';
+
+  // 1. Clipboard write succeeds
+  const writtenItems = [];
+  const downloads = [];
+  class FakeClipboardItem {
+    constructor(data) {
+      this.data = data;
+    }
+  }
+  const okResult = await copyOrDownloadPhotoBlob(sampleBlob, {
+    filename,
+    ClipboardItemCtor: FakeClipboardItem,
+    clipboard: {
+      async write(items) {
+        writtenItems.push(...items);
+      },
+    },
+    downloadBlob: (blob, name) => downloads.push({ blob, name }),
+  });
+  assert.equal(okResult.method, 'clipboard');
+  assert.equal(writtenItems.length, 1);
+  assert.equal(writtenItems[0].data['image/png'], sampleBlob);
+  assert.equal(downloads.length, 0);
+
+  // 2. Clipboard write rejects -> falls back to download
+  const deniedResult = await copyOrDownloadPhotoBlob(sampleBlob, {
+    filename,
+    ClipboardItemCtor: FakeClipboardItem,
+    clipboard: {
+      async write() {
+        throw new Error('NotAllowedError');
+      },
+    },
+    downloadBlob: (blob, name) => downloads.push({ blob, name }),
+  });
+  assert.equal(deniedResult.method, 'download-fallback');
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].blob, sampleBlob);
+  assert.equal(downloads[0].name, filename);
+
+  // 3. ClipboardItem unavailable -> falls back to download
+  const missingResult = await copyOrDownloadPhotoBlob(sampleBlob, {
+    filename,
+    ClipboardItemCtor: undefined,
+    clipboard: undefined,
+    downloadBlob: (blob, name) => downloads.push({ blob, name }),
+  });
+  assert.equal(missingResult.method, 'download-fallback');
+  assert.equal(downloads.length, 2);
 });

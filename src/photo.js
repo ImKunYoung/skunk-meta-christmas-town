@@ -1,3 +1,8 @@
+export const PHOTO_FOV_MIN = 30;
+export const PHOTO_FOV_MAX = 85;
+export const PHOTO_FOV_DEFAULT = 65;
+export const PHOTO_TIMER_SECONDS = 3;
+
 function pad2(n) {
   return String(n).padStart(2, '0');
 }
@@ -10,4 +15,97 @@ export function formatPhotoFilename(date = new Date()) {
   const minutes = pad2(date.getMinutes());
   const seconds = pad2(date.getSeconds());
   return `coco-land-of-the-dead-${year}${month}${day}-${hours}${minutes}${seconds}.png`;
+}
+
+export function clampPhotoFov(fov) {
+  const numeric = Number(fov);
+  if (!Number.isFinite(numeric)) return PHOTO_FOV_DEFAULT;
+  return Math.min(PHOTO_FOV_MAX, Math.max(PHOTO_FOV_MIN, Math.round(numeric)));
+}
+
+export function createPhotoCountdown({
+  seconds = PHOTO_TIMER_SECONDS,
+  intervalMs = 1000,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  let timerId = null;
+  let remaining = 0;
+  let running = false;
+  let activeOnCancel = null;
+
+  function clearPendingTimer() {
+    if (timerId !== null) {
+      clearTimer(timerId);
+      timerId = null;
+    }
+  }
+
+  return {
+    isRunning() {
+      return running;
+    },
+    getRemaining() {
+      return remaining;
+    },
+    start({ onTick, onComplete, onCancel } = {}) {
+      if (running) {
+        this.cancel('restarted');
+      }
+      const totalSeconds = Math.max(1, Math.round(seconds));
+      running = true;
+      remaining = totalSeconds;
+      activeOnCancel = onCancel ?? null;
+      onTick?.(remaining);
+
+      const step = () => {
+        if (!running) return;
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearPendingTimer();
+          running = false;
+          remaining = 0;
+          activeOnCancel = null;
+          onComplete?.();
+          return;
+        }
+        onTick?.(remaining);
+        timerId = setTimer(step, intervalMs);
+      };
+
+      timerId = setTimer(step, intervalMs);
+    },
+    cancel(reason = 'cancelled') {
+      if (!running) return false;
+      clearPendingTimer();
+      running = false;
+      remaining = 0;
+      const notifyCancel = activeOnCancel;
+      activeOnCancel = null;
+      notifyCancel?.(reason);
+      return true;
+    },
+  };
+}
+
+export async function copyOrDownloadPhotoBlob(
+  blob,
+  {
+    filename = formatPhotoFilename(new Date()),
+    clipboard = globalThis.navigator?.clipboard,
+    ClipboardItemCtor = globalThis.ClipboardItem,
+    downloadBlob = null,
+  } = {},
+) {
+  if (blob && typeof clipboard?.write === 'function' && typeof ClipboardItemCtor === 'function') {
+    try {
+      const item = new ClipboardItemCtor({ 'image/png': blob });
+      await clipboard.write([item]);
+      return { method: 'clipboard', filename };
+    } catch {
+      // Fall through to PNG download fallback.
+    }
+  }
+  downloadBlob?.(blob, filename);
+  return { method: 'download-fallback', filename };
 }

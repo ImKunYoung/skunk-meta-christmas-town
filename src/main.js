@@ -76,7 +76,13 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import { formatPhotoFilename } from './photo.js';
+import {
+  clampPhotoFov,
+  copyOrDownloadPhotoBlob,
+  createPhotoCountdown,
+  formatPhotoFilename,
+  PHOTO_FOV_DEFAULT,
+} from './photo.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -184,10 +190,15 @@ const settingsPhotoButton = get('settings-photo-toggle');
 const settingsPhotoLabel = get('settings-photo-label');
 const photoBar = get('photo-bar');
 const photoShutter = get('photo-shutter');
+const photoTimerToggle = get('photo-timer-toggle');
+const photoZoom = get('photo-zoom');
+const photoZoomValue = get('photo-zoom-value');
+const photoCopy = get('photo-copy');
 const photoViewToggle = get('photo-view-toggle');
 const photoViewLabel = get('photo-view-label');
 const photoSelfieToggle = get('photo-selfie-toggle');
 const photoExit = get('photo-exit');
+const photoCountdown = get('photo-countdown');
 const photoFlash = get('photo-flash');
 const chatLog = get('chat-log');
 const chatEmpty = get('chat-empty');
@@ -657,6 +668,9 @@ let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
 let sitting = false;
 let photoMode = false;
 let photoCapturing = false;
+let photoTimerEnabled = false;
+let photoZoomFov = PHOTO_FOV_DEFAULT;
+const photoCountdownTimer = createPhotoCountdown();
 let wayfinding = null;
 let wayfindingPromise = null;
 let gymReps = 0;
@@ -1992,6 +2006,19 @@ function updateCameraUI() {
   photoSelfieToggle.title = t('photo.selfieOrbitAria');
 }
 
+function syncPhotoZoomUI(fov = photoZoomFov) {
+  const clamped = clampPhotoFov(fov);
+  photoZoomFov = clamped;
+  const label = `${clamped}°`;
+  if (photoZoom) {
+    photoZoom.value = String(clamped);
+    photoZoom.setAttribute('aria-valuetext', label);
+  }
+  if (photoZoomValue) {
+    photoZoomValue.textContent = label;
+  }
+}
+
 function updatePhotoUI() {
   const photoAria = t('hud.photoModeAria');
   const photoText = t('hud.photoMode');
@@ -2008,7 +2035,15 @@ function updatePhotoUI() {
     settingsPhotoLabel.textContent = photoText;
   }
   photoBar.hidden = !photoMode;
-  photoShutter.disabled = photoCapturing || Boolean(world?.contextLost);
+  const busy = photoCapturing || photoCountdownTimer.isRunning() || Boolean(world?.contextLost);
+  photoShutter.disabled = busy;
+  if (photoCopy) {
+    photoCopy.disabled = busy;
+  }
+  if (photoTimerToggle) {
+    photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));
+  }
+  syncPhotoZoomUI();
 }
 
 function setPhotoMode(active, options = {}) {
@@ -2044,7 +2079,36 @@ function triggerPhotoFlash() {
   photoFlash.classList.add('is-flashing');
 }
 
-async function takePhoto() {
+function downloadPhotoBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function hidePhotoCountdown() {
+  if (!photoCountdown) return;
+  photoCountdown.hidden = true;
+  photoCountdown.textContent = '';
+}
+
+function cancelPhotoCountdown({ notify = false } = {}) {
+  const cancelled = photoCountdownTimer.cancel('cancelled');
+  hidePhotoCountdown();
+  if (cancelled) {
+    updatePhotoUI();
+    if (notify) {
+      showToast(t('photo.countdownCancelledTitle'), t('photo.countdownCancelledDetail'));
+    }
+  }
+  return cancelled;
+}
+
+async function capturePhotoNow(mode = 'download') {
   if (!self || !world || photoCapturing) return;
   if (world.contextLost) {
     showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
@@ -2063,19 +2127,53 @@ async function takePhoto() {
     }
     triggerPhotoFlash();
     const filename = formatPhotoFilename(new Date());
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (mode === 'copy') {
+      const result = await copyOrDownloadPhotoBlob(blob, {
+        filename,
+        downloadBlob: downloadPhotoBlob,
+      });
+      if (result.method === 'clipboard') {
+        showToast(t('photo.copiedTitle'), t('photo.copiedDetail'));
+      } else {
+        showToast(t('photo.copyFallbackTitle'), t('photo.copyFallbackDetail', { filename }));
+      }
+      return;
+    }
+    downloadPhotoBlob(blob, filename);
     showToast(t('photo.savedTitle'), t('photo.savedDetail', { filename }));
   } finally {
     photoCapturing = false;
     updatePhotoUI();
   }
+}
+
+async function takePhoto(mode = 'download') {
+  if (!self || !world || photoCapturing || photoCountdownTimer.isRunning()) return;
+  if (world.contextLost) {
+    showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
+    return;
+  }
+  if (photoTimerEnabled) {
+    photoCountdownTimer.start({
+      onTick: (remaining) => {
+        if (photoCountdown) {
+          photoCountdown.textContent = String(remaining);
+          photoCountdown.hidden = false;
+        }
+      },
+      onComplete: () => {
+        hidePhotoCountdown();
+        updatePhotoUI();
+        void capturePhotoNow(mode);
+      },
+      onCancel: () => {
+        hidePhotoCountdown();
+      },
+    });
+    updatePhotoUI();
+    return;
+  }
+  await capturePhotoNow(mode);
 }
 
 function showToast(title, detail) {
@@ -2743,16 +2841,22 @@ const photoModeController = createPhotoModeController({
   trigger: photoButton,
   photoBar,
   primaryFocus: photoShutter,
-  fallbackFocus: [photoViewToggle, photoSelfieToggle, photoExit],
+  fallbackFocus: [photoTimerToggle, photoCopy, photoViewToggle, photoSelfieToggle, photoExit],
   overlayManager,
   canEnter: () => Boolean(self),
   focusWorld,
   releaseLook,
   onStateChange: (active) => {
     photoMode = active;
-    if (!photoMode && world?.selfieOrbit) {
-      world.setSelfieOrbit(false);
-      updateCameraUI();
+    if (!photoMode) {
+      cancelPhotoCountdown();
+      photoZoomFov = PHOTO_FOV_DEFAULT;
+      world?.resetPhotoFov?.();
+      syncPhotoZoomUI(PHOTO_FOV_DEFAULT);
+      if (world?.selfieOrbit) {
+        world.setSelfieOrbit(false);
+        updateCameraUI();
+      }
     }
     document.body.classList.toggle('photo-mode', photoMode);
     wayfinding?.setPhotoMode?.(photoMode);
@@ -5194,7 +5298,22 @@ settingsPhotoButton?.addEventListener('click', (event) => {
   });
 });
 photoShutter.addEventListener('click', (event) => {
-  void takePhoto();
+  void takePhoto('download');
+  releaseHudFocus(event);
+});
+photoTimerToggle?.addEventListener('click', (event) => {
+  photoTimerEnabled = !photoTimerEnabled;
+  updatePhotoUI();
+  releaseHudFocus(event);
+});
+photoZoom?.addEventListener('input', () => {
+  const nextFov = world
+    ? world.setPhotoFov(Number(photoZoom.value))
+    : clampPhotoFov(photoZoom.value);
+  syncPhotoZoomUI(nextFov);
+});
+photoCopy?.addEventListener('click', (event) => {
+  void takePhoto('copy');
   releaseHudFocus(event);
 });
 photoViewToggle.addEventListener('click', (event) => {
@@ -5300,6 +5419,11 @@ function handleExtraShortcutKeyDown(event) {
   }
   if (event.key === 'Escape' && photoMode) {
     if (overlayManager.handleEscape()) {
+      event.preventDefault();
+      return true;
+    }
+    if (photoCountdownTimer.isRunning()) {
+      cancelPhotoCountdown({ notify: true });
       event.preventDefault();
       return true;
     }
@@ -5887,6 +6011,7 @@ function pauseRenderLoop() {
     cancelAnimationFrame(rafId);
     rafId = null;
   }
+  cancelPhotoCountdown();
   webglNotice.hidden = false;
   announcer.announceAssertive(t('status.webglPaused'));
   updatePhotoUI();
