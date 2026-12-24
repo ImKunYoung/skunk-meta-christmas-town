@@ -1185,6 +1185,11 @@ function ensureHudRoomSwitcher() {
         formatRoomName,
         findNextOpenOverflowRoom,
         onCancelReconnect: () => reconnect.cancel(),
+        onSwitchFailed: () => {
+          if (self && (!socket || socket.readyState !== WebSocket.OPEN)) {
+            reconnect.handleDisconnect();
+          }
+        },
         onClosePopover: () =>
           overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
         onPromoteSocket: promoteRoomSocket,
@@ -4882,6 +4887,7 @@ function arrive(packet, options = false) {
   setChatEnabled(true);
   const preservedQuietMode = isRoomSwitch ? quietMode : false;
   const preservedMicActive = isRoomSwitch && micState === 'on';
+  const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
   if (isReconnect || isRoomSwitch) {
     resetSessionState({ preserveCameraMode: true });
     if (
@@ -4914,15 +4920,15 @@ function arrive(packet, options = false) {
   }
   self = {
     ...packet.self,
-    status: normalizePresenceStatus(packet.self?.status),
-    afk: Boolean(packet.self?.afk),
+    status: isRoomSwitch ? preservedStatus : normalizePresenceStatus(packet.self?.status),
+    afk: isRoomSwitch ? false : Boolean(packet.self?.afk),
     sitting: Boolean(packet.self?.sitting),
     handRaised: Boolean(packet.self?.handRaised),
   };
   sitting = self.sitting;
+  blockedPeers.clear();
   if (!isRoomSwitch) {
     quietMode = Boolean(self.quietMode);
-    blockedPeers.clear();
   } else {
     quietMode = preservedQuietMode;
     self.quietMode = preservedQuietMode;
@@ -4939,8 +4945,8 @@ function arrive(packet, options = false) {
   if (isRoomSwitch && socket?.readyState === WebSocket.OPEN) {
     if (quietMode) socket.send(JSON.stringify({ type: 'quiet_mode', enabled: true }));
     if (preservedMicActive) socket.send(JSON.stringify({ type: 'mic', enabled: true }));
-    for (const blockedId of blockedPeers) {
-      socket.send(JSON.stringify({ type: 'block_peer', targetId: blockedId, blocked: true }));
+    if (preservedStatus !== 'active') {
+      socket.send(JSON.stringify({ type: 'status', status: preservedStatus, afk: false }));
     }
   }
   voice?.setQuietMode?.(quietMode);
@@ -4954,6 +4960,7 @@ function arrive(packet, options = false) {
     Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
   );
   updateQuietModeUI();
+  updateStatusPickerUI();
   updateRaiseHandUI();
   afkTracker.start();
   updateCameraUI();
@@ -5073,7 +5080,7 @@ function showMic(state, message = '', messageKey = null) {
 }
 
 function disconnectSocket(sendLeave = false) {
-  hudRoomController?.cancelPendingSwitch();
+  hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
   const current = socket;
   socket = undefined;
   closeRoomSocketGracefully(current, sendLeave);

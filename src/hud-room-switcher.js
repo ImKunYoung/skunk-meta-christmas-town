@@ -17,6 +17,7 @@ export function createHudRoomSwitcherController({
   findNextOpenOverflowRoom,
   onSwitchRoom = null,
   onCancelReconnect = null,
+  onSwitchFailed = null,
   onClosePopover = null,
   onPromoteSocket = null,
   onFetchRoomOccupancy = null,
@@ -75,13 +76,17 @@ export function createHudRoomSwitcherController({
     return Boolean(pendingSwitch);
   }
 
-  function cancelPendingSwitch() {
+  function cancelPendingSwitch({ notifyFailure = true } = {}) {
     const pending = pendingSwitch;
     pendingSwitch = null;
+    pending?.cleanup?.();
     if (pending?.socket) {
       closeRoomSocketGracefully(pending.socket, false);
     }
     renderStatus();
+    if (pending && notifyFailure) {
+      onSwitchFailed?.();
+    }
   }
 
   function switchRoom(nextRoomId, { clearCustomInput = false } = {}) {
@@ -117,20 +122,20 @@ export function createHudRoomSwitcherController({
         return false;
       }
     }
-    cancelPendingSwitch();
+    cancelPendingSwitch({ notifyFailure: false });
     onCancelReconnect?.();
     switchTokenSeq += 1;
     const token = switchTokenSeq;
     const connection = openRoomWebSocket(normalized);
-    pendingSwitch = { targetRoomId: normalized, socket: connection, token };
-    renderStatus();
-
-    const isPending = () => pendingSwitch?.token === token && pendingSwitch.socket === connection;
     const cleanup = () => {
       connection.removeEventListener('open', onOpen);
       connection.removeEventListener('close', onClose);
       connection.removeEventListener('message', onMessage);
     };
+    pendingSwitch = { targetRoomId: normalized, socket: connection, token, cleanup };
+    renderStatus();
+
+    const isPending = () => pendingSwitch?.token === token && pendingSwitch.socket === connection;
     const fail = (rawMessage = null) => {
       cleanup();
       pendingSwitch = null;
@@ -138,6 +143,7 @@ export function createHudRoomSwitcherController({
       renderStatus();
       if (switcherEl?.open) onFetchRoomOccupancy?.();
       else onShowToast?.(t('room.switchSummary'), rawMessage || t('room.switchFailed'));
+      onSwitchFailed?.();
     };
     const onOpen = () => {
       if (!isPending()) {
@@ -158,6 +164,7 @@ export function createHudRoomSwitcherController({
         pendingSwitch = null;
         onPromoteSocket?.(connection, normalized, packet);
       } else if (packet.type === 'error') {
+        cleanup();
         connection.close();
         fail(packet.message || null);
       }
