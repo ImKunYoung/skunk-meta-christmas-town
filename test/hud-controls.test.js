@@ -9,7 +9,7 @@ import {
   createSoloBannerController,
   syncToggleButton,
 } from '../src/hud-controls.js';
-import { t } from '../src/i18n-core.js';
+import { t } from '../src/i18n.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();

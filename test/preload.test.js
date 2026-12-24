@@ -41,13 +41,6 @@ function assertPreloadLink(html, href, label) {
   );
 }
 
-function assertModulePreloadLink(html, href, label) {
-  const preload = getModulePreloadLinks(html).find(
-    (tag) => tag.includes(`href="${href}"`) && /\bcrossorigin\b/i.test(tag),
-  );
-  assert.ok(preload, `expected ${label} to modulepreload ${href} with crossorigin`);
-}
-
 function readEmittedJsChunks(assetsDir, assetFiles) {
   return assetFiles
     .filter((name) => name.endsWith('.js') && !/^draco_wasm_wrapper-/.test(name))
@@ -97,15 +90,10 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
     (name) => /^draco_/.test(name) && !/\.(br|gz)$/.test(name) && !gltfDracoFileNames.has(name),
   );
 
-  const localeDataFileName = assetFiles.find((name) => /^locale-data-.*\.js$/.test(name));
-  assert.ok(localeDataFileName, 'expected emitted locale-data-*.js chunk in assets dir');
-  const localeDataUrl = `${base}assets/${localeDataFileName}`;
-
   return {
     districtUrl,
     dracoWasmUrl,
     dracoWrapperUrl,
-    localeDataUrl,
     nonGltfDracoFiles,
   };
 }
@@ -113,14 +101,21 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
   const glbUrl = extractGlbUrl(read('src/world.js'));
   const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
-  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, localeDataUrl, nonGltfDracoFiles } =
+  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
     extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
   assertPreloadLink(html, expectedGlbUrl, label);
   assertPreloadLink(html, districtUrl, label);
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
-  assertModulePreloadLink(html, localeDataUrl, label);
+  const localeModulePreloads = getModulePreloadLinks(html).filter((tag) =>
+    /locale-data|i18n-ko/.test(tag),
+  );
+  assert.deepEqual(
+    localeModulePreloads,
+    [],
+    `${label} must not inject modulepreload tags for deferred locale chunks, got ${localeModulePreloads.join(', ')}`,
+  );
 
   assert.deepEqual(
     nonGltfDracoFiles,
