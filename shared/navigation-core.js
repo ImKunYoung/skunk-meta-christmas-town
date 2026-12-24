@@ -573,6 +573,10 @@ export function createNavigation(initialDistrict = null) {
     return floor;
   }
 
+  function resolveStep(x, north, floor, angle, distance, moveFloorFn = moveFloor) {
+    return resolveSlidingStep(x, north, floor, angle, distance, moveFloorFn);
+  }
+
   function allTransitPlatforms() {
     const transit = district?.transit ?? { trolley: null, cablecars: [] };
     const list = [];
@@ -702,8 +706,31 @@ export function createNavigation(initialDistrict = null) {
     floorAt,
     canStand,
     moveFloor,
+    resolveSlidingStep: resolveStep,
     clipCameraSegment,
     findStandableOffset,
     allTransitPlatforms,
+  };
+}
+
+export function resolveSlidingStep(x, north, floor, angle, distance, moveFloor) {
+  let x1 = x + Math.sin(angle) * distance;
+  let n1 = north + Math.cos(angle) * distance;
+  let nextFloor = moveFloor(x, north, x1, n1, floor);
+  if (nextFloor === undefined && x !== x1 && north !== n1) {
+    nextFloor = moveFloor(x, north, x1, north, floor);
+    if (nextFloor !== undefined) {
+      n1 = north;
+    } else {
+      x1 = x;
+      nextFloor = moveFloor(x, north, x, n1, floor);
+    }
+  }
+  if (nextFloor === undefined) return null;
+  return {
+    x: x1,
+    north: n1,
+    floor: nextFloor,
+    moved: Math.hypot(x1 - x, n1 - north),
   };
 }

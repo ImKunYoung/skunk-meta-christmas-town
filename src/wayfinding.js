@@ -57,7 +57,7 @@ function wt(key, params) {
 
 export const FOLLOW_STOP_DIST = 2.5;
 export const FOLLOW_RUN_THRESHOLD = 8.0;
-const FOLLOW_BLOCKED_PAUSE_MS = 1200;
+export const FOLLOW_BLOCKED_PAUSE_MS = 1200;
 const ELEVATION_SAME_LEVEL_EPS = 0.8;
 
 const OFFSCREEN_FRUSTUM_LIMIT = 0.96;
@@ -670,7 +670,16 @@ export function createWayfindingController({
     );
   }
 
-  function stepFollow({ dt, time, moveFloor, canStand, walkSpeed, runSpeed, onStepMoved }) {
+  function stepFollow({
+    dt,
+    time,
+    moveFloor,
+    resolveSlidingStep,
+    canStand,
+    walkSpeed,
+    runSpeed,
+    onStepMoved,
+  }) {
     if (!dt || !followState || isSitting()) return;
     const self = getSelf();
     if (!self) return;
@@ -726,26 +735,15 @@ export function createWayfindingController({
       return;
     }
     const { x, north, floor } = self;
-    let x1 = x + Math.sin(step.angle) * step.distance;
-    let n1 = north + Math.cos(step.angle) * step.distance;
-    let nextFloor = moveFloor(x, north, x1, n1, floor);
-    if (nextFloor === undefined && x !== x1 && north !== n1) {
-      nextFloor = moveFloor(x, north, x1, north, floor);
-      if (nextFloor !== undefined) n1 = north;
-      else {
-        x1 = x;
-        nextFloor = moveFloor(x, north, x, n1, floor);
-      }
-    }
-    if (nextFloor !== undefined) {
-      const moved = Math.hypot(x1 - x, n1 - north);
+    const resolved = resolveSlidingStep(x, north, floor, step.angle, step.distance, moveFloor);
+    if (resolved) {
       const nextYaw = lerpAngle(getWorld().yaw, step.angle, Math.min(1, dt * 6));
       onStepMoved({
-        x: x1,
-        north: n1,
-        floor: nextFloor,
+        x: resolved.x,
+        north: resolved.north,
+        floor: resolved.floor,
         yaw: nextYaw,
-        moved,
+        moved: resolved.moved,
         running: step.running,
       });
       followState.wasMoving = true;

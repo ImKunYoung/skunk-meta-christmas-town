@@ -15,6 +15,7 @@ import {
   moveFloor,
   RUN_SPEED,
   regionAt,
+  resolveSlidingStep,
   spots,
   WALK_SPEED,
 } from '../shared/navigation.js';
@@ -5768,27 +5769,16 @@ function walk(dt, time) {
       distance = Math.min(dt * speed, navInput.pendingWalk.remaining);
     }
     const { x, north, floor } = self;
-    let x1 = x + Math.sin(angle) * distance;
-    let n1 = north + Math.cos(angle) * distance;
-    let nextFloor = moveFloor(x, north, x1, n1, floor);
-    if (nextFloor === undefined && x !== x1 && north !== n1) {
-      nextFloor = moveFloor(x, north, x1, north, floor);
-      if (nextFloor !== undefined) n1 = north;
-      else {
-        x1 = x;
-        nextFloor = moveFloor(x, north, x, n1, floor);
-      }
-    }
-    if (nextFloor !== undefined) {
-      const moved = Math.hypot(x1 - x, n1 - north);
+    const step = resolveSlidingStep(x, north, floor, angle, distance, moveFloor);
+    if (step) {
       const isRunning = speed > WALK_SPEED + 0.6;
-      self.x = x1;
-      self.north = n1;
-      self.floor = nextFloor;
+      self.x = step.x;
+      self.north = step.north;
+      self.floor = step.floor;
       dirty = true;
       markLocalActivity({ throttle: true });
       positionDirty = true;
-      cocoAudio.stepMovement(moved, place, isRunning);
+      cocoAudio.stepMovement(step.moved, place, isRunning);
       if (!hasManualMove && navInput.pendingWalk) {
         navInput.pendingWalk.remaining -= distance;
         if (navInput.pendingWalk.remaining <= 1e-4) navInput.pendingWalk = null;
@@ -5801,6 +5791,7 @@ function walk(dt, time) {
       dt,
       time,
       moveFloor,
+      resolveSlidingStep,
       canStand,
       walkSpeed: WALK_SPEED,
       runSpeed: RUN_SPEED,
