@@ -10,7 +10,7 @@ import {
   resolveEffectivePresence,
 } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
-import { t } from '../src/i18n-core.js';
+import { t } from '../src/i18n.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,

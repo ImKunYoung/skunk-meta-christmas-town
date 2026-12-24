@@ -59,9 +59,12 @@ import {
 } from './hud-controls.js';
 import {
   getLocale,
+  hasLocaleData,
   hasSpotLocale,
+  loadAllLocaleData,
   loadDistrictKo,
   loadLocaleData,
+  loadLocaleMessages,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -1412,6 +1415,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
 
 function resolveInvitePreview(invite) {
   if (!invite) return null;
+  const hasCoordTarget =
+    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        updateInvitePreview();
+      })
+      .catch(() => {});
+  }
   if (invite.spotId) {
     const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
     if (spot) {
@@ -3086,6 +3098,13 @@ function requestTeleport(payload) {
 }
 
 function ensureDistrictMap() {
+  if (!hasLocaleData('all')) {
+    void loadAllLocaleData()
+      .then(() => {
+        districtMap?.refreshLocale?.();
+      })
+      .catch(() => {});
+  }
   if (districtMap) return Promise.resolve(districtMap);
   if (!districtMapPromise) {
     districtMapPromise = import('./district-map.js')
@@ -5508,6 +5527,13 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
   }
+  if (!hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        applyLocale();
+      })
+      .catch(() => {});
+  }
   const connection = openRoomWebSocket(activeRoomId);
   socket = connection;
   if (voice) {
@@ -7347,11 +7373,18 @@ async function openDistrict() {
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
-    const localeDataPromise = loadLocaleData();
-    const districtKoPromise = getLocale() === 'ko' ? loadDistrictKo() : null;
+    const activeLocale = getLocale();
+    const localeMessagesPromise = activeLocale === 'ko' ? loadLocaleMessages('ko') : null;
+    const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
+    const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});
-    localeDataPromise.catch(() => {});
+    localeMessagesPromise?.catch(() => {});
     districtKoPromise?.catch(() => {});
+    koLocaleDataPromise
+      ?.then(() => {
+        if (getLocale() === 'ko') applyLocale();
+      })
+      .catch(() => {});
     if (!world) {
       world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
@@ -7373,7 +7406,9 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(async () => {
+    const districtReady = Promise.all(
+      localeMessagesPromise ? [districtPromise, localeMessagesPromise] : [districtPromise],
+    ).then(async () => {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
       applyLocale();

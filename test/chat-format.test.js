@@ -23,7 +23,7 @@ import {
   TYPING_EXPIRE_MS,
   tokenizeChatText,
 } from '../src/chat-format.js';
-import { getLocale, t as realT, setLocale } from '../src/i18n-core.js';
+import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
 function createFakeDocument() {
   class FakeNode {

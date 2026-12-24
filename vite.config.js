@@ -8,7 +8,6 @@ const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const districtJsonPath = path.resolve(rootDir, 'shared/district.json');
 const navigationNodePath = path.resolve(rootDir, 'shared/navigation.js');
 const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js');
-const localeDataModulePath = path.resolve(rootDir, 'src/locale-data.js').replace(/\\/g, '/');
 
 const VIRTUAL_DISTRICT_URL_ID = 'virtual:district-client-url';
 const RESOLVED_VIRTUAL_DISTRICT_URL_ID = '\0virtual:district-client-url';
@@ -71,17 +70,6 @@ function findGltfDracoAssetFileNames(bundle) {
     }
   }
   return GLTF_DRACO_SUFFIXES.map((suffix) => found.get(suffix)).filter(Boolean);
-}
-
-function findLocaleDataChunkFileName(bundle) {
-  for (const item of Object.values(bundle)) {
-    if (item.type !== 'chunk') continue;
-    const facadeId = item.facadeModuleId?.replace(/\\/g, '/');
-    if (facadeId === localeDataModulePath || item.name === 'locale-data') {
-      return item.fileName;
-    }
-  }
-  return null;
 }
 
 function buildPrunedDistrictAsset() {
@@ -277,7 +265,7 @@ function districtClientPlugin() {
           emittedAsset?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
-        const tags = preloadFileNames.map((fileName) => ({
+        return preloadFileNames.map((fileName) => ({
           tag: 'link',
           attrs: {
             rel: 'preload',
@@ -287,19 +275,6 @@ function districtClientPlugin() {
           },
           injectTo: 'head',
         }));
-        const localeDataFileName = findLocaleDataChunkFileName(ctx.bundle);
-        if (localeDataFileName) {
-          tags.push({
-            tag: 'link',
-            attrs: {
-              rel: 'modulepreload',
-              crossorigin: true,
-              href: `${base}${localeDataFileName}`,
-            },
-            injectTo: 'head',
-          });
-        }
-        return tags;
       },
     },
   };
