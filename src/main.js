@@ -2465,8 +2465,12 @@ function triggerInteraction() {
   const act = activeAction;
 
   if (act.type === 'stand') {
-    sitting = false;
-    world.setSitting(false);
+    if (sitting) {
+      sitting = false;
+      if (self) self.sitting = false;
+      world.setSitting(false);
+      dirty = true;
+    }
     showToast(t('toast.stoodUpTitle'), t('toast.stoodUpDetail'));
     checkInteractions();
     return;
@@ -2475,7 +2479,9 @@ function triggerInteraction() {
   if (act.type === 'board') {
     const b = act.boardable;
     wayfinding?.stopFollowing({ reason: 'transit', silent: true });
+    if (sitting) dirty = true;
     sitting = false;
+    if (self) self.sitting = false;
     world.setSitting(false);
     manualSelectionId = null;
     manualSelectionOrigin = null;
@@ -2541,6 +2547,7 @@ function triggerInteraction() {
   if (act.type === 'bench') {
     wayfinding?.stopFollowing({ reason: 'sit', silent: true });
     sitting = true;
+    if (self) self.sitting = true;
     world.setSitting(true, act.bench.yaw);
     self.angle = act.bench.yaw;
     dirty = true;
@@ -2571,7 +2578,9 @@ function triggerInteraction() {
     const locSpot = localizeSpot(spot);
     if (spot.sit) {
       sitting = !sitting;
+      if (self) self.sitting = sitting;
       world.setSitting(sitting);
+      dirty = true;
       if (sitting) {
         world.celebrate(spot.event, self.x, self.north, self.floor);
         playNotes([293.66, 369.99, 440.0, 587.33]);
@@ -2975,7 +2984,9 @@ function ensureWayfinding() {
           isRiding: () => Boolean(riding),
           isSitting: () => sitting,
           clearSitting: () => {
+            if (sitting) dirty = true;
             sitting = false;
+            if (self) self.sitting = false;
             world.setSitting(false);
           },
           areaFor,
@@ -4146,7 +4157,9 @@ function arrive(packet, options = false) {
     ...packet.self,
     status: normalizePresenceStatus(packet.self?.status),
     afk: Boolean(packet.self?.afk),
+    sitting: Boolean(packet.self?.sitting),
   };
+  sitting = self.sitting;
   if (!isRoomSwitch) {
     quietMode = Boolean(self.quietMode);
     blockedPeers.clear();
@@ -4173,6 +4186,7 @@ function arrive(packet, options = false) {
   voice?.setQuietMode?.(quietMode);
   voice?.setBlockedPeers?.(blockedPeers);
   world.setLocalPlayer(self);
+  world.setSitting(sitting);
   world.setLocalPresence(self);
   world.setLocalQuietMode?.(quietMode);
   updateQuietModeUI();
@@ -4180,12 +4194,13 @@ function arrive(packet, options = false) {
   updateCameraUI();
   updatePhotoUI();
   for (const player of packet.players) {
-    others.set(player.id, player);
-    world.add(player);
-    world.setQuietMode?.(player.id, Boolean(player.quietMode));
-    if (blockedPeers.has(player.id)) {
-      world.setVoice(player.id, {
-        mic: Boolean(player.mic),
+    const normalizedPlayer = { ...player, sitting: Boolean(player.sitting) };
+    others.set(normalizedPlayer.id, normalizedPlayer);
+    world.add(normalizedPlayer);
+    world.setQuietMode?.(normalizedPlayer.id, Boolean(normalizedPlayer.quietMode));
+    if (blockedPeers.has(normalizedPlayer.id)) {
+      world.setVoice(normalizedPlayer.id, {
+        mic: Boolean(normalizedPlayer.mic),
         speaking: false,
         muted: true,
       });
@@ -4637,19 +4652,21 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           reconnect.fail(packet.message);
         }
         break;
-      case 'join':
-        others.set(packet.player.id, packet.player);
-        world.add(packet.player);
-        world.setQuietMode?.(packet.player.id, Boolean(packet.player.quietMode));
-        if (blockedPeers.has(packet.player.id)) {
-          world.setVoice(packet.player.id, {
-            mic: Boolean(packet.player.mic),
+      case 'join': {
+        const joinedPlayer = { ...packet.player, sitting: Boolean(packet.player.sitting) };
+        others.set(joinedPlayer.id, joinedPlayer);
+        world.add(joinedPlayer);
+        world.setQuietMode?.(joinedPlayer.id, Boolean(joinedPlayer.quietMode));
+        if (blockedPeers.has(joinedPlayer.id)) {
+          world.setVoice(joinedPlayer.id, {
+            mic: Boolean(joinedPlayer.mic),
             speaking: false,
             muted: true,
           });
         }
         updatePresence();
         break;
+      }
       case 'move': {
         const remote = others.get(packet.id);
         if (remote) {
@@ -4657,6 +4674,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.north = packet.north;
           remote.floor = packet.floor;
           remote.angle = packet.angle;
+          remote.sitting = Boolean(packet.sitting);
           wayfinding?.handleRemoteMove(remote);
           scheduleRosterRefresh();
           districtMap?.markVisitorDirty(packet.id);
@@ -4675,6 +4693,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           remote.north = entry.north;
           remote.floor = entry.floor;
           remote.angle = entry.angle;
+          remote.sitting = Boolean(entry.sitting);
           wayfinding?.handleRemoteMove(remote);
           world.update(entry);
           districtMap?.markVisitorDirty(entry.id);
@@ -4727,6 +4746,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         world.setRiding(false);
         lastRideMoveHintAt = -Infinity;
         sitting = false;
+        self.sitting = false;
         world.setSitting(false);
         navInput.pendingWalk = null;
         dirty = false;
@@ -5752,7 +5772,9 @@ function walk(dt, time) {
   if (dt && (hasManualMove || navInput.pendingWalk)) {
     if (sitting) {
       sitting = false;
+      self.sitting = false;
       world.setSitting(false);
+      dirty = true;
     }
     const usingStick = stick?.speed > 0;
     const running = keys.has('ShiftLeft') || keys.has('ShiftRight') || navInput.padRun;
@@ -5811,7 +5833,7 @@ function walk(dt, time) {
   }
   if (dirty && time - lastMove >= 55 && socket?.readyState === WebSocket.OPEN) {
     const { x, north, angle } = self;
-    socket.send(JSON.stringify({ type: 'move', x, north, angle }));
+    socket.send(JSON.stringify({ type: 'move', x, north, angle, sitting }));
     dirty = false;
     lastMove = time;
     if (positionDirty) {
