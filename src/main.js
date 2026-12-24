@@ -18,9 +18,12 @@ import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
 import {
   getLocale,
+  hasLocaleData,
+  hasLocaleMessages,
   hasSpotLocale,
   loadDistrictKo,
   loadLocaleData,
+  loadLocaleMessages,
   localizeRegion,
   localizeSpot,
   registerDistrictKoUrl,
@@ -405,22 +408,39 @@ coarsePointer.addEventListener?.('change', () => {
   syncMicModeOptionLabel();
 });
 
-function applyLocale() {
-  document.title = t('doc.title');
-  for (const el of document.querySelectorAll('[data-i18n]')) {
+let appliedStaticLocale = 'en';
+
+function applyStaticLocale(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) {
     el.textContent = t(el.dataset.i18n);
   }
-  for (const el of document.querySelectorAll('[data-i18n-html]')) {
+  for (const el of root.querySelectorAll('[data-i18n-html]')) {
     el.innerHTML = t(el.dataset.i18nHtml);
   }
-  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   }
-  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
+  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   }
-  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+  for (const el of root.querySelectorAll('[data-i18n-title]')) {
     el.title = t(el.dataset.i18nTitle);
+  }
+}
+
+function refreshDistrictLocale() {
+  hudSession?.refreshDistrictLocale?.();
+  world?.refreshLocale?.();
+  updateInvitePreview();
+}
+
+function applyLocale() {
+  const locale = getLocale();
+  const staticLocaleKey = hasLocaleMessages(locale) ? locale : 'en';
+  document.title = t('doc.title');
+  if (staticLocaleKey !== appliedStaticLocale) {
+    applyStaticLocale(document);
+    appliedStaticLocale = staticLocaleKey;
   }
   if (arrivalMicDeviceSelect?.options[0]?.value === '') {
     arrivalMicDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -677,6 +697,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
 
 function resolveInvitePreview(invite) {
   if (!invite) return null;
+  const hasCoordTarget =
+    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        updateInvitePreview();
+      })
+      .catch(() => {});
+  }
   if (invite.spotId) {
     const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
     if (spot) {
@@ -1140,6 +1169,8 @@ function ensureHudSession() {
           startOccupancyPolling,
           stopOccupancyPolling,
           setEntryStatus,
+          applyLocale,
+          applyStaticLocale,
           updateInvitePreview,
           renderMicLevel,
           renderMicTestUI,
@@ -1510,11 +1541,18 @@ async function openDistrict() {
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
-    const localeDataPromise = loadLocaleData();
-    const districtKoPromise = getLocale() === 'ko' ? loadDistrictKo() : null;
+    const activeLocale = getLocale();
+    const localeMessagesPromise = activeLocale === 'ko' ? loadLocaleMessages('ko') : null;
+    const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
+    const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});
-    localeDataPromise.catch(() => {});
+    localeMessagesPromise?.catch(() => {});
     districtKoPromise?.catch(() => {});
+    koLocaleDataPromise
+      ?.then(() => {
+        if (getLocale() === 'ko') applyLocale();
+      })
+      .catch(() => {});
     if (!world) {
       world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
@@ -1527,10 +1565,12 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(async () => {
+    const districtReady = Promise.all(
+      localeMessagesPromise ? [districtPromise, localeMessagesPromise] : [districtPromise],
+    ).then(async () => {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
-      applyLocale();
+      refreshDistrictLocale();
       world.initDistrict();
     });
     districtReady.catch(() => {});

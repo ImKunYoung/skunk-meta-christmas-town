@@ -2,8 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const html =
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/district-map-modal.js', import.meta.url), 'utf8');
+const styleCss =
+  fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
 
 test('src/style.css defines shared reflow primitives and removes absolute positioning from .arrival-controls', () => {
   for (const primitive of ['.reflow-header', '.reflow-row', '.reflow-btn', '.reflow-pill']) {

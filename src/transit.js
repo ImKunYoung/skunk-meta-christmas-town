@@ -305,6 +305,8 @@ export function createTransitSystem(scene) {
           mesh,
           instanceIndex: i,
           t: s.offset,
+          lastPoseT: Number.NaN,
+          lastUploadedT: Number.NaN,
           dwell: 0,
           lastStationIdx: -1,
           pos: new THREE.Vector3(),
@@ -354,6 +356,7 @@ export function createTransitSystem(scene) {
         const accentHex = line.color === 'aqua' ? 0x45fff4 : 0xff36c8;
         const accentMat = makeMat(accentHex, accentHex, 0.85, 0.3);
         const accentMesh = makeInstancedMesh(gondolaTemplates.accent, accentMat, cars.length);
+        const accentIndex = gondolaAccentInstancedMeshes.length;
         gondolaAccentInstancedMeshes.push(accentMesh);
         scene.add(accentMesh);
 
@@ -370,10 +373,16 @@ export function createTransitSystem(scene) {
             mesh,
             sharedIndex: sharedIndex++,
             accentMesh,
+            accentIndex,
             lineIndex,
             phase: k * Math.PI,
             cycle: (k * 0.5) % 2,
             u: k,
+            yaw: 0,
+            lastPoseU: Number.NaN,
+            lastPoseSwayTime: Number.NaN,
+            lastUploadedU: Number.NaN,
+            lastUploadedSwayTime: Number.NaN,
             pos: new THREE.Vector3(),
           });
         }
@@ -381,13 +390,17 @@ export function createTransitSystem(scene) {
     }
   }
 
+  const tmpPt = [0, 0, 0];
+  const tmpTanArr = [0, 0, 0];
   const tmpPos = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
   const tmpLookTarget = new THREE.Vector3();
   const tmpRiderPos = new THREE.Vector3();
+  const gondolaAccentDirty = new Uint8Array(gondolaAccentInstancedMeshes.length);
 
-  function update(time, dt, onStationChime, swayTime = time) {
+  function update(time, dt, onStationChime, swayTime = time, syncInstances = true) {
     // Update all 3 circulating Vintage Trolleys
+    let trolleysDirty = false;
     for (const tr of trolleys) {
       if (tr.dwell > 0) {
         tr.dwell = Math.max(0, tr.dwell - dt);
@@ -411,26 +424,36 @@ export function createTransitSystem(scene) {
           }
         }
       }
-      const [px, pn, pf] = tr.sampler.getPointAt(tr.t);
-      const [tx, tn, tf] = tr.sampler.getTangentAt(tr.t);
-      tmpPos.set(px, pf, -pn);
-      tmpTan.set(tx, tf, -tn);
-      tr.pos.copy(tmpPos);
-      tr.mesh.position.copy(tmpPos);
-      // Orient trolley smoothly along 3D tangent (nose facing +Z)
-      tmpLookTarget.copy(tmpPos).add(tmpTan);
-      tr.mesh.lookAt(tmpLookTarget);
-      tr.mesh.updateMatrix();
-      tr.mesh.matrixWorld.copy(tr.mesh.matrix);
-      for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
-        trolleyInstancedMeshes[i].setMatrixAt(tr.instanceIndex, tr.mesh.matrix);
+      if (tr.t !== tr.lastPoseT) {
+        tr.sampler.getPointAtInto(tr.t, tmpPt);
+        tr.sampler.getTangentAtInto(tr.t, tmpTanArr);
+        tmpPos.set(tmpPt[0], tmpPt[2], -tmpPt[1]);
+        tmpTan.set(tmpTanArr[0], tmpTanArr[2], -tmpTanArr[1]);
+        tr.pos.copy(tmpPos);
+        tr.mesh.position.copy(tmpPos);
+        // Orient trolley smoothly along 3D tangent (nose facing +Z)
+        tmpLookTarget.copy(tmpPos).add(tmpTan);
+        tr.mesh.lookAt(tmpLookTarget);
+        tr.mesh.updateMatrix();
+        tr.mesh.matrixWorld.copy(tr.mesh.matrix);
+        tr.lastPoseT = tr.t;
+      }
+      if (syncInstances && tr.t !== tr.lastUploadedT) {
+        for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
+          trolleyInstancedMeshes[i].setMatrixAt(tr.instanceIndex, tr.mesh.matrix);
+        }
+        tr.lastUploadedT = tr.t;
+        trolleysDirty = true;
       }
     }
-    for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
-      trolleyInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+    if (trolleysDirty) {
+      for (let i = 0; i < trolleyInstancedMeshes.length; i++) {
+        trolleyInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+      }
     }
 
     // Update all 4 swaying Sky Cable Cars (Teleférico Gondolas)
+    let gondolaSharedDirty = false;
     for (const cc of cablecars) {
       const cycle = (time / CABLE_CYCLE + cc.phase / (Math.PI * 2)) % 2;
       cc.cycle = cycle;
@@ -439,30 +462,48 @@ export function createTransitSystem(scene) {
       // Hold softly at both ends (first/last 8% of half-cycle)
       const u = THREE.MathUtils.clamp((raw - 0.08) / 0.84, 0, 1);
       cc.u = u * u * (3 - 2 * u);
-      const [px, pn, pf] = cc.sampler.getPointAt(cc.u);
-      const [tx, tn, tf] = cc.sampler.getTangentAt(cc.u);
-      tmpPos.set(px, pf, -pn);
-      tmpTan.set(tx, tf, -tn);
-      cc.pos.copy(tmpPos);
-      cc.mesh.position.copy(tmpPos);
-      const yaw = Math.atan2(tmpTan.x, tmpTan.z);
-      cc.mesh.rotation.set(
-        Math.sin(swayTime * 1.4 + cc.phase) * 0.025,
-        yaw,
-        Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
-      );
-      cc.mesh.updateMatrix();
-      cc.mesh.matrixWorld.copy(cc.mesh.matrix);
-      for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
-        gondolaSharedInstancedMeshes[i].setMatrixAt(cc.sharedIndex, cc.mesh.matrix);
+      const uChanged = cc.u !== cc.lastPoseU;
+      if (uChanged) {
+        cc.sampler.getPointAtInto(cc.u, tmpPt);
+        cc.sampler.getTangentAtInto(cc.u, tmpTanArr);
+        tmpPos.set(tmpPt[0], tmpPt[2], -tmpPt[1]);
+        tmpTan.set(tmpTanArr[0], tmpTanArr[2], -tmpTanArr[1]);
+        cc.pos.copy(tmpPos);
+        cc.mesh.position.copy(tmpPos);
+        cc.yaw = Math.atan2(tmpTan.x, tmpTan.z);
       }
-      cc.accentMesh.setMatrixAt(cc.lineIndex, cc.mesh.matrix);
+      if (uChanged || swayTime !== cc.lastPoseSwayTime) {
+        cc.mesh.rotation.set(
+          Math.sin(swayTime * 1.4 + cc.phase) * 0.025,
+          cc.yaw,
+          Math.cos(swayTime * 1.15 + cc.phase) * 0.032,
+        );
+        cc.mesh.updateMatrix();
+        cc.mesh.matrixWorld.copy(cc.mesh.matrix);
+        cc.lastPoseU = cc.u;
+        cc.lastPoseSwayTime = swayTime;
+      }
+      if (syncInstances && (cc.u !== cc.lastUploadedU || swayTime !== cc.lastUploadedSwayTime)) {
+        for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
+          gondolaSharedInstancedMeshes[i].setMatrixAt(cc.sharedIndex, cc.mesh.matrix);
+        }
+        cc.accentMesh.setMatrixAt(cc.lineIndex, cc.mesh.matrix);
+        cc.lastUploadedU = cc.u;
+        cc.lastUploadedSwayTime = swayTime;
+        gondolaSharedDirty = true;
+        gondolaAccentDirty[cc.accentIndex] = 1;
+      }
     }
-    for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
-      gondolaSharedInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+    if (gondolaSharedDirty) {
+      for (let i = 0; i < gondolaSharedInstancedMeshes.length; i++) {
+        gondolaSharedInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+      }
     }
     for (let i = 0; i < gondolaAccentInstancedMeshes.length; i++) {
-      gondolaAccentInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+      if (gondolaAccentDirty[i]) {
+        gondolaAccentInstancedMeshes[i].instanceMatrix.needsUpdate = true;
+        gondolaAccentDirty[i] = 0;
+      }
     }
   }
 

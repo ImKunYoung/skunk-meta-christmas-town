@@ -1,7 +1,13 @@
-import { registerLocaleData } from './i18n-core.js';
-import * as localeData from './locale-data.js';
+import { registerLocaleData, registerLocaleMessages } from './i18n-core.js';
+import { MESSAGES_KO } from './i18n-ko.js';
+import * as localeDataEn from './locale-data-en.js';
+import * as localeDataKo from './locale-data-ko.js';
+import * as localeDataShared from './locale-data-shared.js';
 
-registerLocaleData(localeData);
+registerLocaleMessages('ko', MESSAGES_KO);
+registerLocaleData(localeDataShared, 'shared');
+registerLocaleData(localeDataEn, 'en');
+registerLocaleData(localeDataKo, 'ko');
 
 export * from './i18n-core.js';
 export {

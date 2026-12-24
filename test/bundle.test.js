@@ -70,7 +70,10 @@ test('production build emits a pruned district JSON asset and excludes district.
       'audio',
       'voice',
       'district-map',
-      'locale-data',
+      'i18n-ko',
+      'locale-data-shared',
+      'locale-data-en',
+      'locale-data-ko',
       'room-switcher',
       'hud-session',
     ]) {
@@ -119,7 +122,31 @@ test('production build emits a pruned district JSON asset and excludes district.
       `index.html must not preload deferred ${districtKoAssetName}`,
     );
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry HUD session, room switcher, and deferred features).
+    // Dynamic locale chunks must never be preloaded in index.html or merged into index-*.js.
+    for (const prefix of [
+      'i18n-ko-',
+      'locale-data-shared-',
+      'locale-data-en-',
+      'locale-data-ko-',
+    ]) {
+      assert.equal(
+        indexHtml.includes(prefix),
+        false,
+        `index.html must not preload dynamic locale chunk ${prefix}*.js`,
+      );
+    }
+    assert.equal(
+      indexJs.includes('마리골드 꽃잎을 따라오세요.'),
+      false,
+      'index bundle must not embed Korean UI catalog strings from i18n-ko.js',
+    );
+    assert.equal(
+      indexJs.includes('Guide Guitarist'),
+      false,
+      'index bundle must not embed English entity overlays from locale-data-en.js',
+    );
+
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, i18n-ko.js, post-entry HUD session, room switcher, and deferred features).
     assert.ok(
       Buffer.byteLength(indexJs, 'utf8') < 220_000,
       `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 220,000 B post-split budget; Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,

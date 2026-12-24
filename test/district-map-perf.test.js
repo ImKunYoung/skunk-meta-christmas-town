@@ -4,8 +4,17 @@ import { test } from 'node:test';
 import { createHudOverlayManager } from '../src/hud-controls.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const styleCss = [
+  '../src/style.css',
+  '../src/district-map-modal.css',
+  '../src/controls-help-modal.css',
+  '../src/photo-mode.css',
+]
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
+const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const worldSrc = fs.readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
@@ -71,8 +80,8 @@ test('Full-screen modals (District Map and Controls Help) remove all backdrop-fi
 test('world exposes stepTransit and resetRenderInfo, and main gates ticks on overlayManager.hasRenderPausingOverlay without altering renderPaused', () => {
   assert.match(
     worldSrc,
-    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*\)\s*\{\s*transitSystem\?\.update\(simTime,\s*simDt,\s*stationChimeCb,\s*ambientTime\);\s*\}/,
-    'src/world.js must expose stepTransit(simTime, simDt, ambientTime)',
+    /stepTransit\s*\(\s*simTime\s*,\s*simDt\s*,\s*ambientTime\s*=\s*simTime\s*,\s*syncInstances\s*=\s*true\s*\)\s*\{\s*transitSystem\?\.update\(simTime,\s*simDt,\s*stationChimeCb,\s*ambientTime,\s*syncInstances\);\s*\}/,
+    'src/world.js must expose stepTransit(simTime, simDt, ambientTime, syncInstances)',
   );
   assert.match(
     worldSrc,
@@ -115,8 +124,8 @@ function createTickHarness({ riding = null, modalOpen = false, mapOpen = false }
   const world = {
     yaw: 1.25,
     npcs: { getAgents: () => npcs },
-    stepTransit(simTime, simDt, ambientTime) {
-      calls.push(['stepTransit', simTime, simDt, ambientTime]);
+    stepTransit(simTime, simDt, ambientTime, syncInstances) {
+      calls.push(['stepTransit', simTime, simDt, ambientTime, syncInstances]);
     },
     resetRenderInfo() {
       calls.push(['resetRenderInfo']);
@@ -171,6 +180,11 @@ test('executeTickStep skips world.frame, continuous look, walk, and interactions
 
   const names = harness.calls.map(([name]) => name);
   assert.deepEqual(names, ['stepTransit', 'resetRenderInfo', 'flushVisitorMoves', 'audio']);
+  assert.equal(
+    harness.calls[0][4],
+    false,
+    'stepTransit must pass syncInstances=false while map is open',
+  );
   assert.equal(names.includes('frame'), false, 'world.frame must be skipped while map is open');
   assert.equal(names.includes('applyContinuousLook'), false);
   assert.equal(names.includes('walk'), false);
@@ -186,6 +200,11 @@ test('executeTickStep keeps walk() active while full-screen modal is open and pl
 
   const names = harness.calls.map(([name]) => name);
   assert.deepEqual(names, ['stepTransit', 'resetRenderInfo', 'walk', 'flushVisitorMoves', 'audio']);
+  assert.equal(
+    harness.calls[0][4],
+    false,
+    'stepTransit must pass syncInstances=false while modal is open',
+  );
   assert.equal(names.includes('frame'), false);
   assert.equal(names.includes('applyContinuousLook'), false);
   assert.equal(names.includes('checkInteractions'), false);

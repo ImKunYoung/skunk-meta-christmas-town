@@ -1,5 +1,8 @@
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/presence.js';
+
+export { mountDistrictMapModal } from './district-map-modal.js';
+
 import {
   findAdjacentEntry,
   getFocusableWithin,
@@ -8,6 +11,8 @@ import {
 } from './focus.js';
 import {
   hasDistrictKoData,
+  hasLocaleData,
+  loadAllLocaleData,
   loadDistrictKo,
   localizeEvent,
   localizeRegion,
@@ -2653,6 +2658,15 @@ export function createDistrictMap({
     if (mapSearchClearBtn) {
       mapSearchClearBtn.hidden = searchQuery.length === 0;
     }
+    if (searchQuery && !hasLocaleData('all')) {
+      void loadAllLocaleData()
+        .then(() => {
+          if (searchQuery) {
+            setSearchQuery(searchQuery);
+          }
+        })
+        .catch(() => {});
+    }
     if (/[가-힣]/.test(searchQuery) && !hasDistrictKoData()) {
       void loadDistrictKo()
         .then((data) => {
@@ -2700,6 +2714,18 @@ export function createDistrictMap({
     if (activeTab === 'journal') return renderJournalSidebar(counts);
     return renderVisitorsSidebar(counts);
   }
+
+  mapSearchInput?.addEventListener('focus', () => {
+    if (!hasLocaleData('all')) {
+      void loadAllLocaleData()
+        .then(() => {
+          if (searchQuery) {
+            setSearchQuery(searchQuery);
+          }
+        })
+        .catch(() => {});
+    }
+  });
 
   const mapSearchController = createSearchFieldController({
     input: mapSearchInput,
