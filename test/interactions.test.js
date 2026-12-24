@@ -321,3 +321,58 @@ test('spatial audit: zero previously shadowed station NPCs, benches, spots, or m
     assert.equal(ranked[0]?.id, `bench:${b.id}`, `Station bench ${b.id} must be selectable`);
   }
 });
+
+test('paused-motion platform warp candidates cycle cleanly at Crown Hub and main.js wires platform-warp and localized riding fallback', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  // Move cable cars away from Crown Hub start so both lines expose paused platform-warp candidates
+  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  const player = { x: -24, north: 158, floor: 8.1 };
+  const matches = sys.nearestBoardable(player.x, player.north, player.floor, {
+    motionPaused: true,
+  });
+  assert.equal(matches.length, 2);
+
+  const candidates = matches.map((m) => ({
+    id: m.id,
+    type: 'platform-warp',
+    lineId: m.lineId,
+    destination: m.warpTarget,
+    label: m.warpLabel,
+    x: m.x,
+    north: m.north,
+  }));
+
+  const ranked = rankCandidates(candidates, player, 0);
+  assert.equal(ranked.length, 2);
+  const first = resolveSelectedAction(ranked, null);
+  assert.equal(first.index, 0);
+  assert.equal(first.active.type, 'platform-warp');
+
+  // Cycling to the second cable-car line pins selection via resolveSelectedAction
+  const secondId = ranked[1].id;
+  const cycled = resolveSelectedAction(ranked, secondId);
+  assert.equal(cycled.index, 1);
+  assert.equal(cycled.active.id, secondId);
+  assert.notEqual(cycled.active.destination.id, first.active.destination.id);
+
+  // Verify src/main.js removes hardcoded 'Next Station' and wires platform-warp execution
+  const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(
+    !mainSrc.includes("station: 'Next Station'"),
+    'paused riding fallback must not hardcode English Next Station',
+  );
+  assert.ok(
+    mainSrc.includes("t('transit.nextStationFallback')"),
+    'paused riding fallback must use t(transit.nextStationFallback)',
+  );
+  assert.ok(
+    mainSrc.includes("type: 'platform-warp'"),
+    'checkInteractions must push platform-warp candidates',
+  );
+  assert.ok(
+    mainSrc.includes("act.type === 'platform-warp'"),
+    'triggerInteraction must handle platform-warp actions',
+  );
+});
