@@ -1288,3 +1288,148 @@ test('createVoice startCapture enforces WebSocket pre-flight order and maps NotA
     env.restore();
   }
 });
+
+test('createVoice defaults audio processing constraints to true, updates via setAudioProcessing, restarts active streams, and falls back on OverconstrainedError', async () => {
+  const env = createVoiceTestEnv();
+  const micEvents = [];
+  const fakeSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send() {},
+  };
+
+  try {
+    setLocale('en');
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(fakeSocket, (state, message, messageKey) => {
+      micEvents.push({ state, message, messageKey });
+    });
+
+    // Fresh controller defaults all three processing flags to true.
+    assert.equal(voice.echoCancellation, true);
+    assert.equal(voice.noiseSuppression, true);
+    assert.equal(voice.autoGainControl, true);
+    assert.deepEqual(voice.audioProcessing, {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    });
+
+    // startCapture requests explicit processing constraints on first visit.
+    await voice.toggle();
+    assert.deepEqual(env.gumConstraints.at(-1), {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    const firstLiveTrack = env.createdTracks.at(-1);
+    assert.equal(firstLiveTrack.readyState, 'live');
+
+    // Updating a processing flag during live capture restarts capture with the new constraints without dropping socket.
+    await voice.setAudioProcessing({ noiseSuppression: false });
+    assert.equal(voice.echoCancellation, true);
+    assert.equal(voice.noiseSuppression, false);
+    assert.equal(voice.autoGainControl, true);
+    assert.equal(firstLiveTrack.readyState, 'ended');
+    assert.deepEqual(env.gumConstraints.at(-1), {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: true,
+      },
+    });
+    assert.equal(micEvents.at(-1).state, 'on');
+
+    // No-op update does not restart the active stream.
+    const callsBeforeNoop = env.gumConstraints.length;
+    await voice.setAudioProcessing({ noiseSuppression: false });
+    assert.equal(env.gumConstraints.length, callsBeforeNoop);
+
+    // Stop live capture and start mic test: test inherits updated processing flags.
+    await voice.toggle();
+    assert.equal(await voice.startTest(), true);
+    assert.deepEqual(env.gumConstraints.at(-1), {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: true,
+      },
+    });
+    const firstTestTrack = env.createdTracks.at(-1);
+
+    // Updating processing flags during active mic test restarts mic test with updated constraints.
+    await voice.setAudioProcessing({ echoCancellation: false, autoGainControl: false });
+    assert.equal(firstTestTrack.readyState, 'ended');
+    assert.equal(voice.testing, true);
+    assert.deepEqual(env.gumConstraints.at(-1), {
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+    voice.stopTest();
+
+    // OverconstrainedError on exact deviceId falls back to default device while preserving processing flags.
+    await voice.setInputDevice('mic-missing');
+    env.setGetUserMediaHook((constraints) => {
+      if (constraints?.audio?.deviceId?.exact === 'mic-missing') {
+        const err = new Error('Device overconstrained');
+        err.name = 'OverconstrainedError';
+        throw err;
+      }
+    });
+    const callsBeforeDeviceFallback = env.gumConstraints.length;
+    await voice.toggle();
+    const deviceFallbackCalls = env.gumConstraints.slice(callsBeforeDeviceFallback);
+    assert.deepEqual(deviceFallbackCalls, [
+      {
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          deviceId: { exact: 'mic-missing' },
+        },
+      },
+      {
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      },
+    ]);
+    assert.equal(voice.inputDeviceId, '');
+    assert.equal(micEvents.at(-1).state, 'on');
+    await voice.toggle();
+
+    // OverconstrainedError on processing constraints themselves falls back to standard { audio: true }.
+    env.setGetUserMediaHook((constraints) => {
+      if (typeof constraints?.audio === 'object') {
+        const err = new Error('Processing constraints rejected');
+        err.name = 'OverconstrainedError';
+        throw err;
+      }
+    });
+    const callsBeforeAudioFallback = env.gumConstraints.length;
+    await voice.toggle();
+    const audioFallbackCalls = env.gumConstraints.slice(callsBeforeAudioFallback);
+    assert.deepEqual(audioFallbackCalls, [
+      {
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      },
+      { audio: true },
+    ]);
+    assert.equal(micEvents.at(-1).state, 'on');
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
