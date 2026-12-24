@@ -35,21 +35,30 @@ export function computePeerVoiceRange(self, peer) {
   };
 }
 
-export function countVisitorsInVoiceRange(self, others, { blockedPeers = null } = {}) {
+export function countVisitorsInVoiceRange(
+  self,
+  others,
+  { blockedPeers = null, rangeByPeer = null } = {},
+) {
   if (!self || !others) return 0;
   const iterable = typeof others.values === 'function' ? others.values() : others;
   let count = 0;
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
     if (blockedPeers?.has?.(peer.id)) continue;
-    if (computePeerVoiceRange(self, peer).inRange) {
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+    if (range.inRange) {
       count += 1;
     }
   }
   return count;
 }
 
-export function classifyRosterVoiceGroups(self, others, { blockedPeers = null } = {}) {
+export function classifyRosterVoiceGroups(
+  self,
+  others,
+  { blockedPeers = null, rangeByPeer = null, quantizeMetres = false } = {},
+) {
   const inRange = [];
   const outOfRange = [];
   if (!others) return { inRange, outOfRange };
@@ -57,15 +66,33 @@ export function classifyRosterVoiceGroups(self, others, { blockedPeers = null } 
   for (const peer of iterable) {
     if (!peer || (self && peer.id === self.id)) continue;
     const blocked = Boolean(blockedPeers?.has?.(peer.id));
-    const range = computePeerVoiceRange(self, peer);
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
     if (!blocked && range.inRange) {
       inRange.push({ player: peer, range, blocked });
     } else {
       outOfRange.push({ player: peer, range, blocked });
     }
   }
+  const bucket =
+    quantizeMetres === true
+      ? 1
+      : typeof quantizeMetres === 'number' && Number.isFinite(quantizeMetres) && quantizeMetres > 0
+        ? quantizeMetres
+        : 0;
   inRange.sort((a, b) => {
-    if (a.range.distance !== b.range.distance) return a.range.distance - b.range.distance;
+    const distA =
+      bucket === 1
+        ? a.range.roundedMetres
+        : bucket > 0
+          ? Math.round(a.range.distance / bucket)
+          : a.range.distance;
+    const distB =
+      bucket === 1
+        ? b.range.roundedMetres
+        : bucket > 0
+          ? Math.round(b.range.distance / bucket)
+          : b.range.distance;
+    if (distA !== distB) return distA - distB;
     return String(a.player.name ?? '').localeCompare(String(b.player.name ?? ''));
   });
   return { inRange, outOfRange };

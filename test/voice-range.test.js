@@ -312,3 +312,96 @@ test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="out"\]/);
   assert.match(styleCss, /#roster li\[data-out-of-range-speaking="true"\]/);
 });
+
+test('classifyRosterVoiceGroups and countVisitorsInVoiceRange reuse provided rangeByPeer without recomputing ranges', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  // Give peers getters that throw if coordinates are read, proving computePeerVoiceRange is skipped.
+  const makeGuardedPeer = (id, name) => ({
+    id,
+    name,
+    get x() {
+      throw new Error(`unexpected coordinate read for ${id}`);
+    },
+    get north() {
+      throw new Error(`unexpected coordinate read for ${id}`);
+    },
+  });
+  const others = new Map([
+    ['p1', makeGuardedPeer('p1', 'Mateo')],
+    ['p2', makeGuardedPeer('p2', 'Elena')],
+    ['p3', makeGuardedPeer('p3', 'Sofia')],
+  ]);
+  const cachedP1 = { volume: 120, distance: 7.2, roundedMetres: 7, inRange: true, tier: 'fading' };
+  const cachedP2 = { volume: 255, distance: 2.1, roundedMetres: 2, inRange: true, tier: 'full' };
+  const cachedP3 = { volume: 0, distance: 20, roundedMetres: 20, inRange: false, tier: 'out' };
+  const rangeByPeer = new Map([
+    ['p1', cachedP1],
+    ['p2', cachedP2],
+    ['p3', cachedP3],
+  ]);
+
+  assert.equal(countVisitorsInVoiceRange(self, others, { rangeByPeer }), 2);
+
+  const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, { rangeByPeer });
+  assert.deepEqual(
+    inRange.map((entry) => entry.player.id),
+    ['p2', 'p1'],
+  );
+  assert.equal(inRange[0].range, cachedP2);
+  assert.equal(inRange[1].range, cachedP1);
+  assert.deepEqual(
+    outOfRange.map((entry) => entry.player.id),
+    ['p3'],
+  );
+  assert.equal(outOfRange[0].range, cachedP3);
+});
+
+test('classifyRosterVoiceGroups suppresses sub-metre swap thrashing when quantizeMetres is enabled while keeping exact sort by default', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['ana', { id: 'ana', name: 'Ana', x: 3.1, north: 0, floor: 0 }],
+    ['beto', { id: 'beto', name: 'Beto', x: 3.4, north: 0, floor: 0 }],
+  ]);
+
+  // Sub-metre swap: Beto moves slightly closer than Ana, both still round to 3 m.
+  const swapped = new Map([
+    ['ana', { id: 'ana', name: 'Ana', x: 3.45, north: 0, floor: 0 }],
+    ['beto', { id: 'beto', name: 'Beto', x: 3.05, north: 0, floor: 0 }],
+  ]);
+
+  // Default (exact floating-point sort) swaps order when exact distances cross.
+  assert.deepEqual(
+    classifyRosterVoiceGroups(self, others).inRange.map((e) => e.player.id),
+    ['ana', 'beto'],
+  );
+  assert.deepEqual(
+    classifyRosterVoiceGroups(self, swapped).inRange.map((e) => e.player.id),
+    ['beto', 'ana'],
+  );
+
+  // Quantized 1-metre sort keeps stable name tie-break order across sub-metre jitter.
+  assert.deepEqual(
+    classifyRosterVoiceGroups(self, others, { quantizeMetres: true }).inRange.map(
+      (e) => e.player.id,
+    ),
+    ['ana', 'beto'],
+  );
+  assert.deepEqual(
+    classifyRosterVoiceGroups(self, swapped, { quantizeMetres: true }).inRange.map(
+      (e) => e.player.id,
+    ),
+    ['ana', 'beto'],
+  );
+
+  // Once distances cross a full metre boundary (e.g. 5 m vs 3 m), quantized sort reorders.
+  const separated = new Map([
+    ['ana', { id: 'ana', name: 'Ana', x: 5.2, north: 0, floor: 0 }],
+    ['beto', { id: 'beto', name: 'Beto', x: 2.8, north: 0, floor: 0 }],
+  ]);
+  assert.deepEqual(
+    classifyRosterVoiceGroups(self, separated, { quantizeMetres: true }).inRange.map(
+      (e) => e.player.id,
+    ),
+    ['beto', 'ana'],
+  );
+});
