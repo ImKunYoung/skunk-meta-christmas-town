@@ -76,6 +76,19 @@ export function createMotionController({
   };
 }
 
+const listenerScratch = { x: 0, north: 0, floor: 0, yaw: 0 };
+
+function hasAnyPeer(peers) {
+  if (!peers) return false;
+  if (peers instanceof Map) return peers.size > 0;
+  if (typeof peers === 'object') {
+    for (const key in peers) {
+      if (Object.hasOwn(peers, key)) return true;
+    }
+  }
+  return false;
+}
+
 export function executeTickStep({
   dt,
   time,
@@ -96,6 +109,7 @@ export function executeTickStep({
   checkInteractions,
 }) {
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
+  const idleModal = (modalOpen || mapOpen) && !riding;
   if (modalOpen || mapOpen) {
     world.stepTransit(simTime, simDt, ambientTime, false);
     world.resetRenderInfo?.();
@@ -116,8 +130,19 @@ export function executeTickStep({
     wayfinding?.syncFrame(ambientTime);
   }
   if (self) {
-    const listener = { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw };
-    cocoAudio.update(dt, listener, world.npcs?.getAgents() ?? []);
-    voice?.updateSpatial?.(listener, others);
+    listenerScratch.x = self.x;
+    listenerScratch.north = self.north;
+    listenerScratch.floor = self.floor;
+    listenerScratch.yaw = world.yaw;
+    cocoAudio.update(dt, listenerScratch, world.npcs?.getAgents() ?? []);
+    if (voice?.updateSpatial) {
+      const hasTrackedPanners =
+        typeof voice.activePannerCount === 'number'
+          ? voice.activePannerCount > 0
+          : hasAnyPeer(others);
+      if (!idleModal || hasTrackedPanners) {
+        voice.updateSpatial(listenerScratch, others);
+      }
+    }
   }
 }
