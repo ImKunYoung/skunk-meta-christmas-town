@@ -66,6 +66,7 @@ const TYPING_INTERVAL = 400;
 const TYPING_BURST = 4;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
+const SIT_MOVE_TOLERANCE = 0.05;
 const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
@@ -96,12 +97,13 @@ function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
-function samePose(player, x, north, floor, angle) {
+function samePose(player, x, north, floor, angle, sitting = Boolean(player.sitting)) {
   return (
     Math.abs(x - player.x) <= POSE_EPSILON &&
     Math.abs(north - player.north) <= POSE_EPSILON &&
     Math.abs(floor - player.floor) <= POSE_EPSILON &&
-    Math.abs(normalizeAngle(angle - player.angle)) <= POSE_EPSILON
+    Math.abs(normalizeAngle(angle - player.angle)) <= POSE_EPSILON &&
+    Boolean(player.sitting) === Boolean(sitting)
   );
 }
 
@@ -355,7 +357,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const vehicle = getTransitVehicle(record.ridingVehicleId);
       if (vehicle) {
         const plat = findNearestStandablePlatform(vehicle, record.x, record.north);
-        if (plat) return { x: plat.x, north: plat.north, floor: plat.floor, angle };
+        if (plat) return { x: plat.x, north: plat.north, floor: plat.floor, angle, sitting: false };
       }
     }
     if (
@@ -364,9 +366,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
       Number.isFinite(record.floor) &&
       canStand(record.x, record.north, record.floor)
     ) {
-      return { x: record.x, north: record.north, floor: record.floor, angle };
+      return {
+        x: record.x,
+        north: record.north,
+        floor: record.floor,
+        angle,
+        sitting: Boolean(record.sitting),
+      };
     }
-    return pickSpawnPose(existing);
+    return { ...pickSpawnPose(existing), sitting: false };
   }
 
   function pruneJoinRateEntries(now = performance.now(), maxEntries = maxJoinRateEntries) {
@@ -494,6 +502,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         north: player.north,
         floor: player.floor,
         angle: player.angle,
+        sitting: Boolean(player.sitting),
       });
       if (!moveFlushTimer) {
         moveFlushTimer = setTimeout(flushMoves, moveFlushIntervalMs);
@@ -564,6 +573,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         north: peer.player.north,
         floor: peer.player.floor,
         angle: peer.player.angle,
+        sitting: Boolean(peer.player.sitting),
         status: normalizePresenceStatus(peer.player.status),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
@@ -693,6 +703,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         north: pose.north,
         floor: pose.floor,
         angle: pose.angle,
+        sitting: Boolean(pose.sitting),
         mic: false,
         speaking: false,
         status,
@@ -765,12 +776,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
-    function move(socket, peer, { x, north, angle }) {
+    function move(socket, peer, { x, north, angle, sitting }) {
       if (peer.riding) return;
       if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(angle)) return;
       const { player } = peer;
       const nextAngle = normalizeAngle(angle);
-      if (samePose(player, x, north, player.floor, nextAngle)) return;
+      const distance = Math.hypot(x - player.x, north - player.north);
+      const nextSitting = sitting === true && distance <= SIT_MOVE_TOLERANCE;
+      if (samePose(player, x, north, player.floor, nextAngle, nextSitting)) return;
       const now = performance.now();
       if (!hasToken(peer.rateLimits.move, now)) return;
       peer.credit = Math.min(
@@ -778,7 +791,6 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.credit + ((now - peer.moveAt) * (RUN_SPEED + 0.3)) / 1000,
       );
       peer.moveAt = now;
-      const distance = Math.hypot(x - player.x, north - player.north);
       if (distance > peer.credit) {
         sendCorrection(socket, peer, now);
         return;
@@ -796,6 +808,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.north = north;
       player.floor = floor;
       player.angle = nextAngle;
+      player.sitting = nextSitting;
       queueMove(socket, player);
     }
 
@@ -811,6 +824,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (!plat) return;
         const now = performance.now();
         if (!consumeToken(peer.rateLimits.move, now)) return;
+        const wasSitting = player.sitting;
+        player.sitting = false;
         peer.riding = {
           vehicle,
           platform: plat,
@@ -818,6 +833,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           credit: vehicle.boardCredit,
           started: false,
         };
+        if (wasSitting) queueMove(socket, player);
         return;
       }
       if (mode === 'ride') {
@@ -1011,6 +1027,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.north = pose.north;
       player.floor = pose.floor;
       player.angle = angle;
+      player.sitting = false;
 
       const response = {
         type: 'teleport',
@@ -1036,6 +1053,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           north: player.north,
           floor: player.floor,
           angle: player.angle,
+          sitting: false,
         },
         socket,
       );
