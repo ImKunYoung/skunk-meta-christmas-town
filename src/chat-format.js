@@ -2,8 +2,20 @@ const URL_RE = /https?:\/\/[^\s<>]+/gi;
 const TRAIL_PUNCT_RE = /[.,!?;:'"»”’。，]+$/;
 const WORD_RE = /[\p{L}\p{N}_]/u;
 const PAIRS = { ')': '(', ']': '[', '}': '{' };
+const KOREAN_HONORIFIC = '(?:님|씨)';
+const KOREAN_PARTICLE =
+  '(?:께서는|께서|께는|께도|께|에게는|에게도|에게만|에게서|에게|한테는|한테도|한테만|한테서|한테|이랑|하고|까지|부터|마저|조차|보다|처럼|만큼|같이|이나|이라도|라도|야말로|이에요|이세요|예요|세요|이야|이다|이네|이죠|인가요|인가|이지|은|는|이|가|을|를|의|도|만|와|과|랑|나|야|아)';
+const KOREAN_SUFFIX_RE = new RegExp(
+  `^(?:${KOREAN_HONORIFIC}${KOREAN_PARTICLE}?|이${KOREAN_PARTICLE}|${KOREAN_PARTICLE})(?=$|[^\\p{L}\\p{N}_])`,
+  'u',
+);
 
 const isWord = (ch) => Boolean(ch) && WORD_RE.test(ch);
+
+function isMentionBoundary(text, end) {
+  if (end >= text.length || !isWord(text[end])) return true;
+  return KOREAN_SUFFIX_RE.test(text.slice(end));
+}
 
 function trimUrl(raw) {
   let s = raw;
@@ -63,7 +75,7 @@ function nextMention(text, lower, from, names) {
     if (isWord(text[at - 1])) continue;
     for (const c of names) {
       const end = at + 1 + c.lower.length;
-      if (lower.startsWith(c.lower, at + 1) && !isWord(text[end])) {
+      if (lower.startsWith(c.lower, at + 1) && isMentionBoundary(text, end)) {
         return {
           start: at,
           end,
@@ -380,4 +392,109 @@ export function formatTypingIndicator(entries, t) {
     return t('chat.typingTwo', { first: entries[0].name, second: entries[1].name });
   }
   return t('chat.typingMany', { first: entries[0].name, count: entries.length - 1 });
+}
+
+export function findMentionQuery(value, cursor) {
+  const text = typeof value === 'string' ? value : '';
+  const pos = Number.isInteger(cursor) ? Math.max(0, Math.min(text.length, cursor)) : text.length;
+  const before = text.slice(0, pos);
+  const at = before.lastIndexOf('@');
+  if (at === -1) return null;
+  if (at > 0 && !/\s/.test(before[at - 1])) return null;
+  const query = before.slice(at + 1);
+  if (/[\r\n]/.test(query)) return null;
+  if (query.length > 0 && /\s/.test(query[0])) return null;
+  return { start: at, end: pos, query };
+}
+
+export function filterMentionCandidates(others, query = '', { blockedPeers, selfId } = {}) {
+  if (!others) return [];
+  const entries = others instanceof Map ? others.values() : others;
+  const q = typeof query === 'string' ? query.toLowerCase() : '';
+  const matches = [];
+  const seen = new Set();
+  for (const peer of entries) {
+    if (!peer || (selfId && peer.id === selfId)) continue;
+    if (blockedPeers?.has(peer.id)) continue;
+    const name = typeof peer.name === 'string' ? peer.name.trim() : '';
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (seen.has(lower)) continue;
+    if (q && !lower.includes(q)) continue;
+    seen.add(lower);
+    matches.push({
+      id: peer.id ?? lower,
+      name,
+      color: peer.color ?? '',
+      startsWith: q ? lower.startsWith(q) : true,
+    });
+  }
+  matches.sort((a, b) => {
+    if (a.startsWith !== b.startsWith) return a.startsWith ? -1 : 1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+  return matches.map(({ id, name, color }) => ({ id, name, color }));
+}
+
+export function applyMentionSelection(value, range, name, maxLength = CHAT_MAX_LENGTH) {
+  const current = typeof value === 'string' ? value : '';
+  const target = typeof name === 'string' ? name.trim() : '';
+  if (!range || !target) {
+    return { value: current, cursor: current.length, inserted: false };
+  }
+  const safeStart = Math.max(0, Math.min(current.length, range.start));
+  const safeEnd = Math.max(safeStart, Math.min(current.length, range.end));
+  const after = current.slice(safeEnd);
+  const trailingSpace = after.startsWith(' ') ? '' : ' ';
+  const mentionText = `@${target}${trailingSpace}`;
+  const nextValue = current.slice(0, safeStart) + mentionText + after;
+  if (nextValue.length > maxLength) {
+    return { value: current, cursor: safeEnd, inserted: false };
+  }
+  const nextCursor = safeStart + target.length + 2;
+  return {
+    value: nextValue,
+    cursor: Math.min(nextValue.length, nextCursor),
+    inserted: true,
+  };
+}
+
+export function renderMentionSuggestions(popover, candidates, activeIndex = 0, doc = document) {
+  if (!popover) return '';
+  popover.replaceChildren();
+  let activeId = '';
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    const isActive = i === activeIndex;
+    const option = doc.createElement('div');
+    const optionId = `chat-mention-option-${i}`;
+    option.id = optionId;
+    option.className = isActive ? 'chat-mention-option is-active' : 'chat-mention-option';
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', String(isActive));
+    option.dataset.mentionIndex = String(i);
+    if (isActive) activeId = optionId;
+
+    const dot = doc.createElement('span');
+    dot.className = 'chat-mention-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    if (candidate.color) dot.style.setProperty('--avatar-color', candidate.color);
+
+    const nameEl = doc.createElement('span');
+    nameEl.className = 'chat-mention-name';
+    nameEl.append(doc.createTextNode(candidate.name));
+
+    option.append(dot, nameEl);
+
+    if (isActive) {
+      const hint = doc.createElement('kbd');
+      hint.className = 'chat-mention-hint';
+      hint.setAttribute('aria-hidden', 'true');
+      hint.append(doc.createTextNode('Enter'));
+      option.append(hint);
+    }
+
+    popover.append(option);
+  }
+  return activeId;
 }

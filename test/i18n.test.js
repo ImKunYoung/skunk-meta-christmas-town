@@ -1070,6 +1070,7 @@ test('top-bar Invite pill and solo-room empty-state keys have EN and KO parity a
 test('chat DM target, Nearby scope, and returned-to-public status keys have EN and KO parity', () => {
   const keys = [
     'chat.inputAria',
+    'chat.mentionSuggestionsAria',
     'chat.dmTarget',
     'chat.returnedToPublic',
     'chat.scopeAria',
