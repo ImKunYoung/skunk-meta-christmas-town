@@ -15,6 +15,7 @@ import {
 } from '../shared/navigation.js';
 import {
   clampLookSensitivity,
+  clampPhotoFov,
   computeLookDelta,
   DEFAULT_CAMERA_ZOOM_DISTANCE,
   DEFAULT_INVERT_Y,
@@ -1303,6 +1304,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let localAvatar = null;
   let cameraMode = 'first-person';
   let selfieOrbit = false;
+  let photoFov = null;
   let cameraBlend = 0;
   let targetZoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
   let zoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
@@ -1416,6 +1418,9 @@ export function createWorld(canvas, names, initialGraphics) {
     get selfieOrbit() {
       return selfieOrbit;
     },
+    get photoFov() {
+      return photoFov;
+    },
     get transit() {
       return transitSystem;
     },
@@ -1486,6 +1491,14 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     toggleSelfieOrbit() {
       return this.setSelfieOrbit(!selfieOrbit);
+    },
+    setPhotoFov(fov) {
+      photoFov = clampPhotoFov(fov);
+      return photoFov;
+    },
+    resetPhotoFov() {
+      photoFov = null;
+      return FIRST_PERSON_FOV;
     },
     setRiding(active) {
       riding = Boolean(active);
@@ -1696,6 +1709,7 @@ export function createWorld(canvas, names, initialGraphics) {
       targetMood = 'outdoor';
       armDistance = 0;
       selfieOrbit = false;
+      photoFov = null;
       if (!preserveCameraMode) {
         cameraMode = 'first-person';
         cameraBlend = 0;
@@ -1756,7 +1770,7 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     frame(ambientTime, ambientDt, dt, player, simTime = ambientTime, simDt = dt) {
       if (contextLost) return;
-      const fov = player ? FIRST_PERSON_FOV : VISTA_FOV;
+      const fov = player ? (photoFov ?? FIRST_PERSON_FOV) : VISTA_FOV;
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();

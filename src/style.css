@@ -2283,7 +2283,7 @@ body.photo-mode .connection-banner {
 .photo-bar {
   position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); translate: -50% 0; z-index: 30;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
-  max-width: calc(100vw - 24px); padding: 8px 10px; border-radius: 999px;
+  width: max-content; max-width: calc(100vw - 24px); padding: 8px 10px; border-radius: 999px;
   pointer-events: auto;
 }
 .photo-btn {
@@ -2303,6 +2303,44 @@ body.photo-mode .connection-banner {
   background: #edac70; border-color: #ffcf8f; color: #2d1730; font-weight: 800;
 }
 .photo-btn-shutter:hover:not(:disabled) { background: #ffca88; border-color: #ffe2b3; color: #2d1730; }
+.photo-zoom-group {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--edge); background: #26183ccc; color: var(--cream);
+  font-size: 13px; font-weight: 650; line-height: 1.25;
+}
+.photo-zoom-group svg { width: 16px; height: 16px; flex: 0 0 auto; color: #ffda98; }
+.photo-zoom-label { flex: 0 0 auto; white-space: nowrap; }
+.photo-zoom-slider {
+  -webkit-appearance: none; appearance: none;
+  width: 84px; height: 6px; margin: 0; border-radius: 999px;
+  background: rgba(255, 246, 229, 0.22); accent-color: #edac70; cursor: pointer;
+}
+.photo-zoom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #edac70; border: 2px solid #221336;
+  box-shadow: 0 0 6px rgba(237, 172, 112, 0.65); cursor: pointer;
+}
+.photo-zoom-slider::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #edac70; border: 2px solid #221336;
+  box-shadow: 0 0 6px rgba(237, 172, 112, 0.65); cursor: pointer;
+}
+.photo-zoom-value {
+  flex: 0 0 auto; min-width: 3.1ch; text-align: right;
+  font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 700; color: #ffda98;
+}
+.photo-countdown {
+  position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 34;
+  min-width: 96px; min-height: 96px; padding: 12px 24px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  background: #1a0d24eb; border: 2px solid #ffcf87;
+  box-shadow: 0 12px 36px rgba(10, 4, 20, 0.65), 0 0 24px rgba(237, 172, 112, 0.35);
+  color: #fff6e5; font-size: 56px; font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.photo-countdown[hidden] { display: none; }
 .photo-flash {
   position: fixed; inset: 0; z-index: 35; pointer-events: none;
   background: #fff6e5; opacity: 0;
@@ -2320,6 +2358,11 @@ body.photo-mode .connection-banner {
     width: min(320px, calc(100vw - 24px)); gap: 6px; padding: 8px; border-radius: 18px;
   }
   .photo-btn { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 12px; gap: 5px; border-radius: 14px; }
+  .photo-zoom-group {
+    grid-column: 1 / -1; width: 100%; min-width: 0; min-height: 44px;
+    padding: 6px 12px; border-radius: 14px; font-size: 12px;
+  }
+  .photo-zoom-slider { flex: 1 1 auto; width: auto; min-width: 0; }
 }
 html[data-motion="paused"] { scroll-behavior: auto; }
 html[data-motion="paused"] *,
