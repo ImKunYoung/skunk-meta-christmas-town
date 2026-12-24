@@ -1129,6 +1129,7 @@ function applyLocale() {
     updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
+    if (world) checkInteractions();
   } else {
     const start = localizeRegion('Marigold Bridge');
     locationLabel.textContent = start.location;
@@ -2183,7 +2184,7 @@ function updateMotionButton() {
   });
   document.documentElement.dataset.motion = paused ? 'paused' : 'running';
   syncVoiceRangeHalo();
-  if (riding && self) checkInteractions();
+  if (self && world) checkInteractions();
 }
 
 const motion = createMotionController({ onChange: updateMotionButton });
@@ -2588,7 +2589,7 @@ function checkInteractions() {
         ridingCandidates.push({
           id: 'disembark',
           type: 'disembark',
-          label: t('prompt.teleportToStation', { station: 'Next Station' }),
+          label: t('prompt.teleportToStation', { station: t('transit.nextStationFallback') }),
         });
       }
       const resolved = resolveSelectedAction(ridingCandidates, manualSelectionId);
@@ -2704,7 +2705,8 @@ function checkInteractions() {
     });
   }
 
-  const platformMatches = world.transit.nearestBoardable(x, north, floor) ?? [];
+  const platformMatches =
+    world.transit.nearestBoardable(x, north, floor, { motionPaused: motion.paused }) ?? [];
   const waitingLabels = [];
   for (const match of platformMatches) {
     if (match.boardable) {
@@ -2717,7 +2719,20 @@ function checkInteractions() {
         north: match.north,
       });
     } else {
-      waitingLabels.push(match.label);
+      if (match.label && !waitingLabels.includes(match.label)) {
+        waitingLabels.push(match.label);
+      }
+      if (match.paused && match.warpTarget && match.warpLabel) {
+        candidates.push({
+          id: match.id,
+          type: 'platform-warp',
+          lineId: match.lineId,
+          destination: match.warpTarget,
+          label: match.warpLabel,
+          x: match.x,
+          north: match.north,
+        });
+      }
     }
   }
   setTransitEta(waitingLabels.join(' · '));
@@ -2813,6 +2828,43 @@ function disembarkRider(dest) {
   updatePlace();
 }
 
+function warpToPlatform(dest, lineId) {
+  wayfinding?.stopFollowing({ reason: 'transit', silent: true });
+  if (sitting) {
+    sitting = false;
+    world?.setSitting(false);
+  }
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  navInput.pendingWalk = null;
+  dirty = false;
+  positionDirty = false;
+  lastMove = performance.now();
+  self.x = dest.x;
+  self.north = dest.north;
+  self.floor = dest.floor;
+  playBell();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(
+      JSON.stringify({
+        type: 'transit',
+        mode: 'warp',
+        lineId,
+        x: dest.x,
+        north: dest.north,
+        floor: dest.floor,
+        angle: self.angle,
+      }),
+    );
+  }
+  showToast(
+    t('toast.platformWarpTitle', { station: localizeStation(dest) }),
+    t('toast.platformWarpDetail'),
+  );
+  updatePlace();
+  checkInteractions();
+}
+
 function triggerInteraction() {
   if (!self || !activeAction) return;
   const act = activeAction;
@@ -2826,6 +2878,11 @@ function triggerInteraction() {
     }
     showToast(t('toast.stoodUpTitle'), t('toast.stoodUpDetail'));
     checkInteractions();
+    return;
+  }
+
+  if (act.type === 'platform-warp' && act.destination) {
+    warpToPlatform(act.destination, act.lineId);
     return;
   }
 
