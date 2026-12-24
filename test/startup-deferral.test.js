@@ -78,8 +78,13 @@ test('built dist/index.html is minified, excludes deferred modals, and emits spl
   assert.equal(distHtml.includes('id="district-map-modal"'), false);
   assert.equal(distHtml.includes('id="controls-help-modal"'), false);
 
-  // Inline space before <kbd> must survive HTML minification (WCAG SC 2.5.3 Label in Name).
+  // Inline spaces between phrasing elements must survive HTML minification (WCAG SC 2.5.3 Label in Name).
   assert.match(distHtml, /\s<kbd\b/, 'dist/index.html must preserve inline space before <kbd>');
+  assert.match(
+    distHtml,
+    /id="hud-locale-toggle"[\s\S]*?<\/span> <span class="locale-pills">/,
+    'dist/index.html must preserve inline space between #hud-locale-toggle label and locale pills',
+  );
 
   // Initial render-blocking CSS must exclude deferred modal/photo selectors and keep reduced-motion rules.
   const indexCssName = assetFiles.find((name) => /^index-.*\.css$/.test(name));
