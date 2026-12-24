@@ -196,6 +196,9 @@ const chatTyping = get('chat-typing');
 const chatTargetBar = get('chat-target');
 const chatTargetLabel = get('chat-target-label');
 const chatTargetClear = get('chat-target-clear');
+const chatScopeBar = get('chat-scope');
+const chatScopeRoomBtn = get('chat-scope-room');
+const chatScopeNearbyBtn = get('chat-scope-nearby');
 const chatForm = get('chat-form');
 const chatInput = get('chat-input');
 const chatEmojiToggle = get('chat-emoji-toggle');
@@ -662,6 +665,7 @@ let lastEmote = -Infinity;
 let unreadCount = 0;
 let lastAnnouncedUnreadCount = 0;
 let chatTarget = null;
+let chatScope = 'room';
 const renderedChatKeys = new Set();
 const chatTimeFormatters = new Map();
 let selfEmoteTimer;
@@ -771,6 +775,45 @@ function chatMessageKey(entry) {
   return `${entry.ts ?? ''}|${entry.id ?? ''}|${entry.text ?? ''}`;
 }
 
+function getNearbyChatCount() {
+  return self ? countVisitorsInVoiceRange(self, others, { blockedPeers }) : 0;
+}
+
+function renderChatScope() {
+  if (!chatScopeBar) return;
+  const dmActive = Boolean(chatTarget);
+  chatScopeBar.hidden = dmActive;
+  const isNearby = chatScope === 'nearby';
+  const nearbyCount = getNearbyChatCount();
+  if (chatScopeRoomBtn) {
+    chatScopeRoomBtn.setAttribute('aria-pressed', String(!isNearby));
+    chatScopeRoomBtn.textContent = t('chat.scopeRoom');
+  }
+  if (chatScopeNearbyBtn) {
+    chatScopeNearbyBtn.setAttribute('aria-pressed', String(isNearby));
+    chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nearbyCount });
+    chatScopeNearbyBtn.setAttribute(
+      'aria-label',
+      t('chat.scopeNearbyAria', { count: nearbyCount, metres: SILENT_METRES }),
+    );
+  }
+}
+
+function setChatScope(nextScope, { announce = false } = {}) {
+  const normalized = nextScope === 'nearby' ? 'nearby' : 'room';
+  const changed = chatScope !== normalized;
+  chatScope = normalized;
+  renderChatTarget();
+  if (announce && changed) {
+    announcer.announcePolite(
+      chatScope === 'nearby'
+        ? t('chat.scopeNearbyAnnounce', { count: getNearbyChatCount(), metres: SILENT_METRES })
+        : t('chat.scopeRoomAnnounce'),
+      { dedupeKey: 'chat-scope', forceRepeat: true },
+    );
+  }
+}
+
 function renderChatTarget() {
   if (chatTarget) {
     const dmLabel = t('chat.dmTarget', { name: chatTarget.name });
@@ -782,9 +825,15 @@ function renderChatTarget() {
   } else {
     chatTargetBar.hidden = true;
     chatTargetLabel.textContent = '';
-    chatInput.placeholder = t('chat.inputPlaceholder');
-    chatInput.setAttribute('aria-label', t('chat.inputAria'));
+    if (chatScope === 'nearby') {
+      chatInput.placeholder = t('chat.nearbyInputPlaceholder');
+      chatInput.setAttribute('aria-label', t('chat.nearbyInputAria', { metres: SILENT_METRES }));
+    } else {
+      chatInput.placeholder = t('chat.inputPlaceholder');
+      chatInput.setAttribute('aria-label', t('chat.inputAria'));
+    }
   }
+  renderChatScope();
 }
 
 function setChatTarget(player, { announce = false } = {}) {
@@ -814,10 +863,17 @@ function clearChatTarget({ announce = false } = {}) {
   chatTarget = null;
   renderChatTarget();
   if (announce && hadTarget) {
-    announcer.announcePolite(t('chat.returnedToPublic'), {
-      dedupeKey: 'chat-target',
-      forceRepeat: true,
-    });
+    if (chatScope === 'nearby') {
+      announcer.announcePolite(t('chat.returnedToNearby', { metres: SILENT_METRES }), {
+        dedupeKey: 'chat-target',
+        forceRepeat: true,
+      });
+    } else {
+      announcer.announcePolite(t('chat.returnedToPublic'), {
+        dedupeKey: 'chat-target',
+        forceRepeat: true,
+      });
+    }
   }
 }
 
@@ -1842,6 +1898,7 @@ function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = 
   if (self) {
     if (presenceCard?.open) syncRosterGroups();
     else rosterAreasDirty = true;
+    renderChatScope();
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false });
     }
@@ -3668,6 +3725,7 @@ function refreshRosterAreas() {
   lastRosterRefresh = performance.now();
   if (!presenceCard?.open) {
     rosterAreasDirty = true;
+    renderChatScope();
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false });
     }
@@ -3682,13 +3740,14 @@ function refreshRosterAreas() {
   }
   applyRosterFilter();
   syncRosterGroups();
+  renderChatScope();
   if (micState === 'on' || micState === 'standby') {
     renderMicStatus({ announce: false });
   }
 }
 
 function scheduleRosterRefresh() {
-  if (!presenceCard?.open && micState !== 'on' && micState !== 'standby') {
+  if (!presenceCard?.open && micState !== 'on' && micState !== 'standby' && chatBody.hidden) {
     rosterAreasDirty = true;
     return;
   }
@@ -3755,6 +3814,7 @@ function updatePresence({ syncMap = true } = {}) {
   applyRosterFilter();
   syncRosterGroups();
   soloBannerController.syncPresence(others.size);
+  renderChatScope();
   if (micState === 'on' || micState === 'standby') {
     renderMicStatus({ announce: false });
   }
@@ -4131,6 +4191,7 @@ function setChatOpen(open) {
   chatToggle.setAttribute('aria-label', open ? t('chat.hide') : t('chat.show'));
   if (open) {
     resetUnread();
+    renderChatScope();
     if (scrolledUpUnreadCount === 0) {
       chatLog.scrollTop = chatLog.scrollHeight;
     }
@@ -4180,12 +4241,28 @@ function setTouchMode(mode) {
   }
 }
 
-function say({ id, name, color, text, ts, dm = false, toName }, { fromHistory = false } = {}) {
+function say(
+  { id, name, color, text, ts, dm = false, toName, scope },
+  { fromHistory = false } = {},
+) {
   const timestamp = Number.isFinite(ts) ? ts : Date.now();
-  if (!dm) renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
+  const normalizedScope = !dm && scope === 'nearby' ? 'nearby' : 'room';
+  if (!dm && normalizedScope !== 'nearby') {
+    renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
+  }
   const line = document.createElement('li');
   const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
-  const payload = { id, name, color, text, timestamp, dm, toName, isRemoteLive };
+  const payload = {
+    id,
+    name,
+    color,
+    text,
+    timestamp,
+    dm,
+    toName,
+    scope: normalizedScope,
+    isRemoteLive,
+  };
   const ctx = {
     selfId: self?.id,
     selfName: self?.name ?? '',
@@ -4632,6 +4709,7 @@ function returnToLanding(statusKey, rawMessage = null) {
   districtMap?.syncVisitors();
   roster.replaceChildren();
   chatInput.value = '';
+  chatScope = 'room';
   clearChatTarget();
   renderedChatKeys.clear();
   clearChatStatus();
@@ -5384,6 +5462,12 @@ chatTargetClear.addEventListener('click', () => {
   clearChatTarget({ announce: true });
   chatInput.focus();
 });
+chatScopeBar?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-chat-scope]');
+  if (!btn) return;
+  setChatScope(btn.dataset.chatScope, { announce: true });
+  if (event.detail > 0) chatInput.focus();
+});
 chatLog.addEventListener(
   'scroll',
   () => {
@@ -5454,8 +5538,13 @@ chatForm.addEventListener('submit', (event) => {
   clearChatStatus();
   setEmojiPopoverOpen(false);
   stopLocalTyping({ send: false });
-  const payload = chatTarget ? { type: 'chat', text, to: chatTarget.id } : { type: 'chat', text };
+  const payload = chatTarget
+    ? { type: 'chat', text, to: chatTarget.id }
+    : { type: 'chat', text, scope: chatScope };
   socket.send(JSON.stringify(payload));
+  if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
+    showChatStatus(t('chat.nearbyEmptyStatus', { metres: SILENT_METRES }));
+  }
   chatInput.value = '';
 });
 chatToggle.addEventListener('click', (event) => {

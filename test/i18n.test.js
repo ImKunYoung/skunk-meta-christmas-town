@@ -1067,8 +1067,23 @@ test('top-bar Invite pill and solo-room empty-state keys have EN and KO parity a
   }
 });
 
-test('chat DM target and returned-to-public status keys have EN and KO parity', () => {
-  const keys = ['chat.inputAria', 'chat.dmTarget', 'chat.returnedToPublic'];
+test('chat DM target, Nearby scope, and returned-to-public status keys have EN and KO parity', () => {
+  const keys = [
+    'chat.inputAria',
+    'chat.dmTarget',
+    'chat.returnedToPublic',
+    'chat.scopeAria',
+    'chat.scopeRoom',
+    'chat.scopeNearby',
+    'chat.scopeNearbyAria',
+    'chat.scopeRoomAnnounce',
+    'chat.scopeNearbyAnnounce',
+    'chat.nearbyBadge',
+    'chat.nearbyInputPlaceholder',
+    'chat.nearbyInputAria',
+    'chat.nearbyEmptyStatus',
+    'chat.returnedToNearby',
+  ];
   for (const key of keys) {
     assert.ok(MESSAGES.en[key], `Missing MESSAGES.en['${key}']`);
     assert.ok(MESSAGES.ko[key], `Missing MESSAGES.ko['${key}']`);
@@ -1081,10 +1096,16 @@ test('chat DM target and returned-to-public status keys have EN and KO parity', 
     assert.equal(t('chat.inputAria'), 'Message');
     assert.equal(t('chat.dmTarget', { name: 'Sol' }), 'Direct message to Sol');
     assert.equal(t('chat.returnedToPublic'), 'Returned to public chat');
+    assert.equal(t('chat.scopeNearby', { count: 3 }), 'Nearby (3)');
+    assert.equal(t('chat.nearbyBadge'), 'Nearby');
+    assert.equal(t('chat.nearbyEmptyStatus', { metres: 12 }), 'No visitors are within 12 m.');
     setLocale('ko');
     assert.equal(t('chat.inputAria'), '메시지');
     assert.equal(t('chat.dmTarget', { name: 'Sol' }), 'Sol에게 귓속말');
     assert.ok(HANGUL.test(t('chat.returnedToPublic')));
+    assert.equal(t('chat.scopeNearby', { count: 3 }), '주변 (3)');
+    assert.equal(t('chat.nearbyBadge'), '주변');
+    assert.ok(HANGUL.test(t('chat.nearbyEmptyStatus', { metres: 12 })));
   } finally {
     setLocale(prevLocale);
   }
