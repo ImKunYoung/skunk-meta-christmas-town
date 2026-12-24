@@ -61,8 +61,12 @@ function evalCatmullRomAxis(x0, x1, x2, x3, dt0, dt1, dt2, t) {
 function createRouteSampler(rawPoints, closed, gridPadding = 0) {
   const n = rawPoints.length;
   const segCount = closed ? n : n - 1;
+  const ghostP0 = [0, 0, 0];
+  const ghostP3 = [0, 0, 0];
+  const tanA = [0, 0, 0];
+  const tanB = [0, 0, 0];
 
-  function getPoint(t) {
+  function getPointInto(t, out) {
     const p = segCount * t;
     let intPoint = Math.floor(p);
     let weight = p - intPoint;
@@ -81,7 +85,10 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     } else {
       const a = rawPoints[0];
       const b = rawPoints[1];
-      p0 = [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
+      ghostP0[0] = 2 * a[0] - b[0];
+      ghostP0[1] = 2 * a[1] - b[1];
+      ghostP0[2] = 2 * a[2] - b[2];
+      p0 = ghostP0;
     }
 
     const p1 = rawPoints[intPoint % n];
@@ -92,7 +99,10 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     } else {
       const a = rawPoints[n - 1];
       const b = rawPoints[n - 2];
-      p3 = [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
+      ghostP3[0] = 2 * a[0] - b[0];
+      ghostP3[1] = 2 * a[1] - b[1];
+      ghostP3[2] = 2 * a[2] - b[2];
+      p3 = ghostP3;
     }
 
     let dt0 = distSq3(p0, p1) ** 0.25;
@@ -102,11 +112,14 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     if (dt0 < 1e-4) dt0 = dt1;
     if (dt2 < 1e-4) dt2 = dt1;
 
-    return [
-      evalCatmullRomAxis(p0[0], p1[0], p2[0], p3[0], dt0, dt1, dt2, weight),
-      evalCatmullRomAxis(p0[1], p1[1], p2[1], p3[1], dt0, dt1, dt2, weight),
-      evalCatmullRomAxis(p0[2], p1[2], p2[2], p3[2], dt0, dt1, dt2, weight),
-    ];
+    out[0] = evalCatmullRomAxis(p0[0], p1[0], p2[0], p3[0], dt0, dt1, dt2, weight);
+    out[1] = evalCatmullRomAxis(p0[1], p1[1], p2[1], p3[1], dt0, dt1, dt2, weight);
+    out[2] = evalCatmullRomAxis(p0[2], p1[2], p2[2], p3[2], dt0, dt1, dt2, weight);
+    return out;
+  }
+
+  function getPoint(t) {
+    return getPointInto(t, [0, 0, 0]);
   }
 
   // Arc-length parameterization table (matches Three.js Curve.getLengths / getUtoTmapping).
@@ -139,22 +152,33 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
     return (i + frac) / ARC_DIVISIONS;
   }
 
-  function getPointAt(u) {
-    return getPoint(uToT(u));
+  function getPointAtInto(u, out) {
+    return getPointInto(uToT(u), out);
   }
 
-  function getTangentAt(u) {
+  function getPointAt(u) {
+    return getPointAtInto(u, [0, 0, 0]);
+  }
+
+  function getTangentAtInto(u, out) {
     const t = uToT(u);
     const delta = 0.0001;
     const t1 = Math.max(0, t - delta);
     const t2 = Math.min(1, t + delta);
-    const a = getPoint(t1);
-    const b = getPoint(t2);
-    const dx = b[0] - a[0];
-    const dn = b[1] - a[1];
-    const df = b[2] - a[2];
+    getPointInto(t1, tanA);
+    getPointInto(t2, tanB);
+    const dx = tanB[0] - tanA[0];
+    const dn = tanB[1] - tanA[1];
+    const df = tanB[2] - tanA[2];
     const len = Math.hypot(dx, dn, df) || 1;
-    return [dx / len, dn / len, df / len];
+    out[0] = dx / len;
+    out[1] = dn / len;
+    out[2] = df / len;
+    return out;
+  }
+
+  function getTangentAt(u) {
+    return getTangentAtInto(u, [0, 0, 0]);
   }
 
   // Lazily populated dense polyline (~1.5m per segment) and flat-array 2D uniform spatial grid.
@@ -338,7 +362,9 @@ function createRouteSampler(rawPoints, closed, gridPadding = 0) {
   return {
     length,
     getPointAt,
+    getPointAtInto,
     getTangentAt,
+    getTangentAtInto,
     distanceToRoute,
     isWithinRoute,
     getRouteIndexStats,

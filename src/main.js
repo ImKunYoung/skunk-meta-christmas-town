@@ -769,6 +769,7 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
+let roomFetchPromise = null;
 let hudRoomController = null;
 let hudRoomInitPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
@@ -1368,27 +1369,34 @@ function renderRoomOccupancy() {
 }
 
 function shouldPollRoomOccupancy() {
+  if (document.hidden) return false;
   const arrivalOpen = !self && !arrival.hidden;
   const hudPopoverOpen = Boolean(self && !hud.hidden && hudRoomSwitcher?.open);
   return arrivalOpen || hudPopoverOpen;
 }
 
-async function fetchRoomOccupancy() {
-  if (!shouldPollRoomOccupancy()) return;
-  try {
-    const [res] = await Promise.all([
-      fetch('/api/rooms', { cache: 'no-store' }),
-      !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
-    ]);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
-    roomSummary = data;
-    roomFetchFailed = false;
-  } catch {
-    roomFetchFailed = true;
-  }
-  renderRoomOccupancy();
+function fetchRoomOccupancy() {
+  if (!shouldPollRoomOccupancy()) return Promise.resolve();
+  if (roomFetchPromise) return roomFetchPromise;
+  roomFetchPromise = (async () => {
+    try {
+      const [res] = await Promise.all([
+        fetch('/api/rooms', { cache: 'no-store' }),
+        !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
+      ]);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+      roomSummary = data;
+      roomFetchFailed = false;
+    } catch {
+      roomFetchFailed = true;
+    } finally {
+      roomFetchPromise = null;
+    }
+    renderRoomOccupancy();
+  })();
+  return roomFetchPromise;
 }
 
 function stopOccupancyPolling() {
@@ -6704,7 +6712,12 @@ chatInput.addEventListener('focus', () => {
   void ensureChatFormat();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearInput();
+  if (document.hidden) {
+    clearInput();
+    stopOccupancyPolling();
+  } else if (shouldPollRoomOccupancy()) {
+    startOccupancyPolling({ immediate: true });
+  }
   afkTracker.handleVisibilityChange(document.hidden);
 });
 
@@ -7277,6 +7290,7 @@ function tick(time) {
     modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
+    wayfinding,
     cocoAudio,
     voice,
     others,
@@ -7291,7 +7305,6 @@ function tick(time) {
     },
     checkInteractions,
   });
-  wayfinding?.syncFrame(motion.ambientTime);
   rafId = requestAnimationFrame(tick);
 }
 
