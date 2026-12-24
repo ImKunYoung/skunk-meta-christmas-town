@@ -220,6 +220,8 @@ const chatToggle = get('chat-toggle');
 const chatAlertToggle = get('chat-alert-toggle');
 const chatUnread = get('chat-unread');
 const emoteBar = get('emote-bar');
+const raiseHandBtn = get('raise-hand-btn');
+const raiseHandLabel = get('raise-hand-label');
 const emoteSelfBadge = get('emote-self-badge');
 const joystick = get('joystick');
 const joystickThumb = get('joystick-thumb');
@@ -564,6 +566,9 @@ function createLazyCocoAudio() {
     },
     playChatAlert(kind) {
       return engine ? engine.playChatAlert(kind) : false;
+    },
+    playRingAlert() {
+      return engine ? engine.playRingAlert() : false;
     },
     async playTestTone() {
       const loaded = await ensureEngine();
@@ -1078,6 +1083,7 @@ function applyLocale() {
   updateAudioButton();
   updateVoiceButton();
   updateQuietModeUI();
+  updateRaiseHandUI();
   updateCameraUI();
   updatePhotoUI();
   updateTouchModeButton();
@@ -1090,9 +1096,7 @@ function applyLocale() {
   updateShortcutsUI();
   setChatOpen(!chatBody.hidden);
   refreshChatLocale();
-  if (!emoteSelfBadge.hidden && activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
-    emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
-  }
+  syncEmoteSelfBadge();
   renderConnectionBanner();
   wayfinding?.refreshLocale?.();
   lastPromptKey = '';
@@ -2362,21 +2366,62 @@ async function takePhoto(mode = 'download') {
   await capturePhotoNow(mode);
 }
 
-function showToast(title, detail) {
+function showToast(
+  title,
+  detail,
+  {
+    iconId = null,
+    actionLabel = null,
+    actionAriaLabel = null,
+    onAction = null,
+    durationMs = 4800,
+  } = {},
+) {
   eventToast.replaceChildren();
+  const hasAction = Boolean(actionLabel && typeof onAction === 'function');
+  eventToast.classList.toggle('has-action', hasAction);
   const strong = document.createElement('strong');
-  strong.append('✦ ', ...buildLangNodes(segmentText(title)));
+  if (iconId) {
+    strong.append(...buildLangNodes(segmentText(title)));
+  } else {
+    strong.append('✦ ', ...buildLangNodes(segmentText(title)));
+  }
   const detailNodes = [];
   if (detail) {
     detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
   }
-  eventToast.append(strong, ...detailNodes);
+  if (hasAction) {
+    const copy = document.createElement('span');
+    copy.className = 'event-toast-copy';
+    if (iconId) {
+      copy.append(createVoiceIcon(iconId, 'event-toast-icon'));
+    }
+    copy.append(strong, ...detailNodes);
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'event-toast-action';
+    actionBtn.textContent = actionLabel;
+    if (actionAriaLabel) {
+      actionBtn.setAttribute('aria-label', actionAriaLabel);
+    }
+    actionBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      clearTimeout(toastTimer);
+      eventToast.hidden = true;
+      eventToast.classList.remove('has-action');
+      onAction();
+    });
+    eventToast.append(copy, actionBtn);
+  } else {
+    eventToast.append(strong, ...detailNodes);
+  }
   eventToast.hidden = false;
   announcer.announcePolite(detail ? `${title} — ${detail}` : title);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     eventToast.hidden = true;
-  }, 4800);
+    eventToast.classList.remove('has-action');
+  }, durationMs);
 }
 
 function setTransitEta(text) {
@@ -3395,7 +3440,7 @@ function updateRosterRowRange(row, player) {
 function updateRosterRowVoice(row, player) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
-  const { blocked, quiet, canLocate, canJump, canMessage } = availability;
+  const { blocked, quiet, canLocate, canJump, canMessage, canRing } = availability;
   const currentLocale = getLocale();
   const refreshStatic = row.staticLocale !== currentLocale || row.staticName !== player.name;
   const range = syncRosterRowRange({
@@ -3419,6 +3464,15 @@ function updateRosterRowVoice(row, player) {
   if (row.item.dataset.blocked !== blockedStr) row.item.dataset.blocked = blockedStr;
   const quietStr = String(quiet);
   if (row.item.dataset.quiet !== quietStr) row.item.dataset.quiet = quietStr;
+  const handRaised = Boolean(player.handRaised) && !blocked;
+  const handRaisedStr = String(handRaised);
+  if (row.item.dataset.handRaised !== handRaisedStr) row.item.dataset.handRaised = handRaisedStr;
+  if (row.handBadge) {
+    row.handBadge.hidden = !handRaised;
+    if (refreshStatic && row.handBadgeText) {
+      row.handBadgeText.textContent = t('roster.handRaisedBadge');
+    }
+  }
   if (row.quietBadge) {
     row.quietBadge.hidden = !quiet || blocked;
     if (refreshStatic && row.quietBadgeText) row.quietBadgeText.textContent = t('hud.quietBadge');
@@ -3499,6 +3553,18 @@ function updateRosterRowVoice(row, player) {
     } else {
       row.messageBtn.removeAttribute('title');
       row.messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
+    }
+  }
+  if (row.ringBtn) {
+    row.ringBtn.hidden = blocked;
+    row.ringBtn.disabled = !canRing;
+    if (refreshStatic && row.ringLabel) row.ringLabel.textContent = t('roster.ring');
+    if (quiet && !blocked) {
+      row.ringBtn.title = t('quiet.unavailableTitle');
+      row.ringBtn.setAttribute('aria-label', t('roster.ringQuietAria', { name: player.name }));
+    } else {
+      row.ringBtn.removeAttribute('title');
+      row.ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
     }
   }
   if (row.volumeRow && row.volumeSlider && row.volumeValue && row.volumeReset) {
@@ -3587,6 +3653,13 @@ function visitorRow(player, own) {
     });
   });
 
+  const handBadge = document.createElement('span');
+  handBadge.className = 'roster-hand-badge';
+  handBadge.hidden = !player.handRaised;
+  const handBadgeText = document.createElement('span');
+  handBadgeText.textContent = t('roster.handRaisedBadge');
+  handBadge.append(createVoiceIcon('icon-hand', 'roster-hand-icon'), handBadgeText);
+
   const quietBadge = document.createElement('span');
   quietBadge.className = 'roster-quiet-badge';
   quietBadge.hidden = true;
@@ -3606,9 +3679,9 @@ function visitorRow(player, own) {
   voiceBadge.append(...createVoiceIconGroup());
 
   if (rangeBadge) {
-    mainRow.append(btn, quietBadge, rangeBadge, voiceBadge);
+    mainRow.append(btn, handBadge, quietBadge, rangeBadge, voiceBadge);
   } else {
-    mainRow.append(btn, quietBadge, voiceBadge);
+    mainRow.append(btn, handBadge, quietBadge, voiceBadge);
   }
   item.append(mainRow);
 
@@ -3622,6 +3695,8 @@ function visitorRow(player, own) {
   let followBtn = null;
   let jumpBtn = null;
   let messageBtn = null;
+  let ringBtn = null;
+  let ringLabel = null;
   let volumeRow = null;
   let volumeSlider = null;
   let volumeValue = null;
@@ -3667,7 +3742,18 @@ function visitorRow(player, own) {
     messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
     messageBtn.addEventListener('click', () => startDirectMessage(player.id));
 
-    socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn);
+    ringBtn = document.createElement('button');
+    ringBtn.type = 'button';
+    ringBtn.className = 'roster-action roster-ring';
+    const ringIcon = createVoiceIcon('icon-bell', 'roster-ring-icon');
+    ringLabel = document.createElement('span');
+    ringLabel.className = 'roster-ring-label';
+    ringLabel.textContent = t('roster.ring');
+    ringBtn.append(ringIcon, ringLabel);
+    ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
+    ringBtn.addEventListener('click', () => requestRing(player.id));
+
+    socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
 
     quietNote = document.createElement('p');
     quietNote.className = 'roster-quiet-note';
@@ -3742,6 +3828,8 @@ function visitorRow(player, own) {
     areaEl,
     voiceBadge,
     rangeBadge,
+    handBadge,
+    handBadgeText,
     quietBadge,
     quietBadgeText,
     blockedBadge,
@@ -3755,6 +3843,8 @@ function visitorRow(player, own) {
     followBtn,
     jumpBtn,
     messageBtn,
+    ringBtn,
+    ringLabel,
     volumeRow,
     volumeSlider,
     volumeValue,
@@ -4346,19 +4436,50 @@ function highlightEmoteButton(emote) {
   }
 }
 
+function syncEmoteSelfBadge() {
+  if (activeSelfEmote && EMOTE_LABEL_KEYS[activeSelfEmote]) {
+    emoteSelfBadge.textContent = t(EMOTE_LABEL_KEYS[activeSelfEmote]);
+    delete emoteSelfBadge.dataset.handRaised;
+    emoteSelfBadge.hidden = false;
+    return;
+  }
+  if (self?.handRaised) {
+    emoteSelfBadge.textContent = t('emote.handRaisedBadge');
+    emoteSelfBadge.dataset.handRaised = 'true';
+    emoteSelfBadge.hidden = false;
+    return;
+  }
+  delete emoteSelfBadge.dataset.handRaised;
+  emoteSelfBadge.hidden = true;
+}
+
+function updateRaiseHandUI() {
+  const raised = Boolean(self?.handRaised);
+  if (raiseHandBtn) {
+    const aria = t(raised ? 'emote.lowerHandAria' : 'emote.raiseHandAria');
+    syncToggleButton(raiseHandBtn, {
+      pressed: raised,
+      label: t(raised ? 'emote.lowerHand' : 'emote.raiseHand'),
+      labelEl: raiseHandLabel,
+      ariaLabel: aria,
+      title: aria,
+    });
+  }
+  syncEmoteSelfBadge();
+}
+
 function showSelfEmote(emote) {
   const key = EMOTE_LABEL_KEYS[emote];
   if (!key) return;
   const label = t(key);
   activeSelfEmote = emote;
-  emoteSelfBadge.textContent = label;
-  emoteSelfBadge.hidden = false;
+  syncEmoteSelfBadge();
   announcer.announcePolite(label);
   highlightEmoteButton(emote);
   clearTimeout(selfEmoteTimer);
   selfEmoteTimer = setTimeout(() => {
-    emoteSelfBadge.hidden = true;
     activeSelfEmote = null;
+    syncEmoteSelfBadge();
   }, 1800);
 }
 
@@ -4369,6 +4490,72 @@ function sendEmote(emote) {
   lastEmote = now;
   markLocalActivity();
   socket.send(JSON.stringify({ type: 'emote', emote }));
+}
+
+function toggleRaiseHand() {
+  if (!self || socket?.readyState !== WebSocket.OPEN) return;
+  markLocalActivity();
+  socket.send(JSON.stringify({ type: 'raise_hand', raised: !self.handRaised }));
+}
+
+function applyHandRaisedState(id, raised) {
+  const nextRaised = Boolean(raised);
+  if (self && self.id === id) {
+    const changed = Boolean(self.handRaised) !== nextRaised;
+    self.handRaised = nextRaised;
+    world.setLocalHandRaised?.(nextRaised);
+    updateRaiseHandUI();
+    const selfRow = rosterRows.get(self.id);
+    if (selfRow) updateRosterRowVoice(selfRow, self);
+    if (changed) {
+      announcer.announcePolite(
+        t(nextRaised ? 'emote.handRaisedAnnounce' : 'emote.handLoweredAnnounce'),
+      );
+    }
+    return;
+  }
+  const peer = others.get(id);
+  if (!peer) return;
+  peer.handRaised = nextRaised;
+  world.setHandRaised?.(id, nextRaised);
+  const row = rosterRows.get(id);
+  if (row) updateRosterRowVoice(row, peer);
+}
+
+function requestRing(targetId) {
+  if (!self || !targetId || socket?.readyState !== WebSocket.OPEN) return;
+  const live = others.get(targetId);
+  if (!live || !projectVisitorAvailability(live, { blockedPeers }).canRing) return;
+  markLocalActivity();
+  socket.send(JSON.stringify({ type: 'ring', targetId }));
+}
+
+function handleIncomingRing(packet) {
+  if (!self || quietMode) return;
+  const fromId = typeof packet.fromId === 'string' ? packet.fromId : '';
+  if (fromId && blockedPeers.has(fromId)) return;
+  if (chatAlertsEnabled && !quietMode) {
+    cocoAudio.playRingAlert();
+  }
+  const sender = fromId ? others.get(fromId) : null;
+  const fromName = packet.fromName || sender?.name || '';
+  const rawArea = sender
+    ? districtOf(sender.x, sender.north, sender.floor)
+    : Number.isFinite(packet.x) && Number.isFinite(packet.north) && Number.isFinite(packet.floor)
+      ? districtOf(packet.x, packet.north, packet.floor)
+      : '';
+  const area = rawArea ? localizeRegion(rawArea).location : '';
+  showToast(
+    t('ring.incomingTitle', { name: fromName }),
+    area ? t('ring.incomingDetail', { area }) : '',
+    {
+      iconId: 'icon-bell',
+      actionLabel: fromId ? t('ring.locate') : null,
+      actionAriaLabel: fromId ? t('ring.locateAria', { name: fromName }) : null,
+      onAction: fromId ? () => locateVisitor(fromId) : null,
+      durationMs: 7000,
+    },
+  );
 }
 
 function setChatOpen(open) {
@@ -4636,6 +4823,7 @@ function arrive(packet, options = false) {
     ...packet.self,
     status: normalizePresenceStatus(packet.self?.status),
     afk: Boolean(packet.self?.afk),
+    handRaised: Boolean(packet.self?.handRaised),
   };
   if (!isRoomSwitch) {
     quietMode = Boolean(self.quietMode);
@@ -4665,10 +4853,12 @@ function arrive(packet, options = false) {
   world.setLocalPlayer(self);
   world.setLocalPresence(self);
   world.setLocalQuietMode?.(quietMode);
+  world.setLocalHandRaised?.(self.handRaised);
   world.setMeetingSlide?.(
     Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
   );
   updateQuietModeUI();
+  updateRaiseHandUI();
   afkTracker.start();
   updateCameraUI();
   updatePhotoUI();
@@ -4676,6 +4866,7 @@ function arrive(packet, options = false) {
     others.set(player.id, player);
     world.add(player);
     world.setQuietMode?.(player.id, Boolean(player.quietMode));
+    world.setHandRaised?.(player.id, Boolean(player.handRaised));
     if (blockedPeers.has(player.id)) {
       world.setVoice(player.id, {
         mic: Boolean(player.mic),
@@ -4883,8 +5074,10 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastRosterLocale = null;
   resetRosterFilterState(rosterFilterState);
   clearTimeout(selfEmoteTimer);
+  activeSelfEmote = null;
   eventToast.hidden = true;
-  emoteSelfBadge.hidden = true;
+  eventToast.classList.remove('has-action');
+  updateRaiseHandUI();
   soloBannerController.reset();
   if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
   lastMessage = -Infinity;
@@ -5140,6 +5333,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         others.set(packet.player.id, packet.player);
         world.add(packet.player);
         world.setQuietMode?.(packet.player.id, Boolean(packet.player.quietMode));
+        world.setHandRaised?.(packet.player.id, Boolean(packet.player.handRaised));
         if (blockedPeers.has(packet.player.id)) {
           world.setVoice(packet.player.id, {
             mic: Boolean(packet.player.mic),
@@ -5193,6 +5387,30 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
       case 'quiet_mode':
         applyQuietState(packet.id, packet.enabled);
         break;
+      case 'raise_hand':
+        applyHandRaisedState(packet.id, packet.raised);
+        break;
+      case 'ring':
+        handleIncomingRing(packet);
+        break;
+      case 'ring_sent':
+        showToast(t('ring.sentTitle', { name: packet.targetName || '' }));
+        break;
+      case 'ring_rejected': {
+        let detail;
+        if (packet.reason === 'cooldown') {
+          const seconds = Math.max(1, Math.ceil((packet.retryAfterMs ?? 1000) / 1000));
+          showToast(t('ring.cooldownTitle'), t('ring.cooldownDetail', { seconds }));
+          break;
+        }
+        if (packet.reason === 'player_not_found') {
+          detail = t('ring.offlineDetail');
+        } else {
+          detail = t('ring.unavailableDetail');
+        }
+        showToast(t('ring.unavailableTitle'), detail);
+        break;
+      }
       case 'block_peer':
         if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
           setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
@@ -5752,6 +5970,12 @@ chatAlertToggle.addEventListener('click', (event) => {
   releaseHudFocus(event);
 });
 emoteBar.addEventListener('click', (event) => {
+  const handBtn = event.target.closest('[data-action="raise-hand"]');
+  if (handBtn) {
+    toggleRaiseHand();
+    releaseHudFocus(event);
+    return;
+  }
   const btn = event.target.closest('[data-emote]');
   if (btn) sendEmote(btn.dataset.emote);
   releaseHudFocus(event);
@@ -5906,6 +6130,7 @@ const handleShortcutKeyDown = createShortcutDispatcher({
   cycleAction,
   emoteKeys: EMOTE_KEYS,
   sendEmote,
+  toggleRaiseHand,
   toggleMic: () => {
     requestMicToggle();
   },

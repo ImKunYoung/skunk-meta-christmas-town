@@ -1441,6 +1441,16 @@ export function createCocoAudio() {
     return true;
   }
 
+  function playRingAlert() {
+    if (ctx?.state !== 'running' || !alertBus) return false;
+    const now = ctx.currentTime + 0.01;
+    const notes = [659.25, 880.0, 1046.5];
+    notes.forEach((freq, i) => {
+      playCelesta(freq, now + i * 0.1, 0.65, 0.14, alertBus);
+    });
+    return true;
+  }
+
   async function setOutputDevice(deviceId) {
     selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
     if (!ctx) {
@@ -1564,6 +1574,7 @@ export function createCocoAudio() {
     playNotes,
     playBell,
     playChatAlert,
+    playRingAlert,
     playTestTone,
     setOutputDevice,
     setMuted,
