@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { createReconnectController } from '../src/reconnect.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -125,6 +126,14 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
   assert.equal(indexHtml.includes('id="hud-room-badge"'), false);
   assert.match(indexHtml, /<details id="hud-room-switcher" class="plaque hud-room-switcher">/);
   assert.match(indexHtml, /<summary id="hud-room-trigger">/);
+  assert.match(
+    indexHtml,
+    /<summary id="hud-room-trigger">[\s\S]*?<svg class="hud-room-icon"[^>]*><use href="#icon-door"\/>/,
+  );
+  assert.match(
+    indexHtml,
+    /<button id="settings-room-toggle"[^>]*settings-narrow-action[^>]*aria-controls="hud-room-switcher"/,
+  );
   assert.match(indexHtml, /id="hud-room-list"/);
   assert.match(indexHtml, /id="hud-room-custom-form"/);
   assert.match(indexHtml, /id="hud-room-slug-input"/);
@@ -277,4 +286,307 @@ test('createHudRoomSwitcherController renders live rooms, validates custom slugs
     setLocale('en');
     globalThis.document = prevDocument;
   }
+});
+
+function createSwitcherHarness({
+  activeRoomId = 'main',
+  hasSelf = true,
+  sessionName = 'Visitor',
+  roomSummary = null,
+  onCancelReconnect = null,
+  onSwitchFailed = null,
+  onPromoteSocket = null,
+  onClosePopover = null,
+  onFetchRoomOccupancy = null,
+  onShowToast = null,
+} = {}) {
+  const switcherEl = createMockElement('details', 'hud-room-switcher');
+  switcherEl.open = true;
+  const summaryEl = createMockElement('summary', 'hud-room-trigger');
+  const dotEl = createMockElement('span', 'hud-room-dot');
+  const labelEl = createMockElement('span', 'hud-room-label');
+  const titleEl = createMockElement('strong', 'hud-room-popover-title');
+  const totalMetaEl = createMockElement('span', 'hud-room-total-meta');
+  const listEl = createMockElement('div', 'hud-room-list');
+  const statusEl = createMockElement('p', 'hud-room-status');
+  const errorEl = createMockElement('p', 'hud-room-error');
+  const formEl = createMockElement('form', 'hud-room-custom-form');
+  const inputEl = createMockElement('input', 'hud-room-slug-input');
+  const applyEl = createMockElement('button', 'hud-room-slug-apply');
+  switcherEl.append(
+    summaryEl,
+    dotEl,
+    labelEl,
+    titleEl,
+    totalMetaEl,
+    listEl,
+    statusEl,
+    errorEl,
+    formEl,
+    inputEl,
+    applyEl,
+  );
+
+  const state = {
+    hasSelf,
+    sessionName,
+    activeRoomId,
+    roomSummary,
+    roomFetchFailed: false,
+  };
+
+  const ctrl = createHudRoomSwitcherController({
+    switcherEl,
+    summaryEl,
+    labelEl,
+    titleEl,
+    formatRoomName: (id) => id,
+    findNextOpenOverflowRoom: () => null,
+    onCancelReconnect,
+    onSwitchFailed,
+    onPromoteSocket,
+    onClosePopover,
+    onFetchRoomOccupancy,
+    onShowToast,
+    getState: () => state,
+  });
+
+  return { ctrl, state, switcherEl, errorEl, statusEl };
+}
+
+function createFakeWebSocketClass({ syncClose = true } = {}) {
+  const created = [];
+  class FakeWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+
+    constructor(url) {
+      this.url = url;
+      this.binaryType = 'blob';
+      this.readyState = FakeWebSocket.CONNECTING;
+      this.OPEN = FakeWebSocket.OPEN;
+      this.CONNECTING = FakeWebSocket.CONNECTING;
+      this.sent = [];
+      this.listeners = new Map();
+      created.push(this);
+    }
+
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+
+    emit(type, event = {}) {
+      for (const fn of Array.from(this.listeners.get(type) ?? [])) {
+        fn(event);
+      }
+    }
+
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+
+    close() {
+      if (this.readyState === FakeWebSocket.CLOSED) return;
+      this.readyState = FakeWebSocket.CLOSED;
+      if (syncClose) this.emit('close');
+    }
+  }
+  return { FakeWebSocket, created };
+}
+
+test('failed or canceled room switches resume reconnect backoff only when primary socket is disconnected', () => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevWebSocket = globalThis.WebSocket;
+  const { FakeWebSocket, created } = createFakeWebSocketClass({ syncClose: true });
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  globalThis.window = { location: { href: 'http://127.0.0.1:4173/' } };
+  globalThis.WebSocket = FakeWebSocket;
+  setLocale('en');
+
+  try {
+    let self = { id: 'p1', status: 'active' };
+    let primarySocket = { readyState: FakeWebSocket.CLOSED };
+    const scheduled = [];
+    const states = [];
+    let switchFailedCalls = 0;
+
+    const reconnect = createReconnectController({
+      onAttempt: () => {},
+      onStateChange: (snapshot) => states.push(snapshot),
+      schedule: (fn, ms) => {
+        const id = scheduled.length + 1;
+        scheduled.push({ id, fn, ms, cleared: false });
+        return id;
+      },
+      unschedule: (id) => {
+        const entry = scheduled.find((item) => item.id === id);
+        if (entry) entry.cleared = true;
+      },
+    });
+
+    const { ctrl } = createSwitcherHarness({
+      onCancelReconnect: () => reconnect.cancel(),
+      onSwitchFailed: () => {
+        switchFailedCalls += 1;
+        if (self && (!primarySocket || primarySocket.readyState !== FakeWebSocket.OPEN)) {
+          reconnect.handleDisconnect();
+        }
+      },
+    });
+
+    // 1. Disconnected + close event resumes reconnect within 1000ms
+    reconnect.handleDisconnect();
+    assert.equal(reconnect.getState().state, 'waiting');
+    assert.equal(ctrl.switchRoom('main-2'), true);
+    assert.equal(reconnect.getState().state, 'idle');
+    created.at(-1).emit('close');
+    assert.equal(switchFailedCalls, 1);
+    assert.equal(reconnect.getState().state, 'waiting');
+    assert.equal(states.at(-1).state, 'waiting');
+    assert.ok(states.at(-1).delayMs <= 1000);
+
+    // 2. Disconnected + server error packet resumes reconnect once (even with sync close)
+    assert.equal(ctrl.switchRoom('main-3'), true);
+    assert.equal(reconnect.getState().state, 'idle');
+    created.at(-1).emit('message', {
+      data: JSON.stringify({ type: 'error', message: 'Room is full' }),
+    });
+    assert.equal(switchFailedCalls, 2);
+    assert.equal(reconnect.getState().state, 'waiting');
+
+    // 3. Disconnected + cancelPendingSwitch() resumes reconnect when switch was pending
+    assert.equal(ctrl.switchRoom('main-4'), true);
+    assert.equal(reconnect.getState().state, 'idle');
+    ctrl.cancelPendingSwitch();
+    assert.equal(switchFailedCalls, 3);
+    assert.equal(reconnect.getState().state, 'waiting');
+
+    // 4. cancelPendingSwitch() with no pending switch does not fire onSwitchFailed
+    ctrl.cancelPendingSwitch();
+    assert.equal(switchFailedCalls, 3);
+
+    // 5. Clicking activeRoomId while disconnected and switching cancels switch and resumes reconnect
+    assert.equal(ctrl.switchRoom('main-5'), true);
+    assert.equal(reconnect.getState().state, 'idle');
+    assert.equal(ctrl.switchRoom('main'), true);
+    assert.equal(switchFailedCalls, 4);
+    assert.equal(reconnect.getState().state, 'waiting');
+
+    // 6. cancelPendingSwitch({ notifyFailure: false }) suppresses reconnect recovery (e.g. Leave)
+    assert.equal(ctrl.switchRoom('main-6'), true);
+    ctrl.cancelPendingSwitch({ notifyFailure: false });
+    assert.equal(switchFailedCalls, 4);
+    assert.equal(reconnect.getState().state, 'idle');
+
+    // 7. Primary socket OPEN + failed switch does NOT start reconnect loop
+    primarySocket = { readyState: FakeWebSocket.OPEN };
+    assert.equal(ctrl.switchRoom('main-7'), true);
+    created.at(-1).emit('close');
+    assert.equal(switchFailedCalls, 5);
+    assert.equal(reconnect.getState().state, 'idle');
+
+    // 8. Primary socket absent (undefined) + failed switch resumes reconnect
+    primarySocket = undefined;
+    assert.equal(ctrl.switchRoom('main-8'), true);
+    created.at(-1).emit('close');
+    assert.equal(switchFailedCalls, 6);
+    assert.equal(reconnect.getState().state, 'waiting');
+
+    // 9. Successful promotion does NOT call onSwitchFailed
+    let promoted = 0;
+    const { ctrl: ctrl2 } = createSwitcherHarness({
+      onPromoteSocket: () => {
+        promoted += 1;
+      },
+      onSwitchFailed: () => {
+        switchFailedCalls += 1;
+      },
+    });
+    assert.equal(ctrl2.switchRoom('main-9'), true);
+    created.at(-1).emit('message', {
+      data: JSON.stringify({ type: 'welcome', roomId: 'main-9', self: { id: 'p2' }, players: [] }),
+    });
+    assert.equal(promoted, 1);
+    assert.equal(switchFailedCalls, 6);
+
+    // 10. No self (returned to landing) does not start reconnect
+    self = undefined;
+    reconnect.cancel();
+    assert.equal(ctrl.switchRoom('main-10'), true);
+    created.at(-1).emit('close');
+    assert.equal(reconnect.getState().state, 'idle');
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+    globalThis.WebSocket = prevWebSocket;
+  }
+});
+
+test('src/main.js wires onSwitchFailed reconnect recovery, preserves status, and clears blockedPeers on room switch', () => {
+  // Requirement 2: onSwitchFailed wiring and intentional teardown guard
+  assert.match(
+    mainSrc,
+    /onSwitchFailed:\s*\(\)\s*=>\s*\{\s*if\s*\(self && \(!socket \|\| socket\.readyState !== WebSocket\.OPEN\)\)\s*\{\s*reconnect\.handleDisconnect\(\);/,
+  );
+  assert.match(
+    mainSrc,
+    /function disconnectSocket\(sendLeave = false\)\s*\{\s*hudRoomController\?\.cancelPendingSwitch\(\{ notifyFailure: false \}\);/,
+  );
+
+  // Extract arrive() body to assert room-switch status preservation and blockedPeers cleanup
+  const arriveStart = mainSrc.indexOf('function arrive(packet, options = false)');
+  const arriveEnd = mainSrc.indexOf('function disconnectSocket(', arriveStart);
+  assert.ok(
+    arriveStart !== -1 && arriveEnd > arriveStart,
+    'Could not locate arrive() in src/main.js',
+  );
+  const arriveSrc = mainSrc.slice(arriveStart, arriveEnd);
+
+  // Requirements 3 & 4: capture preservedStatus, restore status with afk: false, update UI, and send status packet
+  assert.match(
+    arriveSrc,
+    /const preservedStatus = isRoomSwitch \? normalizePresenceStatus\(self\?\.status\) : 'active';/,
+  );
+  assert.match(
+    arriveSrc,
+    /status:\s*isRoomSwitch \? preservedStatus : normalizePresenceStatus\(packet\.self\?\.status\),/,
+  );
+  assert.match(arriveSrc, /afk:\s*isRoomSwitch \? false : Boolean\(packet\.self\?\.afk\),/);
+  assert.match(
+    arriveSrc,
+    /if \(preservedStatus !== 'active'\)\s*\{\s*socket\.send\(JSON\.stringify\(\{ type: 'status', status: preservedStatus, afk: false \}\)\);/,
+  );
+  assert.match(arriveSrc, /world\.setLocalPresence\(self\);/);
+  assert.match(arriveSrc, /updateStatusPickerUI\(\);/);
+
+  // Requirement 5: unconditional blockedPeers.clear() before packet.blockedIds, update voice, zero block_peer sends
+  const clearIdx = arriveSrc.indexOf('blockedPeers.clear();');
+  const blockedIdsIdx = arriveSrc.indexOf('if (Array.isArray(packet.blockedIds))');
+  const voiceBlockedIdx = arriveSrc.indexOf('voice?.setBlockedPeers?.(blockedPeers);');
+  assert.ok(clearIdx !== -1, 'arrive() must clear blockedPeers');
+  assert.ok(
+    blockedIdsIdx > clearIdx,
+    'blockedPeers.clear() must run before applying packet.blockedIds',
+  );
+  assert.ok(
+    voiceBlockedIdx > blockedIdsIdx,
+    'voice.setBlockedPeers must run after blockedPeers update',
+  );
+  assert.equal(
+    arriveSrc.includes("type: 'block_peer'"),
+    false,
+    'arrive() must not re-send stale block_peer packets on room switch',
+  );
 });
