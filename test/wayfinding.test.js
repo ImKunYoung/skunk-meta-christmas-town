@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveSlidingStep, RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import { RUN_SPEED, resolveSlidingStep, WALK_SPEED } from '../shared/navigation.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
 import {

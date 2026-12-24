@@ -30,8 +30,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
+      - run: npm run check
       - run: shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh
       - name: Run actionlint
         shell: bash
