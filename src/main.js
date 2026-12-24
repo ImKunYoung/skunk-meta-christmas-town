@@ -5370,8 +5370,9 @@ micDeviceSelect.addEventListener('change', () => {
 arrivalMicDeviceSelect?.addEventListener('change', () => {
   applyMicDeviceSelection(arrivalMicDeviceSelect.value);
 });
-micTestToggle.addEventListener('click', () => {
-  void voice?.toggleTest();
+micTestToggle.addEventListener('click', async () => {
+  const controller = voice ?? (voiceInitPromise ? await voiceInitPromise : null);
+  if (controller && self && controller === voice) void controller.toggleTest();
 });
 voiceEchoCancellationInput?.addEventListener('change', () => {
   applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
