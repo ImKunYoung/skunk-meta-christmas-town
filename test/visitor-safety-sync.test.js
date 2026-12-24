@@ -654,11 +654,21 @@ test('Quiet Mode disabled aria-labels satisfy WCAG SC 2.5.3 Label in Name in EN 
 
 test('CSS splits touch .roster-actions into social and safety rows with >= 44px touch targets', () => {
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.roster-popover\s*\{[^}]*background:\s*#1c132b;/);
+  assert.doesNotMatch(css, /\.roster-popover\s*\{[^}]*background:\s*var\(--glass\)/);
   assert.match(css, /\.roster-actions-social\s*\{/);
   assert.match(css, /\.roster-actions-safety\s*\{/);
   assert.match(
     css,
     /@media \(pointer: coarse\)[\s\S]*?\.roster-actions\s*\{[^}]*flex-direction:\s*column;/,
+  );
+  assert.match(
+    css,
+    /@media \(pointer: coarse\)[\s\S]*?\.roster-actions-social\s*\{[^}]*gap:\s*6px;/,
+  );
+  assert.match(
+    css,
+    /@media \(pointer: coarse\)[\s\S]*?\.roster-actions-social \.roster-action\s*\{[^}]*flex:\s*1 1 auto;[^}]*padding:\s*10px 10px;[^}]*white-space:\s*nowrap;/,
   );
   assert.match(
     css,
