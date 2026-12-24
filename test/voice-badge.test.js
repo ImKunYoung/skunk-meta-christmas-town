@@ -149,6 +149,44 @@ test('HTML sprite, CSS rules, and shared imports keep roster and nameplate voice
   assert.match(characterJs, /from '\.\/voice-badge\.js'/);
   assert.doesNotMatch(mainJs, /function voiceBadgeIcon\(/);
   assert.doesNotMatch(characterJs, /function voiceIcon\(/);
+
+  const speakingRule = css.match(/\.avatar-name\[data-speaking="true"\]\s*\{([^}]*)\}/);
+  assert.ok(speakingRule, 'expected .avatar-name[data-speaking="true"] rule in src/style.css');
+  assert.match(speakingRule[1], /border-color:\s*#45dfa4\s*;/);
+  assert.match(speakingRule[1], /box-shadow:\s*0 2px 10px #110d22b8\s*;/);
+  assert.doesNotMatch(speakingRule[1], /\banimation\s*:/);
+
+  const speakingAfterRule = css.match(/\.avatar-name\[data-speaking="true"\]::after\s*\{([^}]*)\}/);
+  assert.ok(
+    speakingAfterRule,
+    'expected .avatar-name[data-speaking="true"]::after rule in src/style.css',
+  );
+  assert.match(speakingAfterRule[1], /content:\s*['"]['"]\s*;/);
+  assert.match(speakingAfterRule[1], /position:\s*absolute\s*;/);
+  assert.match(speakingAfterRule[1], /inset:\s*0\s*;/);
+  assert.match(speakingAfterRule[1], /border-radius:\s*inherit\s*;/);
+  assert.match(speakingAfterRule[1], /pointer-events:\s*none\s*;/);
+  assert.match(speakingAfterRule[1], /box-shadow:\s*0 0 14px 2px #45dfa459\s*;/);
+  assert.match(speakingAfterRule[1], /will-change:\s*opacity\s*;/);
+  assert.match(
+    speakingAfterRule[1],
+    /animation:\s*speaking-pulse\s+1\.8s\s+infinite\s+ease-in-out/,
+  );
+
+  const speakingKeyframes = css.match(/@keyframes speaking-pulse\s*\{([\s\S]*?)\n\}/);
+  assert.ok(speakingKeyframes, 'expected @keyframes speaking-pulse in src/style.css');
+  assert.match(speakingKeyframes[1], /0%,\s*100%\s*\{\s*opacity:\s*0;\s*\}/);
+  assert.match(speakingKeyframes[1], /50%\s*\{\s*opacity:\s*1;\s*\}/);
+  assert.doesNotMatch(speakingKeyframes[1], /box-shadow/);
+
+  assert.match(
+    css,
+    /html\[data-motion="paused"\] \.avatar-name\[data-speaking="true"\]::after\s*\{[^}]*animation:\s*none;[^}]*opacity:\s*0\.6;/,
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.avatar-name\[data-speaking="true"\]::after\s*\{[^}]*animation:\s*none;[^}]*opacity:\s*0\.6;/,
+  );
 });
 
 test('syncVoiceBadgeA11y performs zero attribute writes on repeated identical calls and updates cleanly on state or locale changes', () => {

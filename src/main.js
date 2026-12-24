@@ -59,9 +59,13 @@ import {
 } from './hud-controls.js';
 import {
   getLocale,
+  hasLocaleData,
+  hasLocaleMessages,
   hasSpotLocale,
+  loadAllLocaleData,
   loadDistrictKo,
   loadLocaleData,
+  loadLocaleMessages,
   localizeBench,
   localizeCableCar,
   localizeEvent,
@@ -759,6 +763,7 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
+let roomFetchPromise = null;
 let hudRoomController = null;
 let hudRoomInitPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
@@ -1358,27 +1363,34 @@ function renderRoomOccupancy() {
 }
 
 function shouldPollRoomOccupancy() {
+  if (document.hidden) return false;
   const arrivalOpen = !self && !arrival.hidden;
   const hudPopoverOpen = Boolean(self && !hud.hidden && hudRoomSwitcher?.open);
   return arrivalOpen || hudPopoverOpen;
 }
 
-async function fetchRoomOccupancy() {
-  if (!shouldPollRoomOccupancy()) return;
-  try {
-    const [res] = await Promise.all([
-      fetch('/api/rooms', { cache: 'no-store' }),
-      !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
-    ]);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
-    roomSummary = data;
-    roomFetchFailed = false;
-  } catch {
-    roomFetchFailed = true;
-  }
-  renderRoomOccupancy();
+function fetchRoomOccupancy() {
+  if (!shouldPollRoomOccupancy()) return Promise.resolve();
+  if (roomFetchPromise) return roomFetchPromise;
+  roomFetchPromise = (async () => {
+    try {
+      const [res] = await Promise.all([
+        fetch('/api/rooms', { cache: 'no-store' }),
+        !self && !roomChipReconciler ? ensureRoomChipReconciler().catch(() => null) : null,
+      ]);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+      roomSummary = data;
+      roomFetchFailed = false;
+    } catch {
+      roomFetchFailed = true;
+    } finally {
+      roomFetchPromise = null;
+    }
+    renderRoomOccupancy();
+  })();
+  return roomFetchPromise;
 }
 
 function stopOccupancyPolling() {
@@ -1416,6 +1428,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
 
 function resolveInvitePreview(invite) {
   if (!invite) return null;
+  const hasCoordTarget =
+    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        updateInvitePreview();
+      })
+      .catch(() => {});
+  }
   if (invite.spotId) {
     const spot = districtLoaded ? spots.find((item) => item.id === invite.spotId) : null;
     if (spot) {
@@ -3100,6 +3121,13 @@ function requestTeleport(payload) {
 }
 
 function ensureDistrictMap() {
+  if (!hasLocaleData('all')) {
+    void loadAllLocaleData()
+      .then(() => {
+        districtMap?.refreshLocale?.();
+      })
+      .catch(() => {});
+  }
   if (districtMap) return Promise.resolve(districtMap);
   if (!districtMapPromise) {
     districtMapPromise = import('./district-map.js')
@@ -3527,6 +3555,11 @@ function updateRosterRowVoiceState(row, player) {
 
 let activeVoiceRangeSnapshot = null;
 
+function getRosterLocaleKey() {
+  const currentLocale = getLocale();
+  return `${currentLocale}:${hasLocaleMessages(currentLocale) ? 1 : 0}:${hasLocaleData(currentLocale) ? 1 : 0}`;
+}
+
 function updateRosterRowRange(row, player, precomputedRange = undefined) {
   const range = syncRosterRowRange({
     row,
@@ -3534,7 +3567,7 @@ function updateRosterRowRange(row, player, precomputedRange = undefined) {
     self,
     blockedPeers,
     t,
-    locale: getLocale(),
+    locale: getRosterLocaleKey(),
     range: precomputedRange,
   });
   syncRosterRowVoiceState({
@@ -3552,15 +3585,15 @@ function updateRosterRowVoice(row, player) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
-  const currentLocale = getLocale();
-  const refreshStatic = row.staticLocale !== currentLocale || row.staticName !== player.name;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStatic = row.staticLocale !== rosterLocaleKey || row.staticName !== player.name;
   const range = syncRosterRowRange({
     row,
     player,
     self,
     blockedPeers,
     t,
-    locale: currentLocale,
+    locale: rosterLocaleKey,
     range: activeVoiceRangeSnapshot?.get(player.id),
   });
   const { state } = syncRosterRowVoiceState({
@@ -3705,7 +3738,7 @@ function updateRosterRowVoice(row, player) {
     row.volumeReset.disabled = !state.muted && displayPercent === 100;
   }
   if (refreshStatic) {
-    row.staticLocale = currentLocale;
+    row.staticLocale = rosterLocaleKey;
     row.staticName = player.name;
   }
 }
@@ -4186,10 +4219,10 @@ function scheduleRosterRefresh() {
 
 function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
   if (!self) return;
-  const currentLocale = getLocale();
-  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== currentLocale;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== rosterLocaleKey;
   const shouldRefreshRows = refreshStaticLabels || refreshExisting;
-  lastRosterLocale = currentLocale;
+  lastRosterLocale = rosterLocaleKey;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
   updateStatusPickerUI();
@@ -5549,6 +5582,13 @@ function connectRoom(name, { isReconnect = false } = {}) {
   if (!isReconnect) {
     requestedRoomOnJoin = activeRoomId;
   }
+  if (!hasLocaleData(getLocale())) {
+    void loadLocaleData(getLocale())
+      .then(() => {
+        applyLocale();
+      })
+      .catch(() => {});
+  }
   const connection = openRoomWebSocket(activeRoomId);
   socket = connection;
   if (voice) {
@@ -6673,7 +6713,12 @@ chatInput.addEventListener('focus', () => {
   void ensureChatFormat();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearInput();
+  if (document.hidden) {
+    clearInput();
+    stopOccupancyPolling();
+  } else if (shouldPollRoomOccupancy()) {
+    startOccupancyPolling({ immediate: true });
+  }
   afkTracker.handleVisibilityChange(document.hidden);
 });
 
@@ -7246,6 +7291,7 @@ function tick(time) {
     modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
+    wayfinding,
     cocoAudio,
     voice,
     others,
@@ -7260,7 +7306,6 @@ function tick(time) {
     },
     checkInteractions,
   });
-  wayfinding?.syncFrame(motion.ambientTime);
   rafId = requestAnimationFrame(tick);
 }
 
@@ -7388,11 +7433,18 @@ async function openDistrict() {
   try {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
-    const localeDataPromise = loadLocaleData();
-    const districtKoPromise = getLocale() === 'ko' ? loadDistrictKo() : null;
+    const activeLocale = getLocale();
+    const localeMessagesPromise = activeLocale === 'ko' ? loadLocaleMessages('ko') : null;
+    const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
+    const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});
-    localeDataPromise.catch(() => {});
+    localeMessagesPromise?.catch(() => {});
     districtKoPromise?.catch(() => {});
+    koLocaleDataPromise
+      ?.then(() => {
+        if (getLocale() === 'ko') applyLocale();
+      })
+      .catch(() => {});
     if (!world) {
       world = createWorld(canvas, names, graphicsSettings);
       world.setLookConfig({ sensitivity: lookSensitivity, invertY });
@@ -7414,7 +7466,9 @@ async function openDistrict() {
       });
     }
     phase = 'load';
-    const districtReady = Promise.all([districtPromise, localeDataPromise]).then(async () => {
+    const districtReady = Promise.all(
+      localeMessagesPromise ? [districtPromise, localeMessagesPromise] : [districtPromise],
+    ).then(async () => {
       if (districtKoPromise) await districtKoPromise;
       districtLoaded = true;
       applyLocale();
