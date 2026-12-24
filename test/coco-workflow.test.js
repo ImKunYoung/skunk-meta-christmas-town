@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
+const dependabotPath = path.join(rootDir, '.github', 'dependabot.yml');
 
 function extractJobBlock(workflow, jobName) {
   const startMarker = `\n  ${jobName}:\n`;
@@ -48,5 +49,24 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   assert.match(
     deployOciJob,
     /^\s+concurrency:\n\s+group: coco-oci-production\n\s+cancel-in-progress: false$/m,
+  );
+});
+
+test('dependabot.yml monitors github-actions and npm, and coco.yml runs a production npm audit', async () => {
+  const [dependabot, workflow] = await Promise.all([
+    readFile(dependabotPath, 'utf8'),
+    readFile(cocoWorkflowPath, 'utf8'),
+  ]);
+
+  assert.match(dependabot, /package-ecosystem:\s*"github-actions"/);
+  assert.match(dependabot, /package-ecosystem:\s*"npm"/);
+  assert.match(dependabot, /open-pull-requests-limit:\s*5/);
+  assert.match(dependabot, /development-dependencies:/);
+  assert.match(dependabot, /production-minor-and-patch:/);
+
+  const verifyJob = extractJobBlock(workflow, 'verify');
+  assert.match(
+    verifyJob,
+    /- name: Audit production dependencies\n\s+if: matrix\.node-version == '24'\n\s+run: npm audit --omit=dev --audit-level=high/,
   );
 });
