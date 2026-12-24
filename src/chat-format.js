@@ -251,3 +251,112 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
     authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
   }
 }
+
+export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
+export const CHAT_MAX_LENGTH = 280;
+export const TYPING_EXPIRE_MS = 4000;
+export const CURATED_EMOJIS = Object.freeze([
+  '👋',
+  '👏',
+  '🎉',
+  '❤️',
+  '😊',
+  '😂',
+  '🔥',
+  '✨',
+  '🎄',
+  '🎸',
+  '🌮',
+  '☕',
+]);
+
+export function isChatNearBottom(scrollEl, threshold = CHAT_SCROLL_BOTTOM_THRESHOLD) {
+  if (!scrollEl) return true;
+  const remaining = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+  return remaining <= threshold;
+}
+
+export function shouldAutoScrollChat({ isNearBottom = true, isSelf = false, fromHistory = false }) {
+  return Boolean(fromHistory || isSelf || isNearBottom);
+}
+
+export function insertEmojiAtCursor(value, emoji, start, end = start, maxLength = CHAT_MAX_LENGTH) {
+  const current = typeof value === 'string' ? value : '';
+  const token = typeof emoji === 'string' ? emoji : '';
+  const safeStart = Number.isInteger(start)
+    ? Math.max(0, Math.min(current.length, start))
+    : current.length;
+  const safeEnd = Number.isInteger(end)
+    ? Math.max(safeStart, Math.min(current.length, end))
+    : safeStart;
+  if (!token) return { value: current, cursor: safeEnd, inserted: false };
+  const nextValue = current.slice(0, safeStart) + token + current.slice(safeEnd);
+  if (nextValue.length > maxLength) {
+    return { value: current, cursor: safeEnd, inserted: false };
+  }
+  return {
+    value: nextValue,
+    cursor: safeStart + token.length,
+    inserted: true,
+  };
+}
+
+export function createTypingTracker({ expireMs = TYPING_EXPIRE_MS, now = () => Date.now() } = {}) {
+  const active = new Map();
+
+  function prune() {
+    const tNow = now();
+    let changed = false;
+    for (const [id, entry] of active) {
+      if (entry.expiresAt <= tNow) {
+        active.delete(id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function setTyping(id, name, { dm = false } = {}) {
+    if (!id) return false;
+    const label = typeof name === 'string' ? name.trim() : '';
+    if (!label) return false;
+    active.set(id, {
+      id,
+      name: label,
+      dm: Boolean(dm),
+      expiresAt: now() + expireMs,
+    });
+    return true;
+  }
+
+  function clearTyping(id) {
+    return active.delete(id);
+  }
+
+  function clearAll() {
+    if (active.size === 0) return false;
+    active.clear();
+    return true;
+  }
+
+  function getActive() {
+    prune();
+    return [...active.values()];
+  }
+
+  return { setTyping, clearTyping, clearAll, prune, getActive };
+}
+
+export function formatTypingIndicator(entries, t) {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  if (entries.length === 1) {
+    const [entry] = entries;
+    return entry.dm
+      ? t('chat.typingSingleDm', { name: entry.name })
+      : t('chat.typingSingle', { name: entry.name });
+  }
+  if (entries.length === 2) {
+    return t('chat.typingTwo', { first: entries[0].name, second: entries[1].name });
+  }
+  return t('chat.typingMany', { first: entries[0].name, count: entries.length - 1 });
+}

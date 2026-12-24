@@ -3324,3 +3324,124 @@ test('global resume caps evict oldest sessions across rooms, trigger idle reclai
   a4.wire.terminate();
   recreatedA1.wire.terminate();
 });
+
+test('room and DM typing events respect targeting, quietMode, blocks, clear-on-send/disconnect, and rate limits', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Elena');
+  const b = await connect(origin, 'Mateo');
+  const c = await connect(origin, 'Sofia');
+  await a.take('join');
+  await a.take('join');
+  await b.take('join');
+
+  // 1. Room typing broadcasts to peers except sender and clears when chat is sent
+  a.send({ type: 'typing', typing: true });
+  const bRoomTyping = await b.take('typing');
+  const cRoomTyping = await c.take('typing');
+  assert.deepEqual(bRoomTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+  });
+  assert.deepEqual(cRoomTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+  });
+  await delay(40);
+  assert.equal(
+    a.inbox.some((p) => p.type === 'typing'),
+    false,
+    'sender should not receive their own typing event',
+  );
+
+  a.send({ type: 'chat', text: 'Hola plaza!' });
+  const bClear = await b.take('typing');
+  assert.equal(bClear.id, a.welcome.self.id);
+  assert.equal(bClear.typing, false);
+  await b.take('chat');
+  await c.take('typing');
+  await c.take('chat');
+  await a.take('chat');
+
+  // 2. DM typing goes only to target peer and clears on DM send
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  const bDmTyping = await b.take('typing');
+  assert.deepEqual(bDmTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+    dm: true,
+    to: b.welcome.self.id,
+  });
+  await delay(40);
+  assert.equal(
+    c.inbox.some((p) => p.type === 'typing'),
+    false,
+    'non-target peer must not receive DM typing event',
+  );
+
+  // 3. DM typing suppressed when target enables quietMode
+  b.send({ type: 'quiet_mode', enabled: true });
+  await a.take('quiet_mode');
+  await c.take('quiet_mode');
+  await b.take('quiet_mode');
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  await delay(40);
+  assert.equal(
+    b.inbox.some((p) => p.type === 'typing' && p.typing === true),
+    false,
+    'DM typing must be suppressed when recipient is in quietMode',
+  );
+  b.send({ type: 'quiet_mode', enabled: false });
+  await a.take('quiet_mode');
+  await c.take('quiet_mode');
+  await b.take('quiet_mode');
+
+  // 4. DM typing suppressed when target blocks sender
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: true });
+  await b.take('block_peer');
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  await delay(40);
+  assert.equal(
+    b.inbox.some((p) => p.type === 'typing'),
+    false,
+    'DM typing must be suppressed when recipient blocks sender',
+  );
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: false });
+  await b.take('block_peer');
+
+  // 5. Typing clears on disconnect
+  c.send({ type: 'typing', typing: true });
+  const aSawC = await a.take('typing');
+  assert.equal(aSawC.id, c.welcome.self.id);
+  assert.equal(aSawC.typing, true);
+  await b.take('typing');
+
+  c.wire.close(1000);
+  const aClearC = await a.take('typing');
+  assert.equal(aClearC.id, c.welcome.self.id);
+  assert.equal(aClearC.typing, false);
+  await a.take('leave');
+  await b.take('typing');
+  await b.take('leave');
+
+  // 6. Typing token bucket rate-limits bursts beyond TYPING_BURST (4)
+  a.inbox.length = 0;
+  for (let i = 0; i < 8; i += 1) {
+    b.send({ type: 'typing', typing: i % 2 === 0 });
+  }
+  await delay(80);
+  const receivedBurst = a.inbox.filter((p) => p.type === 'typing');
+  assert.equal(
+    receivedBurst.length,
+    4,
+    `expected rate-limited typing burst of 4, got ${receivedBurst.length}`,
+  );
+
+  a.wire.terminate();
+  b.wire.terminate();
+});
