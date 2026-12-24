@@ -168,6 +168,7 @@ export function populateChatLine(line, payload, ctx) {
     t,
     formatChatTime,
     onReply,
+    onReplyUnavailable,
     onFeedback,
     doc = document,
   } = ctx;
@@ -212,7 +213,14 @@ export function populateChatLine(line, payload, ctx) {
   }
 
   const handleIncomingDmReply = () => {
-    if (!id || !others?.has(id) || blockedPeers?.has(id)) return;
+    if (id && blockedPeers?.has(id)) {
+      onReplyUnavailable?.('blocked', { id, name });
+      return;
+    }
+    if (!id || !others?.has(id)) {
+      onReplyUnavailable?.('offline', { id, name });
+      return;
+    }
     onReply?.(id);
   };
 

@@ -1,0 +1,248 @@
+import * as THREE from 'three';
+
+const RING_FLOOR_OFFSET = 0.045;
+const CHEVRON_BASE_HEIGHT = 0.42;
+
+function createGroundLayer({ geometry, name, color, opacity, polygonOffset, renderOrder }) {
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: polygonOffset,
+    polygonOffsetUnits: polygonOffset,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = name;
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = renderOrder;
+  return { geometry, material, mesh };
+}
+
+function buildChevronGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.11);
+  shape.lineTo(0.18, 0.07);
+  shape.lineTo(0.125, 0.125);
+  shape.lineTo(0, 0.0);
+  shape.lineTo(-0.125, 0.125);
+  shape.lineTo(-0.18, 0.07);
+  shape.closePath();
+  return new THREE.ShapeGeometry(shape);
+}
+
+export function createGroundRing() {
+  const group = new THREE.Group();
+  group.name = 'click-to-move-ground-ring';
+
+  // Hover reticle: subtle marigold ring on valid walkable ground.
+  const hoverGroup = new THREE.Group();
+  hoverGroup.name = 'ground-hover-reticle';
+  hoverGroup.visible = false;
+
+  const hoverFill = createGroundLayer({
+    geometry: new THREE.CircleGeometry(0.34, 48),
+    name: 'ground-hover-fill',
+    color: 0xf59e0b,
+    opacity: 0.09,
+    polygonOffset: -1,
+    renderOrder: 4,
+  });
+  const hoverRing = createGroundLayer({
+    geometry: new THREE.RingGeometry(0.31, 0.365, 48),
+    name: 'ground-hover-ring',
+    color: 0xffc640,
+    opacity: 0.48,
+    polygonOffset: -2,
+    renderOrder: 5,
+  });
+  hoverGroup.add(hoverFill.mesh, hoverRing.mesh);
+
+  // Active destination ring: luminous marigold concentric rings + ripple + floating chevron.
+  const targetGroup = new THREE.Group();
+  targetGroup.name = 'ground-destination-ring';
+  targetGroup.visible = false;
+
+  const targetBacking = createGroundLayer({
+    geometry: new THREE.CircleGeometry(0.64, 64),
+    name: 'ground-destination-backing',
+    color: 0x1a1028,
+    opacity: 0.34,
+    polygonOffset: -1,
+    renderOrder: 3,
+  });
+  const targetGlow = createGroundLayer({
+    geometry: new THREE.CircleGeometry(0.58, 64),
+    name: 'ground-destination-glow',
+    color: 0xf59e0b,
+    opacity: 0.18,
+    polygonOffset: -1,
+    renderOrder: 4,
+  });
+  const targetInnerRing = createGroundLayer({
+    geometry: new THREE.RingGeometry(0.24, 0.31, 64),
+    name: 'ground-destination-inner-ring',
+    color: 0xfff0b8,
+    opacity: 0.94,
+    polygonOffset: -2,
+    renderOrder: 5,
+  });
+  const targetOuterRing = createGroundLayer({
+    geometry: new THREE.RingGeometry(0.49, 0.59, 64),
+    name: 'ground-destination-outer-ring',
+    color: 0xffd15c,
+    opacity: 0.96,
+    polygonOffset: -2,
+    renderOrder: 6,
+  });
+  const targetRipple = createGroundLayer({
+    geometry: new THREE.RingGeometry(0.52, 0.6, 64),
+    name: 'ground-destination-ripple',
+    color: 0xffe082,
+    opacity: 0.72,
+    polygonOffset: -3,
+    renderOrder: 6,
+  });
+
+  const chevronGeo = buildChevronGeometry();
+  const chevronMat = new THREE.MeshBasicMaterial({
+    color: 0xffebb8,
+    transparent: true,
+    opacity: 0.95,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const chevronMesh = new THREE.Mesh(chevronGeo, chevronMat);
+  chevronMesh.name = 'ground-destination-chevron';
+  chevronMesh.position.set(0, CHEVRON_BASE_HEIGHT, 0);
+  chevronMesh.renderOrder = 7;
+
+  targetGroup.add(
+    targetBacking.mesh,
+    targetGlow.mesh,
+    targetInnerRing.mesh,
+    targetOuterRing.mesh,
+    targetRipple.mesh,
+    chevronMesh,
+  );
+
+  group.add(hoverGroup, targetGroup);
+
+  const layers = [
+    hoverFill,
+    hoverRing,
+    targetBacking,
+    targetGlow,
+    targetInnerRing,
+    targetOuterRing,
+    targetRipple,
+    { geometry: chevronGeo, material: chevronMat, mesh: chevronMesh },
+  ];
+
+  let lastState = {
+    hoverVisible: false,
+    targetVisible: false,
+    running: false,
+    reducedMotion: false,
+    rippleScale: 1,
+    chevronY: CHEVRON_BASE_HEIGHT,
+    target: null,
+    hover: null,
+  };
+
+  function update({
+    hover = null,
+    target = null,
+    cameraPosition = null,
+    ambientTime = 0,
+    reducedMotion = false,
+  } = {}) {
+    const showHover = Boolean(hover);
+    hoverGroup.visible = showHover;
+    if (showHover) {
+      hoverGroup.position.set(hover.x, hover.floor + RING_FLOOR_OFFSET, -hover.north);
+    }
+
+    const showTarget = Boolean(target);
+    targetGroup.visible = showTarget;
+    let rippleScale = 1;
+    let chevronY = CHEVRON_BASE_HEIGHT;
+
+    if (showTarget) {
+      const running = Boolean(target.running);
+      targetGroup.position.set(target.x, target.floor + RING_FLOOR_OFFSET, -target.north);
+
+      if (reducedMotion) {
+        rippleScale = 1.28;
+        chevronY = CHEVRON_BASE_HEIGHT;
+        targetRipple.mesh.scale.set(rippleScale, rippleScale, 1);
+        targetRipple.material.opacity = 0.42;
+        targetOuterRing.mesh.scale.set(1, 1, 1);
+        targetOuterRing.material.opacity = running ? 0.96 : 0.9;
+        targetInnerRing.material.opacity = 0.88;
+        targetGlow.material.opacity = running ? 0.2 : 0.15;
+        chevronMat.opacity = 0.9;
+      } else {
+        const cycleSpeed = running ? 1.35 : 0.92;
+        const phase = (ambientTime * cycleSpeed) % 1;
+        rippleScale = 1 + phase * 0.92;
+        const pulse = 0.5 + 0.5 * Math.sin(ambientTime * (running ? 5.2 : 3.2));
+        chevronY = CHEVRON_BASE_HEIGHT + Math.sin(ambientTime * (running ? 4.8 : 3.0)) * 0.06;
+
+        targetRipple.mesh.scale.set(rippleScale, rippleScale, 1);
+        targetRipple.material.opacity = Math.max(0, (1 - phase) * (running ? 0.78 : 0.65));
+        const outerScale = 1 + pulse * 0.04;
+        targetOuterRing.mesh.scale.set(outerScale, outerScale, 1);
+        targetOuterRing.material.opacity = (running ? 0.88 : 0.82) + pulse * 0.12;
+        targetInnerRing.material.opacity = 0.8 + pulse * 0.14;
+        targetGlow.material.opacity = (running ? 0.16 : 0.12) + pulse * 0.06;
+        chevronMat.opacity = 0.78 + pulse * 0.18;
+      }
+
+      chevronMesh.position.y = chevronY;
+      if (cameraPosition) {
+        const dx = cameraPosition.x - targetGroup.position.x;
+        const dz = cameraPosition.z - targetGroup.position.z;
+        chevronMesh.rotation.y = Math.atan2(dx, dz);
+      }
+    }
+
+    lastState = {
+      hoverVisible: showHover,
+      targetVisible: showTarget,
+      running: Boolean(target?.running),
+      reducedMotion: Boolean(reducedMotion),
+      rippleScale,
+      chevronY,
+      target: target ? { ...target } : null,
+      hover: hover ? { ...hover } : null,
+    };
+    return lastState;
+  }
+
+  function getState() {
+    return {
+      ...lastState,
+      target: lastState.target ? { ...lastState.target } : null,
+      hover: lastState.hover ? { ...lastState.hover } : null,
+    };
+  }
+
+  function dispose() {
+    for (const layer of layers) {
+      layer.geometry.dispose();
+      layer.material.dispose();
+    }
+  }
+
+  return {
+    group,
+    hoverGroup,
+    targetGroup,
+    update,
+    getState,
+    dispose,
+  };
+}

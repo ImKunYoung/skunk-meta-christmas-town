@@ -875,3 +875,85 @@ test('route sampler wide-tolerance isWithinRoute fallback and distanceToRoute ob
     'wide-tolerance fallback must return false for NaN coordinates even with Infinity tolerances',
   );
 });
+
+test('nearestBoardable suppresses countdown ETAs and exposes instant station warp targets when motionPaused is true', () => {
+  const scene = new THREE.Scene();
+  const sys = createTransitSystem(scene);
+
+  // Advance to a mid-route state where no trolley is docked at Estación Central and no cable car is at Crown Hub start
+  sys.update(CABLE_CYCLE * 0.5, 0.016, null, 0);
+  scene.updateMatrixWorld(true);
+
+  const central = transit.trolley.stations[0];
+  const east = transit.trolley.stations[1];
+  const north = transit.trolley.stations[2];
+  const west = transit.trolley.stations[3];
+
+  // Unpaused at Estación Central still returns a numeric ETA countdown
+  const unpausedCentral = sys.nearestBoardable(
+    central.platform[0],
+    central.platform[1],
+    central.platform[2],
+    { motionPaused: false },
+  );
+  assert.equal(unpausedCentral.length, 1);
+  assert.equal(unpausedCentral[0].boardable, false);
+  assert.ok(unpausedCentral[0].etaSeconds > 0);
+  assert.match(unpausedCentral[0].label, /\d+s/);
+
+  // Paused at every trolley station without a docked trolley suppresses countdowns and targets the next station in loop order
+  const expectedNext = [
+    [central, east],
+    [east, north],
+    [north, west],
+    [west, central],
+  ];
+  for (const [current, next] of expectedNext) {
+    const matches = sys.nearestBoardable(
+      current.platform[0],
+      current.platform[1],
+      current.platform[2],
+      { motionPaused: true },
+    );
+    assert.equal(matches.length, 1);
+    const match = matches[0];
+    if (match.boardable) continue;
+    assert.equal(match.paused, true);
+    assert.equal(match.etaSeconds, null);
+    assert.doesNotMatch(match.label, /\d+s/);
+    assert.ok(match.warpTarget, `expected warpTarget at ${current.id}`);
+    assert.equal(match.warpTarget.id, next.id);
+    assert.deepEqual(
+      [match.warpTarget.x, match.warpTarget.north, match.warpTarget.floor],
+      next.platform,
+    );
+    assert.ok(match.warpLabel?.startsWith('Go to '));
+  }
+
+  // Paused at Crown Hub when neither cable car is docked returns instant-warp targets for both opposite terminals
+  const crownPaused = sys.nearestBoardable(-24, 158, 8.1, { motionPaused: true });
+  assert.equal(crownPaused.length, 2);
+  const byLine = new Map(crownPaused.map((m) => [m.lineId, m]));
+  for (const line of transit.cablecars) {
+    const m = byLine.get(line.id);
+    assert.ok(m, `expected paused match for ${line.id} at Crown Hub`);
+    assert.equal(m.boardable, false);
+    assert.equal(m.paused, true);
+    assert.equal(m.etaSeconds, null);
+    assert.doesNotMatch(m.label, /\d+s/);
+    assert.equal(m.warpTarget.id, `${line.id}:end`);
+    assert.deepEqual([m.warpTarget.x, m.warpTarget.north, m.warpTarget.floor], line.end.platform);
+    assert.ok(m.warpLabel?.startsWith('Go to '));
+  }
+
+  // Docked vehicles remain boardable even when motionPaused is true
+  sys.update(0, 0.016, null, 0);
+  scene.updateMatrixWorld(true);
+  const crownDockedPaused = sys.nearestBoardable(-24, 158, 8.1, { motionPaused: true });
+  assert.equal(crownDockedPaused.length, 2);
+  for (const m of crownDockedPaused) {
+    assert.equal(m.boardable, true);
+    assert.equal(m.etaSeconds, 0);
+    assert.ok(m.vehicle);
+  }
+});

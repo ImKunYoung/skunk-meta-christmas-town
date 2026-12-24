@@ -903,11 +903,273 @@ async function responsiveHud(mode = 'all') {
       await touchCtx.context.close();
     }
   }
+  if (mode === 'all' || mode === 'touch') {
+    await coarseTouchTargets();
+  }
   if (mode === 'all' || mode === 'reflow') {
     await reflowAndTextSpacing();
   }
   console.log(
-    `Responsive HUD (${mode}): verified non-overlapping flow bands, touch prompt, tooltips/chevron, stacked entry, clamped nameplates, and 320px reflow/text-spacing.`,
+    `Responsive HUD (${mode}): verified non-overlapping flow bands, touch prompt, tooltips/chevron, stacked entry, clamped nameplates, coarse 44px targets, and 320px reflow/text-spacing.`,
+  );
+}
+
+async function auditCoarseTargetsInRoot(page, rootSelector, label) {
+  const result = await page.evaluate((rootSel) => {
+    const root = document.querySelector(rootSel);
+    if (!root) return { missingRoot: true, checked: 0, violations: [] };
+    const interactiveSel =
+      'button, a[href], input:not([type="hidden"]), select, summary, [role="button"], [role="tab"], [role="switch"]';
+    const seen = new Set();
+    const violations = [];
+    let checked = 0;
+
+    for (const el of root.querySelectorAll(interactiveSel)) {
+      if (el.disabled || el.closest('[hidden]') || el.closest('[aria-hidden="true"]')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      // Inline text author links inside chat messages and SVG map canvas pins are not UI chrome controls.
+      if (el.classList.contains('chat-author-btn') || el.closest('#district-map-svg')) continue;
+
+      let target = el;
+      if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+        const wrappingLabel = el.closest('label');
+        if (wrappingLabel) target = wrappingLabel;
+      }
+      if (seen.has(target)) continue;
+      seen.add(target);
+
+      const rect = target.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      checked++;
+      if (rect.width < 43.5 || rect.height < 43.5) {
+        const id = target.id ? `#${target.id}` : '';
+        const cls =
+          typeof target.className === 'string' && target.className.trim()
+            ? `.${target.className.trim().split(/\s+/).join('.')}`
+            : '';
+        violations.push({
+          descriptor: `${target.tagName.toLowerCase()}${id}${cls}`,
+          text: (target.textContent || target.getAttribute('aria-label') || '').trim().slice(0, 40),
+          width: Math.round(rect.width * 10) / 10,
+          height: Math.round(rect.height * 10) / 10,
+        });
+      }
+    }
+    return {
+      missingRoot: false,
+      checked,
+      violations,
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  }, rootSelector);
+
+  assert.equal(result.missingRoot, false, `Expected root ${rootSelector} for ${label}`);
+  assert.ok(result.checked > 0, `Expected at least one interactive control in ${label}`);
+  assert.deepEqual(
+    result.violations,
+    [],
+    `Sub-44px coarse-pointer controls in ${label}: ${JSON.stringify(result.violations)}`,
+  );
+  assert.ok(
+    result.scrollWidth <= result.innerWidth + 1,
+    `Horizontal overflow in ${label}: scrollWidth=${result.scrollWidth} > innerWidth=${result.innerWidth}`,
+  );
+}
+
+async function coarseTouchTargets() {
+  const ctx = await visit(390, 844, true);
+  const { page, context } = ctx;
+  const peer = new WebSocket(`${server.origin.replace('http:', 'ws:')}/room`, {
+    origin: server.origin,
+  });
+  let peerId = null;
+  let localId = null;
+  peer.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    const msg = JSON.parse(data.toString());
+    if (msg.type === 'welcome') peerId = msg.id;
+    if (msg.type === 'join' && msg.visitor?.name === 'Elena') localId = msg.visitor.id;
+  });
+  try {
+    await once(peer, 'open');
+    peer.send(JSON.stringify({ type: 'join', name: 'Mateo' }));
+    await new Promise((r) => setTimeout(r, 120));
+
+    // 1. Arrival + expanded Room Switcher + expanded Audio Check across 320, 390, 768
+    await page.evaluate(() => {
+      document.querySelector('#room-switcher').open = true;
+      document.querySelector('#arrival-audio-check').open = true;
+    });
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [768, 1024],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+      await auditCoarseTargetsInRoot(page, '#arrival', `Arrival (${width}x${height})`);
+    }
+
+    // Join into the world
+    await page.setViewportSize({ width: 390, height: 844 });
+    await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
+    // Wait for Mateo to appear in roster and send a DM to Elena so .chat-reply-btn is rendered
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('#roster li:not([data-own="true"]):not(.roster-group-header)')
+          .length >= 1,
+      null,
+      { timeout, polling: 150 },
+    );
+    if (localId && peerId) {
+      peer.send(JSON.stringify({ type: 'dm', to: localId, text: 'Hola from Mateo!' }));
+      await page.locator('#chat-log li.chat-dm-in .chat-reply-btn').waitFor({
+        state: 'attached',
+        timeout,
+      });
+    }
+
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [768, 1024],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+
+      // 2. Top bar (including #hud-invite-btn) and Emote bar
+      await auditCoarseTargetsInRoot(page, '.top-bar', `Top bar (${width}x${height})`);
+      const inviteBox = await page.locator('#hud-invite-btn').boundingBox();
+      assert.ok(
+        inviteBox && inviteBox.width >= 43.5 && inviteBox.height >= 43.5,
+        `Expected #hud-invite-btn >= 44x44px at ${width}x${height}, got ${JSON.stringify(inviteBox)}`,
+      );
+      await auditCoarseTargetsInRoot(page, '#emote-bar', `Emotes (${width}x${height})`);
+
+      // 3. HUD Room Switcher popover (when visible, i.e. > 340px)
+      if (width > 340) {
+        await page.evaluate(() => {
+          document.querySelector('#hud-room-switcher').open = true;
+        });
+        await auditCoarseTargetsInRoot(
+          page,
+          '#hud-room-switcher .hud-room-popover',
+          `HUD Room Switcher (${width}x${height})`,
+        );
+        await page.evaluate(() => {
+          document.querySelector('#hud-room-switcher').open = false;
+        });
+      }
+
+      // 4. Roster popover (status pills, visitor row, volume slider, volume reset, actions)
+      await page.evaluate(() => {
+        document.querySelector('#presence-menu').open = true;
+      });
+      await auditCoarseTargetsInRoot(
+        page,
+        '#presence-menu .roster-popover',
+        `Roster (${width}x${height})`,
+      );
+      await page.evaluate(() => {
+        document.querySelector('#presence-menu').open = false;
+      });
+
+      // 5. Chat (open body, DM reply button, DM target clear button, scope buttons, emoji picker)
+      await page.evaluate(() => {
+        const toggle = document.querySelector('#chat-toggle');
+        if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
+        const replyBtn = document.querySelector('#chat-log .chat-reply-btn');
+        replyBtn?.click();
+        const emojiToggle = document.querySelector('#chat-emoji-toggle');
+        if (emojiToggle?.getAttribute('aria-expanded') === 'false') emojiToggle.click();
+      });
+      await auditCoarseTargetsInRoot(page, '.chat', `Chat (${width}x${height})`);
+      await page.evaluate(() => {
+        const emojiToggle = document.querySelector('#chat-emoji-toggle');
+        if (emojiToggle?.getAttribute('aria-expanded') === 'true') emojiToggle.click();
+        document.querySelector('#chat-target-clear')?.click();
+        const toggle = document.querySelector('#chat-toggle');
+        if (toggle?.getAttribute('aria-expanded') === 'true') toggle.click();
+      });
+
+      // 6. District Map modal (close, filter chips, 3-button vertical zoom stack, tabs, unclipped bottom row)
+      await page.locator('#map-toggle').dispatchEvent('click');
+      await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout });
+      await auditCoarseTargetsInRoot(
+        page,
+        '#district-map-modal',
+        `District Map (${width}x${height})`,
+      );
+      const mapChecks = await page.evaluate(() => {
+        const panPad = document.querySelector('.map-pan-pad');
+        const zoomIn = document.querySelector('#map-zoom-in')?.getBoundingClientRect();
+        const zoomOut = document.querySelector('#map-zoom-out')?.getBoundingClientRect();
+        const zoomReset = document.querySelector('#map-zoom-reset')?.getBoundingClientRect();
+        const body = document.querySelector('.map-modal-body');
+        if (body) body.scrollTop = body.scrollHeight;
+        const bodyRect = body?.getBoundingClientRect();
+        const filterRow = document.querySelector('.journal-filter-row')?.getBoundingClientRect();
+        return {
+          panHidden: !panPad || getComputedStyle(panPad).display === 'none',
+          verticalStack:
+            zoomIn &&
+            zoomOut &&
+            zoomReset &&
+            zoomOut.top >= zoomIn.bottom + 7 &&
+            zoomReset.top >= zoomOut.bottom + 7,
+          filterRowVisible: bodyRect && filterRow && filterRow.bottom <= bodyRect.bottom + 1,
+        };
+      });
+      assert.equal(
+        mapChecks.panHidden,
+        true,
+        `Expected .map-pan-pad hidden on touch (${width}x${height})`,
+      );
+      assert.equal(
+        mapChecks.verticalStack,
+        true,
+        `Expected vertical 3-button zoom stack with >=8px gap (${width}x${height})`,
+      );
+      assert.equal(
+        mapChecks.filterRowVisible,
+        true,
+        `Expected bottom district filter row unclipped after scrolling (${width}x${height})`,
+      );
+      await page.locator('#district-map-close').dispatchEvent('click');
+      await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout });
+
+      // 7. Help modal (close, tabs, unclipped footer)
+      await page.evaluate(() => {
+        document.querySelector('#audio-settings').open = true;
+      });
+      await page.locator('#controls-help-toggle').dispatchEvent('click');
+      await page.locator('#controls-help-modal').waitFor({ state: 'visible', timeout });
+      await auditCoarseTargetsInRoot(page, '#controls-help-modal', `Help (${width}x${height})`);
+      const helpFooterVisible = await page.evaluate(() => {
+        const shell = document.querySelector('.help-modal-shell')?.getBoundingClientRect();
+        const footer = document.querySelector('.help-modal-footer')?.getBoundingClientRect();
+        return Boolean(shell && footer && footer.bottom <= shell.bottom + 1);
+      });
+      assert.equal(
+        helpFooterVisible,
+        true,
+        `Expected Help modal footer unclipped (${width}x${height})`,
+      );
+      await page.locator('#controls-help-close').dispatchEvent('click');
+      await page.locator('#controls-help-modal').waitFor({ state: 'hidden', timeout });
+    }
+  } finally {
+    peer.close();
+    await context.close();
+  }
+  console.log(
+    'Coarse touch targets: verified >= 44x44px across Arrival, Room Switcher, Top Bar, Roster, Chat, Emotes, District Map, and Help at 320x568, 390x844, and 768x1024.',
   );
 }
 
@@ -2014,6 +2276,9 @@ try {
     assert.deepEqual(errors, []);
   } else if (process.argv.includes('--reflow')) {
     await reflowAndTextSpacing();
+    assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--touch-targets')) {
+    await coarseTouchTargets();
     assert.deepEqual(errors, []);
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');

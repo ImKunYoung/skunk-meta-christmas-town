@@ -19,7 +19,15 @@ import {
   shoeMat,
   torsoGeo,
 } from '../src/calavera.js';
-import { createCharacter, createCharacterSystem } from '../src/character.js';
+import {
+  computeAvatarPose,
+  createCharacter,
+  createCharacterSystem,
+  NAMEPLATE_BASE_Y,
+  SIT_ARM_PITCH,
+  SIT_BODY_DROP,
+  SIT_LEG_PITCH,
+} from '../src/character.js';
 import { invalidateNameplateSize, positionNameplate } from '../src/nameplate.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
@@ -1499,4 +1507,134 @@ test('createInstancedBatcher deduplicates buckets, dirty-checks uploads, culls, 
     });
     coatMat.dispose();
   }
+});
+
+test('computeAvatarPose lowers torso, bends legs forward, relaxes arms, suppresses stride, and preserves emotes while seated', () => {
+  const pose = { bodyY: 0, bodyTilt: 0, legX: [0, 0], armX: [0, 0], armZ: [0, 0] };
+  const noEmote = { elapsed: 0, env: 0 };
+
+  // Seated with non-zero pace/stride -> walking stride is suppressed when sitBlend === 1
+  computeAvatarPose(
+    { activeEmote: null, stride: Math.PI / 2, pace: 1, sitBlend: 1 },
+    noEmote,
+    pose,
+  );
+  assert.ok(Math.abs(pose.bodyY + SIT_BODY_DROP) < 1e-6, `expected bodyY -${SIT_BODY_DROP}`);
+  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6);
+  assert.ok(Math.abs(pose.legX[1] - SIT_LEG_PITCH) < 1e-6);
+  assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH) < 1e-6);
+  assert.ok(Math.abs(pose.armX[1] - SIT_ARM_PITCH) < 1e-6);
+
+  // Mid-transition sitBlend === 0.5 blends linearly between standing and seated
+  computeAvatarPose({ activeEmote: null, stride: 0, pace: 0, sitBlend: 0.5 }, noEmote, pose);
+  assert.ok(Math.abs(pose.bodyY + SIT_BODY_DROP * 0.5) < 1e-6);
+  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH * 0.5) < 1e-6);
+  assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH * 0.5) < 1e-6);
+
+  // Upper-body emotes (wave, clap) remain active while seated
+  const fullEmote = { elapsed: 0.5, env: 1 };
+  computeAvatarPose({ activeEmote: 'wave', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
+  assert.ok(Math.abs(pose.armX[1] - 2.55) < 1e-6, 'right arm must wave while seated');
+  assert.ok(Math.abs(pose.armX[0] - SIT_ARM_PITCH) < 1e-6, 'left arm stays relaxed while waving');
+  assert.ok(Math.abs(pose.legX[0] - SIT_LEG_PITCH) < 1e-6, 'legs remain seated during wave');
+
+  computeAvatarPose({ activeEmote: 'clap', stride: 0, pace: 0, sitBlend: 1 }, fullEmote, pose);
+  assert.ok(Math.abs(pose.armX[0] - 1.35) < 1e-6, 'left arm must clap while seated');
+  assert.ok(Math.abs(pose.armX[1] - 1.35) < 1e-6, 'right arm must clap while seated');
+});
+
+test('createCharacter and createCharacterSystem render seated pose, snap under reducedMotion, and lower nameplate anchor', () => {
+  withMockDom(({ namesContainer, appended }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 1.64, 0);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // Local avatar created standing, then transitions to sitting
+    const local = createCharacter(scene, namesContainer, {
+      id: 'local-1',
+      name: 'Local',
+      color: '#e66559',
+      x: 0,
+      north: 6,
+      floor: 0,
+      angle: 0,
+      sitting: false,
+    });
+    const localRoot = scene.children[0];
+    const localBody = localRoot.children[0];
+    const localLabel = appended[0];
+
+    local.animate(camera, 1000, 600, 0.016, false);
+    const standingTransform = localLabel.style.transform;
+    const standingMatch = standingTransform.match(/translate3d\([^,]+,(\d+)px,0\)/);
+    assert.ok(standingMatch, 'expected standing nameplate transform');
+    const standingScreenY = Number(standingMatch[1]);
+    assert.ok(Math.abs(localBody.position.y) < 1e-4);
+
+    // Smoothly begin sitting
+    local.update({ x: 0, north: 6, floor: 0, angle: 0, sitting: true });
+    local.animate(camera, 1000, 600, 0.05, false);
+    assert.ok(
+      localBody.position.y < -0.05 && localBody.position.y > -SIT_BODY_DROP,
+      'sitBlend should ease smoothly without snapping when reducedMotion is false',
+    );
+
+    // Snap immediately under reducedMotion
+    local.animate(camera, 1000, 600, 0.016, true);
+    assert.ok(Math.abs(localBody.position.y + SIT_BODY_DROP) < 1e-6);
+    const seatedMatch = localLabel.style.transform.match(/translate3d\([^,]+,(\d+)px,0\)/);
+    assert.ok(seatedMatch, 'expected seated nameplate transform');
+    const seatedScreenY = Number(seatedMatch[1]);
+    assert.ok(
+      seatedScreenY > standingScreenY,
+      `expected seated nameplate screen Y (${seatedScreenY}) lower on screen than standing (${standingScreenY})`,
+    );
+
+    // Remote system: visitor added already seated renders with sitBlend === 1 immediately
+    const system = createCharacterSystem(scene, namesContainer, { initialCapacity: 4 });
+    const seatedActor = system.add({
+      id: 'remote-seated',
+      name: 'SeatedPeer',
+      color: '#52c6b2',
+      x: 1,
+      north: 6,
+      floor: 0,
+      angle: 0,
+      sitting: true,
+    });
+    assert.equal(seatedActor.sitting, true);
+    assert.equal(seatedActor.sitBlend, 1);
+
+    system.animate(camera, 1000, 600, 0.016, false);
+    const seatedRemoteLabelY = Number(
+      seatedActor.label.style.transform.match(/translate3d\([^,]+,(\d+)px,0\)/)?.[1],
+    );
+
+    // Stand up under reducedMotion -> snaps back to standing
+    system.update({
+      id: 'remote-seated',
+      x: 1,
+      north: 6,
+      floor: 0,
+      angle: 0,
+      sitting: false,
+    });
+    system.animate(camera, 1000, 600, 0.016, true);
+    assert.equal(seatedActor.sitting, false);
+    assert.equal(seatedActor.sitBlend, 0);
+    const standingRemoteLabelY = Number(
+      seatedActor.label.style.transform.match(/translate3d\([^,]+,(\d+)px,0\)/)?.[1],
+    );
+    assert.ok(
+      seatedRemoteLabelY > standingRemoteLabelY,
+      `expected remote seated nameplate (${seatedRemoteLabelY}) lower than standing (${standingRemoteLabelY})`,
+    );
+    assert.ok(NAMEPLATE_BASE_Y > SIT_BODY_DROP);
+
+    local.dispose();
+    system.dispose();
+  });
 });
