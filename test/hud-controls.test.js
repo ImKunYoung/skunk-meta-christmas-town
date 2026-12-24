@@ -2031,3 +2031,157 @@ test('overlayManager.hasRenderPausingOverlay returns true only when a pausesWorl
 
   manager.destroy();
 });
+
+test('photo mode keyboard exit restores savedOpener when #photo-toggle is hidden via CSS display:none and falls back to canvas when both are hidden', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const photoToggle = createMockElement('button', { id: 'photo-toggle', interactive: true });
+  const settingsContainer = createMockElement('div', { id: 'settings-container' });
+  const audioSummary = settingsContainer.addChild(
+    createMockElement('summary', { id: 'audio-settings-summary', interactive: true }),
+  );
+  const photoBar = createMockElement('div', { id: 'photo-bar' });
+  photoBar.hidden = true;
+  const photoShutter = photoBar.addChild(
+    createMockElement('button', { id: 'photo-shutter', interactive: true }),
+  );
+  const photoExit = photoBar.addChild(
+    createMockElement('button', { id: 'photo-exit', interactive: true }),
+  );
+
+  const computedStyles = new Map([
+    [photoToggle, { display: 'none', visibility: 'visible' }],
+    [settingsContainer, { display: 'block', visibility: 'visible' }],
+    [audioSummary, { display: 'flex', visibility: 'visible' }],
+    [photoBar, { display: 'flex', visibility: 'visible' }],
+    [photoShutter, { display: 'inline-flex', visibility: 'visible' }],
+    [photoExit, { display: 'inline-flex', visibility: 'visible' }],
+  ]);
+
+  const doc = {
+    ...createMockDoc([canvas, photoToggle, settingsContainer, photoBar]),
+    defaultView: {
+      getComputedStyle: (el) =>
+        computedStyles.get(el) ?? { display: 'block', visibility: 'visible' },
+    },
+    get activeElement() {
+      return docState.activeElement;
+    },
+  };
+
+  let focusWorldCount = 0;
+  const controller = createPhotoModeController({
+    doc,
+    canvas,
+    trigger: photoToggle,
+    photoBar,
+    primaryFocus: photoShutter,
+    fallbackFocus: [photoExit],
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+    onStateChange: (active) => {
+      photoBar.hidden = !active;
+    },
+  });
+
+  // 1. Narrow viewport (<=520px): #photo-toggle is display:none; opened from Settings with opener: audioSummary.
+  //    Exiting by keyboard while focus is inside #photo-bar restores focus to audioSummary.
+  docState.activeElement = audioSummary;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: audioSummary }), true);
+  assert.equal(docState.activeElement, photoShutter);
+  docState.activeElement = photoExit;
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, audioSummary);
+
+  // 2. If savedOpener is hidden by an ancestor's display:none while #photo-toggle is visible, fall back to #photo-toggle.
+  computedStyles.set(photoToggle, { display: 'inline-flex', visibility: 'visible' });
+  computedStyles.set(settingsContainer, { display: 'none', visibility: 'visible' });
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: audioSummary }), true);
+  docState.activeElement = photoExit;
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, photoToggle);
+
+  // 3. If both savedOpener (visibility:hidden) and #photo-toggle (display:none) are hidden, fall back to focusWorld() -> canvas.
+  computedStyles.set(settingsContainer, { display: 'block', visibility: 'visible' });
+  computedStyles.set(audioSummary, { display: 'flex', visibility: 'hidden' });
+  computedStyles.set(photoToggle, { display: 'none', visibility: 'visible' });
+  const worldFocusBefore = focusWorldCount;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: audioSummary }), true);
+  docState.activeElement = photoShutter;
+  assert.equal(controller.setActive(false, { reason: 'keyboard' }), true);
+  assert.equal(docState.activeElement, canvas);
+  assert.equal(focusWorldCount, worldFocusBefore + 1);
+});
+
+test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label across on and off states', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const btnMatch = html.match(/<button\b[^>]*id="chat-alert-toggle"[^>]*>/);
+  assert.ok(btnMatch, 'Expected #chat-alert-toggle in index.html');
+  assert.match(btnMatch[0], /\baria-label="Chat alerts"/);
+  assert.match(btnMatch[0], /\bdata-i18n-aria-label="chat\.alertAria"/);
+
+  const fnMatch = mainSrc.match(
+    /function updateChatAlertButton\(\)\s*\{([\s\S]*?)\nfunction setChatAlertsEnabled\(/,
+  );
+  assert.ok(fnMatch, 'Expected updateChatAlertButton in src/main.js');
+  const body = fnMatch[1];
+  assert.match(body, /syncToggleButton\(\s*chatAlertToggle,/);
+  assert.match(body, /ariaLabel:\s*t\('chat\.alertAria'\)/);
+  assert.doesNotMatch(
+    body,
+    /\blabel\s*:/,
+    'Must omit label so inline SVG bell markup stays intact',
+  );
+  assert.doesNotMatch(
+    body,
+    /chat\.alertMuteAria|chat\.alertUnmuteAria/,
+    'Must not swap aria-label alongside aria-pressed',
+  );
+
+  for (const locale of ['en', 'ko']) {
+    const attrs = new Map();
+    const svgPlaceholder = '<svg><use href="#icon-bell"/></svg>';
+    const button = {
+      dataset: {},
+      title: '',
+      textContent: svgPlaceholder,
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+    const expectedAria = t('chat.alertAria', null, locale);
+
+    syncToggleButton(button, {
+      pressed: true,
+      state: 'on',
+      ariaLabel: expectedAria,
+      title: t('chat.alertOnTitle', null, locale),
+    });
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(button.dataset.state, 'on');
+    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.title, t('chat.alertOnTitle', null, locale));
+    assert.equal(button.textContent, svgPlaceholder);
+
+    syncToggleButton(button, {
+      pressed: false,
+      state: 'off',
+      ariaLabel: expectedAria,
+      title: t('chat.alertOffTitle', null, locale),
+    });
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(button.dataset.state, 'off');
+    assert.equal(button.getAttribute('aria-label'), expectedAria);
+    assert.equal(button.title, t('chat.alertOffTitle', null, locale));
+    assert.equal(button.textContent, svgPlaceholder);
+  }
+});
