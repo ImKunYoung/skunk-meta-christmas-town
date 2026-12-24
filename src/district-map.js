@@ -1669,6 +1669,43 @@ export function createDistrictMap({
     return writes;
   }
 
+  function upsertVisitorPin(player, modalReady, visitorsVisible) {
+    let entry = visitorPins.get(player.id);
+    if (!entry) {
+      entry = createVisitorEntry(player);
+    } else {
+      const x = player.x.toFixed(2);
+      const north = player.north.toFixed(2);
+      entry.lastTransform = `translate(${x} ${north})`;
+      updateVisitorMiniPin(entry, player, x, north);
+    }
+    if (modalReady) {
+      ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
+    }
+  }
+
+  function clearSelectedVisitorDetail() {
+    if (!modal.hidden) {
+      dismissDetailCard({ restoreFocus: true });
+    } else {
+      selectedPin = null;
+    }
+  }
+
+  function finalizeModalVisitorSync(previousPinIds, focusedPinId) {
+    if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
+      const adjacentPin =
+        findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
+      const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
+      target?.focus({ preventScroll: true });
+    }
+
+    // Update Visitors tab count and grouped list
+    const counts = computeSearchCounts();
+    updateSearchTabCounts(counts);
+    renderVisitorsSidebar(counts);
+  }
+
   function syncVisitors() {
     const others = getOthers();
     const modalReady = districtInitialized && !modal.hidden;
@@ -1709,45 +1746,22 @@ export function createDistrictMap({
       const tracked = isBlocked(selectedPin.id) ? null : others.get(selectedPin.id);
       if (tracked) {
         syncTrackedVisitorDetail(tracked);
-      } else if (!modal.hidden) {
-        dismissDetailCard({ restoreFocus: true });
       } else {
-        selectedPin = null;
+        clearSelectedVisitorDetail();
       }
     }
 
     const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
     for (const player of others.values()) {
       if (isBlocked(player.id)) continue;
-      let entry = visitorPins.get(player.id);
-      if (!entry) {
-        entry = createVisitorEntry(player);
-      } else {
-        const x = player.x.toFixed(2);
-        const north = player.north.toFixed(2);
-        entry.lastTransform = `translate(${x} ${north})`;
-        updateVisitorMiniPin(entry, player, x, north);
-      }
-      if (modalReady) {
-        ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
-      }
+      upsertVisitorPin(player, modalReady, visitorsVisible);
     }
 
     pinCoalescer.clear();
 
     if (!modalReady) return;
 
-    if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
-      const adjacentPin =
-        findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
-      const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
-      target?.focus({ preventScroll: true });
-    }
-
-    // Update Visitors tab count and grouped list
-    const counts = computeSearchCounts();
-    updateSearchTabCounts(counts);
-    renderVisitorsSidebar(counts);
+    finalizeModalVisitorSync(previousPinIds, focusedPinId);
   }
 
   function syncVisitorBlock(id) {
@@ -1776,40 +1790,19 @@ export function createDistrictMap({
         clearWaypoint();
       }
       if (selectedPin?.kind === 'visitor' && selectedPin.id === id) {
-        if (!modal.hidden) dismissDetailCard({ restoreFocus: true });
-        else selectedPin = null;
+        clearSelectedVisitorDetail();
       }
     } else {
       const player = getOthers().get(id);
       if (player) {
-        let entry = visitorPins.get(id);
-        if (!entry) {
-          entry = createVisitorEntry(player);
-        } else {
-          const x = player.x.toFixed(2);
-          const north = player.north.toFixed(2);
-          entry.lastTransform = `translate(${x} ${north})`;
-          updateVisitorMiniPin(entry, player, x, north);
-        }
-        if (modalReady) {
-          const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-          ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
-        }
+        const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
+        upsertVisitorPin(player, modalReady, visitorsVisible);
       }
     }
 
     if (!modalReady) return;
 
-    if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
-      const adjacentPin =
-        findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
-      const target = resolveReturnFocusTarget(adjacentPin, null, getActiveTabBtn());
-      target?.focus({ preventScroll: true });
-    }
-
-    const counts = computeSearchCounts();
-    updateSearchTabCounts(counts);
-    renderVisitorsSidebar(counts);
+    finalizeModalVisitorSync(previousPinIds, focusedPinId);
   }
 
   function renderVisitorsSidebar(searchCounts = null) {

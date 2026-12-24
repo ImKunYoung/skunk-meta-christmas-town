@@ -21,8 +21,7 @@ register(
 function createVoiceTestEnv({
   supportSetSinkId = true,
   failSinkIds = new Set(),
-  pannerMode = 'hrtf', // 'hrtf' | 'hrtf-legacy' | 'stereo' | 'none'
-  listenerMode = 'params', // 'params' | 'legacy'
+  pannerMode = 'hrtf', // 'hrtf' | 'stereo' | 'none'
 } = {}) {
   const sinkCalls = [];
   const gumConstraints = [];
@@ -53,18 +52,6 @@ function createVoiceTestEnv({
   }
 
   function createMockListener() {
-    if (listenerMode === 'legacy') {
-      return {
-        positionCalls: [],
-        orientationCalls: [],
-        setPosition(x, y, z) {
-          this.positionCalls.push([x, y, z]);
-        },
-        setOrientation(fx, fy, fz, ux, uy, uz) {
-          this.orientationCalls.push([fx, fy, fz, ux, uy, uz]);
-        },
-      };
-    }
     return {
       positionX: { value: 0 },
       positionY: { value: 0 },
@@ -134,20 +121,11 @@ function createVoiceTestEnv({
         let firstDest = [...node.connections][0];
         if (firstDest?.kind === 'GainNode') firstDest = [...firstDest.connections][0];
         if (firstDest?.kind === 'PannerNode') {
-          node.startSnapshot =
-            firstDest.positionX != null
-              ? {
-                  x: firstDest.positionX.value,
-                  y: firstDest.positionY.value,
-                  z: firstDest.positionZ.value,
-                }
-              : firstDest.positionCalls.at(-1)
-                ? {
-                    x: firstDest.positionCalls.at(-1)[0],
-                    y: firstDest.positionCalls.at(-1)[1],
-                    z: firstDest.positionCalls.at(-1)[2],
-                  }
-                : null;
+          node.startSnapshot = {
+            x: firstDest.positionX.value,
+            y: firstDest.positionY.value,
+            z: firstDest.positionZ.value,
+          };
         } else if (firstDest?.kind === 'StereoPannerNode') {
           node.startSnapshot = { pan: firstDest.pan.value };
         }
@@ -162,27 +140,20 @@ function createVoiceTestEnv({
     }
   }
 
-  if (pannerMode === 'hrtf' || pannerMode === 'hrtf-legacy') {
+  if (pannerMode === 'hrtf') {
     MockAudioContext.prototype.createPanner = () => {
       const node = new MockNode('PannerNode');
       node.panningModel = 'equalpower';
       node.rolloffFactor = 1;
-      if (pannerMode === 'hrtf') {
-        node.positionX = { value: 0 };
-        node.positionY = { value: 0 };
-        node.positionZ = { value: 0 };
-      } else {
-        node.positionCalls = [];
-        node.setPosition = (x, y, z) => {
-          node.positionCalls.push([x, y, z]);
-        };
-      }
+      node.positionX = { value: 0 };
+      node.positionY = { value: 0 };
+      node.positionZ = { value: 0 };
       createdPanners.push(node);
       return node;
     };
   }
 
-  if (pannerMode === 'hrtf' || pannerMode === 'hrtf-legacy' || pannerMode === 'stereo') {
+  if (pannerMode === 'hrtf' || pannerMode === 'stereo') {
     MockAudioContext.prototype.createStereoPanner = () => {
       const node = new MockNode('StereoPannerNode');
       node.pan = { value: 0 };
@@ -538,7 +509,7 @@ function makeVoiceFrame(peerId, gainByte = 255) {
 }
 
 test('createVoice routes each peer through an HRTF PannerNode with rolloffFactor 0 and syncs 3D pose', async () => {
-  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
   try {
     const { createVoice } = await import('../src/voice.js');
     const voice = createVoice(null, () => {});
@@ -609,33 +580,6 @@ test('createVoice routes each peer through an HRTF PannerNode with rolloffFactor
   }
 });
 
-test('createVoice falls back to legacy AudioListener.setPosition/setOrientation and PannerNode.setPosition', async () => {
-  const env = createVoiceTestEnv({ pannerMode: 'hrtf-legacy', listenerMode: 'legacy' });
-  try {
-    const { createVoice } = await import('../src/voice.js');
-    const voice = createVoice(null, () => {});
-    const peer = makeVoiceFrame('peer-legacy-000-0000-0000-0000000001');
-    const peers = new Map([[peer.id, { x: 2, north: 5, floor: 1 }]]);
-
-    voice.updateSpatial({ x: -1, north: 3, floor: 0.25, yaw: Math.PI }, peers);
-    assert.deepEqual(env.ctx.listener.positionCalls.at(-1), [-1, 0.25, -3]);
-    const [fx, fy, fz, ux, uy, uz] = env.ctx.listener.orientationCalls.at(-1);
-    assert.ok(Math.abs(fx) < 1e-6);
-    assert.equal(fy, 0);
-    assert.ok(Math.abs(fz - 1) < 1e-6);
-    assert.deepEqual([ux, uy, uz], [0, 1, 0]);
-
-    voice.receive(peer.buffer);
-    assert.equal(env.createdPanners.length, 1);
-    assert.deepEqual(env.createdPanners[0].positionCalls.at(-1), [2, 1, -5]);
-    assert.deepEqual(env.createdSources[0].startSnapshot, { x: 2, y: 1, z: -5 });
-
-    voice.close();
-  } finally {
-    env.restore();
-  }
-});
-
 test('createVoice falls back to StereoPannerNode bearing projection when createPanner is unavailable, and direct voiceGain when no panner exists', async () => {
   const stereoEnv = createVoiceTestEnv({ pannerMode: 'stereo' });
   try {
@@ -688,7 +632,7 @@ test('createVoice falls back to StereoPannerNode bearing projection when createP
 });
 
 test('createVoice guards against missing or non-finite peer coordinates and cleans up panners on forget, prune, disconnect, rebind, and close', async () => {
-  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
   try {
     const { createVoice } = await import('../src/voice.js');
     const voice = createVoice(null, () => {});
@@ -754,7 +698,7 @@ test('createVoice guards against missing or non-finite peer coordinates and clea
 });
 
 test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes each peer through an independent GainNode ahead of its panner', async () => {
-  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
   const peerA = '00000000-0000-4000-8000-000000000001';
   const peerB = '00000000-0000-4000-8000-000000000002';
   try {
@@ -815,7 +759,7 @@ test('createVoice per-peer volume defaults to 1, clamps to [0, 2], and routes ea
 });
 
 test('createVoice mute and block drop frames while preserving saved peer volume, and forget/close disconnect and clear peer gain nodes', async () => {
-  const env = createVoiceTestEnv({ pannerMode: 'hrtf', listenerMode: 'params' });
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
   const peerA = '00000000-0000-4000-8000-000000000003';
   const peerB = '00000000-0000-4000-8000-000000000004';
   try {
