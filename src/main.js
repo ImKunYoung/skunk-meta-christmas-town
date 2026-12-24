@@ -877,11 +877,36 @@ function clearChatTarget({ announce = false } = {}) {
   }
 }
 
+function getUnavailableDmMessage(reason, name = '') {
+  if (reason === 'blocked') {
+    return name ? t('chat.recipientBlocked', { name }) : t('chat.recipientUnavailable');
+  }
+  if (reason === 'quiet') return t('quiet.unavailableTitle');
+  if (reason === 'offline') return t('chat.recipientOffline');
+  return t('chat.recipientUnavailable');
+}
+
+function reportUnavailableDm(reason, name = '') {
+  const message = getUnavailableDmMessage(reason, name);
+  showChatStatus(message);
+  announcer.announcePolite(message, {
+    dedupeKey: 'chat-reply-unavailable',
+    forceRepeat: true,
+  });
+}
+
 function startDirectMessage(id) {
   const target = others.get(id);
-  if (!target) return;
+  if (!target) {
+    reportUnavailableDm('offline');
+    return;
+  }
   const availability = projectVisitorAvailability(target, { blockedPeers });
-  if (!availability.canMessage) return;
+  if (!availability.canMessage) {
+    const reason = availability.blocked ? 'blocked' : availability.quiet ? 'quiet' : 'unavailable';
+    reportUnavailableDm(reason, target.name);
+    return;
+  }
   setChatTarget(target, { announce: true });
   setChatOpen(true);
   const details = roster.closest('details');
@@ -4271,6 +4296,7 @@ function say(
     t,
     formatChatTime,
     onReply: startDirectMessage,
+    onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
     onFeedback(hasSelfMention) {
       if (!chatBody.hidden && (dm || hasSelfMention)) {
         announcer.announcePolite(
