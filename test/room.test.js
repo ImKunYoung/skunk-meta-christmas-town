@@ -2282,6 +2282,7 @@ test('concurrent moves from multiple players within one tick arrive in a single 
         north: aStart.north + 0.2,
         floor: aStart.floor,
         angle: 0.35,
+        sitting: false,
       },
     ],
   });
@@ -2315,6 +2316,7 @@ test('concurrent moves from multiple players within one tick arrive in a single 
     north: aStart.north + 0.45,
     floor: aStart.floor,
     angle: 0.7,
+    sitting: false,
   });
   assert.deepEqual(byId.get(bStart.id), {
     id: bStart.id,
@@ -2322,6 +2324,7 @@ test('concurrent moves from multiple players within one tick arrive in a single 
     north: bStart.north + 0.3,
     floor: bStart.floor,
     angle: -0.4,
+    sitting: false,
   });
   await delay(60);
   assert.equal(c.inbox.filter((m) => m.type === 'moves').length, 0);
@@ -2355,6 +2358,7 @@ test('a player who leaves or disconnects before a tick flushes does not appear i
       north: bStart.north + 0.25,
       floor: bStart.floor,
       angle: 0.6,
+      sitting: false,
     },
   ]);
 
@@ -3325,6 +3329,130 @@ test('global resume caps evict oldest sessions across rooms, trigger idle reclai
   recreatedA1.wire.terminate();
 });
 
+test('sitting posture syncs via move, welcome, join, and resume, and clears on movement, transit, and teleport', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+
+  assert.equal(a.welcome.self.sitting, false);
+  assert.equal(b.welcome.self.sitting, false);
+  assert.equal(b.welcome.players[0].sitting, false);
+  assert.equal((await a.take('join')).player.sitting, false);
+
+  const aSelf = a.welcome.self;
+
+  // Posture change alone (same x, north, angle) must bypass samePose and broadcast sitting: true
+  a.send({ type: 'move', x: aSelf.x, north: aSelf.north, angle: aSelf.angle, sitting: true });
+  const satMove = await b.takeMove(aSelf.id);
+  assert.equal(satMove.sitting, true);
+  assert.equal(satMove.x, aSelf.x);
+  assert.equal(satMove.north, aSelf.north);
+
+  // Late joiner immediately sees already-seated visitor in welcome.players
+  const c = await connect(origin, 'Ceci');
+  const aInC = c.welcome.players.find((p) => p.id === aSelf.id);
+  assert.ok(aInC, 'expected Alma in late joiner welcome snapshot');
+  assert.equal(aInC.sitting, true);
+  await a.take('join');
+  await b.take('join');
+
+  // Disconnect and resume preserves sitting: true at the same standable pose
+  const aToken = a.welcome.resumeToken;
+  const aClosed = once(a.wire, 'close');
+  a.wire.close(1000);
+  await aClosed;
+  await b.take('leave');
+  await c.take('leave');
+
+  const aResumed = await connect(origin, 'Alma', undefined, aToken);
+  assert.equal(aResumed.welcome.resumed, true);
+  assert.equal(aResumed.welcome.self.sitting, true);
+  const joinAfterResume = await b.take('join');
+  assert.equal(joinAfterResume.player.sitting, true);
+  await c.take('join');
+
+  // Omitting sitting in a move packet defaults to false (backward compatibility)
+  aResumed.send({ type: 'move', x: aSelf.x, north: aSelf.north, angle: aSelf.angle });
+  const stoodViaOmit = await b.takeMove(aSelf.id);
+  assert.equal(stoodViaOmit.sitting, false);
+  await c.takeMove(aSelf.id);
+
+  // Sit again, then move horizontally beyond tolerance while still sending sitting: true -> server clears sitting
+  await delay(60);
+  aResumed.send({
+    type: 'move',
+    x: aSelf.x,
+    north: aSelf.north,
+    angle: aSelf.angle,
+    sitting: true,
+  });
+  assert.equal((await b.takeMove(aSelf.id)).sitting, true);
+  await c.takeMove(aSelf.id);
+
+  await delay(60);
+  aResumed.send({
+    type: 'move',
+    x: aSelf.x + 0.25,
+    north: aSelf.north,
+    angle: aSelf.angle,
+    sitting: true,
+  });
+  const walkedWhileSitting = await b.takeMove(aSelf.id);
+  assert.equal(walkedWhileSitting.sitting, false);
+  await c.takeMove(aSelf.id);
+
+  // Sit again, then teleport -> server clears sitting and broadcasts sitting: false
+  await delay(60);
+  aResumed.send({
+    type: 'move',
+    x: walkedWhileSitting.x,
+    north: walkedWhileSitting.north,
+    angle: aSelf.angle,
+    sitting: true,
+  });
+  assert.equal((await b.takeMove(aSelf.id)).sitting, true);
+  await c.takeMove(aSelf.id);
+
+  const targetSpot = spots.find((s) => s.id);
+  assert.ok(targetSpot, 'expected at least one spot');
+  aResumed.send({ type: 'teleport', targetType: 'spot', spotId: targetSpot.id });
+  const tpAck = await aResumed.take('teleport');
+  assert.equal(tpAck.spotId, targetSpot.id);
+  const tpMoveForB = await b.take('move');
+  assert.equal(tpMoveForB.id, aSelf.id);
+  assert.equal(tpMoveForB.sitting, false);
+  await c.take('move');
+
+  // Board transit while sitting -> server clears sitting and broadcasts sitting: false
+  const trolley = getTransitVehicle('trolley-red');
+  assert.ok(trolley && trolley.platforms.length > 0);
+  const stationPlat = trolley.platforms[0];
+  const rider = await connect(origin, 'Rider', undefined, undefined, {
+    x: stationPlat.x,
+    north: stationPlat.north,
+    floor: stationPlat.floor,
+  });
+  await aResumed.take('join');
+  await b.take('join');
+  await c.take('join');
+
+  const rSelf = rider.welcome.self;
+  rider.send({ type: 'move', x: rSelf.x, north: rSelf.north, angle: rSelf.angle, sitting: true });
+  assert.equal((await b.takeMove(rSelf.id)).sitting, true);
+  await aResumed.takeMove(rSelf.id);
+  await c.takeMove(rSelf.id);
+
+  await delay(60);
+  rider.send({ type: 'transit', mode: 'board', vehicle: trolley.id });
+  const boardStand = await b.takeMove(rSelf.id);
+  assert.equal(boardStand.sitting, false);
+
+  aResumed.wire.terminate();
+  b.wire.terminate();
+  c.wire.terminate();
+  rider.wire.terminate();
+});
+
 test('nearby chat routes only to sender and eligible peers within 12 m, skips quiet/blocked peers, and stays out of history', async (t) => {
   let fakeNow = 400_000;
   t.mock.method(performance, 'now', () => fakeNow);
@@ -3678,4 +3806,65 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
 
   presenter.wire.terminate();
   listener.wire.terminate();
+});
+
+test('transit platform warp allows valid same-line platform jumps and rejects off-platform or invalid targets', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const traveler = await connect(origin, 'Traveler');
+  const observer = await connect(origin, 'Observer');
+  await traveler.take('join');
+
+  // Off-platform warp from Marigold Bridge must be ignored
+  const startPose = { ...traveler.welcome.self };
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'teleferico-norte',
+    x: 0,
+    north: 464,
+    floor: 18.9,
+    angle: 0,
+  });
+  traveler.send({ type: 'block_peer', targetId: observer.welcome.self.id, blocked: false });
+  await traveler.take('block_peer');
+  assert.equal(traveler.inbox.filter((m) => m.type === 'position').length, 0);
+
+  // Teleport to a spot near Estación Central (grand-central-station) and warp to Estación Mirador Este
+  traveler.send({ type: 'teleport', targetType: 'spot', spotId: 'grand-central-station' });
+  await traveler.take('teleport');
+  await observer.take('move');
+
+  // Invalid destination coordinates off the line are ignored
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: startPose.x,
+    north: startPose.north,
+    floor: startPose.floor,
+    angle: 0,
+  });
+  traveler.send({ type: 'block_peer', targetId: observer.welcome.self.id, blocked: false });
+  await traveler.take('block_peer');
+  assert.equal(traveler.inbox.filter((m) => m.type === 'position').length, 0);
+
+  // Valid same-line warp to Estación Mirador Este [204.5, 218, 8.1] succeeds and broadcasts move
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    angle: 0.5,
+  });
+  const warpedPos = await traveler.take('position');
+  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+  const broadcastMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(broadcastMove.x, 204.5);
+  assert.equal(broadcastMove.north, 218);
+  assert.equal(broadcastMove.floor, 8.1);
+
+  traveler.wire.terminate();
+  observer.wire.terminate();
 });

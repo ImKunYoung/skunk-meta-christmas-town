@@ -360,35 +360,93 @@ function createMockAudioEnv({ initialState = 'running', resumeMode = 'resolve' }
   return { withMockWindow };
 }
 
-test('setMusicVolume clamps input to [0, 1] and setMuted restores scaled master gain', () => {
+test('setMusicVolume clamps input to [0, 1] and setMuted scales only BGM dry and reverb buses', () => {
   const { withMockWindow } = createMockAudioEnv();
   withMockWindow(({ gainNodes }) => {
     const audio = createCocoAudio();
     assert.equal(audio.musicVolume, 1);
+    assert.equal(audio.sfxVolume, 1);
     assert.equal(audio.setMusicVolume(-0.4), 0);
     assert.equal(audio.setMusicVolume(1.8), 1);
     assert.equal(audio.setMusicVolume(0.4), 0.4);
     assert.equal(audio.setMusicVolume(Number.NaN), 0.4);
 
-    // Unlocking initializes master gain to 0.85 * saved musicVolume.
+    // Unlocking keeps master fixed at 0.85 and initializes BGM dry & reverb gains to 0.34 * musicVolume.
     audio.unlock();
     const master = gainNodes[0];
-    assert.ok(master, 'expected master gain node to be created');
-    assert.ok(Math.abs(master.gain.value - 0.85 * 0.4) < 1e-6);
+    const bgmBus = gainNodes[1];
+    const npcBus = gainNodes[2];
+    const sfxBus = gainNodes[3];
+    const bgmReverbSend = gainNodes[5];
+    const sfxReverbSend = gainNodes[6];
+    assert.ok(master && bgmBus && npcBus && sfxBus && bgmReverbSend && sfxReverbSend);
+    assert.ok(Math.abs(master.gain.value - 0.85) < 1e-6);
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.4) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.4) < 1e-6);
+    assert.ok(Math.abs(npcBus.gain.value - 0.56) < 1e-6);
+    assert.ok(Math.abs(sfxBus.gain.value - 0.72) < 1e-6);
+    assert.ok(Math.abs(sfxReverbSend.gain.value - 0.34) < 1e-6);
 
-    // Muting ramps to 0; changing volume while muted keeps gain at 0 until unmuted.
+    // Muting ramps only BGM buses to 0; changing musicVolume while muted keeps BGM at 0 until unmuted.
     audio.setMuted(true);
-    assert.equal(master.gain.targets.at(-1).target, 0);
+    assert.equal(master.gain.targets.length, 0);
+    assert.equal(bgmBus.gain.targets.at(-1).target, 0);
+    assert.equal(bgmReverbSend.gain.targets.at(-1).target, 0);
+    assert.equal(sfxBus.gain.targets.length, 0);
+    assert.equal(npcBus.gain.targets.length, 0);
+    assert.equal(sfxReverbSend.gain.targets.length, 0);
     assert.equal(audio.setMusicVolume(0.6), 0.6);
-    assert.equal(master.gain.targets.at(-1).target, 0);
+    assert.equal(bgmBus.gain.targets.at(-1).target, 0);
+    assert.equal(bgmReverbSend.gain.targets.at(-1).target, 0);
 
-    // Unmuting restores 0.85 * updated musicVolume.
+    // Unmuting restores 0.34 * updated musicVolume on BGM dry and reverb sends.
     audio.setMuted(false);
-    assert.ok(Math.abs(master.gain.targets.at(-1).target - 0.85 * 0.6) < 1e-6);
+    assert.ok(Math.abs(bgmBus.gain.targets.at(-1).target - 0.34 * 0.6) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.targets.at(-1).target - 0.34 * 0.6) < 1e-6);
 
-    // Updating volume while unmuted immediately targets 0.85 * new level.
+    // Updating volume while unmuted immediately targets 0.34 * new level on BGM buses only.
     audio.setMusicVolume(0.25);
-    assert.ok(Math.abs(master.gain.targets.at(-1).target - 0.85 * 0.25) < 1e-6);
+    assert.ok(Math.abs(bgmBus.gain.targets.at(-1).target - 0.34 * 0.25) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.targets.at(-1).target - 0.34 * 0.25) < 1e-6);
+    assert.equal(master.gain.targets.length, 0);
+  });
+});
+
+test('setSfxVolume clamps input to [0, 1] and scales dry and reverb SFX/NPC buses independently', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ gainNodes }) => {
+    const audio = createCocoAudio();
+    assert.equal(audio.sfxVolume, 1);
+    assert.equal(audio.setSfxVolume(-0.5), 0);
+    assert.equal(audio.setSfxVolume(2.2), 1);
+    assert.equal(audio.setSfxVolume(0.45), 0.45);
+    assert.equal(audio.setSfxVolume(Number.NaN), 0.45);
+    assert.equal(audio.setMusicVolume(0.8), 0.8);
+    assert.equal(audio.setMusicVolume(Number.NaN), 0.8);
+    assert.equal(audio.sfxVolume, 0.45);
+
+    audio.unlock();
+    const master = gainNodes[0];
+    const bgmBus = gainNodes[1];
+    const npcBus = gainNodes[2];
+    const sfxBus = gainNodes[3];
+    const bgmReverbSend = gainNodes[5];
+    const sfxReverbSend = gainNodes[6];
+
+    assert.ok(Math.abs(master.gain.value - 0.85) < 1e-6);
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.8) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.8) < 1e-6);
+    assert.ok(Math.abs(npcBus.gain.value - 0.56 * 0.45) < 1e-6);
+    assert.ok(Math.abs(sfxBus.gain.value - 0.72 * 0.45) < 1e-6);
+    assert.ok(Math.abs(sfxReverbSend.gain.value - 0.34 * 0.45) < 1e-6);
+
+    audio.setSfxVolume(0.75);
+    assert.ok(Math.abs(sfxBus.gain.targets.at(-1).target - 0.72 * 0.75) < 1e-6);
+    assert.ok(Math.abs(npcBus.gain.targets.at(-1).target - 0.56 * 0.75) < 1e-6);
+    assert.ok(Math.abs(sfxReverbSend.gain.targets.at(-1).target - 0.34 * 0.75) < 1e-6);
+    assert.equal(bgmBus.gain.targets.length, 0);
+    assert.equal(bgmReverbSend.gain.targets.length, 0);
+    assert.equal(master.gain.targets.length, 0);
   });
 });
 
@@ -557,13 +615,13 @@ test('pooled panned destinations reuse nodes, preserve exact pan/reverb values, 
     }
     assert.ok(sendGains.size > 0, 'expected connected reverb-send gain nodes');
 
-    // Every ephemeral voice node (excluding 8 static graph nodes + 2 * pooled panners) must be disconnected
+    // Every ephemeral voice node (excluding 9 static graph nodes + 2 * pooled panners) must be disconnected
     const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
     const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
     assert.ok(totalDisconnects > 0, 'expected non-zero .disconnect() calls');
     assert.equal(
       env.nodes.length - totalDisconnects,
-      8 + 2 * livePanners,
+      9 + 2 * livePanners,
       'every finished voice node and overflow panner-send pair must be disconnected',
     );
   });
@@ -1264,9 +1322,12 @@ test('playChatAlert routes through alertBus bypassing park music mute and respec
     assert.ok(!alertBus.connections.has(master), 'alertBus must bypass master gain');
 
     // Mute park music and zero music volume; chat alerts must still play
+    const bgmBus = env.gainNodes[1];
+    const bgmReverbSend = env.gainNodes[5];
     audio.setMuted(true);
     audio.setMusicVolume(0);
-    assert.equal(master.gain.targets.at(-1).target, 0);
+    assert.equal(bgmBus.gain.targets.at(-1).target, 0);
+    assert.equal(bgmReverbSend.gain.targets.at(-1).target, 0);
 
     const startsBeforeDm = env.ctx.oscillatorStarts;
     assert.equal(audio.playChatAlert('dm'), true);
@@ -1287,7 +1348,7 @@ test('playChatAlert routes through alertBus bypassing park music mute and respec
     const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
     assert.equal(
       env.nodes.length - totalDisconnects,
-      8,
+      9,
       'all ephemeral chat alert voice nodes must disconnect onended',
     );
 
@@ -1296,5 +1357,121 @@ test('playChatAlert routes through alertBus bypassing park music mute and respec
     const startsWhileSuspended = env.ctx.oscillatorStarts;
     assert.equal(audio.playChatAlert('dm'), false);
     assert.equal(env.ctx.oscillatorStarts, startsWhileSuspended);
+  });
+});
+
+test('footsteps, chimes, and NPC ambience remain audible when Park music is muted and route reverb per bus', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    const bridge = speakers.find((s) => s.id === 'spk-bridge-south');
+    assert.ok(bridge, 'expected spk-bridge-south');
+    const listener = { x: bridge.x, north: bridge.north, floor: bridge.floor, yaw: 0 };
+    const nearbyNpc = {
+      def: { id: 'npc-guitar-1', role: 'guitarist', name: 'Hector' },
+      x: bridge.x + 1,
+      north: bridge.north,
+      floor: bridge.floor,
+    };
+
+    audio.unlock();
+    const bgmBus = env.gainNodes[1];
+    const npcBus = env.gainNodes[2];
+    const sfxBus = env.gainNodes[3];
+    const bgmReverbSend = env.gainNodes[5];
+    const sfxReverbSend = env.gainNodes[6];
+
+    // Muting Park music prevents BGM theme step scheduling.
+    audio.setMuted(true);
+    const startsBeforeMutedBgm = env.ctx.oscillatorStarts;
+    audio.update(0.1, listener, []);
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsBeforeMutedBgm,
+      'muted Park music must not schedule theme oscillators',
+    );
+
+    // Footsteps still play while Park music is muted and connect to sfxBus + sfxReverbSend.
+    const countBufferSources = () =>
+      env.nodes.filter((n) => n.kind === 'AudioBufferSourceNode').length;
+    const startsBeforeStep = env.ctx.oscillatorStarts;
+    const buffersBeforeStep = countBufferSources();
+    audio.stepMovement(1.0, 'Plaza', false);
+    assert.ok(env.ctx.oscillatorStarts > startsBeforeStep, 'footstep thump must play while muted');
+    assert.ok(countBufferSources() > buffersBeforeStep, 'footstep noise must play while muted');
+
+    // Chimes and bells still play while Park music is muted.
+    const startsBeforeBell = env.ctx.oscillatorStarts;
+    audio.playBell();
+    assert.ok(env.ctx.oscillatorStarts > startsBeforeBell, 'playBell must play while muted');
+
+    // NPC ambience still plays while Park music is muted.
+    const startsBeforeNpc = env.ctx.oscillatorStarts;
+    audio.update(0.1, listener, [nearbyNpc]);
+    env.advanceTo(0.5);
+    audio.update(0.1, listener, [nearbyNpc]);
+    assert.ok(env.ctx.oscillatorStarts > startsBeforeNpc, 'NPC ambience must play while muted');
+
+    // Verify SFX and NPC panners send reverb to sfxReverbSend, not bgmReverbSend.
+    const sfxOrNpcPanners = env.panners.filter(
+      (p) => p.connections.has(sfxBus) || p.connections.has(npcBus),
+    );
+    assert.ok(sfxOrNpcPanners.length >= 2, 'expected both sfxBus and npcBus panners');
+    for (const p of sfxOrNpcPanners) {
+      const sendNode = [...p.connections].find(
+        (n) => n.kind === 'GainNode' && n !== sfxBus && n !== npcBus,
+      );
+      assert.ok(sendNode?.connections.has(sfxReverbSend), 'SFX/NPC reverb must hit sfxReverbSend');
+      assert.ok(
+        !sendNode?.connections.has(bgmReverbSend),
+        'SFX/NPC reverb must not hit bgmReverbSend',
+      );
+    }
+
+    // Unmute Park music: BGM schedules oscillators and routes reverb through bgmReverbSend.
+    audio.setMuted(false);
+    const startsBeforeUnmutedBgm = env.ctx.oscillatorStarts;
+    env.advanceTo(1.0);
+    audio.update(0.2, listener, []);
+    assert.ok(
+      env.ctx.oscillatorStarts > startsBeforeUnmutedBgm,
+      'unmuted Park music must schedule theme oscillators',
+    );
+    const bgmPanners = env.panners.filter((p) => p.connections.has(bgmBus));
+    assert.ok(bgmPanners.length >= 1, 'expected bgmBus panner');
+    for (const p of bgmPanners) {
+      const sendNode = [...p.connections].find((n) => n.kind === 'GainNode' && n !== bgmBus);
+      assert.ok(sendNode?.connections.has(bgmReverbSend), 'BGM reverb must hit bgmReverbSend');
+      assert.ok(!sendNode?.connections.has(sfxReverbSend), 'BGM reverb must not hit sfxReverbSend');
+    }
+
+    // Zeroing musicVolume skips BGM scheduling; zeroing sfxVolume skips SFX and NPC scheduling.
+    audio.setMusicVolume(0);
+    env.advanceTo(2.0);
+    const startsWithZeroMusic = env.ctx.oscillatorStarts;
+    audio.update(0.2, listener, []);
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsWithZeroMusic,
+      'musicVolume=0 must skip BGM theme oscillator scheduling',
+    );
+
+    audio.setSfxVolume(0);
+    const startsWithZeroSfx = env.ctx.oscillatorStarts;
+    const buffersWithZeroSfx = countBufferSources();
+    audio.stepMovement(1.0, 'Plaza', false);
+    audio.playBell();
+    env.advanceTo(5.0);
+    audio.update(0.2, listener, [nearbyNpc]);
+    assert.equal(
+      env.ctx.oscillatorStarts,
+      startsWithZeroSfx,
+      'sfxVolume=0 must skip SFX and NPC oscillator scheduling',
+    );
+    assert.equal(
+      countBufferSources(),
+      buffersWithZeroSfx,
+      'sfxVolume=0 must skip footstep buffer source scheduling',
+    );
   });
 });

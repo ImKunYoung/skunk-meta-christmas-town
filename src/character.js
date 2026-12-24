@@ -41,6 +41,10 @@ const MAX_BUBBLE_CHARS = 80;
 
 const DEFAULT_MAX_VISITORS = 24;
 const LABEL_DIST_SQ = 30 * 30;
+export const NAMEPLATE_BASE_Y = 1.91;
+export const SIT_BODY_DROP = 0.52;
+export const SIT_LEG_PITCH = 1.42;
+export const SIT_ARM_PITCH = 0.42;
 
 // Transform slot indices per remote visitor
 const SLOT_ROOT = 0;
@@ -180,6 +184,30 @@ function refreshQuietBadgeLocale(label) {
     invalidateNameplateSize(label);
   }
 }
+
+function applyHandRaisedDataset(label, handRaised = false) {
+  if (!label.dataset) return;
+  const active = Boolean(handRaised);
+  const nextVal = String(active);
+  const badge = label.querySelector?.('.avatar-hand-badge');
+  if (badge) {
+    badge.hidden = !active;
+    badge.title = active ? t('emote.handRaisedTag') : '';
+  }
+  if (label.dataset.handRaised !== nextVal) {
+    label.dataset.handRaised = nextVal;
+    invalidateNameplateSize(label);
+  }
+}
+
+function refreshHandRaisedBadgeLocale(label) {
+  const badge = label.querySelector?.('.avatar-hand-badge');
+  if (badge && label.dataset?.handRaised === 'true') {
+    badge.title = t('emote.handRaisedTag');
+    invalidateNameplateSize(label);
+  }
+}
+
 function createNameplateLabel(names, player) {
   const label = document.createElement('span');
   label.className = 'avatar-name';
@@ -202,13 +230,26 @@ function createNameplateLabel(names, player) {
     quietText.className = 'avatar-quiet-badge-text';
     quietText.textContent = player.quietMode ? t('hud.quietBadge') : '';
     quietBadge.append(createVoiceIcon('icon-quiet', 'quiet-icon'), quietText);
-    label.append(presenceDot, nameText, presenceTag, quietBadge, ...createVoiceIconGroup());
+    const handBadge = document.createElement('span');
+    handBadge.className = 'avatar-hand-badge';
+    handBadge.setAttribute('aria-hidden', 'true');
+    handBadge.hidden = !player.handRaised;
+    handBadge.append(createVoiceIcon('icon-hand', 'hand-icon'));
+    label.append(
+      presenceDot,
+      nameText,
+      presenceTag,
+      quietBadge,
+      handBadge,
+      ...createVoiceIconGroup(),
+    );
   } else {
     label.textContent = player.name;
   }
   applyVoiceDataset(label, player);
   applyPresenceDataset(label, player);
   applyQuietDataset(label, player.quietMode);
+  applyHandRaisedDataset(label, player.handRaised);
   label.hidden = true;
   names.append(label);
   return label;
@@ -299,7 +340,17 @@ function createPoseScratch() {
   };
 }
 
-function stepAvatarMotion(state, dt, now, follow, turnFollow, paceFollow, outEmote) {
+function stepAvatarMotion(
+  state,
+  dt,
+  now,
+  follow,
+  turnFollow,
+  paceFollow,
+  sitFollow,
+  reducedMotion,
+  outEmote,
+) {
   const dx = state.targetX - state.x;
   const dy = state.targetY - state.y;
   const dz = state.targetZ - state.z;
@@ -312,6 +363,16 @@ function stepAvatarMotion(state, dt, now, follow, turnFollow, paceFollow, outEmo
   const moving = Math.min(1, speed / 2.8);
   state.pace += (moving - state.pace) * paceFollow;
   state.stride += dt * (8 + moving * 2.5);
+
+  const targetSit = state.sitting ? 1 : 0;
+  if (reducedMotion || sitFollow >= 1) {
+    state.sitBlend = targetSit;
+  } else {
+    state.sitBlend += (targetSit - state.sitBlend) * sitFollow;
+    if (Math.abs(targetSit - state.sitBlend) < 0.001) {
+      state.sitBlend = targetSit;
+    }
+  }
 
   let emoteEnv = 0;
   let emoteElapsed = 0;
@@ -328,8 +389,10 @@ function stepAvatarMotion(state, dt, now, follow, turnFollow, paceFollow, outEmo
   outEmote.env = emoteEnv;
 }
 
-function computeAvatarPose(state, emoteScratch, outPose) {
+export function computeAvatarPose(state, emoteScratch, outPose) {
   const { activeEmote, stride, pace } = state;
+  const sitBlend = Math.min(1, Math.max(0, state.sitBlend ?? 0));
+  const walkWeight = 1 - sitBlend;
   const emoteElapsed = emoteScratch.elapsed;
   const emoteEnv = emoteScratch.env;
 
@@ -343,39 +406,45 @@ function computeAvatarPose(state, emoteScratch, outPose) {
     bodyBounce = Math.abs(Math.sin(emoteElapsed * 5.5)) * 0.08 * emoteEnv;
   }
 
-  outPose.bodyY = Math.abs(Math.sin(stride)) * pace * 0.029 + bodyBounce;
+  outPose.bodyY =
+    Math.abs(Math.sin(stride)) * pace * 0.029 * walkWeight -
+    SIT_BODY_DROP * sitBlend +
+    bodyBounce * (1 - 0.5 * sitBlend);
   outPose.bodyTilt = bodyTilt;
 
   const sinStride = Math.sin(stride);
   for (let li = 0; li < 2; li++) {
     const side = li === 0 ? -1 : 1;
     const swing = sinStride * pace * side;
-    outPose.legX[li] = swing * 0.58;
-    const walkArmX = -swing * 0.43;
+    outPose.legX[li] = swing * 0.58 * walkWeight + SIT_LEG_PITCH * sitBlend;
+    const restArmX = -swing * 0.43 * walkWeight + SIT_ARM_PITCH * sitBlend;
     const baseArmZ = side * 0.12;
-    let armX = walkArmX;
+    let armX = restArmX;
     let armZ = baseArmZ;
 
     if (activeEmote === 'wave' && side === 1) {
       const targetX = 2.55;
       const targetZ = 0.35 + Math.sin(emoteElapsed * 12) * 0.42;
-      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'clap') {
       const targetX = 1.35;
       const targetZ = side * (-0.34 + Math.abs(Math.sin(emoteElapsed * 9)) * 0.28);
-      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'cheer') {
       const targetX = 2.75;
       const targetZ = side * (0.42 + Math.sin(emoteElapsed * 10) * 0.16);
-      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
     } else if (activeEmote === 'heart') {
       const targetX = 2.15;
       const targetZ = -side * (0.28 + Math.sin(emoteElapsed * 5.5) * 0.06);
-      armX = walkArmX + (targetX - walkArmX) * emoteEnv;
+      armX = restArmX + (targetX - restArmX) * emoteEnv;
       armZ = baseArmZ + (targetZ - baseArmZ) * emoteEnv;
+    } else if (!activeEmote && state.handRaised && side === 1) {
+      armX = 2.65;
+      armZ = 0.22;
     }
 
     outPose.armX[li] = armX;
@@ -411,6 +480,7 @@ export function createCharacterSystem(scene, names, options = {}) {
 
     const label = createNameplateLabel(names, player);
 
+    const isSitting = Boolean(player.sitting);
     const actor = {
       id: player.id,
       color: player.color,
@@ -430,10 +500,13 @@ export function createCharacterSystem(scene, names, options = {}) {
       targetY: player.floor,
       targetZ: -player.north,
       targetAngle: player.angle,
+      sitting: isSitting,
+      sitBlend: isSitting ? 1 : 0,
       stride: 0,
       pace: 0,
       status: normalizePresenceStatus(player.status),
       afk: Boolean(player.afk),
+      handRaised: Boolean(player.handRaised),
       activeEmote: null,
       emoteStartAt: 0,
     };
@@ -450,6 +523,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     actor.targetY = player.floor;
     actor.targetZ = -player.north;
     actor.targetAngle = player.angle;
+    actor.sitting = Boolean(player.sitting);
   }
 
   function setVoice(id, state) {
@@ -472,6 +546,13 @@ export function createCharacterSystem(scene, names, options = {}) {
     applyQuietDataset(actor.label, enabled);
   }
 
+  function setHandRaised(id, raised) {
+    const actor = actors.get(id);
+    if (!actor) return;
+    actor.handRaised = Boolean(raised);
+    applyHandRaisedDataset(actor.label, actor.handRaised);
+  }
+
   function clearBubble(id) {
     const actor = actors.get(id);
     if (!actor) return;
@@ -488,6 +569,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     for (const actor of actors.values()) {
       applyPresenceDataset(actor.label, actor);
       refreshQuietBadgeLocale(actor.label);
+      refreshHandRaisedBadgeLocale(actor.label);
     }
   }
 
@@ -524,7 +606,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     batcher.hideAll();
   }
 
-  function animate(camera, frameWidth, frameHeight, dt) {
+  function animate(camera, frameWidth, frameHeight, dt, reducedMotion = false) {
     if (actors.size === 0) {
       batcher.hideAll();
       return;
@@ -536,10 +618,21 @@ export function createCharacterSystem(scene, names, options = {}) {
     const follow = 1 - Math.exp(-dt * 17);
     const turnFollow = 1 - Math.exp(-dt * 16);
     const paceFollow = 1 - Math.exp(-dt * 13);
+    const sitFollow = 1 - Math.exp(-dt * 10);
 
     for (const actor of actors.values()) {
-      // Always interpolate position, heading, pace, stride, and emote decay even when culled
-      stepAvatarMotion(actor, dt, now, follow, turnFollow, paceFollow, emoteScratch);
+      // Always interpolate position, heading, pace, stride, sitting blend, and emote decay even when culled
+      stepAvatarMotion(
+        actor,
+        dt,
+        now,
+        follow,
+        turnFollow,
+        paceFollow,
+        sitFollow,
+        reducedMotion,
+        emoteScratch,
+      );
 
       // Squared-distance (180m) + frustum culling
       if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
@@ -591,10 +684,11 @@ export function createCharacterSystem(scene, names, options = {}) {
       batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
 
       // Dirty-checked nameplate and chat/emote bubble projection
+      const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend;
       const labelVisible = projectNameplate(
         actor.label,
         actor.x,
-        actor.y + 1.91,
+        labelY,
         actor.z,
         camera,
         frameWidth,
@@ -620,6 +714,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     setVoice,
     setPresence,
     setQuietMode,
+    setHandRaised,
     clearBubble,
     refreshLocale,
     showBubble,
@@ -675,9 +770,15 @@ export function createCharacter(scene, names, player) {
     applyQuietDataset(label, enabled);
   }
 
+  function setHandRaised(raised) {
+    motion.handRaised = Boolean(raised);
+    applyHandRaisedDataset(label, motion.handRaised);
+  }
+
   function refreshLocale() {
     applyPresenceDataset(label, presenceState);
     refreshQuietBadgeLocale(label);
+    refreshHandRaisedBadgeLocale(label);
   }
 
   const bubbleState = {
@@ -691,6 +792,7 @@ export function createCharacter(scene, names, player) {
 
   root.rotation.y = -player.angle;
   const projected = new Vector3();
+  const initialSitting = Boolean(player.sitting);
   const motion = {
     x: player.x,
     y: player.floor,
@@ -700,8 +802,11 @@ export function createCharacter(scene, names, player) {
     targetY: player.floor,
     targetZ: -player.north,
     targetAngle: player.angle,
+    sitting: initialSitting,
+    sitBlend: initialSitting ? 1 : 0,
     stride: 0,
     pace: 0,
+    handRaised: Boolean(player.handRaised),
     activeEmote: null,
     emoteStartAt: 0,
   };
@@ -736,25 +841,38 @@ export function createCharacter(scene, names, player) {
   }
 
   return {
-    update({ x, north, floor, angle: heading }) {
+    update({ x, north, floor, angle: heading, sitting }) {
       motion.targetX = x;
       motion.targetY = floor;
       motion.targetZ = -north;
       motion.targetAngle = heading;
+      motion.sitting = Boolean(sitting);
     },
     setVisible,
     setVoice,
     setPresence,
     setQuietMode,
+    setHandRaised,
     refreshLocale,
     showBubble,
     triggerEmote,
-    animate(camera, frameWidth, frameHeight, dt) {
+    animate(camera, frameWidth, frameHeight, dt, reducedMotion = false) {
       const now = performance.now();
       const follow = 1 - Math.exp(-dt * 17);
       const turnFollow = 1 - Math.exp(-dt * 16);
       const paceFollow = 1 - Math.exp(-dt * 13);
-      stepAvatarMotion(motion, dt, now, follow, turnFollow, paceFollow, emoteScratch);
+      const sitFollow = 1 - Math.exp(-dt * 10);
+      stepAvatarMotion(
+        motion,
+        dt,
+        now,
+        follow,
+        turnFollow,
+        paceFollow,
+        sitFollow,
+        reducedMotion,
+        emoteScratch,
+      );
 
       root.position.set(motion.x, motion.y, motion.z);
       root.rotation.y = motion.rotY;
@@ -777,12 +895,13 @@ export function createCharacter(scene, names, player) {
         return;
       }
 
+      const labelY = root.position.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * motion.sitBlend;
       let bubbleAnchorVisible;
       if (nameplateEnabled) {
         bubbleAnchorVisible = projectNameplate(
           label,
           root.position.x,
-          root.position.y + 1.91,
+          labelY,
           root.position.z,
           camera,
           frameWidth,
@@ -793,10 +912,10 @@ export function createCharacter(scene, names, player) {
       } else {
         if (!label.hidden) label.hidden = true;
         const cdx = root.position.x - camera.position.x;
-        const cdy = root.position.y + 1.91 - camera.position.y;
+        const cdy = labelY - camera.position.y;
         const cdz = root.position.z - camera.position.z;
         if (cdx * cdx + cdy * cdy + cdz * cdz <= LABEL_DIST_SQ) {
-          projected.set(root.position.x, root.position.y + 1.91, root.position.z).project(camera);
+          projected.set(root.position.x, labelY, root.position.z).project(camera);
           bubbleAnchorVisible =
             projected.z >= -1 &&
             projected.z <= 1 &&

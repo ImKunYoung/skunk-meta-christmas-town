@@ -123,6 +123,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
   assert.match(audioPanel[1], /data-i18n="hud\.voiceProcessingHint"/);
   assert.match(audioPanel[1], /id="speaker-device"/);
   assert.match(audioPanel[1], /id="music-volume"/);
+  assert.match(audioPanel[1], /id="sfx-volume"/);
   assert.match(audioPanel[1], /id="voice-volume"/);
 
   const displayPanel = indexHtml.match(
@@ -152,6 +153,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
     'hud.settingsTabGeneral',
     'hud.settingsTabAudio',
     'hud.settingsTabDisplay',
+    'hud.sfxVolume',
     'hud.voiceProcessing',
     'hud.echoCancellation',
     'hud.noiseSuppression',
