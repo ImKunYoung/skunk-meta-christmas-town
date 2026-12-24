@@ -1263,7 +1263,9 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
   display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 5px; align-items: center;
   max-width: 100%; padding: 7px 10px; font-size: 10px; color: #dbccdc;
 }
-#walk-hint, #interact-hint, #mic-hint, [data-char-shortcut-hint] { display: inline-flex; gap: 5px; align-items: center; }
+#walk-hint, #click-walk-hint, #interact-hint, #mic-hint, [data-char-shortcut-hint] { display: inline-flex; gap: 5px; align-items: center; }
+.controls-highlight { color: #ffda98; font-weight: 600; }
+.controls-highlight kbd { border-color: #f6ba7088; color: #ffefb8; background: #f59e0b2b; }
 .controls kbd { border: 1px solid #cfa4795e; border-radius: 3px; padding: 1px 4px; color: #f2c593; background: #9f716c2d; }
 .controls b { color: #c38a72; margin: 0 3px; }
 .webgl-notice {
