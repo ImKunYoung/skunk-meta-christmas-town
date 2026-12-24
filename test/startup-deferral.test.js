@@ -135,20 +135,25 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /if \(locale !== appliedStaticLocale\)\s*\{\s*applyStaticLocale\(document\);\s*appliedStaticLocale = locale;\s*\}/,
-    'applyLocale() must skip applyStaticLocale(document) when locale already matches appliedStaticLocale',
+    /const staticLocaleKey = hasLocaleMessages\(locale\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(staticLocaleKey !== appliedStaticLocale\)\s*\{\s*applyStaticLocale\(document\);\s*appliedStaticLocale = staticLocaleKey;\s*\}/,
+    'applyLocale() must gate static DOM sweeps on hasLocaleMessages(locale) and skip when staticLocaleKey matches appliedStaticLocale',
   );
 
   const openDistrictMatch = mainSrc.match(/async function openDistrict\(\)[\s\S]*?\n\}/);
   assert.ok(openDistrictMatch, 'expected openDistrict() in src/main.js');
   const openDistrictBody = openDistrictMatch[0];
+  const districtReadyMatch = openDistrictBody.match(
+    /const districtReady = [\s\S]*?\.then\(async \(\) => \{[\s\S]*?\n\s*\}\);/,
+  );
+  assert.ok(districtReadyMatch, 'expected districtReady callback in openDistrict()');
+  const districtReadyBody = districtReadyMatch[0];
   assert.equal(
-    (openDistrictBody.match(/\bapplyLocale\(\)/g) ?? []).length,
-    1,
-    'openDistrict() must call applyLocale() at most once (deduplicating districtReady callback)',
+    (districtReadyBody.match(/\bapplyLocale\(\)/g) ?? []).length,
+    0,
+    'openDistrict() districtReady callback must not repeat applyLocale()',
   );
   assert.ok(
-    openDistrictBody.includes('refreshDistrictLocale()'),
+    districtReadyBody.includes('refreshDistrictLocale()'),
     'openDistrict() districtReady callback must call refreshDistrictLocale() instead of repeating applyLocale()',
   );
   assert.match(

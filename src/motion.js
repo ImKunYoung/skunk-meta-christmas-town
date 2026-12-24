@@ -86,6 +86,7 @@ export function executeTickStep({
   mapOpen = false,
   world,
   districtMap,
+  wayfinding,
   cocoAudio,
   voice,
   others,
@@ -96,7 +97,7 @@ export function executeTickStep({
 }) {
   const { ambientTime, ambientDt, simTime, simDt } = motion.step(dt);
   if (modalOpen || mapOpen) {
-    world.stepTransit(simTime, simDt, ambientTime);
+    world.stepTransit(simTime, simDt, ambientTime, false);
     world.resetRenderInfo?.();
     if (self) {
       if (riding) walk(dt, time);
@@ -112,6 +113,7 @@ export function executeTickStep({
       }
     }
     world.frame(ambientTime, ambientDt, dt, self, simTime, simDt);
+    wayfinding?.syncFrame(ambientTime);
   }
   if (self) {
     const listener = { x: self.x, north: self.north, floor: self.floor, yaw: world.yaw };

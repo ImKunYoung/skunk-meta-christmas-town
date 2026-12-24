@@ -5,13 +5,24 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import district from '../shared/district.json' with { type: 'json' };
 import {
+  getLocale,
   hasLocaleData,
+  hasLocaleMessages,
+  loadAllLocaleData,
   loadLocaleData,
+  loadLocaleMessages,
   localizeRegion,
   localizeSpot,
   registerLocaleData,
+  registerLocaleMessages,
+  setLocale,
+  subscribe,
+  t,
 } from '../src/i18n-core.js';
+import { MESSAGES_KO } from '../src/i18n-ko.js';
 import * as realLocaleData from '../src/locale-data.js';
+import * as realLocaleDataEn from '../src/locale-data-en.js';
+import * as realLocaleDataKo from '../src/locale-data-ko.js';
 import {
   matchesEventSearch,
   matchesSpotSearch,
@@ -21,15 +32,102 @@ import {
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
+test('loadLocaleMessages invokes loader synchronously, deduplicates, retries after failures, falls back to EN while loading, and notifies subscribers', async () => {
+  const prevKoLoaded = hasLocaleMessages('ko');
+  const prevLocale = getLocale();
+  registerLocaleMessages('ko', null);
+  assert.equal(hasLocaleMessages('en'), true);
+  assert.equal(hasLocaleMessages('ko'), false);
+  // While KO catalog is unloaded, t() must fall back to MESSAGES.en instead of returning raw keys.
+  assert.equal(t('hud.leave', null, 'ko'), 'Leave');
+
+  try {
+    // Synchronous throw must reject and leave cache clean for retries
+    let syncThrowCalls = 0;
+    const syncThrowPromise = loadLocaleMessages('ko', () => {
+      syncThrowCalls += 1;
+      throw new Error('simulated sync i18n-ko throw');
+    });
+    assert.equal(
+      syncThrowCalls,
+      1,
+      'loadLocaleMessages must invoke loader synchronously before returning',
+    );
+    await assert.rejects(() => syncThrowPromise, /simulated sync i18n-ko throw/);
+    assert.equal(hasLocaleMessages('ko'), false);
+
+    // Async rejection clears cache so subsequent retry succeeds
+    let asyncAttempts = 0;
+    await assert.rejects(
+      () =>
+        loadLocaleMessages('ko', async () => {
+          asyncAttempts += 1;
+          throw new Error('simulated i18n-ko network failure');
+        }),
+      /simulated i18n-ko network failure/,
+    );
+    assert.equal(asyncAttempts, 1);
+    assert.equal(hasLocaleMessages('ko'), false);
+
+    // Deduplication and subscriber notification when currentLocale === 'ko'
+    let resolveDeferred;
+    let loadCalls = 0;
+    const first = loadLocaleMessages('ko', () => {
+      loadCalls += 1;
+      return new Promise((resolve) => {
+        resolveDeferred = resolve;
+      });
+    });
+    assert.equal(loadCalls, 1, 'loadLocaleMessages must invoke loader synchronously');
+
+    const second = loadLocaleMessages('ko', () => {
+      loadCalls += 1;
+      return Promise.resolve({ MESSAGES_KO });
+    });
+    assert.equal(loadCalls, 1, 'concurrent loadLocaleMessages calls must share in-flight promise');
+    assert.equal(second, first);
+
+    const notified = [];
+    const unsubscribe = subscribe((loc) => notified.push(loc));
+    try {
+      setLocale('ko');
+      const countBeforeResolve = notified.length;
+      resolveDeferred({ MESSAGES_KO });
+      await first;
+      assert.equal(hasLocaleMessages('ko'), true);
+      assert.equal(t('hud.leave', null, 'ko'), '나가기');
+      assert.ok(
+        notified.length > countBeforeResolve,
+        'loadLocaleMessages must notify subscribers when Korean catalog finishes loading',
+      );
+    } finally {
+      unsubscribe();
+    }
+
+    // Subsequent call returns cached table without invoking loader again
+    let postCacheCalls = 0;
+    await loadLocaleMessages('ko', () => {
+      postCacheCalls += 1;
+      throw new Error('should not invoke loader once cached');
+    });
+    assert.equal(postCacheCalls, 0);
+  } finally {
+    setLocale(prevLocale);
+    registerLocaleMessages('ko', prevKoLoaded ? MESSAGES_KO : null);
+  }
+});
+
 test('loadLocaleData invokes loader synchronously, deduplicates in-flight calls, and recovers from synchronous throws', async () => {
-  const prevLoaded = hasLocaleData();
+  const prevLoaded = hasLocaleData('all');
   registerLocaleData(null);
   assert.equal(hasLocaleData(), false);
+  assert.equal(hasLocaleData('en'), false);
+  assert.equal(hasLocaleData('ko'), false);
 
   try {
     // Synchronous throw must become a rejected promise and not poison future retries
     let syncThrowCalls = 0;
-    const syncThrowPromise = loadLocaleData(() => {
+    const syncThrowPromise = loadLocaleData('en', () => {
       syncThrowCalls += 1;
       throw new Error('simulated synchronous loader failure');
     });
@@ -44,7 +142,7 @@ test('loadLocaleData invokes loader synchronously, deduplicates in-flight calls,
     // Retry invokes loader synchronously and deduplicates concurrent callers
     let resolveDeferred;
     let loadCalls = 0;
-    const first = loadLocaleData(() => {
+    const first = loadLocaleData('en', () => {
       loadCalls += 1;
       return new Promise((resolve) => {
         resolveDeferred = resolve;
@@ -56,24 +154,30 @@ test('loadLocaleData invokes loader synchronously, deduplicates in-flight calls,
       'loadLocaleData must invoke loader synchronously instead of deferring into a microtask',
     );
 
-    const second = loadLocaleData(() => {
+    const second = loadLocaleData('en', () => {
       loadCalls += 1;
-      return Promise.resolve(realLocaleData);
+      return Promise.resolve(realLocaleDataEn);
     });
     assert.equal(loadCalls, 1, 'concurrent loadLocaleData calls must share the in-flight promise');
     assert.equal(second, first);
 
-    resolveDeferred(realLocaleData);
+    resolveDeferred(realLocaleDataEn);
     const loaded = await first;
-    assert.equal(loaded, realLocaleData);
+    assert.ok(loaded?.SPOT_EN, 'expected EN overlays merged into localeData');
     assert.equal(hasLocaleData(), true);
+    assert.equal(
+      hasLocaleData('ko'),
+      false,
+      'loading EN overlays must not mark KO overlays loaded',
+    );
   } finally {
-    registerLocaleData(prevLoaded ? realLocaleData : null);
+    registerLocaleData(null);
+    if (prevLoaded) registerLocaleData(realLocaleData);
   }
 });
 
-test('loadLocaleData clears failed promise cache so subsequent retries succeed', async () => {
-  const prevLoaded = hasLocaleData();
+test('loadLocaleData clears failed promise cache so subsequent retries succeed per locale', async () => {
+  const prevLoaded = hasLocaleData('all');
   registerLocaleData(null);
   assert.equal(hasLocaleData(), false);
 
@@ -81,7 +185,7 @@ test('loadLocaleData clears failed promise cache so subsequent retries succeed',
     let attempts = 0;
     await assert.rejects(
       () =>
-        loadLocaleData(async () => {
+        loadLocaleData('ko', async () => {
           attempts += 1;
           throw new Error('simulated chunk network failure');
         }),
@@ -90,32 +194,43 @@ test('loadLocaleData clears failed promise cache so subsequent retries succeed',
     assert.equal(attempts, 1);
     assert.equal(hasLocaleData(), false, 'failed load must not mark locale data as loaded');
 
-    const loaded = await loadLocaleData(async () => {
+    const loaded = await loadLocaleData('ko', async () => {
       attempts += 1;
-      return realLocaleData;
+      return realLocaleDataKo;
     });
     assert.equal(
       attempts,
       2,
       'retry after failure must invoke loader instead of reusing failed promise',
     );
-    assert.equal(loaded, realLocaleData);
-    assert.equal(hasLocaleData(), true);
+    assert.ok(loaded?.SPOT_KO, 'expected KO overlays merged into localeData');
+    assert.equal(
+      hasLocaleData('en'),
+      false,
+      'loading KO overlays must not mark EN overlays loaded',
+    );
 
-    const cached = await loadLocaleData(async () => {
+    const cached = await loadLocaleData('ko', async () => {
       attempts += 1;
       throw new Error('should not be called once locale data is cached');
     });
     assert.equal(attempts, 2, 'subsequent call should return cached locale data');
-    assert.equal(cached, realLocaleData);
+    assert.ok(cached?.SPOT_KO);
   } finally {
-    registerLocaleData(prevLoaded ? realLocaleData : null);
+    registerLocaleData(null);
+    if (prevLoaded) registerLocaleData(realLocaleData);
   }
 });
 
-test('bilingual search matches both EN and KO after loadLocaleData and main.js gates entry on locale-data', async () => {
-  await loadLocaleData();
-  assert.equal(hasLocaleData(), true);
+test('bilingual search matches both EN and KO after loadAllLocaleData and openDistrict does not block entry on locale-data', async () => {
+  registerLocaleData(null);
+  await loadLocaleData('en');
+  assert.equal(hasLocaleData('en'), true);
+  assert.equal(hasLocaleData('ko'), false);
+  assert.equal(hasLocaleData('all'), false);
+
+  await loadAllLocaleData();
+  assert.equal(hasLocaleData('all'), true);
 
   const spot = district.spots.find(
     (s) => realLocaleData.SPOT_EN[s.id] && realLocaleData.SPOT_KO[s.id],
@@ -135,27 +250,51 @@ test('bilingual search matches both EN and KO after loadLocaleData and main.js g
   assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].en), true);
   assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].ko), true);
 
+  // Before locale-data-shared loads, the arrival bridge region still preserves its Spanish caption.
+  registerLocaleData(null);
+  assert.deepEqual(localizeRegion('Marigold Bridge', 'en'), {
+    location: 'Marigold Bridge',
+    caption: 'Puente de Flores',
+  });
+  await loadAllLocaleData();
+
   const koRegion = localizeRegion('Plaza of Memories', 'ko');
   assert.equal(
     matchesVisitorSearch({ name: 'Elena', district: 'Plaza of Memories' }, koRegion.location),
     true,
   );
 
-  // Verify entry button is only unlocked after districtPromise AND localeDataPromise resolve
+  // Verify openDistrict() does not block entryButton on unconditional loadLocaleData(),
+  // only awaits districtPromise (and loadLocaleMessages('ko') when Korean), and loads all overlays on map open/search.
   const mainJs = await readFile(path.join(rootDir, 'src/main.js'), 'utf8');
   const openDistrictStart = mainJs.indexOf('async function openDistrict()');
   assert.ok(openDistrictStart >= 0, 'openDistrict should exist in src/main.js');
   const openDistrictBody = mainJs.slice(openDistrictStart, openDistrictStart + 2500);
-  const promiseAllIdx = openDistrictBody.indexOf(
-    'Promise.all([districtPromise, localeDataPromise])',
+  assert.equal(
+    openDistrictBody.includes('Promise.all([districtPromise, localeDataPromise])'),
+    false,
+    'openDistrict must not gate entryButton on unconditional localeDataPromise',
+  );
+  assert.ok(
+    openDistrictBody.includes("loadLocaleMessages('ko')"),
+    'openDistrict must load Korean UI catalog on demand when locale is ko',
   );
   const awaitReadyIdx = openDistrictBody.indexOf('await districtReady;');
   const enableEntryIdx = openDistrictBody.indexOf('entryButton.disabled = false;');
-  assert.ok(promiseAllIdx >= 0, 'openDistrict must combine districtPromise and localeDataPromise');
-  assert.ok(awaitReadyIdx > promiseAllIdx, 'openDistrict must await districtReady');
+  assert.ok(awaitReadyIdx >= 0, 'openDistrict must await districtReady');
   assert.ok(
     enableEntryIdx > awaitReadyIdx,
-    'entryButton must remain disabled until localeDataPromise resolves (so post-join search always has locale-data)',
+    'entryButton must remain disabled until districtReady resolves',
+  );
+  assert.ok(
+    mainJs.includes('loadAllLocaleData()'),
+    'src/main.js must load inactive locale overlays when opening the district map',
+  );
+
+  const districtMapJs = await readFile(path.join(rootDir, 'src/district-map.js'), 'utf8');
+  assert.ok(
+    districtMapJs.includes('loadAllLocaleData()'),
+    'src/district-map.js must trigger loadAllLocaleData() for bilingual search',
   );
 });
 

@@ -740,8 +740,11 @@ export function createSoaringAlebrijes(scene) {
   const bodyHelper = new THREE.Object3D();
   const wingHelper = new THREE.Object3D();
   const wingMatrix = new THREE.Matrix4();
+  let lastTime = Number.NaN;
 
   function update(time) {
+    if (time === lastTime) return;
+    lastTime = time;
     for (let i = 0; i < count; i++) {
       const f = flock[i];
       const a = time * f.s.speed + f.phase;
@@ -1856,8 +1859,8 @@ export function createWorld(canvas, names, initialGraphics) {
       yaw = Math.atan2(dx, dn);
       return yaw;
     },
-    stepTransit(simTime, simDt, ambientTime = simTime) {
-      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime);
+    stepTransit(simTime, simDt, ambientTime = simTime, syncInstances = true) {
+      transitSystem?.update(simTime, simDt, stationChimeCb, ambientTime, syncInstances);
     },
     resetRenderInfo() {
       renderer.info.reset();
