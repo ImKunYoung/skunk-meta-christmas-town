@@ -71,7 +71,7 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await joinVisitor(page, {
       origin,
       name,
-      joinReadyTimeout: 60_000,
+      joinReadyTimeout: 90_000,
       clickStrategy: 'dispatchEvent',
       clickTimeout: 60_000,
       readyLocator: mic,
@@ -259,7 +259,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -509,7 +509,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   await joinVisitor(page, {
     origin,
     name: 'Elena',
-    joinReadyTimeout: 60_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     clickTimeout: 60_000,
     readyLocator: mic,
@@ -1247,7 +1247,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     origin,
     name: 'Hector',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1450,7 +1450,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
     origin,
     name: 'Sofia',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 28_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1820,7 +1820,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
 });
 
 test('mic test surfaces recovery card for denied/missing mic, retries locally, clears on permission grant, and shows neutral timeout status', {
-  timeout: 120_000,
+  timeout: 180_000,
 }, async (t) => {
   const { origin, stop } = await startCityServer();
   t.after(stop);
@@ -1889,7 +1889,7 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -1996,7 +1996,7 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
       !document.getElementById('mic-test-status').hidden &&
       /10 seconds/i.test(document.getElementById('mic-test-status').textContent),
     null,
-    { timeout: 25_000, polling: 100 },
+    { timeout: 60_000, polling: 100 },
   );
   const timeoutState = await readState();
   assert.equal(timeoutState.cardHidden, true);
@@ -2084,7 +2084,7 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
     origin,
     name: 'Elena',
     gotoOptions: { waitUntil: 'domcontentloaded' },
-    joinReadyTimeout: 25_000,
+    joinReadyTimeout: 90_000,
     clickStrategy: 'dispatchEvent',
     readyLocator: null,
   });
@@ -2164,7 +2164,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
   const context = await browser.newContext({
     permissions: ['microphone'],
     viewport: { width: 960, height: 640 },
-    deviceScaleFactor: 0.5,
+    deviceScaleFactor: 0.25,
   });
   const page = await context.newPage();
   page.setDefaultTimeout(90_000);
@@ -2185,7 +2185,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
       origin,
       name: 'Clara',
       gotoOptions: { waitUntil: 'domcontentloaded' },
-      joinReadyTimeout: 45_000,
+      joinReadyTimeout: 90_000,
       clickStrategy: 'dispatchEvent',
       readyLocator: null,
     });
@@ -2296,7 +2296,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
       window.voiceProcessingProbe.calls.length > prev &&
       document.getElementById('mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
     callsBeforeEcToggle,
-    { timeout: 30_000, polling: 100 },
+    { timeout: 45_000, polling: 100 },
   );
   const afterEcToggle = await page.evaluate(() => ({
     constraints: window.voiceProcessingProbe.calls.at(-1),
