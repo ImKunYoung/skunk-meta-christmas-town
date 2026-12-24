@@ -658,3 +658,210 @@ test('src/main.js gates refreshRosterAreas on presenceCard.open, flushes on open
   assert.ok(applyVoiceFn, 'expected applyVoiceState in src/main.js');
   assert.match(applyVoiceFn[1], /updateRosterRowVoice:\s*updateRosterRowVoiceState/);
 });
+
+test('src/main.js refreshes existing roster rows in place on WebSocket reconnect without regressing incremental join/leave', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const updatePresenceFn = mainSrc.match(
+    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(
+    updatePresenceFn,
+    'expected updatePresence({ syncMap = true, refreshExisting = false } = {}) in src/main.js',
+  );
+  const body = updatePresenceFn[1];
+  assert.match(body, /const shouldRefreshRows = refreshStaticLabels \|\| refreshExisting;/);
+  assert.match(
+    body,
+    /else if \(shouldRefreshRows\)\s*\{[\s\S]*?selfRow\.nameEl\.textContent[\s\S]*?selfRow\.dot && self\.color[\s\S]*?setProperty\('--avatar-color', self\.color\)[\s\S]*?updateRosterRowArea\(self, true\)[\s\S]*?updateRosterRowVoice\(selfRow, self\)[\s\S]*?updateRosterRowPresence\(selfRow, self\)/,
+  );
+  assert.match(
+    body,
+    /for \(const player of others\.values\(\)\)[\s\S]*?else if \(shouldRefreshRows\)\s*\{[\s\S]*?row\.nameEl\.textContent = player\.name;[\s\S]*?row\.dot && player\.color[\s\S]*?setProperty\('--avatar-color', player\.color\)[\s\S]*?updateRosterRowArea\(player, false\)[\s\S]*?updateRosterRowVoice\(row, player\)[\s\S]*?updateRosterRowPresence\(row, player\)/,
+  );
+  assert.match(body, /if \(shouldRefreshRows\)\s*\{\s*rosterAreasDirty = false;\s*\}/);
+
+  const arriveFn = mainSrc.match(/function arrive\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(arriveFn, 'expected arrive() in src/main.js');
+  assert.match(arriveFn[1], /updatePresence\(\{\s*refreshExisting:\s*isReconnect\s*\}\);/);
+
+  const joinCase = mainSrc.match(/case 'join':\s*\{?([\s\S]*?)break;/);
+  assert.ok(joinCase, 'expected join handler in src/main.js');
+  assert.match(joinCase[1], /updatePresence\(\);/);
+
+  const leaveCase = mainSrc.match(/case 'leave':\s*\{?([\s\S]*?)break;/);
+  assert.ok(leaveCase, 'expected leave handler in src/main.js');
+  assert.match(leaveCase[1], /updatePresence\(\);/);
+});
+
+test('reconciling existing roster rows updates voice, range, quiet, blocked, presence, and area in place while preserving row identity and active search filter', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    x: 0,
+    north: 0,
+    floor: 0,
+    status: 'active',
+    afk: false,
+  };
+  const peer = {
+    id: 'p1',
+    name: 'Elena',
+    x: 2,
+    north: 0,
+    floor: 0,
+    mic: false,
+    speaking: false,
+    quietMode: false,
+    status: 'active',
+    afk: false,
+  };
+  const others = new Map([[peer.id, peer]]);
+  const blockedPeers = new Set();
+
+  const selfRow = createRosterRowMock(self, stats);
+  const peerRow = createRosterRowMock(peer, stats);
+  const rosterRows = new Map([
+    [self.id, selfRow],
+    [peer.id, peerRow],
+  ]);
+  const filterState = createRosterFilterState();
+
+  // Initial sync before disconnect
+  syncRosterRowRange({
+    row: peerRow,
+    player: peer,
+    self,
+    blockedPeers,
+    t: realT,
+    locale: 'en',
+  });
+  syncRosterRowVoiceState({
+    row: peerRow,
+    player: peer,
+    self,
+    blockedPeers,
+    voice: null,
+    t: realT,
+  });
+  assert.equal(peerRow.item._rawDataset.voiceRange, 'full');
+  assert.equal(peerRow.item._rawDataset.mic, 'false');
+
+  // Active search filter matching Elena
+  applyRosterFilterState({
+    state: filterState,
+    query: 'elena',
+    rosterRows,
+    self,
+    others,
+    districtOf: () => 'Plaza de la Cruz',
+    localizeRegion: realLocalizeRegion,
+  });
+  assert.equal(selfRow.item._rawHidden(), true);
+  assert.equal(peerRow.item._rawHidden(), false);
+
+  // Simulated reconnect welcome snapshot: peer moved out of range, turned on mic + speaking,
+  // enabled quiet mode, went AFK, and changed area while keeping the same row DOM node.
+  const reconnectedPeer = {
+    ...peer,
+    x: 40,
+    north: 40,
+    mic: true,
+    speaking: true,
+    quietMode: true,
+    status: 'busy',
+    afk: true,
+  };
+  others.set(peer.id, reconnectedPeer);
+
+  const originalItem = peerRow.item;
+  peerRow.areaEl.textContent = 'Mercado';
+  const nextRange = syncRosterRowRange({
+    row: peerRow,
+    player: reconnectedPeer,
+    self,
+    blockedPeers,
+    t: realT,
+    locale: 'en',
+  });
+  const nextVoice = syncRosterRowVoiceState({
+    row: peerRow,
+    player: reconnectedPeer,
+    self,
+    blockedPeers,
+    voice: null,
+    t: realT,
+    range: nextRange,
+  });
+  const presenceUpdated = applySinglePeerPresenceUpdate({
+    id: peer.id,
+    status: 'busy',
+    afk: true,
+    self,
+    others: new Map([[peer.id, { ...reconnectedPeer, status: 'active', afk: false }]]),
+    world: null,
+    rosterRows,
+    updateRosterRowPresence: (row, player) => {
+      row.item.dataset.presence = player.afk ? 'afk' : player.status;
+    },
+  });
+  const quietUpdated = applySinglePeerQuietUpdate({
+    id: peer.id,
+    enabled: true,
+    self,
+    others: new Map([[peer.id, { ...reconnectedPeer, quietMode: false }]]),
+    world: null,
+    rosterRows,
+    updateRosterRowVoice: (row, player) => {
+      row.item.dataset.quiet = String(Boolean(player.quietMode));
+    },
+  });
+
+  // Re-apply active search filter after in-place refresh
+  const filtered = applyRosterFilterState({
+    state: filterState,
+    query: 'elena',
+    rosterRows,
+    self,
+    others,
+    districtOf: () => 'Mercado',
+    localizeRegion: realLocalizeRegion,
+  });
+
+  assert.equal(peerRow.item, originalItem, 'existing row DOM node must be preserved in place');
+  assert.equal(peerRow.areaEl.textContent, 'Mercado');
+  assert.equal(peerRow.item._rawDataset.voiceRange, 'out');
+  assert.equal(peerRow.item._rawDataset.outOfRangeSpeaking, 'true');
+  assert.equal(nextVoice.outOfRangeSpeaking, true);
+  assert.equal(presenceUpdated, true);
+  assert.equal(peerRow.item._rawDataset.presence, 'afk');
+  assert.equal(quietUpdated, true);
+  assert.equal(peerRow.item._rawDataset.quiet, 'true');
+  assert.equal(filtered.count, 1);
+  assert.equal(peerRow.item._rawHidden(), false);
+
+  // Blocked peer on reconnect hides range badge and marks voiceRange as blocked
+  blockedPeers.add(peer.id);
+  const blockedRange = syncRosterRowRange({
+    row: peerRow,
+    player: reconnectedPeer,
+    self,
+    blockedPeers,
+    t: realT,
+    locale: 'en',
+  });
+  const blockedVoice = syncRosterRowVoiceState({
+    row: peerRow,
+    player: reconnectedPeer,
+    self,
+    blockedPeers,
+    voice: null,
+    t: realT,
+    range: blockedRange,
+  });
+  assert.equal(peerRow.item._rawDataset.voiceRange, 'blocked');
+  assert.equal(peerRow.rangeBadge._rawHidden(), true);
+  assert.equal(blockedVoice.blocked, true);
+});
