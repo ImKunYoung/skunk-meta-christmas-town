@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
+import { lerpAngle } from './click-to-move.js';
 import { getLocale, t } from './i18n-core.js';
+
+export { lerpAngle };
 
 export const WAYFINDING_MESSAGES = {
   en: {
@@ -71,18 +74,6 @@ const ELEVATION_SAME_LEVEL_EPS = 0.8;
 const OFFSCREEN_FRUSTUM_LIMIT = 0.96;
 const FOLLOW_RESUME_DIST = 2.85;
 const FOLLOW_TRAIL_BLEND_DIST = 3.6;
-
-function normalizeAngleDelta(delta) {
-  let d = delta;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
-}
-
-export function lerpAngle(current, target, alpha) {
-  const factor = Math.max(0, Math.min(1, alpha));
-  return current + normalizeAngleDelta(target - current) * factor;
-}
 
 export function computeWaypointMetrics(self, target) {
   if (!self || !target) return null;

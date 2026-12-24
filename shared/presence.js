@@ -40,5 +40,6 @@ export function projectVisitorAvailability(
     canFollow: actionable && !quiet,
     canJump: actionable && !quiet,
     canMessage: actionable && !quiet,
+    canRing: actionable && !quiet,
   };
 }
