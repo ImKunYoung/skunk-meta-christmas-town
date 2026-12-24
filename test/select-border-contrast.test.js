@@ -2,8 +2,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
+const styleCss = [
+  '../src/style.css',
+  '../src/district-map-modal.css',
+  '../src/controls-help-modal.css',
+  '../src/photo-mode.css',
+]
+  .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .join('\n');
 
 function hexToRgba(hex) {
   const clean = hex.replace('#', '');

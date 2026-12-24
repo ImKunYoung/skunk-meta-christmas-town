@@ -19,6 +19,7 @@ import {
   resolveReturnFocusTarget,
   wireTablist,
 } from '../src/district-map.js';
+import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
 import {
   getLocale,
   localizeEvent,
@@ -30,8 +31,14 @@ import {
 } from '../src/i18n.js';
 import { districtOf } from '../src/journal.js';
 
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml =
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  '\n' +
+  DISTRICT_MAP_MODAL_HTML;
+const styleCss =
+  fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
 const districtMapSrc = fs.readFileSync(new URL('../src/district-map.js', import.meta.url), 'utf8');
 
 test('district map markup avoids nested-interactive violations and provides dialog semantics', () => {

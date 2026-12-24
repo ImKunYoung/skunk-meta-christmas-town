@@ -121,7 +121,7 @@ test('world.js captures frames synchronously without enabling preserveDrawingBuf
 
 test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape overlay priority in main.js', async () => {
   const [css, mainSrc] = await Promise.all([
-    readFile(new URL('../src/style.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
 
