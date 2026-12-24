@@ -231,7 +231,7 @@ test('src/main.js lazily loads room-switcher on toggle and hud-session on entry 
   );
 
   // fetchRoomOccupancy must not eagerly trigger ensureRoomChipReconciler
-  const fetchMatch = mainJs.match(/async function fetchRoomOccupancy\(\)\s*\{[\s\S]*?\n\}/);
+  const fetchMatch = mainJs.match(/(?:async\s+)?function fetchRoomOccupancy\(\)\s*\{[\s\S]*?\n\}/);
   assert.ok(fetchMatch, 'expected fetchRoomOccupancy() in src/main.js');
   assert.equal(
     fetchMatch[0].includes('ensureRoomChipReconciler'),

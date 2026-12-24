@@ -6340,6 +6340,7 @@ export function createHudSession(bridge) {
         modalOpen: overlayManager.hasRenderPausingOverlay(),
         world,
         districtMap,
+        wayfinding,
         cocoAudio,
         voice: getVoice(),
         others,
@@ -6354,7 +6355,6 @@ export function createHudSession(bridge) {
         },
         checkInteractions,
       });
-      wayfinding?.syncFrame(motion.ambientTime);
     },
   };
 }

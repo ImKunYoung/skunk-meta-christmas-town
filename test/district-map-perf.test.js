@@ -288,3 +288,75 @@ test('executeTickStep invokes world.frame on 0 of 60 ticks while any render-paus
 
   overlayManager.destroy();
 });
+
+test('executeTickStep invokes wayfinding.syncFrame 0 of 60 ticks while modalOpen or mapOpen is true and resumes after closing', () => {
+  const calls = [];
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 10, north: 20, floor: 0.9 };
+  const world = {
+    yaw: 0,
+    npcs: { getAgents: () => [] },
+    stepTransit() {
+      calls.push(['stepTransit']);
+    },
+    resetRenderInfo() {
+      calls.push(['resetRenderInfo']);
+    },
+    frame(ambientTime) {
+      calls.push(['frame', ambientTime]);
+    },
+  };
+  const cocoAudio = { update() {} };
+  const wayfinding = {
+    syncFrame(ambientTime) {
+      calls.push(['wayfinding.syncFrame', ambientTime]);
+    },
+  };
+
+  const runTicks = (count, { modalOpen = false, mapOpen = false } = {}) => {
+    calls.length = 0;
+    for (let i = 0; i < count; i += 1) {
+      executeTickStep({
+        dt: 1 / 60,
+        time: i * 16.67,
+        motion,
+        self,
+        riding: null,
+        modalOpen,
+        mapOpen,
+        world,
+        districtMap: null,
+        wayfinding,
+        cocoAudio,
+        applyContinuousLook: () => {},
+        walk: () => {},
+        shouldCheckInteractions: () => false,
+        checkInteractions: () => {},
+      });
+    }
+    return calls.filter(([name]) => name === 'wayfinding.syncFrame');
+  };
+
+  assert.equal(runTicks(60, { modalOpen: true }).length, 0);
+  assert.equal(runTicks(60, { mapOpen: true }).length, 0);
+
+  // First tick after closing resumes immediately and runs after world.frame with motion.ambientTime
+  const resumed = runTicks(1, { modalOpen: false, mapOpen: false });
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0][1], motion.ambientTime);
+  const frameIndex = calls.findIndex(([name]) => name === 'frame');
+  const syncIndex = calls.findIndex(([name]) => name === 'wayfinding.syncFrame');
+  assert.ok(
+    frameIndex >= 0 && syncIndex > frameIndex,
+    'wayfinding.syncFrame must run after world.frame',
+  );
+
+  // While reduced motion is paused, wayfinding.syncFrame receives frozen ambientTime
+  motion.setPaused(true);
+  const frozenAt = motion.ambientTime;
+  const pausedSyncs = runTicks(3, { modalOpen: false, mapOpen: false });
+  assert.equal(pausedSyncs.length, 3);
+  for (const [, ambientTime] of pausedSyncs) {
+    assert.equal(ambientTime, frozenAt);
+  }
+});

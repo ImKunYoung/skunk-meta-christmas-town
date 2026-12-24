@@ -370,6 +370,7 @@ let roomSummary = null;
 let roomFetchFailed = false;
 let roomPollTimer = null;
 let roomPollToken = 0;
+let roomFetchPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
@@ -610,25 +611,32 @@ function renderRoomOccupancy() {
 }
 
 function shouldPollRoomOccupancy() {
+  if (document.hidden) return false;
   const hasSelf = Boolean(hudSession?.hasSelf?.());
   const arrivalOpen = !hasSelf && !arrival.hidden;
   const hudPopoverOpen = Boolean(hasSelf && !hud.hidden && hudSession?.isHudRoomSwitcherOpen?.());
   return arrivalOpen || hudPopoverOpen;
 }
 
-async function fetchRoomOccupancy() {
-  if (!shouldPollRoomOccupancy()) return;
-  try {
-    const res = await fetch('/api/rooms', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
-    roomSummary = data;
-    roomFetchFailed = false;
-  } catch {
-    roomFetchFailed = true;
-  }
-  renderRoomOccupancy();
+function fetchRoomOccupancy() {
+  if (!shouldPollRoomOccupancy()) return Promise.resolve();
+  if (roomFetchPromise) return roomFetchPromise;
+  roomFetchPromise = (async () => {
+    try {
+      const res = await fetch('/api/rooms', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.rooms)) throw new Error('Invalid rooms payload');
+      roomSummary = data;
+      roomFetchFailed = false;
+    } catch {
+      roomFetchFailed = true;
+    } finally {
+      roomFetchPromise = null;
+    }
+    renderRoomOccupancy();
+  })();
+  return roomFetchPromise;
 }
 
 function stopOccupancyPolling() {
@@ -1336,6 +1344,14 @@ roomSwitcher?.addEventListener('toggle', () => {
   void ensureRoomChipReconciler().then((reconciler) => {
     if (reconciler) renderRoomOccupancy();
   });
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopOccupancyPolling();
+  } else if (shouldPollRoomOccupancy()) {
+    startOccupancyPolling({ immediate: true });
+  }
 });
 
 // The server rejects any single move beyond its accumulated credit (MAX_CREDIT 1.15 units,
