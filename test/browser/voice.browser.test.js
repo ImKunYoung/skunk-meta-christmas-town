@@ -607,10 +607,17 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     lastConstraint: window.mixerProbe.constraints.at(-1),
     trackStates: window.mixerProbe.tracks.map((track) => track.readyState),
   }));
-  assert.deepEqual(afterUsb.lastConstraint, { audio: { deviceId: { exact: 'mic-usb' } } });
+  assert.deepEqual(afterUsb.lastConstraint, {
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      deviceId: { exact: 'mic-usb' },
+    },
+  });
   assert.deepEqual(afterUsb.trackStates, ['ended', 'live']);
 
-  // Switching to a disconnected device falls back cleanly to { audio: true }.
+  // Switching to a disconnected device falls back cleanly to the default mic while keeping voice processing constraints.
   await micSelect.selectOption('mic-missing', { timeout: 25_000 });
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, {
     timeout: 25_000,
@@ -624,8 +631,21 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     storedDevice: localStorage.getItem('coco.micDeviceId'),
   }));
   assert.deepEqual(afterFallback.lastTwo, [
-    { audio: { deviceId: { exact: 'mic-missing' } } },
-    { audio: true },
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        deviceId: { exact: 'mic-missing' },
+      },
+    },
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    },
   ]);
   assert.equal(afterFallback.selectedValue, '');
   assert.equal(afterFallback.storedDevice, '');
@@ -2123,5 +2143,206 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
     timeout: 10_000,
     polling: 50,
   });
+  assert.deepEqual(errors, []);
+});
+
+test('voice processing toggles default on, restart active capture and mic test, and persist across reload', {
+  timeout: 180_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 960, height: 640 },
+    deviceScaleFactor: 0.5,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(90_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    window.voiceProcessingProbe = { calls: [] };
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      window.voiceProcessingProbe.calls.push(structuredClone(constraints));
+      return origGetUserMedia(constraints);
+    };
+  });
+
+  async function joinAndWaitForHud() {
+    await joinVisitor(page, {
+      origin,
+      name: 'Clara',
+      gotoOptions: { waitUntil: 'domcontentloaded' },
+      joinReadyTimeout: 45_000,
+      clickStrategy: 'dispatchEvent',
+      readyLocator: null,
+    });
+    await page.waitForFunction(
+      () =>
+        !document.getElementById('hud').hidden &&
+        document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
+      null,
+      { timeout: 30_000, polling: 100 },
+    );
+  }
+
+  await joinAndWaitForHud();
+
+  // Open Settings -> Audio tab and verify all three voice processing checkboxes default to checked.
+  await page.evaluate(() => {
+    const details = document.getElementById('audio-settings');
+    if (details) details.open = true;
+    document.getElementById('settings-tab-audio')?.click();
+  });
+  const initialStates = await page.evaluate(() => ({
+    panelVisible: !document.getElementById('settings-panel-audio')?.hidden,
+    ec: document.getElementById('voice-echo-cancellation')?.checked,
+    ns: document.getElementById('voice-noise-suppression')?.checked,
+    agc: document.getElementById('voice-auto-gain-control')?.checked,
+  }));
+  assert.deepEqual(initialStates, {
+    panelVisible: true,
+    ec: true,
+    ns: true,
+    agc: true,
+  });
+
+  if (process.env.VOICE_PROCESSING_SCREENSHOT) {
+    await page.screenshot({
+      path: process.env.VOICE_PROCESSING_SCREENSHOT,
+      animations: 'disabled',
+    });
+  }
+
+  // Enable live mic on fresh profile -> getUserMedia requests all three constraints set to true.
+  await page.evaluate(() => document.getElementById('mic-toggle')?.click());
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      window.voiceProcessingProbe.calls.length >= 1,
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+  const firstCall = await page.evaluate(() => window.voiceProcessingProbe.calls.at(-1));
+  assert.deepEqual(firstCall, {
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+
+  // Uncheck Noise suppression while live capture is active -> restarts capture with updated constraints and persists.
+  const callsBeforeNsToggle = await page.evaluate(() => window.voiceProcessingProbe.calls.length);
+  await page.evaluate(() => {
+    const input = document.getElementById('voice-noise-suppression');
+    input.checked = false;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(
+    (prev) =>
+      window.voiceProcessingProbe.calls.length > prev &&
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true',
+    callsBeforeNsToggle,
+    { timeout: 30_000, polling: 100 },
+  );
+  const afterNsToggle = await page.evaluate(() => ({
+    constraints: window.voiceProcessingProbe.calls.at(-1),
+    stored: window.localStorage.getItem('coco.voiceNoiseSuppression'),
+    hudVisible: !document.getElementById('hud').hidden,
+  }));
+  assert.deepEqual(afterNsToggle, {
+    constraints: {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: true,
+      },
+    },
+    stored: 'false',
+    hudVisible: true,
+  });
+
+  // Start Mic test, then uncheck Echo cancellation -> restarts mic test with updated constraints and persists.
+  const callsBeforeTest = await page.evaluate(() => window.voiceProcessingProbe.calls.length);
+  await page.evaluate(() => document.getElementById('mic-test-toggle')?.click());
+  await page.waitForFunction(
+    (prev) =>
+      window.voiceProcessingProbe.calls.length > prev &&
+      document.getElementById('mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    callsBeforeTest,
+    { timeout: 30_000, polling: 100 },
+  );
+  const callsBeforeEcToggle = await page.evaluate(() => window.voiceProcessingProbe.calls.length);
+  await page.evaluate(() => {
+    const input = document.getElementById('voice-echo-cancellation');
+    input.checked = false;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(
+    (prev) =>
+      window.voiceProcessingProbe.calls.length > prev &&
+      document.getElementById('mic-test-toggle')?.getAttribute('aria-pressed') === 'true',
+    callsBeforeEcToggle,
+    { timeout: 30_000, polling: 100 },
+  );
+  const afterEcToggle = await page.evaluate(() => ({
+    constraints: window.voiceProcessingProbe.calls.at(-1),
+    stored: window.localStorage.getItem('coco.voiceEchoCancellation'),
+  }));
+  assert.deepEqual(afterEcToggle, {
+    constraints: {
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: true,
+      },
+    },
+    stored: 'false',
+  });
+
+  // Reload and re-join -> checkboxes restore persisted values and live capture uses them.
+  await joinAndWaitForHud();
+  await page.evaluate(() => {
+    const details = document.getElementById('audio-settings');
+    if (details) details.open = true;
+    document.getElementById('settings-tab-audio')?.click();
+  });
+  const restoredStates = await page.evaluate(() => ({
+    ec: document.getElementById('voice-echo-cancellation')?.checked,
+    ns: document.getElementById('voice-noise-suppression')?.checked,
+    agc: document.getElementById('voice-auto-gain-control')?.checked,
+  }));
+  assert.deepEqual(restoredStates, {
+    ec: false,
+    ns: false,
+    agc: true,
+  });
+
+  await page.evaluate(() => document.getElementById('mic-toggle')?.click());
+  await page.waitForFunction(
+    () =>
+      document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      window.voiceProcessingProbe.calls.length >= 1,
+    null,
+    { timeout: 30_000, polling: 100 },
+  );
+  const reloadedCall = await page.evaluate(() => window.voiceProcessingProbe.calls.at(-1));
+  assert.deepEqual(reloadedCall, {
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: true,
+    },
+  });
+
   assert.deepEqual(errors, []);
 });

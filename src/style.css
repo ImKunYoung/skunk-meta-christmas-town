@@ -950,6 +950,8 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
 .locale-pills { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; letter-spacing: .06em; font-weight: 600; }
 .settings-divider { height: 1px; background: var(--edge); }
 .settings-mixer, .settings-camera, .settings-graphics { display: grid; gap: 10px; }
+.settings-voice-processing { display: grid; gap: 4px; }
+.settings-voice-processing .settings-section-title { margin-bottom: 2px; }
 .settings-section-title { font-size: 10px; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
 .settings-checkbox {
   display: flex; align-items: center; gap: 8px;
