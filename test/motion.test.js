@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createMotionController, REDUCED_MOTION_QUERY } from '../src/motion.js';
+import { createMotionController, executeTickStep, REDUCED_MOTION_QUERY } from '../src/motion.js';
 
 function createMockMediaQuery(initialMatches = false) {
   let matches = initialMatches;
@@ -142,4 +142,83 @@ test('freezes ambientTime and simTime when paused, then resumes both smoothly', 
   assert.ok(Math.abs(resumed.simTime - 0.125) < 1e-9);
   assert.equal(resumed.simDt, 0.025);
   controller.dispose();
+});
+
+test('executeTickStep reuses listener scratch object and gates idle voice.updateSpatial calls while modal or map is open without riding', () => {
+  const motion = createMotionController({ matchMedia: null });
+  const self = { x: 5, north: 10, floor: 1 };
+  const others = new Map([['peer-1', { x: 8, north: 10, floor: 1 }]]);
+  const world = {
+    yaw: 0.5,
+    npcs: { getAgents: () => [] },
+    stepTransit() {},
+    resetRenderInfo() {},
+    frame() {},
+  };
+  const audioListeners = [];
+  const cocoAudio = {
+    update(_dt, listener) {
+      audioListeners.push(listener);
+    },
+  };
+  let activePannerCount = 0;
+  let spatialCalls = 0;
+  const voice = {
+    get activePannerCount() {
+      return activePannerCount;
+    },
+    updateSpatial() {
+      spatialCalls++;
+    },
+  };
+
+  function tick({ modalOpen = false, mapOpen = false, riding = null } = {}) {
+    executeTickStep({
+      dt: 0.016,
+      time: 1000,
+      motion,
+      self,
+      riding,
+      modalOpen,
+      mapOpen,
+      world,
+      districtMap: null,
+      cocoAudio,
+      voice,
+      others,
+      applyContinuousLook() {},
+      walk() {},
+      shouldCheckInteractions: () => false,
+      checkInteractions() {},
+    });
+  }
+
+  // Normal ticks call updateSpatial and reuse the same listener object reference.
+  tick();
+  self.x = 6;
+  tick();
+  assert.equal(spatialCalls, 2);
+  assert.equal(audioListeners.length, 2);
+  assert.equal(audioListeners[0], audioListeners[1]);
+  assert.equal(audioListeners[1].x, 6);
+
+  // Idle modal/map with no active panners and not riding skips voice.updateSpatial.
+  spatialCalls = 0;
+  for (let i = 0; i < 5; i++) {
+    tick({ modalOpen: true, riding: null });
+    tick({ mapOpen: true, riding: null });
+  }
+  assert.equal(spatialCalls, 0);
+
+  // When active panners exist during an open modal, updateSpatial still runs so speakers and idle reclamation update.
+  activePannerCount = 2;
+  tick({ modalOpen: true, riding: null });
+  assert.equal(spatialCalls, 1);
+
+  // When riding transit during an open modal, updateSpatial still runs even with 0 active panners.
+  activePannerCount = 0;
+  tick({ modalOpen: true, riding: { kind: 'trolley', vehicle: 0 } });
+  assert.equal(spatialCalls, 2);
+
+  motion.dispose();
 });

@@ -14,6 +14,7 @@ const decoder = new TextDecoder();
 const FRAME_SECONDS = VOICE_SAMPLES / VOICE_RATE;
 const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
+const IDLE_PANNER_GRACE_SECONDS = 1.5;
 const SPEAKING_THROTTLE_MS = 150;
 const MAX_LOOPBACK_GAIN = 0.45;
 const LOOPBACK_DELAY_SECONDS = 0.15;
@@ -35,27 +36,6 @@ function safeDisconnect(node) {
   }
 }
 
-function normalizeListener(listener) {
-  return {
-    x: Number.isFinite(listener?.x) ? listener.x : 0,
-    north: Number.isFinite(listener?.north) ? listener.north : 0,
-    floor: Number.isFinite(listener?.floor) ? listener.floor : 0,
-    yaw: Number.isFinite(listener?.yaw) ? listener.yaw : 0,
-  };
-}
-
-function resolvePeerCoords(peer, listener) {
-  if (
-    peer &&
-    Number.isFinite(peer.x) &&
-    Number.isFinite(peer.north) &&
-    Number.isFinite(peer.floor)
-  ) {
-    return { x: peer.x, north: peer.north, floor: peer.floor };
-  }
-  return { x: listener.x, north: listener.north, floor: listener.floor };
-}
-
 function lookupPeer(peers, id) {
   if (!peers) return null;
   if (peers instanceof Map) return peers.get(id) ?? null;
@@ -70,20 +50,22 @@ function hasPeer(peers, id) {
   return false;
 }
 
-function applyListenerPose(listenerNode, pose) {
+function applyListenerPose(listenerNode, x, floor, north, yaw, prevPose, initialized) {
   if (!listenerNode) return;
-  const x = pose.x;
-  const y = pose.floor;
-  const z = -pose.north;
+  const y = floor;
+  const z = -north;
   if (listenerNode.positionX && listenerNode.positionY && listenerNode.positionZ) {
-    listenerNode.positionX.value = x;
-    listenerNode.positionY.value = y;
-    listenerNode.positionZ.value = z;
+    if (!initialized) {
+      listenerNode.positionX.value = x;
+      listenerNode.positionY.value = y;
+      listenerNode.positionZ.value = z;
+    } else {
+      if (x !== prevPose.x) listenerNode.positionX.value = x;
+      if (floor !== prevPose.floor) listenerNode.positionY.value = y;
+      if (north !== prevPose.north) listenerNode.positionZ.value = z;
+    }
   }
 
-  const fx = Math.sin(pose.yaw);
-  const fy = 0;
-  const fz = -Math.cos(pose.yaw);
   if (
     listenerNode.forwardX &&
     listenerNode.forwardY &&
@@ -92,31 +74,64 @@ function applyListenerPose(listenerNode, pose) {
     listenerNode.upY &&
     listenerNode.upZ
   ) {
-    listenerNode.forwardX.value = fx;
-    listenerNode.forwardY.value = fy;
-    listenerNode.forwardZ.value = fz;
-    listenerNode.upX.value = 0;
-    listenerNode.upY.value = 1;
-    listenerNode.upZ.value = 0;
+    if (!initialized) {
+      listenerNode.forwardX.value = Math.sin(yaw);
+      listenerNode.forwardY.value = 0;
+      listenerNode.forwardZ.value = -Math.cos(yaw);
+      listenerNode.upX.value = 0;
+      listenerNode.upY.value = 1;
+      listenerNode.upZ.value = 0;
+    } else if (yaw !== prevPose.yaw) {
+      listenerNode.forwardX.value = Math.sin(yaw);
+      listenerNode.forwardZ.value = -Math.cos(yaw);
+    }
   }
 }
 
-function applyPannerCoords(entry, peerCoords, listenerPose) {
+function applyPannerCoords(entry, peer, listenerPose) {
   if (!entry?.node) return;
+  const hasCoords =
+    peer !== null &&
+    Number.isFinite(peer.x) &&
+    Number.isFinite(peer.north) &&
+    Number.isFinite(peer.floor);
+  const peerX = hasCoords ? peer.x : listenerPose.x;
+  const peerNorth = hasCoords ? peer.north : listenerPose.north;
+  const peerFloor = hasCoords ? peer.floor : listenerPose.floor;
+
   if (entry.kind === 'hrtf') {
-    const px = peerCoords.x;
-    const py = peerCoords.floor;
-    const pz = -peerCoords.north;
+    const px = peerX;
+    const py = peerFloor;
+    const pz = -peerNorth;
     if (entry.node.positionX && entry.node.positionY && entry.node.positionZ) {
-      entry.node.positionX.value = px;
-      entry.node.positionY.value = py;
-      entry.node.positionZ.value = pz;
+      if (!entry.synced) {
+        entry.node.positionX.value = px;
+        entry.node.positionY.value = py;
+        entry.node.positionZ.value = pz;
+        entry.x = px;
+        entry.y = py;
+        entry.z = pz;
+        entry.synced = true;
+      } else {
+        if (px !== entry.x) {
+          entry.node.positionX.value = px;
+          entry.x = px;
+        }
+        if (py !== entry.y) {
+          entry.node.positionY.value = py;
+          entry.y = py;
+        }
+        if (pz !== entry.z) {
+          entry.node.positionZ.value = pz;
+          entry.z = pz;
+        }
+      }
     }
     return;
   }
   if (entry.kind === 'stereo' && entry.node.pan) {
-    const dx = peerCoords.x - listenerPose.x;
-    const dn = peerCoords.north - listenerPose.north;
+    const dx = peerX - listenerPose.x;
+    const dn = peerNorth - listenerPose.north;
     const horiz = Math.hypot(dx, dn);
     let pan = 0;
     if (horiz > 1e-4) {
@@ -124,7 +139,11 @@ function applyPannerCoords(entry, peerCoords, listenerPose) {
       const rightN = -Math.sin(listenerPose.yaw);
       pan = Math.max(-1, Math.min(1, (dx * rightX + dn * rightN) / horiz));
     }
-    entry.node.pan.value = pan;
+    if (!entry.synced || pan !== entry.pan) {
+      entry.node.pan.value = pan;
+      entry.pan = pan;
+      entry.synced = true;
+    }
   }
 }
 
@@ -137,7 +156,8 @@ export function createVoice(
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
   const voiceGain = context ? context.createGain() : null;
   const peerPanners = new Map();
-  let lastListener = null;
+  const listenerPose = { x: 0, north: 0, floor: 0, yaw: 0 };
+  let listenerSynced = false;
   let lastPeers = null;
   const scheduled = new Map();
   let volume = 1;
@@ -198,6 +218,7 @@ export function createVoice(
     if (nextMuted) {
       mutedPeers.add(id);
       scheduled.delete(id);
+      removePeerPanner(id);
     } else {
       mutedPeers.delete(id);
     }
@@ -256,6 +277,7 @@ export function createVoice(
     if (nextBlocked) {
       blockedPeers.add(id);
       scheduled.delete(id);
+      removePeerPanner(id);
     } else {
       blockedPeers.delete(id);
     }
@@ -269,6 +291,7 @@ export function createVoice(
         if (typeof id === 'string' && id) {
           blockedPeers.add(id);
           scheduled.delete(id);
+          removePeerPanner(id);
         }
       }
     }
@@ -278,6 +301,7 @@ export function createVoice(
     quietMode = Boolean(next);
     if (quietMode) {
       scheduled.clear();
+      reclaimAllPeerPanners();
       setBlocked(false);
     }
     return quietMode;
@@ -320,11 +344,18 @@ export function createVoice(
     removePeerGainNode(id);
   }
 
-  function clearPeerPanners() {
-    for (const id of Array.from(peerPanners.keys())) {
+  function reclaimAllPeerPanners() {
+    for (const id of peerPanners.keys()) {
       removePeerPanner(id);
     }
     peerPanners.clear();
+    for (const id of peerGainNodes.keys()) {
+      removePeerGainNode(id);
+    }
+  }
+
+  function clearPeerPanners() {
+    reclaimAllPeerPanners();
     lastPeers = null;
   }
 
@@ -338,14 +369,14 @@ export function createVoice(
       node.panningModel = 'HRTF';
       node.rolloffFactor = 0;
       node.connect(dest);
-      const entry = { kind: 'hrtf', node };
+      const entry = { kind: 'hrtf', node, synced: false, x: 0, y: 0, z: 0 };
       peerPanners.set(id, entry);
       return entry;
     }
     if (typeof context.createStereoPanner === 'function') {
       const node = context.createStereoPanner();
       node.connect(dest);
-      const entry = { kind: 'stereo', node };
+      const entry = { kind: 'stereo', node, synced: false, pan: 0 };
       peerPanners.set(id, entry);
       return entry;
     }
@@ -354,20 +385,47 @@ export function createVoice(
 
   function updateSpatial(listener, peers) {
     if (!context || closed) return;
-    const pose = normalizeListener(listener);
-    lastListener = pose;
-    applyListenerPose(context.listener, pose);
-    if (peers !== undefined) {
-      lastPeers = peers;
-      for (const id of Array.from(peerPanners.keys())) {
-        if (!hasPeer(peers, id)) {
-          removePeerPanner(id);
-        }
-      }
+    const lx = Number.isFinite(listener?.x) ? listener.x : 0;
+    const lnorth = Number.isFinite(listener?.north) ? listener.north : 0;
+    const lfloor = Number.isFinite(listener?.floor) ? listener.floor : 0;
+    const lyaw = Number.isFinite(listener?.yaw) ? listener.yaw : 0;
+
+    if (
+      !listenerSynced ||
+      lx !== listenerPose.x ||
+      lnorth !== listenerPose.north ||
+      lfloor !== listenerPose.floor ||
+      lyaw !== listenerPose.yaw
+    ) {
+      applyListenerPose(context.listener, lx, lfloor, lnorth, lyaw, listenerPose, listenerSynced);
+      listenerPose.x = lx;
+      listenerPose.north = lnorth;
+      listenerPose.floor = lfloor;
+      listenerPose.yaw = lyaw;
+      listenerSynced = true;
     }
+
+    const hasPeersArg = peers !== undefined;
+    if (hasPeersArg) {
+      lastPeers = peers;
+    }
+    if (peerPanners.size === 0) return;
+
+    const now = context.currentTime;
     for (const [id, entry] of peerPanners) {
+      if (hasPeersArg && !hasPeer(peers, id)) {
+        removePeerPanner(id);
+        scheduled.delete(id);
+        continue;
+      }
+      const endTime = scheduled.get(id);
+      if (endTime === undefined || now >= endTime + IDLE_PANNER_GRACE_SECONDS) {
+        removePeerPanner(id);
+        scheduled.delete(id);
+        continue;
+      }
       const peer = lookupPeer(lastPeers, id);
-      applyPannerCoords(entry, resolvePeerCoords(peer, pose), pose);
+      applyPannerCoords(entry, peer, listenerPose);
     }
   }
 
@@ -854,9 +912,7 @@ export function createVoice(
     source.buffer = buffer;
     const pannerEntry = getOrCreatePeerPanner(id);
     if (pannerEntry) {
-      const pose = lastListener ?? normalizeListener(null);
-      const peer = lookupPeer(lastPeers, id);
-      applyPannerCoords(pannerEntry, resolvePeerCoords(peer, pose), pose);
+      applyPannerCoords(pannerEntry, lookupPeer(lastPeers, id), listenerPose);
     }
     // Per-peer volume feeds the spatial panner, which feeds the shared voiceGain.
     const peerGain = getOrCreatePeerGainNode(id, pannerEntry?.node);
@@ -891,6 +947,9 @@ export function createVoice(
     },
     receive,
     updateSpatial,
+    get activePannerCount() {
+      return peerPanners.size;
+    },
     disconnect,
     rebind,
     setVolume,
@@ -944,7 +1003,11 @@ export function createVoice(
       setBlocked(false);
       scheduled.clear();
       clearPeerPanners();
-      lastListener = null;
+      listenerPose.x = 0;
+      listenerPose.north = 0;
+      listenerPose.floor = 0;
+      listenerPose.yaw = 0;
+      listenerSynced = false;
       mutedPeers.clear();
       blockedPeers.clear();
       for (const node of peerGainNodes.values()) {
