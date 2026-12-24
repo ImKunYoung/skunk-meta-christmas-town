@@ -18,8 +18,10 @@ import {
 import {
   clampLookSensitivity,
   computeLookDelta,
+  DEFAULT_CAMERA_ZOOM_DISTANCE,
   DEFAULT_INVERT_Y,
   DEFAULT_LOOK_SENSITIVITY,
+  stepCameraZoom,
 } from './camera-settings.js';
 import { createCharacter, createCharacterSystem } from './character.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
@@ -919,9 +921,15 @@ function createPresentationScreens(scene) {
     return buildPresentationSlides(getLocale());
   }
 
+  function normalizeSlideIndex(index, length) {
+    const n = Number.isFinite(index) ? Math.trunc(index) : 0;
+    return ((n % length) + length) % length;
+  }
+
   function renderSlide() {
     const slides = currentSlides();
-    const idx = slideIdx % slides.length;
+    const idx = normalizeSlideIndex(slideIdx, slides.length);
+    slideIdx = idx;
     const s = slides[idx];
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
@@ -961,6 +969,17 @@ function createPresentationScreens(scene) {
   }
 
   return {
+    getSlide() {
+      const slides = currentSlides();
+      const idx = normalizeSlideIndex(slideIdx, slides.length);
+      return { index: idx, total: slides.length, title: slides[idx].title };
+    },
+    setSlide(index) {
+      const slides = currentSlides();
+      slideIdx = normalizeSlideIndex(index, slides.length);
+      renderSlide();
+      return { index: slideIdx, total: slides.length, title: slides[slideIdx].title };
+    },
     nextSlide() {
       const slides = currentSlides();
       slideIdx = (slideIdx + 1) % slides.length;
@@ -1287,6 +1306,8 @@ export function createWorld(canvas, names, initialGraphics) {
   let cameraMode = 'first-person';
   let selfieOrbit = false;
   let cameraBlend = 0;
+  let targetZoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
+  let zoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
   let armDistance = 0;
   let orbitYaw = 0;
   let orbitPitch = -0.08;
@@ -1425,6 +1446,9 @@ export function createWorld(canvas, names, initialGraphics) {
     get cameraMode() {
       return cameraMode;
     },
+    get cameraZoomDistance() {
+      return targetZoomDistance;
+    },
     get selfieOrbit() {
       return selfieOrbit;
     },
@@ -1464,6 +1488,26 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     toggleCameraMode() {
       return this.setCameraMode(cameraMode === 'third-person' ? 'first-person' : 'third-person');
+    },
+    adjustCameraZoom(deltaY, deltaMode = 0) {
+      const result = stepCameraZoom({
+        mode: cameraMode,
+        distance: targetZoomDistance,
+        deltaY,
+        deltaMode,
+      });
+      targetZoomDistance = result.distance;
+      if (result.modeChanged) {
+        if (result.mode === 'third-person') {
+          zoomDistance = result.distance;
+        }
+        this.setCameraMode(result.mode);
+      }
+      return {
+        cameraMode,
+        zoomDistance: targetZoomDistance,
+        modeChanged: result.modeChanged,
+      };
     },
     setSelfieOrbit(active) {
       const next = Boolean(active);
@@ -1600,6 +1644,12 @@ export function createWorld(canvas, names, initialGraphics) {
     nextMeetingSlide() {
       return screens.nextSlide();
     },
+    setMeetingSlide(index) {
+      return screens.setSlide(index);
+    },
+    getMeetingSlide() {
+      return screens.getSlide();
+    },
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
@@ -1703,6 +1753,7 @@ export function createWorld(canvas, names, initialGraphics) {
       actors.clear();
       localAvatar?.dispose();
       localAvatar = null;
+      screens.setSlide(0);
       voiceRangeState = {
         ...voiceRangeState,
         micState: 'off',
@@ -1735,8 +1786,11 @@ export function createWorld(canvas, names, initialGraphics) {
       if (!preserveCameraMode) {
         cameraMode = 'first-person';
         cameraBlend = 0;
+        targetZoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
+        zoomDistance = DEFAULT_CAMERA_ZOOM_DISTANCE;
       } else {
         cameraBlend = cameraMode === 'third-person' ? 1 : 0;
+        zoomDistance = targetZoomDistance;
       }
     },
     turnBy(dYaw, dPitch = 0) {
@@ -1806,6 +1860,8 @@ export function createWorld(canvas, names, initialGraphics) {
         const targetBlend = cameraMode === 'third-person' ? 1 : 0;
         cameraBlend += (targetBlend - cameraBlend) * (1 - Math.exp(-dt * 9));
         if (Math.abs(cameraBlend - targetBlend) < 0.002) cameraBlend = targetBlend;
+        zoomDistance += (targetZoomDistance - zoomDistance) * (1 - Math.exp(-dt * 12));
+        if (Math.abs(zoomDistance - targetZoomDistance) < 0.002) zoomDistance = targetZoomDistance;
 
         const horizontal = Math.cos(pitch);
         const fpLookX = x + Math.sin(yaw) * horizontal;
@@ -1814,11 +1870,13 @@ export function createWorld(canvas, names, initialGraphics) {
 
         if (cameraBlend > 0.001) {
           const pivotY = floor + (sitting ? 1.05 : 1.48);
-          const baseDist = selfieOrbit
-            ? THIRD_PERSON_SELFIE_DISTANCE
-            : sitting || riding
-              ? THIRD_PERSON_SIT_DISTANCE
-              : THIRD_PERSON_DISTANCE;
+          const zoomScale = zoomDistance / DEFAULT_CAMERA_ZOOM_DISTANCE;
+          const baseDist =
+            (selfieOrbit
+              ? THIRD_PERSON_SELFIE_DISTANCE
+              : sitting || riding
+                ? THIRD_PERSON_SIT_DISTANCE
+                : THIRD_PERSON_DISTANCE) * zoomScale;
           const targetDist = baseDist * cameraBlend;
 
           let dirX;

@@ -25,6 +25,12 @@
       <symbol id="icon-chat" viewBox="0 0 24 24">
         <path d="M3 4h18v12H9l-6 4Zm4 5h10M7 12h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </symbol>
+      <symbol id="icon-emoji" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="9" cy="10" r="1.1" fill="currentColor"/>
+        <circle cx="15" cy="10" r="1.1" fill="currentColor"/>
+        <path d="M8.5 14.2a4.2 4.2 0 0 0 7 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </symbol>
       <symbol id="icon-mic" viewBox="0 0 24 24">
         <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Zm-3 6v1a6 6 0 0 0 12 0v-1m-6 7v4m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </symbol>
@@ -539,6 +545,24 @@
                       </div>
                       <p id="mic-test-status" class="audio-field-note" role="status" aria-live="polite" hidden></p>
                     </div>
+                    <div class="settings-divider" role="separator"></div>
+                    <div class="settings-voice-processing" role="group" aria-labelledby="voice-processing-heading">
+                      <div id="voice-processing-heading" class="settings-section-title" data-i18n="hud.voiceProcessing">Voice processing</div>
+                      <label class="settings-checkbox" for="voice-echo-cancellation">
+                        <input id="voice-echo-cancellation" name="voice-echo-cancellation" type="checkbox" checked />
+                        <span data-i18n="hud.echoCancellation">Echo cancellation</span>
+                      </label>
+                      <label class="settings-checkbox" for="voice-noise-suppression">
+                        <input id="voice-noise-suppression" name="voice-noise-suppression" type="checkbox" checked />
+                        <span data-i18n="hud.noiseSuppression">Noise suppression</span>
+                      </label>
+                      <label class="settings-checkbox" for="voice-auto-gain-control">
+                        <input id="voice-auto-gain-control" name="voice-auto-gain-control" type="checkbox" checked />
+                        <span data-i18n="hud.autoGainControl">Auto gain control</span>
+                      </label>
+                      <p class="audio-field-note" data-i18n="hud.voiceProcessingHint">Recommended on for laptop speakers.</p>
+                    </div>
+                    <div class="settings-divider" role="separator"></div>
                     <div class="audio-field" id="speaker-field">
                       <div class="audio-field-head">
                         <label for="speaker-device" data-i18n="hud.speakerDevice">Speaker</label>
@@ -680,15 +704,40 @@
             </div>
           </header>
           <div id="chat-body">
-            <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
-            <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
+            <div class="chat-log-wrap">
+              <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
+              <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
+              <button type="button" id="chat-jump-latest" class="chat-jump-latest" hidden></button>
+            </div>
+            <p id="chat-typing" class="chat-typing" role="status" aria-live="polite" hidden></p>
             <div id="chat-target" class="chat-target" hidden>
               <span id="chat-target-label" class="chat-target-label"></span>
               <button type="button" id="chat-target-clear" class="chat-target-clear" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
             </div>
+            <div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
+              <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
+              <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
+            </div>
             <form id="chat-form" autocomplete="off">
               <input id="chat-input" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
+              <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
               <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <div id="chat-emoji-popover" class="chat-emoji-popover" role="group" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
+                <div class="chat-emoji-grid">
+                  <button type="button" class="chat-emoji-item" data-emoji="👋">👋</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="👏">👏</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="🎉">🎉</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="❤️">❤️</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="😊">😊</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="😂">😂</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="🔥">🔥</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="✨">✨</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="🎄">🎄</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="🎸">🎸</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="🌮">🌮</button>
+                  <button type="button" class="chat-emoji-item" data-emoji="☕">☕</button>
+                </div>
+              </div>
             </form>
             <p id="chat-status" role="status" aria-live="polite"></p>
           </div>
@@ -1070,6 +1119,10 @@
                   <li class="help-row">
                     <span class="help-keys"><kbd>C</kbd></span>
                     <span class="help-desc" data-i18n="help.kbCamera">1st / 3rd person view</span>
+                  </li>
+                  <li class="help-row">
+                    <span class="help-keys"><kbd data-i18n="help.keyWheel">Wheel</kbd></span>
+                    <span class="help-desc" data-i18n="help.kbZoom">Zoom camera / 1st person</span>
                   </li>
                   <li class="help-row">
                     <span class="help-keys"><kbd>P</kbd></span>

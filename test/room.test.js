@@ -3324,3 +3324,358 @@ test('global resume caps evict oldest sessions across rooms, trigger idle reclai
   a4.wire.terminate();
   recreatedA1.wire.terminate();
 });
+
+test('nearby chat routes only to sender and eligible peers within 12 m, skips quiet/blocked peers, and stays out of history', async (t) => {
+  let fakeNow = 400_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, undefined, {
+    maxPlayersPerIp: 10,
+    maxConnectionsPerIp: 12,
+  });
+  const alma = await connect(origin, 'Alma');
+  const nearPeer = await connect(origin, 'Beto');
+  const farPeer = await connect(origin, 'Carla');
+  const quietPeer = await connect(origin, 'Dante');
+  const blockerPeer = await connect(origin, 'Elena');
+
+  // Move farPeer to a distant landmark (>12 m away from spawn)
+  farPeer.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-cantina-musica' });
+  const farArrival = await farPeer.take('teleport');
+  assert.ok(
+    Math.hypot(farArrival.x - alma.welcome.self.x, farArrival.north - alma.welcome.self.north) >
+      SILENT_METRES,
+  );
+
+  // Enable quiet mode on quietPeer and block Alma on blockerPeer
+  quietPeer.send({ type: 'quiet_mode', enabled: true });
+  await quietPeer.take('quiet_mode');
+  blockerPeer.send({ type: 'block_peer', targetId: alma.welcome.self.id, blocked: true });
+  await blockerPeer.take('block_peer');
+
+  // Send a Nearby message from Alma
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Local notes https://coco.plaza', scope: 'nearby' });
+
+  const senderMsg = await alma.take('chat');
+  const nearMsg = await nearPeer.take('chat');
+  for (const msg of [senderMsg, nearMsg]) {
+    assert.equal(msg.id, alma.welcome.self.id);
+    assert.equal(msg.name, 'Alma');
+    assert.equal(msg.text, 'Local notes https://coco.plaza');
+    assert.equal(msg.scope, 'nearby');
+    assert.equal('dm' in msg, false);
+  }
+
+  // Shared 420ms rate limit applies immediately after a Nearby message
+  alma.send({ type: 'chat', text: 'Too fast after nearby', scope: 'room' });
+  const rateLimited = await alma.take('chat_rate_limited');
+  assert.ok(rateLimited.retryAfterMs > 0);
+
+  // DM still takes priority even if scope: 'nearby' is also passed
+  fakeNow += 500;
+  alma.send({
+    type: 'chat',
+    text: 'Direct takes priority',
+    to: nearPeer.welcome.self.id,
+    scope: 'nearby',
+  });
+  const dmSender = await alma.take('chat');
+  const dmRecipient = await nearPeer.take('chat');
+  assert.equal(dmSender.dm, true);
+  assert.equal(dmRecipient.dm, true);
+  assert.equal('scope' in dmRecipient, false);
+
+  // Send an omitted-scope room message as a barrier and verify far/quiet/blocker never received the Nearby message
+  fakeNow += 500;
+  nearPeer.send({ type: 'chat', text: 'Room-wide barrier' });
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    const barrier = await peer.take('chat');
+    assert.equal(barrier.text, 'Room-wide barrier');
+    assert.equal(
+      peer.inbox.filter((p) => p.type === 'chat' && p.text === 'Local notes https://coco.plaza')
+        .length,
+      0,
+      'ineligible peer must not receive nearby chat',
+    );
+  }
+
+  // Late joiner must see only the room message in chatHistory, never Nearby messages
+  const lateJoiner = await connect(origin, 'Mateo');
+  assert.equal(lateJoiner.welcome.history.length, 1);
+  assert.equal(lateJoiner.welcome.history[0].text, 'Room-wide barrier');
+  assert.equal('scope' in lateJoiner.welcome.history[0], false);
+});
+
+test('room and DM typing events respect targeting, quietMode, blocks, clear-on-send/disconnect, and rate limits', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Elena');
+  const b = await connect(origin, 'Mateo');
+  const c = await connect(origin, 'Sofia');
+  await a.take('join');
+  await a.take('join');
+  await b.take('join');
+
+  // 1. Room typing broadcasts to peers except sender and clears when chat is sent
+  a.send({ type: 'typing', typing: true });
+  const bRoomTyping = await b.take('typing');
+  const cRoomTyping = await c.take('typing');
+  assert.deepEqual(bRoomTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+  });
+  assert.deepEqual(cRoomTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+  });
+  await delay(40);
+  assert.equal(
+    a.inbox.some((p) => p.type === 'typing'),
+    false,
+    'sender should not receive their own typing event',
+  );
+
+  a.send({ type: 'chat', text: 'Hola plaza!' });
+  const bClear = await b.take('typing');
+  assert.equal(bClear.id, a.welcome.self.id);
+  assert.equal(bClear.typing, false);
+  await b.take('chat');
+  await c.take('typing');
+  await c.take('chat');
+  await a.take('chat');
+
+  // 2. DM typing goes only to target peer and clears on DM send
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  const bDmTyping = await b.take('typing');
+  assert.deepEqual(bDmTyping, {
+    type: 'typing',
+    id: a.welcome.self.id,
+    name: 'Elena',
+    typing: true,
+    dm: true,
+    to: b.welcome.self.id,
+  });
+  await delay(40);
+  assert.equal(
+    c.inbox.some((p) => p.type === 'typing'),
+    false,
+    'non-target peer must not receive DM typing event',
+  );
+
+  // 3. DM typing suppressed when target enables quietMode
+  b.send({ type: 'quiet_mode', enabled: true });
+  await a.take('quiet_mode');
+  await c.take('quiet_mode');
+  await b.take('quiet_mode');
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  await delay(40);
+  assert.equal(
+    b.inbox.some((p) => p.type === 'typing' && p.typing === true),
+    false,
+    'DM typing must be suppressed when recipient is in quietMode',
+  );
+  b.send({ type: 'quiet_mode', enabled: false });
+  await a.take('quiet_mode');
+  await c.take('quiet_mode');
+  await b.take('quiet_mode');
+
+  // 4. DM typing suppressed when target blocks sender
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: true });
+  await b.take('block_peer');
+  a.send({ type: 'typing', typing: true, to: b.welcome.self.id });
+  await delay(40);
+  assert.equal(
+    b.inbox.some((p) => p.type === 'typing'),
+    false,
+    'DM typing must be suppressed when recipient blocks sender',
+  );
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: false });
+  await b.take('block_peer');
+
+  // 5. Typing clears on disconnect
+  c.send({ type: 'typing', typing: true });
+  const aSawC = await a.take('typing');
+  assert.equal(aSawC.id, c.welcome.self.id);
+  assert.equal(aSawC.typing, true);
+  await b.take('typing');
+
+  c.wire.close(1000);
+  const aClearC = await a.take('typing');
+  assert.equal(aClearC.id, c.welcome.self.id);
+  assert.equal(aClearC.typing, false);
+  await a.take('leave');
+  await b.take('typing');
+  await b.take('leave');
+
+  // 6. Typing token bucket rate-limits bursts beyond TYPING_BURST (4)
+  a.inbox.length = 0;
+  for (let i = 0; i < 8; i += 1) {
+    b.send({ type: 'typing', typing: i % 2 === 0 });
+  }
+  await delay(80);
+  const receivedBurst = a.inbox.filter((p) => p.type === 'typing');
+  assert.equal(
+    receivedBurst.length,
+    4,
+    `expected rate-limited typing burst of 4, got ${receivedBurst.length}`,
+  );
+
+  a.wire.terminate();
+  b.wire.terminate();
+});
+
+test('meeting_slide syncs slide index across room, hydrates welcome for late joiners and reconnects, and validates proximity', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Luna');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  assert.equal(a.welcome.meetingSlideIndex, 0);
+  assert.equal(b.welcome.meetingSlideIndex, 0);
+
+  // Out-of-range sender at spawn is ignored (both with explicit spotId and omitted spotId).
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'next' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(
+    b.inbox.filter((m) => m.type === 'meeting_slide').length,
+    0,
+    'out-of-range meeting_slide requests must not broadcast',
+  );
+
+  // Teleport Luna to Casa del Consejo and advance the slide.
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await a.take('teleport');
+
+  // Invalid action or non-meeting spotId is rejected even when standing in a meeting room.
+  const nonMeetingSpot = spots.find((s) => s.kind !== 'meeting');
+  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'next', spotId: nonMeetingSpot.id });
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-mirador' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(
+    b.inbox.filter((m) => m.type === 'meeting_slide').length,
+    0,
+    'invalid action, non-meeting spotId, or mismatched meeting spotId must be ignored',
+  );
+
+  // Valid meeting_slide at meeting-consejo increments slideIndex to 1 and broadcasts to all clients.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const slide1ForA = await a.take('meeting_slide');
+  const slide1ForB = await b.take('meeting_slide');
+  const expected1 = {
+    type: 'meeting_slide',
+    slideIndex: 1,
+    presenterId: a.welcome.self.id,
+    presenterName: 'Luna',
+    spotId: 'meeting-consejo',
+  };
+  assert.deepEqual(slide1ForA, expected1);
+  assert.deepEqual(slide1ForB, expected1);
+
+  // Teleport Mateo to Sala Mirador and advance without explicit spotId (resolves nearest meeting spot).
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await b.take('teleport');
+  b.send({ type: 'meeting_slide', action: 'next' });
+  const slide2ForA = await a.take('meeting_slide');
+  const slide2ForB = await b.take('meeting_slide');
+  const expected2 = {
+    type: 'meeting_slide',
+    slideIndex: 2,
+    presenterId: b.welcome.self.id,
+    presenterName: 'Mateo',
+    spotId: 'meeting-mirador',
+  };
+  assert.deepEqual(slide2ForA, expected2);
+  assert.deepEqual(slide2ForB, expected2);
+
+  // Late joiner in the same room receives meetingSlideIndex: 2 in welcome.
+  const late = await connect(origin, 'Sofia');
+  assert.equal(late.welcome.meetingSlideIndex, 2);
+
+  // A separate room keeps its own independent slide index (starts at 0).
+  const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
+  assert.equal(otherRoom.welcome.meetingSlideIndex, 0);
+
+  // Reconnecting with a resumeToken also receives the current active meetingSlideIndex.
+  const resumeToken = b.welcome.resumeToken;
+  const bClosed = once(b.wire, 'close');
+  b.wire.close(1000);
+  await bClosed;
+  await a.take('leave');
+
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 3);
+  assert.equal((await late.take('meeting_slide')).slideIndex, 3);
+
+  const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
+  assert.equal(reconnectedB.welcome.resumed, true);
+  assert.equal(reconnectedB.welcome.meetingSlideIndex, 3);
+
+  // Next advance wraps modulo 4 back to 0.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 0);
+  assert.equal((await reconnectedB.take('meeting_slide')).slideIndex, 0);
+
+  a.wire.terminate();
+  late.wire.terminate();
+  otherRoom.wire.terminate();
+  reconnectedB.wire.terminate();
+});
+
+test('meeting_slide enforces per-peer token-bucket rate limiting without dropping the connection', async (t) => {
+  let fakeNow = 90_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const presenter = await connect(origin, 'Luna');
+  const listener = await connect(origin, 'Mateo');
+  await presenter.take('join');
+
+  presenter.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await presenter.take('teleport');
+
+  // Sending 6 rapid meeting_slide requests at the same timestamp broadcasts only the initial burst (3).
+  for (let i = 0; i < 6; i++) {
+    presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  }
+  presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
+  await presenter.take('block_peer');
+  await listener.take('meeting_slide');
+  await listener.take('meeting_slide');
+  await listener.take('meeting_slide');
+
+  // Sync one more round-trip on presenter socket to ensure no 4th slide was broadcast.
+  presenter.send({ type: 'chat', text: 'slide-rate-limit-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(presenter.wire.readyState, WebSocket.OPEN);
+
+  // Advancing less than one refill interval (500 ms) does not refill a token.
+  fakeNow += 499;
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  presenter.send({ type: 'chat', text: 'before-refill-barrier' });
+  await listener.take('chat');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+
+  // Completing the refill interval allows one more slide advance (wrapping to 0), dropping a second.
+  fakeNow += 1;
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const refilled = await listener.take('meeting_slide');
+  assert.equal(refilled.slideIndex, 0);
+
+  presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
+  await presenter.take('block_peer');
+  assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(presenter.wire.readyState, WebSocket.OPEN);
+
+  presenter.wire.terminate();
+  listener.wire.terminate();
+});

@@ -41,6 +41,11 @@ const TELEPORT_INTERVAL = 3000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
+const MEETING_SPOTS = spots.filter((spot) => spot.kind === 'meeting');
+const MEETING_SLIDE_COUNT = 4;
+const MEETING_SLIDE_INTERVAL = 500;
+const MEETING_SLIDE_BURST = 3;
+const MEETING_SPOT_FLOOR_TOLERANCE = 2.4;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
@@ -52,6 +57,8 @@ const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
+const TYPING_INTERVAL = 400;
+const TYPING_BURST = 4;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const MOVE_BACKLOG = 16 * 1024;
@@ -435,6 +442,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
     const isOverflow = isOverflowRoomId(id);
+    let meetingSlideIndex = 0;
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
@@ -567,10 +575,59 @@ export function attachRoom(http, publicOrigin, options = {}) {
       globalResumeSessions.delete(token);
     }
 
+    function findPeerById(targetId) {
+      if (!targetId) return null;
+      for (const [candidateSocket, candidatePeer] of players) {
+        if (candidatePeer.player.id === targetId) {
+          return { socket: candidateSocket, peer: candidatePeer };
+        }
+      }
+      return null;
+    }
+
+    function clearPeerTyping(socket, peer) {
+      if (!peer.typing) return;
+      const prevTo = peer.typingTo;
+      peer.typing = false;
+      peer.typingTo = null;
+      if (prevTo) {
+        const target = findPeerById(prevTo);
+        if (
+          target &&
+          target.socket.readyState === WebSocket.OPEN &&
+          !target.peer.player.quietMode &&
+          !target.peer.blockedIds.has(peer.player.id)
+        ) {
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'typing',
+              id: peer.player.id,
+              name: peer.player.name,
+              typing: false,
+              dm: true,
+              to: target.peer.player.id,
+            }),
+          );
+        }
+        return;
+      }
+      broadcast(
+        {
+          type: 'typing',
+          id: peer.player.id,
+          name: peer.player.name,
+          typing: false,
+        },
+        socket,
+      );
+    }
+
     function remove(socket, { explicitLeave = false } = {}) {
       clearDirtyMove(socket);
       const peer = players.get(socket);
       if (!peer) return;
+      clearPeerTyping(socket, peer);
       players.delete(socket);
       if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
@@ -652,10 +709,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
+          meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
         mic: false,
+        typing: false,
+        typingTo: null,
         riding: null,
       });
       socketToRoom.set(socket, instance);
@@ -669,6 +730,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           players: existing,
           blockedIds: [...blockedIds],
           history: chatHistory,
+          meetingSlideIndex,
           resumeToken: nextResumeToken,
           resumed,
         }),
@@ -1003,10 +1065,58 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function isNearMeetingSpot(player, spot) {
+      return (
+        Math.hypot(player.x - spot.x, player.north - spot.north) <= spot.radius &&
+        Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
+      );
+    }
+
+    function resolveNearbyMeetingSpot(player, requestedSpotId) {
+      if (requestedSpotId !== undefined) {
+        if (typeof requestedSpotId !== 'string' || !requestedSpotId) return null;
+        const spot = SPOTS_BY_ID.get(requestedSpotId);
+        if (spot?.kind !== 'meeting') return null;
+        return isNearMeetingSpot(player, spot) ? spot : null;
+      }
+      let closest = null;
+      let closestDist = Infinity;
+      for (const spot of MEETING_SPOTS) {
+        const d = Math.hypot(player.x - spot.x, player.north - spot.north);
+        if (
+          d <= spot.radius &&
+          Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
+        ) {
+          if (d < closestDist) {
+            closestDist = d;
+            closest = spot;
+          }
+        }
+      }
+      return closest;
+    }
+
+    function handleMeetingSlide(peer, message) {
+      if (message.action !== 'next') return;
+      if (peer.riding) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+      meetingSlideIndex = (meetingSlideIndex + 1) % MEETING_SLIDE_COUNT;
+      broadcast({
+        type: 'meeting_slide',
+        slideIndex: meetingSlideIndex,
+        presenterId: peer.player.id,
+        presenterName: peer.player.name,
+        spotId: spot.id,
+      });
+    }
+
     function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
+      if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;
@@ -1130,6 +1240,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             return;
           }
           peer.chatAt = now;
+          clearPeerTyping(socket, peer);
           const payload = JSON.stringify({
             type: 'chat',
             id: peer.player.id,
@@ -1146,6 +1257,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         peer.chatAt = now;
+        clearPeerTyping(socket, peer);
+        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
         const entry = {
           id: peer.player.id,
           name: peer.player.name,
@@ -1153,11 +1266,73 @@ export function attachRoom(http, publicOrigin, options = {}) {
           text: line,
           ts: Date.now(),
         };
+        if (scope === 'nearby') {
+          const payload = JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' });
+          send(socket, payload);
+          for (const [target, listener] of players) {
+            if (
+              target === socket ||
+              target.readyState !== WebSocket.OPEN ||
+              listener.player.quietMode ||
+              listener.blockedIds.has(peer.player.id)
+            )
+              continue;
+            const volume = voiceVolume(
+              peer.player,
+              listener.player,
+              peer.player.floor - listener.player.floor,
+            );
+            if (volume > 0) send(target, payload);
+          }
+          return;
+        }
         chatHistory.push(entry);
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
         }
         broadcast({ type: 'chat', ...entry });
+      }
+      if (message.type === 'typing' && typeof message.typing === 'boolean') {
+        if (!consumeToken(peer.rateLimits.typing)) return;
+        const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasTarget) {
+          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
+          if (!targetId || targetId === peer.player.id) return;
+          const target = findPeerById(targetId);
+          if (!target || target.socket.readyState !== WebSocket.OPEN) return;
+          if (target.peer.player.quietMode || target.peer.blockedIds.has(peer.player.id)) return;
+          if (peer.typing && peer.typingTo !== targetId) {
+            clearPeerTyping(socket, peer);
+          }
+          peer.typing = message.typing;
+          peer.typingTo = message.typing ? targetId : null;
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'typing',
+              id: peer.player.id,
+              name: peer.player.name,
+              typing: message.typing,
+              dm: true,
+              to: target.peer.player.id,
+            }),
+          );
+          return;
+        }
+        if (peer.typing && peer.typingTo !== null) {
+          clearPeerTyping(socket, peer);
+        }
+        peer.typing = message.typing;
+        peer.typingTo = null;
+        broadcast(
+          {
+            type: 'typing',
+            id: peer.player.id,
+            name: peer.player.name,
+            typing: message.typing,
+          },
+          socket,
+        );
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
