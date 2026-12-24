@@ -60,6 +60,7 @@ import {
 import {
   getLocale,
   hasLocaleData,
+  hasLocaleMessages,
   hasSpotLocale,
   loadAllLocaleData,
   loadDistrictKo,
@@ -3530,6 +3531,11 @@ function updateRosterRowVoiceState(row, player) {
   });
 }
 
+function getRosterLocaleKey() {
+  const currentLocale = getLocale();
+  return `${currentLocale}:${hasLocaleMessages(currentLocale) ? 1 : 0}:${hasLocaleData(currentLocale) ? 1 : 0}`;
+}
+
 function updateRosterRowRange(row, player) {
   const range = syncRosterRowRange({
     row,
@@ -3537,7 +3543,7 @@ function updateRosterRowRange(row, player) {
     self,
     blockedPeers,
     t,
-    locale: getLocale(),
+    locale: getRosterLocaleKey(),
   });
   syncRosterRowVoiceState({
     row,
@@ -3554,15 +3560,15 @@ function updateRosterRowVoice(row, player) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
   const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
-  const currentLocale = getLocale();
-  const refreshStatic = row.staticLocale !== currentLocale || row.staticName !== player.name;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStatic = row.staticLocale !== rosterLocaleKey || row.staticName !== player.name;
   const range = syncRosterRowRange({
     row,
     player,
     self,
     blockedPeers,
     t,
-    locale: currentLocale,
+    locale: rosterLocaleKey,
   });
   const { state } = syncRosterRowVoiceState({
     row,
@@ -3706,7 +3712,7 @@ function updateRosterRowVoice(row, player) {
     row.volumeReset.disabled = !state.muted && displayPercent === 100;
   }
   if (refreshStatic) {
-    row.staticLocale = currentLocale;
+    row.staticLocale = rosterLocaleKey;
     row.staticName = player.name;
   }
 }
@@ -4174,10 +4180,10 @@ function scheduleRosterRefresh() {
 
 function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
   if (!self) return;
-  const currentLocale = getLocale();
-  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== currentLocale;
+  const rosterLocaleKey = getRosterLocaleKey();
+  const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== rosterLocaleKey;
   const shouldRefreshRows = refreshStaticLabels || refreshExisting;
-  lastRosterLocale = currentLocale;
+  lastRosterLocale = rosterLocaleKey;
   presence.textContent = String(1 + others.size);
   presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
   updateStatusPickerUI();

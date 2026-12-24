@@ -1010,6 +1010,9 @@ export function localizeRegion(area, locale = currentLocale) {
     const pair = entry[locale] ?? entry.en;
     return { location: pair[0], caption: pair[1] };
   }
+  if (area === 'Marigold Bridge') {
+    return { location: 'Marigold Bridge', caption: 'Puente de Flores' };
+  }
   if (locale === 'en') {
     const clean = stripKoreanSuffix(area);
     return { location: clean, caption: clean };

@@ -250,6 +250,14 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
   assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].en), true);
   assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].ko), true);
 
+  // Before locale-data-shared loads, the arrival bridge region still preserves its Spanish caption.
+  registerLocaleData(null);
+  assert.deepEqual(localizeRegion('Marigold Bridge', 'en'), {
+    location: 'Marigold Bridge',
+    caption: 'Puente de Flores',
+  });
+  await loadAllLocaleData();
+
   const koRegion = localizeRegion('Plaza of Memories', 'ko');
   assert.equal(
     matchesVisitorSearch({ name: 'Elena', district: 'Plaza of Memories' }, koRegion.location),
