@@ -51,82 +51,78 @@ function buildDashedRingGeometry(
   return geometry;
 }
 
+function createHaloLayer({ geometry, name, color, opacity, polygonOffset, renderOrder }) {
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: polygonOffset,
+    polygonOffsetUnits: polygonOffset,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = name;
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = renderOrder;
+  return { geometry, material, mesh };
+}
+
 export function createVoiceRangeHalo() {
   const group = new THREE.Group();
   group.name = 'voice-range-halo';
   group.visible = false;
 
-  const innerFillGeometry = new THREE.CircleGeometry(VOICE_HALO_INNER_RADIUS, 72);
-  const innerFillMaterial = new THREE.MeshBasicMaterial({
+  const innerFillLayer = createHaloLayer({
+    geometry: new THREE.CircleGeometry(VOICE_HALO_INNER_RADIUS, 72),
+    name: 'voice-range-inner-fill',
     color: 0x45dfa4,
-    transparent: true,
     opacity: 0.08,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffset: -1,
+    renderOrder: 2,
   });
-  const innerFill = new THREE.Mesh(innerFillGeometry, innerFillMaterial);
-  innerFill.name = 'voice-range-inner-fill';
-  innerFill.rotation.x = -Math.PI / 2;
-  innerFill.renderOrder = 2;
 
-  const innerRingGeometry = new THREE.RingGeometry(
-    VOICE_HALO_INNER_RADIUS - INNER_RING_HALF_WIDTH,
-    VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
-    72,
-  );
-  const innerRingMaterial = new THREE.MeshBasicMaterial({
+  const innerRingLayer = createHaloLayer({
+    geometry: new THREE.RingGeometry(
+      VOICE_HALO_INNER_RADIUS - INNER_RING_HALF_WIDTH,
+      VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
+      72,
+    ),
+    name: 'voice-range-inner-ring',
     color: 0x45dfa4,
-    transparent: true,
     opacity: 0.78,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffset: -2,
+    renderOrder: 3,
   });
-  const innerRing = new THREE.Mesh(innerRingGeometry, innerRingMaterial);
-  innerRing.name = 'voice-range-inner-ring';
-  innerRing.rotation.x = -Math.PI / 2;
-  innerRing.renderOrder = 3;
 
-  const fadeZoneGeometry = new THREE.RingGeometry(
-    VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
-    VOICE_HALO_OUTER_RADIUS - OUTER_RING_HALF_WIDTH,
-    72,
-  );
-  const fadeZoneMaterial = new THREE.MeshBasicMaterial({
+  const fadeZoneLayer = createHaloLayer({
+    geometry: new THREE.RingGeometry(
+      VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
+      VOICE_HALO_OUTER_RADIUS - OUTER_RING_HALF_WIDTH,
+      72,
+    ),
+    name: 'voice-range-fade-zone',
     color: 0x45dfa4,
-    transparent: true,
     opacity: 0.03,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffset: -1,
+    renderOrder: 1,
   });
-  const fadeZone = new THREE.Mesh(fadeZoneGeometry, fadeZoneMaterial);
-  fadeZone.name = 'voice-range-fade-zone';
-  fadeZone.rotation.x = -Math.PI / 2;
-  fadeZone.renderOrder = 1;
 
-  const outerRingGeometry = buildDashedRingGeometry(VOICE_HALO_OUTER_RADIUS, OUTER_RING_HALF_WIDTH);
-  const outerRingMaterial = new THREE.MeshBasicMaterial({
+  const outerRingLayer = createHaloLayer({
+    geometry: buildDashedRingGeometry(VOICE_HALO_OUTER_RADIUS, OUTER_RING_HALF_WIDTH),
+    name: 'voice-range-outer-ring',
     color: 0xffc58a,
-    transparent: true,
     opacity: 0.68,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffset: -2,
+    renderOrder: 3,
   });
-  const outerRing = new THREE.Mesh(outerRingGeometry, outerRingMaterial);
-  outerRing.name = 'voice-range-outer-ring';
-  outerRing.rotation.x = -Math.PI / 2;
-  outerRing.renderOrder = 3;
+
+  const layers = [innerFillLayer, innerRingLayer, fadeZoneLayer, outerRingLayer];
+  const innerFill = innerFillLayer.mesh;
+  const innerRing = innerRingLayer.mesh;
+  const fadeZone = fadeZoneLayer.mesh;
+  const outerRing = outerRingLayer.mesh;
 
   group.add(fadeZone, innerFill, innerRing, outerRing);
 
@@ -177,13 +173,16 @@ export function createVoiceRangeHalo() {
 
     innerRing.scale.set(pulseScale, pulseScale, 1);
     innerFill.scale.set(pulseScale, pulseScale, 1);
-    innerRingMaterial.opacity = Math.min(0.92, Math.max(0.35, (0.76 + pulseOpacity) * toneScale));
-    innerFillMaterial.opacity = Math.min(
+    innerRingLayer.material.opacity = Math.min(
+      0.92,
+      Math.max(0.35, (0.76 + pulseOpacity) * toneScale),
+    );
+    innerFillLayer.material.opacity = Math.min(
       0.14,
       Math.max(0.03, (0.08 + pulseOpacity * 0.25) * toneScale),
     );
-    fadeZoneMaterial.opacity = 0.03 * toneScale;
-    outerRingMaterial.opacity = Math.min(0.82, Math.max(0.32, 0.66 * toneScale));
+    fadeZoneLayer.material.opacity = 0.03 * toneScale;
+    outerRingLayer.material.opacity = Math.min(0.82, Math.max(0.32, 0.66 * toneScale));
 
     lastState = {
       visible: true,
@@ -204,14 +203,10 @@ export function createVoiceRangeHalo() {
   }
 
   function dispose() {
-    innerFillGeometry.dispose();
-    innerFillMaterial.dispose();
-    innerRingGeometry.dispose();
-    innerRingMaterial.dispose();
-    fadeZoneGeometry.dispose();
-    fadeZoneMaterial.dispose();
-    outerRingGeometry.dispose();
-    outerRingMaterial.dispose();
+    for (const layer of layers) {
+      layer.geometry.dispose();
+      layer.material.dispose();
+    }
   }
 
   return {
