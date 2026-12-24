@@ -270,13 +270,30 @@ export function createPhotoModeController({
   let lastOpener = null;
 
   function canFocus(el) {
-    return Boolean(
-      el &&
-        !el.disabled &&
-        !el.hidden &&
-        typeof el.focus === 'function' &&
-        (!doc || doc.contains(el)),
-    );
+    if (
+      !el ||
+      el.disabled ||
+      el.hidden ||
+      typeof el.focus !== 'function' ||
+      (doc && !doc.contains(el))
+    ) {
+      return false;
+    }
+    const view = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    const getStyle =
+      typeof view?.getComputedStyle === 'function' ? (node) => view.getComputedStyle(node) : null;
+    let node = el;
+    while (node) {
+      if (node.hidden || node.inert) return false;
+      if (getStyle && (node.nodeType === undefined || node.nodeType === 1)) {
+        const style = getStyle(node);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+          return false;
+        }
+      }
+      node = getParentNode(node);
+    }
+    return true;
   }
 
   function focusFirstEnabledControl() {
@@ -343,7 +360,11 @@ export function createPhotoModeController({
       focusWorld();
     } else if (reason === 'keyboard') {
       if (wasFocusInPhotoBar) {
-        restoreElementOrWorld(trigger);
+        if (savedOpener && savedOpener !== canvas && canFocus(savedOpener)) {
+          savedOpener.focus({ preventScroll: true });
+        } else {
+          restoreElementOrWorld(trigger);
+        }
       } else if (savedOpener && savedOpener !== canvas) {
         restoreElementOrWorld(savedOpener);
       } else {

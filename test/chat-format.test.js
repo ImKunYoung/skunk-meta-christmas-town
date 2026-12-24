@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
+import { projectVisitorAvailability } from '../shared/presence.js';
+import { createAnnouncer } from '../src/announcer.js';
 import {
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
@@ -15,6 +19,7 @@ import {
   TYPING_EXPIRE_MS,
   tokenizeChatText,
 } from '../src/chat-format.js';
+import { getLocale, t as realT, setLocale } from '../src/i18n-core.js';
 
 function createFakeDocument() {
   class FakeNode {
@@ -295,6 +300,246 @@ test('populateChatLine renders incoming DM with clickable author, Reply button, 
   assert.equal(replyBtns[0].textContent, '답장');
   assert.equal(replyBtns[0].attributes['aria-label'], 'Elena에게 답장');
   assert.equal(authorBtns[0].attributes['aria-label'], 'Elena에게 답장');
+});
+
+test('populateChatLine invokes onReplyUnavailable for blocked and offline senders without calling onReply', () => {
+  const doc = createFakeDocument();
+  const chatLog = doc.createElement('ul');
+  const line = doc.createElement('li');
+  chatLog.append(line);
+
+  const others = new Map([['peer-2', { id: 'peer-2', name: 'Elena' }]]);
+  const blockedPeers = new Set();
+  const replies = [];
+  const unavailable = [];
+
+  const t = (key, vars = {}) => `${key}:${vars.name ?? ''}`;
+
+  populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#ff9900',
+      text: 'Hello there',
+      timestamp: 1_700_000_000_000,
+      dm: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others,
+      blockedPeers,
+      t,
+      formatChatTime: () => '1:00 PM',
+      onReply: (id) => replies.push(id),
+      onReplyUnavailable: (reason, info) => unavailable.push({ reason, ...info }),
+      doc,
+    },
+  );
+
+  const replyBtn = chatLog.querySelectorAll('.chat-reply-btn')[0];
+  const authorBtn = chatLog.querySelectorAll('.chat-author-btn')[0];
+
+  // Blocked sender triggers onReplyUnavailable('blocked') for both controls and never calls onReply
+  blockedPeers.add('peer-2');
+  replyBtn.listeners.click();
+  authorBtn.listeners.click();
+  assert.deepEqual(replies, []);
+  assert.deepEqual(unavailable, [
+    { reason: 'blocked', id: 'peer-2', name: 'Elena' },
+    { reason: 'blocked', id: 'peer-2', name: 'Elena' },
+  ]);
+
+  // Unblocked but departed sender triggers onReplyUnavailable('offline') without calling onReply
+  blockedPeers.delete('peer-2');
+  others.delete('peer-2');
+  replyBtn.listeners.click();
+  authorBtn.listeners.click();
+  assert.deepEqual(replies, []);
+  assert.deepEqual(unavailable, [
+    { reason: 'blocked', id: 'peer-2', name: 'Elena' },
+    { reason: 'blocked', id: 'peer-2', name: 'Elena' },
+    { reason: 'offline', id: 'peer-2', name: 'Elena' },
+    { reason: 'offline', id: 'peer-2', name: 'Elena' },
+  ]);
+
+  // Missing sender id also triggers onReplyUnavailable('offline')
+  const missingIdLine = doc.createElement('li');
+  chatLog.append(missingIdLine);
+  populateChatLine(
+    missingIdLine,
+    {
+      id: '',
+      name: 'Ghost',
+      color: '#ff9900',
+      text: 'Boo',
+      timestamp: 1_700_000_000_000,
+      dm: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others,
+      blockedPeers,
+      t,
+      formatChatTime: () => '1:00 PM',
+      onReply: (id) => replies.push(id),
+      onReplyUnavailable: (reason, info) => unavailable.push({ reason, ...info }),
+      doc,
+    },
+  );
+  const ghostReplyBtn = missingIdLine.querySelectorAll('.chat-reply-btn')[0];
+  ghostReplyBtn.listeners.click();
+  assert.deepEqual(replies, []);
+  assert.deepEqual(unavailable.at(-1), { reason: 'offline', id: '', name: 'Ghost' });
+});
+
+test('startDirectMessage displays localized #chat-status and announces politely for departed, blocked, and Quiet Mode peers', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const showStatusMatch = mainSrc.match(/function showChatStatus\([\s\S]*?\n\}/);
+  const getMsgMatch = mainSrc.match(/function getUnavailableDmMessage\([\s\S]*?\n\}/);
+  const reportMatch = mainSrc.match(/function reportUnavailableDm\([\s\S]*?\n\}/);
+  const startDmMatch = mainSrc.match(/function startDirectMessage\(id\) \{[\s\S]*?\n\}/);
+  const sayMatch = mainSrc.match(/function say\([\s\S]*?\n\}/);
+
+  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/main.js');
+  assert.ok(getMsgMatch, 'Expected getUnavailableDmMessage() in src/main.js');
+  assert.ok(reportMatch, 'Expected reportUnavailableDm() in src/main.js');
+  assert.ok(startDmMatch, 'Expected startDirectMessage(id) in src/main.js');
+  assert.ok(sayMatch, 'Expected say() in src/main.js');
+  assert.match(
+    sayMatch[0],
+    /onReplyUnavailable:\s*\(reason,\s*info\)\s*=>\s*reportUnavailableDm\(reason,\s*info\?\.name \?\? name\)/,
+    'Expected say() to forward onReplyUnavailable to reportUnavailableDm()',
+  );
+
+  const prevLocale = getLocale();
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      const chatStatus = { textContent: '' };
+      const politeEl = { textContent: '' };
+      const pendingFrames = [];
+      let nextFrameId = 1;
+      const realAnnouncer = createAnnouncer({
+        politeEl,
+        scheduleFrame: (fn) => {
+          const id = nextFrameId++;
+          pendingFrames.push({ id, fn });
+          return id;
+        },
+        cancelFrame: (id) => {
+          const idx = pendingFrames.findIndex((f) => f.id === id);
+          if (idx !== -1) pendingFrames.splice(idx, 1);
+        },
+      });
+      const flushFrames = () => {
+        while (pendingFrames.length) pendingFrames.shift().fn();
+      };
+
+      const announceCalls = [];
+      const announcer = {
+        announcePolite(message, options) {
+          announceCalls.push({ message, options });
+          return realAnnouncer.announcePolite(message, options);
+        },
+      };
+
+      const timers = [];
+      let clearedTimerCount = 0;
+      const others = new Map([
+        ['peer-quiet', { id: 'peer-quiet', name: 'Elena', quietMode: true }],
+        ['peer-blocked', { id: 'peer-blocked', name: 'Mateo', quietMode: false }],
+        ['peer-ok', { id: 'peer-ok', name: 'Sofia', quietMode: false }],
+      ]);
+      const blockedPeers = new Set(['peer-blocked']);
+      const targeted = [];
+      let chatOpened = false;
+      let inputFocused = false;
+
+      const sandbox = {
+        chatStatus,
+        chatStatusTimer: undefined,
+        others,
+        blockedPeers,
+        projectVisitorAvailability,
+        t: realT,
+        announcer,
+        setChatTarget: (player) => targeted.push(player.id),
+        setChatOpen: (open) => {
+          chatOpened = open;
+        },
+        roster: { closest: () => null },
+        chatInput: {
+          focus() {
+            inputFocused = true;
+          },
+        },
+        setTimeout: (fn, ms) => {
+          const id = timers.length + 1;
+          timers.push({ id, fn, ms });
+          return id;
+        },
+        clearTimeout: () => {
+          clearedTimerCount += 1;
+        },
+      };
+
+      vm.runInNewContext(
+        `${showStatusMatch[0]}\n${getMsgMatch[0]}\n${reportMatch[0]}\n${startDmMatch[0]}`,
+        sandbox,
+      );
+
+      // 1. Departed / offline peer
+      sandbox.startDirectMessage('peer-gone');
+      const expectedOffline = realT('chat.recipientOffline');
+      assert.equal(chatStatus.textContent, expectedOffline);
+      assert.equal(announceCalls.at(-1).message, expectedOffline);
+      assert.equal(announceCalls.at(-1).options.dedupeKey, 'chat-reply-unavailable');
+      assert.equal(announceCalls.at(-1).options.forceRepeat, true);
+      flushFrames();
+      assert.equal(politeEl.textContent, expectedOffline);
+      assert.deepEqual(targeted, []);
+
+      // Repeated click on the same departed peer re-announces and resets status timer
+      const prevCleared = clearedTimerCount;
+      sandbox.startDirectMessage('peer-gone');
+      assert.equal(clearedTimerCount, prevCleared + 1);
+      assert.equal(politeEl.textContent, '', 'repeat announcement clears live region first');
+      flushFrames();
+      assert.equal(politeEl.textContent, expectedOffline);
+
+      // 2. Blocked peer
+      sandbox.startDirectMessage('peer-blocked');
+      const expectedBlocked = realT('chat.recipientBlocked', { name: 'Mateo' });
+      assert.equal(chatStatus.textContent, expectedBlocked);
+      assert.equal(announceCalls.at(-1).message, expectedBlocked);
+      flushFrames();
+      assert.equal(politeEl.textContent, expectedBlocked);
+      assert.deepEqual(targeted, []);
+
+      // 3. Quiet Mode peer
+      sandbox.startDirectMessage('peer-quiet');
+      const expectedQuiet = realT('quiet.unavailableTitle');
+      assert.equal(chatStatus.textContent, expectedQuiet);
+      assert.equal(announceCalls.at(-1).message, expectedQuiet);
+      flushFrames();
+      assert.equal(politeEl.textContent, expectedQuiet);
+      assert.deepEqual(targeted, []);
+      assert.equal(chatOpened, false);
+      assert.equal(inputFocused, false);
+
+      // 4. Active available peer still opens DM target normally
+      sandbox.startDirectMessage('peer-ok');
+      assert.deepEqual(targeted, ['peer-ok']);
+      assert.equal(chatOpened, true);
+      assert.equal(inputFocused, true);
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
 });
 
 test('populateChatLine renders Nearby badge and row styling, and refreshChatLogLocale updates Nearby badge', () => {
