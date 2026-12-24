@@ -11,6 +11,78 @@ export const DEFAULT_INVERT_Y = false;
 export const LOOK_YAW_SCALE = 0.0045;
 export const LOOK_PITCH_SCALE = 0.004;
 
+export const MIN_CAMERA_ZOOM_DISTANCE = 1.25;
+export const MAX_CAMERA_ZOOM_DISTANCE = 8;
+export const DEFAULT_CAMERA_ZOOM_DISTANCE = 3.5;
+export const FIRST_PERSON_SNAP_DISTANCE = MIN_CAMERA_ZOOM_DISTANCE;
+export const WHEEL_LINE_HEIGHT_PX = 16;
+export const WHEEL_PAGE_HEIGHT_PX = 480;
+export const CAMERA_ZOOM_STEP_PER_PX = 0.0045;
+
+export function clampCameraZoomDistance(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    (typeof value === 'string' && value.trim() === '')
+  ) {
+    return DEFAULT_CAMERA_ZOOM_DISTANCE;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_CAMERA_ZOOM_DISTANCE;
+  return Math.max(MIN_CAMERA_ZOOM_DISTANCE, Math.min(MAX_CAMERA_ZOOM_DISTANCE, num));
+}
+
+export function normalizeWheelDelta(deltaY, deltaMode = 0) {
+  const num = Number(deltaY);
+  if (!Number.isFinite(num) || num === 0) return 0;
+  if (deltaMode === 1) return num * WHEEL_LINE_HEIGHT_PX;
+  if (deltaMode === 2) return num * WHEEL_PAGE_HEIGHT_PX;
+  return num;
+}
+
+export function shouldSnapToFirstPerson(distance) {
+  return Number.isFinite(distance) && distance < FIRST_PERSON_SNAP_DISTANCE;
+}
+
+export function stepCameraZoom({
+  mode = 'first-person',
+  distance = DEFAULT_CAMERA_ZOOM_DISTANCE,
+  deltaY = 0,
+  deltaMode = 0,
+} = {}) {
+  const currentMode = mode === 'third-person' ? 'third-person' : 'first-person';
+  const currentDistance = clampCameraZoomDistance(distance);
+  const deltaPx = normalizeWheelDelta(deltaY, deltaMode);
+  if (deltaPx === 0) {
+    return { mode: currentMode, distance: currentDistance, modeChanged: false };
+  }
+  const zoomDelta = deltaPx * CAMERA_ZOOM_STEP_PER_PX;
+  if (currentMode === 'first-person') {
+    if (zoomDelta > 0) {
+      return {
+        mode: 'third-person',
+        distance: clampCameraZoomDistance(MIN_CAMERA_ZOOM_DISTANCE + zoomDelta),
+        modeChanged: true,
+      };
+    }
+    return { mode: 'first-person', distance: currentDistance, modeChanged: false };
+  }
+  const rawNext = currentDistance + zoomDelta;
+  if (shouldSnapToFirstPerson(rawNext)) {
+    return {
+      mode: 'first-person',
+      distance: MIN_CAMERA_ZOOM_DISTANCE,
+      modeChanged: true,
+    };
+  }
+  return {
+    mode: 'third-person',
+    distance: clampCameraZoomDistance(rawNext),
+    modeChanged: false,
+  };
+}
+
 export function clampLookSensitivity(value) {
   if (
     value === null ||
