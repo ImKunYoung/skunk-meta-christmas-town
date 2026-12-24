@@ -757,8 +757,8 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   );
   assert.equal(
     shortcutHintState.beforeOff.count,
-    6,
-    'expected 6 character-key shortcut hints in .controls (E, 1-4, C, P, mic, M)',
+    7,
+    'expected 7 character-key shortcut hints in .controls (E, 1-4, 5, C, P, mic, M)',
   );
   assert.ok(
     shortcutHintState.beforeOff.items.every((item) => !item.hidden && item.display !== 'none'),
@@ -771,7 +771,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   ]) {
     assert.ok(
       state.items.every((item) => item.hidden && item.display === 'none'),
-      'all 6 character-key shortcut hints (E, 1-4, C, P, #mic-hint, M) must be hidden when Keys off is active',
+      'all 7 character-key shortcut hints (E, 1-4, 5, C, P, #mic-hint, M) must be hidden when Keys off is active',
     );
     assert.equal(state.micWrapperHidden, true);
     assert.equal(state.micWrapperDisplay, 'none');
@@ -793,7 +793,7 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
   );
   assert.ok(
     shortcutHintState.afterOn.items.every((item) => !item.hidden && item.display !== 'none'),
-    'all 6 character-key shortcut hints should be restored when Keys on is active again',
+    'all 7 character-key shortcut hints should be restored when Keys on is active again',
   );
   assert.match(shortcutHintState.afterOn.micHintText, /\bB\b/);
   assert.match(shortcutHintState.afterOn.walkText, /WASD/);
