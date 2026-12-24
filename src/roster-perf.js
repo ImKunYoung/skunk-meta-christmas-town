@@ -40,7 +40,7 @@ export function applyRosterFilterState({
     if (wasActive) {
       state.active = false;
       for (const row of rosterRows.values()) {
-        row.item.hidden = false;
+        if (row.item.hidden) row.item.hidden = false;
       }
     }
     if (rosterSearchClear && state.lastClearHidden !== true) {
@@ -84,7 +84,8 @@ export function applyRosterFilterState({
       koRegion?.location,
       koRegion?.caption,
     ]);
-    row.item.hidden = !matched;
+    const nextHidden = !matched;
+    if (row.item.hidden !== nextHidden) row.item.hidden = nextHidden;
     if (matched) visibleCount += 1;
   }
 

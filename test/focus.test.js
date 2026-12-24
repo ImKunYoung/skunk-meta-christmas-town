@@ -444,3 +444,52 @@ test('findAdjacentEntry prefers next surviving key, falls back to previous, and 
   // Returns null when nextMap has no surviving entries from previousKeys.
   assert.equal(findAdjacentEntry(previousKeys, 'b', new Map()), null);
 });
+
+test('reconcileChildren moves only changed roster rows on a 2-peer swap and preserves focus on a peer volume slider', () => {
+  const { doc, makeEl } = createMockDom({ blurOnInsertBefore: true });
+  const roster = makeEl('roster');
+  const selfRow = makeEl('self');
+  const inRangeHeading = makeEl('in-range-heading');
+  const outOfRangeHeading = makeEl('out-of-range-heading');
+  const peers = Array.from({ length: 24 }, (_, idx) => {
+    const li = makeEl(`peer-${idx}`);
+    const volumeSlider = makeEl(`slider-${idx}`);
+    volumeSlider.type = 'range';
+    li.insertBefore(volumeSlider, null);
+    return { li, volumeSlider };
+  });
+
+  const initialOrder = [
+    selfRow,
+    inRangeHeading,
+    ...peers.slice(0, 12).map((p) => p.li),
+    outOfRangeHeading,
+    ...peers.slice(12).map((p) => p.li),
+  ];
+  reconcileChildren(roster, initialOrder, doc);
+  assert.equal(roster.childNodes.length, 27);
+
+  // Focus the volume slider inside peer-4, then swap peer-3 and peer-4.
+  peers[4].volumeSlider.focus();
+  assert.equal(doc.activeElement, peers[4].volumeSlider);
+  roster.insertBeforeCalls = 0;
+
+  const swappedOrder = [...initialOrder];
+  const idx3 = swappedOrder.indexOf(peers[3].li);
+  const idx4 = swappedOrder.indexOf(peers[4].li);
+  [swappedOrder[idx3], swappedOrder[idx4]] = [swappedOrder[idx4], swappedOrder[idx3]];
+
+  reconcileChildren(roster, swappedOrder, doc);
+
+  // Only the single moved peer row should be reinserted; all other 26 nodes stay untouched.
+  assert.equal(roster.insertBeforeCalls, 1);
+  assert.deepEqual(roster.childNodes, swappedOrder);
+  assert.equal(doc.activeElement, peers[4].volumeSlider);
+  assert.deepEqual(peers[4].volumeSlider.lastFocusOptions, { preventScroll: true });
+
+  // Steady-state reconcile with identical order performs 0 insertBefore mutations.
+  roster.insertBeforeCalls = 0;
+  reconcileChildren(roster, swappedOrder, doc);
+  assert.equal(roster.insertBeforeCalls, 0);
+  assert.equal(doc.activeElement, peers[4].volumeSlider);
+});

@@ -1140,6 +1140,8 @@ function ensureHudSession() {
       if (!hudSession) {
         hudSession = createHudSession({
           get,
+          applyLocale,
+          applyStaticLocale,
           canvas,
           arrival,
           hud,
@@ -1169,8 +1171,6 @@ function ensureHudSession() {
           startOccupancyPolling,
           stopOccupancyPolling,
           setEntryStatus,
-          applyLocale,
-          applyStaticLocale,
           updateInvitePreview,
           renderMicLevel,
           renderMicTestUI,

@@ -47,27 +47,29 @@ export function applyVoiceDataset(element, { mic = false, speaking = false, mute
   return { mic: nextMic, speaking: nextSpeaking, muted: nextMuted };
 }
 
+const voiceBadgeA11yCache = new WeakMap();
+
 export function syncVoiceBadgeA11y(
   badge,
   { mic = false, speaking = false, muted = false } = {},
   { mutedLabel = '', speakingLabel = '', micOnLabel = '' } = {},
 ) {
   if (!badge) return;
-  if (muted) {
-    badge.removeAttribute('aria-hidden');
-    badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', mutedLabel);
-  } else if (speaking) {
-    badge.removeAttribute('aria-hidden');
-    badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', speakingLabel);
-  } else if (mic) {
-    badge.removeAttribute('aria-hidden');
-    badge.setAttribute('role', 'img');
-    badge.setAttribute('aria-label', micOnLabel);
+  const active = Boolean(muted || speaking || mic);
+  const label = muted ? mutedLabel : speaking ? speakingLabel : mic ? micOnLabel : '';
+  const prev = voiceBadgeA11yCache.get(badge);
+  if (prev && prev.active === active && prev.label === label) return;
+
+  if (active) {
+    if (!prev?.active) {
+      badge.removeAttribute('aria-hidden');
+      badge.setAttribute('role', 'img');
+    }
+    badge.setAttribute('aria-label', label);
   } else {
     badge.removeAttribute('role');
     badge.removeAttribute('aria-label');
     badge.setAttribute('aria-hidden', 'true');
   }
+  voiceBadgeA11yCache.set(badge, { active, label });
 }

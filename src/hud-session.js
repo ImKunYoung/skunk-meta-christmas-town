@@ -28,7 +28,7 @@ import {
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
-import { wireFocusTrap } from './focus.js';
+import { reconcileChildren, wireFocusTrap } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
@@ -84,11 +84,17 @@ import {
   hasShortcutModifier,
 } from './shortcuts.js';
 import { createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
-import { classifyRosterVoiceGroups, countVisitorsInVoiceRange } from './voice-range.js';
+import {
+  classifyRosterVoiceGroups,
+  computePeerVoiceRange,
+  countVisitorsInVoiceRange,
+} from './voice-range.js';
 
 export function createHudSession(bridge) {
   const {
     get,
+    applyLocale,
+    applyStaticLocale,
     canvas,
     arrival,
     hud,
@@ -117,8 +123,6 @@ export function createHudSession(bridge) {
     startOccupancyPolling,
     stopOccupancyPolling,
     setEntryStatus,
-    applyLocale,
-    applyStaticLocale,
     updateInvitePreview,
     renderMicLevel,
     renderMicTestUI,
@@ -1266,10 +1270,21 @@ export function createHudSession(bridge) {
   function syncMicDescribedBy() {
     if (!micButton) return;
     if (micStatus?.textContent) {
-      micButton.setAttribute('aria-describedby', 'mic-status');
-    } else {
+      if (micButton.getAttribute('aria-describedby') !== 'mic-status') {
+        micButton.setAttribute('aria-describedby', 'mic-status');
+      }
+    } else if (micButton.hasAttribute('aria-describedby')) {
       micButton.removeAttribute('aria-describedby');
     }
+  }
+
+  function setMicStatusText(tone, message) {
+    if (tone) {
+      if (micStatus.dataset.tone !== tone) micStatus.dataset.tone = tone;
+    } else if ('tone' in micStatus.dataset) {
+      delete micStatus.dataset.tone;
+    }
+    if (micStatus.textContent !== message) micStatus.textContent = message;
   }
 
   function hideMicRecovery() {
@@ -1289,14 +1304,13 @@ export function createHudSession(bridge) {
       }
     }
     micRecoverySource = null;
-    micRecovery.hidden = true;
+    if (!micRecovery.hidden) micRecovery.hidden = true;
   }
 
   function showMicRecoveryCard(messageKey, message, source) {
     const guideKey = MIC_RECOVERY_GUIDES[messageKey];
     const steps = t(guideKey);
-    delete micStatus.dataset.tone;
-    micStatus.textContent = '';
+    setMicStatusText(null, '');
     micRecoveryTitle.textContent = message;
     micRecoverySteps.textContent = steps;
     const hideRetry = messageKey === 'voice.unsupported';
@@ -1320,12 +1334,11 @@ export function createHudSession(bridge) {
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
 
-  function renderMicStatus({ announce = true } = {}) {
+  function renderMicStatus({ announce = true, inRangeCount = undefined } = {}) {
     if (getVoiceBlocked()) {
       const message = t('voice.playbackBlocked');
       hideMicRecovery();
-      micStatus.dataset.tone = 'warning';
-      micStatus.textContent = message;
+      setMicStatusText('warning', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
@@ -1337,8 +1350,7 @@ export function createHudSession(bridge) {
         return;
       }
       hideMicRecovery();
-      micStatus.dataset.tone = 'error';
-      micStatus.textContent = activeMicMessage;
+      setMicStatusText('error', activeMicMessage);
       if (announce) announcer.announceAssertive(activeMicMessage, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
@@ -1350,44 +1362,46 @@ export function createHudSession(bridge) {
     }
     hideMicRecovery();
     if (micState === 'on') {
-      const inRangeCount = countVisitorsInVoiceRange(self, others, { blockedPeers });
+      const count =
+        inRangeCount !== undefined
+          ? inRangeCount
+          : countVisitorsInVoiceRange(self, others, { blockedPeers });
       const message = t('voice.micOnRangeCount', {
-        count: inRangeCount,
+        count,
         full: FULL_VOLUME_METRES,
         silent: SILENT_METRES,
       });
-      micStatus.dataset.tone = 'active';
-      micStatus.textContent = message;
+      setMicStatusText('active', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
     }
     if (micState === 'pending') {
       const message = t('voice.micPending');
-      micStatus.dataset.tone = 'standby';
-      micStatus.textContent = message;
+      setMicStatusText('standby', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
     }
     if (micState === 'standby') {
-      const inRangeCount = countVisitorsInVoiceRange(self, others, { blockedPeers });
+      const count =
+        inRangeCount !== undefined
+          ? inRangeCount
+          : countVisitorsInVoiceRange(self, others, { blockedPeers });
       const message = t(
         coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount',
         {
-          count: inRangeCount,
+          count,
           full: FULL_VOLUME_METRES,
           silent: SILENT_METRES,
         },
       );
-      micStatus.dataset.tone = 'standby';
-      micStatus.textContent = message;
+      setMicStatusText('standby', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
       return;
     }
-    delete micStatus.dataset.tone;
-    micStatus.textContent = '';
+    setMicStatusText(null, '');
     announcer.resetKey('mic-status');
     syncMicDescribedBy();
   }
@@ -2617,7 +2631,6 @@ export function createHudSession(bridge) {
     event.stopPropagation();
     overlayManager.open('controls-help', { opener: audioSettingsSummary });
   });
-
   document.addEventListener('pointerdown', (event) => {
     if (!self) return;
     overlayManager.handlePointerDown(event);
@@ -2626,7 +2639,6 @@ export function createHudSession(bridge) {
   routeCard.addEventListener('click', () =>
     overlayManager.open('district-map', { opener: mapToggle }),
   );
-
   function areaFor(player, own = false) {
     if (own && riding && place) return place;
     const area = districtOf(player.x, player.north, player.floor);
@@ -2751,12 +2763,14 @@ export function createHudSession(bridge) {
     });
   }
 
+  let activeVoiceRangeSnapshot = null;
+
   function getRosterLocaleKey() {
     const currentLocale = getLocale();
     return `${currentLocale}:${hasLocaleMessages(currentLocale) ? 1 : 0}:${hasLocaleData(currentLocale) ? 1 : 0}`;
   }
 
-  function updateRosterRowRange(row, player) {
+  function updateRosterRowRange(row, player, precomputedRange = undefined) {
     const range = syncRosterRowRange({
       row,
       player,
@@ -2764,6 +2778,7 @@ export function createHudSession(bridge) {
       blockedPeers,
       t,
       locale: getRosterLocaleKey(),
+      range: precomputedRange,
     });
     syncRosterRowVoiceState({
       row,
@@ -2789,6 +2804,7 @@ export function createHudSession(bridge) {
       blockedPeers,
       t,
       locale: rosterLocaleKey,
+      range: activeVoiceRangeSnapshot?.get(player.id),
     });
     const { state } = syncRosterRowVoiceState({
       row,
@@ -3260,9 +3276,13 @@ export function createHudSession(bridge) {
   rosterOutOfRangeHeading.setAttribute('role', 'presentation');
   rosterOutOfRangeHeading.hidden = true;
 
-  function syncRosterGroups() {
+  function syncRosterGroups({ rangeByPeer = null } = {}) {
     const selfRow = self ? rosterRows.get(self.id) : null;
-    const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, { blockedPeers });
+    const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
+      blockedPeers,
+      rangeByPeer,
+      quantizeMetres: true,
+    });
 
     let visibleInRange = 0;
     for (const entry of inRange) {
@@ -3275,12 +3295,22 @@ export function createHudSession(bridge) {
       if (row && !row.item.hidden) visibleOutOfRange += 1;
     }
 
-    rosterInRangeHeading.hidden = visibleInRange === 0;
-    rosterInRangeHeading.textContent = t('roster.inVoiceRangeHeading', { count: visibleInRange });
-    rosterOutOfRangeHeading.hidden = visibleOutOfRange === 0;
-    rosterOutOfRangeHeading.textContent = t('roster.outOfRangeHeading', {
-      count: visibleOutOfRange,
-    });
+    const inRangeHidden = visibleInRange === 0;
+    if (rosterInRangeHeading.hidden !== inRangeHidden) {
+      rosterInRangeHeading.hidden = inRangeHidden;
+    }
+    const inRangeText = t('roster.inVoiceRangeHeading', { count: visibleInRange });
+    if (rosterInRangeHeading.textContent !== inRangeText) {
+      rosterInRangeHeading.textContent = inRangeText;
+    }
+    const outOfRangeHidden = visibleOutOfRange === 0;
+    if (rosterOutOfRangeHeading.hidden !== outOfRangeHidden) {
+      rosterOutOfRangeHeading.hidden = outOfRangeHidden;
+    }
+    const outOfRangeText = t('roster.outOfRangeHeading', { count: visibleOutOfRange });
+    if (rosterOutOfRangeHeading.textContent !== outOfRangeText) {
+      rosterOutOfRangeHeading.textContent = outOfRangeText;
+    }
 
     const desired = [];
     if (selfRow) desired.push(selfRow.item);
@@ -3290,7 +3320,7 @@ export function createHudSession(bridge) {
         const row = rosterRows.get(entry.player.id);
         if (row) desired.push(row.item);
       }
-    } else {
+    } else if (rosterInRangeHeading.parentNode) {
       rosterInRangeHeading.remove();
     }
     if (outOfRange.length > 0) {
@@ -3299,22 +3329,11 @@ export function createHudSession(bridge) {
         const row = rosterRows.get(entry.player.id);
         if (row) desired.push(row.item);
       }
-    } else {
+    } else if (rosterOutOfRangeHeading.parentNode) {
       rosterOutOfRangeHeading.remove();
     }
 
-    let needsReorder = roster.children.length !== desired.length;
-    if (!needsReorder) {
-      for (let i = 0; i < desired.length; i++) {
-        if (roster.children[i] !== desired[i]) {
-          needsReorder = true;
-          break;
-        }
-      }
-    }
-    if (needsReorder) {
-      roster.replaceChildren(...desired);
-    }
+    reconcileChildren(roster, desired, document);
   }
 
   function applyRosterFilter() {
@@ -3329,7 +3348,7 @@ export function createHudSession(bridge) {
       rosterSearchClear,
       rosterEmpty,
       rosterSoloEmpty,
-      onFilterChanged: syncRosterGroups,
+      onFilterChanged: activeVoiceRangeSnapshot ? null : syncRosterGroups,
     });
   }
 
@@ -3373,16 +3392,26 @@ export function createHudSession(bridge) {
     }
     rosterAreasDirty = false;
     if (self) updateRosterRowArea(self, true);
-    for (const player of others.values()) {
-      updateRosterRowArea(player, false);
-      const row = rosterRows.get(player.id);
-      if (row) updateRosterRowRange(row, player);
+    const rangeByPeer = new Map();
+    let inRangeCount = 0;
+    activeVoiceRangeSnapshot = rangeByPeer;
+    try {
+      for (const player of others.values()) {
+        updateRosterRowArea(player, false);
+        const range = computePeerVoiceRange(self, player);
+        rangeByPeer.set(player.id, range);
+        if (range.inRange && !blockedPeers.has(player.id)) inRangeCount += 1;
+        const row = rosterRows.get(player.id);
+        if (row) updateRosterRowRange(row, player, range);
+      }
+      applyRosterFilter();
+    } finally {
+      activeVoiceRangeSnapshot = null;
     }
-    applyRosterFilter();
-    syncRosterGroups();
+    syncRosterGroups({ rangeByPeer });
     renderChatScope();
     if (micState === 'on' || micState === 'standby') {
-      renderMicStatus({ announce: false });
+      renderMicStatus({ announce: false, inRangeCount });
     }
   }
 
@@ -3439,32 +3468,42 @@ export function createHudSession(bridge) {
       updateRosterRowPresence(selfRow, self);
     }
 
-    for (const player of others.values()) {
-      let row = rosterRows.get(player.id);
-      if (!row) {
-        row = visitorRow(player, false);
-        rosterRows.set(player.id, row);
-        roster.append(row.item);
-      } else if (shouldRefreshRows) {
-        row.nameEl.textContent = player.name;
-        if (row.dot && player.color) {
-          row.dot.style.setProperty('--avatar-color', player.color);
+    const rangeByPeer = new Map();
+    let inRangeCount = 0;
+    activeVoiceRangeSnapshot = rangeByPeer;
+    try {
+      for (const player of others.values()) {
+        const range = computePeerVoiceRange(self, player);
+        rangeByPeer.set(player.id, range);
+        if (range.inRange && !blockedPeers.has(player.id)) inRangeCount += 1;
+        let row = rosterRows.get(player.id);
+        if (!row) {
+          row = visitorRow(player, false);
+          rosterRows.set(player.id, row);
+          roster.append(row.item);
+        } else if (shouldRefreshRows) {
+          row.nameEl.textContent = player.name;
+          if (row.dot && player.color) {
+            row.dot.style.setProperty('--avatar-color', player.color);
+          }
+          updateRosterRowArea(player, false);
+          updateRosterRowVoice(row, player);
+          updateRosterRowPresence(row, player);
         }
-        updateRosterRowArea(player, false);
-        updateRosterRowVoice(row, player);
-        updateRosterRowPresence(row, player);
       }
+      if (shouldRefreshRows) {
+        rosterAreasDirty = false;
+      }
+      applyRosterFilter();
+    } finally {
+      activeVoiceRangeSnapshot = null;
     }
-    if (shouldRefreshRows) {
-      rosterAreasDirty = false;
-    }
-    applyRosterFilter();
-    syncRosterGroups();
+    syncRosterGroups({ rangeByPeer });
     soloBannerController.syncPresence(others.size);
     renderChatScope();
     if (isMentionPopoverOpen()) updateMentionAutocomplete();
     if (micState === 'on' || micState === 'standby') {
-      renderMicStatus({ announce: false });
+      renderMicStatus({ announce: false, inRangeCount });
     }
     if (syncMap) districtMap?.syncVisitors();
   }
@@ -6321,6 +6360,21 @@ export function createHudSession(bridge) {
     updateHudRoomBadge();
   }
 
+  function refreshHudDistrictLocale() {
+    if (self) {
+      place = undefined;
+      updatePlace();
+      if (world) checkInteractions();
+    } else {
+      const start = localizeRegion('Marigold Bridge');
+      locationLabel.textContent = start.location;
+      routeName.textContent = start.caption;
+    }
+    districtMap?.refreshLocale?.();
+    world?.refreshLocale?.();
+    updateInvitePreview();
+  }
+
   // Initialize post-entry progress, minimap, and HUD controls before joining.
   const saved = loadProgress(new Set(spots.map((s) => s.id)), new Set(events.map((e) => e.id)));
   for (const id of saved.spots) discoveredSpots.add(id);
@@ -6476,18 +6530,7 @@ export function createHudSession(bridge) {
       hudRoomController?.render();
     },
     applyLocale: applyHudLocale,
-    refreshDistrictLocale() {
-      if (self) {
-        place = undefined;
-        updatePlace();
-        if (world) checkInteractions();
-      } else {
-        const start = localizeRegion('Marigold Bridge');
-        locationLabel.textContent = start.location;
-        routeName.textContent = start.caption;
-      }
-      districtMap?.refreshLocale?.();
-    },
+    refreshDistrictLocale: refreshHudDistrictLocale,
     tickFrame(dt, time) {
       executeTickStep({
         dt,

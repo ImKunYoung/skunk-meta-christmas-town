@@ -1441,3 +1441,250 @@ test('HUD micTestToggle click handler awaits pending voiceInitPromise before tog
     /micTestToggle\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?voiceInitPromise[\s\S]*?\.toggleTest\(\)/,
   );
 });
+
+test('createVoice dirty-checks listener pose and peer panner AudioParam writes across updateSpatial and receive', async () => {
+  function spyParam(param) {
+    let val = param.value;
+    let writes = 0;
+    Object.defineProperty(param, 'value', {
+      configurable: true,
+      get() {
+        return val;
+      },
+      set(next) {
+        writes++;
+        val = next;
+      },
+    });
+    return {
+      get writes() {
+        return writes;
+      },
+      reset() {
+        writes = 0;
+      },
+    };
+  }
+
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const listener = env.ctx.listener;
+    const listenerSpies = {
+      positionX: spyParam(listener.positionX),
+      positionY: spyParam(listener.positionY),
+      positionZ: spyParam(listener.positionZ),
+      forwardX: spyParam(listener.forwardX),
+      forwardY: spyParam(listener.forwardY),
+      forwardZ: spyParam(listener.forwardZ),
+      upX: spyParam(listener.upX),
+      upY: spyParam(listener.upY),
+      upZ: spyParam(listener.upZ),
+    };
+    const totalListenerWrites = () =>
+      Object.values(listenerSpies).reduce((sum, s) => sum + s.writes, 0);
+    const resetListenerSpies = () => {
+      for (const s of Object.values(listenerSpies)) s.reset();
+    };
+
+    const peerA = makeVoiceFrame('peer-dirty-a-00-0000-0000-0000000001');
+    const peers = new Map([[peerA.id, { x: 4, north: 10, floor: 1.5 }]]);
+
+    // First updateSpatial writes all 9 listener params even with 0 active panners.
+    voice.updateSpatial({ x: 2, north: 5, floor: 1, yaw: 0.4 }, peers);
+    assert.equal(totalListenerWrites(), 9);
+    assert.equal(listenerSpies.upX.writes, 1);
+    assert.equal(listenerSpies.upY.writes, 1);
+    assert.equal(listenerSpies.upZ.writes, 1);
+    assert.equal(listenerSpies.forwardY.writes, 1);
+    resetListenerSpies();
+
+    // Repeated stationary updateSpatial calls perform 0 listener AudioParam writes.
+    for (let i = 0; i < 10; i++) {
+      voice.updateSpatial({ x: 2, north: 5, floor: 1, yaw: 0.4 }, peers);
+    }
+    assert.equal(totalListenerWrites(), 0);
+
+    // Moving only X writes only positionX; up-vector and forward params are untouched.
+    voice.updateSpatial({ x: 3, north: 5, floor: 1, yaw: 0.4 }, peers);
+    assert.equal(listenerSpies.positionX.writes, 1);
+    assert.equal(totalListenerWrites(), 1);
+    resetListenerSpies();
+
+    // Turning yaw writes only forwardX and forwardZ; up-vector and forwardY are never rewritten.
+    voice.updateSpatial({ x: 3, north: 5, floor: 1, yaw: 1.2 }, peers);
+    assert.equal(listenerSpies.forwardX.writes, 1);
+    assert.equal(listenerSpies.forwardZ.writes, 1);
+    assert.equal(listenerSpies.forwardY.writes, 0);
+    assert.equal(listenerSpies.upX.writes, 0);
+    assert.equal(listenerSpies.upY.writes, 0);
+    assert.equal(listenerSpies.upZ.writes, 0);
+    assert.equal(totalListenerWrites(), 2);
+    resetListenerSpies();
+
+    // First receive creates panner and initializes coordinates before source.start().
+    voice.receive(peerA.buffer);
+    const pannerA = env.createdPanners[0];
+    assert.deepEqual(env.createdSources[0].startSnapshot, { x: 4, y: 1.5, z: -10 });
+
+    const pannerSpies = {
+      positionX: spyParam(pannerA.positionX),
+      positionY: spyParam(pannerA.positionY),
+      positionZ: spyParam(pannerA.positionZ),
+    };
+    const totalPannerWrites = () =>
+      pannerSpies.positionX.writes + pannerSpies.positionY.writes + pannerSpies.positionZ.writes;
+
+    // Subsequent 25 Hz packets and 60 Hz updateSpatial calls while stationary perform 0 panner writes.
+    for (let i = 0; i < 10; i++) {
+      voice.receive(peerA.buffer);
+      voice.updateSpatial({ x: 3, north: 5, floor: 1, yaw: 1.2 }, peers);
+    }
+    assert.equal(totalPannerWrites(), 0);
+    assert.equal(totalListenerWrites(), 0);
+
+    // Moving only peerA.x writes only positionX on the panner.
+    peers.get(peerA.id).x = 8;
+    voice.updateSpatial({ x: 3, north: 5, floor: 1, yaw: 1.2 }, peers);
+    assert.equal(pannerSpies.positionX.writes, 1);
+    assert.equal(pannerSpies.positionY.writes, 0);
+    assert.equal(pannerSpies.positionZ.writes, 0);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+
+  // Stereo fallback panner also dirty-checks pan writes.
+  const stereoEnv = createVoiceTestEnv({ pannerMode: 'stereo' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const peer = makeVoiceFrame('peer-dirty-st-0-0000-0000-0000000002');
+    const peers = new Map([[peer.id, { x: 5, north: 0, floor: 0 }]]);
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    voice.receive(peer.buffer);
+
+    const stereoPanner = stereoEnv.createdStereoPanners[0];
+    const panSpy = spyParam(stereoPanner.pan);
+    for (let i = 0; i < 5; i++) {
+      voice.receive(peer.buffer);
+      voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    }
+    assert.equal(panSpy.writes, 0);
+
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: Math.PI / 2 }, peers);
+    assert.equal(panSpy.writes, 1);
+
+    voice.close();
+  } finally {
+    stereoEnv.restore();
+  }
+});
+
+test('createVoice reclaims idle HRTF panners after grace window, reclaims on mute/block/quiet mode, and recreates with saved peerGains', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const peerA = makeVoiceFrame('peer-idle-a-000-0000-0000-0000000001');
+    const peerB = makeVoiceFrame('peer-idle-b-000-0000-0000-0000000002');
+    const peers = new Map([
+      [peerA.id, { x: 4, north: 2, floor: 0 }],
+      [peerB.id, { x: -4, north: 2, floor: 0 }],
+    ]);
+
+    voice.setPeerVolume(peerA.id, 1.45);
+    voice.setPeerVolume(peerB.id, 0.6);
+
+    env.ctx.currentTime = 1.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    voice.receive(peerA.buffer);
+    voice.receive(peerB.buffer);
+
+    assert.equal(voice.activePannerCount, 2);
+    const pannerA1 = env.createdPanners[0];
+    const pannerB1 = env.createdPanners[1];
+    const [gainA1] = [...env.createdSources[0].connections];
+    assert.equal(pannerA1.disconnected, false);
+    assert.equal(gainA1.disconnected, false);
+
+    // Within 1.5s grace window after scheduled playback end (~1.10s), neither panner is reclaimed.
+    env.ctx.currentTime = 2.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    assert.equal(voice.activePannerCount, 2);
+    assert.equal(pannerA1.disconnected, false);
+    assert.equal(pannerB1.disconnected, false);
+
+    // Keep peerB speaking while peerA stays silent past the 1.5s grace window.
+    env.ctx.currentTime = 2.5;
+    voice.receive(peerB.buffer);
+    env.ctx.currentTime = 2.65;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+
+    assert.equal(voice.activePannerCount, 1);
+    assert.equal(pannerA1.disconnected, true);
+    assert.equal(gainA1.disconnected, true);
+    assert.equal(pannerB1.disconnected, false);
+    assert.equal(voice.getPeerVolume(peerA.id), 1.45);
+
+    // When peerA resumes speaking at a new position, panner and gain recreate cleanly before source.start().
+    peers.get(peerA.id).x = 11;
+    peers.get(peerA.id).north = -7;
+    peers.get(peerA.id).floor = 2.5;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    voice.receive(peerA.buffer);
+
+    assert.equal(voice.activePannerCount, 2);
+    const pannerA2 = env.createdPanners[2];
+    const resumedSource = env.createdSources.at(-1);
+    const [gainA2] = [...resumedSource.connections];
+    assert.notEqual(pannerA2, pannerA1);
+    assert.equal(pannerA2.disconnected, false);
+    assert.equal(gainA2.gain.value, 1.45);
+    assert.deepEqual(resumedSource.startSnapshot, { x: 11, y: 2.5, z: 7 });
+
+    // Muting peerA immediately reclaims its panner and gain node while keeping saved volume.
+    voice.setPeerMuted(peerA.id, true);
+    assert.equal(pannerA2.disconnected, true);
+    assert.equal(gainA2.disconnected, true);
+    assert.equal(voice.activePannerCount, 1);
+    assert.equal(voice.getPeerVolume(peerA.id), 1.45);
+
+    // Blocking peerB immediately reclaims its panner while keeping saved volume.
+    voice.setPeerBlocked(peerB.id, true);
+    assert.equal(pannerB1.disconnected, true);
+    assert.equal(voice.activePannerCount, 0);
+    assert.equal(voice.getPeerVolume(peerB.id), 0.6);
+
+    // Unmuting/unblocking and enabling quiet mode reclaims all panners while preserving lastPeers and peerGains.
+    voice.setPeerMuted(peerA.id, false);
+    voice.setPeerBlocked(peerB.id, false);
+    voice.receive(peerA.buffer);
+    voice.receive(peerB.buffer);
+    assert.equal(voice.activePannerCount, 2);
+
+    const pannerA3 = env.createdPanners[3];
+    const pannerB2 = env.createdPanners[4];
+    voice.setQuietMode(true);
+    assert.equal(voice.activePannerCount, 0);
+    assert.equal(pannerA3.disconnected, true);
+    assert.equal(pannerB2.disconnected, true);
+    assert.equal(voice.getPeerVolume(peerA.id), 1.45);
+    assert.equal(voice.getPeerVolume(peerB.id), 0.6);
+
+    // Disabling quiet mode and receiving audio restores latest coordinates without needing another updateSpatial.
+    voice.setQuietMode(false);
+    voice.receive(peerA.buffer);
+    assert.equal(voice.activePannerCount, 1);
+    const afterQuietSource = env.createdSources.at(-1);
+    const [gainAfterQuiet] = [...afterQuietSource.connections];
+    assert.equal(gainAfterQuiet.gain.value, 1.45);
+    assert.deepEqual(afterQuietSource.startSnapshot, { x: 11, y: 2.5, z: 7 });
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
