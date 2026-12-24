@@ -208,6 +208,7 @@ const chatScopeRoomBtn = get('chat-scope-room');
 const chatScopeNearbyBtn = get('chat-scope-nearby');
 const chatForm = get('chat-form');
 const chatInput = get('chat-input');
+const chatMentionPopover = get('chat-mention-popover');
 const chatEmojiToggle = get('chat-emoji-toggle');
 const chatEmojiPopover = get('chat-emoji-popover');
 const chatSubmit = chatForm.querySelector('button[type="submit"]');
@@ -456,6 +457,10 @@ function parseSavedChatAlerts(raw) {
 let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
 let chatFormatMod = null;
 let chatFormatPromise = null;
+let mentionCandidates = [];
+let mentionRange = null;
+let mentionActiveIndex = 0;
+let chatInputComposing = false;
 let scrolledUpUnreadCount = 0;
 let localTypingActive = false;
 let localTypingTargetId = null;
@@ -2029,6 +2034,7 @@ function setPeerBlocked(id, nextBlocked, { syncServer = true, notify = true } = 
     if (presenceCard?.open) syncRosterGroups();
     else rosterAreasDirty = true;
     renderChatScope();
+    if (isMentionPopoverOpen()) updateMentionAutocomplete();
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false });
     }
@@ -4203,6 +4209,7 @@ function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
   syncRosterGroups();
   soloBannerController.syncPresence(others.size);
   renderChatScope();
+  if (isMentionPopoverOpen()) updateMentionAutocomplete();
   if (micState === 'on' || micState === 'standby') {
     renderMicStatus({ announce: false });
   }
@@ -4430,9 +4437,117 @@ function scrollChatToLatest() {
   resetScrolledUpUnread();
 }
 
+function isMentionPopoverOpen() {
+  return Boolean(chatMentionPopover && !chatMentionPopover.hidden && mentionCandidates.length > 0);
+}
+
+function closeMentionPopover() {
+  mentionCandidates = [];
+  mentionRange = null;
+  mentionActiveIndex = 0;
+  if (chatMentionPopover) {
+    chatMentionPopover.hidden = true;
+    chatMentionPopover.replaceChildren();
+  }
+  chatInput.removeAttribute('role');
+  chatInput.removeAttribute('aria-expanded');
+  chatInput.removeAttribute('aria-activedescendant');
+}
+
+function renderMentionPopover() {
+  if (!chatMentionPopover || !chatFormatMod?.renderMentionSuggestions) return;
+  if (mentionCandidates.length === 0) {
+    closeMentionPopover();
+    return;
+  }
+  const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, mentionActiveIndex));
+  mentionActiveIndex = clamped;
+  const activeId = chatFormatMod.renderMentionSuggestions(
+    chatMentionPopover,
+    mentionCandidates,
+    clamped,
+    document,
+  );
+  setEmojiPopoverOpen(false);
+  chatMentionPopover.hidden = false;
+  chatInput.setAttribute('role', 'combobox');
+  chatInput.setAttribute('aria-expanded', 'true');
+  if (activeId) {
+    chatInput.setAttribute('aria-activedescendant', activeId);
+    const activeEl = document.getElementById(activeId);
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  } else {
+    chatInput.removeAttribute('aria-activedescendant');
+  }
+}
+
+function updateMentionAutocomplete() {
+  if (!chatMentionPopover || !self || chatInputComposing || chatInput.disabled) {
+    if (!chatInputComposing) closeMentionPopover();
+    return;
+  }
+  if (!chatFormatMod) {
+    void ensureChatFormat().then((mod) => {
+      if (mod && document.activeElement === chatInput && !chatInputComposing) {
+        updateMentionAutocomplete();
+      }
+    });
+    return;
+  }
+  const cursor = chatInput.selectionStart ?? chatInput.value.length;
+  const range = chatFormatMod.findMentionQuery(chatInput.value, cursor);
+  if (!range) {
+    closeMentionPopover();
+    return;
+  }
+  const candidates = chatFormatMod.filterMentionCandidates(others, range.query, {
+    blockedPeers,
+    selfId: self.id,
+  });
+  if (candidates.length === 0) {
+    closeMentionPopover();
+    return;
+  }
+  const prevActiveId = mentionCandidates[mentionActiveIndex]?.id ?? null;
+  mentionRange = range;
+  mentionCandidates = candidates;
+  const preservedIndex = prevActiveId ? candidates.findIndex((c) => c.id === prevActiveId) : -1;
+  mentionActiveIndex = Math.max(preservedIndex, 0);
+  renderMentionPopover();
+}
+
+function selectMentionCandidate(index) {
+  if (!chatFormatMod?.applyMentionSelection || !mentionRange) {
+    closeMentionPopover();
+    return;
+  }
+  const candidate = mentionCandidates[index];
+  if (!candidate) {
+    closeMentionPopover();
+    return;
+  }
+  const maxLen = Number(chatInput.getAttribute('maxlength')) || 280;
+  const result = chatFormatMod.applyMentionSelection(
+    chatInput.value,
+    mentionRange,
+    candidate.name,
+    maxLen,
+  );
+  closeMentionPopover();
+  if (result.inserted) {
+    chatInput.value = result.value;
+    chatInput.focus();
+    chatInput.setSelectionRange(result.cursor, result.cursor);
+    handleLocalChatInput();
+  } else {
+    chatInput.focus();
+  }
+}
+
 function setEmojiPopoverOpen(open, { restoreFocus = false } = {}) {
   if (!chatEmojiPopover || !chatEmojiToggle) return;
   const next = Boolean(open);
+  if (next) closeMentionPopover();
   chatEmojiPopover.hidden = !next;
   chatEmojiToggle.setAttribute('aria-expanded', String(next));
   chatEmojiToggle.dataset.open = next ? 'true' : 'false';
@@ -4682,6 +4797,7 @@ function setChatOpen(open) {
     }
     updateChatJumpLatest();
   } else {
+    closeMentionPopover();
     setEmojiPopoverOpen(false);
   }
 }
@@ -5206,6 +5322,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   lastEmote = -Infinity;
   resetUnread();
   resetScrolledUpUnread();
+  closeMentionPopover();
+  chatInputComposing = false;
   setEmojiPopoverOpen(false);
   stopLocalTyping({ send: false });
   clearAllRemoteTyping();
@@ -6040,8 +6158,70 @@ chatJumpLatest?.addEventListener('click', (event) => {
   if (event.detail === 0) chatLog.focus({ preventScroll: true });
   else releaseHudFocus(event);
 });
-chatInput.addEventListener('input', () => {
+chatInput.addEventListener('compositionstart', () => {
+  chatInputComposing = true;
+});
+chatInput.addEventListener('compositionend', () => {
+  chatInputComposing = false;
+  updateMentionAutocomplete();
+});
+chatInput.addEventListener('input', (event) => {
   handleLocalChatInput();
+  if (!chatInputComposing && !event.isComposing) {
+    updateMentionAutocomplete();
+  }
+});
+chatInput.addEventListener('click', () => {
+  if (!chatInputComposing) updateMentionAutocomplete();
+});
+chatInput.addEventListener('keyup', (event) => {
+  if (
+    !chatInputComposing &&
+    (event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight' ||
+      event.key === 'Home' ||
+      event.key === 'End')
+  ) {
+    updateMentionAutocomplete();
+  }
+});
+chatInput.addEventListener('blur', () => {
+  closeMentionPopover();
+});
+chatInput.addEventListener('keydown', (event) => {
+  if (chatInputComposing || event.isComposing || event.keyCode === 229) return;
+  if (!isMentionPopoverOpen()) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    event.stopPropagation();
+    mentionActiveIndex = (mentionActiveIndex + 1) % mentionCandidates.length;
+    renderMentionPopover();
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    event.stopPropagation();
+    mentionActiveIndex =
+      (mentionActiveIndex - 1 + mentionCandidates.length) % mentionCandidates.length;
+    renderMentionPopover();
+  } else if (event.key === 'Enter' || event.key === 'Tab') {
+    event.preventDefault();
+    event.stopPropagation();
+    selectMentionCandidate(mentionActiveIndex);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMentionPopover();
+  }
+});
+chatMentionPopover?.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+});
+chatMentionPopover?.addEventListener('mousedown', (event) => {
+  event.preventDefault();
+});
+chatMentionPopover?.addEventListener('click', (event) => {
+  const option = event.target.closest('[data-mention-index]');
+  if (!option) return;
+  selectMentionCandidate(Number(option.dataset.mentionIndex));
 });
 chatEmojiToggle?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -6073,6 +6253,14 @@ chatEmojiPopover?.addEventListener('click', (event) => {
   }
 });
 document.addEventListener('pointerdown', (event) => {
+  if (
+    isMentionPopoverOpen() &&
+    event.target instanceof Node &&
+    !chatMentionPopover.contains(event.target) &&
+    !chatInput.contains(event.target)
+  ) {
+    closeMentionPopover();
+  }
   if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
   if (
     event.target instanceof Node &&
@@ -6084,6 +6272,7 @@ document.addEventListener('pointerdown', (event) => {
 });
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
+  if (chatInputComposing) return;
   const text = chatInput.value.trim();
   const now = performance.now();
   if (!text || socket?.readyState !== WebSocket.OPEN) return;
@@ -6094,6 +6283,7 @@ chatForm.addEventListener('submit', (event) => {
   lastMessage = now;
   markLocalActivity();
   clearChatStatus();
+  closeMentionPopover();
   setEmojiPopoverOpen(false);
   stopLocalTyping({ send: false });
   const payload = chatTarget
@@ -6233,7 +6423,11 @@ window.addEventListener(
       pendingMapOpen !== null
     )
       return;
-    if (event.target instanceof Node && chatLog.contains(event.target)) return;
+    if (
+      event.target instanceof Node &&
+      (chatLog.contains(event.target) || chatMentionPopover?.contains(event.target))
+    )
+      return;
     if (actionCandidates.length >= 2) {
       const now = performance.now();
       if (now - lastWheelCycle < 120) return;
@@ -6327,6 +6521,11 @@ function handleExtraShortcutKeyDown(event) {
     }
     event.preventDefault();
     setPhotoMode(false, { reason: 'keyboard' });
+    return true;
+  }
+  if (event.key === 'Escape' && isMentionPopoverOpen()) {
+    event.preventDefault();
+    closeMentionPopover();
     return true;
   }
   if (event.key === 'Escape' && chatEmojiPopover && !chatEmojiPopover.hidden) {
@@ -6428,7 +6627,10 @@ window.addEventListener('keyup', (event) => {
 window.addEventListener('blur', clearInput);
 canvas.addEventListener('blur', clearInput);
 window.addEventListener('resize', releaseStick);
-chatInput.addEventListener('focus', clearInput);
+chatInput.addEventListener('focus', () => {
+  clearInput();
+  void ensureChatFormat();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearInput();
   afkTracker.handleVisibilityChange(document.hidden);

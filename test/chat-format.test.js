@@ -5,16 +5,20 @@ import vm from 'node:vm';
 import { projectVisitorAvailability } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
 import {
+  applyMentionSelection,
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
   CURATED_EMOJIS,
   createTypingTracker,
+  filterMentionCandidates,
+  findMentionQuery,
   formatTypingIndicator,
   insertEmojiAtCursor,
   isChatNearBottom,
   populateChatLine,
   refreshChatLogLocale,
   renderChatTokens,
+  renderMentionSuggestions,
   shouldAutoScrollChat,
   TYPING_EXPIRE_MS,
   tokenizeChatText,
@@ -133,18 +137,70 @@ test('tokenizeChatText matches mentions case-insensitively and ignores email add
 });
 
 test('tokenizeChatText supports multi-word and Korean visitor names longest-first', () => {
-  const result = tokenizeChatText('안녕 @김민수님 아니고 @김민수, and @Elena Ruiz!', {
+  const result = tokenizeChatText('안녕 @김민수철 아니고 @김민수, and @Elena Ruiz!', {
     selfName: '김민수',
     activeNames: ['Elena', 'Elena Ruiz'],
   });
   assert.equal(result.hasSelfMention, true);
   assert.deepEqual(result.tokens, [
-    { type: 'text', value: '안녕 @김민수님 아니고 ' },
+    { type: 'text', value: '안녕 @김민수철 아니고 ' },
     { type: 'mention', value: '@김민수', targetName: '김민수', isSelf: true },
     { type: 'text', value: ', and ' },
     { type: 'mention', value: '@Elena Ruiz', targetName: 'Elena Ruiz', isSelf: false },
     { type: 'text', value: '!' },
   ]);
+});
+
+test('tokenizeChatText matches Korean honorifics, particles, combined suffixes, and mixed-script names', () => {
+  const result = tokenizeChatText(
+    '안녕 @민수님, @지영야! @Marisol님 @김민수에게 @민수님께 @지민이가 인사해.',
+    {
+      selfName: '민수',
+      activeNames: ['지영', 'Marisol', '김민수', '지민'],
+    },
+  );
+  assert.equal(result.hasMention, true);
+  assert.equal(result.hasSelfMention, true);
+  assert.deepEqual(result.tokens, [
+    { type: 'text', value: '안녕 ' },
+    { type: 'mention', value: '@민수', targetName: '민수', isSelf: true },
+    { type: 'text', value: '님, ' },
+    { type: 'mention', value: '@지영', targetName: '지영', isSelf: false },
+    { type: 'text', value: '야! ' },
+    { type: 'mention', value: '@Marisol', targetName: 'Marisol', isSelf: false },
+    { type: 'text', value: '님 ' },
+    { type: 'mention', value: '@김민수', targetName: '김민수', isSelf: false },
+    { type: 'text', value: '에게 ' },
+    { type: 'mention', value: '@민수', targetName: '민수', isSelf: true },
+    { type: 'text', value: '님께 ' },
+    { type: 'mention', value: '@지민', targetName: '지민', isSelf: false },
+    { type: 'text', value: '이가 인사해.' },
+  ]);
+});
+
+test('tokenizeChatText preserves longest-first tie-breaking with Korean suffixes and rejects arbitrary trailing letters', () => {
+  const tieBreak = tokenizeChatText('@김민수님 @김민수님께 @김민수철 @김민수님철', {
+    selfName: '김민수님',
+    activeNames: ['김민수'],
+  });
+  assert.equal(tieBreak.hasSelfMention, true);
+  assert.deepEqual(tieBreak.tokens, [
+    { type: 'mention', value: '@김민수님', targetName: '김민수님', isSelf: true },
+    { type: 'text', value: ' ' },
+    { type: 'mention', value: '@김민수님', targetName: '김민수님', isSelf: true },
+    { type: 'text', value: '께 @김민수철 @김민수님철' },
+  ]);
+
+  const rejected = tokenizeChatText(
+    'Hi @Alexander and @김민수철, foo@alex.com https://coco.plaza/@Alex',
+    {
+      selfName: 'Alex',
+      activeNames: ['김민수'],
+    },
+  );
+  assert.equal(rejected.hasMention, false);
+  assert.equal(rejected.hasSelfMention, false);
+  assert.equal(rejected.hasLink, true);
 });
 
 test('tokenizeChatText detects http/https URLs, trims trailing punctuation, and preserves balanced parens', () => {
@@ -675,4 +731,84 @@ test('createTypingTracker expires entries after 4 seconds and formats room/DM in
   // After 1000ms more, Mateo & Sofia also expire
   clock += 1000;
   assert.equal(formatTypingIndicator(tracker.getActive(), t), '');
+});
+
+test('findMentionQuery detects active @ tokens at start or after whitespace and ignores emails/leading space', () => {
+  assert.deepEqual(findMentionQuery('@', 1), { start: 0, end: 1, query: '' });
+  assert.deepEqual(findMentionQuery('@민', 2), { start: 0, end: 2, query: '민' });
+  assert.deepEqual(findMentionQuery('안녕 @Elena R', 11), {
+    start: 3,
+    end: 11,
+    query: 'Elena R',
+  });
+  assert.equal(findMentionQuery('foo@alex', 8), null);
+  assert.equal(findMentionQuery('@ hello', 7), null);
+  assert.equal(findMentionQuery('no mention here', 15), null);
+});
+
+test('filterMentionCandidates filters non-blocked visitors case-insensitively with prefix-first ordering', () => {
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Elena Ruiz', color: '#4ad8c8' }],
+    ['p2', { id: 'p2', name: '민수', color: '#f6ba70' }],
+    ['p3', { id: 'p3', name: 'Marisol', color: '#ff9900' }],
+    ['p4', { id: 'p4', name: 'Helena', color: '#b89af5' }],
+    ['p5', { id: 'p5', name: 'BlockedElena', color: '#ff0000' }],
+  ]);
+  const blockedPeers = new Set(['p5']);
+
+  const elMatches = filterMentionCandidates(others, 'el', { blockedPeers, selfId: 'self-1' });
+  assert.deepEqual(
+    elMatches.map((c) => c.name),
+    ['Elena Ruiz', 'Helena'],
+  );
+
+  const koMatches = filterMentionCandidates(others, '민', { blockedPeers, selfId: 'self-1' });
+  assert.deepEqual(
+    koMatches.map((c) => c.name),
+    ['민수'],
+  );
+
+  const allMatches = filterMentionCandidates(others, '', { blockedPeers, selfId: 'p3' });
+  assert.equal(
+    allMatches.some((c) => c.id === 'p3' || c.id === 'p5'),
+    false,
+  );
+});
+
+test('applyMentionSelection inserts @<name> with trailing space and enforces maxLength', () => {
+  const first = applyMentionSelection('@민', { start: 0, end: 2, query: '민' }, '민수');
+  assert.deepEqual(first, { value: '@민수 ', cursor: 4, inserted: true });
+
+  const mid = applyMentionSelection(
+    'Hello @el world',
+    { start: 6, end: 9, query: 'el' },
+    'Elena Ruiz',
+  );
+  assert.deepEqual(mid, { value: 'Hello @Elena Ruiz world', cursor: 18, inserted: true });
+
+  const tooLong = applyMentionSelection(
+    `${'a'.repeat(275)} @el`,
+    { start: 276, end: 279, query: 'el' },
+    'Elena Ruiz',
+    280,
+  );
+  assert.equal(tooLong.inserted, false);
+});
+
+test('renderMentionSuggestions builds accessible option nodes using text nodes only (no innerHTML)', () => {
+  const doc = createFakeDocument();
+  const popover = doc.createElement('div');
+  const candidates = [
+    { id: 'p1', name: '<b>민수</b>', color: '#f6ba70' },
+    { id: 'p2', name: 'Elena Ruiz', color: '#4ad8c8' },
+  ];
+  const activeId = renderMentionSuggestions(popover, candidates, 1, doc);
+  assert.equal(activeId, 'chat-mention-option-1');
+  assert.equal(popover.children.length, 2);
+  assert.equal(popover.children[0].attributes.role, 'option');
+  assert.equal(popover.children[0].attributes['aria-selected'], 'false');
+  assert.equal(popover.children[0].children[1].children[0].text, '<b>민수</b>');
+  assert.equal(popover.children[1].attributes['aria-selected'], 'true');
+  assert.equal(popover.children[1].children[2].tagName, 'kbd');
+  assert.equal(popover.children[1].children[2].children[0].text, 'Enter');
 });

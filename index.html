@@ -740,7 +740,8 @@
               <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
             </div>
             <form id="chat-form" autocomplete="off">
-              <input id="chat-input" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
+              <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
+              <input id="chat-input" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
               <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
               <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
               <div id="chat-emoji-popover" class="chat-emoji-popover" role="group" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
