@@ -36,7 +36,13 @@ import {
 import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
 import { createAnnouncer } from './announcer.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
-import { clampLookSensitivity, loadCameraSettings, saveCameraSettings } from './camera-settings.js';
+import {
+  clampLookSensitivity,
+  clampPhotoFov,
+  loadCameraSettings,
+  PHOTO_FOV_DEFAULT,
+  saveCameraSettings,
+} from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { wireFocusTrap } from './focus.js';
@@ -76,13 +82,6 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import {
-  clampPhotoFov,
-  copyOrDownloadPhotoBlob,
-  createPhotoCountdown,
-  formatPhotoFilename,
-  PHOTO_FOV_DEFAULT,
-} from './photo.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -670,7 +669,14 @@ let photoMode = false;
 let photoCapturing = false;
 let photoTimerEnabled = false;
 let photoZoomFov = PHOTO_FOV_DEFAULT;
-const photoCountdownTimer = createPhotoCountdown();
+let photoModulePromise = null;
+let photoCountdownTimer = null;
+let photoCaptureToken = 0;
+
+function loadPhotoModule() {
+  photoModulePromise ??= import('./photo.js');
+  return photoModulePromise;
+}
 let wayfinding = null;
 let wayfindingPromise = null;
 let gymReps = 0;
@@ -2035,7 +2041,8 @@ function updatePhotoUI() {
     settingsPhotoLabel.textContent = photoText;
   }
   photoBar.hidden = !photoMode;
-  const busy = photoCapturing || photoCountdownTimer.isRunning() || Boolean(world?.contextLost);
+  const busy =
+    photoCapturing || Boolean(photoCountdownTimer?.isRunning()) || Boolean(world?.contextLost);
   photoShutter.disabled = busy;
   if (photoCopy) {
     photoCopy.disabled = busy;
@@ -2079,17 +2086,6 @@ function triggerPhotoFlash() {
   photoFlash.classList.add('is-flashing');
 }
 
-function downloadPhotoBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function hidePhotoCountdown() {
   if (!photoCountdown) return;
   photoCountdown.hidden = true;
@@ -2097,7 +2093,8 @@ function hidePhotoCountdown() {
 }
 
 function cancelPhotoCountdown({ notify = false } = {}) {
-  const cancelled = photoCountdownTimer.cancel('cancelled');
+  photoCaptureToken += 1;
+  const cancelled = Boolean(photoCountdownTimer?.cancel('cancelled'));
   hidePhotoCountdown();
   if (cancelled) {
     updatePhotoUI();
@@ -2117,7 +2114,8 @@ async function capturePhotoNow(mode = 'download') {
   photoCapturing = true;
   updatePhotoUI();
   try {
-    const blob = await world.captureFrame();
+    const [{ copyOrDownloadPhotoBlob, downloadPhotoBlob, formatPhotoFilename }, blob] =
+      await Promise.all([loadPhotoModule(), world.captureFrame()]);
     if (!blob || blob.size === 0) {
       showToast(
         t('photo.errorTitle'),
@@ -2148,12 +2146,16 @@ async function capturePhotoNow(mode = 'download') {
 }
 
 async function takePhoto(mode = 'download') {
-  if (!self || !world || photoCapturing || photoCountdownTimer.isRunning()) return;
+  if (!self || !world || photoCapturing || photoCountdownTimer?.isRunning()) return;
   if (world.contextLost) {
     showToast(t('photo.errorTitle'), t('photo.errorContextLost'));
     return;
   }
   if (photoTimerEnabled) {
+    const token = ++photoCaptureToken;
+    const { createPhotoCountdown } = await loadPhotoModule();
+    if (token !== photoCaptureToken || !self || !world || world.contextLost || !photoMode) return;
+    photoCountdownTimer ??= createPhotoCountdown();
     photoCountdownTimer.start({
       onTick: (remaining) => {
         if (photoCountdown) {
@@ -2857,6 +2859,8 @@ const photoModeController = createPhotoModeController({
         world.setSelfieOrbit(false);
         updateCameraUI();
       }
+    } else {
+      void loadPhotoModule();
     }
     document.body.classList.toggle('photo-mode', photoMode);
     wayfinding?.setPhotoMode?.(photoMode);
@@ -5338,18 +5342,27 @@ window.addEventListener(
   (event) => {
     if (
       !self ||
-      actionCandidates.length < 2 ||
+      event.ctrlKey ||
+      overlayManager.hasOpenOverlay() ||
       isControlsHelpOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
-    const now = performance.now();
-    if (now - lastWheelCycle < 120) return;
-    if (Math.abs(event.deltaY) < 4) return;
-    lastWheelCycle = now;
-    cycleAction(event.deltaY > 0 ? 1 : -1);
+    if (actionCandidates.length >= 2) {
+      const now = performance.now();
+      if (now - lastWheelCycle < 120) return;
+      if (Math.abs(event.deltaY) < 4) return;
+      lastWheelCycle = now;
+      cycleAction(event.deltaY > 0 ? 1 : -1);
+      return;
+    }
+    if (!world) return;
+    const zoomResult = world.adjustCameraZoom(event.deltaY, event.deltaMode);
+    if (zoomResult?.modeChanged) {
+      updateCameraUI();
+    }
   },
   { passive: true },
 );

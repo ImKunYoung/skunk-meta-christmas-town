@@ -1,6 +1,10 @@
-export const PHOTO_FOV_MIN = 30;
-export const PHOTO_FOV_MAX = 85;
-export const PHOTO_FOV_DEFAULT = 65;
+export {
+  clampPhotoFov,
+  PHOTO_FOV_DEFAULT,
+  PHOTO_FOV_MAX,
+  PHOTO_FOV_MIN,
+} from './camera-settings.js';
+
 export const PHOTO_TIMER_SECONDS = 3;
 
 function pad2(n) {
@@ -17,10 +21,15 @@ export function formatPhotoFilename(date = new Date()) {
   return `coco-land-of-the-dead-${year}${month}${day}-${hours}${minutes}${seconds}.png`;
 }
 
-export function clampPhotoFov(fov) {
-  const numeric = Number(fov);
-  if (!Number.isFinite(numeric)) return PHOTO_FOV_DEFAULT;
-  return Math.min(PHOTO_FOV_MAX, Math.max(PHOTO_FOV_MIN, Math.round(numeric)));
+export function downloadPhotoBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function createPhotoCountdown({
