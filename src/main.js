@@ -2586,6 +2586,10 @@ function triggerInteraction() {
       return;
     }
     if (spot.kind === 'meeting') {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'meeting_slide', action: 'next', spotId: spot.id }));
+        return;
+      }
       const title = world.nextMeetingSlide();
       playBell();
       world.celebrate('meeting_slide', self.x, self.north, self.floor);
@@ -4175,6 +4179,9 @@ function arrive(packet, options = false) {
   world.setLocalPlayer(self);
   world.setLocalPresence(self);
   world.setLocalQuietMode?.(quietMode);
+  world.setMeetingSlide?.(
+    Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
+  );
   updateQuietModeUI();
   afkTracker.start();
   updateCameraUI();
@@ -4801,6 +4808,40 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           world.triggerEmote(packet.id, packet.emote);
         }
         break;
+      case 'meeting_slide': {
+        if (!Number.isInteger(packet.slideIndex)) break;
+        const slide = world.setMeetingSlide?.(packet.slideIndex);
+        const spot =
+          (typeof packet.spotId === 'string'
+            ? spots.find((s) => s.id === packet.spotId && s.kind === 'meeting')
+            : null) ?? spots.find((s) => s.kind === 'meeting');
+        if (
+          self &&
+          spot &&
+          Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
+          Math.abs(self.floor - spot.floor) <= 2.4
+        ) {
+          playBell();
+          world.celebrate('meeting_slide', spot.x, spot.north, spot.floor);
+        }
+        if (packet.presenterId && blockedPeers.has(packet.presenterId)) break;
+        if (slide) {
+          const presenter =
+            typeof packet.presenterName === 'string' && packet.presenterName.trim()
+              ? packet.presenterName.trim()
+              : others.get(packet.presenterId)?.name || self?.name || '';
+          showToast(
+            t('toast.meetingTitle'),
+            t('toast.meetingSyncedDetail', {
+              presenter,
+              current: slide.index + 1,
+              total: slide.total,
+              title: slide.title,
+            }),
+          );
+        }
+        break;
+      }
       case 'chat_rate_limited':
         showChatStatus(packet.message || t('chat.rateLimited'));
         break;

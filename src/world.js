@@ -917,9 +917,15 @@ function createPresentationScreens(scene) {
     return buildPresentationSlides(getLocale());
   }
 
+  function normalizeSlideIndex(index, length) {
+    const n = Number.isFinite(index) ? Math.trunc(index) : 0;
+    return ((n % length) + length) % length;
+  }
+
   function renderSlide() {
     const slides = currentSlides();
-    const idx = slideIdx % slides.length;
+    const idx = normalizeSlideIndex(slideIdx, slides.length);
+    slideIdx = idx;
     const s = slides[idx];
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
@@ -959,6 +965,17 @@ function createPresentationScreens(scene) {
   }
 
   return {
+    getSlide() {
+      const slides = currentSlides();
+      const idx = normalizeSlideIndex(slideIdx, slides.length);
+      return { index: idx, total: slides.length, title: slides[idx].title };
+    },
+    setSlide(index) {
+      const slides = currentSlides();
+      slideIdx = normalizeSlideIndex(index, slides.length);
+      renderSlide();
+      return { index: slideIdx, total: slides.length, title: slides[slideIdx].title };
+    },
     nextSlide() {
       const slides = currentSlides();
       slideIdx = (slideIdx + 1) % slides.length;
@@ -1523,6 +1540,12 @@ export function createWorld(canvas, names, initialGraphics) {
     nextMeetingSlide() {
       return screens.nextSlide();
     },
+    setMeetingSlide(index) {
+      return screens.setSlide(index);
+    },
+    getMeetingSlide() {
+      return screens.getSlide();
+    },
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
@@ -1626,6 +1649,7 @@ export function createWorld(canvas, names, initialGraphics) {
       actors.clear();
       localAvatar?.dispose();
       localAvatar = null;
+      screens.setSlide(0);
       voiceRangeState = {
         ...voiceRangeState,
         micState: 'off',

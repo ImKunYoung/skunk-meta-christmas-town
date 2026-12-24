@@ -426,6 +426,7 @@ export const MESSAGES = {
     'toast.spotStandDetail': 'You stood up.',
     'toast.meetingTitle': 'Conference Slide Switched',
     'toast.meetingDetail': 'Now showing: {title} (Press E at a table chair to sit!)',
+    'toast.meetingSyncedDetail': '{presenter} switched to Slide {current} / {total}: {title}',
     'toast.marketDetail': 'Ding! Basket #{count} of warm Pan de Muerto and marigolds checked out!',
     'toast.fitnessTitle': 'Plaza Fit · {count} reps!',
     'toast.fitnessMilestone': 'Amazing! Celebration fireworks burst across the night sky!',
@@ -955,6 +956,8 @@ export const MESSAGES = {
     'toast.spotStandDetail': '자리에서 일어났습니다.',
     'toast.meetingTitle': '회의실 프레젠테이션 전환',
     'toast.meetingDetail': '현재 슬라이드: {title} (테이블 의자에서 E 키로 착석 가능!)',
+    'toast.meetingSyncedDetail':
+      '{presenter}님이 슬라이드 {current} / {total}로 전환했습니다: {title}',
     'toast.marketDetail': '띠링! 갓 구운 Pan de Muerto와 마리골드 장바구니 #{count} 결제 완료!',
     'toast.fitnessTitle': 'Plaza Fit · {count}회 완료!',
     'toast.fitnessMilestone': '대단해요! 밤하늘에 축하 불꽃놀이가 터집니다!',
