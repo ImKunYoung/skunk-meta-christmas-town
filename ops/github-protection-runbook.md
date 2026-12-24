@@ -8,7 +8,42 @@ This runbook configures and audits live GitHub protections for `ImKunYoung/skunk
 ## Prerequisites
 
 - [GitHub CLI (`gh`)](https://cli.github.com/) authenticated as a repository administrator (`gh auth status`).
-- `jq` installed locally (used by `ops/check-github-protection.sh`).
+- `jq` installed locally (used by `ops/apply-github-protection.sh` and `ops/check-github-protection.sh`).
+
+## Quick Start (Recommended): One-command idempotent apply
+
+Use `ops/apply-github-protection.sh` to preview and idempotently apply both the `protect-main` branch ruleset (`ci-gate`) and the `oci-production` deployment branch lock (`main` only):
+
+1. Preview planned API mutations without modifying GitHub settings:
+
+```sh
+./ops/apply-github-protection.sh --dry-run
+```
+
+2. Apply the protections and immediately run `./ops/check-github-protection.sh` to verify live compliance:
+
+```sh
+./ops/apply-github-protection.sh
+```
+
+The script automatically locates the existing `protect-main` ruleset (for example, ID `30276954`) and updates it in place via `PUT` (or creates it via `POST` if missing), enables `custom_branch_policies: true` on `oci-production`, creates the `main` deployment branch policy if absent, and removes any unexpected deployment branch policies. Re-running it when already compliant is a safe no-op.
+
+### Optional hardening flags
+
+Admin bypass and required reviewers are opt-in so a solo maintainer is not locked out of merging after `ci-gate` passes:
+
+- `--ruleset-id 30276954`: Target a specific ruleset ID explicitly instead of auto-detecting `protect-main`.
+- `--required-approvals 1`: Require at least `N` approving pull request reviews (default: `0`).
+- `--strict-status-checks`: Require PR branches to be up to date with `main` before merging.
+- `--admin-bypass [always|pull_request]`: Opt in to a Repository Admin (`actor_id: 5`) bypass actor on the ruleset.
+- `--env-reviewer-user-id <USER_ID>` / `--env-reviewer-team-id <TEAM_ID>`: Require manual approval before `deploy-oci` runs (repeatable; look up user IDs with `gh api /users/<github-username> --jq '.id'`).
+- `--no-env-admin-bypass` / `--prevent-self-review`: Enforce `can_admins_bypass: false` or `prevent_self_review: true` on `oci-production`.
+
+Run `./ops/apply-github-protection.sh --help` for the complete list of options.
+
+## Manual API Reference
+
+If you prefer to inspect or run the underlying GitHub REST API calls manually, use the steps below.
 
 ## 1. Create or update the `main` branch ruleset
 

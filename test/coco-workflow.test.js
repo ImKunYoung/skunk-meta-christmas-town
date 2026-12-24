@@ -33,6 +33,11 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   const ciGateJob = extractJobBlock(workflow, 'ci-gate');
   const deployOciJob = extractJobBlock(workflow, 'deploy-oci');
 
+  assert.match(
+    verifyJob,
+    /shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh/,
+  );
+
   assert.doesNotMatch(verifyJob, /^\s+concurrency:/m);
   assert.doesNotMatch(browserTestsJob, /^\s+concurrency:/m);
 
