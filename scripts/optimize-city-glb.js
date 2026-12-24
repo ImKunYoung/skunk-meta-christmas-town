@@ -19,9 +19,9 @@ const DRACO_ENCODE_SPEED = 0;
 const DRACO_DECODE_SPEED = 0;
 const FLAT_NORMAL_TOLERANCE = 0.02;
 
-export const SPATIAL_GRID_CELL_SIZE = 140;
-export const OFFLINE_MIN_SPLIT_TRIANGLES = 2_000;
-export const OFFLINE_MIN_CELL_TRIANGLES = 500;
+const SPATIAL_GRID_CELL_SIZE = 140;
+const OFFLINE_MIN_SPLIT_TRIANGLES = 2_000;
+const OFFLINE_MIN_CELL_TRIANGLES = 500;
 
 function align4(n) {
   return (n + 3) & ~3;
@@ -1133,7 +1133,7 @@ function formatDelta(before, after, unit = '') {
   return `${before.toLocaleString()}${unit} -> ${after.toLocaleString()}${unit} (${sign}${diff.toLocaleString()}${unit}, ${sign}${pct}%)`;
 }
 
-export async function optimizeCityGlbFile({
+async function optimizeCityGlbFile({
   inputPath = DEFAULT_GLB_PATH,
   outputPath = inputPath,
   dryRun = false,
