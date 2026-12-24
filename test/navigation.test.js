@@ -11,6 +11,7 @@ import {
   isIndexed,
   moveFloor,
   regionAt,
+  resolveSlidingStep,
   spawns,
   spots,
 } from '../shared/navigation.js';
@@ -1032,6 +1033,7 @@ test('shared/navigation-client.js exports all navigation functions matching shar
     isIndexed,
     moveFloor,
     regionAt,
+    resolveSlidingStep,
   };
   assert.deepEqual(Object.keys(exportedFunctions).sort(), serverExports);
   for (const [name, fn] of Object.entries(exportedFunctions)) {
@@ -1428,4 +1430,103 @@ test('sloped walks and convex quads achieve interior fast-path parity with flat 
     quadMs <= flatMs * 1.75,
     `expected quad moveFloor (${quadMs.toFixed(2)}ms) near flat-walk (${flatMs.toFixed(2)}ms)`,
   );
+});
+
+test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallback, full blocks, and cardinal blocks', () => {
+  const angle = Math.atan2(3, 4); // sin = 0.6, cos = 0.8
+  const distance = 5; // dx = 3, dn = 4
+
+  // 1. Unobstructed diagonal step (including falsy floor 0) calls moveFloor once
+  {
+    const calls = [];
+    const mockMove = (x0, n0, x1, n1, floor) => {
+      calls.push([x0, n0, x1, n1, floor]);
+      return 0;
+    };
+    const res = resolveSlidingStep(1, 2, 0, angle, distance, mockMove);
+    assert.equal(calls.length, 1);
+    assert.ok(res);
+    assert.ok(Math.abs(res.x - 4) < 1e-9);
+    assert.ok(Math.abs(res.north - 6) < 1e-9);
+    assert.equal(res.floor, 0);
+    assert.ok(Math.abs(res.moved - 5) < 1e-9);
+  }
+
+  // 2. Diagonal blocked -> X-only slide succeeds (strict X-before-N priority even if N-only would also succeed)
+  {
+    const calls = [];
+    const mockMove = (x0, n0, x1, n1, floor) => {
+      calls.push([x0, n0, x1, n1, floor]);
+      if (x1 !== x0 && n1 !== n0) return undefined;
+      return floor + 0.25;
+    };
+    const res = resolveSlidingStep(1, 2, 1.0, angle, distance, mockMove);
+    assert.equal(calls.length, 2, 'must stop after X-only succeeds without probing N-only');
+    assert.equal(calls[1][3], 2, 'second probe must clamp north to original north');
+    assert.ok(res);
+    assert.ok(Math.abs(res.x - 4) < 1e-9);
+    assert.equal(res.north, 2);
+    assert.equal(res.floor, 1.25);
+    assert.ok(Math.abs(res.moved - 3) < 1e-9);
+  }
+
+  // 3. Diagonal and X-only blocked -> N-only slide succeeds
+  {
+    const calls = [];
+    const mockMove = (x0, n0, x1, n1, floor) => {
+      calls.push([x0, n0, x1, n1, floor]);
+      if (x1 !== x0) return undefined;
+      return floor + 0.5;
+    };
+    const res = resolveSlidingStep(1, 2, 1.0, angle, distance, mockMove);
+    assert.equal(calls.length, 3, 'must probe diagonal, then X-only, then N-only');
+    assert.equal(calls[1][3], 2, 'second probe must be X-only');
+    assert.equal(calls[2][2], 1, 'third probe must be N-only');
+    assert.ok(res);
+    assert.equal(res.x, 1);
+    assert.ok(Math.abs(res.north - 6) < 1e-9);
+    assert.equal(res.floor, 1.5);
+    assert.ok(Math.abs(res.moved - 4) < 1e-9);
+  }
+
+  // 4. Full diagonal block returns null after probing diagonal, X-only, and N-only
+  {
+    const calls = [];
+    const mockMove = (...args) => {
+      calls.push(args);
+      return undefined;
+    };
+    const res = resolveSlidingStep(1, 2, 0, angle, distance, mockMove);
+    assert.equal(res, null);
+    assert.equal(calls.length, 3);
+  }
+
+  // 5. Cardinal block (x === x1) and zero-distance block skip axis fallback
+  {
+    const calls = [];
+    const mockMove = (...args) => {
+      calls.push(args);
+      return undefined;
+    };
+    assert.equal(resolveSlidingStep(1, 2, 0, 0, 1.5, mockMove), null);
+    assert.equal(calls.length, 1, 'cardinal north block must not run axis fallback');
+
+    calls.length = 0;
+    assert.equal(resolveSlidingStep(1, 2, 0, angle, 0, mockMove), null);
+    assert.equal(calls.length, 1, 'zero-distance block must not run axis fallback');
+  }
+
+  // 6. Real moveFloor integration: pushing diagonally into a north edge slides along X
+  {
+    const nav = createNavigation({
+      walks: [['Corridor', 0, 10, 0, 4, 0]],
+      quads: [],
+    });
+    const res = nav.resolveSlidingStep(5, 3.6, 0, Math.PI / 4, 1.0);
+    assert.ok(res, 'should slide along X at north boundary');
+    assert.ok(res.x > 5.5, `expected X slide past 5.5, got ${res.x}`);
+    assert.equal(res.north, 3.6, 'north should remain clamped at 3.6');
+    assert.equal(res.floor, 0);
+    assert.ok(Math.abs(res.moved - (res.x - 5)) < 1e-9);
+  }
 });

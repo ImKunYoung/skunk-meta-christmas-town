@@ -26,6 +26,7 @@ export const {
   isIndexed,
   moveFloor,
   regionAt,
+  resolveSlidingStep,
 } = navigation;
 
 export async function loadDistrict() {

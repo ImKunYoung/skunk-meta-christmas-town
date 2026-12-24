@@ -25,6 +25,7 @@ export const {
   isIndexed,
   moveFloor,
   regionAt,
+  resolveSlidingStep,
 } = navigation;
 
 let loadPromise = null;

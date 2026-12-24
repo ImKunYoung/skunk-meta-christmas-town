@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
+import { resolveSlidingStep, RUN_SPEED, WALK_SPEED } from '../shared/navigation.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
 import {
   computeFollowStep,
   computeOffscreenIndicator,
   computeWaypointMetrics,
+  createWayfindingController,
+  FOLLOW_BLOCKED_PAUSE_MS,
   FOLLOW_RUN_THRESHOLD,
   FOLLOW_STOP_DIST,
   formatMinimapWaypointLabel,
@@ -324,6 +326,131 @@ test('computeFollowStep trails behind target, switches between walk and run, and
 test('lerpAngle interpolates along shortest arc across pi boundary', () => {
   const result = lerpAngle(Math.PI - 0.1, -Math.PI + 0.1, 0.5);
   assert.ok(Math.abs(Math.abs(result) - Math.PI) < 0.01);
+});
+
+test('stepFollow slides along walls via resolveSlidingStep and pauses/resumes when fully blocked', () => {
+  const fakeDoc = { getElementById: () => null };
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const target = { id: 'p2', name: 'Mateo', x: 6, north: 6, floor: 0, angle: 0 };
+  const others = new Map([[target.id, target]]);
+  const world = {
+    yaw: 0,
+    faceToward: (x0, n0, x1, n1) => Math.atan2(x1 - x0, n1 - n0),
+    getBeaconHost: () => null,
+  };
+  const toasts = [];
+  const announcements = [];
+
+  const controller = createWayfindingController({
+    doc: fakeDoc,
+    getSelf: () => self,
+    getOthers: () => others,
+    blockedPeers: new Set(),
+    getWorld: () => world,
+    getDistrictMap: () => null,
+    ensureDistrictMap: () => Promise.resolve(null),
+    isPhotoMode: () => false,
+    isRiding: () => false,
+    isSitting: () => false,
+    clearSitting: () => {},
+    areaFor: () => null,
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: { announcePolite: (msg) => announcements.push(msg) },
+    requestTeleport: () => {},
+    onFollowUIUpdate: () => {},
+    onAngleChanged: (yaw) => {
+      self.angle = yaw;
+      world.yaw = yaw;
+    },
+    onPlaceUpdate: () => {},
+  });
+
+  assert.equal(controller.startFollowing(target.id), true);
+
+  // 1. Diagonal blocked by north wall (n1 > 0), X-only slide (n1 === 0) allowed
+  const movedSteps = [];
+  const slideMoveFloor = (_x0, _n0, _x1, n1, floor) => (n1 > 0 ? undefined : floor);
+  controller.stepFollow({
+    dt: 0.2,
+    time: 1000,
+    moveFloor: slideMoveFloor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => {
+      movedSteps.push(step);
+      self.x = step.x;
+      self.north = step.north;
+      self.floor = step.floor;
+      world.yaw = step.yaw;
+    },
+  });
+
+  assert.equal(movedSteps.length, 1, 'should emit one slid step');
+  assert.ok(movedSteps[0].x > 0, `expected positive X slide, got ${movedSteps[0].x}`);
+  assert.equal(movedSteps[0].north, 0, 'north must remain clamped on X-only slide');
+  assert.equal(movedSteps[0].floor, 0);
+  assert.ok(Math.abs(movedSteps[0].moved - movedSteps[0].x) < 1e-9);
+
+  // 2. Full block accumulates blockedMs until FOLLOW_BLOCKED_PAUSE_MS, then pauses and probes via moveFloor
+  toasts.length = 0;
+  announcements.length = 0;
+  let blocked = true;
+  const toggleMoveFloor = (_x0, _n0, _x1, _n1, floor) => (blocked ? undefined : floor);
+
+  const halfPauseSec = FOLLOW_BLOCKED_PAUSE_MS / 2000;
+  controller.stepFollow({
+    dt: halfPauseSec,
+    time: 1600,
+    moveFloor: toggleMoveFloor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 1, 'fully blocked step must not move');
+  assert.equal(toasts.length, 0, 'should not pause before FOLLOW_BLOCKED_PAUSE_MS');
+
+  controller.stepFollow({
+    dt: halfPauseSec,
+    time: 2200,
+    moveFloor: toggleMoveFloor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 1);
+  assert.equal(toasts.length, 1, 'should emit blocked toast once blockedMs reaches threshold');
+
+  // Unblock path and probe after >= 450ms -> clears paused state, next tick resumes movement
+  blocked = false;
+  controller.stepFollow({
+    dt: 0.1,
+    time: 2700,
+    moveFloor: toggleMoveFloor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 1, 'probe tick unpauses without moving yet');
+
+  controller.stepFollow({
+    dt: 0.1,
+    time: 2800,
+    moveFloor: toggleMoveFloor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 2, 'subsequent tick after unpause resumes auto-follow movement');
 });
 
 test('District Map updates #route-waypoint with live distance, wires Follow toggle, and keeps followed visitor waypoint on arrival', () => {
