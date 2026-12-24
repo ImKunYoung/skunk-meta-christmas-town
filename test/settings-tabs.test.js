@@ -107,6 +107,20 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
   assert.match(audioPanel[1], /class="settings-mixer"/);
   assert.match(audioPanel[1], /id="mic-mode"/);
   assert.match(audioPanel[1], /id="mic-device"/);
+  assert.match(audioPanel[1], /class="settings-voice-processing"/);
+  assert.match(
+    audioPanel[1],
+    /<label class="settings-checkbox" for="voice-echo-cancellation">[\s\S]*?<input id="voice-echo-cancellation"[^>]*type="checkbox"[^>]*checked/,
+  );
+  assert.match(
+    audioPanel[1],
+    /<label class="settings-checkbox" for="voice-noise-suppression">[\s\S]*?<input id="voice-noise-suppression"[^>]*type="checkbox"[^>]*checked/,
+  );
+  assert.match(
+    audioPanel[1],
+    /<label class="settings-checkbox" for="voice-auto-gain-control">[\s\S]*?<input id="voice-auto-gain-control"[^>]*type="checkbox"[^>]*checked/,
+  );
+  assert.match(audioPanel[1], /data-i18n="hud\.voiceProcessingHint"/);
   assert.match(audioPanel[1], /id="speaker-device"/);
   assert.match(audioPanel[1], /id="music-volume"/);
   assert.match(audioPanel[1], /id="voice-volume"/);
@@ -138,6 +152,11 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with un
     'hud.settingsTabGeneral',
     'hud.settingsTabAudio',
     'hud.settingsTabDisplay',
+    'hud.voiceProcessing',
+    'hud.echoCancellation',
+    'hud.noiseSuppression',
+    'hud.autoGainControl',
+    'hud.voiceProcessingHint',
   ]) {
     assert.ok(MESSAGES.en[key], `Missing EN message for ${key}`);
     assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);

@@ -146,3 +146,68 @@ test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape
     'overlayManager.handleEscape() must run before setPhotoMode(false)',
   );
 });
+
+test('world.js wires damped camera zoom while preserving clipCameraSegment and floor clearance', async () => {
+  const worldSrc = await readFile(new URL('../src/world.js', import.meta.url), 'utf8');
+
+  assert.match(
+    worldSrc,
+    /adjustCameraZoom\s*\(\s*deltaY\s*,\s*deltaMode\s*=\s*0\s*\)\s*\{[\s\S]*?stepCameraZoom\(/,
+    'world.js must expose adjustCameraZoom(deltaY, deltaMode) delegating to stepCameraZoom',
+  );
+  assert.match(
+    worldSrc,
+    /zoomDistance\s*\+=\s*\(\s*targetZoomDistance\s*-\s*zoomDistance\s*\)/,
+    'world.js frame() must damp zoomDistance toward targetZoomDistance',
+  );
+  assert.match(
+    worldSrc,
+    /const\s+zoomScale\s*=\s*zoomDistance\s*\/\s*DEFAULT_CAMERA_ZOOM_DISTANCE\s*;[\s\S]*?clipCameraSegment\([\s\S]*?CAMERA_MIN_FLOOR_CLEARANCE/,
+    'world.js must apply zoomScale while preserving clipCameraSegment and CAMERA_MIN_FLOOR_CLEARANCE',
+  );
+});
+
+test('main.js wheel listener preserves cycleAction priority and routes open-world scroll to camera zoom', async () => {
+  const mainSrc = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+
+  const wheelBlock = mainSrc.match(
+    /window\.addEventListener\(\s*'wheel'\s*,\s*\(event\)\s*=>\s*\{[\s\S]*?\}\s*,\s*\{\s*passive:\s*true\s*\}\s*,?\s*\);/,
+  );
+  assert.ok(wheelBlock, 'Expected passive wheel listener in src/main.js');
+  const handler = wheelBlock[0];
+
+  assert.match(
+    handler,
+    /event\.ctrlKey/,
+    'wheel listener must ignore ctrlKey pinch-to-zoom events',
+  );
+  assert.match(
+    handler,
+    /overlayManager\.hasOpenOverlay\(\)/,
+    'wheel listener must ignore scroll events when any overlay is open',
+  );
+  assert.match(
+    handler,
+    /pendingMapOpen\s*!==\s*null/,
+    'wheel listener must ignore scroll events while district map is opening',
+  );
+  assert.match(
+    handler,
+    /chatLog\.contains\(event\.target\)/,
+    'wheel listener must ignore scroll events inside chatLog',
+  );
+
+  const cycleIdx = handler.indexOf('actionCandidates.length >= 2');
+  const throttleIdx = handler.indexOf('now - lastWheelCycle < 120');
+  const zoomIdx = handler.indexOf('world.adjustCameraZoom(event.deltaY, event.deltaMode)');
+  const uiIdx = handler.indexOf('updateCameraUI()');
+
+  assert.ok(cycleIdx !== -1, 'wheel listener must check actionCandidates.length >= 2');
+  assert.ok(throttleIdx !== -1, 'wheel listener must keep 120 ms cycleAction throttle');
+  assert.ok(zoomIdx !== -1, 'wheel listener must call world.adjustCameraZoom');
+  assert.ok(uiIdx !== -1, 'wheel listener must call updateCameraUI() on camera mode change');
+  assert.ok(
+    cycleIdx < zoomIdx && throttleIdx < zoomIdx && zoomIdx < uiIdx,
+    'cycleAction must run before adjustCameraZoom, and updateCameraUI() must follow mode changes',
+  );
+});

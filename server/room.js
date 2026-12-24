@@ -41,6 +41,11 @@ const TELEPORT_INTERVAL = 3000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
+const MEETING_SPOTS = spots.filter((spot) => spot.kind === 'meeting');
+const MEETING_SLIDE_COUNT = 4;
+const MEETING_SLIDE_INTERVAL = 500;
+const MEETING_SLIDE_BURST = 3;
+const MEETING_SPOT_FLOOR_TOLERANCE = 2.4;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
@@ -442,6 +447,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
     const isOverflow = isOverflowRoomId(id);
+    let meetingSlideIndex = 0;
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
@@ -666,6 +672,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
+          meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
@@ -683,6 +690,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           players: existing,
           blockedIds: [...blockedIds],
           history: chatHistory,
+          meetingSlideIndex,
           resumeToken: nextResumeToken,
           resumed,
         }),
@@ -1017,10 +1025,58 @@ export function attachRoom(http, publicOrigin, options = {}) {
       }
     }
 
+    function isNearMeetingSpot(player, spot) {
+      return (
+        Math.hypot(player.x - spot.x, player.north - spot.north) <= spot.radius &&
+        Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
+      );
+    }
+
+    function resolveNearbyMeetingSpot(player, requestedSpotId) {
+      if (requestedSpotId !== undefined) {
+        if (typeof requestedSpotId !== 'string' || !requestedSpotId) return null;
+        const spot = SPOTS_BY_ID.get(requestedSpotId);
+        if (spot?.kind !== 'meeting') return null;
+        return isNearMeetingSpot(player, spot) ? spot : null;
+      }
+      let closest = null;
+      let closestDist = Infinity;
+      for (const spot of MEETING_SPOTS) {
+        const d = Math.hypot(player.x - spot.x, player.north - spot.north);
+        if (
+          d <= spot.radius &&
+          Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
+        ) {
+          if (d < closestDist) {
+            closestDist = d;
+            closest = spot;
+          }
+        }
+      }
+      return closest;
+    }
+
+    function handleMeetingSlide(peer, message) {
+      if (message.action !== 'next') return;
+      if (peer.riding) return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+      if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+      meetingSlideIndex = (meetingSlideIndex + 1) % MEETING_SLIDE_COUNT;
+      broadcast({
+        type: 'meeting_slide',
+        slideIndex: meetingSlideIndex,
+        presenterId: peer.player.id,
+        presenterName: peer.player.name,
+        spotId: spot.id,
+      });
+    }
+
     function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
+      if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;

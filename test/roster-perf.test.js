@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
-import { localizeRegion as realLocalizeRegion, setLocale, t as realT } from '../src/i18n.js';
+import { localizeRegion as realLocalizeRegion, t as realT, setLocale } from '../src/i18n.js';
 import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,

@@ -3,18 +3,29 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
   CAMERA_STORAGE_KEYS,
+  CAMERA_ZOOM_STEP_PER_PX,
+  clampCameraZoomDistance,
   clampLookSensitivity,
   computeLookDelta,
+  DEFAULT_CAMERA_ZOOM_DISTANCE,
   DEFAULT_INVERT_Y,
   DEFAULT_LOOK_SENSITIVITY,
+  FIRST_PERSON_SNAP_DISTANCE,
   LOOK_PITCH_SCALE,
   LOOK_YAW_SCALE,
   loadCameraSettings,
+  MAX_CAMERA_ZOOM_DISTANCE,
   MAX_LOOK_SENSITIVITY,
+  MIN_CAMERA_ZOOM_DISTANCE,
   MIN_LOOK_SENSITIVITY,
+  normalizeWheelDelta,
   parseSavedInvertY,
   parseSavedLookSensitivity,
   saveCameraSettings,
+  shouldSnapToFirstPerson,
+  stepCameraZoom,
+  WHEEL_LINE_HEIGHT_PX,
+  WHEEL_PAGE_HEIGHT_PX,
 } from '../src/camera-settings.js';
 import { MESSAGES } from '../src/i18n.js';
 
@@ -177,5 +188,152 @@ test('camera settings controls exist in index.html and have EN/KO localization p
     html,
     /<input id="invert-y" type="checkbox" \/>/,
     'Expected #invert-y checkbox in index.html',
+  );
+});
+
+test('clampCameraZoomDistance clamps within safe bounds and falls back to default on invalid values', () => {
+  assert.equal(clampCameraZoomDistance(DEFAULT_CAMERA_ZOOM_DISTANCE), DEFAULT_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(MIN_CAMERA_ZOOM_DISTANCE), MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(MAX_CAMERA_ZOOM_DISTANCE), MAX_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(4.25), 4.25);
+  assert.equal(clampCameraZoomDistance('5.5'), 5.5);
+
+  assert.equal(clampCameraZoomDistance(0), MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(-3), MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(MIN_CAMERA_ZOOM_DISTANCE - 0.1), MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampCameraZoomDistance(MAX_CAMERA_ZOOM_DISTANCE + 5), MAX_CAMERA_ZOOM_DISTANCE);
+
+  for (const invalid of [
+    null,
+    undefined,
+    '',
+    '   ',
+    'NaN',
+    'abc',
+    Number.NaN,
+    Infinity,
+    -Infinity,
+    true,
+    false,
+  ]) {
+    assert.equal(
+      clampCameraZoomDistance(invalid),
+      DEFAULT_CAMERA_ZOOM_DISTANCE,
+      `Expected default zoom distance for ${String(invalid)}`,
+    );
+  }
+});
+
+test('normalizeWheelDelta converts pixel, line, and page wheel modes consistently', () => {
+  assert.equal(normalizeWheelDelta(120, 0), 120);
+  assert.equal(normalizeWheelDelta(-45, 0), -45);
+  assert.equal(normalizeWheelDelta(3, 1), 3 * WHEEL_LINE_HEIGHT_PX);
+  assert.equal(normalizeWheelDelta(-2, 1), -2 * WHEEL_LINE_HEIGHT_PX);
+  assert.equal(normalizeWheelDelta(1, 2), WHEEL_PAGE_HEIGHT_PX);
+  assert.equal(normalizeWheelDelta(-1, 2), -WHEEL_PAGE_HEIGHT_PX);
+  assert.equal(normalizeWheelDelta(0, 0), 0);
+  assert.equal(normalizeWheelDelta(Number.NaN, 0), 0);
+  assert.equal(normalizeWheelDelta(Infinity, 1), 0);
+});
+
+test('shouldSnapToFirstPerson and stepCameraZoom handle zoom clamping, first-person snap, and outward exit', () => {
+  assert.equal(shouldSnapToFirstPerson(FIRST_PERSON_SNAP_DISTANCE - 0.01), true);
+  assert.equal(shouldSnapToFirstPerson(FIRST_PERSON_SNAP_DISTANCE), false);
+  assert.equal(shouldSnapToFirstPerson(DEFAULT_CAMERA_ZOOM_DISTANCE), false);
+  assert.equal(shouldSnapToFirstPerson(Number.NaN), false);
+
+  // Scrolling in while already in first-person stays in first-person.
+  assert.deepEqual(
+    stepCameraZoom({ mode: 'first-person', distance: DEFAULT_CAMERA_ZOOM_DISTANCE, deltaY: -100 }),
+    { mode: 'first-person', distance: DEFAULT_CAMERA_ZOOM_DISTANCE, modeChanged: false },
+  );
+
+  // Scrolling out from first-person enters third-person smoothly above minimum zoom distance.
+  const exited = stepCameraZoom({
+    mode: 'first-person',
+    distance: DEFAULT_CAMERA_ZOOM_DISTANCE,
+    deltaY: 100,
+    deltaMode: 0,
+  });
+  assert.equal(exited.mode, 'third-person');
+  assert.equal(exited.modeChanged, true);
+  assert.ok(
+    Math.abs(exited.distance - (MIN_CAMERA_ZOOM_DISTANCE + 100 * CAMERA_ZOOM_STEP_PER_PX)) < 1e-12,
+  );
+
+  // Scrolling out in third-person increases distance and clamps at MAX_CAMERA_ZOOM_DISTANCE.
+  const zoomedOut = stepCameraZoom({
+    mode: 'third-person',
+    distance: DEFAULT_CAMERA_ZOOM_DISTANCE,
+    deltaY: 3,
+    deltaMode: 1,
+  });
+  assert.equal(zoomedOut.mode, 'third-person');
+  assert.equal(zoomedOut.modeChanged, false);
+  assert.ok(
+    Math.abs(
+      zoomedOut.distance -
+        (DEFAULT_CAMERA_ZOOM_DISTANCE + 3 * WHEEL_LINE_HEIGHT_PX * CAMERA_ZOOM_STEP_PER_PX),
+    ) < 1e-12,
+  );
+
+  const clampedMax = stepCameraZoom({
+    mode: 'third-person',
+    distance: MAX_CAMERA_ZOOM_DISTANCE - 0.1,
+    deltaY: 1,
+    deltaMode: 2,
+  });
+  assert.equal(clampedMax.mode, 'third-person');
+  assert.equal(clampedMax.distance, MAX_CAMERA_ZOOM_DISTANCE);
+  assert.equal(clampedMax.modeChanged, false);
+
+  // Scrolling in past minimum snaps to first-person for both mouse wheel and fine trackpad deltas.
+  const snappedMouse = stepCameraZoom({
+    mode: 'third-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE + 0.1,
+    deltaY: -100,
+    deltaMode: 0,
+  });
+  assert.deepEqual(snappedMouse, {
+    mode: 'first-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    modeChanged: true,
+  });
+
+  const snappedTrackpad = stepCameraZoom({
+    mode: 'third-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    deltaY: -8,
+    deltaMode: 0,
+  });
+  assert.deepEqual(snappedTrackpad, {
+    mode: 'first-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    modeChanged: true,
+  });
+
+  // Zero delta is a no-op.
+  assert.deepEqual(stepCameraZoom({ mode: 'third-person', distance: 4.5, deltaY: 0 }), {
+    mode: 'third-person',
+    distance: 4.5,
+    modeChanged: false,
+  });
+});
+
+test('scroll zoom help entry exists in index.html and has EN/KO localization parity', async () => {
+  for (const key of ['help.keyWheel', 'help.kbZoom']) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en[${key}]`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko[${key}]`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en[${key}]`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko[${key}]`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en[${key}]`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in MESSAGES.ko[${key}]`);
+  }
+
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(
+    html,
+    /data-i18n="help\.groupCamera"[\s\S]*?<kbd data-i18n="help\.keyWheel">Wheel<\/kbd>[\s\S]*?data-i18n="help\.kbZoom"/,
+    'Expected Wheel zoom row inside the Camera & Photo help card in index.html',
   );
 });

@@ -270,6 +270,9 @@ const micTestLabel = get('mic-test-label');
 const micLevelMeter = get('mic-level-meter');
 const micLevelFill = get('mic-level-fill');
 const micTestStatus = get('mic-test-status');
+const voiceEchoCancellationInput = get('voice-echo-cancellation');
+const voiceNoiseSuppressionInput = get('voice-noise-suppression');
+const voiceAutoGainControlInput = get('voice-auto-gain-control');
 const speakerDeviceSelect = get('speaker-device');
 const speakerTestButton = get('speaker-test');
 const speakerUnsupported = get('speaker-unsupported');
@@ -382,6 +385,9 @@ const AUDIO_STORAGE_KEYS = {
   micMode: 'coco.micMode',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
+  echoCancellation: 'coco.voiceEchoCancellation',
+  noiseSuppression: 'coco.voiceNoiseSuppression',
+  autoGainControl: 'coco.voiceAutoGainControl',
 };
 
 function getLocalStorage() {
@@ -419,6 +425,10 @@ function parseSavedMicMode(raw) {
 }
 
 function parseSavedJoinMuted(raw) {
+  return raw !== 'false';
+}
+
+function parseSavedAudioProcessingFlag(raw) {
   return raw !== 'false';
 }
 
@@ -608,6 +618,11 @@ let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let savedJoinMuted = parseSavedJoinMuted(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
+let savedAudioProcessing = {
+  echoCancellation: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
+  noiseSuppression: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
+  autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
+};
 let voiceMuted = false;
 let voiceModulePromise = null;
 let voiceInitPromise = null;
@@ -1681,6 +1696,18 @@ function syncGraphicsControls() {
   if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
 }
 
+function syncAudioProcessingControls() {
+  if (voiceEchoCancellationInput) {
+    voiceEchoCancellationInput.checked = savedAudioProcessing.echoCancellation;
+  }
+  if (voiceNoiseSuppressionInput) {
+    voiceNoiseSuppressionInput.checked = savedAudioProcessing.noiseSuppression;
+  }
+  if (voiceAutoGainControlInput) {
+    voiceAutoGainControlInput.checked = savedAudioProcessing.autoGainControl;
+  }
+}
+
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 if (savedSpeakerDeviceId) {
   void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
@@ -1689,6 +1716,7 @@ void refreshOutputDevices();
 syncVolumeControls();
 syncCameraControls();
 syncGraphicsControls();
+syncAudioProcessingControls();
 updateMicHint();
 renderMicTestUI();
 renderSpeakerStatus();
@@ -2631,6 +2659,10 @@ function triggerInteraction() {
       return;
     }
     if (spot.kind === 'meeting') {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'meeting_slide', action: 'next', spotId: spot.id }));
+        return;
+      }
       const title = world.nextMeetingSlide();
       playBell();
       world.celebrate('meeting_slide', self.x, self.north, self.floor);
@@ -4364,6 +4396,9 @@ function arrive(packet, options = false) {
   world.setLocalPresence(self);
   world.setLocalQuietMode?.(quietMode);
   world.setLocalHandRaised?.(self.handRaised);
+  world.setMeetingSlide?.(
+    Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
+  );
   updateQuietModeUI();
   updateRaiseHandUI();
   afkTracker.start();
@@ -4707,6 +4742,7 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
       });
       voice.setVolume(voiceVolume);
       voice.setMode(savedMicMode);
+      void voice.setAudioProcessing(savedAudioProcessing);
       voice.setQuietMode(quietMode);
       voice.setBlockedPeers(blockedPeers);
       if (self) {
@@ -5019,6 +5055,40 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           world.triggerEmote(packet.id, packet.emote);
         }
         break;
+      case 'meeting_slide': {
+        if (!Number.isInteger(packet.slideIndex)) break;
+        const slide = world.setMeetingSlide?.(packet.slideIndex);
+        const spot =
+          (typeof packet.spotId === 'string'
+            ? spots.find((s) => s.id === packet.spotId && s.kind === 'meeting')
+            : null) ?? spots.find((s) => s.kind === 'meeting');
+        if (
+          self &&
+          spot &&
+          Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
+          Math.abs(self.floor - spot.floor) <= 2.4
+        ) {
+          playBell();
+          world.celebrate('meeting_slide', spot.x, spot.north, spot.floor);
+        }
+        if (packet.presenterId && blockedPeers.has(packet.presenterId)) break;
+        if (slide) {
+          const presenter =
+            typeof packet.presenterName === 'string' && packet.presenterName.trim()
+              ? packet.presenterName.trim()
+              : others.get(packet.presenterId)?.name || self?.name || '';
+          showToast(
+            t('toast.meetingTitle'),
+            t('toast.meetingSyncedDetail', {
+              presenter,
+              current: slide.index + 1,
+              total: slide.total,
+              title: slide.title,
+            }),
+          );
+        }
+        break;
+      }
       case 'chat_rate_limited':
         showChatStatus(packet.message || t('chat.rateLimited'));
         break;
@@ -5186,6 +5256,14 @@ function applyMicDeviceSelection(deviceId) {
   void voice?.setInputDevice(savedMicDeviceId);
 }
 
+function applyAudioProcessingChange(key, enabled) {
+  const nextValue = Boolean(enabled);
+  savedAudioProcessing = { ...savedAudioProcessing, [key]: nextValue };
+  writeStorage(AUDIO_STORAGE_KEYS[key], String(nextValue));
+  syncAudioProcessingControls();
+  void voice?.setAudioProcessing({ [key]: nextValue });
+}
+
 function setSpeakerTestButtonsState(playing) {
   const label = playing ? t('hud.speakerTestPlaying') : t('hud.speakerTest');
   for (const btn of [speakerTestButton, arrivalSpeakerTestButton]) {
@@ -5229,6 +5307,15 @@ arrivalMicDeviceSelect?.addEventListener('change', () => {
 });
 micTestToggle.addEventListener('click', () => {
   void voice?.toggleTest();
+});
+voiceEchoCancellationInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
+});
+voiceNoiseSuppressionInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
+});
+voiceAutoGainControlInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
 });
 arrivalMicTestToggle?.addEventListener('click', async () => {
   const controller = voice ?? (await ensurePrejoinVoice());
@@ -5443,18 +5530,27 @@ window.addEventListener(
   (event) => {
     if (
       !self ||
-      actionCandidates.length < 2 ||
+      event.ctrlKey ||
+      overlayManager.hasOpenOverlay() ||
       isControlsHelpOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
-    const now = performance.now();
-    if (now - lastWheelCycle < 120) return;
-    if (Math.abs(event.deltaY) < 4) return;
-    lastWheelCycle = now;
-    cycleAction(event.deltaY > 0 ? 1 : -1);
+    if (actionCandidates.length >= 2) {
+      const now = performance.now();
+      if (now - lastWheelCycle < 120) return;
+      if (Math.abs(event.deltaY) < 4) return;
+      lastWheelCycle = now;
+      cycleAction(event.deltaY > 0 ? 1 : -1);
+      return;
+    }
+    if (!world) return;
+    const zoomResult = world.adjustCameraZoom(event.deltaY, event.deltaMode);
+    if (zoomResult?.modeChanged) {
+      updateCameraUI();
+    }
   },
   { passive: true },
 );

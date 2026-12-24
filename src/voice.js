@@ -143,6 +143,11 @@ export function createVoice(
   let volume = 1;
   let selectedDeviceId = '';
   let selectedOutputDeviceId = '';
+  let audioProcessing = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
   let mode = 'toggle';
   let transmitting = false;
   let pttActive = false;
@@ -519,21 +524,37 @@ export function createVoice(
     showMic('off', message, messageKey);
   }
 
-  async function openStream({ echoCancelled = false } = {}) {
-    const baseAudio = echoCancelled ? { echoCancellation: true } : true;
-    if (!selectedDeviceId) return navigator.mediaDevices.getUserMedia({ audio: baseAudio });
-    const exactAudio = echoCancelled
-      ? {
-          ...baseAudio,
-          deviceId: { exact: selectedDeviceId },
+  async function openStream({
+    echoCancellation = true,
+    noiseSuppression = true,
+    autoGainControl = true,
+  } = {}) {
+    const processingConstraints = {
+      echoCancellation: Boolean(echoCancellation),
+      noiseSuppression: Boolean(noiseSuppression),
+      autoGainControl: Boolean(autoGainControl),
+    };
+    const openDefaultDevice = async () => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: processingConstraints });
+      } catch (error) {
+        if (error?.name === 'OverconstrainedError') {
+          return navigator.mediaDevices.getUserMedia({ audio: true });
         }
-      : { deviceId: { exact: selectedDeviceId } };
+        throw error;
+      }
+    };
+    if (!selectedDeviceId) return openDefaultDevice();
+    const exactAudio = {
+      ...processingConstraints,
+      deviceId: { exact: selectedDeviceId },
+    };
     try {
       return await navigator.mediaDevices.getUserMedia({ audio: exactAudio });
     } catch (error) {
       if (error?.name === 'OverconstrainedError' || error?.name === 'NotFoundError') {
         selectedDeviceId = '';
-        return navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+        return openDefaultDevice();
       }
       throw error;
     }
@@ -541,12 +562,12 @@ export function createVoice(
 
   async function setupCapturePipeline({
     attempt,
-    echoCancelled = false,
+    processing = audioProcessing,
     isCurrent,
     onTrackEnded,
     onMessage,
   }) {
-    const stream = await openStream({ echoCancelled });
+    const stream = await openStream(processing);
     if (!isCurrent()) {
       stopTracks(stream);
       return null;
@@ -586,7 +607,7 @@ export function createVoice(
     try {
       const pipeline = await setupCapturePipeline({
         attempt,
-        echoCancelled: true,
+        processing: audioProcessing,
         isCurrent: () => testCapture === attempt,
         onTrackEnded: () => stopTest(t('voice.disconnected'), 'voice.disconnected'),
         onMessage: (data) => {
@@ -650,6 +671,7 @@ export function createVoice(
     try {
       const pipeline = await setupCapturePipeline({
         attempt,
+        processing: audioProcessing,
         isCurrent: () => capture === attempt,
         onTrackEnded: () => stop(t('voice.disconnected'), 'voice.disconnected'),
         onMessage: (data) => {
@@ -774,6 +796,40 @@ export function createVoice(
     }
   }
 
+  async function setAudioProcessing(next = {}) {
+    if (!next || typeof next !== 'object') return { ...audioProcessing };
+    const updated = {
+      echoCancellation:
+        typeof next.echoCancellation === 'boolean'
+          ? next.echoCancellation
+          : audioProcessing.echoCancellation,
+      noiseSuppression:
+        typeof next.noiseSuppression === 'boolean'
+          ? next.noiseSuppression
+          : audioProcessing.noiseSuppression,
+      autoGainControl:
+        typeof next.autoGainControl === 'boolean'
+          ? next.autoGainControl
+          : audioProcessing.autoGainControl,
+    };
+    const changed =
+      updated.echoCancellation !== audioProcessing.echoCancellation ||
+      updated.noiseSuppression !== audioProcessing.noiseSuppression ||
+      updated.autoGainControl !== audioProcessing.autoGainControl;
+    if (!changed) return { ...audioProcessing };
+    audioProcessing = updated;
+    if (capture) {
+      const wasPttActive = pttActive;
+      stop();
+      pttActive = wasPttActive;
+      await startCapture();
+    } else if (testCapture) {
+      stopTest();
+      await startTest();
+    }
+    return { ...audioProcessing };
+  }
+
   function receive(data) {
     if (quietMode) return;
     if (data.byteLength !== VOICE_HEADER_BYTES + VOICE_SAMPLES) return;
@@ -840,6 +896,19 @@ export function createVoice(
     setVolume,
     listInputDevices,
     setInputDevice,
+    setAudioProcessing,
+    get echoCancellation() {
+      return audioProcessing.echoCancellation;
+    },
+    get noiseSuppression() {
+      return audioProcessing.noiseSuppression;
+    },
+    get autoGainControl() {
+      return audioProcessing.autoGainControl;
+    },
+    get audioProcessing() {
+      return { ...audioProcessing };
+    },
     listOutputDevices,
     setOutputDevice,
     startTest,
