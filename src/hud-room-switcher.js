@@ -1,12 +1,12 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
+import { setRoomSlugErrorState } from './field-error.js';
 import { t } from './i18n-core.js';
 import {
   closeRoomSocketGracefully,
-  createRoomChipReconciler,
   deriveRoomOccupancySnapshot,
   openRoomWebSocket,
-  setRoomSlugErrorState,
-} from './room-switcher.js';
+} from './room-occupancy.js';
+import { createRoomChipReconciler } from './room-switcher.js';
 
 export function createHudRoomSwitcherController({
   switcherEl,

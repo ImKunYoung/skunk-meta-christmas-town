@@ -454,19 +454,19 @@ test('populateChatLine invokes onReplyUnavailable for blocked and offline sender
 });
 
 test('startDirectMessage displays localized #chat-status and announces politely for departed, blocked, and Quiet Mode peers', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const showStatusMatch = mainSrc.match(/function showChatStatus\([\s\S]*?\n\}/);
-  const getMsgMatch = mainSrc.match(/function getUnavailableDmMessage\([\s\S]*?\n\}/);
-  const reportMatch = mainSrc.match(/function reportUnavailableDm\([\s\S]*?\n\}/);
-  const startDmMatch = mainSrc.match(/function startDirectMessage\(id\) \{[\s\S]*?\n\}/);
-  const sayMatch = mainSrc.match(/function say\([\s\S]*?\n\}/);
+  const showStatusMatch = hudSrc.match(/function showChatStatus\([\s\S]*?\n {2}\}/);
+  const getMsgMatch = hudSrc.match(/function getUnavailableDmMessage\([\s\S]*?\n {2}\}/);
+  const reportMatch = hudSrc.match(/function reportUnavailableDm\([\s\S]*?\n {2}\}/);
+  const startDmMatch = hudSrc.match(/function startDirectMessage\(id\) \{[\s\S]*?\n {2}\}/);
+  const sayMatch = hudSrc.match(/function say\([\s\S]*?\n {2}\}/);
 
-  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/main.js');
-  assert.ok(getMsgMatch, 'Expected getUnavailableDmMessage() in src/main.js');
-  assert.ok(reportMatch, 'Expected reportUnavailableDm() in src/main.js');
-  assert.ok(startDmMatch, 'Expected startDirectMessage(id) in src/main.js');
-  assert.ok(sayMatch, 'Expected say() in src/main.js');
+  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/hud-session.js');
+  assert.ok(getMsgMatch, 'Expected getUnavailableDmMessage() in src/hud-session.js');
+  assert.ok(reportMatch, 'Expected reportUnavailableDm() in src/hud-session.js');
+  assert.ok(startDmMatch, 'Expected startDirectMessage(id) in src/hud-session.js');
+  assert.ok(sayMatch, 'Expected say() in src/hud-session.js');
   assert.match(
     sayMatch[0],
     /onReplyUnavailable:\s*\(reason,\s*info\)\s*=>\s*reportUnavailableDm\(reason,\s*info\?\.name \?\? name\)/,
@@ -918,22 +918,22 @@ test('populateChatLine reuses prebuilt mentionNames without iterating others', (
   assert.equal(mentions[1].dataset.mentionSelf, 'false');
 });
 
-test('src/main.js caches sorted mention names and invalidates cache on self/others mutations', () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const invalidateMatch = mainSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n\}/);
-  const getMatch = mainSrc.match(/function getMentionNames\([\s\S]*?\n\}/);
-  assert.ok(invalidateMatch, 'Expected invalidateMentionNamesCache() in src/main.js');
-  assert.ok(getMatch, 'Expected getMentionNames() in src/main.js');
+test('src/hud-session.js caches sorted mention names and invalidates cache on self/others mutations', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const invalidateMatch = hudSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n {2}\}/);
+  const getMatch = hudSrc.match(/function getMentionNames\([\s\S]*?\n {2}\}/);
+  assert.ok(invalidateMatch, 'Expected invalidateMentionNamesCache() in src/hud-session.js');
+  assert.ok(getMatch, 'Expected getMentionNames() in src/hud-session.js');
 
   // Verify all roster/self mutation sites invalidate the cache
-  assert.match(mainSrc, /others\.clear\(\);\s*\n\s*invalidateMentionNamesCache\(\);/);
+  assert.match(hudSrc, /others\.clear\(\);\s*\n\s*invalidateMentionNamesCache\(\);/);
   assert.match(
-    mainSrc,
+    hudSrc,
     /others\.set\(joinedPlayer\.id, joinedPlayer\);\s*\n\s*invalidateMentionNamesCache\(\);/,
   );
-  assert.match(mainSrc, /others\.delete\(packet\.id\);\s*\n\s*invalidateMentionNamesCache\(\);/);
+  assert.match(hudSrc, /others\.delete\(packet\.id\);\s*\n\s*invalidateMentionNamesCache\(\);/);
   assert.match(
-    mainSrc,
+    hudSrc,
     /self = undefined;\s*\n\s*chatHistoryEpoch \+= 1;\s*\n\s*invalidateMentionNamesCache\(\);/,
   );
 
@@ -970,12 +970,12 @@ test('src/main.js caches sorted mention names and invalidates cache on self/othe
 });
 
 test('replayChatHistory batches 30 rows into one fragment append, one scrollHeight read, and handles async/epoch/fallback edge cases', async () => {
-  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const keyMatch = mainSrc.match(/function chatMessageKey\([\s\S]*?\n\}/);
-  const invalidateMatch = mainSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n\}/);
-  const getMatch = mainSrc.match(/function getMentionNames\([\s\S]*?\n\}/);
-  const ctxMatch = mainSrc.match(/function makeChatCtx\([\s\S]*?\n\}/);
-  const replayMatch = mainSrc.match(/function replayChatHistory\([\s\S]*?\n\}/);
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const keyMatch = hudSrc.match(/function chatMessageKey\([\s\S]*?\n {2}\}/);
+  const invalidateMatch = hudSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n {2}\}/);
+  const getMatch = hudSrc.match(/function getMentionNames\([\s\S]*?\n {2}\}/);
+  const ctxMatch = hudSrc.match(/function makeChatCtx\([\s\S]*?\n {2}\}/);
+  const replayMatch = hudSrc.match(/function replayChatHistory\([\s\S]*?\n {2}\}/);
   assert.ok(keyMatch && invalidateMatch && getMatch && ctxMatch && replayMatch);
   const replaySrc = `${keyMatch[0]}\n${invalidateMatch[0]}\n${getMatch[0]}\n${ctxMatch[0]}\n${replayMatch[0]}`;
 

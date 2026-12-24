@@ -879,44 +879,44 @@ test('index.html data-i18n* attributes resolve in EN/KO and cover all static HUD
 
 test('guarded HUD source files do not regress to hardcoded English or mixed-language copy', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [mainSrc, transitSrc, voiceSrc, districtMapSrc] = await Promise.all([
+  const [mainSrc, hudSrc, transitSrc, voiceSrc, districtMapSrc] = await Promise.all([
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/transit.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/voice.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/district-map.js', import.meta.url), 'utf8'),
   ]);
 
+  const forbiddenMainPatterns = [
+    "'Pause motion'",
+    "'Resume motion'",
+    "'Tap pad'",
+    "'Joystick'",
+    "'Invite link copied'",
+    "'Copy room URL'",
+    "'Waypoint reached'",
+    "'Muted locally'",
+    "'same level'",
+    "'Exploring district'",
+    'Stop requested · 하차',
+    'Stop request canceled · 하차',
+    'At platform · 승강장',
+    'Riding transit · 탑승',
+    'Reduced motion · 모션 감소 중',
+    "'the next station'",
+    'Press [E] to go directly to',
+    'station: dest.name',
+    'Request stop · Next:',
+    'Microphone paused while reconnecting.',
+    'Microphone unavailable while reconnecting.',
+    'Reconnected at Marigold Bridge',
+    'Unable to reconnect to the district.',
+    'micStatus.textContent ===',
+  ];
+
   const forbiddenByFile = [
-    [
-      'src/main.js',
-      mainSrc,
-      [
-        "'Pause motion'",
-        "'Resume motion'",
-        "'Tap pad'",
-        "'Joystick'",
-        "'Invite link copied'",
-        "'Copy room URL'",
-        "'Waypoint reached'",
-        "'Muted locally'",
-        "'same level'",
-        "'Exploring district'",
-        'Stop requested · 하차',
-        'Stop request canceled · 하차',
-        'At platform · 승강장',
-        'Riding transit · 탑승',
-        'Reduced motion · 모션 감소 중',
-        "'the next station'",
-        'Press [E] to go directly to',
-        'station: dest.name',
-        'Request stop · Next:',
-        'Microphone paused while reconnecting.',
-        'Microphone unavailable while reconnecting.',
-        'Reconnected at Marigold Bridge',
-        'Unable to reconnect to the district.',
-        'micStatus.textContent ===',
-      ],
-    ],
+    ['src/main.js', mainSrc, forbiddenMainPatterns],
+    ['src/hud-session.js', hudSrc, forbiddenMainPatterns],
     ['src/transit.js', transitSrc, ['Next trolley in ', 'Arrives in ']],
     [
       'src/voice.js',
@@ -956,39 +956,42 @@ test('guarded HUD source files do not regress to hardcoded English or mixed-lang
     'applyLocale() must update [data-i18n-title] attributes',
   );
   assert.ok(
-    mainSrc.includes('districtMap?.refreshLocale?.()'),
-    'applyLocale() must refresh districtMap locale state',
+    hudSrc.includes('districtMap?.refreshLocale?.()'),
+    'applyHudLocale() must refresh districtMap locale state',
   );
   const applyLocaleMatch = mainSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n\}/);
   assert.ok(applyLocaleMatch, 'expected applyLocale() function in src/main.js');
   const applyLocaleBody = applyLocaleMatch[0];
   assert.equal(
-    (applyLocaleBody.match(/districtMap\?\.refreshLocale\?\.\(\)/g) ?? []).length,
-    1,
-    'applyLocale() must call districtMap?.refreshLocale?.() exactly once',
-  );
-  assert.equal(
     (applyLocaleBody.match(/\bupdateMotionButton\(\)/g) ?? []).length,
     1,
     'applyLocale() must call updateMotionButton() exactly once',
   );
+  const applyHudLocaleMatch = hudSrc.match(/function applyHudLocale\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(applyHudLocaleMatch, 'expected applyHudLocale() function in src/hud-session.js');
+  const applyHudLocaleBody = applyHudLocaleMatch[0];
+  assert.equal(
+    (applyHudLocaleBody.match(/districtMap\?\.refreshLocale\?\.\(\)/g) ?? []).length,
+    1,
+    'applyHudLocale() must call districtMap?.refreshLocale?.() exactly once',
+  );
   assert.ok(
-    applyLocaleBody.includes('updatePresence({ syncMap: false })'),
+    applyHudLocaleBody.includes('updatePresence({ syncMap: false })'),
     'applyLocale() must call updatePresence({ syncMap: false }) so refreshLocale() owns visitor sync',
   );
   assert.ok(
-    !mainSrc.includes('nameEl: name'),
+    !hudSrc.includes('nameEl: name'),
     'visitorRow() must store the nameEl DOM element, not global window.name',
   );
   assert.ok(
-    mainSrc.includes("t('toast.disembarkTitle', { station: localizeStation(dest) })"),
+    hudSrc.includes("t('toast.disembarkTitle', { station: localizeStation(dest) })"),
     'disembarkRider() must localize dest via localizeStation(dest)',
   );
   assert.ok(
-    mainSrc.includes("t('toast.reducedMotionTitle')") &&
-      mainSrc.includes('characterShortcutsEnabled && !coarsePointer.matches') &&
-      mainSrc.includes("'toast.reducedMotionTransitDetail'") &&
-      mainSrc.includes("'toast.reducedMotionTransitPromptDetail'"),
+    hudSrc.includes("t('toast.reducedMotionTitle')") &&
+      hudSrc.includes('characterShortcutsEnabled && !coarsePointer.matches') &&
+      hudSrc.includes("'toast.reducedMotionTransitDetail'") &&
+      hudSrc.includes("'toast.reducedMotionTransitPromptDetail'"),
     'reduced-motion transit toast must localize title/detail and gate [E] hint on shortcuts + pointer',
   );
 });

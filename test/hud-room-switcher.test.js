@@ -7,6 +7,7 @@ import { createReconnectController } from '../src/reconnect.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const hudRoomSwitcherSrc = fs.readFileSync(
   new URL('../src/hud-room-switcher.js', import.meta.url),
   'utf8',
@@ -142,11 +143,11 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
   assert.match(indexHtml, /id="hud-room-status"[^>]*role="status"/);
 });
 
-test('src/main.js registers room-switcher overlay, gates occupancy polling, and promotes switched room sockets', () => {
-  assert.match(mainSrc, /overlayManager\.register\('room-switcher'/);
+test('src/hud-session.js registers room-switcher overlay, src/main.js gates occupancy polling, and src/hud-session.js promotes switched room sockets', () => {
+  assert.match(hudSrc, /overlayManager\.register\('room-switcher'/);
   assert.match(mainSrc, /function shouldPollRoomOccupancy\(\)/);
-  assert.match(mainSrc, /function promoteRoomSocket\(/);
-  assert.match(mainSrc, /voice\.rebind\(connection\)/);
+  assert.match(hudSrc, /function promoteRoomSocket\(/);
+  assert.match(hudSrc, /rebind\(connection\)/);
   assert.match(hudRoomSwitcherSrc, /function switchRoom\(nextRoomId/);
 });
 
@@ -534,25 +535,25 @@ test('failed or canceled room switches resume reconnect backoff only when primar
   }
 });
 
-test('src/main.js wires onSwitchFailed reconnect recovery, preserves status, and clears blockedPeers on room switch', () => {
+test('src/hud-session.js wires onSwitchFailed reconnect recovery, preserves status, and clears blockedPeers on room switch', () => {
   // Requirement 2: onSwitchFailed wiring and intentional teardown guard
   assert.match(
-    mainSrc,
+    hudSrc,
     /onSwitchFailed:\s*\(\)\s*=>\s*\{\s*if\s*\(self && \(!socket \|\| socket\.readyState !== WebSocket\.OPEN\)\)\s*\{\s*reconnect\.handleDisconnect\(\);/,
   );
   assert.match(
-    mainSrc,
+    hudSrc,
     /function disconnectSocket\(sendLeave = false\)\s*\{\s*hudRoomController\?\.cancelPendingSwitch\(\{ notifyFailure: false \}\);/,
   );
 
   // Extract arrive() body to assert room-switch status preservation and blockedPeers cleanup
-  const arriveStart = mainSrc.indexOf('function arrive(packet, options = false)');
-  const arriveEnd = mainSrc.indexOf('function disconnectSocket(', arriveStart);
+  const arriveStart = hudSrc.indexOf('function arrive(packet, options = false)');
+  const arriveEnd = hudSrc.indexOf('function disconnectSocket(', arriveStart);
   assert.ok(
     arriveStart !== -1 && arriveEnd > arriveStart,
-    'Could not locate arrive() in src/main.js',
+    'Could not locate arrive() in src/hud-session.js',
   );
-  const arriveSrc = mainSrc.slice(arriveStart, arriveEnd);
+  const arriveSrc = hudSrc.slice(arriveStart, arriveEnd);
 
   // Requirements 3 & 4: capture preservedStatus, restore status with afk: false, update UI, and send status packet
   assert.match(
@@ -574,7 +575,7 @@ test('src/main.js wires onSwitchFailed reconnect recovery, preserves status, and
   // Requirement 5: unconditional blockedPeers.clear() before packet.blockedIds, update voice, zero block_peer sends
   const clearIdx = arriveSrc.indexOf('blockedPeers.clear();');
   const blockedIdsIdx = arriveSrc.indexOf('if (Array.isArray(packet.blockedIds))');
-  const voiceBlockedIdx = arriveSrc.indexOf('voice?.setBlockedPeers?.(blockedPeers);');
+  const voiceBlockedIdx = arriveSrc.indexOf('setBlockedPeers?.(blockedPeers);');
   assert.ok(clearIdx !== -1, 'arrive() must clear blockedPeers');
   assert.ok(
     blockedIdsIdx > clearIdx,

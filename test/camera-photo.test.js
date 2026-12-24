@@ -119,10 +119,10 @@ test('world.js captures frames synchronously without enabling preserveDrawingBuf
   assert.ok(worldSrc.includes('canvas.toBlob'), 'captureFrame must use canvas.toBlob');
 });
 
-test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape overlay priority in main.js', async () => {
-  const [css, mainSrc] = await Promise.all([
+test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape overlay priority in hud-session.js', async () => {
+  const [css, hudSrc] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
-    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
   ]);
 
   const photoHideBlock = css.match(
@@ -136,15 +136,15 @@ test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape
   );
 
   assert.match(
-    mainSrc,
+    hudSrc,
     /createShortcutDispatcher\(\{[\s\S]*?isPhotoMode:\s*\(\)\s*=>\s*photoMode\b/,
-    'createShortcutDispatcher in main.js must receive isPhotoMode getter',
+    'createShortcutDispatcher in hud-session.js must receive isPhotoMode getter',
   );
 
-  const escapeBlock = mainSrc.match(
+  const escapeBlock = hudSrc.match(
     /if\s*\(\s*event\.key\s*===\s*'Escape'\s*&&\s*photoMode\s*\)\s*\{[\s\S]*?setPhotoMode\(false[\s\S]*?return\s+true;\s*\}/,
   );
-  assert.ok(escapeBlock, 'Expected Escape photoMode handler in main.js');
+  assert.ok(escapeBlock, 'Expected Escape photoMode handler in hud-session.js');
   const overlayIdx = escapeBlock[0].indexOf('overlayManager.handleEscape()');
   const exitIdx = escapeBlock[0].indexOf('setPhotoMode(false');
   assert.ok(overlayIdx !== -1, 'Escape photoMode handler must call overlayManager.handleEscape()');
@@ -168,9 +168,9 @@ test('clampPhotoFov clamps values to [30, 85] and world/main reset FOV on Photo 
   assert.equal(clampPhotoFov(Number.NaN), 65);
   assert.equal(clampPhotoFov('invalid'), 65);
 
-  const [worldSrc, mainSrc] = await Promise.all([
+  const [worldSrc, hudSrc] = await Promise.all([
     readFile(new URL('../src/world.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
   ]);
 
   assert.ok(worldSrc.includes('setPhotoFov(fov)'), 'world API must expose setPhotoFov(fov)');
@@ -181,7 +181,7 @@ test('clampPhotoFov clamps values to [30, 85] and world/main reset FOV on Photo 
     'world.frame() must apply photoFov override when active',
   );
   assert.match(
-    mainSrc,
+    hudSrc,
     /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?if\s*\(!photoMode\)\s*\{[\s\S]*?world\?\.resetPhotoFov\?\.\(\)/,
     'photoModeController onStateChange must call world.resetPhotoFov() when Photo Mode closes',
   );
@@ -327,13 +327,13 @@ test('world.js wires damped camera zoom while preserving clipCameraSegment and f
   );
 });
 
-test('main.js wheel listener preserves cycleAction priority and routes open-world scroll to camera zoom', async () => {
-  const mainSrc = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+test('hud-session.js wheel listener preserves cycleAction priority and routes open-world scroll to camera zoom', async () => {
+  const hudSrc = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
-  const wheelBlock = mainSrc.match(
+  const wheelBlock = hudSrc.match(
     /window\.addEventListener\(\s*'wheel'\s*,\s*\(event\)\s*=>\s*\{[\s\S]*?\}\s*,\s*\{\s*passive:\s*true\s*\}\s*,?\s*\);/,
   );
-  assert.ok(wheelBlock, 'Expected passive wheel listener in src/main.js');
+  assert.ok(wheelBlock, 'Expected passive wheel listener in src/hud-session.js');
   const handler = wheelBlock[0];
 
   assert.match(

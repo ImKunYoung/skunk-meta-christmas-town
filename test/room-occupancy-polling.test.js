@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function extractSlice(source, startMarker, endMarker) {
   const start = source.indexOf(startMarker);
@@ -11,6 +12,18 @@ function extractSlice(source, startMarker, endMarker) {
   const end = source.indexOf(endMarker, start);
   assert.ok(end > start, `Could not find end marker: ${endMarker}`);
   return source.slice(start, end);
+}
+
+function extractVisibilityListener(source, label) {
+  const start = source.indexOf("document.addEventListener('visibilitychange'");
+  assert.notEqual(start, -1, `Could not find visibilitychange listener in ${label}`);
+  const tail = source.slice(start);
+  const endMatch = tail.match(/\n[ \t]*\}\);/);
+  assert.ok(
+    endMatch && endMatch.index !== undefined,
+    `Could not find end of visibilitychange listener in ${label}`,
+  );
+  return tail.slice(0, endMatch.index + endMatch[0].length);
 }
 
 function createPollingHarness({
@@ -21,21 +34,14 @@ function createPollingHarness({
   hudRoomSwitcherOpen = false,
   fetchImpl,
 } = {}) {
-  const stateSection = extractSlice(
-    mainSrc,
-    'let roomSummary = null;',
-    'let rosterRefreshTimer = null;',
-  );
+  const stateSection = extractSlice(mainSrc, 'let roomSummary = null;', 'let entryStatusKey =');
   const pollingSection = extractSlice(
     mainSrc,
     'function shouldPollRoomOccupancy()',
     'function resolveInvitePreview(',
   );
-  const visibilityStart = mainSrc.indexOf("document.addEventListener('visibilitychange'");
-  assert.notEqual(visibilityStart, -1, 'Could not find visibilitychange listener in src/main.js');
-  const visibilityEnd = mainSrc.indexOf('\n});', visibilityStart);
-  assert.ok(visibilityEnd > visibilityStart, 'Could not find end of visibilitychange listener');
-  const visibilitySection = mainSrc.slice(visibilityStart, visibilityEnd + 4);
+  const mainVisibilitySection = extractVisibilityListener(mainSrc, 'src/main.js');
+  const hudVisibilitySection = extractVisibilityListener(hudSrc, 'src/hud-session.js');
 
   const listeners = new Map();
   let nextTimerId = 1;
@@ -58,12 +64,19 @@ function createPollingHarness({
     },
   };
 
+  const hudRoomSwitcher = { open: hudRoomSwitcherOpen };
+  const hudSession = {
+    hasSelf: () => Boolean(self),
+    isHudRoomSwitcherOpen: () => Boolean(hudRoomSwitcher.open),
+  };
+
   const sandbox = {
     document: doc,
     self,
     arrival: { hidden: arrivalHidden },
     hud: { hidden: hudHidden },
-    hudRoomSwitcher: { open: hudRoomSwitcherOpen },
+    hudRoomSwitcher,
+    hudSession,
     roomChipReconciler: { render() {} },
     ensureRoomChipReconciler: async () => null,
     renderRoomOccupancy: () => {
@@ -92,7 +105,8 @@ function createPollingHarness({
   const script = `
     ${stateSection}
     ${pollingSection}
-    ${visibilitySection}
+    ${mainVisibilitySection}
+    ${hudVisibilitySection}
     globalThis.__api = {
       shouldPollRoomOccupancy,
       fetchRoomOccupancy,
