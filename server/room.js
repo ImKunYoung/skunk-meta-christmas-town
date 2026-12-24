@@ -57,6 +57,8 @@ const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
+const TYPING_INTERVAL = 400;
+const TYPING_BURST = 4;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const SIT_MOVE_TOLERANCE = 0.05;
@@ -583,10 +585,59 @@ export function attachRoom(http, publicOrigin, options = {}) {
       globalResumeSessions.delete(token);
     }
 
+    function findPeerById(targetId) {
+      if (!targetId) return null;
+      for (const [candidateSocket, candidatePeer] of players) {
+        if (candidatePeer.player.id === targetId) {
+          return { socket: candidateSocket, peer: candidatePeer };
+        }
+      }
+      return null;
+    }
+
+    function clearPeerTyping(socket, peer) {
+      if (!peer.typing) return;
+      const prevTo = peer.typingTo;
+      peer.typing = false;
+      peer.typingTo = null;
+      if (prevTo) {
+        const target = findPeerById(prevTo);
+        if (
+          target &&
+          target.socket.readyState === WebSocket.OPEN &&
+          !target.peer.player.quietMode &&
+          !target.peer.blockedIds.has(peer.player.id)
+        ) {
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'typing',
+              id: peer.player.id,
+              name: peer.player.name,
+              typing: false,
+              dm: true,
+              to: target.peer.player.id,
+            }),
+          );
+        }
+        return;
+      }
+      broadcast(
+        {
+          type: 'typing',
+          id: peer.player.id,
+          name: peer.player.name,
+          typing: false,
+        },
+        socket,
+      );
+    }
+
     function remove(socket, { explicitLeave = false } = {}) {
       clearDirtyMove(socket);
       const peer = players.get(socket);
       if (!peer) return;
+      clearPeerTyping(socket, peer);
       players.delete(socket);
       if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
@@ -669,11 +720,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
         mic: false,
+        typing: false,
+        typingTo: null,
         riding: null,
       });
       socketToRoom.set(socket, instance);
@@ -1204,6 +1258,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             return;
           }
           peer.chatAt = now;
+          clearPeerTyping(socket, peer);
           const payload = JSON.stringify({
             type: 'chat',
             id: peer.player.id,
@@ -1220,6 +1275,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           return;
         }
         peer.chatAt = now;
+        clearPeerTyping(socket, peer);
+        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
         const entry = {
           id: peer.player.id,
           name: peer.player.name,
@@ -1227,11 +1284,73 @@ export function attachRoom(http, publicOrigin, options = {}) {
           text: line,
           ts: Date.now(),
         };
+        if (scope === 'nearby') {
+          const payload = JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' });
+          send(socket, payload);
+          for (const [target, listener] of players) {
+            if (
+              target === socket ||
+              target.readyState !== WebSocket.OPEN ||
+              listener.player.quietMode ||
+              listener.blockedIds.has(peer.player.id)
+            )
+              continue;
+            const volume = voiceVolume(
+              peer.player,
+              listener.player,
+              peer.player.floor - listener.player.floor,
+            );
+            if (volume > 0) send(target, payload);
+          }
+          return;
+        }
         chatHistory.push(entry);
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
           chatHistory.shift();
         }
         broadcast({ type: 'chat', ...entry });
+      }
+      if (message.type === 'typing' && typeof message.typing === 'boolean') {
+        if (!consumeToken(peer.rateLimits.typing)) return;
+        const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
+        if (hasTarget) {
+          const targetId = typeof message.to === 'string' ? message.to.trim() : '';
+          if (!targetId || targetId === peer.player.id) return;
+          const target = findPeerById(targetId);
+          if (!target || target.socket.readyState !== WebSocket.OPEN) return;
+          if (target.peer.player.quietMode || target.peer.blockedIds.has(peer.player.id)) return;
+          if (peer.typing && peer.typingTo !== targetId) {
+            clearPeerTyping(socket, peer);
+          }
+          peer.typing = message.typing;
+          peer.typingTo = message.typing ? targetId : null;
+          send(
+            target.socket,
+            JSON.stringify({
+              type: 'typing',
+              id: peer.player.id,
+              name: peer.player.name,
+              typing: message.typing,
+              dm: true,
+              to: target.peer.player.id,
+            }),
+          );
+          return;
+        }
+        if (peer.typing && peer.typingTo !== null) {
+          clearPeerTyping(socket, peer);
+        }
+        peer.typing = message.typing;
+        peer.typingTo = null;
+        broadcast(
+          {
+            type: 'typing',
+            id: peer.player.id,
+            name: peer.player.name,
+            typing: message.typing,
+          },
+          socket,
+        );
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;

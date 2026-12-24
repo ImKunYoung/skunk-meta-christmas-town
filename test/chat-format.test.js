@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  CHAT_MAX_LENGTH,
+  CHAT_SCROLL_BOTTOM_THRESHOLD,
+  CURATED_EMOJIS,
+  createTypingTracker,
+  formatTypingIndicator,
+  insertEmojiAtCursor,
+  isChatNearBottom,
   populateChatLine,
   refreshChatLogLocale,
   renderChatTokens,
+  shouldAutoScrollChat,
+  TYPING_EXPIRE_MS,
   tokenizeChatText,
 } from '../src/chat-format.js';
 
@@ -286,4 +295,139 @@ test('populateChatLine renders incoming DM with clickable author, Reply button, 
   assert.equal(replyBtns[0].textContent, '답장');
   assert.equal(replyBtns[0].attributes['aria-label'], 'Elena에게 답장');
   assert.equal(authorBtns[0].attributes['aria-label'], 'Elena에게 답장');
+});
+
+test('populateChatLine renders Nearby badge and row styling, and refreshChatLogLocale updates Nearby badge', () => {
+  const doc = createFakeDocument();
+  const chatLog = doc.createElement('ol');
+  const line = doc.createElement('li');
+  chatLog.append(line);
+
+  const enDict = { 'chat.nearbyBadge': 'Nearby' };
+  const koDict = { 'chat.nearbyBadge': '주변' };
+  const makeT = (dict) => (key) => dict[key] ?? key;
+
+  populateChatLine(
+    line,
+    {
+      id: 'peer-2',
+      name: 'Elena',
+      color: '#4ad8c8',
+      text: 'Check https://coco.plaza',
+      timestamp: 1_700_000_000_000,
+      scope: 'nearby',
+      isRemoteLive: true,
+    },
+    {
+      selfId: 'self-1',
+      selfName: 'Alex',
+      others: new Map(),
+      blockedPeers: new Set(),
+      t: makeT(enDict),
+      formatChatTime: (_ts, locale = 'en') => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+      doc,
+    },
+  );
+
+  assert.equal(line.dataset.scope, 'nearby');
+  assert.equal(line.dataset.dm, undefined);
+  assert.match(line.className, /\bchat-nearby\b/);
+  const badges = chatLog.querySelectorAll('.chat-nearby-badge');
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].textContent, 'Nearby');
+
+  refreshChatLogLocale(chatLog, {
+    t: makeT(koDict),
+    formatChatTime: (_ts, locale) => (locale === 'ko' ? '오후 1:00' : '1:00 PM'),
+    locale: 'ko',
+  });
+  assert.equal(badges[0].textContent, '주변');
+});
+
+test('isChatNearBottom and shouldAutoScrollChat hold scroll position beyond 24px threshold', () => {
+  assert.equal(CHAT_SCROLL_BOTTOM_THRESHOLD, 24);
+  assert.equal(isChatNearBottom({ scrollHeight: 400, scrollTop: 300, clientHeight: 100 }), true);
+  assert.equal(isChatNearBottom({ scrollHeight: 400, scrollTop: 276, clientHeight: 100 }), true);
+  assert.equal(isChatNearBottom({ scrollHeight: 400, scrollTop: 275, clientHeight: 100 }), false);
+
+  assert.equal(
+    shouldAutoScrollChat({ isNearBottom: false, isSelf: false, fromHistory: false }),
+    false,
+  );
+  assert.equal(
+    shouldAutoScrollChat({ isNearBottom: true, isSelf: false, fromHistory: false }),
+    true,
+  );
+  assert.equal(
+    shouldAutoScrollChat({ isNearBottom: false, isSelf: true, fromHistory: false }),
+    true,
+  );
+  assert.equal(
+    shouldAutoScrollChat({ isNearBottom: false, isSelf: false, fromHistory: true }),
+    true,
+  );
+});
+
+test('insertEmojiAtCursor inserts curated emojis at selection and enforces 280-character limit', () => {
+  assert.equal(CURATED_EMOJIS.length, 12);
+  assert.equal(CHAT_MAX_LENGTH, 280);
+
+  const mid = insertEmojiAtCursor('Hello plaza', '🎉', 5, 5);
+  assert.equal(mid.inserted, true);
+  assert.equal(mid.value, 'Hello🎉 plaza');
+  assert.equal(mid.cursor, 5 + '🎉'.length);
+
+  const replaced = insertEmojiAtCursor('Hello world', '👋', 6, 11);
+  assert.equal(replaced.inserted, true);
+  assert.equal(replaced.value, 'Hello 👋');
+  assert.equal(replaced.cursor, 6 + '👋'.length);
+
+  const atLimit = 'a'.repeat(279);
+  const blocked = insertEmojiAtCursor(atLimit, '🎉', 279, 279, 280);
+  assert.equal(blocked.inserted, false);
+  assert.equal(blocked.value, atLimit);
+  assert.equal(blocked.cursor, 279);
+
+  const exactFit = insertEmojiAtCursor('a'.repeat(278), '🎉', 278, 278, 280);
+  assert.equal(exactFit.inserted, true);
+  assert.equal(exactFit.value.length, 280);
+});
+
+test('createTypingTracker expires entries after 4 seconds and formats room/DM indicators', () => {
+  assert.equal(TYPING_EXPIRE_MS, 4000);
+  let clock = 10_000;
+  const tracker = createTypingTracker({ expireMs: TYPING_EXPIRE_MS, now: () => clock });
+  const dict = {
+    'chat.typingSingle': '{name} is typing…',
+    'chat.typingSingleDm': '{name} is typing a DM…',
+    'chat.typingTwo': '{first} and {second} are typing…',
+    'chat.typingMany': '{first} and {count} others are typing…',
+  };
+  const t = (key, vars = {}) =>
+    (dict[key] ?? key)
+      .replace('{name}', vars.name ?? '')
+      .replace('{first}', vars.first ?? '')
+      .replace('{second}', vars.second ?? '')
+      .replace('{count}', String(vars.count ?? ''));
+
+  tracker.setTyping('p1', 'Elena');
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena is typing…');
+
+  tracker.setTyping('p1', 'Elena', { dm: true });
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena is typing a DM…');
+
+  clock += 1000;
+  tracker.setTyping('p2', 'Mateo');
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena and Mateo are typing…');
+
+  tracker.setTyping('p3', 'Sofia');
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena and 2 others are typing…');
+
+  // After 3000ms more (total 4000ms for Elena), Elena expires while Mateo & Sofia remain
+  clock += 3000;
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Mateo and Sofia are typing…');
+
+  // After 1000ms more, Mateo & Sofia also expire
+  clock += 1000;
+  assert.equal(formatTypingIndicator(tracker.getActive(), t), '');
 });
