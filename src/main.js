@@ -5219,18 +5219,27 @@ window.addEventListener(
   (event) => {
     if (
       !self ||
-      actionCandidates.length < 2 ||
+      event.ctrlKey ||
+      overlayManager.hasOpenOverlay() ||
       isControlsHelpOpen() ||
       districtMap?.isOpen() ||
       pendingMapOpen !== null
     )
       return;
     if (event.target instanceof Node && chatLog.contains(event.target)) return;
-    const now = performance.now();
-    if (now - lastWheelCycle < 120) return;
-    if (Math.abs(event.deltaY) < 4) return;
-    lastWheelCycle = now;
-    cycleAction(event.deltaY > 0 ? 1 : -1);
+    if (actionCandidates.length >= 2) {
+      const now = performance.now();
+      if (now - lastWheelCycle < 120) return;
+      if (Math.abs(event.deltaY) < 4) return;
+      lastWheelCycle = now;
+      cycleAction(event.deltaY > 0 ? 1 : -1);
+      return;
+    }
+    if (!world) return;
+    const zoomResult = world.adjustCameraZoom(event.deltaY, event.deltaMode);
+    if (zoomResult?.modeChanged) {
+      updateCameraUI();
+    }
   },
   { passive: true },
 );
