@@ -79,8 +79,6 @@ function applyListenerPose(listenerNode, pose) {
     listenerNode.positionX.value = x;
     listenerNode.positionY.value = y;
     listenerNode.positionZ.value = z;
-  } else if (typeof listenerNode.setPosition === 'function') {
-    listenerNode.setPosition(x, y, z);
   }
 
   const fx = Math.sin(pose.yaw);
@@ -100,8 +98,6 @@ function applyListenerPose(listenerNode, pose) {
     listenerNode.upX.value = 0;
     listenerNode.upY.value = 1;
     listenerNode.upZ.value = 0;
-  } else if (typeof listenerNode.setOrientation === 'function') {
-    listenerNode.setOrientation(fx, fy, fz, 0, 1, 0);
   }
 }
 
@@ -115,8 +111,6 @@ function applyPannerCoords(entry, peerCoords, listenerPose) {
       entry.node.positionX.value = px;
       entry.node.positionY.value = py;
       entry.node.positionZ.value = pz;
-    } else if (typeof entry.node.setPosition === 'function') {
-      entry.node.setPosition(px, py, pz);
     }
     return;
   }
