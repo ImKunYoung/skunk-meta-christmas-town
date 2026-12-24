@@ -291,6 +291,116 @@ export function createWayfindingController({
   let lastEdgeArrowKey = '';
   let beacon = null;
 
+  let metricsCacheValid = false;
+  let metricsSelfX = Number.NaN;
+  let metricsSelfNorth = Number.NaN;
+  let metricsSelfFloor = Number.NaN;
+  let metricsTargetX = Number.NaN;
+  let metricsTargetNorth = Number.NaN;
+  let metricsTargetFloor = Number.NaN;
+  let cachedMetrics = null;
+
+  let pillDirtyValid = false;
+  let pillWasActive = false;
+  let pillSelfX = Number.NaN;
+  let pillSelfNorth = Number.NaN;
+  let pillSelfFloor = Number.NaN;
+  let pillWpKind = '';
+  let pillWpId = '';
+  let pillWpTitle = '';
+  let pillWpX = Number.NaN;
+  let pillWpNorth = Number.NaN;
+  let pillWpFloor = Number.NaN;
+  let pillFollowId = null;
+  let pillPausedReason = null;
+  let pillHasTargetPeer = false;
+  let pillTargetPeerId = null;
+  let pillTargetPeerQuiet = false;
+  let pillTargetPeerBlocked = false;
+  let pillLocale = '';
+  let pillHasDistrictMap = false;
+
+  const arrowInvMatrix = new Float64Array(16);
+  const arrowProjMatrix = new Float64Array(16);
+  let arrowDirtyValid = false;
+  let arrowWasActive = false;
+  let arrowHasCamera = false;
+  let arrowWpKind = '';
+  let arrowWpId = '';
+  let arrowWpX = Number.NaN;
+  let arrowWpNorth = Number.NaN;
+  let arrowWpFloor = Number.NaN;
+  let arrowFollowId = null;
+  let arrowPhotoMode = false;
+  let arrowMapOpen = false;
+  let arrowWidth = Number.NaN;
+  let arrowHeight = Number.NaN;
+  let arrowDistanceMeters = Number.NaN;
+
+  function invalidateMetricsCache() {
+    metricsCacheValid = false;
+    cachedMetrics = null;
+  }
+
+  function invalidatePillCache() {
+    pillDirtyValid = false;
+  }
+
+  function invalidateArrowCache() {
+    arrowDirtyValid = false;
+  }
+
+  function invalidateAllSyncCaches() {
+    invalidateMetricsCache();
+    invalidatePillCache();
+    invalidateArrowCache();
+  }
+
+  function getCachedWaypointMetrics(self, target) {
+    if (!self || !target) return null;
+    const sx = self.x ?? 0;
+    const sn = self.north ?? 0;
+    const sf = self.floor ?? 0;
+    const tx = target.x ?? 0;
+    const tn = target.north ?? 0;
+    const tf = target.floor ?? 0;
+    if (
+      metricsCacheValid &&
+      cachedMetrics &&
+      metricsSelfX === sx &&
+      metricsSelfNorth === sn &&
+      metricsSelfFloor === sf &&
+      metricsTargetX === tx &&
+      metricsTargetNorth === tn &&
+      metricsTargetFloor === tf
+    ) {
+      return cachedMetrics;
+    }
+    metricsSelfX = sx;
+    metricsSelfNorth = sn;
+    metricsSelfFloor = sf;
+    metricsTargetX = tx;
+    metricsTargetNorth = tn;
+    metricsTargetFloor = tf;
+    cachedMetrics = computeWaypointMetrics(self, target);
+    metricsCacheValid = Boolean(cachedMetrics);
+    return cachedMetrics;
+  }
+
+  function matrixMatches(cached, elements) {
+    if (!elements || elements.length < 16) return false;
+    for (let i = 0; i < 16; i += 1) {
+      if (cached[i] !== elements[i]) return false;
+    }
+    return true;
+  }
+
+  function copyMatrix(cached, elements) {
+    for (let i = 0; i < 16; i += 1) {
+      cached[i] = elements[i];
+    }
+  }
+
   function ensureBeacon() {
     if (beacon) return beacon;
     const host = getWorld()?.getBeaconHost?.();
@@ -366,43 +476,91 @@ export function createWayfindingController({
     const viewPos = new THREE.Vector3();
     const ndcPos = new THREE.Vector3();
 
+    let lastVisible = false;
+    let lastX = Number.NaN;
+    let lastFloor = Number.NaN;
+    let lastNorth = Number.NaN;
+    let lastBaseY = Number.NaN;
+    let lastAmbientTime = Number.NaN;
+
     beacon = {
+      camera: host.camera,
+      getViewport: () => host.getViewport(),
       setTarget(target) {
         if (target && Number.isFinite(target.x) && Number.isFinite(target.north)) {
           const floor = Number.isFinite(target.floor) ? target.floor : 0;
           group.position.set(target.x, floor, -target.north);
-          group.visible = !isPhotoMode() && Boolean(getSelf());
+          const visible = !isPhotoMode() && Boolean(getSelf());
+          group.visible = visible;
+          lastVisible = visible;
+          lastX = target.x;
+          lastFloor = floor;
+          lastNorth = target.north;
         } else {
           group.visible = false;
+          lastVisible = false;
         }
       },
       setPhotoMode(active) {
-        if (active) group.visible = false;
-        else if (activeWaypoint && getSelf()) group.visible = true;
+        if (active) {
+          group.visible = false;
+          lastVisible = false;
+        } else if (activeWaypoint && getSelf()) {
+          group.visible = true;
+          lastVisible = true;
+        }
       },
       update(ambientTime) {
         if (!activeWaypoint || isPhotoMode() || !getSelf()) {
-          group.visible = false;
+          if (lastVisible || group.visible) {
+            group.visible = false;
+            lastVisible = false;
+          }
           return;
         }
+        const x = activeWaypoint.x;
+        const north = activeWaypoint.north;
         const floor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
-        group.visible = true;
-        group.position.set(activeWaypoint.x, floor, -activeWaypoint.north);
         const baseY = activeWaypoint.kind === 'visitor' ? 2.65 : 2.35;
-        const pulse = Math.sin(ambientTime * 2.4);
-        diamond.position.y = baseY + pulse * 0.22;
-        diamond.rotation.y = ambientTime * 1.4;
-        const ringScale = 1 + pulse * 0.12;
-        ring.scale.set(ringScale, ringScale, 1);
+        if (
+          lastVisible &&
+          group.visible &&
+          lastX === x &&
+          lastFloor === floor &&
+          lastNorth === north &&
+          lastBaseY === baseY &&
+          lastAmbientTime === ambientTime
+        ) {
+          return;
+        }
+        if (!lastVisible || !group.visible) {
+          group.visible = true;
+          lastVisible = true;
+        }
+        if (lastX !== x || lastFloor !== floor || lastNorth !== north) {
+          group.position.set(x, floor, -north);
+          lastX = x;
+          lastFloor = floor;
+          lastNorth = north;
+        }
+        if (lastAmbientTime !== ambientTime || lastBaseY !== baseY) {
+          const pulse = Math.sin(ambientTime * 2.4);
+          diamond.position.y = baseY + pulse * 0.22;
+          diamond.rotation.y = ambientTime * 1.4;
+          const ringScale = 1 + pulse * 0.12;
+          ring.scale.set(ringScale, ringScale, 1);
+          lastAmbientTime = ambientTime;
+          lastBaseY = baseY;
+        }
       },
-      project() {
+      project(viewport = null) {
         if (!activeWaypoint || isPhotoMode()) return null;
         const floor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
         const markerY = floor + (activeWaypoint.kind === 'visitor' ? 2.65 : 2.35);
         worldPos.set(activeWaypoint.x, markerY, -activeWaypoint.north);
         viewPos.copy(worldPos).applyMatrix4(host.camera.matrixWorldInverse);
         ndcPos.copy(worldPos).project(host.camera);
-        const { width, height } = host.getViewport();
+        const { width, height } = viewport ?? host.getViewport();
         return {
           viewX: viewPos.x,
           viewY: viewPos.y,
@@ -414,7 +572,10 @@ export function createWayfindingController({
         };
       },
       clear() {
-        group.visible = false;
+        if (lastVisible || group.visible) {
+          group.visible = false;
+          lastVisible = false;
+        }
       },
     };
     return beacon;
@@ -433,26 +594,100 @@ export function createWayfindingController({
     );
   }
 
-  function syncWayfindingPill() {
+  function syncWayfindingPill(sharedMetrics = null) {
     if (!wayfindingPill || !wayfindingText) return;
     const self = getSelf();
+    const hasDistrictMap = Boolean(getDistrictMap());
     if (!self || !activeWaypoint) {
+      if (
+        pillDirtyValid &&
+        !pillWasActive &&
+        wayfindingPill.hidden &&
+        (hasDistrictMap || !routeWaypointEl || routeWaypointEl.hidden)
+      ) {
+        return;
+      }
       wayfindingPill.hidden = true;
       delete wayfindingPill.dataset.mode;
       delete wayfindingPill.dataset.paused;
       lastWayfindingHudKey = '';
-      if (!getDistrictMap() && routeWaypointEl) {
+      if (!hasDistrictMap && routeWaypointEl) {
         routeWaypointEl.textContent = '';
         routeWaypointEl.hidden = true;
       }
+      pillDirtyValid = true;
+      pillWasActive = false;
+      pillHasDistrictMap = hasDistrictMap;
       return;
     }
 
-    const metrics = computeWaypointMetrics(self, activeWaypoint);
+    const selfX = self.x ?? 0;
+    const selfNorth = self.north ?? 0;
+    const selfFloor = self.floor ?? 0;
+    const wpKind = activeWaypoint.kind ?? '';
+    const wpId = activeWaypoint.id ?? '';
+    const wpTitle = activeWaypoint.title ?? '';
+    const wpX = activeWaypoint.x ?? 0;
+    const wpNorth = activeWaypoint.north ?? 0;
+    const wpFloor = activeWaypoint.floor ?? 0;
+    const followId = followState?.id ?? null;
+    const isFollowing = Boolean(followState && wpKind === 'visitor' && followId === wpId);
+    const pausedReason = isFollowing ? (followState.pausedReason ?? null) : null;
+    const paused = Boolean(pausedReason);
+    const targetPeer = paused ? (getOthers().get(followId) ?? null) : null;
+    const hasTargetPeer = Boolean(targetPeer);
+    const targetPeerId = targetPeer?.id ?? null;
+    const targetPeerQuiet = Boolean(targetPeer?.quietMode);
+    const targetPeerBlocked = Boolean(targetPeerId !== null && blockedPeers?.has?.(targetPeerId));
+    const locale = getLocale();
+
+    if (
+      pillDirtyValid &&
+      pillWasActive &&
+      !wayfindingPill.hidden &&
+      pillSelfX === selfX &&
+      pillSelfNorth === selfNorth &&
+      pillSelfFloor === selfFloor &&
+      pillWpKind === wpKind &&
+      pillWpId === wpId &&
+      pillWpTitle === wpTitle &&
+      pillWpX === wpX &&
+      pillWpNorth === wpNorth &&
+      pillWpFloor === wpFloor &&
+      pillFollowId === followId &&
+      pillPausedReason === pausedReason &&
+      pillHasTargetPeer === hasTargetPeer &&
+      pillTargetPeerId === targetPeerId &&
+      pillTargetPeerQuiet === targetPeerQuiet &&
+      pillTargetPeerBlocked === targetPeerBlocked &&
+      pillLocale === locale &&
+      pillHasDistrictMap === hasDistrictMap
+    ) {
+      return;
+    }
+
+    pillDirtyValid = true;
+    pillWasActive = true;
+    pillSelfX = selfX;
+    pillSelfNorth = selfNorth;
+    pillSelfFloor = selfFloor;
+    pillWpKind = wpKind;
+    pillWpId = wpId;
+    pillWpTitle = wpTitle;
+    pillWpX = wpX;
+    pillWpNorth = wpNorth;
+    pillWpFloor = wpFloor;
+    pillFollowId = followId;
+    pillPausedReason = pausedReason;
+    pillHasTargetPeer = hasTargetPeer;
+    pillTargetPeerId = targetPeerId;
+    pillTargetPeerQuiet = targetPeerQuiet;
+    pillTargetPeerBlocked = targetPeerBlocked;
+    pillLocale = locale;
+    pillHasDistrictMap = hasDistrictMap;
+
+    const metrics = sharedMetrics ?? getCachedWaypointMetrics(self, activeWaypoint);
     const elevation = formatElevationLabel(metrics);
-    const isFollowing = isDisplayedFollowWaypoint();
-    const paused = Boolean(isFollowing && followState.pausedReason);
-    const targetPeer = isFollowing ? getOthers().get(followState.id) : null;
     const canJumpPaused = Boolean(
       paused && targetPeer && projectVisitorAvailability(targetPeer, { blockedPeers }).canJump,
     );
@@ -498,7 +733,7 @@ export function createWayfindingController({
           wayfindingJump.setAttribute('aria-label', jumpAria);
         }
       }
-      if (!getDistrictMap() && routeWaypointEl) {
+      if (!hasDistrictMap && routeWaypointEl) {
         routeWaypointEl.textContent = formatMinimapWaypointLabel(
           activeWaypoint.title,
           metrics.distanceMeters,
@@ -508,23 +743,88 @@ export function createWayfindingController({
     }
   }
 
-  function syncOffscreenArrow() {
+  function syncOffscreenArrow(sharedMetrics = null) {
     if (!waypointEdgeArrow) return;
     const self = getSelf();
     const dm = getDistrictMap();
-    if (!self || !activeWaypoint || isPhotoMode() || dm?.isOpen()) {
+    const photoMode = Boolean(isPhotoMode());
+    const mapOpen = Boolean(dm?.isOpen());
+    if (!self || !activeWaypoint || photoMode || mapOpen) {
       if (!waypointEdgeArrow.hidden) waypointEdgeArrow.hidden = true;
       lastEdgeArrowKey = '';
+      arrowDirtyValid = true;
+      arrowWasActive = false;
+      arrowPhotoMode = photoMode;
+      arrowMapOpen = mapOpen;
       return;
     }
-    const projection = ensureBeacon()?.project?.();
+
+    const activeBeacon = ensureBeacon();
+    const metrics = sharedMetrics ?? getCachedWaypointMetrics(self, activeWaypoint);
+    const distanceMeters = metrics ? metrics.distanceMeters : Number.NaN;
+    const wpKind = activeWaypoint.kind ?? '';
+    const wpId = activeWaypoint.id ?? '';
+    const wpX = activeWaypoint.x ?? 0;
+    const wpNorth = activeWaypoint.north ?? 0;
+    const wpFloor = Number.isFinite(activeWaypoint.floor) ? activeWaypoint.floor : 0;
+    const followId = followState?.id ?? null;
+
+    const camera = activeBeacon?.camera ?? null;
+    const invElements = camera?.matrixWorldInverse?.elements ?? null;
+    const projElements = camera?.projectionMatrix?.elements ?? null;
+    const viewport = activeBeacon?.getViewport?.() ?? null;
+    const width = viewport?.width ?? Number.NaN;
+    const height = viewport?.height ?? Number.NaN;
+    const hasCamera = Boolean(invElements && projElements);
+
+    if (
+      arrowDirtyValid &&
+      arrowWasActive &&
+      arrowHasCamera === hasCamera &&
+      arrowPhotoMode === photoMode &&
+      arrowMapOpen === mapOpen &&
+      arrowWpKind === wpKind &&
+      arrowWpId === wpId &&
+      arrowWpX === wpX &&
+      arrowWpNorth === wpNorth &&
+      arrowWpFloor === wpFloor &&
+      arrowFollowId === followId &&
+      arrowDistanceMeters === distanceMeters &&
+      (!hasCamera ||
+        (arrowWidth === width &&
+          arrowHeight === height &&
+          matrixMatches(arrowInvMatrix, invElements) &&
+          matrixMatches(arrowProjMatrix, projElements)))
+    ) {
+      return;
+    }
+
+    arrowDirtyValid = true;
+    arrowWasActive = true;
+    arrowHasCamera = hasCamera;
+    arrowPhotoMode = photoMode;
+    arrowMapOpen = mapOpen;
+    arrowWpKind = wpKind;
+    arrowWpId = wpId;
+    arrowWpX = wpX;
+    arrowWpNorth = wpNorth;
+    arrowWpFloor = wpFloor;
+    arrowFollowId = followId;
+    arrowDistanceMeters = distanceMeters;
+    arrowWidth = width;
+    arrowHeight = height;
+    if (hasCamera) {
+      copyMatrix(arrowInvMatrix, invElements);
+      copyMatrix(arrowProjMatrix, projElements);
+    }
+
+    const projection = activeBeacon?.project?.(viewport);
     const indicator = computeOffscreenIndicator(projection);
     if (!indicator.visible) {
       if (!waypointEdgeArrow.hidden) waypointEdgeArrow.hidden = true;
       lastEdgeArrowKey = '';
       return;
     }
-    const metrics = computeWaypointMetrics(self, activeWaypoint);
     const mode = isDisplayedFollowWaypoint() ? 'follow' : 'waypoint';
     const rx = Math.round(indicator.x);
     const ry = Math.round(indicator.y);
@@ -546,6 +846,7 @@ export function createWayfindingController({
 
   function setActiveWaypoint(target, { syncMap = true } = {}) {
     activeWaypoint = target ? { ...target } : null;
+    invalidateAllSyncCaches();
     if (activeWaypoint) ensureBeacon()?.setTarget(activeWaypoint);
     else beacon?.clear();
     if (syncMap) {
@@ -566,15 +867,21 @@ export function createWayfindingController({
         });
       }
     }
-    syncWayfindingPill();
-    syncOffscreenArrow();
+    const self = getSelf();
+    const metrics = self && activeWaypoint ? getCachedWaypointMetrics(self, activeWaypoint) : null;
+    syncWayfindingPill(metrics);
+    syncOffscreenArrow(metrics);
   }
 
   function refreshFollowUI() {
+    invalidatePillCache();
+    invalidateArrowCache();
     onFollowUIUpdate?.();
     getDistrictMap()?.refreshFollowState?.();
-    syncWayfindingPill();
-    syncOffscreenArrow();
+    const self = getSelf();
+    const metrics = self && activeWaypoint ? getCachedWaypointMetrics(self, activeWaypoint) : null;
+    syncWayfindingPill(metrics);
+    syncOffscreenArrow(metrics);
   }
 
   function stopFollowing({ reason = 'user', clearWaypoint = false, silent = false } = {}) {
@@ -800,6 +1107,7 @@ export function createWayfindingController({
     hasActiveWaypoint: () => Boolean(activeWaypoint),
     handleWaypointChange(next) {
       activeWaypoint = next ? { ...next } : null;
+      invalidateAllSyncCaches();
       if (activeWaypoint) ensureBeacon()?.setTarget(activeWaypoint);
       else beacon?.clear();
       if (followState && !isDisplayedFollowWaypoint()) {
@@ -808,8 +1116,11 @@ export function createWayfindingController({
           silent: true,
         });
       } else {
-        syncWayfindingPill();
-        syncOffscreenArrow();
+        const self = getSelf();
+        const metrics =
+          self && activeWaypoint ? getCachedWaypointMetrics(self, activeWaypoint) : null;
+        syncWayfindingPill(metrics);
+        syncOffscreenArrow(metrics);
       }
     },
     handleRemoteMove(remote) {
@@ -818,6 +1129,7 @@ export function createWayfindingController({
         activeWaypoint.north = remote.north;
         activeWaypoint.floor = remote.floor;
         activeWaypoint.title = remote.name;
+        invalidateAllSyncCaches();
         beacon?.setTarget(activeWaypoint);
       }
     },
@@ -841,21 +1153,25 @@ export function createWayfindingController({
       }
     },
     setPhotoMode(active) {
+      invalidateArrowCache();
       beacon?.setPhotoMode(active);
       syncOffscreenArrow();
     },
     syncFrame(ambientTime = 0) {
-      if (getSelf() && activeWaypoint) {
+      const self = getSelf();
+      if (self && activeWaypoint) {
         ensureBeacon()?.update(ambientTime);
-        syncWayfindingPill();
-        syncOffscreenArrow();
+        const metrics = getCachedWaypointMetrics(self, activeWaypoint);
+        syncWayfindingPill(metrics);
+        syncOffscreenArrow(metrics);
       } else {
         beacon?.clear();
       }
     },
-    syncOffscreenArrow,
+    syncOffscreenArrow: () => syncOffscreenArrow(),
     refreshLocale() {
       lastWayfindingHudKey = '';
+      invalidatePillCache();
       syncWayfindingPill();
     },
     reset() {
@@ -863,6 +1179,7 @@ export function createWayfindingController({
       activeWaypoint = null;
       lastWayfindingHudKey = '';
       lastEdgeArrowKey = '';
+      invalidateAllSyncCaches();
       beacon?.clear();
       getDistrictMap()?.clearWaypoint?.();
       syncWayfindingPill();

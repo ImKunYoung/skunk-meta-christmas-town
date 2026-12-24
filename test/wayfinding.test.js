@@ -933,8 +933,218 @@ test('pausing motion freezes motion.ambientTime and stops 3D beacon animation wh
   h.controller.syncFrame(motion.ambientTime);
   assert.notEqual(diamond.rotation.y, rot1, 'diamond rotation must resume after unpausing');
 
-  // Verify src/main.js wires motion.ambientTime into wayfinding.syncFrame
+  // Verify src/main.js passes wayfinding into executeTickStep and src/motion.js invokes wayfinding.syncFrame(ambientTime)
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /wayfinding\?\.syncFrame\(motion\.ambientTime\)/);
-  assert.doesNotMatch(mainSrc, /wayfinding\?\.syncFrame\(time\s*\/\s*1_000\)/);
+  const motionSrc = readFileSync(new URL('../src/motion.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /executeTickStep\(\{[\s\S]*?\bwayfinding\b[\s\S]*?\}\);/);
+  assert.doesNotMatch(mainSrc, /wayfinding\?\.syncFrame\(/);
+  assert.match(motionSrc, /wayfinding\?\.syncFrame\(ambientTime\)/);
+});
+
+test('stationary syncFrame skips redundant transform mutations under reduced motion and reacts to player, visitor, camera, viewport, photo mode, locale, and peer availability changes', () => {
+  setLocale('en');
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2, 10);
+  camera.lookAt(0, 0, -10);
+  camera.updateMatrixWorld();
+
+  const viewport = { width: 1280, height: 720 };
+  let photoMode = false;
+  let mapOpen = false;
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = {
+    id: 'p2',
+    name: 'Mateo',
+    x: 25,
+    north: -15,
+    floor: 0,
+    angle: 0,
+    quietMode: false,
+  };
+  const others = new Map([[mateo.id, mateo]]);
+  const blockedPeers = new Set();
+
+  const byId = new Map();
+  const reg = (tag, id, hidden = false) => {
+    const el = createFakeElement(tag, id);
+    el.hidden = hidden;
+    byId.set(id, el);
+    return el;
+  };
+  const pill = reg('div', 'wayfinding-pill', true);
+  reg('span', 'wayfinding-text');
+  reg('button', 'wayfinding-jump', true);
+  reg('button', 'wayfinding-action');
+  const edgeArrow = reg('div', 'waypoint-edge-arrow', true);
+  const chevron = createFakeElement('span');
+  chevron.classList.add('waypoint-edge-chevron');
+  edgeArrow.append(chevron);
+  reg('span', 'waypoint-edge-distance');
+  reg('span', 'route-waypoint', true);
+  pill.append(
+    byId.get('wayfinding-text'),
+    byId.get('wayfinding-jump'),
+    byId.get('wayfinding-action'),
+  );
+
+  const world = {
+    yaw: 0,
+    faceToward: (x0, n0, x1, n1) => Math.atan2(x1 - x0, n1 - n0),
+    getBeaconHost: () => ({
+      scene,
+      camera,
+      getViewport: () => ({ width: viewport.width, height: viewport.height }),
+    }),
+  };
+  const districtMap = {
+    isOpen: () => mapOpen,
+    setWaypoint() {},
+    clearWaypoint() {},
+    refreshFollowState() {},
+  };
+
+  const controller = createWayfindingController({
+    doc: { getElementById: (id) => byId.get(id) ?? null },
+    getSelf: () => self,
+    getOthers: () => others,
+    blockedPeers,
+    getWorld: () => world,
+    getDistrictMap: () => districtMap,
+    ensureDistrictMap: () => Promise.resolve(districtMap),
+    isPhotoMode: () => photoMode,
+    isRiding: () => false,
+    isSitting: () => false,
+    clearSitting: () => {},
+    areaFor: () => 'Plaza de la Cruz',
+    showToast: () => {},
+    announcer: { announcePolite: () => {} },
+    requestTeleport: () => {},
+    onFollowUIUpdate: () => {},
+    onAngleChanged: () => {},
+    onPlaceUpdate: () => {},
+  });
+
+  try {
+    assert.equal(controller.startFollowing(mateo.id), true);
+    controller.syncFrame(1.25);
+
+    const beaconGroup = scene.getObjectByName('waypoint-beacon');
+    assert.ok(beaconGroup);
+    const ring = beaconGroup.children[2];
+    const diamond = beaconGroup.children[3];
+    const frozenY = diamond.position.y;
+    const frozenRotY = diamond.rotation.y;
+
+    // Track ring.scale.set calls to verify frozen ambientTime skips transform mutations
+    let ringScaleCalls = 0;
+    const origRingScaleSet = ring.scale.set.bind(ring.scale);
+    ring.scale.set = (...args) => {
+      ringScaleCalls += 1;
+      return origRingScaleSet(...args);
+    };
+
+    // Stationary frames with frozen ambientTime do not mutate transforms
+    for (let i = 0; i < 10; i += 1) {
+      controller.syncFrame(1.25);
+    }
+    assert.equal(ringScaleCalls, 0, 'frozen ambientTime must skip redundant ring.scale.set writes');
+    assert.equal(diamond.position.y, frozenY);
+    assert.equal(diamond.rotation.y, frozenRotY);
+    assert.equal(edgeArrow.hidden, false, 'off-screen target should display edge arrow');
+    const initialPillText = byId.get('wayfinding-text').textContent;
+
+    // 1. Moving player updates pill distance and edge arrow distance
+    self.x = 10;
+    controller.syncFrame(1.25);
+    assert.notEqual(byId.get('wayfinding-text').textContent, initialPillText);
+    assert.equal(byId.get('waypoint-edge-distance').textContent, '21 m');
+
+    // 2. Moving followed visitor via handleRemoteMove updates beacon and pill immediately on next sync
+    mateo.x = 30;
+    mateo.north = -20;
+    controller.handleRemoteMove(mateo);
+    controller.syncFrame(1.25);
+    assert.equal(beaconGroup.position.x, 30);
+    assert.equal(beaconGroup.position.z, 20);
+    assert.equal(byId.get('waypoint-edge-distance').textContent, '28 m');
+
+    // 3. Rotating camera updates edge arrow placement via direct syncOffscreenArrow() outside syncFrame
+    const beforeRotateTransform = edgeArrow.style.transform;
+    camera.lookAt(30, 2, 20);
+    camera.updateMatrixWorld();
+    controller.syncOffscreenArrow();
+    assert.equal(edgeArrow.hidden, true, 'looking directly at target should hide offscreen arrow');
+
+    // Look away again so arrow reappears, then resize viewport
+    camera.lookAt(0, 0, -10);
+    camera.updateMatrixWorld();
+    controller.syncFrame(1.25);
+    assert.equal(edgeArrow.hidden, false);
+    const beforeResizeTransform = edgeArrow.style.transform;
+    assert.equal(beforeResizeTransform, beforeRotateTransform);
+
+    viewport.width = 800;
+    viewport.height = 600;
+    controller.syncFrame(1.25);
+    assert.notEqual(
+      edgeArrow.style.transform,
+      beforeResizeTransform,
+      'viewport resize must update edge arrow coordinates',
+    );
+
+    // 4. Toggling photo mode hides and restores edge arrow and beacon
+    photoMode = true;
+    controller.setPhotoMode(true);
+    assert.equal(edgeArrow.hidden, true);
+    assert.equal(beaconGroup.visible, false);
+
+    photoMode = false;
+    controller.setPhotoMode(false);
+    assert.equal(edgeArrow.hidden, false);
+    assert.equal(beaconGroup.visible, true);
+
+    // 5. Changing locale via refreshLocale() updates pill copy immediately outside syncFrame
+    setLocale('ko');
+    controller.refreshLocale();
+    assert.match(byId.get('wayfinding-text').textContent, /따라가는 중/);
+
+    // 6. Opening and closing District Map hides and restores edge arrow
+    mapOpen = true;
+    controller.syncOffscreenArrow();
+    assert.equal(edgeArrow.hidden, true);
+    mapOpen = false;
+    controller.syncFrame(1.25);
+    assert.equal(edgeArrow.hidden, false);
+
+    // 7. Paused follow jump button reacts when peer toggles quietMode
+    controller.stepFollow({
+      dt: 0.1,
+      time: 1000,
+      moveFloor: () => undefined,
+      resolveSlidingStep,
+      canStand: () => false,
+      walkSpeed: WALK_SPEED,
+      runSpeed: RUN_SPEED,
+      onStepMoved: () => {},
+    });
+    assert.equal(byId.get('wayfinding-pill').dataset.paused, 'true');
+    assert.equal(byId.get('wayfinding-jump').hidden, false);
+
+    mateo.quietMode = true;
+    controller.syncFrame(1.25);
+    assert.equal(
+      byId.get('wayfinding-jump').hidden,
+      true,
+      'Jump button must hide when paused follow target enables quietMode',
+    );
+
+    // 8. Reset clears caches and hides HUD/arrow
+    controller.reset();
+    assert.equal(pill.hidden, true);
+    assert.equal(edgeArrow.hidden, true);
+    assert.equal(beaconGroup.visible, false);
+  } finally {
+    setLocale('en');
+  }
 });

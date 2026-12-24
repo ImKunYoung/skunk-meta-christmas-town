@@ -7218,6 +7218,7 @@ function tick(time) {
     modalOpen: overlayManager.hasRenderPausingOverlay(),
     world,
     districtMap,
+    wayfinding,
     cocoAudio,
     voice,
     others,
@@ -7232,7 +7233,6 @@ function tick(time) {
     },
     checkInteractions,
   });
-  wayfinding?.syncFrame(motion.ambientTime);
   rafId = requestAnimationFrame(tick);
 }
 
