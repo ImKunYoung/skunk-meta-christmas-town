@@ -1997,6 +1997,9 @@ function applyQuietState(id, enabled) {
       if (self.quietMode === nextQuiet && quietMode === nextQuiet) return;
       setQuietMode(nextQuiet, { syncServer: false, notify: false });
     },
+    onPeerQuiet: (peerId, nextQuiet) => {
+      wayfinding?.handlePeerQuiet?.(peerId, nextQuiet);
+    },
   });
 }
 
@@ -3525,7 +3528,7 @@ function updateRosterRowRange(row, player) {
 function updateRosterRowVoice(row, player) {
   const own = Boolean(self && self.id === player.id);
   const availability = projectVisitorAvailability(player, { own, blockedPeers });
-  const { blocked, quiet, canLocate, canJump, canMessage, canRing } = availability;
+  const { blocked, quiet, canLocate, canFollow, canJump, canMessage, canRing } = availability;
   const currentLocale = getLocale();
   const refreshStatic = row.staticLocale !== currentLocale || row.staticName !== player.name;
   const range = syncRosterRowRange({
@@ -3604,14 +3607,21 @@ function updateRosterRowVoice(row, player) {
   row.item.dataset.following = String(followingPeer);
   if (row.followBtn) {
     row.followBtn.hidden = !canLocate;
+    row.followBtn.disabled = !canFollow && !followingPeer;
     row.followBtn.setAttribute('aria-pressed', String(followingPeer));
     row.followBtn.textContent = followingPeer ? t('follow.active') : t('follow.action');
-    row.followBtn.setAttribute(
-      'aria-label',
-      followingPeer
-        ? t('follow.activeAria', { name: player.name })
-        : t('follow.actionAria', { name: player.name }),
-    );
+    if (quiet && !blocked && !followingPeer) {
+      row.followBtn.title = t('quiet.unavailableTitle');
+      row.followBtn.setAttribute('aria-label', t('follow.actionQuietAria', { name: player.name }));
+    } else {
+      row.followBtn.removeAttribute('title');
+      row.followBtn.setAttribute(
+        'aria-label',
+        followingPeer
+          ? t('follow.activeAria', { name: player.name })
+          : t('follow.actionAria', { name: player.name }),
+      );
+    }
   }
   if (row.jumpBtn) {
     row.jumpBtn.hidden = blocked;
@@ -3806,7 +3816,16 @@ function visitorRow(player, own) {
     followBtn.setAttribute('aria-pressed', 'false');
     followBtn.textContent = t('follow.action');
     followBtn.setAttribute('aria-label', t('follow.actionAria', { name: player.name }));
-    followBtn.addEventListener('click', () => toggleFollowVisitor(player.id));
+    followBtn.addEventListener('click', () => {
+      const live = others.get(player.id);
+      if (
+        !wayfinding?.isFollowing(player.id) &&
+        (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
+      ) {
+        return;
+      }
+      toggleFollowVisitor(player.id);
+    });
 
     jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
@@ -6991,7 +7010,7 @@ function tick(time) {
     },
     checkInteractions,
   });
-  wayfinding?.syncFrame(time / 1_000);
+  wayfinding?.syncFrame(motion.ambientTime);
   rafId = requestAnimationFrame(tick);
 }
 

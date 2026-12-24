@@ -326,6 +326,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     blocked: false,
     quiet: false,
     canLocate: false,
+    canFollow: false,
     canJump: false,
     canMessage: false,
     canRing: false,
@@ -335,6 +336,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     blocked: false,
     quiet: false,
     canLocate: true,
+    canFollow: true,
     canJump: true,
     canMessage: true,
     canRing: true,
@@ -344,6 +346,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     blocked: false,
     quiet: true,
     canLocate: true,
+    canFollow: false,
     canJump: false,
     canMessage: false,
     canRing: false,
@@ -353,6 +356,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     blocked: true,
     quiet: false,
     canLocate: false,
+    canFollow: false,
     canJump: false,
     canMessage: false,
     canRing: false,
@@ -362,6 +366,7 @@ test('projectVisitorAvailability derives blocked, quiet, and action permissions 
     blocked: true,
     quiet: true,
     canLocate: false,
+    canFollow: false,
     canJump: false,
     canMessage: false,
     canRing: false,
@@ -653,6 +658,15 @@ test('Quiet Mode disabled aria-labels satisfy WCAG SC 2.5.3 Label in Name in EN 
     assert.ok(
       msgQuietAria.startsWith(msgVisible),
       `Expected roster.messageQuietAria (${locale}) to start with "${msgVisible}", got "${msgQuietAria}"`,
+    );
+
+    const followVisible = msgs['follow.action'].toLowerCase();
+    const followQuietAria = msgs['follow.actionQuietAria']
+      .replace('{name}', 'Marisol')
+      .toLowerCase();
+    assert.ok(
+      followQuietAria.startsWith(followVisible),
+      `Expected follow.actionQuietAria (${locale}) to start with "${followVisible}", got "${followQuietAria}"`,
     );
   }
 });

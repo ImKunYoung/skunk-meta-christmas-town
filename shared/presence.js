@@ -37,6 +37,7 @@ export function projectVisitorAvailability(
     blocked: isPeerBlocked,
     quiet,
     canLocate: actionable,
+    canFollow: actionable && !quiet,
     canJump: actionable && !quiet,
     canMessage: actionable && !quiet,
     canRing: actionable && !quiet,
