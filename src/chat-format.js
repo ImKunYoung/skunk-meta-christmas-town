@@ -44,17 +44,21 @@ function safeHref(raw) {
   }
 }
 
-function buildNames(selfName, activeNames) {
+export function buildMentionNames(selfName = '', activeNames = null) {
   const selfLower = typeof selfName === 'string' ? selfName.trim().toLowerCase() : '';
   const map = new Map();
   const add = (n) => {
-    if (typeof n !== 'string') return;
-    const name = n.trim();
+    const raw = typeof n === 'string' ? n : n?.name;
+    if (typeof raw !== 'string') return;
+    const name = raw.trim();
     const lower = name.toLowerCase();
     if (name && !map.has(lower)) map.set(lower, { name, lower, isSelf: lower === selfLower });
   };
   add(selfName);
-  if (activeNames) for (const n of activeNames) add(n);
+  if (activeNames) {
+    const entries = activeNames instanceof Map ? activeNames.values() : activeNames;
+    for (const n of entries) add(n);
+  }
   return [...map.values()].sort((a, b) => b.lower.length - a.lower.length);
 }
 
@@ -92,20 +96,36 @@ function nextMention(text, lower, from, names) {
   return null;
 }
 
-export function tokenizeChatText(text, { selfName = '', activeNames = [] } = {}) {
+export function tokenizeChatText(
+  text,
+  { selfName = '', activeNames = [], mentionNames = null } = {},
+) {
   const input = typeof text === 'string' ? text : '';
   if (!input) return { tokens: [], hasSelfMention: false, hasMention: false, hasLink: false };
-  const names = buildNames(selfName, activeNames);
-  const lower = names.length ? input.toLowerCase() : '';
+  const hasAt = input.includes('@');
+  const names = hasAt
+    ? Array.isArray(mentionNames)
+      ? mentionNames
+      : buildMentionNames(selfName, activeNames)
+    : null;
+  const canMention = Boolean(names && names.length > 0);
+  const lower = canMention ? input.toLowerCase() : '';
   const tokens = [];
   let hasSelfMention = false;
   let hasMention = false;
   let hasLink = false;
   let pos = 0;
 
+  let link = nextLink(input, 0);
+  let mention = canMention ? nextMention(input, lower, 0, names) : null;
+
   while (pos < input.length) {
-    const link = nextLink(input, pos);
-    const mention = nextMention(input, lower, pos, names);
+    if (link && link.start < pos) {
+      link = nextLink(input, pos);
+    }
+    if (mention && mention.start < pos) {
+      mention = nextMention(input, lower, pos, names);
+    }
     const pick =
       link && mention ? (link.start <= mention.start ? link : mention) : (link ?? mention);
     if (!pick) {
@@ -114,12 +134,15 @@ export function tokenizeChatText(text, { selfName = '', activeNames = [] } = {})
     }
     if (pick.start > pos) tokens.push({ type: 'text', value: input.slice(pos, pick.start) });
     tokens.push(pick.token);
-    if (pick.token.type === 'link') hasLink = true;
-    else {
+    pos = pick.end;
+    if (pick.token.type === 'link') {
+      hasLink = true;
+      link = pos < input.length ? nextLink(input, pos) : null;
+    } else {
       hasMention = true;
       if (pick.token.isSelf) hasSelfMention = true;
+      mention = pos < input.length ? nextMention(input, lower, pos, names) : null;
     }
-    pos = pick.end;
   }
   return { tokens, hasSelfMention, hasMention, hasLink };
 }
@@ -164,6 +187,7 @@ export function populateChatLine(line, payload, ctx) {
     selfId,
     selfName = '',
     others,
+    mentionNames = null,
     blockedPeers,
     t,
     formatChatTime,
@@ -243,13 +267,12 @@ export function populateChatLine(line, payload, ctx) {
     contentContainer.append(author, doc.createTextNode(': '));
   }
 
-  const activeNames = [];
-  if (others) {
-    for (const peer of others.values()) {
-      if (peer?.name) activeNames.push(peer.name);
-    }
-  }
-  const formatted = tokenizeChatText(text, { selfName, activeNames });
+  const input = typeof text === 'string' ? text : '';
+  const formatted = Array.isArray(mentionNames)
+    ? tokenizeChatText(input, { mentionNames })
+    : input.includes('@')
+      ? tokenizeChatText(input, { mentionNames: buildMentionNames(selfName, others) })
+      : tokenizeChatText(input);
   contentContainer.append(renderChatTokens(formatted.tokens, doc));
 
   if (isIncomingDm) {
@@ -266,6 +289,21 @@ export function populateChatLine(line, payload, ctx) {
 
   if (isRemoteLive) onFeedback?.(formatted.hasSelfMention);
   return formatted;
+}
+
+export function renderChatHistoryFragment(entries, ctx) {
+  const doc = ctx.doc ?? document;
+  const frag = doc.createDocumentFragment();
+  const mentionNames = Array.isArray(ctx.mentionNames)
+    ? ctx.mentionNames
+    : buildMentionNames(ctx.selfName ?? '', ctx.others);
+  const sharedCtx = { ...ctx, mentionNames };
+  for (const payload of entries) {
+    const line = doc.createElement('li');
+    populateChatLine(line, payload, sharedCtx);
+    frag.append(line);
+  }
+  return frag;
 }
 
 export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {

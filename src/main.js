@@ -457,6 +457,8 @@ function parseSavedChatAlerts(raw) {
 let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
 let chatFormatMod = null;
 let chatFormatPromise = null;
+let cachedMentionNames = null;
+let chatHistoryEpoch = 0;
 let mentionCandidates = [];
 let mentionRange = null;
 let mentionActiveIndex = 0;
@@ -471,6 +473,18 @@ const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
 const CHAT_TYPING_THROTTLE_MS = 2000;
 const CHAT_TYPING_IDLE_STOP_MS = 3000;
 const CHAT_TYPING_EXPIRE_MS = 4000;
+
+function invalidateMentionNamesCache() {
+  cachedMentionNames = null;
+}
+
+function getMentionNames(mod = chatFormatMod) {
+  if (!mod?.buildMentionNames) return null;
+  if (!cachedMentionNames) {
+    cachedMentionNames = mod.buildMentionNames(self?.name ?? '', others);
+  }
+  return cachedMentionNames;
+}
 
 function ensureChatFormat() {
   if (chatFormatMod) return Promise.resolve(chatFormatMod);
@@ -4842,6 +4856,20 @@ function setTouchMode(mode) {
   }
 }
 
+function makeChatCtx(mod) {
+  return {
+    selfId: self?.id,
+    selfName: self?.name ?? '',
+    others,
+    mentionNames: getMentionNames(mod),
+    blockedPeers,
+    t,
+    formatChatTime,
+    onReply: startDirectMessage,
+    onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? ''),
+  };
+}
+
 function say(
   { id, name, color, text, ts, dm = false, toName, scope },
   { fromHistory = false } = {},
@@ -4865,13 +4893,7 @@ function say(
     isRemoteLive,
   };
   const ctx = {
-    selfId: self?.id,
-    selfName: self?.name ?? '',
-    others,
-    blockedPeers,
-    t,
-    formatChatTime,
-    onReply: startDirectMessage,
+    ...makeChatCtx(chatFormatMod),
     onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
     onFeedback(hasSelfMention) {
       if (!chatBody.hidden && (dm || hasSelfMention)) {
@@ -4890,7 +4912,10 @@ function say(
   } else {
     line.textContent = `${name ?? ''}: ${text}`;
     void ensureChatFormat().then((mod) => {
-      if (mod && line.isConnected) mod.populateChatLine(line, payload, ctx);
+      if (mod && line.isConnected) {
+        ctx.mentionNames = getMentionNames(mod);
+        mod.populateChatLine(line, payload, ctx);
+      }
     });
   }
 
@@ -4923,6 +4948,52 @@ function say(
     unreadCount += 1;
     updateUnread();
   }
+}
+
+function replayChatHistory(history) {
+  if (!Array.isArray(history) || !history.length) return;
+  const pending = [];
+  for (const e of history) {
+    if (e.id && blockedPeers.has(e.id)) continue;
+    const timestamp = Number.isFinite(e.ts) ? e.ts : Date.now();
+    const dm = Boolean(e.dm);
+    const scope = !dm && e.scope === 'nearby' ? 'nearby' : 'room';
+    const key = chatMessageKey(e);
+    if (renderedChatKeys.has(key)) continue;
+    if (!dm && scope !== 'nearby') {
+      renderedChatKeys.add(key);
+      renderedChatKeys.add(chatMessageKey({ id: e.id, text: e.text, ts: timestamp }));
+    }
+    pending.push({ ...e, timestamp, dm, scope, isRemoteLive: false });
+  }
+  if (!pending.length) return;
+
+  const epoch = chatHistoryEpoch;
+  const tail = chatLog.lastElementChild;
+  const commit = (mod) => {
+    if (epoch !== chatHistoryEpoch) return;
+    let frag;
+    if (mod?.renderChatHistoryFragment) {
+      frag = mod.renderChatHistoryFragment(pending, makeChatCtx(mod));
+    } else {
+      frag = document.createDocumentFragment();
+      for (const p of pending) {
+        const line = document.createElement('li');
+        line.textContent = `${p.name ?? ''}: ${p.text}`;
+        frag.append(line);
+      }
+    }
+    const anchor = tail?.parentNode === chatLog ? tail.nextSibling : chatLog.firstChild;
+    if (anchor) chatLog.insertBefore(frag, anchor);
+    else chatLog.append(frag);
+    while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    chatEmpty.hidden = true;
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+  };
+
+  if (chatFormatMod) commit(chatFormatMod);
+  else void ensureChatFormat().then(commit);
 }
 
 function setChatEnabled(enabled) {
@@ -4977,6 +5048,7 @@ function showConnectionBanner(
 
 function resetSessionState({ preserveCameraMode = false } = {}) {
   others.clear();
+  invalidateMentionNamesCache();
   cancelClickToMove({ clearHover: true });
   lastGroundClick = null;
   wayfinding?.reset();
@@ -5002,6 +5074,7 @@ function resetSessionState({ preserveCameraMode = false } = {}) {
 }
 
 function arrive(packet, options = false) {
+  chatHistoryEpoch += 1;
   void ensureClickToMove();
   const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
   const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
@@ -5055,6 +5128,7 @@ function arrive(packet, options = false) {
     sitting: Boolean(packet.self?.sitting),
     handRaised: Boolean(packet.self?.handRaised),
   };
+  invalidateMentionNamesCache();
   sitting = self.sitting;
   blockedPeers.clear();
   if (!isRoomSwitch) {
@@ -5113,6 +5187,7 @@ function arrive(packet, options = false) {
       });
     }
   }
+  invalidateMentionNamesCache();
   if (
     isReconnect &&
     chatTarget &&
@@ -5120,14 +5195,7 @@ function arrive(packet, options = false) {
   ) {
     clearChatTarget({ announce: true });
   }
-  if (Array.isArray(packet.history)) {
-    for (const entry of packet.history) {
-      if (entry.id && blockedPeers.has(entry.id)) continue;
-      const key = chatMessageKey(entry);
-      if (renderedChatKeys.has(key)) continue;
-      say(entry, { fromHistory: true });
-    }
-  }
+  replayChatHistory(packet.history);
   lookController.syncPitch();
   updatePresence({ refreshExisting: isReconnect });
   updatePlace();
@@ -5302,6 +5370,8 @@ function returnToLanding(statusKey, rawMessage = null) {
   renderMicStatus();
   sessionName = '';
   self = undefined;
+  chatHistoryEpoch += 1;
+  invalidateMentionNamesCache();
   resetSessionState();
   eventCooldowns.clear();
   clearTimeout(toastTimer);
@@ -5576,6 +5646,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
           handRaised: Boolean(packet.player.handRaised),
         };
         others.set(joinedPlayer.id, joinedPlayer);
+        invalidateMentionNamesCache();
         world.add(joinedPlayer);
         world.setQuietMode?.(joinedPlayer.id, Boolean(joinedPlayer.quietMode));
         world.setHandRaised?.(joinedPlayer.id, Boolean(joinedPlayer.handRaised));
@@ -5668,6 +5739,7 @@ function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
         voice?.forget(packet.id);
         const departed = others.get(packet.id);
         others.delete(packet.id);
+        invalidateMentionNamesCache();
         world.remove(packet.id);
         wayfinding?.handlePeerLeft(packet.id);
         clearRemotePeerTyping(packet.id);
