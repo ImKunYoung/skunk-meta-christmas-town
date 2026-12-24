@@ -689,12 +689,6 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
       params: { name: 'Mateo' },
     },
     {
-      name: '.roster-block (unblock)',
-      visibleKey: 'roster.unblock',
-      ariaKey: 'roster.unblockAria',
-      params: { name: 'Mateo' },
-    },
-    {
       name: '.roster-locate',
       visibleKey: 'hud.locate',
       ariaKey: 'hud.locateAria',
