@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import * as THREE from 'three';
 import { FULL_VOLUME_METRES, SILENT_METRES, voiceVolume } from '../shared/voice.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
@@ -139,6 +140,62 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
 
   const halo = createVoiceRangeHalo();
   assert.equal(halo.group.visible, false);
+  assert.deepEqual(halo.group.children, [
+    halo.fadeZone,
+    halo.innerFill,
+    halo.innerRing,
+    halo.outerRing,
+  ]);
+
+  const expectedLayers = [
+    {
+      mesh: halo.innerFill,
+      name: 'voice-range-inner-fill',
+      color: 0x45dfa4,
+      opacity: 0.08,
+      polygonOffset: -1,
+      renderOrder: 2,
+    },
+    {
+      mesh: halo.innerRing,
+      name: 'voice-range-inner-ring',
+      color: 0x45dfa4,
+      opacity: 0.78,
+      polygonOffset: -2,
+      renderOrder: 3,
+    },
+    {
+      mesh: halo.fadeZone,
+      name: 'voice-range-fade-zone',
+      color: 0x45dfa4,
+      opacity: 0.03,
+      polygonOffset: -1,
+      renderOrder: 1,
+    },
+    {
+      mesh: halo.outerRing,
+      name: 'voice-range-outer-ring',
+      color: 0xffc58a,
+      opacity: 0.68,
+      polygonOffset: -2,
+      renderOrder: 3,
+    },
+  ];
+
+  for (const expected of expectedLayers) {
+    const { mesh } = expected;
+    assert.equal(mesh.name, expected.name);
+    assert.equal(mesh.rotation.x, -Math.PI / 2);
+    assert.equal(mesh.renderOrder, expected.renderOrder);
+    assert.equal(mesh.material.color.getHex(), expected.color);
+    assert.equal(mesh.material.opacity, expected.opacity);
+    assert.equal(mesh.material.transparent, true);
+    assert.equal(mesh.material.side, THREE.DoubleSide);
+    assert.equal(mesh.material.depthWrite, false);
+    assert.equal(mesh.material.polygonOffset, true);
+    assert.equal(mesh.material.polygonOffsetFactor, expected.polygonOffset);
+    assert.equal(mesh.material.polygonOffsetUnits, expected.polygonOffset);
+  }
 
   const player = { x: 4.5, north: -12.25, floor: 3.1 };
   const activeState = halo.update({
@@ -185,7 +242,24 @@ test('createVoiceRangeHalo builds concentric 3 m and 12 m rings at floor + 0.06 
   assert.equal(hiddenState.visible, false);
   assert.equal(halo.group.visible, false);
 
+  const disposalCounts = new Map();
+  for (const { mesh } of expectedLayers) {
+    for (const resource of [mesh.geometry, mesh.material]) {
+      disposalCounts.set(resource, 0);
+      const originalDispose = resource.dispose.bind(resource);
+      resource.dispose = () => {
+        disposalCounts.set(resource, disposalCounts.get(resource) + 1);
+        return originalDispose();
+      };
+    }
+  }
+
   halo.dispose();
+
+  assert.equal(disposalCounts.size, expectedLayers.length * 2);
+  for (const count of disposalCounts.values()) {
+    assert.equal(count, 1);
+  }
 });
 
 test('EN and KO localization strings exist for live mic status, roster voice groups, and range badges', () => {
