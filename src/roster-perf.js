@@ -257,6 +257,7 @@ export function applySinglePeerQuietUpdate({
   updateRosterRowVoice,
   districtMap = null,
   onSelfQuiet = null,
+  onPeerQuiet = null,
 }) {
   const nextQuiet = Boolean(enabled);
   if (self && self.id === id) {
@@ -268,6 +269,7 @@ export function applySinglePeerQuietUpdate({
   if (Boolean(peer.quietMode) === nextQuiet) return false;
   peer.quietMode = nextQuiet;
   world?.setQuietMode?.(id, nextQuiet);
+  onPeerQuiet?.(id, nextQuiet);
   const row = rosterRows.get(id);
   if (row) updateRosterRowVoice(row, peer);
   if (districtMap?.isOpen?.()) {

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import * as THREE from 'three';
 import { RUN_SPEED, resolveSlidingStep, WALK_SPEED } from '../shared/navigation.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
+import { createMotionController } from '../src/motion.js';
 import {
   computeFollowStep,
   computeOffscreenIndicator,
@@ -554,4 +557,384 @@ test('WAYFINDING_MESSAGES has matching EN/KO keys, placeholders, and Korean Hang
     );
     assert.match(WAYFINDING_MESSAGES.ko[key], /[\uAC00-\uD7A3]/, `${key} KO must contain Hangul`);
   }
+});
+
+function createHudWayfindingHarness({
+  self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 },
+  others = new Map(),
+  blockedPeers = new Set(),
+  riding = () => false,
+  scene = null,
+  camera = null,
+} = {}) {
+  const byId = new Map();
+  const reg = (tag, id, hidden = false) => {
+    const el = createFakeElement(tag, id);
+    el.hidden = hidden;
+    byId.set(id, el);
+    return el;
+  };
+  const pill = reg('div', 'wayfinding-pill', true);
+  reg('span', 'wayfinding-text');
+  reg('button', 'wayfinding-jump', true);
+  reg('button', 'wayfinding-action');
+  const edgeArrow = reg('div', 'waypoint-edge-arrow', true);
+  const chevron = createFakeElement('span');
+  chevron.classList.add('waypoint-edge-chevron');
+  edgeArrow.append(chevron);
+  reg('span', 'waypoint-edge-distance');
+  reg('span', 'route-waypoint', true);
+  pill.append(
+    byId.get('wayfinding-text'),
+    byId.get('wayfinding-jump'),
+    byId.get('wayfinding-action'),
+  );
+
+  const fakeDoc = { getElementById: (id) => byId.get(id) ?? null };
+  const world = {
+    yaw: 0,
+    faceToward: (x0, n0, x1, n1) => Math.atan2(x1 - x0, n1 - n0),
+    getBeaconHost: () =>
+      scene && camera ? { scene, camera, getViewport: () => ({ width: 1280, height: 720 }) } : null,
+  };
+  const toasts = [];
+  const announcements = [];
+  let followUIUpdates = 0;
+  let mapFollowRefreshes = 0;
+  let mapWaypoint = null;
+  const districtMap = {
+    isOpen: () => false,
+    setWaypoint(wp) {
+      mapWaypoint = wp ? { ...wp } : null;
+    },
+    clearWaypoint() {
+      mapWaypoint = null;
+    },
+    refreshFollowState() {
+      mapFollowRefreshes += 1;
+    },
+  };
+
+  const controller = createWayfindingController({
+    doc: fakeDoc,
+    getSelf: () => self,
+    getOthers: () => others,
+    blockedPeers,
+    getWorld: () => world,
+    getDistrictMap: () => districtMap,
+    ensureDistrictMap: () => Promise.resolve(districtMap),
+    isPhotoMode: () => false,
+    isRiding: riding,
+    isSitting: () => false,
+    clearSitting: () => {},
+    areaFor: () => 'Plaza de la Cruz',
+    showToast: (title, detail) => toasts.push({ title, detail }),
+    announcer: { announcePolite: (msg) => announcements.push(msg) },
+    requestTeleport: () => {},
+    onFollowUIUpdate: () => {
+      followUIUpdates += 1;
+    },
+    onAngleChanged: (yaw) => {
+      self.angle = yaw;
+      world.yaw = yaw;
+    },
+    onPlaceUpdate: () => {},
+  });
+
+  return {
+    controller,
+    byId,
+    toasts,
+    announcements,
+    world,
+    getFollowUIUpdates: () => followUIUpdates,
+    getMapFollowRefreshes: () => mapFollowRefreshes,
+    getMapWaypoint: () => mapWaypoint,
+  };
+}
+
+test('replacing an active follow waypoint stops Follow Mode immediately, halts stepFollow, and clears on first click', () => {
+  setLocale('en');
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 0, north: 12, floor: 0, angle: 0, quietMode: false };
+  const sofia = { id: 'p3', name: 'Sofia', x: 15, north: 0, floor: 0, angle: 0, quietMode: false };
+  const others = new Map([
+    [mateo.id, mateo],
+    [sofia.id, sofia],
+  ]);
+  const h = createHudWayfindingHarness({ self, others });
+
+  assert.equal(h.controller.startFollowing(mateo.id), true);
+  assert.equal(h.controller.isFollowing(mateo.id), true);
+  assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'follow');
+  assert.equal(h.byId.get('wayfinding-action').textContent, WAYFINDING_MESSAGES.en['follow.stop']);
+
+  const uiBefore = h.getFollowUIUpdates();
+  const mapRefreshesBefore = h.getMapFollowRefreshes();
+
+  // Replace with a spot waypoint
+  h.controller.handleWaypointChange({
+    kind: 'spot',
+    id: 'spot-plaza',
+    title: 'Plaza Fountain',
+    x: 20,
+    north: 20,
+    floor: 0,
+  });
+
+  assert.equal(h.controller.isFollowingAny(), false, 'followState must stop when replaced by spot');
+  assert.equal(h.controller.hasActiveWaypoint(), true, 'new spot waypoint must stay active');
+  assert.ok(h.getFollowUIUpdates() > uiBefore, 'roster follow UI must refresh');
+  assert.ok(
+    h.getMapFollowRefreshes() > mapRefreshesBefore,
+    'District Map follow state must refresh',
+  );
+  assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'waypoint');
+  assert.equal(h.byId.get('wayfinding-action').textContent, t('wayfinding.clear'));
+
+  // stepFollow must NOT move player after waypoint replacement
+  const movedSteps = [];
+  h.controller.stepFollow({
+    dt: 0.2,
+    time: 1000,
+    moveFloor: (_x0, _n0, _x1, _n1, floor) => floor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 0, 'stepFollow must not auto-walk after waypoint replacement');
+
+  // Single click on Clear removes the new spot waypoint immediately
+  h.byId.get('wayfinding-action').click();
+  assert.equal(h.controller.hasActiveWaypoint(), false, 'single Clear click must remove waypoint');
+  assert.equal(h.byId.get('wayfinding-pill').hidden, true);
+  assert.equal(h.getMapWaypoint(), null);
+
+  // Follow Mateo again, then replace with another visitor waypoint (Sofia)
+  assert.equal(h.controller.startFollowing(mateo.id), true);
+  h.controller.handleWaypointChange({
+    kind: 'visitor',
+    id: sofia.id,
+    title: sofia.name,
+    x: sofia.x,
+    north: sofia.north,
+    floor: sofia.floor,
+  });
+  assert.equal(
+    h.controller.isFollowingAny(),
+    false,
+    'followState must stop when replaced by a different visitor',
+  );
+  assert.equal(h.controller.hasActiveWaypoint(), true);
+  assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'waypoint');
+
+  h.byId.get('wayfinding-action').click();
+  assert.equal(h.controller.hasActiveWaypoint(), false);
+  assert.equal(h.byId.get('wayfinding-pill').hidden, true);
+});
+
+test('Quiet Mode blocks startFollowing, stops active Follow Mode via handlePeerQuiet and stepFollow, and preserves plain locate waypoints', () => {
+  setLocale('en');
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 0, north: 12, floor: 0, angle: 0, quietMode: true };
+  const others = new Map([[mateo.id, mateo]]);
+  const h = createHudWayfindingHarness({ self, others });
+
+  // 1. startFollowing rejects quiet peer
+  assert.equal(h.controller.startFollowing(mateo.id), false);
+  assert.equal(h.controller.isFollowingAny(), false);
+  assert.equal(h.controller.hasActiveWaypoint(), false);
+
+  // 2. Locate still works on quiet peer and handlePeerQuiet(id, true) does not clear plain locate waypoint
+  h.controller.locateVisitor(mateo.id);
+  assert.equal(h.controller.hasActiveWaypoint(), true);
+  h.controller.handlePeerQuiet(mateo.id, true);
+  assert.equal(h.controller.hasActiveWaypoint(), true);
+
+  // 3. Mid-follow Quiet Mode via handlePeerQuiet stops immediately, clears waypoint, and announces
+  mateo.quietMode = false;
+  assert.equal(h.controller.startFollowing(mateo.id), true);
+  h.toasts.length = 0;
+  h.announcements.length = 0;
+
+  mateo.quietMode = true;
+  h.controller.handlePeerQuiet(mateo.id, true);
+  assert.equal(h.controller.isFollowingAny(), false);
+  assert.equal(h.controller.hasActiveWaypoint(), false);
+  assert.equal(h.byId.get('wayfinding-pill').hidden, true);
+  assert.equal(h.toasts.length, 1);
+  assert.equal(h.toasts[0].title, WAYFINDING_MESSAGES.en['follow.quietTitle']);
+  assert.equal(
+    h.toasts[0].detail,
+    WAYFINDING_MESSAGES.en['follow.quietDetail'].replace('{name}', 'Mateo'),
+  );
+  assert.equal(h.announcements.length, 1);
+  assert.equal(h.announcements[0], h.toasts[0].detail);
+
+  // 4. stepFollow also stops if peer becomes quiet without handlePeerQuiet
+  mateo.quietMode = false;
+  assert.equal(h.controller.startFollowing(mateo.id), true);
+  h.toasts.length = 0;
+  h.announcements.length = 0;
+  mateo.quietMode = true;
+  const movedSteps = [];
+  h.controller.stepFollow({
+    dt: 0.2,
+    time: 1000,
+    moveFloor: (_x0, _n0, _x1, _n1, floor) => floor,
+    resolveSlidingStep,
+    canStand: () => true,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: (step) => movedSteps.push(step),
+  });
+  assert.equal(movedSteps.length, 0);
+  assert.equal(h.controller.isFollowingAny(), false);
+  assert.equal(h.controller.hasActiveWaypoint(), false);
+  assert.equal(h.toasts.length, 1);
+  assert.equal(h.announcements.length, 1);
+});
+
+test('startFollowing while riding transit returns false and emits localized toast and polite announcement', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 0, north: 12, floor: 0, angle: 0, quietMode: false };
+  const others = new Map([[mateo.id, mateo]]);
+  const h = createHudWayfindingHarness({ self, others, riding: () => true });
+
+  try {
+    for (const locale of ['en', 'ko']) {
+      setLocale(locale);
+      h.toasts.length = 0;
+      h.announcements.length = 0;
+      assert.equal(h.controller.startFollowing(mateo.id), false);
+      assert.equal(h.controller.isFollowingAny(), false);
+      assert.equal(h.toasts.length, 1);
+      assert.equal(h.toasts[0].title, WAYFINDING_MESSAGES[locale]['follow.ridingTitle']);
+      assert.equal(h.toasts[0].detail, WAYFINDING_MESSAGES[locale]['follow.ridingDetail']);
+      assert.deepEqual(h.announcements, [WAYFINDING_MESSAGES[locale]['follow.ridingDetail']]);
+    }
+  } finally {
+    setLocale('en');
+  }
+});
+
+test('District Map detail card disables Follow with Quiet Mode tooltip and ARIA label, and re-enables when Quiet Mode turns off', () => {
+  const harness = createDistrictMapHarness();
+  try {
+    setLocale('en');
+    const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+    const mateo = {
+      id: 'p2',
+      name: 'Mateo',
+      x: 0,
+      north: 20,
+      floor: 0,
+      angle: 0,
+      quietMode: true,
+    };
+    const others = new Map([[mateo.id, mateo]]);
+    let toggleCalls = 0;
+
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+      isFollowingVisitor: () => false,
+      onToggleFollow: () => {
+        toggleCalls += 1;
+      },
+    });
+
+    map.open({ focusVisitorId: mateo.id, tab: 'visitors' });
+    const followBtn = harness.byId.get('map-detail-follow');
+    assert.equal(followBtn.hidden, false);
+    assert.equal(followBtn.disabled, true);
+    assert.equal(followBtn.getAttribute('title'), t('quiet.unavailableTitle'));
+    assert.equal(
+      followBtn.getAttribute('aria-label'),
+      t('follow.actionQuietAria', { name: 'Mateo' }),
+    );
+    assert.ok(followBtn.getAttribute('aria-label').startsWith(followBtn.textContent));
+
+    followBtn.click();
+    assert.equal(toggleCalls, 0, 'disabled Follow button must not trigger onToggleFollow');
+
+    mateo.quietMode = false;
+    map.syncVisitors();
+    assert.equal(followBtn.disabled, false);
+    assert.equal(followBtn.getAttribute('title'), null);
+    assert.equal(followBtn.getAttribute('aria-label'), t('follow.actionAria', { name: 'Mateo' }));
+
+    followBtn.click();
+    assert.equal(toggleCalls, 1);
+  } finally {
+    setLocale('en');
+    harness.restore();
+  }
+});
+
+test('pausing motion freezes motion.ambientTime and stops 3D beacon animation while keeping beacon visible at target coordinates', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2, 10);
+  camera.lookAt(0, 0, -10);
+  camera.updateMatrixWorld();
+
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const others = new Map();
+  const h = createHudWayfindingHarness({ self, others, scene, camera });
+  const motion = createMotionController({ matchMedia: null });
+
+  h.controller.handleWaypointChange({
+    kind: 'spot',
+    id: 'spot-1',
+    title: 'Plaza',
+    x: 4,
+    north: 12,
+    floor: 1.5,
+  });
+
+  // Advance motion while unpaused
+  motion.step(0.5);
+  h.controller.syncFrame(motion.ambientTime);
+  const beaconGroup = scene.getObjectByName('waypoint-beacon');
+  assert.ok(beaconGroup, 'expected 3D waypoint-beacon group in scene');
+  assert.equal(beaconGroup.visible, true);
+  assert.equal(beaconGroup.position.x, 4);
+  assert.equal(beaconGroup.position.y, 1.5);
+  assert.equal(beaconGroup.position.z, -12);
+
+  // Children: [beam, core, ring, diamond]
+  const ring = beaconGroup.children[2];
+  const diamond = beaconGroup.children[3];
+  const y1 = diamond.position.y;
+  const rot1 = diamond.rotation.y;
+  const scale1 = ring.scale.x;
+
+  // Pause motion and advance several frames -> beacon stays visible and completely stationary
+  motion.setPaused(true);
+  motion.step(0.25);
+  h.controller.syncFrame(motion.ambientTime);
+  motion.step(0.5);
+  h.controller.syncFrame(motion.ambientTime);
+
+  assert.equal(beaconGroup.visible, true);
+  assert.equal(diamond.position.y, y1, 'diamond bob must freeze while motion is paused');
+  assert.equal(diamond.rotation.y, rot1, 'diamond rotation must freeze while motion is paused');
+  assert.equal(ring.scale.x, scale1, 'ring pulse must freeze while motion is paused');
+
+  // Unpause motion -> beacon resumes animating
+  motion.setPaused(false);
+  motion.step(0.4);
+  h.controller.syncFrame(motion.ambientTime);
+  assert.notEqual(diamond.rotation.y, rot1, 'diamond rotation must resume after unpausing');
+
+  // Verify src/main.js wires motion.ambientTime into wayfinding.syncFrame
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /wayfinding\?\.syncFrame\(motion\.ambientTime\)/);
+  assert.doesNotMatch(mainSrc, /wayfinding\?\.syncFrame\(time\s*\/\s*1_000\)/);
 });

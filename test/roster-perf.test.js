@@ -408,8 +408,9 @@ test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only th
   assert.equal(statusPickerCalls, 1);
   assert.equal(mapSyncCalls, 1);
 
-  // Remote quiet toggle with map closed: touches 1 row, 0 map syncs
+  // Remote quiet toggle with map closed: touches 1 row, 0 map syncs, invokes onPeerQuiet before row update
   mapOpen = false;
+  const quietEvents = [];
   applySinglePeerQuietUpdate({
     id: 'p33',
     enabled: true,
@@ -417,10 +418,18 @@ test('applySinglePeerPresenceUpdate and applySinglePeerQuietUpdate patch only th
     others,
     world,
     rosterRows,
-    updateRosterRowVoice: (row, player) => voicePatched.push([row.id, player.quietMode]),
+    updateRosterRowVoice: (row, player) => {
+      quietEvents.push(['row', row.id, player.quietMode]);
+      voicePatched.push([row.id, player.quietMode]);
+    },
     districtMap,
+    onPeerQuiet: (peerId, enabled) => quietEvents.push(['peerQuiet', peerId, enabled]),
   });
   assert.deepEqual(voicePatched, [['p33', true]]);
+  assert.deepEqual(quietEvents, [
+    ['peerQuiet', 'p33', true],
+    ['row', 'p33', true],
+  ]);
   assert.equal(mapSyncCalls, 1);
 
   // Remote quiet toggle with map open: touches 1 row, syncs open map

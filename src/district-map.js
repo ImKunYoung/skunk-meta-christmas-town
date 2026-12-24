@@ -1004,15 +1004,23 @@ export function createDistrictMap({
       detailFollowBtn && selectedPin.kind === 'visitor' && !isBlocked(selectedPin.id),
     );
     const following = followVisible ? Boolean(isFollowingVisitor?.(selectedPin.id)) : false;
+    const canFollow =
+      selectedPin.kind === 'visitor'
+        ? selectedPin.canFollow !== false && !isQuietVisitor && !isBlocked(selectedPin.id)
+        : false;
+    const followDisabled = followVisible && !canFollow && !following;
     const followBtnText = followVisible
       ? following
         ? t('follow.active')
         : t('follow.action')
       : '';
+    const followBtnTitle = followDisabled ? t('quiet.unavailableTitle') : '';
     const followBtnAria = followVisible
       ? following
         ? t('follow.activeAria', { name: selectedPin.title })
-        : t('follow.actionAria', { name: selectedPin.title })
+        : canFollow
+          ? t('follow.actionAria', { name: selectedPin.title })
+          : t('follow.actionQuietAria', { name: selectedPin.title })
       : '';
 
     const canJump =
@@ -1040,7 +1048,7 @@ export function createDistrictMap({
           : ''
       : '';
 
-    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${followBtnText}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}`;
+    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${canFollow ? '1' : '0'}|${followBtnText}|${followBtnTitle}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}`;
     if (!detailCard.hidden && detailRenderKey === lastDetailRenderKey) {
       if (forceMeasure) syncDetailCardOffset({ forceMeasure: true });
       return;
@@ -1082,12 +1090,20 @@ export function createDistrictMap({
     if (detailFollowBtn) {
       if (followVisible) {
         detailFollowBtn.hidden = false;
+        detailFollowBtn.disabled = followDisabled;
         detailFollowBtn.classList.toggle('is-active', following);
         setAttrIfChanged(detailFollowBtn, 'aria-pressed', String(following));
         setTextIfChanged(detailFollowBtn, followBtnText);
+        if (followDisabled) {
+          setAttrIfChanged(detailFollowBtn, 'title', followBtnTitle);
+        } else {
+          detailFollowBtn.removeAttribute('title');
+        }
         setAttrIfChanged(detailFollowBtn, 'aria-label', followBtnAria);
       } else {
         detailFollowBtn.hidden = true;
+        detailFollowBtn.disabled = false;
+        detailFollowBtn.removeAttribute('title');
         detailFollowBtn.classList.remove('is-active');
         setAttrIfChanged(detailFollowBtn, 'aria-pressed', 'false');
       }
@@ -1240,6 +1256,7 @@ export function createDistrictMap({
         status: presenceInfo.detailText,
         statusTone: presenceInfo.detailTone,
         quiet: availability.quiet,
+        canFollow: availability.canFollow,
         canJump: availability.canJump,
         extra: formatNearestTransit(player.x, player.north, player.floor, ''),
       },
@@ -1586,6 +1603,7 @@ export function createDistrictMap({
       selectedPin.status !== presenceInfo.detailText ||
       selectedPin.statusTone !== presenceInfo.detailTone ||
       Boolean(selectedPin.quiet) !== Boolean(availability.quiet) ||
+      Boolean(selectedPin.canFollow) !== Boolean(availability.canFollow) ||
       Boolean(selectedPin.canJump) !== Boolean(availability.canJump) ||
       (selectedPin.extra ?? '') !== (nextExtra ?? '');
     selectedPin.x = player.x;
@@ -1597,6 +1615,7 @@ export function createDistrictMap({
     selectedPin.status = presenceInfo.detailText;
     selectedPin.statusTone = presenceInfo.detailTone;
     selectedPin.quiet = availability.quiet;
+    selectedPin.canFollow = availability.canFollow;
     selectedPin.canJump = availability.canJump;
     selectedPin.extra = nextExtra;
     renderDetailCard();
@@ -2448,7 +2467,11 @@ export function createDistrictMap({
   mapStage.addEventListener('pointercancel', endPan);
 
   detailFollowBtn?.addEventListener('click', () => {
-    if (selectedPin?.kind !== 'visitor' || isBlocked(selectedPin.id)) return;
+    if (selectedPin?.kind !== 'visitor' || detailFollowBtn.disabled || isBlocked(selectedPin.id)) {
+      return;
+    }
+    const following = Boolean(isFollowingVisitor?.(selectedPin.id));
+    if (!following && (selectedPin.canFollow === false || selectedPin.quiet)) return;
     onToggleFollow?.(selectedPin.id);
     renderDetailCard();
   });
