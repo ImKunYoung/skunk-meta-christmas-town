@@ -268,6 +268,9 @@ const micTestLabel = get('mic-test-label');
 const micLevelMeter = get('mic-level-meter');
 const micLevelFill = get('mic-level-fill');
 const micTestStatus = get('mic-test-status');
+const voiceEchoCancellationInput = get('voice-echo-cancellation');
+const voiceNoiseSuppressionInput = get('voice-noise-suppression');
+const voiceAutoGainControlInput = get('voice-auto-gain-control');
 const speakerDeviceSelect = get('speaker-device');
 const speakerTestButton = get('speaker-test');
 const speakerUnsupported = get('speaker-unsupported');
@@ -380,6 +383,9 @@ const AUDIO_STORAGE_KEYS = {
   micMode: 'coco.micMode',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
+  echoCancellation: 'coco.voiceEchoCancellation',
+  noiseSuppression: 'coco.voiceNoiseSuppression',
+  autoGainControl: 'coco.voiceAutoGainControl',
 };
 
 function getLocalStorage() {
@@ -417,6 +423,10 @@ function parseSavedMicMode(raw) {
 }
 
 function parseSavedJoinMuted(raw) {
+  return raw !== 'false';
+}
+
+function parseSavedAudioProcessingFlag(raw) {
   return raw !== 'false';
 }
 
@@ -603,6 +613,11 @@ let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
 let savedJoinMuted = parseSavedJoinMuted(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
+let savedAudioProcessing = {
+  echoCancellation: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
+  noiseSuppression: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
+  autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
+};
 let voiceMuted = false;
 let voiceModulePromise = null;
 let voiceInitPromise = null;
@@ -1677,6 +1692,18 @@ function syncGraphicsControls() {
   if (graphicsBloomInput) graphicsBloomInput.checked = graphicsSettings.bloom;
 }
 
+function syncAudioProcessingControls() {
+  if (voiceEchoCancellationInput) {
+    voiceEchoCancellationInput.checked = savedAudioProcessing.echoCancellation;
+  }
+  if (voiceNoiseSuppressionInput) {
+    voiceNoiseSuppressionInput.checked = savedAudioProcessing.noiseSuppression;
+  }
+  if (voiceAutoGainControlInput) {
+    voiceAutoGainControlInput.checked = savedAudioProcessing.autoGainControl;
+  }
+}
+
 cocoAudio.setMusicVolume(parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.musicVolume)));
 if (savedSpeakerDeviceId) {
   void cocoAudio.setOutputDevice(savedSpeakerDeviceId);
@@ -1685,6 +1712,7 @@ void refreshOutputDevices();
 syncVolumeControls();
 syncCameraControls();
 syncGraphicsControls();
+syncAudioProcessingControls();
 updateMicHint();
 renderMicTestUI();
 renderSpeakerStatus();
@@ -4514,6 +4542,7 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
       });
       voice.setVolume(voiceVolume);
       voice.setMode(savedMicMode);
+      void voice.setAudioProcessing(savedAudioProcessing);
       voice.setQuietMode(quietMode);
       voice.setBlockedPeers(blockedPeers);
       if (self) {
@@ -4968,6 +4997,14 @@ function applyMicDeviceSelection(deviceId) {
   void voice?.setInputDevice(savedMicDeviceId);
 }
 
+function applyAudioProcessingChange(key, enabled) {
+  const nextValue = Boolean(enabled);
+  savedAudioProcessing = { ...savedAudioProcessing, [key]: nextValue };
+  writeStorage(AUDIO_STORAGE_KEYS[key], String(nextValue));
+  syncAudioProcessingControls();
+  void voice?.setAudioProcessing({ [key]: nextValue });
+}
+
 function setSpeakerTestButtonsState(playing) {
   const label = playing ? t('hud.speakerTestPlaying') : t('hud.speakerTest');
   for (const btn of [speakerTestButton, arrivalSpeakerTestButton]) {
@@ -5011,6 +5048,15 @@ arrivalMicDeviceSelect?.addEventListener('change', () => {
 });
 micTestToggle.addEventListener('click', () => {
   void voice?.toggleTest();
+});
+voiceEchoCancellationInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
+});
+voiceNoiseSuppressionInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
+});
+voiceAutoGainControlInput?.addEventListener('change', () => {
+  applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
 });
 arrivalMicTestToggle?.addEventListener('click', async () => {
   const controller = voice ?? (await ensurePrejoinVoice());
