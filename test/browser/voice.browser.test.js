@@ -607,10 +607,17 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     lastConstraint: window.mixerProbe.constraints.at(-1),
     trackStates: window.mixerProbe.tracks.map((track) => track.readyState),
   }));
-  assert.deepEqual(afterUsb.lastConstraint, { audio: { deviceId: { exact: 'mic-usb' } } });
+  assert.deepEqual(afterUsb.lastConstraint, {
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      deviceId: { exact: 'mic-usb' },
+    },
+  });
   assert.deepEqual(afterUsb.trackStates, ['ended', 'live']);
 
-  // Switching to a disconnected device falls back cleanly to { audio: true }.
+  // Switching to a disconnected device falls back cleanly to the default mic while keeping voice processing constraints.
   await micSelect.selectOption('mic-missing', { timeout: 25_000 });
   await page.waitForFunction(() => window.mixerProbe.constraints.length >= 4, null, {
     timeout: 25_000,
@@ -624,8 +631,21 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
     storedDevice: localStorage.getItem('coco.micDeviceId'),
   }));
   assert.deepEqual(afterFallback.lastTwo, [
-    { audio: { deviceId: { exact: 'mic-missing' } } },
-    { audio: true },
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        deviceId: { exact: 'mic-missing' },
+      },
+    },
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    },
   ]);
   assert.equal(afterFallback.selectedValue, '');
   assert.equal(afterFallback.storedDevice, '');
