@@ -1088,10 +1088,27 @@ async function coarseTouchTargets() {
       // 2. Top bar (including #hud-invite-btn) and Emote bar
       await auditCoarseTargetsInRoot(page, '.top-bar', `Top bar (${width}x${height})`);
       const inviteBox = await page.locator('#hud-invite-btn').boundingBox();
-      assert.ok(
-        inviteBox && inviteBox.width >= 43.5 && inviteBox.height >= 43.5,
-        `Expected #hud-invite-btn >= 44x44px at ${width}x${height}, got ${JSON.stringify(inviteBox)}`,
-      );
+      if (width <= 360) {
+        // Narrow phones fold Room/Invite/Music into Settings -> General (#260), so the top-bar
+        // invite button is intentionally hidden here; check the Settings overflow action instead.
+        assert.equal(
+          await page.locator('#hud-invite-btn').isHidden(),
+          true,
+          `Expected #hud-invite-btn folded into Settings at ${width}x${height}`,
+        );
+        await page.locator('#audio-settings summary').click();
+        const settingsInviteBox = await page.locator('#invite-copy').boundingBox();
+        assert.ok(
+          settingsInviteBox && settingsInviteBox.width >= 43.5 && settingsInviteBox.height >= 43.5,
+          `Expected Settings #invite-copy >= 44x44px at ${width}x${height}, got ${JSON.stringify(settingsInviteBox)}`,
+        );
+        await page.locator('#audio-settings summary').click();
+      } else {
+        assert.ok(
+          inviteBox && inviteBox.width >= 43.5 && inviteBox.height >= 43.5,
+          `Expected #hud-invite-btn >= 44x44px at ${width}x${height}, got ${JSON.stringify(inviteBox)}`,
+        );
+      }
       await auditCoarseTargetsInRoot(page, '#emote-bar', `Emotes (${width}x${height})`);
 
       // 3. HUD Room Switcher popover (when visible, i.e. > 340px)
