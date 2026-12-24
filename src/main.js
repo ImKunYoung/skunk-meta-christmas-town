@@ -969,11 +969,36 @@ function clearChatTarget({ announce = false } = {}) {
   }
 }
 
+function getUnavailableDmMessage(reason, name = '') {
+  if (reason === 'blocked') {
+    return name ? t('chat.recipientBlocked', { name }) : t('chat.recipientUnavailable');
+  }
+  if (reason === 'quiet') return t('quiet.unavailableTitle');
+  if (reason === 'offline') return t('chat.recipientOffline');
+  return t('chat.recipientUnavailable');
+}
+
+function reportUnavailableDm(reason, name = '') {
+  const message = getUnavailableDmMessage(reason, name);
+  showChatStatus(message);
+  announcer.announcePolite(message, {
+    dedupeKey: 'chat-reply-unavailable',
+    forceRepeat: true,
+  });
+}
+
 function startDirectMessage(id) {
   const target = others.get(id);
-  if (!target) return;
+  if (!target) {
+    reportUnavailableDm('offline');
+    return;
+  }
   const availability = projectVisitorAvailability(target, { blockedPeers });
-  if (!availability.canMessage) return;
+  if (!availability.canMessage) {
+    const reason = availability.blocked ? 'blocked' : availability.quiet ? 'quiet' : 'unavailable';
+    reportUnavailableDm(reason, target.name);
+    return;
+  }
   setChatTarget(target, { announce: true });
   setChatOpen(true);
   const details = roster.closest('details');
@@ -983,13 +1008,12 @@ function startDirectMessage(id) {
 
 function updateChatAlertButton() {
   const on = Boolean(chatAlertsEnabled);
-  chatAlertToggle.setAttribute('aria-pressed', String(on));
-  chatAlertToggle.dataset.state = on ? 'on' : 'off';
-  chatAlertToggle.setAttribute(
-    'aria-label',
-    on ? t('chat.alertMuteAria') : t('chat.alertUnmuteAria'),
-  );
-  chatAlertToggle.title = on ? t('chat.alertOnTitle') : t('chat.alertOffTitle');
+  syncToggleButton(chatAlertToggle, {
+    pressed: on,
+    state: on ? 'on' : 'off',
+    ariaLabel: t('chat.alertAria'),
+    title: on ? t('chat.alertOnTitle') : t('chat.alertOffTitle'),
+  });
 }
 
 function setChatAlertsEnabled(enabled, { persist = false, announce = false } = {}) {
@@ -1102,6 +1126,7 @@ function applyLocale() {
     updatePresence({ syncMap: false });
     place = undefined;
     updatePlace();
+    if (world) checkInteractions();
   } else {
     const start = localizeRegion('Marigold Bridge');
     locationLabel.textContent = start.location;
@@ -2158,7 +2183,7 @@ function updateMotionButton() {
   });
   document.documentElement.dataset.motion = paused ? 'paused' : 'running';
   syncVoiceRangeHalo();
-  if (riding && self) checkInteractions();
+  if (self && world) checkInteractions();
 }
 
 const motion = createMotionController({ onChange: updateMotionButton });
@@ -2551,7 +2576,7 @@ function checkInteractions() {
         ridingCandidates.push({
           id: 'disembark',
           type: 'disembark',
-          label: t('prompt.teleportToStation', { station: 'Next Station' }),
+          label: t('prompt.teleportToStation', { station: t('transit.nextStationFallback') }),
         });
       }
       const resolved = resolveSelectedAction(ridingCandidates, manualSelectionId);
@@ -2667,7 +2692,8 @@ function checkInteractions() {
     });
   }
 
-  const platformMatches = world.transit.nearestBoardable(x, north, floor) ?? [];
+  const platformMatches =
+    world.transit.nearestBoardable(x, north, floor, { motionPaused: motion.paused }) ?? [];
   const waitingLabels = [];
   for (const match of platformMatches) {
     if (match.boardable) {
@@ -2680,7 +2706,20 @@ function checkInteractions() {
         north: match.north,
       });
     } else {
-      waitingLabels.push(match.label);
+      if (match.label && !waitingLabels.includes(match.label)) {
+        waitingLabels.push(match.label);
+      }
+      if (match.paused && match.warpTarget && match.warpLabel) {
+        candidates.push({
+          id: match.id,
+          type: 'platform-warp',
+          lineId: match.lineId,
+          destination: match.warpTarget,
+          label: match.warpLabel,
+          x: match.x,
+          north: match.north,
+        });
+      }
     }
   }
   setTransitEta(waitingLabels.join(' · '));
@@ -2776,6 +2815,43 @@ function disembarkRider(dest) {
   updatePlace();
 }
 
+function warpToPlatform(dest, lineId) {
+  wayfinding?.stopFollowing({ reason: 'transit', silent: true });
+  if (sitting) {
+    sitting = false;
+    world?.setSitting(false);
+  }
+  manualSelectionId = null;
+  manualSelectionOrigin = null;
+  navInput.pendingWalk = null;
+  dirty = false;
+  positionDirty = false;
+  lastMove = performance.now();
+  self.x = dest.x;
+  self.north = dest.north;
+  self.floor = dest.floor;
+  playBell();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(
+      JSON.stringify({
+        type: 'transit',
+        mode: 'warp',
+        lineId,
+        x: dest.x,
+        north: dest.north,
+        floor: dest.floor,
+        angle: self.angle,
+      }),
+    );
+  }
+  showToast(
+    t('toast.platformWarpTitle', { station: localizeStation(dest) }),
+    t('toast.platformWarpDetail'),
+  );
+  updatePlace();
+  checkInteractions();
+}
+
 function triggerInteraction() {
   if (!self || !activeAction) return;
   const act = activeAction;
@@ -2789,6 +2865,11 @@ function triggerInteraction() {
     }
     showToast(t('toast.stoodUpTitle'), t('toast.stoodUpDetail'));
     checkInteractions();
+    return;
+  }
+
+  if (act.type === 'platform-warp' && act.destination) {
+    warpToPlatform(act.destination, act.lineId);
     return;
   }
 
@@ -4644,6 +4725,7 @@ function say(
     t,
     formatChatTime,
     onReply: startDirectMessage,
+    onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
     onFeedback(hasSelfMention) {
       if (!chatBody.hidden && (dm || hasSelfMention)) {
         announcer.announcePolite(
@@ -5812,8 +5894,9 @@ micDeviceSelect.addEventListener('change', () => {
 arrivalMicDeviceSelect?.addEventListener('change', () => {
   applyMicDeviceSelection(arrivalMicDeviceSelect.value);
 });
-micTestToggle.addEventListener('click', () => {
-  void voice?.toggleTest();
+micTestToggle.addEventListener('click', async () => {
+  const controller = voice ?? (voiceInitPromise ? await voiceInitPromise : null);
+  if (controller && self && controller === voice) void controller.toggleTest();
 });
 voiceEchoCancellationInput?.addEventListener('change', () => {
   applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);

@@ -23,6 +23,7 @@ import {
   findVehiclePlatform,
   getTransitVehicle,
   isPositionOnVehicleRoute,
+  TROLLEY_SPECS,
 } from '../shared/transit.js';
 import {
   VOICE_BACKLOG,
@@ -882,6 +883,42 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = floor;
         player.angle = nextAngle;
         queueMove(socket, player);
+        return;
+      }
+      if (mode === 'warp') {
+        if (peer.riding) return;
+        const lineId = typeof msg.lineId === 'string' ? msg.lineId : '';
+        const vehicleId = lineId === 'trolley' ? TROLLEY_SPECS[0]?.id : `${lineId}-0`;
+        const vehicle = getTransitVehicle(vehicleId);
+        if (!vehicle) return;
+        const originPlat = findVehiclePlatform(
+          vehicle,
+          player.x,
+          player.north,
+          player.floor,
+          16,
+          4.5,
+        );
+        if (!originPlat) return;
+        const { x, north, floor, angle = player.angle } = msg;
+        if (!Number.isFinite(x) || !Number.isFinite(north) || !Number.isFinite(floor)) return;
+        const destPlat = findVehiclePlatform(vehicle, x, north, floor, 12, 4.5);
+        if (!destPlat || destPlat.id === originPlat.id) return;
+        if (!canStand(destPlat.x, destPlat.north, destPlat.floor)) return;
+        const now = performance.now();
+        if (!consumeToken(peer.rateLimits.move, now)) return;
+        peer.moveAt = now;
+        peer.credit = MAX_CREDIT;
+        const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : player.angle;
+        const changed = !samePose(player, destPlat.x, destPlat.north, destPlat.floor, nextAngle);
+        player.x = destPlat.x;
+        player.north = destPlat.north;
+        player.floor = destPlat.floor;
+        player.angle = nextAngle;
+        sendPosition(socket, player);
+        if (changed) {
+          queueMove(socket, player);
+        }
         return;
       }
       if (mode === 'disembark') {
