@@ -29,7 +29,7 @@ export const {
 
 let loadPromise = null;
 
-export function expandDistrictRegions(district) {
+function expandDistrictRegions(district) {
   const regions = district?.regions;
   if (!Array.isArray(regions)) return district;
   if (Array.isArray(district.walks)) {
