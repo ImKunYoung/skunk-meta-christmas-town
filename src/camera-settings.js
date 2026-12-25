@@ -30,18 +30,27 @@ export function clampPhotoFov(fov) {
   return Math.min(PHOTO_FOV_MAX, Math.max(PHOTO_FOV_MIN, Math.round(numeric)));
 }
 
-export function clampCameraZoomDistance(value) {
+function clampFiniteSetting(raw, min, max, fallback) {
   if (
-    value === null ||
-    value === undefined ||
-    typeof value === 'boolean' ||
-    (typeof value === 'string' && value.trim() === '')
+    raw === null ||
+    raw === undefined ||
+    typeof raw === 'boolean' ||
+    (typeof raw === 'string' && raw.trim() === '')
   ) {
-    return DEFAULT_CAMERA_ZOOM_DISTANCE;
+    return fallback;
   }
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_CAMERA_ZOOM_DISTANCE;
-  return Math.max(MIN_CAMERA_ZOOM_DISTANCE, Math.min(MAX_CAMERA_ZOOM_DISTANCE, num));
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
+
+export function clampCameraZoomDistance(value) {
+  return clampFiniteSetting(
+    value,
+    MIN_CAMERA_ZOOM_DISTANCE,
+    MAX_CAMERA_ZOOM_DISTANCE,
+    DEFAULT_CAMERA_ZOOM_DISTANCE,
+  );
 }
 
 export function normalizeWheelDelta(deltaY, deltaMode = 0) {
@@ -109,17 +118,12 @@ export function stepCameraZoom({
 }
 
 export function clampLookSensitivity(value) {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === 'boolean' ||
-    (typeof value === 'string' && value.trim() === '')
-  ) {
-    return DEFAULT_LOOK_SENSITIVITY;
-  }
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_LOOK_SENSITIVITY;
-  return Math.max(MIN_LOOK_SENSITIVITY, Math.min(MAX_LOOK_SENSITIVITY, num));
+  return clampFiniteSetting(
+    value,
+    MIN_LOOK_SENSITIVITY,
+    MAX_LOOK_SENSITIVITY,
+    DEFAULT_LOOK_SENSITIVITY,
+  );
 }
 
 export function parseSavedLookSensitivity(raw) {
