@@ -91,26 +91,13 @@ export function pickGroundPoint({
   // Rays aimed significantly upward cannot hit walkable ground from above.
   if (ndy > 0.15) return null;
 
-  let maxT = maxDistance;
-  if (typeof clipCameraSegment === 'function') {
-    const clearT = clipCameraSegment(
-      ox,
-      -oz,
-      oy,
-      ox + ndx * maxDistance,
-      -(oz + ndz * maxDistance),
-      oy + ndy * maxDistance,
-      0.08,
-    );
-    maxT = Math.min(maxDistance, maxDistance * clearT + 0.4);
-  }
-  if (maxT < MIN_PICK_DISTANCE) return null;
+  if (maxDistance < MIN_PICK_DISTANCE) return null;
 
   let prevT = MIN_PICK_DISTANCE;
   let prevPy = oy + ndy * prevT;
 
-  for (let t = MIN_PICK_DISTANCE + stepSize; t <= maxT + 1e-4; t += stepSize) {
-    const sampleT = Math.min(t, maxT);
+  for (let t = MIN_PICK_DISTANCE + stepSize; t <= maxDistance + 1e-4; t += stepSize) {
+    const sampleT = Math.min(t, maxDistance);
     const px = ox + ndx * sampleT;
     const py = oy + ndy * sampleT;
     const pn = -(oz + ndz * sampleT);

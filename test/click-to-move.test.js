@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   canStand,
@@ -23,6 +24,7 @@ import {
   STALL_TIMEOUT_MS,
 } from '../src/click-to-move.js';
 import { createGroundRing } from '../src/ground-ring.js';
+import { createCanvasBoundsCache } from '../src/world.js';
 
 test('classifyCanvasPointerRelease distinguishes short clicks from drag-look and touch', () => {
   assert.equal(
@@ -156,6 +158,157 @@ test('pickGroundPoint picks valid Marigold Bridge ground and rejects sky and off
     clipCameraSegment: () => 0.05,
   });
   assert.equal(blockedHit, null);
+});
+
+test('pickGroundPoint skips upfront 48m occlusion march and runs one hit-distance LOS check', () => {
+  const origin = { x: 0, y: 1.64, z: 0 };
+  const nearDir = { x: 0, y: -0.35, z: -1 };
+
+  const nearCalls = [];
+  const nearHit = pickGroundPoint({
+    origin,
+    direction: nearDir,
+    floorAt,
+    canStand,
+    clipCameraSegment: (x0, n0, y0, x1, n1, y1, radius) => {
+      const dist = Math.hypot(x1 - x0, n1 - n0, y1 - y0);
+      nearCalls.push({ dist, radius });
+      return clipCameraSegment(x0, n0, y0, x1, n1, y1, radius);
+    },
+  });
+  assert.ok(nearHit, 'Expected near floor hit on Marigold Bridge');
+  assert.equal(nearCalls.length, 1, 'Expected exactly one hit-distance clipCameraSegment call');
+  assert.ok(
+    nearCalls[0].dist < 10,
+    `Expected hit-distance LOS check (< 10m), got ${nearCalls[0].dist.toFixed(2)}m`,
+  );
+
+  // Occluded floor hit returns null after one hit-distance LOS check.
+  const occludedCalls = [];
+  const occludedHit = pickGroundPoint({
+    origin,
+    direction: nearDir,
+    floorAt,
+    canStand,
+    clipCameraSegment: (x0, n0, y0, x1, n1, y1, radius) => {
+      occludedCalls.push({ dist: Math.hypot(x1 - x0, n1 - n0, y1 - y0), radius });
+      return 0.4;
+    },
+  });
+  assert.equal(occludedHit, null);
+  assert.equal(occludedCalls.length, 1, 'Expected one hit-distance LOS check for occluded floor');
+  assert.ok(occludedCalls[0].dist < 10);
+
+  // Void and sky rays perform zero clipCameraSegment calls (no upfront 48m march).
+  let missCalls = 0;
+  const countClip = (...args) => {
+    missCalls += 1;
+    return clipCameraSegment(...args);
+  };
+  assert.equal(
+    pickGroundPoint({
+      origin,
+      direction: { x: 1, y: -0.15, z: 0 },
+      floorAt,
+      canStand,
+      clipCameraSegment: countClip,
+    }),
+    null,
+  );
+  assert.equal(
+    pickGroundPoint({
+      origin,
+      direction: { x: 0, y: 0.4, z: -1 },
+      floorAt,
+      canStand,
+      clipCameraSegment: countClip,
+    }),
+    null,
+  );
+  assert.equal(
+    pickGroundPoint({
+      origin,
+      direction: nearDir,
+      floorAt,
+      canStand,
+      clipCameraSegment: countClip,
+      maxDistance: 0.2,
+    }),
+    null,
+  );
+  assert.equal(missCalls, 0, 'Expected zero upfront clipCameraSegment calls on non-hitting rays');
+});
+
+test('world.pickGround uses cached canvas bounds instead of calling getBoundingClientRect per hover pick', () => {
+  let rectCalls = 0;
+  let currentRect = { left: 0, top: 0, width: 0, height: 0 };
+  const canvas = {
+    clientWidth: 0,
+    clientHeight: 0,
+    getBoundingClientRect() {
+      rectCalls += 1;
+      return currentRect;
+    },
+  };
+
+  const bounds = createCanvasBoundsCache(canvas);
+
+  // Initial zero-size layout refreshes once and reports zero dimensions.
+  const empty = bounds.get();
+  assert.equal(empty.width, 0);
+  assert.equal(empty.height, 0);
+  assert.equal(rectCalls, 1);
+
+  // Late layout completion refreshes once on next get() and caches the bounds.
+  currentRect = { left: 12, top: 8, width: 1280, height: 720 };
+  canvas.clientWidth = 1280;
+  canvas.clientHeight = 720;
+  const firstValid = bounds.get();
+  assert.deepEqual(firstValid, { left: 12, top: 8, width: 1280, height: 720 });
+  assert.equal(rectCalls, 2);
+
+  // Repeated hover picks reuse cached bounds without triggering layout reads.
+  for (let i = 0; i < 20; i++) {
+    const cached = bounds.get();
+    assert.equal(cached.width, 1280);
+    assert.equal(cached.height, 720);
+  }
+  assert.equal(
+    rectCalls,
+    2,
+    'Hover picks must not call getBoundingClientRect once bounds are cached',
+  );
+
+  // Explicit refresh (called by resize) updates cached bounds.
+  currentRect = { left: 0, top: 0, width: 1920, height: 1080 };
+  canvas.clientWidth = 1920;
+  canvas.clientHeight = 1080;
+  bounds.refresh();
+  assert.deepEqual(bounds.get(), { left: 0, top: 0, width: 1920, height: 1080 });
+  assert.equal(rectCalls, 3);
+
+  // Falls back to clientWidth/clientHeight when getBoundingClientRect returns zero or is absent.
+  const fallbackBounds = createCanvasBoundsCache({
+    clientWidth: 800,
+    clientHeight: 600,
+    getBoundingClientRect: () => ({ left: 4, top: 6, width: 0, height: 0 }),
+  });
+  assert.deepEqual(fallbackBounds.get(), { left: 4, top: 6, width: 800, height: 600 });
+
+  // Verify src/world.js wires resize() and pickGround() to cached canvasBounds.
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const resizeMatch = worldSrc.match(/function resize\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(resizeMatch, 'Expected resize() in src/world.js');
+  assert.match(resizeMatch[0], /canvasBounds\.refresh\(\)/);
+
+  const pickGroundMatch = worldSrc.match(/pickGround\(clientX,\s*clientY\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(pickGroundMatch, 'Expected pickGround(clientX, clientY) in src/world.js');
+  assert.match(pickGroundMatch[0], /canvasBounds\.get\(\)/);
+  assert.doesNotMatch(
+    pickGroundMatch[0],
+    /getBoundingClientRect/,
+    'pickGround() must not call getBoundingClientRect() directly',
+  );
 });
 
 test('click-to-move controller walks at WALK_SPEED, runs at RUN_SPEED, and arrives cleanly', () => {

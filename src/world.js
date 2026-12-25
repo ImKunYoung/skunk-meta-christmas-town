@@ -1195,6 +1195,29 @@ export function createPostProcessing(renderer, scene, camera) {
   return { post, renderPass, bloomPass, outputPass, setSize, dispose };
 }
 
+export function createCanvasBoundsCache(canvas) {
+  const rect = { left: 0, top: 0, width: 0, height: 0 };
+
+  function refresh() {
+    const bounds =
+      typeof canvas?.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+    rect.left = bounds?.left ?? 0;
+    rect.top = bounds?.top ?? 0;
+    rect.width = bounds?.width || canvas?.clientWidth || 0;
+    rect.height = bounds?.height || canvas?.clientHeight || 0;
+    return rect;
+  }
+
+  function get() {
+    if (!rect.width || !rect.height) {
+      refresh();
+    }
+    return rect;
+  }
+
+  return { refresh, get };
+}
+
 export function createWorld(canvas, names, initialGraphics) {
   let graphics = resolveGraphicsSettings(initialGraphics);
   const renderer = new THREE.WebGLRenderer({
@@ -1358,6 +1381,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const actors = createCharacterSystem(scene, names);
   let width = 1;
   let height = 1;
+  const canvasBounds = createCanvasBoundsCache(canvas);
   let contextLost = false;
   let yaw = 0;
   let pitch = START_PITCH;
@@ -1388,6 +1412,7 @@ export function createWorld(canvas, names, initialGraphics) {
   }
 
   function resize() {
+    canvasBounds.refresh();
     const nextWidth = canvas.clientWidth;
     const nextHeight = canvas.clientHeight;
     if (!nextWidth || !nextHeight) return;
@@ -1592,7 +1617,7 @@ export function createWorld(canvas, names, initialGraphics) {
         ensureGroundRing();
         return null;
       }
-      const rect = canvas.getBoundingClientRect();
+      const rect = canvasBounds.get();
       if (!rect.width || !rect.height) return null;
       pointerNdc.set(
         ((clientX - rect.left) / rect.width) * 2 - 1,
