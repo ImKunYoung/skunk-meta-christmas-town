@@ -16,6 +16,7 @@
 #hud .mic-recovery,
 #hud .solo-welcome-banner,
 #hud .connection-banner,
+#hud .meeting-slide-reader,
 #hud .emote-bar,
 #hud .route,
 #hud .map-backdrop,
@@ -147,6 +148,178 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.meeting-slide-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
+  min-width: 0;
+  padding: 6px 10px 6px 12px;
+  border-radius: 16px;
+  background: #170f27eb;
+  border: 1px solid #44e2cd88;
+  box-shadow:
+    0 6px 22px #0b061fb0,
+    0 0 14px #2dd4bf2b;
+  color: #f4ecff;
+  font-size: 12px;
+}
+.meeting-slide-reader[hidden] {
+  display: none;
+}
+.meeting-slide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.meeting-slide-toggle {
+  flex: 1 1 220px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #f4ecff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.meeting-slide-toggle:hover {
+  background: #24193d;
+  border-color: #44e2cd66;
+}
+.meeting-slide-toggle-label {
+  flex: none;
+  color: #8bf7e8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.meeting-slide-counter {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #122629;
+  border: 1px solid #44e2cd70;
+  color: #dcfff9;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.meeting-slide-summary-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ffe5b0;
+  font-weight: 700;
+}
+.meeting-slide-chevron {
+  flex: none;
+  margin-left: auto;
+  color: #dcfff9;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+.meeting-slide-toggle[aria-expanded="true"] .meeting-slide-chevron {
+  transform: rotate(180deg);
+}
+.meeting-slide-controls {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--target-gap);
+}
+.meeting-slide-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #13383b;
+  border: 1px solid #44e2cd88;
+  color: #dcfff9;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.meeting-slide-nav-btn:hover {
+  background: #1a4b4f;
+  border-color: #44e2cd;
+  color: #ffffff;
+}
+.meeting-slide-nav-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.meeting-slide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid #44e2cd38;
+  max-height: min(36vh, 260px);
+  overflow-y: auto;
+}
+.meeting-slide-body[hidden] {
+  display: none;
+}
+.meeting-slide-title {
+  margin: 0;
+  color: #ffda9e;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.meeting-slide-subtitle {
+  margin: 0;
+  color: #dcfff9;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.meeting-slide-bullets {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #f4ecff;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.meeting-slide-footer {
+  margin: 2px 0 0;
+  color: #d6c4ec;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+html[lang="ko"] .meeting-slide-reader {
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .wayfinding-pill {
   display: inline-flex;
@@ -3183,6 +3356,29 @@ html[lang="ko"] .route-waypoint {
     gap: 6px;
     font-size: 11px;
     max-width: calc(100vw - 20px);
+  }
+  .meeting-slide-reader {
+    width: min(342px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+    padding: 5px 8px 5px 10px;
+    border-radius: 14px;
+    font-size: 11px;
+  }
+  .meeting-slide-toggle {
+    flex: 1 1 160px;
+    padding: 3px 6px;
+    gap: 5px;
+    font-size: 11px;
+  }
+  .meeting-slide-nav-label {
+    display: none;
+  }
+  .meeting-slide-summary-title {
+    display: none;
+  }
+  .meeting-slide-body {
+    max-height: min(30vh, 210px);
+    padding: 6px 6px 4px;
   }
   .wayfinding-pill {
     width: min(342px, calc(100vw - 20px));
