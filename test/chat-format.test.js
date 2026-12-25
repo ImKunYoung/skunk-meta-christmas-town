@@ -964,22 +964,16 @@ test('src/hud-session.js caches sorted mention names and invalidates cache on se
     /others\.set\(joinedPlayer\.id, joinedPlayer\);\s*\n\s*invalidateMentionNamesCache\(\);/,
   );
   assert.match(hudSrc, /others\.delete\(packet\.id\);\s*\n\s*invalidateMentionNamesCache\(\);/);
-  assert.match(
-    hudSrc,
-    /self = undefined;\s*\n\s*chatHistoryEpoch \+= 1;\s*\n\s*invalidateMentionNamesCache\(\);/,
-  );
+  assert.match(hudSrc, /self = undefined;\s*\n\s*invalidateMentionNamesCache\(\);/);
 
   let buildCount = 0;
-  const mod = {
-    buildMentionNames(selfName, others) {
-      buildCount += 1;
-      return buildMentionNames(selfName, others);
-    },
-  };
   const others = new Map([['p1', { id: 'p1', name: 'Elena' }]]);
   const sandbox = {
     cachedMentionNames: null,
-    chatFormatMod: mod,
+    buildMentionNames(selfName, activeOthers) {
+      buildCount += 1;
+      return buildMentionNames(selfName, activeOthers);
+    },
     self: { id: 's1', name: 'Alex' },
     others,
   };
@@ -1001,7 +995,7 @@ test('src/hud-session.js caches sorted mention names and invalidates cache on se
   );
 });
 
-test('replayChatHistory batches 30 rows into one fragment append, one scrollHeight read, and handles async/epoch/fallback edge cases', async () => {
+test('replayChatHistory synchronously batches 30 rows into one fragment append, one scrollHeight read, deduplicates, and trims to 80 rows', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const keyMatch = hudSrc.match(/function chatMessageKey\([\s\S]*?\n {2}\}/);
   const invalidateMatch = hudSrc.match(/function invalidateMentionNamesCache\([\s\S]*?\n {2}\}/);
@@ -1116,14 +1110,10 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
       ts: startTs + i * 1000,
     }));
 
-  // 1. Async path: 30 entries -> 1 live insertion, 1 scrollHeight read, 0 live double-renders,
-  //    and live message arriving while ensureChatFormat() loads stays AFTER history.
+  // 1. Synchronous path: 30 entries (1 blocked, 1 duplicate) -> 29 formatted rows in 1 batched append,
+  //    1 scrollHeight read, 0 live double-renders, and repeat replay is deduplicated to a no-op.
   {
     const { document, chatLog, counters } = createTrackedChatDom();
-    let resolveMod;
-    const modPromise = new Promise((r) => {
-      resolveMod = r;
-    });
     const chatEmpty = { hidden: false };
     let resetUnreadCalls = 0;
     const renderedChatKeys = new Set();
@@ -1142,9 +1132,7 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
       blockedPeers,
       others,
       self: { id: 'self-1', name: 'Alex' },
-      chatFormatMod: null,
       cachedMentionNames: null,
-      chatHistoryEpoch: 1,
       scrolledUpUnreadCount: 2,
       resetScrolledUpUnread: () => {
         resetUnreadCalls += 1;
@@ -1154,7 +1142,9 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
       formatChatTime: () => '1:00 PM',
       startDirectMessage: () => {},
       reportUnavailableDm: () => {},
-      ensureChatFormat: () => modPromise,
+      buildMentionNames,
+      renderChatHistoryFragment: (entries, ctx) =>
+        renderChatHistoryFragment(entries, { ...ctx, doc: document }),
     };
     vm.runInNewContext(replaySrc, sandbox);
 
@@ -1163,75 +1153,23 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
     history.push({ ...history[0] });
     sandbox.replayChatHistory(history);
 
-    // Keys recorded immediately (30 entries minus 1 blocked peer-24 = 29 unique entries)
+    // 30 entries minus 1 blocked peer-24 = 29 unique entries rendered synchronously
     assert.equal(renderedChatKeys.size, 29);
-    assert.equal(chatLog.childElementCount, 0, 'Nothing appended before ensureChatFormat resolves');
-
-    // Simulate a live message arriving before ensureChatFormat() resolves
-    const liveLine = document.createElement('li');
-    liveLine.dataset.live = 'true';
-    liveLine.textContent = 'Live: hello!';
-    chatLog.append(liveLine);
-    assert.equal(counters.liveAppends, 1);
-
-    resolveMod({
-      buildMentionNames,
-      renderChatHistoryFragment: (entries, ctx) =>
-        renderChatHistoryFragment(entries, { ...ctx, doc: document }),
-    });
-    await modPromise;
-    await Promise.resolve();
-
-    assert.equal(chatLog.childElementCount, 30);
-    assert.equal(chatLog.children.at(-1), liveLine, 'History must be inserted before live message');
-    assert.equal(counters.liveInsertBefores, 1, 'Expected 1 batched insertBefore for history');
+    assert.equal(chatLog.childElementCount, 29);
+    assert.equal(counters.liveAppends, 1, 'Expected 1 batched append for history');
     assert.equal(counters.scrollHeightReads, 1, 'Expected 1 scrollHeight read for history');
     assert.equal(counters.liveReplaceChildren, 0, 'Expected 0 live DOM double-renders');
     assert.equal(chatEmpty.hidden, true);
     assert.equal(resetUnreadCalls, 1);
+
+    // Replaying the same history again must be deduplicated without DOM writes or layout reads
+    sandbox.replayChatHistory(history);
+    assert.equal(chatLog.childElementCount, 29);
+    assert.equal(counters.liveAppends, 1);
+    assert.equal(counters.scrollHeightReads, 1);
   }
 
-  // 2. Room epoch guard drops stale history if room switches or disconnects before resolve
-  {
-    const { document, chatLog, counters } = createTrackedChatDom();
-    let resolveMod;
-    const modPromise = new Promise((r) => {
-      resolveMod = r;
-    });
-    const sandbox = {
-      document,
-      chatLog,
-      chatEmpty: { hidden: false },
-      renderedChatKeys: new Set(),
-      blockedPeers: new Set(),
-      others: new Map(),
-      self: { id: 'self-1', name: 'Alex' },
-      chatFormatMod: null,
-      cachedMentionNames: null,
-      chatHistoryEpoch: 5,
-      scrolledUpUnreadCount: 0,
-      resetScrolledUpUnread: () => {},
-      t: (k) => k,
-      formatChatTime: () => '1:00 PM',
-      startDirectMessage: () => {},
-      reportUnavailableDm: () => {},
-      ensureChatFormat: () => modPromise,
-    };
-    vm.runInNewContext(replaySrc, sandbox);
-
-    sandbox.replayChatHistory(makeHistory(5));
-    // Simulate room switch / disconnect incrementing epoch before import resolves
-    sandbox.chatHistoryEpoch += 1;
-    resolveMod({ buildMentionNames, renderChatHistoryFragment });
-    await modPromise;
-    await Promise.resolve();
-
-    assert.equal(chatLog.childElementCount, 0, 'Stale history must be dropped on epoch mismatch');
-    assert.equal(counters.liveAppends, 0);
-    assert.equal(counters.scrollHeightReads, 0);
-  }
-
-  // 3. Fallback to plain-text <li> rows when ensureChatFormat() resolves to null, plus >80 trimming
+  // 2. Excess rows over 80 are trimmed synchronously while preserving formatted rows
   {
     const { document, chatLog, counters } = createTrackedChatDom();
     for (let i = 0; i < 60; i += 1) {
@@ -1249,27 +1187,35 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
       blockedPeers: new Set(),
       others: new Map(),
       self: { id: 'self-1', name: 'Alex' },
-      chatFormatMod: null,
       cachedMentionNames: null,
-      chatHistoryEpoch: 1,
       scrolledUpUnreadCount: 0,
       resetScrolledUpUnread: () => {},
       t: (k) => k,
       formatChatTime: () => '1:00 PM',
       startDirectMessage: () => {},
       reportUnavailableDm: () => {},
-      ensureChatFormat: () => Promise.resolve(null),
+      buildMentionNames,
+      renderChatHistoryFragment: (entries, ctx) =>
+        renderChatHistoryFragment(entries, { ...ctx, doc: document }),
     };
     vm.runInNewContext(replaySrc, sandbox);
 
     sandbox.replayChatHistory(makeHistory(30));
-    await Promise.resolve();
-    await Promise.resolve();
 
     assert.equal(chatLog.childElementCount, 80, 'History replay must trim excess rows over 80');
-    assert.equal(counters.liveAppends, 1, 'Expected 1 batched append for 30 fallback rows');
+    assert.equal(counters.liveAppends, 1, 'Expected 1 batched append for 30 formatted rows');
     assert.equal(counters.scrollHeightReads, 1, 'Expected 1 scrollHeight read');
-    assert.equal(chatLog.children.at(-1).textContent, 'Visitor 6: Plain plaza message 29');
+    assert.equal(chatLog.children[0].textContent, 'Old 10');
+    const lastRow = chatLog.children.at(-1);
+    assert.ok(
+      lastRow.children.some((child) => child.className === 'chat-time'),
+      'Replayed history rows must be formatted synchronously',
+    );
+    const collectText = (node) =>
+      `${node.textContent || node.text || ''}${(node.children ?? []).map(collectText).join('')}`;
+    const lastRowText = collectText(lastRow);
+    assert.match(lastRowText, /Visitor 6/);
+    assert.match(lastRowText, /Plain plaza message 29/);
   }
 });
 
@@ -1439,18 +1385,6 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
 
   let renderCalls = 0;
   let patchCalls = 0;
-  const wrappedMod = {
-    findMentionQuery,
-    filterMentionCandidates,
-    renderMentionSuggestions(...args) {
-      renderCalls += 1;
-      return renderMentionSuggestions(...args);
-    },
-    updateMentionActiveOption(...args) {
-      patchCalls += 1;
-      return updateMentionActiveOption(...args);
-    },
-  };
 
   let nextRafId = 1;
   const rafQueue = new Map();
@@ -1465,7 +1399,16 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
     document: doc,
     chatMentionPopover,
     chatInput,
-    chatFormatMod: wrappedMod,
+    findMentionQuery,
+    filterMentionCandidates,
+    renderMentionSuggestions(...args) {
+      renderCalls += 1;
+      return renderMentionSuggestions(...args);
+    },
+    updateMentionActiveOption(...args) {
+      patchCalls += 1;
+      return updateMentionActiveOption(...args);
+    },
     self: { id: 'self-1', name: 'Alex' },
     others,
     blockedPeers: new Set(),
@@ -1476,7 +1419,6 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
     mentionScrollRafId: null,
     pendingMentionScrollId: '',
     setEmojiPopoverOpen: () => {},
-    ensureChatFormat: () => Promise.resolve(wrappedMod),
     requestAnimationFrame: (cb) => {
       const id = nextRafId;
       nextRafId += 1;
