@@ -722,6 +722,7 @@ export function createHudSession(bridge) {
       if (micState === 'on' || micState === 'standby') {
         renderMicStatus({ announce: false });
       }
+      syncVoiceRangeHalo();
       if (presenceCard?.open) {
         refreshRosterAreas();
       }
@@ -1757,6 +1758,7 @@ export function createHudSession(bridge) {
       micState,
       photoMode,
       reducedMotion: motion.paused,
+      privateZone: privateZoneHud.getActiveZone(),
     });
     syncGroundRing(photoMode ? { hover: null } : undefined);
   }
