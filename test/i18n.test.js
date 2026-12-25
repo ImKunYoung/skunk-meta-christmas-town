@@ -1380,3 +1380,39 @@ test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO 
     }
   }
 });
+
+test('join rejection startup keys and HUD reconnect/chat error fallback keys have complete EN and KO copy', async () => {
+  const [
+    { MESSAGES_EN_STARTUP },
+    { MESSAGES_EN_HUD },
+    { MESSAGES_KO_STARTUP },
+    { MESSAGES_KO_HUD },
+  ] = await Promise.all([
+    import('../src/i18n-core.js'),
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-startup.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  const startupErrorKeys = [
+    'status.invalidName',
+    'status.ipConnectionLimit',
+    'status.joinRateLimited',
+    'status.roomFull',
+    'status.districtFull',
+  ];
+  for (const key of startupErrorKeys) {
+    assert.ok(MESSAGES_EN_STARTUP[key], `Missing EN startup key ${key}`);
+    assert.ok(MESSAGES_KO_STARTUP[key], `Missing KO startup key ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES_EN_STARTUP[key]), `Hangul leaked in EN startup key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_STARTUP[key]), `Expected Hangul in KO startup key ${key}`);
+  }
+
+  const hudErrorKeys = ['connection.error', 'chat.errorGeneric'];
+  for (const key of hudErrorKeys) {
+    assert.ok(MESSAGES_EN_HUD[key], `Missing EN HUD key ${key}`);
+    assert.ok(MESSAGES_KO_HUD[key], `Missing KO HUD key ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
+  }
+});

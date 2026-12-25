@@ -214,6 +214,11 @@ export const MESSAGES_EN_STARTUP = {
   'status.openingGate': 'Opening the arrival gate…',
   'status.connectionLost': 'Connection lost. Cross again to rejoin.',
   'status.unreachable': 'The local district could not be reached. Try again.',
+  'status.invalidName': 'Enter a name from 1 to 24 characters.',
+  'status.ipConnectionLimit': 'Too many visitors are already connected from your network.',
+  'status.joinRateLimited': 'Too many join attempts from your network. Try again shortly.',
+  'status.roomFull': 'This room is full. Try again shortly.',
+  'status.districtFull': 'The district is full. Try again shortly.',
   'status.left': 'You left the district. Cross again any time.',
   'status.webglError':
     'The city could not be rendered. Use a WebGL 2 browser and reload this page.',

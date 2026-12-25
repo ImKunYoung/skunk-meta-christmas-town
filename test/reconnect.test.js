@@ -137,10 +137,17 @@ test('fail and cancel clear pending timers and fail does not auto-retry on onlin
 
   controller.handleDisconnect();
   assert.equal(clock.pending().length, 1);
-  controller.fail('The district is full. Try again shortly.');
+  controller.fail('status.districtFull');
   assert.equal(clock.pending().length, 0);
   assert.equal(states.at(-1).state, 'error');
-  assert.equal(states.at(-1).errorMessage, 'The district is full. Try again shortly.');
+  assert.equal(states.at(-1).errorKey, 'status.districtFull');
+  assert.equal(controller.getState().errorKey, 'status.districtFull');
+
+  // Calling fail() with no argument falls back to the localized generic error key
+  controller.fail();
+  assert.equal(states.at(-1).state, 'error');
+  assert.equal(states.at(-1).errorKey, 'connection.error');
+  assert.equal(controller.getState().errorKey, 'connection.error');
 
   // Browser online event should not auto-retry after fatal room error
   assert.equal(controller.handleOnline(), false);
@@ -149,6 +156,7 @@ test('fail and cancel clear pending timers and fail does not auto-retry on onlin
   // Manual Retry now still works
   assert.equal(controller.retryNow(), true);
   assert.deepEqual(attempts, [1]);
+  assert.equal(controller.getState().errorKey, '');
 
   // Cancel clears any pending timers and returns to idle
   controller.handleDisconnect();
@@ -156,4 +164,5 @@ test('fail and cancel clear pending timers and fail does not auto-retry on onlin
   controller.cancel();
   assert.equal(clock.pending().length, 0);
   assert.equal(controller.getState().state, 'idle');
+  assert.equal(controller.getState().errorKey, '');
 });
