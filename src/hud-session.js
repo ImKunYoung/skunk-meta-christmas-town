@@ -4107,11 +4107,13 @@ export function createHudSession(bridge) {
   }
 
   function setChatOpen(open) {
-    chatBody.hidden = !open;
-    chatToggle.textContent = open ? '−' : '+';
-    chatToggle.setAttribute('aria-expanded', String(open));
-    chatToggle.setAttribute('aria-label', open ? t('chat.hide') : t('chat.show'));
-    if (open) {
+    const isOpen = Boolean(open);
+    hud.dataset.chatOpen = String(isOpen);
+    chatBody.hidden = !isOpen;
+    chatToggle.textContent = isOpen ? '−' : '+';
+    chatToggle.setAttribute('aria-expanded', String(isOpen));
+    chatToggle.setAttribute('aria-label', isOpen ? t('chat.hide') : t('chat.show'));
+    if (isOpen) {
       resetUnread();
       renderChatScope();
       if (scrolledUpUnreadCount === 0) {

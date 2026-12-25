@@ -185,11 +185,44 @@ function touchSpeed(page) {
 }
 
 async function touchLayout(page) {
-  const stick = await page.locator('.touch-controls').boundingBox();
-  const chat = await page.locator('.chat').boundingBox();
-  const map = await page.locator('.route').boundingBox();
   const bar = await page.locator('.top-bar').boundingBox();
+  const chat = await page.locator('.chat').boundingBox();
   const panels = await page.locator('.side-panels').boundingBox();
+  const viewport = page.viewportSize();
+  const chatOpen = await page.locator('#hud').getAttribute('data-chat-open');
+
+  if (viewport && viewport.width <= 420 && chatOpen === 'true') {
+    assert.ok(bar.y + bar.height < panels.y, 'Chat drawer must stay below the top bar');
+    assert.ok(
+      chat.width >= viewport.width - 28,
+      `Expected full-width chat drawer at ${viewport.width}px, got ${JSON.stringify(chat)}`,
+    );
+    assert.equal(
+      await page.locator('#route-card').boundingBox(),
+      null,
+      'Route card should be hidden while narrow bottom-sheet chat drawer is open',
+    );
+    assert.equal(
+      await page.locator('#emote-bar').boundingBox(),
+      null,
+      'Emote bar should be hidden while narrow bottom-sheet chat drawer is open',
+    );
+    const inputBox = await page.locator('#chat-input').boundingBox();
+    assert.ok(
+      inputBox && inputBox.width >= 160,
+      `Expected #chat-input width >= 160px in narrow chat drawer, got ${JSON.stringify(inputBox)}`,
+    );
+    const roomBox = await page.locator('#chat-scope-room').boundingBox();
+    const nearbyBox = await page.locator('#chat-scope-nearby').boundingBox();
+    assert.ok(
+      roomBox && nearbyBox && Math.abs(roomBox.y - nearbyBox.y) < 4,
+      `Expected Room and Nearby scope buttons on one horizontal row, got ${JSON.stringify({ roomBox, nearbyBox })}`,
+    );
+    return;
+  }
+
+  const stick = await page.locator('.touch-controls').boundingBox();
+  const map = await page.locator('.route').boundingBox();
   assert.ok(
     stick.x + stick.width < Math.min(chat.x, map.x),
     'Joystick must be left of both panels',
