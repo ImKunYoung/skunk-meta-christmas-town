@@ -2141,9 +2141,15 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
   );
   await peerTake((p) => p.type === 'join' && p.player.name === 'Elena');
 
-  // Mateo sends a voice frame -> Elena creates an HRTF PannerNode with rolloffFactor 0.
+  // Mateo sends periodic voice frames while active so Elena creates and retains an HRTF PannerNode
+  // (voice.js reclaims idle panners after IDLE_PANNER_GRACE_SECONDS = 1.5s of silence).
   peerWire.send(JSON.stringify({ type: 'mic', enabled: true }));
-  peerWire.send(Buffer.alloc(VOICE_SAMPLES, 0x91));
+  const voiceFrame = Buffer.alloc(VOICE_SAMPLES, 0x91);
+  peerWire.send(voiceFrame);
+  const voiceFeed = setInterval(() => {
+    if (peerWire.readyState === WebSocket.OPEN) peerWire.send(voiceFrame);
+  }, 250);
+  t.after(() => clearInterval(voiceFeed));
 
   await page.waitForFunction(() => window.spatialProbe.panners.length >= 1, null, {
     timeout: 15_000,
@@ -2186,6 +2192,7 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
   );
 
   // Mateo leaves -> peer panner disconnects cleanly.
+  clearInterval(voiceFeed);
   peerWire.close();
   await page.waitForFunction(() => window.spatialProbe.disconnected >= 1, null, {
     timeout: 10_000,
