@@ -150,7 +150,14 @@ function applyPannerCoords(entry, peer, listenerPose) {
 export function createVoice(
   initialConnection,
   showMic,
-  { onPlaybackBlocked, onSpeaking, onInputLevel, onTestStateChange, onPermissionChange } = {},
+  {
+    onPlaybackBlocked,
+    onSpeaking,
+    onInputLevel,
+    onTestStateChange,
+    onPermissionChange,
+    onMicFallback,
+  } = {},
 ) {
   let connection = initialConnection;
   const context = typeof AudioContext === 'function' ? new AudioContext() : null;
@@ -545,11 +552,9 @@ export function createVoice(
     onInputLevel?.(next);
   }
 
-  function stopTest(message = '', messageKey = null) {
+  function teardownTestAttempt(attempt) {
     clearTimeout(testTimer);
     testTimer = undefined;
-    const attempt = testCapture;
-    testCapture = undefined;
     if (attempt?.input) {
       attempt.input.disconnect();
       attempt.node?.disconnect();
@@ -559,9 +564,26 @@ export function createVoice(
     }
     if (attempt?.stream) stopTracks(attempt.stream);
     emitInputLevel(0);
+  }
+
+  function stopTest(message = '', messageKey = null) {
+    const attempt = testCapture;
+    testCapture = undefined;
+    teardownTestAttempt(attempt);
     if (attempt) {
       onTestStateChange?.('off', message, messageKey);
     }
+  }
+
+  function teardownCaptureAttempt(attempt) {
+    clearSpeaking();
+    emitInputLevel(0);
+    if (attempt?.input) {
+      attempt.input.disconnect();
+      attempt.node.disconnect();
+      attempt.node.port.close();
+    }
+    if (attempt?.stream) stopTracks(attempt.stream);
   }
 
   function stop(message = '', messageKey = null) {
@@ -570,15 +592,8 @@ export function createVoice(
     pttActive = false;
     const wasTransmitting = transmitting;
     transmitting = false;
-    clearSpeaking();
-    emitInputLevel(0);
-    if (attempt?.input) {
-      attempt.input.disconnect();
-      attempt.node.disconnect();
-      attempt.node.port.close();
-      if (wasTransmitting) sendMic(false);
-    }
-    if (attempt?.stream) stopTracks(attempt.stream);
+    teardownCaptureAttempt(attempt);
+    if (wasTransmitting) sendMic(false);
     showMic('off', message, messageKey);
   }
 
@@ -651,23 +666,37 @@ export function createVoice(
     return { stream, input, node };
   }
 
-  async function startTest() {
+  async function startTest({ isFallback = false, previousDeviceId = '' } = {}) {
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
       onTestStateChange?.('off', t('voice.unsupported'), 'voice.unsupported');
       return false;
     }
-    if (capture) stop();
-    if (testCapture) stopTest();
+    if (!isFallback) {
+      if (capture) stop();
+      if (testCapture) stopTest();
+    }
     resume();
-    const attempt = {};
+    const attempt = { isFallback };
     testCapture = attempt;
-    onTestStateChange?.('pending', '', null);
+    if (!isFallback) {
+      onTestStateChange?.('pending', '', null);
+    }
     try {
       const pipeline = await setupCapturePipeline({
         attempt,
         processing: audioProcessing,
         isCurrent: () => testCapture === attempt,
-        onTrackEnded: () => stopTest(t('voice.disconnected'), 'voice.disconnected'),
+        onTrackEnded: () => {
+          if (attempt.isFallback) {
+            stopTest(t('voice.disconnected'), 'voice.disconnected');
+            return;
+          }
+          const disconnectedDeviceId = selectedDeviceId;
+          selectedDeviceId = '';
+          testCapture = undefined;
+          teardownTestAttempt(attempt);
+          void startTest({ isFallback: true, previousDeviceId: disconnectedDeviceId });
+        },
         onMessage: (data) => {
           emitInputLevel(data?.level);
         },
@@ -689,6 +718,9 @@ export function createVoice(
         if (testCapture === attempt) stopTest(t('hud.micTestTimedOut'), 'hud.micTestTimedOut');
       }, MAX_TEST_DURATION_MS);
       onTestStateChange?.('on', '', null);
+      if (isFallback) {
+        onMicFallback?.({ kind: 'test', previousDeviceId });
+      }
       return true;
     } catch (error) {
       if (testCapture === attempt) {
@@ -697,7 +729,9 @@ export function createVoice(
             ? 'voice.denied'
             : error?.name === 'NotFoundError'
               ? 'voice.noDevice'
-              : 'voice.failed';
+              : isFallback
+                ? 'voice.disconnected'
+                : 'voice.failed';
         stopTest(t(key), key);
       }
       return false;
@@ -712,26 +746,46 @@ export function createVoice(
     return startTest();
   }
 
-  async function startCapture() {
-    if (testCapture) stopTest();
+  async function startCapture({ isFallback = false, previousDeviceId = '' } = {}) {
+    if (!isFallback && testCapture) stopTest();
     if (!connection || connection.readyState !== WebSocket.OPEN) {
-      showMic('off', t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
+      if (isFallback) {
+        stop(t('voice.disconnected'), 'voice.disconnected');
+      } else {
+        showMic('off', t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
+      }
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet) {
-      showMic('off', t('voice.unsupported'), 'voice.unsupported');
+      if (isFallback) {
+        stop(t('voice.disconnected'), 'voice.disconnected');
+      } else {
+        showMic('off', t('voice.unsupported'), 'voice.unsupported');
+      }
       return;
     }
     resume();
-    const attempt = {};
+    const attempt = { isFallback };
     capture = attempt;
-    showMic('pending');
+    if (!isFallback) {
+      showMic('pending');
+    }
     try {
       const pipeline = await setupCapturePipeline({
         attempt,
         processing: audioProcessing,
         isCurrent: () => capture === attempt,
-        onTrackEnded: () => stop(t('voice.disconnected'), 'voice.disconnected'),
+        onTrackEnded: () => {
+          if (attempt.isFallback || !connection || connection.readyState !== WebSocket.OPEN) {
+            stop(t('voice.disconnected'), 'voice.disconnected');
+            return;
+          }
+          const disconnectedDeviceId = selectedDeviceId;
+          selectedDeviceId = '';
+          capture = undefined;
+          teardownCaptureAttempt(attempt);
+          void startCapture({ isFallback: true, previousDeviceId: disconnectedDeviceId });
+        },
         onMessage: (data) => {
           if (!transmitting) {
             emitInputLevel(0);
@@ -753,12 +807,19 @@ export function createVoice(
       });
       if (!pipeline) return;
       if (mode === 'ptt' && !pttActive) {
-        transmitting = false;
+        if (transmitting) {
+          transmitting = false;
+          clearSpeaking();
+          sendMic(false);
+        }
         showMic('standby');
       } else {
         transmitting = true;
         sendMic(true);
         showMic('on');
+      }
+      if (isFallback) {
+        onMicFallback?.({ kind: 'capture', previousDeviceId });
       }
     } catch (error) {
       if (capture === attempt) {
@@ -767,7 +828,9 @@ export function createVoice(
             ? 'voice.denied'
             : error?.name === 'NotFoundError'
               ? 'voice.noDevice'
-              : 'voice.failed';
+              : isFallback
+                ? 'voice.disconnected'
+                : 'voice.failed';
         stop(t(key), key);
       }
     }
@@ -846,7 +909,9 @@ export function createVoice(
     if (nextDeviceId === selectedDeviceId) return;
     selectedDeviceId = nextDeviceId;
     if (capture) {
+      const wasPttActive = pttActive;
       stop();
+      pttActive = wasPttActive;
       await startCapture();
     } else if (testCapture) {
       stopTest();

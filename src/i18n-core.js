@@ -236,6 +236,18 @@ export const MESSAGES_EN_STARTUP = {
   'hud.speakerUnsupported':
     'Speaker selection is not supported in this browser; using system default.',
   'hud.speakerFallback': 'Selected speaker unavailable; switched to default output.',
+  'toast.micFallbackTitle': 'Microphone switched to default',
+  'toast.micFallbackDetail':
+    'Your previous microphone disconnected. Audio capture continued on the system default.',
+  'toast.speakerFallbackTitle': 'Speaker switched to default',
+  'toast.speakerFallbackDetail':
+    'Your previous speaker disconnected. Audio output moved to the system default.',
+  'toast.newAudioDeviceTitle': 'New audio device',
+  'toast.newHeadsetDetail': '{device} connected. Switch microphone and speaker?',
+  'toast.newMicDetail': '{device} connected. Switch microphone?',
+  'toast.newSpeakerDetail': '{device} connected. Switch speaker?',
+  'toast.switchAudioAction': 'Switch',
+  'toast.switchAudioActionAria': 'Switch to {device}',
   'voice.unsupported': 'Microphone needs a supported browser on HTTPS or loopback.',
   'voice.disconnected': 'Microphone disconnected.',
   'voice.denied': 'Microphone permission denied.',
