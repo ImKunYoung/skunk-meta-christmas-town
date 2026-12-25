@@ -3,7 +3,7 @@ pre-commit:
   commands:
     biome:
       glob: '*.{js,json}'
-      exclude: '^(dist/|node_modules/|package-lock\.json|shared/district\.json)'
+      exclude: ['dist/**', 'node_modules/**', 'package-lock.json', 'shared/district.json']
       run: npx --no-install biome check --error-on-warnings --no-errors-on-unmatched {staged_files}
     shellcheck:
       glob: '*.sh'
