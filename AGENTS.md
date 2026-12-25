@@ -24,7 +24,7 @@ npm test
 - `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh`: Runs ShellCheck static analysis on the OCI deployment and GitHub protection scripts.
 - `actionlint`: Validates GitHub Actions workflows and embedded shell scripts.
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
-- `npm test`: Runs the unit and integration suite via `node --test 'test/*.test.js'`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.
+- `npm test`: Runs the unit and integration suite via `node --test "test/*.test.js"`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.
 - `test/preload.test.js` validates `dist/index.html` when present and fails if `CI` is set while `dist/index.html` is missing. Always run `npm run build` before `npm test` to match CI.
 
 ## Browser Verification Suites

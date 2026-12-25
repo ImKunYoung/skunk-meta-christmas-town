@@ -15,7 +15,7 @@
     "format": "biome format --write",
     "format:check": "biome format --error-on-warnings",
     "prepare": "node -e \"import('node:fs').then(async ({ existsSync }) => { if (existsSync('scripts/install-hooks.js')) { const { installHooks } = await import('./scripts/install-hooks.js'); installHooks(); } })\"",
-    "test": "node --test 'test/*.test.js'",
+    "test": "node --test \"test/*.test.js\"",
     "test:browser": "npm run build && node test/browser/browser.js",
     "test:voice": "npm run build && node --test test/browser/voice.browser.test.js",
     "test:reconnect": "npm run build && node --test test/browser/reconnect.browser.test.js"

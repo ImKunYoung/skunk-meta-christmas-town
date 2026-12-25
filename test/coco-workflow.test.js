@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
 const dependabotPath = path.join(rootDir, '.github', 'dependabot.yml');
+const packageJsonPath = path.join(rootDir, 'package.json');
 
 function extractJobBlock(workflow, jobName) {
   const startMarker = `\n  ${jobName}:\n`;
@@ -140,4 +141,12 @@ test('coco.yml restricts package and attest jobs to refs/heads/main for push and
 
   assert.match(packageJob, mainOnlyCondition);
   assert.match(attestJob, mainOnlyCondition);
+});
+
+test('package.json test script uses double quotes for Windows cmd.exe compatibility', async () => {
+  const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
+  const testScript = packageJson.scripts?.test;
+
+  assert.equal(testScript, 'node --test "test/*.test.js"');
+  assert.ok(!testScript.includes("'"), 'Expected scripts.test to avoid single quotes');
 });
