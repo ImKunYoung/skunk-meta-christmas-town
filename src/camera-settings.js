@@ -18,6 +18,7 @@ export const FIRST_PERSON_SNAP_DISTANCE = MIN_CAMERA_ZOOM_DISTANCE;
 export const WHEEL_LINE_HEIGHT_PX = 16;
 export const WHEEL_PAGE_HEIGHT_PX = 480;
 export const CAMERA_ZOOM_STEP_PER_PX = 0.0045;
+export const PINCH_ZOOM_DELTA_SCALE = 4;
 
 export const PHOTO_FOV_MIN = 30;
 export const PHOTO_FOV_MAX = 85;
@@ -49,6 +50,20 @@ export function normalizeWheelDelta(deltaY, deltaMode = 0) {
   if (deltaMode === 1) return num * WHEEL_LINE_HEIGHT_PX;
   if (deltaMode === 2) return num * WHEEL_PAGE_HEIGHT_PX;
   return num;
+}
+
+export function pinchSpanDeltaToZoomDeltaY(prevSpanPx, nextSpanPx) {
+  if (
+    !Number.isFinite(prevSpanPx) ||
+    !Number.isFinite(nextSpanPx) ||
+    prevSpanPx <= 0 ||
+    nextSpanPx <= 0
+  ) {
+    return 0;
+  }
+  const spanDelta = nextSpanPx - prevSpanPx;
+  if (spanDelta === 0) return 0;
+  return -spanDelta * PINCH_ZOOM_DELTA_SCALE;
 }
 
 export function shouldSnapToFirstPerson(distance) {

@@ -19,8 +19,10 @@ import {
   MIN_CAMERA_ZOOM_DISTANCE,
   MIN_LOOK_SENSITIVITY,
   normalizeWheelDelta,
+  PINCH_ZOOM_DELTA_SCALE,
   parseSavedInvertY,
   parseSavedLookSensitivity,
+  pinchSpanDeltaToZoomDeltaY,
   saveCameraSettings,
   shouldSnapToFirstPerson,
   stepCameraZoom,
@@ -337,5 +339,84 @@ test('scroll zoom help entry exists in index.html and has EN/KO localization par
     html,
     /data-i18n="help\.groupCamera"[\s\S]*?<kbd data-i18n="help\.keyWheel">Wheel<\/kbd>[\s\S]*?data-i18n="help\.kbZoom"/,
     'Expected Wheel zoom row inside the Camera & Photo help card',
+  );
+});
+
+test('pinchSpanDeltaToZoomDeltaY maps two-finger pinch spans to third-person zoom and first-person snap', () => {
+  // Invalid or zero-delta spans are no-ops.
+  assert.equal(pinchSpanDeltaToZoomDeltaY(0, 100), 0);
+  assert.equal(pinchSpanDeltaToZoomDeltaY(100, 0), 0);
+  assert.equal(pinchSpanDeltaToZoomDeltaY(-10, 100), 0);
+  assert.equal(pinchSpanDeltaToZoomDeltaY(Number.NaN, 100), 0);
+  assert.equal(pinchSpanDeltaToZoomDeltaY(120, 120), 0);
+
+  // Spreading two fingers apart zooms in (negative deltaY).
+  const spreadDeltaY = pinchSpanDeltaToZoomDeltaY(100, 140);
+  assert.equal(spreadDeltaY, -40 * PINCH_ZOOM_DELTA_SCALE);
+  const zoomedIn = stepCameraZoom({
+    mode: 'third-person',
+    distance: DEFAULT_CAMERA_ZOOM_DISTANCE,
+    deltaY: spreadDeltaY,
+    deltaMode: 0,
+  });
+  assert.equal(zoomedIn.mode, 'third-person');
+  assert.ok(zoomedIn.distance < DEFAULT_CAMERA_ZOOM_DISTANCE);
+
+  // Spreading far enough snaps cleanly into first-person view.
+  const snapDeltaY = pinchSpanDeltaToZoomDeltaY(100, 260);
+  const snappedIn = stepCameraZoom({
+    mode: 'third-person',
+    distance: DEFAULT_CAMERA_ZOOM_DISTANCE,
+    deltaY: snapDeltaY,
+    deltaMode: 0,
+  });
+  assert.deepEqual(snappedIn, {
+    mode: 'first-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    modeChanged: true,
+  });
+
+  // Pinching two fingers together exits first-person back into third-person view.
+  const pinchOutDeltaY = pinchSpanDeltaToZoomDeltaY(220, 160);
+  assert.equal(pinchOutDeltaY, 60 * PINCH_ZOOM_DELTA_SCALE);
+  const exitedFirstPerson = stepCameraZoom({
+    mode: 'first-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    deltaY: pinchOutDeltaY,
+    deltaMode: 0,
+  });
+  assert.equal(exitedFirstPerson.mode, 'third-person');
+  assert.equal(exitedFirstPerson.modeChanged, true);
+  assert.ok(exitedFirstPerson.distance > MIN_CAMERA_ZOOM_DISTANCE);
+});
+
+test('touch tap-to-move and pinch-zoom help entries exist in Touch & Mobile tab with EN/KO parity', async () => {
+  for (const key of [
+    'help.touchTapGround',
+    'help.touchTapWalk',
+    'help.touchPinch',
+    'help.touchPinchZoom',
+  ]) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en[${key}]`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko[${key}]`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en[${key}]`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko[${key}]`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en[${key}]`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in MESSAGES.ko[${key}]`);
+  }
+
+  const helpHtml = await readFile(
+    new URL('../src/controls-help-modal.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    helpHtml,
+    /id="controls-panel-touch"[\s\S]*?data-i18n="help\.touchTapGround"[\s\S]*?data-i18n="help\.touchTapWalk"/,
+    'Expected Tap ground row inside #controls-panel-touch',
+  );
+  assert.match(
+    helpHtml,
+    /id="controls-panel-touch"[\s\S]*?data-i18n="help\.touchPinch"[\s\S]*?data-i18n="help\.touchPinchZoom"/,
+    'Expected Pinch zoom row inside #controls-panel-touch',
   );
 });

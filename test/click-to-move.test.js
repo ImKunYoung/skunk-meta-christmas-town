@@ -22,6 +22,10 @@ import {
   lerpAngle,
   pickGroundPoint,
   STALL_TIMEOUT_MS,
+  TOUCH_DOUBLE_TAP_MAX_PX,
+  TOUCH_DOUBLE_TAP_MS,
+  TOUCH_TAP_MAX_DURATION_MS,
+  TOUCH_TAP_MAX_MOVE_PX,
 } from '../src/click-to-move.js';
 import { createGroundRing } from '../src/ground-ring.js';
 import { createCanvasBoundsCache } from '../src/world.js';
@@ -78,7 +82,48 @@ test('classifyCanvasPointerRelease distinguishes short clicks from drag-look and
     }),
     'drag',
   );
-  // Touch pointers are ignored so touch drag-look and joystick remain unaffected.
+  // Touch taps allow wider finger jitter and slightly longer press duration than mouse clicks.
+  assert.ok(TOUCH_TAP_MAX_MOVE_PX > CLICK_MAX_MOVE_PX);
+  assert.ok(TOUCH_TAP_MAX_DURATION_MS > CLICK_MAX_DURATION_MS);
+  assert.equal(
+    classifyCanvasPointerRelease({
+      startX: 100,
+      startY: 100,
+      endX: 100 + CLICK_MAX_MOVE_PX + 3,
+      endY: 100,
+      durationMs: CLICK_MAX_DURATION_MS + 30,
+      dragged: false,
+      pointerType: 'touch',
+    }),
+    'click',
+  );
+  // Touch movement beyond TOUCH_TAP_MAX_MOVE_PX classifies as drag-to-look.
+  assert.equal(
+    classifyCanvasPointerRelease({
+      startX: 100,
+      startY: 100,
+      endX: 100 + TOUCH_TAP_MAX_MOVE_PX + 1,
+      endY: 100,
+      durationMs: 90,
+      dragged: false,
+      pointerType: 'touch',
+    }),
+    'drag',
+  );
+  // Touch duration beyond TOUCH_TAP_MAX_DURATION_MS classifies as drag/hold.
+  assert.equal(
+    classifyCanvasPointerRelease({
+      startX: 100,
+      startY: 100,
+      endX: 100,
+      endY: 100,
+      durationMs: TOUCH_TAP_MAX_DURATION_MS + 1,
+      dragged: false,
+      pointerType: 'touch',
+    }),
+    'drag',
+  );
+  // Releases after a two-finger pinch gesture are ignored so lifting fingers never triggers a tap.
   assert.equal(
     classifyCanvasPointerRelease({
       startX: 100,
@@ -87,13 +132,14 @@ test('classifyCanvasPointerRelease distinguishes short clicks from drag-look and
       endY: 100,
       durationMs: 60,
       dragged: false,
+      pinched: true,
       pointerType: 'touch',
     }),
     'ignore',
   );
 });
 
-test('isDoubleClickGround detects rapid ground clicks within time and pixel distance', () => {
+test('isDoubleClickGround detects rapid ground clicks and touch double-taps within tolerances', () => {
   const first = { x: 520, y: 410, at: 1000 };
   assert.equal(
     isDoubleClickGround(first, { x: 526, y: 414, at: 1000 + DOUBLE_CLICK_MS - 50 }),
@@ -105,6 +151,43 @@ test('isDoubleClickGround detects rapid ground clicks within time and pixel dist
   );
   assert.equal(
     isDoubleClickGround(first, { x: 520 + DOUBLE_CLICK_MAX_PX + 5, y: 410, at: 1120 }),
+    false,
+  );
+
+  // Touch double-taps allow wider finger jitter and timing than mouse double-clicks.
+  assert.ok(TOUCH_DOUBLE_TAP_MAX_PX > DOUBLE_CLICK_MAX_PX);
+  assert.ok(TOUCH_DOUBLE_TAP_MS > DOUBLE_CLICK_MS);
+  const firstTouch = { x: 200, y: 300, at: 2000, pointerType: 'touch' };
+  assert.equal(
+    isDoubleClickGround(firstTouch, {
+      x: 200 + DOUBLE_CLICK_MAX_PX + 6,
+      y: 300,
+      at: 2000 + DOUBLE_CLICK_MS + 20,
+      pointerType: 'touch',
+    }),
+    true,
+  );
+  assert.equal(
+    isDoubleClickGround(firstTouch, {
+      x: 200 + TOUCH_DOUBLE_TAP_MAX_PX + 2,
+      y: 300,
+      at: 2150,
+      pointerType: 'touch',
+    }),
+    false,
+  );
+  assert.equal(
+    isDoubleClickGround(firstTouch, {
+      x: 200,
+      y: 300,
+      at: 2000 + TOUCH_DOUBLE_TAP_MS + 10,
+      pointerType: 'touch',
+    }),
+    false,
+  );
+  // Do not pair a touch tap with a mouse click.
+  assert.equal(
+    isDoubleClickGround(firstTouch, { x: 200, y: 300, at: 2100, pointerType: 'mouse' }),
     false,
   );
 });

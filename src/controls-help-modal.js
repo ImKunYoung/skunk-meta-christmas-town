@@ -153,6 +153,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-desc" data-i18n="help.touchTapPad">Switch to directional pad</span>
             </li>
             <li class="help-row">
+              <span class="help-keys"><kbd data-i18n="help.touchTapGround">Tap ground</kbd></span>
+              <span class="help-desc" data-i18n="help.touchTapWalk">Walk to spot (double-tap to run)</span>
+            </li>
+            <li class="help-row">
               <span class="help-keys"><kbd data-i18n="help.touchDrag">Drag Scene</kbd></span>
               <span class="help-desc" data-i18n="help.kbLook">Look around</span>
             </li>
@@ -185,6 +189,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
             <li class="help-row">
               <span class="help-keys"><kbd data-i18n="help.touchCamera">1st / 3rd</kbd></span>
               <span class="help-desc" data-i18n="help.kbCamera">1st / 3rd person view</span>
+            </li>
+            <li class="help-row">
+              <span class="help-keys"><kbd data-i18n="help.touchPinch">Pinch</kbd></span>
+              <span class="help-desc" data-i18n="help.touchPinchZoom">Two-finger zoom / 1st person</span>
             </li>
             <li class="help-row">
               <span class="help-keys"><kbd data-i18n="hud.photoMode">Photo</kbd></span>
