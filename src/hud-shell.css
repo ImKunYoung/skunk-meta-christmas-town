@@ -2749,6 +2749,8 @@ html[lang="ko"] .hud-room-note {
 }
 .nav-pad-groups {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 12px;
   align-items: start;
 }
