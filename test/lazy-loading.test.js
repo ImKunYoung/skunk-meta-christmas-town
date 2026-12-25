@@ -370,15 +370,86 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
     'entryButton must remain disabled until districtReady resolves',
   );
   const hudSessionJs = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
-  assert.ok(
+  assert.equal(
     hudSessionJs.includes('loadAllLocaleData()'),
-    'src/hud-session.js must load inactive locale overlays when opening the district map',
+    false,
+    'src/hud-session.js must not eagerly load inactive locale overlays; map search triggers loadAllLocaleData()',
+  );
+  const ensureDistrictMapMatch = hudSessionJs.match(
+    /function ensureDistrictMap\(\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(ensureDistrictMapMatch, 'expected ensureDistrictMap() in src/hud-session.js');
+  assert.ok(
+    ensureDistrictMapMatch[0].includes('loadLocaleData(activeLocale)') ||
+      ensureDistrictMapMatch[0].includes('loadLocaleData(getLocale())'),
+    'ensureDistrictMap() must load only the active locale data',
   );
 
   const districtMapJs = await readFile(path.join(rootDir, 'src/district-map.js'), 'utf8');
   assert.ok(
     districtMapJs.includes('loadAllLocaleData()'),
     'src/district-map.js must trigger loadAllLocaleData() for bilingual search',
+  );
+});
+
+test('arrive() defers wayfinding, district-map, and hud-room-switcher chunks to first interaction and reuses cached mapGeometry', async () => {
+  const hudJs = await readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8');
+
+  // arrive() must not eagerly invoke any of the three panel loaders
+  const arriveMatch = hudJs.match(/function arrive\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(arriveMatch, 'expected arrive() in src/hud-session.js');
+  assert.equal(
+    arriveMatch[0].includes('ensureWayfinding('),
+    false,
+    'arrive() must not eagerly call ensureWayfinding()',
+  );
+  assert.equal(
+    arriveMatch[0].includes('ensureDistrictMap('),
+    false,
+    'arrive() must not eagerly call ensureDistrictMap()',
+  );
+  assert.equal(
+    arriveMatch[0].includes('ensureHudRoomSwitcher('),
+    false,
+    'arrive() must not eagerly call ensureHudRoomSwitcher()',
+  );
+
+  // drawMap() caches mapGeometry and ensureDistrictMap() passes it to createDistrictMap()
+  const drawMapMatch = hudJs.match(/function drawMap\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(drawMapMatch, 'expected drawMap() in src/hud-session.js');
+  assert.ok(
+    drawMapMatch[0].includes('mapGeometry = buildMapGeometry();'),
+    'drawMap() must cache buildMapGeometry() into mapGeometry',
+  );
+  const ensureDistrictMapMatch = hudJs.match(/function ensureDistrictMap\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(ensureDistrictMapMatch, 'expected ensureDistrictMap() in src/hud-session.js');
+  assert.ok(
+    /createDistrictMap\(\{[\s\S]*?geometry:\s*mapGeometry\b/.test(ensureDistrictMapMatch[0]),
+    'ensureDistrictMap() must pass cached mapGeometry as geometry to createDistrictMap()',
+  );
+
+  // On-demand entry points and fallback badge rendering must remain wired
+  assert.ok(
+    hudJs.includes('void ensureHudRoomSwitcher().then('),
+    'room-switcher overlay open must load hud-room-switcher on demand',
+  );
+  assert.ok(
+    hudJs.includes('void ensureDistrictMap();'),
+    'district-map overlay open must load district-map on demand',
+  );
+  assert.ok(
+    hudJs.includes('void ensureWayfinding().then((wf) => wf?.locateVisitor(id));'),
+    'locateVisitor must load wayfinding on demand',
+  );
+  assert.ok(
+    hudJs.includes('void ensureWayfinding().then((wf) => wf?.toggleFollow(id));'),
+    'toggleFollowVisitor must load wayfinding on demand',
+  );
+  const badgeMatch = hudJs.match(/function updateHudRoomBadge\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(badgeMatch, 'expected updateHudRoomBadge() in src/hud-session.js');
+  assert.ok(
+    badgeMatch[0].includes('const label = formatRoomName(getActiveRoomId());'),
+    'updateHudRoomBadge() must preserve fallback room badge rendering before hud-room-switcher loads',
   );
 });
 

@@ -43,7 +43,6 @@ import {
   getLocale,
   hasLocaleData,
   hasLocaleMessages,
-  loadAllLocaleData,
   loadLocaleData,
   localizeBench,
   localizeCableCar,
@@ -2548,9 +2547,10 @@ export function createHudSession(bridge) {
   let districtMap = null;
   let districtMapPromise = null;
   let pendingMapOpen = null;
+  let mapGeometry = null;
 
   function drawMap() {
-    const mapGeometry = buildMapGeometry();
+    mapGeometry = buildMapGeometry();
     renderBaseMapPaths(get('map-regions'), mapGeometry);
     const { vbX, vbY, vbW, vbH } = mapGeometry.bounds;
     get('district-plan').setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
@@ -2563,8 +2563,9 @@ export function createHudSession(bridge) {
   }
 
   function ensureDistrictMap() {
-    if (!hasLocaleData('all')) {
-      void loadAllLocaleData()
+    const activeLocale = getLocale();
+    if (!hasLocaleData(activeLocale)) {
+      void loadLocaleData(activeLocale)
         .then(() => {
           districtMap?.refreshLocale?.();
         })
@@ -2583,6 +2584,7 @@ export function createHudSession(bridge) {
             applyStaticLocale(districtMapModal);
           }
           districtMap = createDistrictMap({
+            geometry: mapGeometry,
             getSelf: () => self,
             getOthers: () => others,
             isPeerBlocked: (id) => blockedPeers.has(id),
@@ -4759,7 +4761,6 @@ export function createHudSession(bridge) {
     const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
     const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
     stopOccupancyPolling();
-    void ensureWayfinding();
     resumeToken = packet.resumeToken ?? null;
     const assignedRoomId =
       typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : getActiveRoomId();
@@ -4886,7 +4887,6 @@ export function createHudSession(bridge) {
     lookController.syncPitch();
     updatePresence({ refreshExisting: isReconnect });
     updatePlace();
-    void ensureDistrictMap();
     districtMap?.syncProgress();
     if (isRoomSwitch) {
       world.setYaw(self.angle);
@@ -4894,7 +4894,6 @@ export function createHudSession(bridge) {
       overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
       hudRoomController?.handleRoomSwitched({ roomId: getActiveRoomId(), autoOverflowed });
     } else if (!isReconnect) {
-      void ensureHudRoomSwitcher();
       updateHudRoomBadge();
       world.setYaw(self.angle);
       if (getPendingInvite()) {

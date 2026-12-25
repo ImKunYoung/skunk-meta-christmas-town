@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isIndexed } from '../shared/navigation.js';
-import { createDistrictMap } from '../src/district-map.js';
+import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 
 function createFakeElement(tag = 'div', id = '') {
   const attrs = new Map();
@@ -462,6 +462,58 @@ test('arrival boot keeps spatial index unbuilt and defers modal paths/pins until
       mapSvg.styleSetCalls.filter(([k]) => k === '--pin-scale').length,
       1,
       'zoom change must update --pin-scale once per frame',
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('createDistrictMap reuses pre-built cached geometry without mutating it and skips rebuilding paths on open()', () => {
+  const { byId, restore } = setupFakeDom();
+  try {
+    const cachedGeometry = buildMapGeometry();
+    const geometrySnapshot = structuredClone(cachedGeometry);
+    Object.freeze(cachedGeometry);
+    Object.freeze(cachedGeometry.bounds);
+    Object.freeze(cachedGeometry.cablePaths);
+
+    const districtMap = createDistrictMap({
+      geometry: cachedGeometry,
+      getSelf: () => ({
+        id: 'self',
+        name: 'Visitor',
+        x: 0,
+        north: 74,
+        floor: 0.9,
+        angle: 0,
+        color: '#fff',
+      }),
+      getOthers: () => new Map(),
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    const regionsAfterCreate = byId.get('modal-map-regions').replaceChildrenCalls;
+    assert.ok(
+      byId.get('modal-map-regions').children.length > 0,
+      'passing cached geometry must populate #modal-map-regions paths',
+    );
+    assert.equal(
+      byId.get('modal-map-landmarks').children.length,
+      27,
+      'passing cached geometry must populate all landmark pins',
+    );
+
+    districtMap.open();
+    assert.equal(
+      byId.get('modal-map-regions').replaceChildrenCalls,
+      regionsAfterCreate,
+      'open() must not rebuild base map paths when cached geometry was already provided',
+    );
+    assert.deepEqual(
+      cachedGeometry,
+      geometrySnapshot,
+      'createDistrictMap must not mutate the shared cached geometry object',
     );
   } finally {
     restore();
