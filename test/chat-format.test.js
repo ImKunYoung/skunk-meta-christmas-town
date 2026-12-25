@@ -1547,3 +1547,60 @@ test('src/hud-session.js skips redundant mention rebuilds, patches active option
   sandbox.updateMentionAutocomplete();
   assert.deepEqual(scrollCalls, [{ id: 'chat-mention-option-0', block: 'nearest' }]);
 });
+
+test('chat_rate_limited packet uses localized chat.rateLimited copy instead of server English fallback', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const showStatusMatch = hudSrc.match(/function showChatStatus\([\s\S]*?\n {2}\}/);
+  const rateLimitedCaseMatch = hudSrc.match(/case 'chat_rate_limited':[\s\S]*?break;/);
+
+  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/hud-session.js');
+  assert.ok(rateLimitedCaseMatch, "Expected case 'chat_rate_limited' in src/hud-session.js");
+
+  const prevLocale = getLocale();
+  try {
+    const serverPacket = {
+      type: 'chat_rate_limited',
+      retryAfterMs: 420,
+      message: 'Please wait a moment before sending another message.',
+    };
+
+    for (const [locale, expected] of [
+      ['ko', '잠시 후에 다시 메시지를 보내 주세요.'],
+      ['en', 'Please wait a moment before sending another message.'],
+    ]) {
+      setLocale(locale);
+      const chatStatus = { textContent: '' };
+      const timers = [];
+      let clearedTimerCount = 0;
+
+      const sandbox = {
+        chatStatus,
+        chatStatusTimer: undefined,
+        t: realT,
+        setTimeout: (fn, ms) => {
+          const id = timers.length + 1;
+          timers.push({ id, fn, ms });
+          return id;
+        },
+        clearTimeout: () => {
+          clearedTimerCount += 1;
+        },
+      };
+
+      vm.runInNewContext(
+        `${showStatusMatch[0]}\nfunction handlePacket(packet) {\n  switch (packet.type) {\n    ${rateLimitedCaseMatch[0]}\n  }\n}`,
+        sandbox,
+      );
+
+      sandbox.handlePacket(serverPacket);
+      assert.equal(chatStatus.textContent, expected);
+      assert.equal(chatStatus.textContent, realT('chat.rateLimited'));
+      assert.equal(timers.length, 1);
+      assert.equal(timers[0].ms, 2400);
+      assert.equal(clearedTimerCount, 1);
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});

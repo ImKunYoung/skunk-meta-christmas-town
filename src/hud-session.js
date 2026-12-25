@@ -5440,7 +5440,7 @@ export function createHudSession(bridge) {
           break;
         }
         case 'chat_rate_limited':
-          showChatStatus(packet.message || t('chat.rateLimited'));
+          showChatStatus(t('chat.rateLimited'));
           break;
         case 'chat_error':
           if (packet.code === 'recipient_offline') {
