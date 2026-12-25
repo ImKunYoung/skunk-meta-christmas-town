@@ -2511,3 +2511,136 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     );
   }
 });
+
+test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const formMatch = hudShellSrc.match(/<form id="chat-form"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(formMatch, 'Expected #chat-form in src/hud-shell.js');
+  const formHtml = formMatch[1];
+
+  const toggleIdx = formHtml.indexOf('id="chat-emoji-toggle"');
+  const popoverIdx = formHtml.indexOf('id="chat-emoji-popover"');
+  const submitIdx = formHtml.indexOf('type="submit"');
+  assert.ok(
+    toggleIdx >= 0 && popoverIdx > toggleIdx,
+    '#chat-emoji-popover must follow #chat-emoji-toggle',
+  );
+  assert.ok(
+    submitIdx > popoverIdx,
+    '#chat-emoji-popover must appear before the submit button for sequential Tab order',
+  );
+  assert.match(
+    formHtml,
+    /<div id="chat-emoji-popover" class="chat-emoji-popover" role="dialog"[^>]*data-i18n-aria-label="chat\.emojiPickerAria"/,
+    '#chat-emoji-popover must declare role="dialog" to match aria-haspopup="dialog"',
+  );
+
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.register\('chat-emoji-popover',\s*\{[\s\S]*?element:\s*chatEmojiPopover,[\s\S]*?trigger:\s*chatEmojiToggle,/,
+    'Expected chat-emoji-popover to be registered with overlayManager',
+  );
+  assert.match(
+    hudSessionSrc,
+    /const \[firstItem\] = getFocusableWithin\(chatEmojiPopover\);\s*firstItem\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
+    'Expected opening chat-emoji-popover to move focus to the first emoji button via getFocusableWithin',
+  );
+  assert.match(
+    hudSessionSrc,
+    /chatEmojiToggle\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?overlayManager\.toggle\('chat-emoji-popover',/,
+    'Expected #chat-emoji-toggle click handler to delegate to overlayManager.toggle',
+  );
+  assert.match(
+    hudSessionSrc,
+    /chatEmojiPopover\?\.addEventListener\('focusout',\s*handleEmojiFocusOut\);/,
+    'Expected #chat-emoji-popover to dismiss on focusout',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /event\.key === 'Escape' && chatEmojiPopover && !chatEmojiPopover\.hidden/,
+    'Duplicate manual Escape branch for chatEmojiPopover should be delegated to overlayManager',
+  );
+});
+
+test('chat-emoji-popover overlayManager integration handles focus entry, Escape restoration, and Tab-out dismissal', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const presenceCard = createMockElement('details', { id: 'presence-card' });
+  const presenceSummary = presenceCard.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const emojiToggle = createMockElement('button', { id: 'chat-emoji-toggle', interactive: true });
+  const emojiPopover = createMockElement('div', { id: 'chat-emoji-popover' });
+  emojiPopover.hidden = true;
+  const firstEmoji = emojiPopover.addChild(createMockElement('button', { interactive: true }));
+  const lastEmoji = emojiPopover.addChild(createMockElement('button', { interactive: true }));
+  const sendBtn = createMockElement('button', { id: 'chat-send', interactive: true });
+
+  const doc = createMockDoc([canvas, presenceCard, emojiToggle, emojiPopover, sendBtn]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  manager.register('presence', {
+    element: presenceCard,
+    trigger: presenceSummary,
+    isDetails: true,
+  });
+  manager.register('chat-emoji-popover', {
+    element: emojiPopover,
+    trigger: emojiToggle,
+    isOpen: () => !emojiPopover.hidden,
+    open: () => {
+      emojiPopover.hidden = false;
+      firstEmoji.focus({ preventScroll: true });
+    },
+    close: () => {
+      emojiPopover.hidden = true;
+    },
+  });
+
+  const handleEmojiFocusOut = (relatedTarget) => {
+    if (emojiPopover.hidden) return;
+    if (!relatedTarget) return;
+    if (emojiPopover.contains(relatedTarget) || emojiToggle.contains(relatedTarget)) return;
+    manager.close('chat-emoji-popover', { reason: 'programmatic', restoreFocus: false });
+  };
+
+  // Opening emoji popover closes other overlays and moves focus to first emoji button
+  presenceCard.open = true;
+  presenceCard.dispatchEvent('toggle');
+  assert.equal(manager.getOpenId(), 'presence');
+
+  manager.toggle('chat-emoji-popover', { opener: emojiToggle, reason: 'keyboard' });
+  assert.equal(presenceCard.open, false);
+  assert.equal(emojiPopover.hidden, false);
+  assert.equal(manager.getOpenId(), 'chat-emoji-popover');
+  assert.equal(docState.activeElement, firstEmoji);
+
+  // Moving focus between emoji buttons, to the toggle, or blurring window (null) keeps popover open
+  handleEmojiFocusOut(lastEmoji);
+  assert.equal(emojiPopover.hidden, false);
+  handleEmojiFocusOut(emojiToggle);
+  assert.equal(emojiPopover.hidden, false);
+  handleEmojiFocusOut(null);
+  assert.equal(emojiPopover.hidden, false);
+
+  // Escape dismisses popover and restores focus to #chat-emoji-toggle
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(emojiPopover.hidden, true);
+  assert.equal(docState.activeElement, emojiToggle);
+
+  // Tabbing out to Send message closes popover without stealing focus from Send message
+  manager.open('chat-emoji-popover', { opener: emojiToggle });
+  assert.equal(emojiPopover.hidden, false);
+  assert.equal(docState.activeElement, firstEmoji);
+  sendBtn.focus();
+  handleEmojiFocusOut(sendBtn);
+  assert.equal(emojiPopover.hidden, true);
+  assert.equal(docState.activeElement, sendBtn);
+
+  manager.destroy();
+});

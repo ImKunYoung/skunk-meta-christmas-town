@@ -48,7 +48,7 @@ import {
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
-import { reconcileChildren, wireFocusTrap } from './focus.js';
+import { getFocusableWithin, reconcileChildren, wireFocusTrap } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
@@ -3139,6 +3139,18 @@ export function createHudSession(bridge) {
     },
   });
 
+  overlayManager.register('chat-emoji-popover', {
+    element: chatEmojiPopover,
+    trigger: chatEmojiToggle,
+    isOpen: () => Boolean(chatEmojiPopover && !chatEmojiPopover.hidden),
+    open: () => {
+      applyEmojiPopoverState(true);
+    },
+    close: () => {
+      applyEmojiPopoverState(false);
+    },
+  });
+
   const districtMapOverlay = overlayManager.register('district-map', {
     element: null,
     trigger: mapToggle,
@@ -4577,15 +4589,35 @@ export function createHudSession(bridge) {
     }
   }
 
-  function setEmojiPopoverOpen(open, { restoreFocus = false } = {}) {
+  function applyEmojiPopoverState(open) {
     if (!chatEmojiPopover || !chatEmojiToggle) return;
     const next = Boolean(open);
     if (next) closeMentionPopover();
     chatEmojiPopover.hidden = !next;
     chatEmojiToggle.setAttribute('aria-expanded', String(next));
     chatEmojiToggle.dataset.open = next ? 'true' : 'false';
-    if (!next && restoreFocus) {
-      chatEmojiToggle.focus();
+    if (next) {
+      const [firstItem] = getFocusableWithin(chatEmojiPopover);
+      firstItem?.focus({ preventScroll: true });
+    }
+  }
+
+  function setEmojiPopoverOpen(open, { restoreFocus = false, reason } = {}) {
+    if (!chatEmojiPopover || !chatEmojiToggle) return;
+    const next = Boolean(open);
+    if (next) {
+      overlayManager.open('chat-emoji-popover', {
+        opener: chatEmojiToggle,
+        reason: reason ?? 'keyboard',
+      });
+      return;
+    }
+    const closed = overlayManager.close('chat-emoji-popover', {
+      reason: reason ?? (restoreFocus ? 'keyboard' : 'programmatic'),
+      restoreFocus,
+    });
+    if (!closed) {
+      applyEmojiPopoverState(false);
     }
   }
 
@@ -6066,8 +6098,20 @@ export function createHudSession(bridge) {
   });
   chatEmojiToggle?.addEventListener('click', (event) => {
     event.stopPropagation();
-    setEmojiPopoverOpen(chatEmojiPopover.hidden);
+    overlayManager.toggle('chat-emoji-popover', {
+      opener: chatEmojiToggle,
+      reason: event.detail === 0 ? 'keyboard' : 'programmatic',
+    });
   });
+  const handleEmojiFocusOut = (event) => {
+    if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
+    const next = event.relatedTarget;
+    if (!(next instanceof Node)) return;
+    if (chatEmojiPopover.contains(next) || chatEmojiToggle?.contains(next)) return;
+    overlayManager.close('chat-emoji-popover', { reason: 'programmatic', restoreFocus: false });
+  };
+  chatEmojiPopover?.addEventListener('focusout', handleEmojiFocusOut);
+  chatEmojiToggle?.addEventListener('focusout', handleEmojiFocusOut);
   chatEmojiPopover?.addEventListener('click', (event) => {
     const btn = event.target.closest('.chat-emoji-item');
     if (!btn) return;
@@ -6094,14 +6138,6 @@ export function createHudSession(bridge) {
     ) {
       closeMentionPopover();
     }
-    if (!chatEmojiPopover || chatEmojiPopover.hidden) return;
-    if (
-      event.target instanceof Node &&
-      (chatEmojiPopover.contains(event.target) || chatEmojiToggle?.contains(event.target))
-    ) {
-      return;
-    }
-    setEmojiPopoverOpen(false);
   });
   chatForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -6400,11 +6436,6 @@ export function createHudSession(bridge) {
     if (event.key === 'Escape' && isMentionPopoverOpen()) {
       event.preventDefault();
       closeMentionPopover();
-      return true;
-    }
-    if (event.key === 'Escape' && chatEmojiPopover && !chatEmojiPopover.hidden) {
-      event.preventDefault();
-      setEmojiPopoverOpen(false, { restoreFocus: true });
       return true;
     }
     if (event.key === 'Escape' && document.activeElement === chatInput && chatTarget) {
