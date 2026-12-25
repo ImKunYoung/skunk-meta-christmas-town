@@ -218,6 +218,73 @@ test('Settings CSS enforces 312px width cap, removes inconsistent classes, and s
       `Expected ${selector} inside @media (pointer: coarse) 44px touch target rule`,
     );
   }
+  assert.match(
+    coarseCss,
+    /\.audio-popover\s*\{[^}]*padding:\s*0\s+12px\s+14px/,
+    'Coarse-pointer .audio-popover must keep 0 top padding so sticky .settings-tabs stays flush',
+  );
+});
+
+test('Settings CSS clamps desktop popover height above bottom HUD, pins sticky tabs, and keeps mobile override', () => {
+  const popoverRule = styleCss.match(/\.audio-popover\s*\{([^}]+)\}/);
+  assert.ok(popoverRule, 'Expected base .audio-popover rule in src/style.css');
+  const popoverBody = popoverRule[1];
+  assert.match(
+    popoverBody,
+    /max-height:\s*clamp\(220px,\s*calc\(100dvh - 240px\),\s*520px\)/,
+    '.audio-popover must clamp desktop height to clear the bottom HUD row while keeping a 220px floor',
+  );
+  assert.match(
+    popoverBody,
+    /overflow-y:\s*auto/,
+    '.audio-popover must remain vertically scrollable',
+  );
+  assert.match(
+    popoverBody,
+    /overscroll-behavior:\s*contain/,
+    '.audio-popover must contain scroll chaining',
+  );
+  assert.match(
+    popoverBody,
+    /scrollbar-gutter:\s*stable/,
+    '.audio-popover must reserve a stable scrollbar gutter',
+  );
+  assert.match(
+    popoverBody,
+    /scroll-padding-top:\s*48px/,
+    '.audio-popover must offset keyboard focus scrolling below sticky .settings-tabs',
+  );
+  assert.match(
+    popoverBody,
+    /padding:\s*0\s+12px\s+16px/,
+    '.audio-popover must omit top padding for sticky tabs and keep 16px bottom clearance',
+  );
+
+  const tabsRule = styleCss.match(/\.settings-tabs\s*\{([^}]+)\}/);
+  assert.ok(tabsRule, 'Expected .settings-tabs rule in src/style.css');
+  const tabsBody = tabsRule[1];
+  assert.match(tabsBody, /position:\s*sticky/, '.settings-tabs must be sticky');
+  assert.match(tabsBody, /top:\s*0\b/, '.settings-tabs must pin flush to top: 0');
+  assert.match(tabsBody, /z-index:\s*2\b/, '.settings-tabs must layer above scrolling controls');
+  assert.match(
+    tabsBody,
+    /box-shadow:\s*[^;]+/,
+    '.settings-tabs must provide a backdrop/shadow cover over scrolling content',
+  );
+
+  const audioFadeRule = styleCss.match(/#settings-panel-audio::after\s*\{([^}]+)\}/);
+  assert.ok(audioFadeRule, 'Expected #settings-panel-audio::after scroll fade rule');
+  assert.match(audioFadeRule[1], /position:\s*sticky/);
+  assert.match(audioFadeRule[1], /bottom:\s*0\b/);
+  assert.match(audioFadeRule[1], /pointer-events:\s*none/);
+
+  const mobileBlock = styleCss.match(/@media \(max-width: 520px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileBlock, 'Expected @media (max-width: 520px) block in src/style.css');
+  assert.match(
+    mobileBlock[1],
+    /\.audio-popover\s*\{[^}]*max-height:\s*calc\(100dvh - 124px\)/,
+    'Mobile @media (max-width: 520px) .audio-popover must keep calc(100dvh - 124px) max-height',
+  );
 });
 
 test('createSettingsTabsController switches tabs on click and ArrowLeft/ArrowRight/Home/End keys and preserves active tab', () => {
