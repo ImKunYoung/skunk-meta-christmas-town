@@ -333,21 +333,6 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
 
 export const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
 export const CHAT_MAX_LENGTH = 280;
-export const TYPING_EXPIRE_MS = 4000;
-export const CURATED_EMOJIS = Object.freeze([
-  '👋',
-  '👏',
-  '🎉',
-  '❤️',
-  '😊',
-  '😂',
-  '🔥',
-  '✨',
-  '🎄',
-  '🎸',
-  '🌮',
-  '☕',
-]);
 
 export function isChatNearBottom(scrollEl, threshold = CHAT_SCROLL_BOTTOM_THRESHOLD) {
   if (!scrollEl) return true;
@@ -378,52 +363,6 @@ export function insertEmojiAtCursor(value, emoji, start, end = start, maxLength 
     cursor: safeStart + token.length,
     inserted: true,
   };
-}
-
-export function createTypingTracker({ expireMs = TYPING_EXPIRE_MS, now = () => Date.now() } = {}) {
-  const active = new Map();
-
-  function prune() {
-    const tNow = now();
-    let changed = false;
-    for (const [id, entry] of active) {
-      if (entry.expiresAt <= tNow) {
-        active.delete(id);
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  function setTyping(id, name, { dm = false } = {}) {
-    if (!id) return false;
-    const label = typeof name === 'string' ? name.trim() : '';
-    if (!label) return false;
-    active.set(id, {
-      id,
-      name: label,
-      dm: Boolean(dm),
-      expiresAt: now() + expireMs,
-    });
-    return true;
-  }
-
-  function clearTyping(id) {
-    return active.delete(id);
-  }
-
-  function clearAll() {
-    if (active.size === 0) return false;
-    active.clear();
-    return true;
-  }
-
-  function getActive() {
-    prune();
-    return [...active.values()];
-  }
-
-  return { setTyping, clearTyping, clearAll, prune, getActive };
 }
 
 export function formatTypingIndicator(entries, t) {

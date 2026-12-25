@@ -9,8 +9,6 @@ import {
   buildMentionNames,
   CHAT_MAX_LENGTH,
   CHAT_SCROLL_BOTTOM_THRESHOLD,
-  CURATED_EMOJIS,
-  createTypingTracker,
   filterMentionCandidates,
   findMentionQuery,
   formatTypingIndicator,
@@ -22,7 +20,6 @@ import {
   renderChatTokens,
   renderMentionSuggestions,
   shouldAutoScrollChat,
-  TYPING_EXPIRE_MS,
   tokenizeChatText,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
@@ -672,7 +669,6 @@ test('isChatNearBottom and shouldAutoScrollChat hold scroll position beyond 24px
 });
 
 test('insertEmojiAtCursor inserts curated emojis at selection and enforces 280-character limit', () => {
-  assert.equal(CURATED_EMOJIS.length, 12);
   assert.equal(CHAT_MAX_LENGTH, 280);
 
   const mid = insertEmojiAtCursor('Hello plaza', '🎉', 5, 5);
@@ -696,10 +692,7 @@ test('insertEmojiAtCursor inserts curated emojis at selection and enforces 280-c
   assert.equal(exactFit.value.length, 280);
 });
 
-test('createTypingTracker expires entries after 4 seconds and formats room/DM indicators', () => {
-  assert.equal(TYPING_EXPIRE_MS, 4000);
-  let clock = 10_000;
-  const tracker = createTypingTracker({ expireMs: TYPING_EXPIRE_MS, now: () => clock });
+test('formatTypingIndicator formats empty, single room/DM, two-peer, and multi-peer entries', () => {
   const dict = {
     'chat.typingSingle': '{name} is typing…',
     'chat.typingSingleDm': '{name} is typing a DM…',
@@ -713,26 +706,49 @@ test('createTypingTracker expires entries after 4 seconds and formats room/DM in
       .replace('{second}', vars.second ?? '')
       .replace('{count}', String(vars.count ?? ''));
 
-  tracker.setTyping('p1', 'Elena');
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena is typing…');
-
-  tracker.setTyping('p1', 'Elena', { dm: true });
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena is typing a DM…');
-
-  clock += 1000;
-  tracker.setTyping('p2', 'Mateo');
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena and Mateo are typing…');
-
-  tracker.setTyping('p3', 'Sofia');
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Elena and 2 others are typing…');
-
-  // After 3000ms more (total 4000ms for Elena), Elena expires while Mateo & Sofia remain
-  clock += 3000;
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), 'Mateo and Sofia are typing…');
-
-  // After 1000ms more, Mateo & Sofia also expire
-  clock += 1000;
-  assert.equal(formatTypingIndicator(tracker.getActive(), t), '');
+  assert.equal(formatTypingIndicator(null, t), '');
+  assert.equal(formatTypingIndicator([], t), '');
+  assert.equal(
+    formatTypingIndicator([{ id: 'p1', name: 'Elena', dm: false }], t),
+    'Elena is typing…',
+  );
+  assert.equal(
+    formatTypingIndicator([{ id: 'p1', name: 'Elena', dm: true }], t),
+    'Elena is typing a DM…',
+  );
+  assert.equal(
+    formatTypingIndicator(
+      [
+        { id: 'p1', name: 'Elena', dm: false },
+        { id: 'p2', name: 'Mateo', dm: false },
+      ],
+      t,
+    ),
+    'Elena and Mateo are typing…',
+  );
+  assert.equal(
+    formatTypingIndicator(
+      [
+        { id: 'p1', name: 'Elena', dm: false },
+        { id: 'p2', name: 'Mateo', dm: false },
+        { id: 'p3', name: 'Sofia', dm: false },
+      ],
+      t,
+    ),
+    'Elena and 2 others are typing…',
+  );
+  assert.equal(
+    formatTypingIndicator(
+      [
+        { id: 'p1', name: 'Elena', dm: false },
+        { id: 'p2', name: 'Mateo', dm: false },
+        { id: 'p3', name: 'Sofia', dm: false },
+        { id: 'p4', name: 'Diego', dm: false },
+      ],
+      t,
+    ),
+    'Elena and 3 others are typing…',
+  );
 });
 
 test('findMentionQuery detects active @ tokens at start or after whitespace and ignores emails/leading space', () => {
