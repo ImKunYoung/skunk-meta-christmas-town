@@ -88,6 +88,67 @@ export function diffAudioDevices({
   };
 }
 
+export function resolveAudioDeviceToastPlan({
+  outputDisconnected = false,
+  switchCandidate = null,
+  supportsOutput = false,
+} = {}) {
+  const hasOutputDisconnect = Boolean(outputDisconnected && supportsOutput);
+  const hasInput = Boolean(switchCandidate?.input);
+  const hasOutput = Boolean(switchCandidate?.output && supportsOutput);
+  const hasSwitch = Boolean(switchCandidate && (hasInput || hasOutput));
+
+  if (hasOutputDisconnect && hasSwitch) {
+    const detailKey =
+      hasInput && hasOutput
+        ? 'toast.speakerFallbackHeadsetDetail'
+        : hasInput
+          ? 'toast.speakerFallbackMicDetail'
+          : 'toast.speakerFallbackSpeakerDetail';
+    return {
+      kind: 'combined',
+      titleKey: 'toast.speakerFallbackTitle',
+      detailKey,
+      hasAction: true,
+      hasInput,
+      hasOutput,
+      candidate: switchCandidate,
+    };
+  }
+
+  if (hasOutputDisconnect) {
+    return {
+      kind: 'fallback',
+      titleKey: 'toast.speakerFallbackTitle',
+      detailKey: 'toast.speakerFallbackDetail',
+      hasAction: false,
+      hasInput: false,
+      hasOutput: false,
+      candidate: null,
+    };
+  }
+
+  if (hasSwitch) {
+    const detailKey =
+      hasInput && hasOutput
+        ? 'toast.newHeadsetDetail'
+        : hasInput
+          ? 'toast.newMicDetail'
+          : 'toast.newSpeakerDetail';
+    return {
+      kind: 'switch',
+      titleKey: 'toast.newAudioDeviceTitle',
+      detailKey,
+      hasAction: true,
+      hasInput,
+      hasOutput,
+      candidate: switchCandidate,
+    };
+  }
+
+  return null;
+}
+
 export function createAudioDeviceMonitor({
   debounceMs = AUDIO_DEVICE_CHANGE_DEBOUNCE_MS,
   onDeviceChange,
@@ -102,7 +163,7 @@ export function createAudioDeviceMonitor({
   function syncBaseline({ inputs = [], outputs = [], supportsOutput = false } = {}) {
     knownInputIds = collectConcreteIds(inputs);
     knownOutputIds = supportsOutput ? collectConcreteIds(outputs) : new Set();
-    initialized = true;
+    initialized = knownInputIds.size > 0 || knownOutputIds.size > 0;
   }
 
   function evaluate({
@@ -123,7 +184,9 @@ export function createAudioDeviceMonitor({
     });
     knownInputIds = diff.nextInputIds;
     knownOutputIds = diff.nextOutputIds;
-    initialized = true;
+    if (diff.nextInputIds.size > 0 || diff.nextOutputIds.size > 0) {
+      initialized = true;
+    }
 
     const switchCandidate =
       hadBaseline && allowSwitchPrompt && (diff.addedInput || diff.addedOutput)
@@ -163,6 +226,7 @@ export function createAudioDeviceMonitor({
     },
     syncBaseline,
     evaluate,
+    resolveToastPlan: resolveAudioDeviceToastPlan,
     scheduleChange,
     dispose,
   };

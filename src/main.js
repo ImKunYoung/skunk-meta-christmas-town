@@ -932,6 +932,7 @@ async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
     speakerStatusKey = null;
   }
   renderSpeakerStatus();
+  return { fellBack, deviceId: savedSpeakerDeviceId };
 }
 
 function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
@@ -1000,30 +1001,60 @@ async function refreshOutputDevices() {
   return { supported, devices };
 }
 
-function showNewAudioDeviceToast(candidate, supportsOutput) {
+function showNewAudioDeviceToast(
+  candidate,
+  supportsOutput,
+  { titleKey = 'toast.newAudioDeviceTitle', detailKey = null } = {},
+) {
   if (!candidate || !hudSession?.hasSelf()) return;
   const hasInput = Boolean(candidate.input);
   const hasOutput = Boolean(candidate.output && supportsOutput);
   if (!hasInput && !hasOutput) return;
   const deviceLabel = candidate.label || t(hasInput ? 'hud.defaultMic' : 'hud.defaultSpeaker');
-  const detailKey =
-    hasInput && hasOutput
+  const resolvedDetailKey =
+    detailKey ||
+    (hasInput && hasOutput
       ? 'toast.newHeadsetDetail'
       : hasInput
         ? 'toast.newMicDetail'
-        : 'toast.newSpeakerDetail';
-  hudSession.showToast(t('toast.newAudioDeviceTitle'), t(detailKey, { device: deviceLabel }), {
+        : 'toast.newSpeakerDetail');
+  hudSession.showToast(t(titleKey), t(resolvedDetailKey, { device: deviceLabel }), {
     actionLabel: t('toast.switchAudioAction'),
     actionAriaLabel: t('toast.switchAudioActionAria', { device: deviceLabel }),
     durationMs: 8000,
-    onAction: () => {
+    onAction: async () => {
+      const updates = [];
       if (hasInput) {
-        applyMicDeviceSelection(candidate.input.deviceId);
+        updates.push(applyMicDeviceSelection(candidate.input.deviceId));
       }
+      let outputResult = null;
       if (hasOutput) {
-        void applyOutputDevice(candidate.output.deviceId);
+        updates.push(
+          applyOutputDevice(candidate.output.deviceId).then((result) => {
+            outputResult = result;
+          }),
+        );
       }
-      void refreshAudioDevices();
+      await Promise.all(updates);
+      await refreshAudioDevices();
+      if (!hudSession?.hasSelf()) return;
+      if (hasOutput && outputResult?.fellBack) {
+        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'));
+        return;
+      }
+      const appliedInput = Boolean(hasInput && savedMicDeviceId === candidate.input.deviceId);
+      const appliedOutput = Boolean(hasOutput && !outputResult?.fellBack);
+      if (!appliedInput && !appliedOutput) return;
+      const confirmDetailKey =
+        appliedInput && appliedOutput
+          ? 'toast.audioSwitchedHeadsetDetail'
+          : appliedInput
+            ? 'toast.audioSwitchedMicDetail'
+            : 'toast.audioSwitchedSpeakerDetail';
+      hudSession.showToast(
+        t('toast.audioSwitchedTitle'),
+        t(confirmDetailKey, { device: deviceLabel }),
+      );
     },
   });
 }
@@ -1069,13 +1100,22 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
     await applyOutputDevice('');
     speakerStatusKey = 'hud.speakerFallback';
     renderSpeakerStatus();
-    if (hudSession?.hasSelf()) {
-      hudSession.showToast(t('toast.speakerFallbackTitle'), t('toast.speakerFallbackDetail'));
-    }
   }
 
-  if (switchCandidate) {
-    showNewAudioDeviceToast(switchCandidate, supportsOutput);
+  const toastPlan = monitor.resolveToastPlan({
+    outputDisconnected,
+    switchCandidate,
+    supportsOutput,
+  });
+  if (!toastPlan || !hudSession?.hasSelf()) return;
+
+  if (toastPlan.hasAction) {
+    showNewAudioDeviceToast(toastPlan.candidate, supportsOutput, {
+      titleKey: toastPlan.titleKey,
+      detailKey: toastPlan.detailKey,
+    });
+  } else {
+    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey));
   }
 }
 
@@ -1092,7 +1132,7 @@ function applyMicDeviceSelection(deviceId) {
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = savedMicDeviceId;
   hudSession?.setHudMicDeviceValue(savedMicDeviceId);
-  void voice?.setInputDevice(savedMicDeviceId);
+  return voice?.setInputDevice(savedMicDeviceId) ?? Promise.resolve();
 }
 
 function setSpeakerTestButtonsState(playing) {
@@ -1237,6 +1277,7 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
         },
         onPermissionChange(state) {
           if (state !== 'granted') return;
+          void refreshAudioDevices();
           let cleared = Boolean(hudSession?.clearDeniedMicError());
           if (micTestMessageKey === 'voice.denied') {
             micTestMessage = '';
