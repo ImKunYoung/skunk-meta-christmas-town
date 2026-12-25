@@ -158,8 +158,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           </div>
           <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
           <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
-          <p id="hud-room-status" class="hud-room-status" role="status" aria-live="polite" hidden></p>
-          <p id="hud-room-error" class="room-slug-error" role="alert" hidden></p>
+          <p id="hud-room-status" class="hud-room-status" hidden></p>
+          <p id="hud-room-error" class="room-slug-error" hidden></p>
           <div class="hud-room-divider" aria-hidden="true"></div>
           <form id="hud-room-custom-form" class="room-custom-group" novalidate>
             <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
@@ -545,7 +545,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
         <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
       </div>
-      <p id="chat-typing" class="chat-typing" role="status" aria-live="polite" hidden></p>
+      <p id="chat-typing" class="chat-typing" hidden></p>
       <div id="chat-target" class="chat-target" hidden>
         <span id="chat-target-label" class="chat-target-label"></span>
         <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
@@ -690,7 +690,7 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
     <span id="photo-exit-label" data-i18n="photo.exit">Exit</span>
   </button>
 </div>
-<div id="photo-countdown" class="photo-countdown" role="status" aria-live="assertive" aria-atomic="true" hidden></div>
+<div id="photo-countdown" class="photo-countdown" hidden></div>
 <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>`;
 
 export function mountHudIcons(doc = document) {
