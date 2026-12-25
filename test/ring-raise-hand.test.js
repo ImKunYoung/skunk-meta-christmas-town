@@ -377,15 +377,16 @@ test('playRingAlert routes through alertBus when music is muted and stays silent
   assert.equal(audio.playRingAlert(), false);
 });
 
-test('Digit5 shortcut invokes toggleRaiseHand and ignores repeat or photo mode', () => {
+test('Digit5 shortcut invokes toggleRaiseHand including in photo mode and ignores repeat or disabled shortcuts', () => {
   let toggles = 0;
   let photoMode = false;
+  let shortcutsAllowed = true;
   const dispatch = createShortcutDispatcher({
     isInWorld: () => true,
     isEditableTarget: () => false,
     hasShortcutModifier: () => false,
-    canUseCharacterShortcuts: () => true,
-    isCharacterShortcutsEnabled: () => true,
+    canUseCharacterShortcuts: () => shortcutsAllowed,
+    isCharacterShortcutsEnabled: () => shortcutsAllowed,
     isPhotoMode: () => photoMode,
     overlayManager: { handleEscape: () => false, hasOpenOverlay: () => false },
     getActionCount: () => 0,
@@ -429,6 +430,13 @@ test('Digit5 shortcut invokes toggleRaiseHand and ignores repeat or photo mode',
   assert.equal(toggles, 1);
 
   photoMode = true;
+  assert.equal(dispatch(makeEvt()), true);
+  assert.equal(toggles, 2);
+
+  assert.equal(dispatch(makeEvt({ repeat: true })), false);
+  assert.equal(toggles, 2);
+
+  shortcutsAllowed = false;
   assert.equal(dispatch(makeEvt()), false);
-  assert.equal(toggles, 1);
+  assert.equal(toggles, 2);
 });

@@ -119,26 +119,65 @@ test('world.js captures frames synchronously without enabling preserveDrawingBuf
   assert.ok(worldSrc.includes('canvas.toBlob'), 'captureFrame must use canvas.toBlob');
 });
 
-test('photo mode hides .emote-bar in CSS and wires isPhotoMode gating and Escape overlay priority in hud-session.js', async () => {
-  const [css, hudSrc] = await Promise.all([
+test('photo mode hides .emote-bar, scopes touch controls to :not(.photo-mode-move), exposes #photo-bar pose/move controls, and wires isPhotoMode gating in hud-session.js', async () => {
+  const [css, hudSrc, html] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
   ]);
 
   const photoHideBlock = css.match(
     /\/\* Photo Mode \*\/[\s\S]*?display:\s*none\s*!important;\s*\}/,
   );
-  assert.ok(photoHideBlock, 'Expected Photo Mode display: none !important rule block in style.css');
+  assert.ok(
+    photoHideBlock,
+    'Expected Photo Mode display: none !important rule block in photo-mode.css',
+  );
   assert.match(
     photoHideBlock[0],
     /body\.photo-mode\s+\.emote-bar\b/,
     'body.photo-mode must hide .emote-bar with display: none !important',
+  );
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode:not\(\.photo-mode-move\)\s+\.touch-controls\b/,
+    'body.photo-mode must scope .touch-controls hiding to :not(.photo-mode-move)',
+  );
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode:not\(\.photo-mode-move\)\s+\.nav-pad\b/,
+    'body.photo-mode must scope .nav-pad hiding to :not(.photo-mode-move)',
+  );
+
+  const photoBarBlock = html.match(
+    /<div id="photo-bar"[\s\S]*?<\/div>\s*<div id="photo-countdown"/,
+  );
+  assert.ok(photoBarBlock, 'Expected #photo-bar markup in index.html');
+  for (const emote of ['wave', 'clap', 'cheer', 'heart']) {
+    assert.ok(
+      photoBarBlock[0].includes(`data-emote="${emote}"`),
+      `#photo-bar must include compact ${emote} pose button`,
+    );
+  }
+  assert.ok(
+    photoBarBlock[0].includes('id="photo-raise-hand"') &&
+      photoBarBlock[0].includes('data-action="raise-hand"'),
+    '#photo-bar must include #photo-raise-hand button',
+  );
+  assert.ok(
+    photoBarBlock[0].includes('id="photo-move-toggle"'),
+    '#photo-bar must include #photo-move-toggle button',
   );
 
   assert.match(
     hudSrc,
     /createShortcutDispatcher\(\{[\s\S]*?isPhotoMode:\s*\(\)\s*=>\s*photoMode\b/,
     'createShortcutDispatcher in hud-session.js must receive isPhotoMode getter',
+  );
+  assert.match(
+    hudSrc,
+    /classList\.toggle\(\s*'photo-mode-move'\s*,\s*photoMode\s*&&\s*photoMoveEnabled\s*\)/,
+    'hud-session.js must toggle photo-mode-move based on photoMode && photoMoveEnabled',
   );
 
   const escapeBlock = hudSrc.match(
@@ -357,12 +396,15 @@ test('hud-session.js wheel listener preserves cycleAction priority and routes op
     'wheel listener must ignore scroll events inside chatLog',
   );
 
-  const cycleIdx = handler.indexOf('actionCandidates.length >= 2');
+  const cycleIdx = handler.indexOf('!photoMode && actionCandidates.length >= 2');
   const throttleIdx = handler.indexOf('now - lastWheelCycle < 120');
   const zoomIdx = handler.indexOf('world.adjustCameraZoom(event.deltaY, event.deltaMode)');
   const uiIdx = handler.indexOf('updateCameraUI()');
 
-  assert.ok(cycleIdx !== -1, 'wheel listener must check actionCandidates.length >= 2');
+  assert.ok(
+    cycleIdx !== -1,
+    'wheel listener must guard action cycling with !photoMode && actionCandidates.length >= 2',
+  );
   assert.ok(throttleIdx !== -1, 'wheel listener must keep 120 ms cycleAction throttle');
   assert.ok(zoomIdx !== -1, 'wheel listener must call world.adjustCameraZoom');
   assert.ok(uiIdx !== -1, 'wheel listener must call updateCameraUI() on camera mode change');

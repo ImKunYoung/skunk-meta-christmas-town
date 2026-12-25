@@ -228,10 +228,13 @@ export function createHudSession(bridge) {
   const photoTimerToggle = get('photo-timer-toggle');
   const photoZoom = get('photo-zoom');
   const photoZoomValue = get('photo-zoom-value');
+  const photoPoseGroup = get('photo-pose-group');
+  const photoRaiseHand = get('photo-raise-hand');
   const photoCopy = get('photo-copy');
   const photoViewToggle = get('photo-view-toggle');
   const photoViewLabel = get('photo-view-label');
   const photoSelfieToggle = get('photo-selfie-toggle');
+  const photoMoveToggle = get('photo-move-toggle');
   const photoExit = get('photo-exit');
   const photoCountdown = get('photo-countdown');
   const photoFlash = get('photo-flash');
@@ -490,6 +493,7 @@ export function createHudSession(bridge) {
   let riding = null; // { kind: 'trolley' | 'cablecar', vehicle, stopRequested }
   let sitting = false;
   let photoMode = false;
+  let photoMoveEnabled = false;
   let photoCapturing = false;
   let photoTimerEnabled = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
@@ -1468,6 +1472,9 @@ export function createHudSession(bridge) {
     }
     if (photoTimerToggle) {
       photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));
+    }
+    if (photoMoveToggle) {
+      photoMoveToggle.setAttribute('aria-pressed', String(photoMode && photoMoveEnabled));
     }
     syncPhotoZoomUI();
   }
@@ -2452,6 +2459,7 @@ export function createHudSession(bridge) {
       photoMode = active;
       if (!photoMode) {
         cancelPhotoCountdown();
+        photoMoveEnabled = false;
         photoZoomFov = PHOTO_FOV_DEFAULT;
         world?.resetPhotoFov?.();
         syncPhotoZoomUI(PHOTO_FOV_DEFAULT);
@@ -2463,6 +2471,7 @@ export function createHudSession(bridge) {
         void loadPhotoModule();
       }
       document.body.classList.toggle('photo-mode', photoMode);
+      document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
       wayfinding?.setPhotoMode?.(photoMode);
       syncVoiceRangeHalo();
       updatePhotoUI();
@@ -4022,12 +4031,14 @@ export function createHudSession(bridge) {
   }
 
   function highlightEmoteButton(emote) {
-    const activeBtn = emoteBar?.querySelector(`[data-emote="${emote}"]`);
-    if (activeBtn) {
-      activeBtn.dataset.active = 'true';
-      setTimeout(() => {
-        delete activeBtn.dataset.active;
-      }, 350);
+    for (const container of [emoteBar, photoPoseGroup]) {
+      const activeBtn = container?.querySelector(`[data-emote="${emote}"]`);
+      if (activeBtn) {
+        activeBtn.dataset.active = 'true';
+        setTimeout(() => {
+          delete activeBtn.dataset.active;
+        }, 350);
+      }
     }
   }
 
@@ -4050,8 +4061,8 @@ export function createHudSession(bridge) {
 
   function updateRaiseHandUI() {
     const raised = Boolean(self?.handRaised);
+    const aria = t(raised ? 'emote.lowerHandAria' : 'emote.raiseHandAria');
     if (raiseHandBtn) {
-      const aria = t(raised ? 'emote.lowerHandAria' : 'emote.raiseHandAria');
       syncToggleButton(raiseHandBtn, {
         pressed: raised,
         label: t(raised ? 'emote.lowerHand' : 'emote.raiseHand'),
@@ -4059,6 +4070,11 @@ export function createHudSession(bridge) {
         ariaLabel: aria,
         title: aria,
       });
+    }
+    if (photoRaiseHand) {
+      photoRaiseHand.setAttribute('aria-pressed', String(raised));
+      photoRaiseHand.setAttribute('aria-label', aria);
+      photoRaiseHand.title = aria;
     }
     syncEmoteSelfBadge();
   }
@@ -4681,6 +4697,8 @@ export function createHudSession(bridge) {
   });
 
   function returnToLanding(statusKey, rawMessage = null) {
+    photoMoveEnabled = false;
+    document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
     overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
     afkTracker.stop();
@@ -5592,6 +5610,23 @@ export function createHudSession(bridge) {
     toggleSelfieOrbit();
     releaseHudFocus(event);
   });
+  photoPoseGroup?.addEventListener('click', (event) => {
+    const handBtn = event.target.closest('[data-action="raise-hand"]');
+    if (handBtn) {
+      toggleRaiseHand();
+      releaseHudFocus(event);
+      return;
+    }
+    const btn = event.target.closest('[data-emote]');
+    if (btn) sendEmote(btn.dataset.emote);
+    releaseHudFocus(event);
+  });
+  photoMoveToggle?.addEventListener('click', (event) => {
+    photoMoveEnabled = !photoMoveEnabled;
+    document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
+    updatePhotoUI();
+    releaseHudFocus(event);
+  });
   photoExit.addEventListener('click', (event) => {
     const reason = event.detail === 0 ? 'keyboard' : 'pointer';
     setPhotoMode(false, { reason });
@@ -5618,7 +5653,7 @@ export function createHudSession(bridge) {
         (chatLog.contains(event.target) || chatMentionPopover?.contains(event.target))
       )
         return;
-      if (actionCandidates.length >= 2) {
+      if (!photoMode && actionCandidates.length >= 2) {
         const now = performance.now();
         if (now - lastWheelCycle < 120) return;
         if (Math.abs(event.deltaY) < 4) return;
