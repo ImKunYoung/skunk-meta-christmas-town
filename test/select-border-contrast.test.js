@@ -462,3 +462,44 @@ test('roster volume slider track, tick, and muted states meet WCAG 2.2 SC 1.4.11
     }
   }
 });
+
+test('photo zoom slider track uses --track-border and meets WCAG 2.2 SC 1.4.11 contrast', () => {
+  const trackBorder = readRootToken('--track-border');
+
+  const zoomGroupRule = styleCss.match(/(?:^|\n)\.photo-zoom-group\s*\{([^}]+)\}/);
+  assert.ok(zoomGroupRule, 'expected .photo-zoom-group rule in src/photo-mode.css');
+  const groupBgMatch = zoomGroupRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/);
+  assert.ok(groupBgMatch, 'expected background hex on .photo-zoom-group');
+
+  const compositedSurface = compositeOver(groupBgMatch[1], '#140d22');
+  const ratio = contrastRatio(trackBorder, compositedSurface);
+  assert.ok(
+    ratio >= 3,
+    `expected --track-border (${trackBorder}) vs composited .photo-zoom-group (${compositedSurface}) >= 3:1, got ${ratio.toFixed(2)}:1`,
+  );
+
+  const webkitTrackRule = styleCss.match(
+    /(?:^|\n)\.photo-zoom-slider::-webkit-slider-runnable-track\s*\{([^}]+)\}/,
+  );
+  const mozTrackRule = styleCss.match(
+    /(?:^|\n)\.photo-zoom-slider::-moz-range-track\s*\{([^}]+)\}/,
+  );
+  assert.ok(webkitTrackRule, 'expected .photo-zoom-slider::-webkit-slider-runnable-track rule');
+  assert.ok(mozTrackRule, 'expected .photo-zoom-slider::-moz-range-track rule');
+
+  for (const [label, rule] of [
+    ['WebKit track', webkitTrackRule[1]],
+    ['Firefox track', mozTrackRule[1]],
+  ]) {
+    assert.match(
+      rule,
+      /background:\s*var\(--track-border\)\s*;/,
+      `expected ${label} to use var(--track-border)`,
+    );
+    assert.doesNotMatch(
+      rule,
+      /rgba\(\s*255\s*,\s*246\s*,\s*229\s*,\s*0?\.22\s*\)/,
+      `expected ${label} to omit low-contrast rgba(255, 246, 229, 0.22)`,
+    );
+  }
+});
