@@ -37,7 +37,7 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
 
   assert.match(
     verifyJob,
-    /shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh/,
+    /shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh ops\/lib\/ci-release-common\.sh/,
   );
 
   assert.doesNotMatch(verifyJob, /^\s+concurrency:/m);
@@ -92,7 +92,7 @@ test('coco.yml gates static checks to Node 24, caches actionlint, and keeps buil
   assert.match(checkStep, node24Guard);
 
   const shellcheckStep = steps.find((step) =>
-    /run: shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh/.test(
+    /run: shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh ops\/lib\/ci-release-common\.sh/.test(
       step,
     ),
   );
@@ -136,11 +136,30 @@ test('coco.yml restricts package and attest jobs to refs/heads/main for push and
   const workflow = await readFile(cocoWorkflowPath, 'utf8');
   const packageJob = extractJobBlock(workflow, 'package');
   const attestJob = extractJobBlock(workflow, 'attest');
+  const deployOciJob = extractJobBlock(workflow, 'deploy-oci');
   const mainOnlyCondition =
     /^\s+if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)$/m;
 
   assert.match(packageJob, mainOnlyCondition);
   assert.match(attestJob, mainOnlyCondition);
+
+  const attestSteps = extractStepBlocks(attestJob);
+  const attestCheckoutIndex = attestSteps.findIndex((step) =>
+    /uses: actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\.0\.1/.test(step),
+  );
+  const attestDownloadIndex = attestSteps.findIndex((step) =>
+    /uses: actions\/download-artifact@/.test(step),
+  );
+  assert.notEqual(attestCheckoutIndex, -1, 'Expected checkout step in attest job');
+  assert.ok(
+    attestCheckoutIndex < attestDownloadIndex,
+    'Expected attest job to check out ops/lib before downloading release artifact',
+  );
+  assert.match(attestJob, /source ops\/lib\/ci-release-common\.sh/);
+  assert.match(attestJob, /\bverify_release_checksum\b/);
+  assert.match(deployOciJob, /source ops\/lib\/ci-release-common\.sh/);
+  assert.match(deployOciJob, /\bsetup_oci_ssh\b/);
+  assert.match(deployOciJob, /expected_sha256=\$\(verify_release_checksum\b/);
 });
 
 test('package.json test script uses double quotes for Windows cmd.exe compatibility', async () => {
