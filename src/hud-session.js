@@ -411,6 +411,8 @@ export function createHudSession(bridge) {
   const photoViewLabel = get('photo-view-label');
   const photoSelfieToggle = get('photo-selfie-toggle');
   const photoMoveToggle = get('photo-move-toggle');
+  const photoToolsToggle = get('photo-tools-toggle');
+  const photoToolsDrawer = get('photo-tools-drawer');
   const photoExit = get('photo-exit');
   const photoCountdown = get('photo-countdown');
   const photoFlash = get('photo-flash');
@@ -670,6 +672,7 @@ export function createHudSession(bridge) {
   let sitting = false;
   let photoMode = false;
   let photoMoveEnabled = false;
+  let photoToolsOpen = false;
   let photoCapturing = false;
   let photoTimerEnabled = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
@@ -1729,6 +1732,13 @@ export function createHudSession(bridge) {
     if (photoMoveToggle) {
       photoMoveToggle.setAttribute('aria-pressed', String(photoMode && photoMoveEnabled));
     }
+    const toolsOpen = photoMode && photoToolsOpen;
+    if (photoToolsToggle) {
+      photoToolsToggle.setAttribute('aria-expanded', String(toolsOpen));
+    }
+    if (photoToolsDrawer) {
+      photoToolsDrawer.dataset.open = String(toolsOpen);
+    }
     syncPhotoZoomUI();
   }
 
@@ -1888,6 +1898,7 @@ export function createHudSession(bridge) {
       }
       if (token !== photoCaptureToken || !self || !world || world.contextLost || !photoMode) return;
       const { createPhotoCountdown } = photoMod;
+      photoToolsOpen = false;
       photoCountdownTimer ??= createPhotoCountdown();
       photoCountdownTimer.start({
         onTick: (remaining) => {
@@ -2779,13 +2790,21 @@ export function createHudSession(bridge) {
     trigger: audioSettingsSummary,
     photoBar,
     primaryFocus: photoShutter,
-    fallbackFocus: [photoTimerToggle, photoCopy, photoViewToggle, photoSelfieToggle, photoExit],
+    fallbackFocus: [
+      photoToolsToggle,
+      photoTimerToggle,
+      photoCopy,
+      photoViewToggle,
+      photoSelfieToggle,
+      photoExit,
+    ],
     overlayManager,
     canEnter: () => Boolean(self),
     focusWorld,
     releaseLook,
     onStateChange: (active) => {
       photoMode = active;
+      photoToolsOpen = false;
       if (!photoMode) {
         cancelPhotoCountdown();
         photoMoveEnabled = false;
@@ -2807,7 +2826,10 @@ export function createHudSession(bridge) {
     },
     onAnnounce: (active) => {
       if (active) {
-        showToast(t('photo.toastEnterTitle'), t('photo.toastEnterDetail'));
+        showToast(
+          t('photo.toastEnterTitle'),
+          t(coarsePointer.matches ? 'photo.toastEnterDetailTouch' : 'photo.toastEnterDetail'),
+        );
       } else {
         showToast(t('photo.toastExitTitle'), t('photo.toastExitDetail'));
       }
@@ -5078,6 +5100,7 @@ export function createHudSession(bridge) {
 
   function returnToLanding(statusKey, rawMessage = null) {
     photoMoveEnabled = false;
+    photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
     overlayManager.closeAll({ reason: 'programmatic', restoreFocus: false });
@@ -5993,7 +6016,15 @@ export function createHudSession(bridge) {
   });
   photoMoveToggle?.addEventListener('click', (event) => {
     photoMoveEnabled = !photoMoveEnabled;
+    if (photoMoveEnabled) {
+      photoToolsOpen = false;
+    }
     document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
+    updatePhotoUI();
+    releaseHudFocus(event);
+  });
+  photoToolsToggle?.addEventListener('click', (event) => {
+    photoToolsOpen = !photoToolsOpen;
     updatePhotoUI();
     releaseHudFocus(event);
   });
