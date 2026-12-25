@@ -94,7 +94,7 @@ function makeCompliantState() {
             parameters: {
               strict_required_status_checks_policy: false,
               do_not_enforce_on_create: false,
-              required_status_checks: [{ context: 'ci-gate', integration_id: null }],
+              required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
             },
           },
         ],
@@ -363,7 +363,7 @@ test('updates ruleset 30276954 in place, locks oci-production to main, and passe
     assert.deepEqual(writes[0].body.bypass_actors, []);
     assert.equal(writes[0].body.rules[2].parameters.required_approving_review_count, 0);
     assert.deepEqual(writes[0].body.rules[3].parameters.required_status_checks, [
-      { context: 'ci-gate' },
+      { context: 'ci-gate', integration_id: 15368 },
     ]);
 
     assert.equal(writes[1].method, 'PUT');
@@ -462,7 +462,7 @@ test('creates a new ruleset via POST when no matching branch ruleset exists', as
     assert.ok(postRuleset, 'Expected POST to create new ruleset');
     assert.equal(postRuleset.body.name, 'protect-main');
     assert.deepEqual(postRuleset.body.rules[3].parameters.required_status_checks, [
-      { context: 'ci-gate' },
+      { context: 'ci-gate', integration_id: 15368 },
     ]);
   } finally {
     await harness.cleanup();
@@ -512,6 +512,17 @@ test('fails fast with exit 2 on invalid arguments without calling gh or leaking 
     assert.equal(invalidBypass.code, 2);
     assert.match(invalidBypass.stderr, /Invalid --admin-bypass mode/);
     assert.doesNotMatch(invalidBypass.stdout + invalidBypass.stderr, new RegExp(fakeToken));
+
+    const invalidIntegrationId = await harness.run(['--required-check-integration-id', '0'], {
+      GH_TOKEN: fakeToken,
+    });
+    assert.equal(invalidIntegrationId.code, 2);
+    assert.match(invalidIntegrationId.stderr, /Invalid REQUIRED_CHECK_INTEGRATION_ID/);
+    assert.doesNotMatch(
+      invalidIntegrationId.stdout + invalidIntegrationId.stderr,
+      new RegExp(fakeToken),
+    );
+    assert.deepEqual(await harness.getCalls(), []);
   } finally {
     await harness.cleanup();
   }
@@ -548,6 +559,146 @@ test('works when invoked from a different working directory and matches renamed 
       (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/rulesets/30276954`,
     );
     assert.ok(putRuleset, 'Expected PUT to update existing ruleset matched by target branch');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('reconciles ruleset drift when ci-gate has null or mismatched integration_id and honors --required-check-integration-id', async () => {
+  const state = makeCompliantState();
+  state.rulesets[0].rules[3].parameters.required_status_checks = [
+    { context: 'ci-gate', integration_id: null },
+  ];
+
+  const harness = await createHarness(state);
+  try {
+    const res = await harness.run();
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /All GitHub protections verified/);
+
+    const calls = await harness.getCalls();
+    const putRuleset = calls.find(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/rulesets/30276954`,
+    );
+    assert.ok(putRuleset, 'Expected PUT to pin null integration_id to 15368');
+    assert.deepEqual(putRuleset.body.rules[3].parameters.required_status_checks, [
+      { context: 'ci-gate', integration_id: 15368 },
+    ]);
+
+    const customRes = await harness.run(['--required-check-integration-id', '42424']);
+    assert.equal(customRes.code, 0, customRes.stderr);
+    assert.match(customRes.stdout, /integration_id=42424/);
+
+    const finalState = await harness.getState();
+    assert.deepEqual(finalState.rulesets[0].rules[3].parameters.required_status_checks, [
+      { context: 'ci-gate', integration_id: 42424 },
+    ]);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('preserves existing environment reviewers, can_admins_bypass, and prevent_self_review during partial updates', async () => {
+  const state = makeCompliantState();
+  state.environment = {
+    name: 'oci-production',
+    can_admins_bypass: true,
+    protection_rules: [
+      { type: 'branch_policy' },
+      {
+        type: 'required_reviewers',
+        prevent_self_review: true,
+        reviewers: [
+          { type: 'User', reviewer: { id: 12345, login: 'maintainer' } },
+          { type: 'Team', reviewer: { id: 67890, slug: 'release-ops' } },
+        ],
+      },
+    ],
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+  };
+
+  const harness = await createHarness(state);
+  try {
+    const dryRunRes = await harness.run(['--dry-run', '--no-env-admin-bypass']);
+    assert.equal(dryRunRes.code, 0, dryRunRes.stderr);
+    assert.match(dryRunRes.stdout, /"can_admins_bypass": false/);
+    assert.match(dryRunRes.stdout, /"prevent_self_review": true/);
+    assert.match(dryRunRes.stdout, /"id": 12345/);
+    assert.match(dryRunRes.stdout, /"id": 67890/);
+
+    const liveNoBypass = await harness.run(['--no-env-admin-bypass']);
+    assert.equal(liveNoBypass.code, 0, liveNoBypass.stderr);
+    assert.match(liveNoBypass.stdout, /disables admin bypass/);
+
+    const calls = await harness.getCalls();
+    const envPuts = calls.filter(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/environments/oci-production`,
+    );
+    assert.equal(envPuts.length, 1);
+    assert.deepEqual(envPuts[0].body, {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+      reviewers: [
+        { type: 'Team', id: 67890 },
+        { type: 'User', id: 12345 },
+      ],
+      can_admins_bypass: false,
+      prevent_self_review: true,
+    });
+
+    const livePreventSelf = await harness.run(['--prevent-self-review']);
+    assert.equal(livePreventSelf.code, 0, livePreventSelf.stderr);
+    assert.match(livePreventSelf.stdout, /prevents self-review/);
+
+    const callsAfter = await harness.getCalls();
+    const allEnvPuts = callsAfter.filter(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/environments/oci-production`,
+    );
+    assert.equal(allEnvPuts.length, 2);
+    assert.deepEqual(allEnvPuts[1].body, {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+      reviewers: [
+        { type: 'Team', id: 67890 },
+        { type: 'User', id: 12345 },
+      ],
+      can_admins_bypass: false,
+      prevent_self_review: true,
+    });
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('creates missing environment cleanly when GET returns 404 and forwards admin bypass mode to verification', async () => {
+  const state = makeDriftedState();
+  state.environment = null;
+
+  const harness = await createHarness(state);
+  try {
+    const res = await harness.run(['--admin-bypass', 'pull_request']);
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /allowed: RepositoryRole:5:pull_request/);
+    assert.match(res.stdout, /All GitHub protections verified/);
+
+    const calls = await harness.getCalls();
+    const envPut = calls.find(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/environments/oci-production`,
+    );
+    assert.ok(envPut, 'Expected PUT to create missing environment');
+    assert.deepEqual(envPut.body, {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    });
   } finally {
     await harness.cleanup();
   }

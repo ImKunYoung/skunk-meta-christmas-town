@@ -12,8 +12,29 @@ repo=${REPO:-ImKunYoung/skunk-meta-christmas-town}
 branch=${BRANCH:-main}
 environment=${ENVIRONMENT:-oci-production}
 required_check=${REQUIRED_CHECK:-ci-gate}
+required_check_integration_id=${REQUIRED_CHECK_INTEGRATION_ID:-15368}
+allow_admin_bypass_mode=${ALLOW_ADMIN_BYPASS_MODE:-}
+require_env_no_admin_bypass=${REQUIRE_ENV_NO_ADMIN_BYPASS:-false}
+require_env_prevent_self_review=${REQUIRE_ENV_PREVENT_SELF_REVIEW:-false}
+require_env_reviewers=${REQUIRE_ENV_REVIEWERS:-false}
 
-validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check"
+validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check" "$required_check_integration_id"
+if [[ -n $allow_admin_bypass_mode && $allow_admin_bypass_mode != "always" && $allow_admin_bypass_mode != "pull_request" ]]; then
+  printf 'Invalid ALLOW_ADMIN_BYPASS_MODE: %s (expected always or pull_request)\n' "$allow_admin_bypass_mode" >&2
+  exit 2
+fi
+if [[ $require_env_no_admin_bypass != "true" && $require_env_no_admin_bypass != "false" ]]; then
+  printf 'Invalid REQUIRE_ENV_NO_ADMIN_BYPASS: %s (expected true or false)\n' "$require_env_no_admin_bypass" >&2
+  exit 2
+fi
+if [[ $require_env_prevent_self_review != "true" && $require_env_prevent_self_review != "false" ]]; then
+  printf 'Invalid REQUIRE_ENV_PREVENT_SELF_REVIEW: %s (expected true or false)\n' "$require_env_prevent_self_review" >&2
+  exit 2
+fi
+if [[ $require_env_reviewers != "true" && $require_env_reviewers != "false" ]]; then
+  printf 'Invalid REQUIRE_ENV_REVIEWERS: %s (expected true or false)\n' "$require_env_reviewers" >&2
+  exit 2
+fi
 require_github_protection_commands
 
 failures=0
@@ -51,7 +72,8 @@ check_rulesets() {
   local has_non_fast_forward=0
   local has_pull_request=0
   local has_required_check=0
-  local detail_json
+  local -a unexpected_bypasses=()
+  local detail_json unexpected_bypass
 
   for id in "${active_ids[@]}"; do
     if ! detail_json=$(gh_get "repos/${repo}/rulesets/${id}"); then
@@ -65,6 +87,11 @@ check_rulesets() {
 
     matching_rulesets=$((matching_rulesets + 1))
 
+    unexpected_bypass=$(ruleset_unexpected_bypass_actors_summary "$detail_json" "$allow_admin_bypass_mode")
+    if [[ -n $unexpected_bypass ]]; then
+      unexpected_bypasses+=("ruleset ${id} (${unexpected_bypass})")
+    fi
+
     if [[ $(jq -r 'any(.rules[]?; .type == "deletion")' <<<"$detail_json") == "true" ]]; then
       has_deletion=1
     fi
@@ -74,7 +101,9 @@ check_rulesets() {
     if [[ $(jq -r 'any(.rules[]?; .type == "pull_request")' <<<"$detail_json") == "true" ]]; then
       has_pull_request=1
     fi
-    if [[ $(jq -r --arg check "$required_check" 'any(.rules[]?; .type == "required_status_checks" and any(.parameters.required_status_checks[]?; .context == $check))' <<<"$detail_json") == "true" ]]; then
+    if [[ $(jq -r --arg check "$required_check" --argjson integration_id "$required_check_integration_id" \
+      'any(.rules[]?; .type == "required_status_checks" and any(.parameters.required_status_checks[]?; .context == $check and .integration_id == $integration_id))' \
+      <<<"$detail_json") == "true" ]]; then
       has_required_check=1
     fi
   done
@@ -105,9 +134,21 @@ check_rulesets() {
   fi
 
   if (( has_required_check )); then
-    pass "Required status check '${required_check}' is enforced on ${branch}"
+    pass "Required status check '${required_check}' is enforced on ${branch} (integration_id=${required_check_integration_id})"
   else
-    fail "Missing required status check '${required_check}' on active ruleset targeting ${branch}"
+    fail "Missing required status check '${required_check}' on active ruleset targeting ${branch} (expected integration_id=${required_check_integration_id})"
+  fi
+
+  if (( ${#unexpected_bypasses[@]} == 0 )); then
+    if [[ -n $allow_admin_bypass_mode ]]; then
+      pass "Active ruleset(s) targeting ${branch} have no unexpected bypass actors (allowed: RepositoryRole:5:${allow_admin_bypass_mode})"
+    else
+      pass "Active ruleset(s) targeting ${branch} have no bypass actors"
+    fi
+  else
+    local unexpected_bypass_summary
+    unexpected_bypass_summary=$(IFS='; '; printf '%s' "${unexpected_bypasses[*]}")
+    fail "Unexpected bypass actors on active ruleset(s) targeting ${branch}: ${unexpected_bypass_summary}"
   fi
 }
 
@@ -126,6 +167,37 @@ check_environment() {
     pass "Environment '${environment}' enforces custom deployment branch policies"
   else
     fail "Environment '${environment}' must set custom_branch_policies=true and protected_branches=false (got custom_branch_policies=${custom_enabled}, protected_branches=${protected_enabled})"
+  fi
+
+  if [[ $require_env_no_admin_bypass == "true" ]]; then
+    local can_admins_bypass
+    can_admins_bypass=$(env_can_admins_bypass "$env_json")
+    if [[ $can_admins_bypass == "false" ]]; then
+      pass "Environment '${environment}' disables admin bypass (can_admins_bypass=false)"
+    else
+      fail "Environment '${environment}' must set can_admins_bypass=false (got can_admins_bypass=${can_admins_bypass:-true})"
+    fi
+  fi
+
+  if [[ $require_env_prevent_self_review == "true" ]]; then
+    local prevent_self_review
+    prevent_self_review=$(env_prevent_self_review "$env_json")
+    if [[ $prevent_self_review == "true" ]]; then
+      pass "Environment '${environment}' prevents self-review (prevent_self_review=true)"
+    else
+      fail "Environment '${environment}' must set prevent_self_review=true (got prevent_self_review=${prevent_self_review:-false})"
+    fi
+  fi
+
+  if [[ $require_env_reviewers == "true" ]]; then
+    local reviewers_json reviewer_count
+    reviewers_json=$(env_required_reviewers_json "$env_json")
+    reviewer_count=$(jq -r 'length' <<<"$reviewers_json")
+    if (( reviewer_count > 0 )); then
+      pass "Environment '${environment}' requires deployment reviewers (${reviewer_count} configured)"
+    else
+      fail "Environment '${environment}' must configure at least one required reviewer"
+    fi
   fi
 
   local policies_json

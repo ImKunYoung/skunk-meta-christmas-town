@@ -31,6 +31,7 @@ function makeCompliantResponses() {
         name: 'Protect main',
         target: 'branch',
         enforcement: 'active',
+        bypass_actors: [],
         conditions: {
           ref_name: {
             include: ['refs/heads/main'],
@@ -47,7 +48,7 @@ function makeCompliantResponses() {
           {
             type: 'required_status_checks',
             parameters: {
-              required_status_checks: [{ context: 'ci-gate' }],
+              required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
             },
           },
         ],
@@ -206,7 +207,7 @@ test('supports rules split across multiple active rulesets including ~DEFAULT_BR
         { type: 'pull_request', parameters: { required_approving_review_count: 1 } },
         {
           type: 'required_status_checks',
-          parameters: { required_status_checks: [{ context: 'ci-gate' }] },
+          parameters: { required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }] },
         },
       ],
     },
@@ -278,7 +279,7 @@ test('honors REQUIRED_CHECK environment override', async () => {
     { type: 'pull_request', parameters: { required_approving_review_count: 0 } },
     {
       type: 'required_status_checks',
-      parameters: { required_status_checks: [{ context: 'custom-gate' }] },
+      parameters: { required_status_checks: [{ context: 'custom-gate', integration_id: 15368 }] },
     },
   ];
 
@@ -373,4 +374,155 @@ test('shared helper library contains only read-only helpers and no mutating API 
   assert.doesNotMatch(commonLib, /\bgh_write_json\b/);
   assert.doesNotMatch(commonLib, /\bgh_delete\b/);
   assert.doesNotMatch(commonLib, /--method\s+(PUT|POST|PATCH|DELETE)\b/);
+});
+
+test('fails when required status check has wrong or null integration_id and honors REQUIRED_CHECK_INTEGRATION_ID', async () => {
+  const responses = makeCompliantResponses();
+  responses[`repos/${REPO}/rulesets/101`].body.rules[3].parameters.required_status_checks = [
+    { context: 'ci-gate', integration_id: 99999 },
+  ];
+
+  const harness = await createHarness(responses);
+  try {
+    const failed = await harness.run();
+    assert.equal(failed.code, 1);
+    assert.match(
+      failed.stderr,
+      /Missing required status check 'ci-gate' on active ruleset targeting main \(expected integration_id=15368\)/,
+    );
+
+    const allowed = await harness.run({ REQUIRED_CHECK_INTEGRATION_ID: '99999' });
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.match(allowed.stdout, /integration_id=99999/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails when an active ruleset targeting main has unexpected bypass_actors', async () => {
+  const responses = makeCompliantResponses();
+  responses[`repos/${REPO}/rulesets/101`].body.bypass_actors = [
+    { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' },
+  ];
+
+  const harness = await createHarness(responses);
+  try {
+    const res = await harness.run();
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /Unexpected bypass actors.*ruleset 101 \(RepositoryRole:5:always\)/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('allows matching admin bypass actor via ALLOW_ADMIN_BYPASS_MODE and rejects mismatches or extra actors', async () => {
+  const responses = makeCompliantResponses();
+  responses[`repos/${REPO}/rulesets/101`].body.bypass_actors = [
+    { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' },
+  ];
+
+  const harness = await createHarness(responses);
+  try {
+    const allowed = await harness.run({ ALLOW_ADMIN_BYPASS_MODE: 'pull_request' });
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.match(allowed.stdout, /allowed: RepositoryRole:5:pull_request/);
+
+    const wrongMode = await harness.run({ ALLOW_ADMIN_BYPASS_MODE: 'always' });
+    assert.equal(wrongMode.code, 1);
+    assert.match(wrongMode.stderr, /Unexpected bypass actors.*RepositoryRole:5:pull_request/);
+  } finally {
+    await harness.cleanup();
+  }
+
+  const extraActorResponses = makeCompliantResponses();
+  extraActorResponses[`repos/${REPO}/rulesets/101`].body.bypass_actors = [
+    { actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' },
+    { actor_id: 77, actor_type: 'Integration', bypass_mode: 'always' },
+  ];
+
+  const extraHarness = await createHarness(extraActorResponses);
+  try {
+    const failed = await extraHarness.run({ ALLOW_ADMIN_BYPASS_MODE: 'always' });
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /Unexpected bypass actors.*Integration:77:always/);
+  } finally {
+    await extraHarness.cleanup();
+  }
+});
+
+test('audits environment can_admins_bypass, prevent_self_review, and required_reviewers when opt-in flags are enabled', async () => {
+  const weakResponses = makeCompliantResponses();
+  weakResponses[`repos/${REPO}/environments/oci-production`].body.can_admins_bypass = true;
+
+  const weakHarness = await createHarness(weakResponses);
+  try {
+    const defaultRun = await weakHarness.run();
+    assert.equal(defaultRun.code, 0, defaultRun.stderr);
+
+    const strictRun = await weakHarness.run({
+      REQUIRE_ENV_NO_ADMIN_BYPASS: 'true',
+      REQUIRE_ENV_PREVENT_SELF_REVIEW: 'true',
+      REQUIRE_ENV_REVIEWERS: 'true',
+    });
+    assert.equal(strictRun.code, 1);
+    assert.match(strictRun.stderr, /must set can_admins_bypass=false/);
+    assert.match(strictRun.stderr, /must set prevent_self_review=true/);
+    assert.match(strictRun.stderr, /must configure at least one required reviewer/);
+  } finally {
+    await weakHarness.cleanup();
+  }
+
+  const hardenedResponses = makeCompliantResponses();
+  hardenedResponses[`repos/${REPO}/environments/oci-production`].body = {
+    name: 'oci-production',
+    can_admins_bypass: false,
+    protection_rules: [
+      { type: 'branch_policy' },
+      {
+        type: 'required_reviewers',
+        prevent_self_review: true,
+        reviewers: [{ type: 'User', reviewer: { id: 12345, login: 'maintainer' } }],
+      },
+    ],
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+  };
+
+  const hardenedHarness = await createHarness(hardenedResponses);
+  try {
+    const strictPass = await hardenedHarness.run({
+      REQUIRE_ENV_NO_ADMIN_BYPASS: 'true',
+      REQUIRE_ENV_PREVENT_SELF_REVIEW: 'true',
+      REQUIRE_ENV_REVIEWERS: 'true',
+    });
+    assert.equal(strictPass.code, 0, strictPass.stderr);
+    assert.match(strictPass.stdout, /disables admin bypass/);
+    assert.match(strictPass.stdout, /prevents self-review/);
+    assert.match(strictPass.stdout, /requires deployment reviewers \(1 configured\)/);
+  } finally {
+    await hardenedHarness.cleanup();
+  }
+});
+
+test('fails fast with exit 2 on invalid REQUIRED_CHECK_INTEGRATION_ID, ALLOW_ADMIN_BYPASS_MODE, or env audit flags', async () => {
+  const harness = await createHarness(makeCompliantResponses());
+  try {
+    const badId = await harness.run({ REQUIRED_CHECK_INTEGRATION_ID: 'not-a-number' });
+    assert.equal(badId.code, 2);
+    assert.match(badId.stderr, /Invalid REQUIRED_CHECK_INTEGRATION_ID/);
+
+    const badBypass = await harness.run({ ALLOW_ADMIN_BYPASS_MODE: 'sometimes' });
+    assert.equal(badBypass.code, 2);
+    assert.match(badBypass.stderr, /Invalid ALLOW_ADMIN_BYPASS_MODE/);
+
+    const badEnvFlag = await harness.run({ REQUIRE_ENV_REVIEWERS: 'yes' });
+    assert.equal(badEnvFlag.code, 2);
+    assert.match(badEnvFlag.stderr, /Invalid REQUIRE_ENV_REVIEWERS/);
+
+    assert.deepEqual(await harness.getCalls(), []);
+  } finally {
+    await harness.cleanup();
+  }
 });
