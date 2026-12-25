@@ -1627,21 +1627,30 @@ export function createWorld(canvas, names, initialGraphics) {
   let groundRing = null;
   let groundRingPromise = null;
   let pickGroundPointFn = null;
-  let groundRingState = {
+  const groundRingState = {
     hover: null,
     target: null,
+    blocked: null,
     reducedMotion: false,
   };
+  const cloneRingPoint = (p) => (p ? { ...p } : null);
   const emptyGroundRingState = () => ({
     hoverVisible: false,
     targetVisible: false,
+    blockedVisible: false,
     running: false,
-    reducedMotion: groundRingState.reducedMotion,
     rippleScale: 1,
+    blockedScale: 1,
     chevronY: 0.42,
-    target: groundRingState.target ? { ...groundRingState.target } : null,
-    hover: groundRingState.hover ? { ...groundRingState.hover } : null,
+    ...groundRingState,
   });
+  const clearGroundRing = () =>
+    groundRing?.update({
+      hover: null,
+      target: null,
+      blocked: null,
+      reducedMotion: groundRingState.reducedMotion,
+    });
   function ensureGroundRing() {
     if ((groundRing && pickGroundPointFn) || groundRingPromise) return;
     groundRingPromise = Promise.all([import('./ground-ring.js'), import('./click-to-move.js')])
@@ -1912,18 +1921,15 @@ export function createWorld(canvas, names, initialGraphics) {
         clipCameraSegment,
       });
     },
-    setGroundRing({ hover, target, reducedMotion } = {}) {
-      if (hover !== undefined) groundRingState.hover = hover ? { ...hover } : null;
-      if (target !== undefined) groundRingState.target = target ? { ...target } : null;
+    setGroundRing({ hover, target, blocked, reducedMotion } = {}) {
+      if (hover !== undefined) groundRingState.hover = cloneRingPoint(hover);
+      if (target !== undefined) groundRingState.target = cloneRingPoint(target);
+      if (blocked !== undefined) groundRingState.blocked = cloneRingPoint(blocked);
       if (reducedMotion !== undefined) groundRingState.reducedMotion = Boolean(reducedMotion);
-      if (groundRingState.hover || groundRingState.target) {
+      if (groundRingState.hover || groundRingState.target || groundRingState.blocked) {
         ensureGroundRing();
-      } else if (groundRing) {
-        groundRing.update({
-          hover: null,
-          target: null,
-          reducedMotion: groundRingState.reducedMotion,
-        });
+      } else {
+        clearGroundRing();
       }
       return groundRing ? groundRing.getState() : emptyGroundRingState();
     },
@@ -2104,16 +2110,8 @@ export function createWorld(canvas, names, initialGraphics) {
         standby: false,
         reducedMotion: voiceRangeState.reducedMotion,
       });
-      groundRingState = {
-        ...groundRingState,
-        hover: null,
-        target: null,
-      };
-      groundRing?.update({
-        hover: null,
-        target: null,
-        reducedMotion: groundRingState.reducedMotion,
-      });
+      groundRingState.hover = groundRingState.target = groundRingState.blocked = null;
+      clearGroundRing();
       yaw = 0;
       pitch = START_PITCH;
       sitting = false;
@@ -2352,8 +2350,7 @@ export function createWorld(canvas, names, initialGraphics) {
         reducedMotion,
       });
       groundRing?.update({
-        hover: player ? groundRingState.hover : null,
-        target: player ? groundRingState.target : null,
+        ...(player ? groundRingState : null),
         cameraPosition: camera.position,
         ambientTime,
         reducedMotion: groundRingState.reducedMotion || ambientDt === 0,

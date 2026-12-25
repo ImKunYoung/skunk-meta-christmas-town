@@ -102,6 +102,7 @@ export const MESSAGES_EN_HUD = {
   'wayfinding.regionAria': 'Active waypoint status',
   'wayfinding.clear': 'Clear',
   'wayfinding.arrivedAnnounce': 'Arrived at {title}.',
+  'clickToMove.blocked': 'Path is blocked. Cannot walk there.',
   'teleport.jumpTo': 'Jump to',
   'teleport.jumpToAria': 'Jump to {name}',
   'teleport.jumpToQuietAria': 'Jump to {name} — unavailable in Quiet mode',

@@ -3,12 +3,14 @@ import {
   benches,
   canStand,
   events,
+  floorAt,
   moveFloor,
   RUN_SPEED,
   regionAt,
   resolveSlidingStep,
   spots,
   WALK_SPEED,
+  walks,
 } from '../shared/navigation.js';
 import {
   isValidPresenceStatus,
@@ -744,8 +746,11 @@ export function createHudSession(bridge) {
         .then((mod) => {
           clickToMoveMod = mod;
           clickToMove = mod.createClickToMoveController({
+            floorAt,
+            canStand,
             moveFloor,
             resolveSlidingStep,
+            getDistrictVersion: () => walks,
             walkSpeed: WALK_SPEED,
             runSpeed: RUN_SPEED,
             angleLerp: mod.lerpAngle,
@@ -760,11 +765,19 @@ export function createHudSession(bridge) {
     return clickToMovePromise;
   }
 
-  function syncGroundRing({ hover } = {}) {
+  function syncGroundRing({ hover, blocked } = {}) {
     world?.setGroundRing?.({
       hover,
       target: clickToMove?.getTarget() ?? null,
+      blocked,
       reducedMotion: motion.paused,
+    });
+  }
+
+  function showBlockedGroundFeedback(point, { hover } = {}) {
+    syncGroundRing({ hover, blocked: point ?? null });
+    announcer.announcePolite(t('clickToMove.blocked'), {
+      dedupeKey: 'click-to-move-blocked',
     });
   }
 
@@ -6618,8 +6631,13 @@ export function createHudSession(bridge) {
     if (wayfinding?.isFollowingAny()) {
       wayfinding.stopFollowing({ reason: 'manual' });
     }
-    clickToMove.setTarget(hit, { running });
-    syncGroundRing({ hover: activeDrag.pointerType === 'touch' ? null : hit });
+    const hoverOnClick = activeDrag.pointerType === 'touch' ? null : hit;
+    const planned = clickToMove.setTarget(hit, { running, from: self });
+    if (!planned) {
+      showBlockedGroundFeedback(hit, { hover: hoverOnClick });
+      return;
+    }
+    syncGroundRing({ hover: hoverOnClick, blocked: null });
   });
   for (const type of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, (event) => {
@@ -6816,8 +6834,8 @@ export function createHudSession(bridge) {
         onArrived: () => {
           syncGroundRing();
         },
-        onStalled: () => {
-          syncGroundRing();
+        onStalled: (stalledTarget) => {
+          showBlockedGroundFeedback(stalledTarget);
         },
       });
     }
