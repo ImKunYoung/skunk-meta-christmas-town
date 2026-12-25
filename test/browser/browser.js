@@ -1689,14 +1689,26 @@ async function reflowAndTextSpacing() {
         await page.locator('#photo-exit').dispatchEvent('click');
         await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
 
-        // District Map modal: detail card actions & journal filter row
+        // District Map modal: detail card actions, journal filter row, and wrapped journal titles
         await page.locator('#map-toggle').dispatchEvent('click');
         await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout });
         await page.locator('#journal-list .journal-item-btn').first().waitFor({
           state: 'visible',
           timeout,
         });
-        await page.locator('#journal-list .journal-item-btn').first().dispatchEvent('click');
+        await page.evaluate(() => {
+          const buttons = [...document.querySelectorAll('#journal-list .journal-item-btn')];
+          let longest = buttons[0];
+          let maxLen = 0;
+          for (const btn of buttons) {
+            const len = (btn.querySelector('.journal-item-title')?.textContent || '').trim().length;
+            if (len > maxLen) {
+              maxLen = len;
+              longest = btn;
+            }
+          }
+          longest?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
         await page.locator('#map-detail-card').waitFor({ state: 'visible', timeout });
         await setWcagTextSpacing(page, spacing);
         await assertReflowControls(page, '.map-detail-actions > button', {
@@ -1707,9 +1719,96 @@ async function reflowAndTextSpacing() {
           label: `Journal filter row 320px (${suffix})`,
           viewportWidth: width,
         });
+        await assertReflowControls(page, '#journal-list .journal-item-title', {
+          label: `Journal item titles 320px (${suffix})`,
+          viewportWidth: width,
+          checkVerticalClip: true,
+        });
+        const journalIconOverlaps = await page.evaluate(() => {
+          const issues = [];
+          for (const btn of document.querySelectorAll('#journal-list .journal-item-btn')) {
+            const title = btn.querySelector('.journal-item-title');
+            const icon = btn.querySelector('.journal-item-icon');
+            if (!title || !icon) continue;
+            const tr = title.getBoundingClientRect();
+            const ir = icon.getBoundingClientRect();
+            if (
+              tr.right > ir.left + 0.5 &&
+              ir.right > tr.left + 0.5 &&
+              tr.bottom > ir.top + 0.5 &&
+              ir.bottom > tr.top + 0.5
+            ) {
+              issues.push({
+                title: (title.textContent || '').trim(),
+                titleRect: tr.toJSON(),
+                iconRect: ir.toJSON(),
+              });
+            }
+          }
+          return issues;
+        });
+        assert.deepEqual(
+          journalIconOverlaps,
+          [],
+          `Expected zero overlap between .journal-item-title and .journal-item-icon (${suffix})`,
+        );
         if (spacing) await maybeCapture(page, `reflow-map-320-${suffix}`);
+
+        // Activate waypoint and verify wayfinding pill & minimap labels at 320px and 1280px
+        await page.locator('#map-detail-waypoint').dispatchEvent('click');
         await page.locator('#district-map-close').dispatchEvent('click');
         await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout });
+        await page.locator('#wayfinding-pill').waitFor({ state: 'visible', timeout });
+        await page.locator('#route-waypoint').waitFor({ state: 'visible', timeout });
+        await setWcagTextSpacing(page, spacing);
+        await assertReflowControls(
+          page,
+          '#wayfinding-pill > .wayfinding-dot, #wayfinding-text, #wayfinding-pill > .wayfinding-btn',
+          {
+            label: `Wayfinding pill 320px (${suffix})`,
+            viewportWidth: width,
+            checkVerticalClip: true,
+          },
+        );
+        await assertReflowControls(page, '#route-name, #route-waypoint', {
+          label: `Minimap labels 320px (${suffix})`,
+          viewportWidth: width,
+          checkVerticalClip: true,
+        });
+        await assertReflowControls(page, '.chat, .route', {
+          label: `Chat and minimap 320px (${suffix})`,
+          viewportWidth: width,
+        });
+        if (spacing) await maybeCapture(page, `reflow-wayfinding-320-${suffix}`);
+
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        await assertReflowControls(
+          page,
+          '#wayfinding-pill > .wayfinding-dot, #wayfinding-text, #wayfinding-pill > .wayfinding-btn',
+          {
+            label: `Wayfinding pill 1280px (${suffix})`,
+            viewportWidth: 1280,
+            checkVerticalClip: true,
+          },
+        );
+        await assertReflowControls(page, '#route-name, #route-waypoint', {
+          label: `Minimap labels 1280px (${suffix})`,
+          viewportWidth: 1280,
+          checkVerticalClip: true,
+        });
+        if (spacing) await maybeCapture(page, `reflow-wayfinding-1280-${suffix}`);
+
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        await page.locator('#wayfinding-action').dispatchEvent('click');
+        await page.locator('#wayfinding-pill').waitFor({ state: 'hidden', timeout });
       }
       await setWcagTextSpacing(page, false);
     }
@@ -1733,7 +1832,7 @@ async function reflowAndTextSpacing() {
     await session.context.close();
   }
   console.log(
-    'Reflow & text spacing (SC 1.4.10 / 1.4.12): verified zero overlap and zero clipping at 320px across Arrival, Settings, Chat unread, Emotes, Photo Mode, District Map, and Leave in en/ko.',
+    'Reflow & text spacing (SC 1.4.10 / 1.4.12): verified zero overlap and zero clipping at 320px and 1280px across Arrival, Settings, Chat unread, Emotes, Photo Mode, District Map journal, Wayfinding pill, Minimap labels, and Leave in en/ko.',
   );
 }
 

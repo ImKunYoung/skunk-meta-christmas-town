@@ -417,9 +417,9 @@ input::placeholder { color: #a993aa; opacity: 1; }
 .location svg { color: #ffc169; flex: none; }
 #location { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wayfinding-pill {
-  display: inline-flex; align-items: center; gap: 8px;
-  max-width: min(560px, calc(100vw - 24px));
-  padding: 6px 10px 6px 13px; border-radius: 999px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  max-width: min(560px, calc(100vw - 24px)); height: auto;
+  padding: 6px 10px 6px 13px; border-radius: 16px;
   background: #170f27eb; border: 1px solid #f5a62377;
   box-shadow: 0 6px 22px #0b061fb0, 0 0 14px #f5a62328;
   color: #f4ecff; font-size: 12px; font-weight: 600;
@@ -445,13 +445,14 @@ input::placeholder { color: #a993aa; opacity: 1; }
   background: #ffc880; box-shadow: 0 0 8px #f5a623cc;
 }
 .wayfinding-text {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-variant-numeric: tabular-nums; color: #f4ecff;
+  flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: break-word;
+  line-height: 1.3; font-variant-numeric: tabular-nums; color: #f4ecff;
 }
+html[lang="ko"] .wayfinding-text { word-break: keep-all; overflow-wrap: break-word; }
 .wayfinding-btn {
   flex: none; padding: 3px 10px; border-radius: 999px;
   font-size: 11px; font-weight: 700; letter-spacing: .03em; line-height: 1.3;
-  white-space: nowrap; cursor: pointer;
+  cursor: pointer;
 }
 .wayfinding-action {
   background: #2e263f; border: 1px solid #f5a62355; color: #f0dfd0;
@@ -1553,12 +1554,17 @@ body.in-world .webgl-notice { top: 76px; }
 .route-map #map-marker { fill: #ffefb3; stroke: #ffb63b; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .route-map #map-aim { fill: none; stroke: #fff1c0; stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .reticle { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; translate: -50% -50%; rotate: 45deg; border: 1px solid #ffe7baad; box-shadow: 0 0 5px #25172b; }
-#route-name { display: block; text-align: center; font-size: 10px; color: #e8c7af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#route-name {
+  display: block; text-align: center; font-size: 10px; color: #e8c7af;
+  white-space: normal; overflow-wrap: break-word; height: auto; line-height: 1.25;
+}
 .route-waypoint {
   display: block; text-align: center; font-size: 9.5px; color: #45e3ce; margin-top: 2px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  white-space: normal; overflow-wrap: break-word; height: auto; line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
+html[lang="ko"] #route-name,
+html[lang="ko"] .route-waypoint { word-break: keep-all; overflow-wrap: break-word; }
 .side-panels { display: contents; }
 .touch-controls { display: none; }
 @media (max-width: 980px) {
@@ -1604,7 +1610,11 @@ body.in-world .webgl-notice { top: 76px; }
   .hud-top { padding: 0; gap: 6px; }
   .top-bar { gap: 6px; }
   .hud-stack { gap: 6px; }
-  .wayfinding-pill { padding: 5px 8px 5px 10px; gap: 6px; font-size: 11px; max-width: calc(100vw - 20px); }
+  .wayfinding-pill {
+    width: min(342px, calc(100vw - 20px)); max-width: calc(100vw - 20px);
+    height: auto; padding: 6px 10px; gap: 6px; border-radius: 14px; font-size: 11px;
+  }
+  .wayfinding-text { flex: 1 1 140px; }
   .wayfinding-btn { padding: 3px 8px; font-size: 10.5px; }
   .hud-bottom-center { gap: 6px; }
   .brand { padding: 6px 8px 6px 5px; gap: 6px; }
@@ -1612,7 +1622,7 @@ body.in-world .webgl-notice { top: 76px; }
   .brand-icon svg { width: 21px; height: 21px; }
   .world-label { font-size: 6.5px; }
   .chat { width: min(264px, 100%); }
-  .route { width: 89px; padding: 7px 4px; }
+  .route { width: min(120px, 42vw); padding: 7px 6px; }
   .route-caption { font-size: 6.5px; }
   .route-caption svg { display: none; }
   .map-toggle { padding: 2px; }
