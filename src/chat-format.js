@@ -1,4 +1,8 @@
 const URL_RE = /https?:\/\/[^\s<>]+/gi;
+const MENTION_COLLATOR =
+  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator(undefined, { sensitivity: 'base' })
+    : null;
 const TRAIL_PUNCT_RE = /[.,!?;:'"»”’。，]+$/;
 const WORD_RE = /[\p{L}\p{N}_]/u;
 const PAIRS = { ')': '(', ']': '[', '}': '{' };
@@ -416,7 +420,9 @@ export function filterMentionCandidates(others, query = '', { blockedPeers, self
   }
   matches.sort((a, b) => {
     if (a.startsWith !== b.startsWith) return a.startsWith ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    return MENTION_COLLATOR
+      ? MENTION_COLLATOR.compare(a.name, b.name)
+      : a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
   return matches.map(({ id, name, color }) => ({ id, name, color }));
 }
@@ -442,6 +448,28 @@ export function applyMentionSelection(value, range, name, maxLength = CHAT_MAX_L
     cursor: Math.min(nextValue.length, nextCursor),
     inserted: true,
   };
+}
+
+function createMentionHint(doc) {
+  const hint = doc.createElement('kbd');
+  hint.className = 'chat-mention-hint';
+  hint.setAttribute('aria-hidden', 'true');
+  hint.append(doc.createTextNode('Enter'));
+  return hint;
+}
+
+function findMentionHint(option) {
+  if (!option?.children) return null;
+  for (let i = option.children.length - 1; i >= 0; i -= 1) {
+    const child = option.children[i];
+    if (
+      child?.className === 'chat-mention-hint' ||
+      child?.classList?.contains?.('chat-mention-hint')
+    ) {
+      return child;
+    }
+  }
+  return null;
 }
 
 export function renderMentionSuggestions(popover, candidates, activeIndex = 0, doc = document) {
@@ -472,14 +500,40 @@ export function renderMentionSuggestions(popover, candidates, activeIndex = 0, d
     option.append(dot, nameEl);
 
     if (isActive) {
-      const hint = doc.createElement('kbd');
-      hint.className = 'chat-mention-hint';
-      hint.setAttribute('aria-hidden', 'true');
-      hint.append(doc.createTextNode('Enter'));
-      option.append(hint);
+      option.append(createMentionHint(doc));
     }
 
     popover.append(option);
   }
   return activeId;
+}
+
+export function updateMentionActiveOption(popover, previousIndex, nextIndex, doc = document) {
+  const options = popover?.children;
+  if (!options || nextIndex < 0 || nextIndex >= options.length) return '';
+  const nextOption = options[nextIndex];
+  if (!nextOption) return '';
+
+  const prevOption =
+    previousIndex >= 0 && previousIndex < options.length ? options[previousIndex] : null;
+  let hint = null;
+  if (prevOption && prevOption !== nextOption) {
+    prevOption.className = 'chat-mention-option';
+    prevOption.setAttribute('aria-selected', 'false');
+    hint = findMentionHint(prevOption);
+    if (hint) {
+      if (typeof hint.remove === 'function') {
+        hint.remove();
+      } else if (typeof prevOption.removeChild === 'function') {
+        prevOption.removeChild(hint);
+      }
+    }
+  }
+
+  nextOption.className = 'chat-mention-option is-active';
+  nextOption.setAttribute('aria-selected', 'true');
+  if (!findMentionHint(nextOption)) {
+    nextOption.append(hint ?? createMentionHint(doc));
+  }
+  return nextOption.id || '';
 }

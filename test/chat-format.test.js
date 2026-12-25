@@ -21,6 +21,7 @@ import {
   renderMentionSuggestions,
   shouldAutoScrollChat,
   tokenizeChatText,
+  updateMentionActiveOption,
 } from '../src/chat-format.js';
 import { getLocale, t as realT, setLocale } from '../src/i18n.js';
 
@@ -30,6 +31,7 @@ function createFakeDocument() {
       this.nodeType = nodeType;
       this.tagName = tagName;
       this.children = [];
+      this.parentNode = null;
       this.dataset = {};
       this.className = '';
       this.attributes = {};
@@ -61,15 +63,29 @@ function createFakeDocument() {
     setAttribute(name, value) {
       this.attributes[name] = String(value);
     }
+    removeAttribute(name) {
+      delete this.attributes[name];
+    }
     addEventListener(type, fn) {
       this.listeners[type] = fn;
     }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx !== -1) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
     replaceChildren(...items) {
+      for (const child of this.children) child.parentNode = null;
       this.children = [];
       this.append(...items);
     }
     append(...items) {
-      for (const item of items) this.children.push(item);
+      for (const item of items) {
+        if (item.parentNode) item.remove();
+        item.parentNode = this;
+        this.children.push(item);
+      }
     }
     querySelectorAll(selector) {
       const results = [];
@@ -1255,4 +1271,279 @@ test('replayChatHistory batches 30 rows into one fragment append, one scrollHeig
     assert.equal(counters.scrollHeightReads, 1, 'Expected 1 scrollHeight read');
     assert.equal(chatLog.children.at(-1).textContent, 'Visitor 6: Plain plaza message 29');
   }
+});
+
+test('filterMentionCandidates preserves case-insensitive, prefix-first, and Korean sorting without calling localeCompare', () => {
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'zoe', color: '#4ad8c8' }],
+    ['p2', { id: 'p2', name: 'Elena', color: '#f6ba70' }],
+    ['p3', { id: 'p3', name: 'elena-2', color: '#ff9900' }],
+    ['p4', { id: 'p4', name: 'Helena', color: '#b89af5' }],
+    ['p5', { id: 'p5', name: '민수', color: '#77dd77' }],
+    ['p6', { id: 'p6', name: '가람', color: '#88aaff' }],
+    ['p7', { id: 'p7', name: '다온', color: '#ffaa88' }],
+    ['p8', { id: 'p8', name: 'alpha', color: '#cc99ff' }],
+  ]);
+
+  const origLocaleCompare = String.prototype.localeCompare;
+  let localeCompareCalls = 0;
+  String.prototype.localeCompare = function patchedLocaleCompare(...args) {
+    localeCompareCalls += 1;
+    return origLocaleCompare.apply(this, args);
+  };
+  try {
+    const expectedAll = [...others.values()]
+      .map((p) => p.name)
+      .sort((a, b) => origLocaleCompare.call(a, b, undefined, { sensitivity: 'base' }));
+
+    const allMatches = filterMentionCandidates(others, '');
+    assert.deepEqual(
+      allMatches.map((c) => c.name),
+      expectedAll,
+    );
+
+    const elMatches = filterMentionCandidates(others, 'EL');
+    assert.deepEqual(
+      elMatches.map((c) => c.name),
+      ['Elena', 'elena-2', 'Helena'],
+    );
+
+    const koExpected = ['민수', '가람', '다온'].sort((a, b) =>
+      origLocaleCompare.call(a, b, undefined, { sensitivity: 'base' }),
+    );
+    const koOthers = new Map([
+      ['k1', { id: 'k1', name: '민수', color: '#111' }],
+      ['k2', { id: 'k2', name: '가람', color: '#222' }],
+      ['k3', { id: 'k3', name: '다온', color: '#333' }],
+    ]);
+    assert.deepEqual(
+      filterMentionCandidates(koOthers, '').map((c) => c.name),
+      koExpected,
+    );
+    assert.equal(
+      localeCompareCalls,
+      0,
+      'filterMentionCandidates must use cached Intl.Collator instead of String.prototype.localeCompare',
+    );
+  } finally {
+    String.prototype.localeCompare = origLocaleCompare;
+  }
+});
+
+test('updateMentionActiveOption toggles classes, aria-selected, and reuses the single kbd hint without allocating new options', () => {
+  const doc = createFakeDocument();
+  let createdElements = 0;
+  let createdTextNodes = 0;
+  const origCreateElement = doc.createElement.bind(doc);
+  const origCreateTextNode = doc.createTextNode.bind(doc);
+  doc.createElement = (tag) => {
+    createdElements += 1;
+    return origCreateElement(tag);
+  };
+  doc.createTextNode = (val) => {
+    createdTextNodes += 1;
+    return origCreateTextNode(val);
+  };
+
+  const popover = doc.createElement('div');
+  const candidates = [
+    { id: 'p1', name: 'Elena Ruiz', color: '#4ad8c8' },
+    { id: 'p2', name: 'Mateo', color: '#f6ba70' },
+    { id: 'p3', name: '민수', color: '#b89af5' },
+  ];
+  const initialId = renderMentionSuggestions(popover, candidates, 0, doc);
+  assert.equal(initialId, 'chat-mention-option-0');
+
+  const option0 = popover.children[0];
+  const option1 = popover.children[1];
+  const option2 = popover.children[2];
+  const initialHint = option0.children[2];
+  assert.equal(initialHint.tagName, 'kbd');
+
+  createdElements = 0;
+  createdTextNodes = 0;
+
+  const movedId = updateMentionActiveOption(popover, 0, 2, doc);
+  assert.equal(movedId, 'chat-mention-option-2');
+  assert.equal(createdElements, 0, 'Arrow navigation must allocate zero new elements');
+  assert.equal(createdTextNodes, 0, 'Arrow navigation must allocate zero new text nodes');
+  assert.equal(popover.children[0], option0);
+  assert.equal(popover.children[1], option1);
+  assert.equal(popover.children[2], option2);
+  assert.equal(option0.className, 'chat-mention-option');
+  assert.equal(option0.attributes['aria-selected'], 'false');
+  assert.equal(option0.children.length, 2, 'Previous option must detach its kbd hint');
+  assert.equal(option2.className, 'chat-mention-option is-active');
+  assert.equal(option2.attributes['aria-selected'], 'true');
+  assert.equal(option2.children.length, 3);
+  assert.equal(option2.children[2], initialHint, 'Active option must reuse the detached kbd node');
+
+  // Same-index update stays a no-op with zero allocations
+  const sameId = updateMentionActiveOption(popover, 2, 2, doc);
+  assert.equal(sameId, 'chat-mention-option-2');
+  assert.equal(createdElements, 0);
+  assert.equal(option2.children[2], initialHint);
+
+  // Out-of-bounds or empty popover returns '' so callers can fall back to full render
+  assert.equal(updateMentionActiveOption(popover, 2, 99, doc), '');
+  assert.equal(updateMentionActiveOption(popover, 2, -1, doc), '');
+  const emptyPopover = origCreateElement('div');
+  assert.equal(updateMentionActiveOption(emptyPopover, 0, 0, doc), '');
+});
+
+test('src/hud-session.js skips redundant mention rebuilds, patches active option in place, and coalesces/cancels rAF scrolling', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnNames = [
+    'isMentionPopoverOpen',
+    'cancelMentionScroll',
+    'scheduleMentionScroll',
+    'syncMentionActiveDescendant',
+    'mentionCandidatesEqual',
+    'closeMentionPopover',
+    'renderMentionPopover',
+    'updateMentionSelectionInPlace',
+    'updateMentionAutocomplete',
+  ];
+  const extracted = fnNames.map((name) => {
+    const match = hudSrc.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n {2}\\}`));
+    assert.ok(match, `Expected ${name}() in src/hud-session.js`);
+    return match[0];
+  });
+  assert.match(
+    hudSrc,
+    /if \(event\.key === 'ArrowDown'\)[\s\S]*?updateMentionSelectionInPlace\(prevIndex, nextIndex\);/,
+    'ArrowDown handler must use updateMentionSelectionInPlace',
+  );
+  assert.match(
+    hudSrc,
+    /else if \(event\.key === 'ArrowUp'\)[\s\S]*?updateMentionSelectionInPlace\(prevIndex, nextIndex\);/,
+    'ArrowUp handler must use updateMentionSelectionInPlace',
+  );
+
+  const doc = createFakeDocument();
+  const scrollCalls = [];
+  const chatMentionPopover = doc.createElement('div');
+  chatMentionPopover.hidden = true;
+  const chatInput = doc.createElement('input');
+  chatInput.value = '@';
+  chatInput.selectionStart = 1;
+  chatInput.disabled = false;
+
+  doc.getElementById = (id) => {
+    const found = chatMentionPopover.children.find((el) => el.id === id) ?? null;
+    if (found && !found.scrollIntoView) {
+      found.scrollIntoView = (opts) => scrollCalls.push({ id: found.id, block: opts?.block });
+    }
+    return found;
+  };
+
+  let renderCalls = 0;
+  let patchCalls = 0;
+  const wrappedMod = {
+    findMentionQuery,
+    filterMentionCandidates,
+    renderMentionSuggestions(...args) {
+      renderCalls += 1;
+      return renderMentionSuggestions(...args);
+    },
+    updateMentionActiveOption(...args) {
+      patchCalls += 1;
+      return updateMentionActiveOption(...args);
+    },
+  };
+
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const cancelledRafIds = [];
+  const others = new Map([
+    ['p1', { id: 'p1', name: 'Elena', color: '#4ad8c8' }],
+    ['p2', { id: 'p2', name: 'Mateo', color: '#f6ba70' }],
+    ['p3', { id: 'p3', name: 'Sofia', color: '#b89af5' }],
+  ]);
+
+  const sandbox = {
+    document: doc,
+    chatMentionPopover,
+    chatInput,
+    chatFormatMod: wrappedMod,
+    self: { id: 'self-1', name: 'Alex' },
+    others,
+    blockedPeers: new Set(),
+    chatInputComposing: false,
+    mentionCandidates: [],
+    mentionRange: null,
+    mentionActiveIndex: 0,
+    mentionScrollRafId: null,
+    pendingMentionScrollId: '',
+    setEmojiPopoverOpen: () => {},
+    ensureChatFormat: () => Promise.resolve(wrappedMod),
+    requestAnimationFrame: (cb) => {
+      const id = nextRafId;
+      nextRafId += 1;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      cancelledRafIds.push(id);
+      rafQueue.delete(id);
+    },
+  };
+  vm.runInNewContext(extracted.join('\n'), sandbox);
+
+  // 1. Initial open renders once and defers scrollIntoView to rAF
+  sandbox.updateMentionAutocomplete();
+  assert.equal(renderCalls, 1);
+  assert.equal(patchCalls, 0);
+  assert.equal(chatInput.attributes['aria-activedescendant'], 'chat-mention-option-0');
+  assert.equal(scrollCalls.length, 0, 'scrollIntoView must be deferred to rAF');
+  assert.equal(rafQueue.size, 1);
+
+  // 2. Unchanged candidate refresh skips both full render and patch
+  sandbox.updateMentionAutocomplete();
+  assert.equal(renderCalls, 1, 'Unchanged candidates must not rebuild popover');
+  assert.equal(patchCalls, 0);
+
+  // 3. Rapid arrow-key navigation patches in place, updates aria-activedescendant synchronously,
+  //    and coalesces scrolling into the single pending rAF callback
+  const origOptions = [...chatMentionPopover.children];
+  sandbox.updateMentionSelectionInPlace(0, 1);
+  assert.equal(chatInput.attributes['aria-activedescendant'], 'chat-mention-option-1');
+  sandbox.updateMentionSelectionInPlace(1, 2);
+  assert.equal(chatInput.attributes['aria-activedescendant'], 'chat-mention-option-2');
+  assert.equal(renderCalls, 1, 'Arrow navigation must not call renderMentionSuggestions');
+  assert.equal(patchCalls, 2);
+  assert.deepEqual(chatMentionPopover.children, origOptions, 'Option nodes must be reused');
+  assert.equal(rafQueue.size, 1, 'Multiple scroll requests must coalesce into one rAF');
+  assert.equal(scrollCalls.length, 0);
+
+  // Flush the single rAF and verify only the latest active option is scrolled
+  const [[rafId, rafCb]] = [...rafQueue.entries()];
+  rafQueue.delete(rafId);
+  rafCb();
+  assert.deepEqual(scrollCalls, [{ id: 'chat-mention-option-2', block: 'nearest' }]);
+
+  // 4. Closing the popover cancels any pending rAF so detached nodes are never scrolled
+  sandbox.updateMentionSelectionInPlace(2, 0);
+  assert.equal(rafQueue.size, 1);
+  const [pendingId] = [...rafQueue.keys()];
+  sandbox.closeMentionPopover();
+  assert.deepEqual(cancelledRafIds, [pendingId]);
+  assert.equal(rafQueue.size, 0);
+  assert.equal(scrollCalls.length, 1);
+
+  // 5. Out-of-sync popover.children falls back to full renderMentionSuggestions
+  sandbox.updateMentionAutocomplete();
+  assert.equal(renderCalls, 2);
+  chatMentionPopover.replaceChildren();
+  sandbox.updateMentionSelectionInPlace(0, 1);
+  assert.equal(renderCalls, 3, 'Empty/out-of-sync popover must fall back to full render');
+  assert.equal(chatMentionPopover.children.length, 3);
+
+  // 6. Without requestAnimationFrame, scrollIntoView runs directly
+  sandbox.closeMentionPopover();
+  delete sandbox.requestAnimationFrame;
+  delete sandbox.cancelAnimationFrame;
+  scrollCalls.length = 0;
+  sandbox.updateMentionAutocomplete();
+  assert.deepEqual(scrollCalls, [{ id: 'chat-mention-option-0', block: 'nearest' }]);
 });
