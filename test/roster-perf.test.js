@@ -983,3 +983,82 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
   assert.ok(micFn, 'expected renderMicStatus with inRangeCount option in src/hud-session.js');
   assert.match(micFn[1], /setMicStatusText\(/);
 });
+
+test('syncRosterRowVoiceState and syncRosterRowRange isolate meeting-spot participants from nearby passersby', () => {
+  setLocale('en');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const stats = { reads: 0, writes: 0 };
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    x: consejo.x - 5,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const sameZonePeer = {
+    id: 'p-in',
+    name: 'Elena',
+    x: consejo.x + 5,
+    north: consejo.north,
+    floor: consejo.floor,
+    mic: true,
+    speaking: true,
+  };
+  const outsidePeer = {
+    id: 'p-out',
+    name: 'Diego',
+    x: consejo.x - 7.2,
+    north: consejo.north,
+    floor: consejo.floor,
+    mic: true,
+    speaking: true,
+  };
+  const blockedPeers = new Set();
+  const voice = { isPeerMuted: () => false };
+
+  const inRow = createRosterRowMock(sameZonePeer, stats);
+  const inVoice = syncRosterRowVoiceState({
+    row: inRow,
+    player: sameZonePeer,
+    self,
+    blockedPeers,
+    voice,
+    t: realT,
+  });
+  const inRange = syncRosterRowRange({
+    row: inRow,
+    player: sameZonePeer,
+    self,
+    blockedPeers,
+    t: realT,
+    locale: 'en',
+  });
+  assert.equal(inVoice.inRange, true);
+  assert.equal(inVoice.outOfRangeSpeaking, false);
+  assert.equal(inRange.tier, 'full');
+  assert.equal(inRow.item._rawDataset.voiceRange, 'full');
+
+  const outRow = createRosterRowMock(outsidePeer, stats);
+  const outVoice = syncRosterRowVoiceState({
+    row: outRow,
+    player: outsidePeer,
+    self,
+    blockedPeers,
+    voice,
+    t: realT,
+  });
+  const outRange = syncRosterRowRange({
+    row: outRow,
+    player: outsidePeer,
+    self,
+    blockedPeers,
+    t: realT,
+    locale: 'en',
+  });
+  assert.equal(outVoice.inRange, false);
+  assert.equal(outVoice.outOfRangeSpeaking, true);
+  assert.equal(outRange.tier, 'out');
+  assert.equal(outRow.item._rawDataset.voiceRange, 'out');
+});

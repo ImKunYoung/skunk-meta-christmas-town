@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { register } from 'node:module';
 import { test } from 'node:test';
-import { VOICE_HEADER_BYTES, VOICE_ID_BYTES, VOICE_RATE, VOICE_SAMPLES } from '../shared/voice.js';
+import { spots } from '../shared/navigation.js';
+import {
+  getPrivateVoiceZones,
+  PRIVATE_ZONE_FLOOR_TOLERANCE,
+  resolvePrivateVoiceZone,
+  VOICE_HEADER_BYTES,
+  VOICE_ID_BYTES,
+  VOICE_RATE,
+  VOICE_SAMPLES,
+  voiceVolume,
+} from '../shared/voice.js';
 import { createMicLevelRenderer } from '../src/hud-controls.js';
 import { setLocale, t } from '../src/i18n.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
@@ -1749,4 +1759,85 @@ test('createVoice reclaims idle HRTF panners after grace window, reclaims on mut
   } finally {
     env.restore();
   }
+});
+
+test('shared/voice.js private meeting zones give full volume inside and zero across boundaries', () => {
+  const meetingZones = getPrivateVoiceZones(spots);
+  assert.deepEqual(meetingZones.map((spot) => spot.id).sort(), [
+    'meeting-consejo',
+    'meeting-mirador',
+  ]);
+
+  const consejo = meetingZones.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = meetingZones.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  // Two visitors 10 m apart on opposite sides of meeting-consejo hear each other at full volume (255).
+  const insideWest = { x: consejo.x - 5, north: consejo.north, floor: consejo.floor };
+  const insideEast = { x: consejo.x + 5, north: consejo.north, floor: consejo.floor };
+  assert.equal(resolvePrivateVoiceZone(insideWest, spots)?.id, 'meeting-consejo');
+  assert.equal(resolvePrivateVoiceZone(insideEast, spots)?.id, 'meeting-consejo');
+  assert.equal(voiceVolume(insideWest, insideEast, 0, spots), 255);
+
+  // One visitor inside and one visitor 1 m outside the 6.2 m boundary hear zero (0), even though they are < 3 m apart.
+  const justOutside = {
+    x: consejo.x + consejo.radius + 1,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  assert.equal(resolvePrivateVoiceZone(justOutside, spots), null);
+  assert.equal(voiceVolume(insideEast, justOutside, 0, spots), 0);
+  assert.equal(voiceVolume(justOutside, insideEast, 0, spots), 0);
+
+  // Vertical floor tolerance (2.4 m): within tolerance stays in zone, beyond tolerance is outside.
+  const withinFloor = {
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor + PRIVATE_ZONE_FLOOR_TOLERANCE,
+  };
+  const aboveFloor = {
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor + PRIVATE_ZONE_FLOOR_TOLERANCE + 0.1,
+  };
+  assert.equal(resolvePrivateVoiceZone(withinFloor, spots)?.id, 'meeting-consejo');
+  assert.equal(voiceVolume(insideWest, withinFloor, PRIVATE_ZONE_FLOOR_TOLERANCE, spots), 255);
+  assert.equal(resolvePrivateVoiceZone(aboveFloor, spots), null);
+  assert.equal(voiceVolume(insideWest, aboveFloor, PRIVATE_ZONE_FLOOR_TOLERANCE + 0.1, spots), 0);
+
+  // Visitors in different meeting spots hear zero (0).
+  const inMirador = { x: mirador.x, north: mirador.north, floor: mirador.floor };
+  assert.equal(resolvePrivateVoiceZone(inMirador, spots)?.id, 'meeting-mirador');
+  assert.equal(voiceVolume(insideWest, inMirador, mirador.floor - consejo.floor, spots), 0);
+
+  // Two passersby outside meeting spots retain standard 3 m full / 12 m silent attenuation.
+  const passerbyA = {
+    x: consejo.x,
+    north: consejo.north + consejo.radius + 1,
+    floor: consejo.floor,
+  };
+  const passerbyB = {
+    x: consejo.x,
+    north: consejo.north + consejo.radius + 3,
+    floor: consejo.floor,
+  };
+  const passerbyC = {
+    x: consejo.x,
+    north: consejo.north + consejo.radius + 8,
+    floor: consejo.floor,
+  };
+  assert.equal(voiceVolume(passerbyA, passerbyB, 0, spots), 255);
+  const fadingVol = voiceVolume(passerbyA, passerbyC, 0, spots);
+  assert.ok(
+    fadingVol > 0 && fadingVol < 255,
+    `expected fading volume between 1 and 254, got ${fadingVol}`,
+  );
+
+  // Non-meeting spots (e.g. cafes) are not treated as private voice zones.
+  const cafe = spots.find((spot) => spot.kind === 'cafe');
+  assert.ok(cafe, 'expected a cafe spot in shared/district.json');
+  assert.equal(
+    resolvePrivateVoiceZone({ x: cafe.x, north: cafe.north, floor: cafe.floor }, spots),
+    null,
+  );
 });

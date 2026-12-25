@@ -1,10 +1,14 @@
-import { FULL_VOLUME_METRES, SILENT_METRES, voiceVolume } from '../shared/voice.js';
+import { spots } from '../shared/navigation.js';
+import { resolvePrivateVoiceZone, voiceVolume } from '../shared/voice.js';
 
-export const VOICE_HALO_FLOOR_OFFSET = 0.06;
-export const VOICE_HALO_INNER_RADIUS = FULL_VOLUME_METRES;
-export const VOICE_HALO_OUTER_RADIUS = SILENT_METRES;
+export {
+  shouldShowVoiceRangeHalo,
+  VOICE_HALO_FLOOR_OFFSET,
+  VOICE_HALO_INNER_RADIUS,
+  VOICE_HALO_OUTER_RADIUS,
+} from './voice-halo-config.js';
 
-export function computePeerVoiceRange(self, peer) {
+export function computePeerVoiceRange(self, peer, { zones = spots } = {}) {
   if (
     !self ||
     !peer ||
@@ -19,10 +23,15 @@ export function computePeerVoiceRange(self, peer) {
       roundedMetres: Number.POSITIVE_INFINITY,
       inRange: false,
       tier: 'out',
+      privateZoneId: null,
+      samePrivateZone: false,
     };
   }
   const heightDiff = (peer.floor ?? 0) - (self.floor ?? 0);
-  const volume = voiceVolume(self, peer, heightDiff);
+  const selfZone = resolvePrivateVoiceZone(self, zones);
+  const peerZone = resolvePrivateVoiceZone(peer, zones);
+  const samePrivateZone = Boolean(selfZone && peerZone && selfZone.id === peerZone.id);
+  const volume = voiceVolume(self, peer, heightDiff, zones);
   const distance = Math.hypot(self.x - peer.x, self.north - peer.north, heightDiff);
   const inRange = volume > 0;
   const tier = !inRange ? 'out' : volume === 255 ? 'full' : 'fading';
@@ -32,13 +41,15 @@ export function computePeerVoiceRange(self, peer) {
     roundedMetres: Math.max(0, Math.round(distance)),
     inRange,
     tier,
+    privateZoneId: selfZone?.id ?? null,
+    samePrivateZone,
   };
 }
 
 export function countVisitorsInVoiceRange(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null, excludeQuiet = false } = {},
+  { blockedPeers = null, rangeByPeer = null, excludeQuiet = false, zones = spots } = {},
 ) {
   if (!self || !others) return 0;
   const iterable = typeof others.values === 'function' ? others.values() : others;
@@ -47,7 +58,7 @@ export function countVisitorsInVoiceRange(
     if (!peer || peer.id === self.id) continue;
     if (blockedPeers?.has?.(peer.id)) continue;
     if (excludeQuiet && peer.quietMode) continue;
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, { zones });
     if (range.inRange) {
       count += 1;
     }
@@ -58,7 +69,7 @@ export function countVisitorsInVoiceRange(
 export function classifyRosterVoiceGroups(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null, quantizeMetres = false } = {},
+  { blockedPeers = null, rangeByPeer = null, quantizeMetres = false, zones = spots } = {},
 ) {
   const inRange = [];
   const outOfRange = [];
@@ -67,7 +78,7 @@ export function classifyRosterVoiceGroups(
   for (const peer of iterable) {
     if (!peer || (self && peer.id === self.id)) continue;
     const blocked = Boolean(blockedPeers?.has?.(peer.id));
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, { zones });
     if (!blocked && range.inRange) {
       inRange.push({ player: peer, range, blocked });
     } else {
@@ -97,12 +108,4 @@ export function classifyRosterVoiceGroups(
     return String(a.player.name ?? '').localeCompare(String(b.player.name ?? ''));
   });
   return { inRange, outOfRange };
-}
-
-export function shouldShowVoiceRangeHalo({
-  micState = 'off',
-  photoMode = false,
-  hasPlayer = false,
-} = {}) {
-  return Boolean(hasPlayer && !photoMode && (micState === 'on' || micState === 'standby'));
 }
