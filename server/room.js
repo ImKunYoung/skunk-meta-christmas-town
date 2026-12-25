@@ -458,7 +458,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
     const isOverflow = isOverflowRoomId(id);
-    let meetingSlideIndex = 0;
+    const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
@@ -756,7 +756,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           players: existing,
           blockedIds: [...blockedIds],
           history: chatHistory,
-          meetingSlideIndex,
+          meetingSlides: { ...meetingSlides },
           resumeToken: nextResumeToken,
           resumed,
         }),
@@ -1166,15 +1166,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingSlide(peer, message) {
-      if (message.action !== 'next') return;
+      const delta = message.action === 'next' ? 1 : message.action === 'prev' ? -1 : 0;
+      if (!delta) return;
       if (peer.riding) return;
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
-      meetingSlideIndex = (meetingSlideIndex + 1) % MEETING_SLIDE_COUNT;
+      const current = meetingSlides[spot.id] ?? 0;
+      const nextIndex = (current + delta + MEETING_SLIDE_COUNT) % MEETING_SLIDE_COUNT;
+      meetingSlides[spot.id] = nextIndex;
       broadcast({
         type: 'meeting_slide',
-        slideIndex: meetingSlideIndex,
+        slideIndex: nextIndex,
         presenterId: peer.player.id,
         presenterName: peer.player.name,
         spotId: spot.id,

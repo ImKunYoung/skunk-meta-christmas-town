@@ -912,14 +912,17 @@ function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight = '') {
   ctx.fillText(text, x, y, maxWidth);
 }
 
-function createPresentationScreens(scene) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 384;
-  const ctx = canvas.getContext('2d');
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  let slideIdx = 0;
+const MEETING_SCREEN_MOUNTS = [
+  // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
+  // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
+  { spotId: 'meeting-consejo', x: 154, y: -1.05, north: 70.14 },
+  // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
+  { spotId: 'meeting-mirador', x: 186, y: 10.65, north: 186.64 },
+];
+
+export function createPresentationScreens(scene) {
+  const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
+  const screens = new Map();
 
   function currentSlides() {
     return buildPresentationSlides(getLocale());
@@ -930,11 +933,12 @@ function createPresentationScreens(scene) {
     return ((n % length) + length) % length;
   }
 
-  function renderSlide() {
+  function renderScreen(screen) {
     const slides = currentSlides();
-    const idx = normalizeSlideIndex(slideIdx, slides.length);
-    slideIdx = idx;
+    const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
+    screen.slideIdx = idx;
     const s = slides[idx];
+    const { ctx, tex } = screen;
     const grad = ctx.createLinearGradient(0, 0, 768, 384);
     grad.addColorStop(0, '#160d32');
     grad.addColorStop(1, '#2b1854');
@@ -955,43 +959,80 @@ function createPresentationScreens(scene) {
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
     ctx.fillText(s.footer(idx, slides.length), 605, 348, 125);
     tex.needsUpdate = true;
+    return { spotId: screen.spotId, index: idx, total: slides.length, title: s.title };
   }
-  renderSlide();
 
-  const mat = new THREE.MeshBasicMaterial({ map: tex });
-  const planeGeo = new THREE.PlaneGeometry(5.1, 2.35);
-  // Mount right in front of the back-wall screen frames inside BOTH Meeting Rooms!
-  // Casa del Consejo: (154, 64, -3.6), d=13.5 -> back wall screen at north = 64 + 6.75 - 0.58 = 70.17, y = -3.6 + 2.55 = -1.05
-  // Sala Mirador: (186, 182, 8.1), d=10.5 -> back wall screen at north = 182 + 5.25 - 0.58 = 186.67, y = 8.1 + 2.55 = 10.65
-  for (const [x, y, north] of [
-    [154, -1.05, 70.14],
-    [186, 10.65, 186.64],
-  ]) {
-    const m = new THREE.Mesh(planeGeo, mat);
-    m.position.set(x, y, -north);
-    scene.add(m);
+  for (const mount of MEETING_SCREEN_MOUNTS) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 384;
+    const ctx = canvas.getContext('2d');
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex });
+    const mesh = new THREE.Mesh(planeGeo, mat);
+    mesh.position.set(mount.x, mount.y, -mount.north);
+    scene.add(mesh);
+    const screen = { spotId: mount.spotId, canvas, ctx, tex, mat, mesh, slideIdx: 0 };
+    renderScreen(screen);
+    screens.set(mount.spotId, screen);
+  }
+
+  function resolveScreen(spotId) {
+    if (spotId === undefined || spotId === null) {
+      return screens.values().next().value ?? null;
+    }
+    return typeof spotId === 'string' ? (screens.get(spotId) ?? null) : null;
   }
 
   return {
-    getSlide() {
+    getSlide(spotId) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
       const slides = currentSlides();
-      const idx = normalizeSlideIndex(slideIdx, slides.length);
-      return { index: idx, total: slides.length, title: slides[idx].title };
+      const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
+      return { spotId: screen.spotId, index: idx, total: slides.length, title: slides[idx].title };
     },
-    setSlide(index) {
-      const slides = currentSlides();
-      slideIdx = normalizeSlideIndex(index, slides.length);
-      renderSlide();
-      return { index: slideIdx, total: slides.length, title: slides[slideIdx].title };
+    getSlides() {
+      const result = {};
+      for (const [spotId, screen] of screens) {
+        result[spotId] = screen.slideIdx;
+      }
+      return result;
     },
-    nextSlide() {
+    setSlide(spotId, index) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
       const slides = currentSlides();
-      slideIdx = (slideIdx + 1) % slides.length;
-      renderSlide();
-      return slides[slideIdx].title;
+      screen.slideIdx = normalizeSlideIndex(index, slides.length);
+      return renderScreen(screen);
+    },
+    setSlides(slideMap) {
+      const slides = currentSlides();
+      for (const [spotId, screen] of screens) {
+        const raw = slideMap && typeof slideMap === 'object' ? slideMap[spotId] : 0;
+        screen.slideIdx = normalizeSlideIndex(Number.isInteger(raw) ? raw : 0, slides.length);
+        renderScreen(screen);
+      }
+    },
+    stepSlide(spotId, delta = 1) {
+      const screen = resolveScreen(spotId);
+      if (!screen) return null;
+      const slides = currentSlides();
+      const step = delta < 0 ? -1 : 1;
+      screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
+      return renderScreen(screen);
+    },
+    nextSlide(spotId) {
+      return this.stepSlide(spotId, 1)?.title ?? '';
+    },
+    prevSlide(spotId) {
+      return this.stepSlide(spotId, -1)?.title ?? '';
     },
     refreshLocale() {
-      renderSlide();
+      for (const screen of screens.values()) {
+        renderScreen(screen);
+      }
     },
   };
 }
@@ -1686,14 +1727,26 @@ export function createWorld(canvas, names, initialGraphics) {
     onStationChime(cb) {
       stationChimeCb = cb;
     },
-    nextMeetingSlide() {
-      return screens.nextSlide();
+    nextMeetingSlide(spotId) {
+      return screens.nextSlide(spotId);
     },
-    setMeetingSlide(index) {
-      return screens.setSlide(index);
+    prevMeetingSlide(spotId) {
+      return screens.prevSlide(spotId);
     },
-    getMeetingSlide() {
-      return screens.getSlide();
+    stepMeetingSlide(spotId, delta = 1) {
+      return screens.stepSlide(spotId, delta);
+    },
+    setMeetingSlide(spotId, index) {
+      return screens.setSlide(spotId, index);
+    },
+    setMeetingSlides(slideMap) {
+      screens.setSlides(slideMap);
+    },
+    getMeetingSlide(spotId) {
+      return screens.getSlide(spotId);
+    },
+    getMeetingSlides() {
+      return screens.getSlides();
     },
     refreshLocale() {
       screens.refreshLocale();
