@@ -39,7 +39,7 @@ import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_INNER_RADIUS,
   VOICE_HALO_OUTER_RADIUS,
-} from './voice-range.js';
+} from './voice-halo-config.js';
 
 const EYE_HEIGHT = 1.64;
 const SIT_EYE_HEIGHT = 1.12;

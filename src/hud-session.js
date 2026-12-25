@@ -17,7 +17,7 @@ import {
   resolveEffectivePresence,
 } from '../shared/presence.js';
 import { isOverflowRoomId } from '../shared/rooms.js';
-import { FULL_VOLUME_METRES, SILENT_METRES } from '../shared/voice.js';
+import { FULL_VOLUME_METRES, resolvePrivateVoiceZone, SILENT_METRES } from '../shared/voice.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import {
   clampLookSensitivity,
@@ -90,6 +90,87 @@ import {
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
 } from './voice-range.js';
+
+export function createPrivateZoneHudController({
+  badgeEl = null,
+  labelEl = null,
+  voiceRangeHintEl = null,
+  announcer = null,
+  t: translate = t,
+  localizeSpot: localize = localizeSpot,
+  getZones = () => spots,
+  onZoneChange = null,
+} = {}) {
+  let activeZone = null;
+
+  function render(zone) {
+    const zoneName = zone ? localize(zone).name : '';
+    if (badgeEl) {
+      badgeEl.hidden = !zone;
+      if (zone) {
+        badgeEl.dataset.zoneId = zone.id;
+      } else {
+        delete badgeEl.dataset.zoneId;
+      }
+    }
+    if (labelEl) {
+      labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
+    }
+    if (voiceRangeHintEl) {
+      voiceRangeHintEl.textContent = zone
+        ? translate('voice.rangeHintPrivate', { name: zoneName })
+        : translate('voice.rangeHint', {
+            full: FULL_VOLUME_METRES,
+            silent: SILENT_METRES,
+          });
+    }
+  }
+
+  function sync(position, { announce = true } = {}) {
+    const nextZone = position ? resolvePrivateVoiceZone(position, getZones()) : null;
+    const prevZone = activeZone;
+    const changed = (nextZone?.id ?? null) !== (prevZone?.id ?? null);
+    activeZone = nextZone;
+    render(nextZone);
+    if (changed) {
+      if (announce && announcer) {
+        if (nextZone) {
+          announcer.announcePolite(
+            translate('voice.privateZoneEntered', { name: localize(nextZone).name }),
+            { dedupeKey: 'private-zone', forceRepeat: true },
+          );
+        } else if (prevZone) {
+          const prevName = localize(prevZone).name;
+          announcer.announcePolite(
+            prevName
+              ? translate('voice.privateZoneLeft', { name: prevName })
+              : translate('voice.privateZoneLeftGeneric'),
+            { dedupeKey: 'private-zone', forceRepeat: true },
+          );
+        }
+      }
+      onZoneChange?.(nextZone, prevZone);
+    }
+    return { zone: nextZone, changed };
+  }
+
+  function refreshLocale() {
+    render(activeZone);
+  }
+
+  function reset() {
+    activeZone = null;
+    render(null);
+    announcer?.resetKey?.('private-zone');
+  }
+
+  return {
+    getActiveZone: () => activeZone,
+    sync,
+    refreshLocale,
+    reset,
+  };
+}
 
 export function createHudSession(bridge) {
   const {
@@ -291,6 +372,8 @@ export function createHudSession(bridge) {
   const voiceButton = get('voice-toggle');
   const voiceLabel = get('voice-label');
   const voiceRangeHint = get('voice-range-hint');
+  const privateZoneBadge = get('private-zone-badge');
+  const privateZoneLabel = get('private-zone-label');
   const settingsQuietButton = get('settings-quiet-toggle');
   const settingsQuietLabel = get('settings-quiet-label');
   const quietRosterHint = get('quiet-roster-hint');
@@ -351,10 +434,25 @@ export function createHudSession(bridge) {
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
 
-  voiceRangeHint.textContent = t('voice.rangeHint', {
-    full: FULL_VOLUME_METRES,
-    silent: SILENT_METRES,
+  const privateZoneHud = createPrivateZoneHudController({
+    badgeEl: privateZoneBadge,
+    labelEl: privateZoneLabel,
+    voiceRangeHintEl: voiceRangeHint,
+    announcer,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+    onZoneChange: () => {
+      renderChatTarget();
+      if (micState === 'on' || micState === 'standby') {
+        renderMicStatus({ announce: false });
+      }
+      if (presenceCard?.open) {
+        refreshRosterAreas();
+      }
+    },
   });
+  privateZoneHud.refreshLocale();
 
   const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
   const keys = new Set();
@@ -656,6 +754,10 @@ export function createHudSession(bridge) {
     return `${entry.ts ?? ''}|${entry.id ?? ''}|${entry.text ?? ''}`;
   }
 
+  function getActivePrivateZone() {
+    return privateZoneHud.getActiveZone() ?? (self ? resolvePrivateVoiceZone(self, spots) : null);
+  }
+
   function getNearbyChatCount() {
     return self ? countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }) : 0;
   }
@@ -666,17 +768,27 @@ export function createHudSession(bridge) {
     chatScopeBar.hidden = dmActive;
     const isNearby = chatScope === 'nearby';
     const nearbyCount = getNearbyChatCount();
+    const privateZone = getActivePrivateZone();
     if (chatScopeRoomBtn) {
       chatScopeRoomBtn.setAttribute('aria-pressed', String(!isNearby));
       chatScopeRoomBtn.textContent = t('chat.scopeRoom');
     }
     if (chatScopeNearbyBtn) {
       chatScopeNearbyBtn.setAttribute('aria-pressed', String(isNearby));
-      chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nearbyCount });
-      chatScopeNearbyBtn.setAttribute(
-        'aria-label',
-        t('chat.scopeNearbyAria', { count: nearbyCount, metres: SILENT_METRES }),
-      );
+      if (privateZone) {
+        const zoneName = localizeSpot(privateZone).name;
+        chatScopeNearbyBtn.textContent = t('chat.scopePrivate', { count: nearbyCount });
+        chatScopeNearbyBtn.setAttribute(
+          'aria-label',
+          t('chat.scopePrivateAria', { count: nearbyCount, name: zoneName }),
+        );
+      } else {
+        chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nearbyCount });
+        chatScopeNearbyBtn.setAttribute(
+          'aria-label',
+          t('chat.scopeNearbyAria', { count: nearbyCount, metres: SILENT_METRES }),
+        );
+      }
     }
   }
 
@@ -692,9 +804,15 @@ export function createHudSession(bridge) {
     }
     renderChatTarget();
     if (announce && changed) {
+      const privateZone = getActivePrivateZone();
       announcer.announcePolite(
         chatScope === 'nearby'
-          ? t('chat.scopeNearbyAnnounce', { count: getNearbyChatCount(), metres: SILENT_METRES })
+          ? privateZone
+            ? t('chat.scopePrivateAnnounce', {
+                count: getNearbyChatCount(),
+                name: localizeSpot(privateZone).name,
+              })
+            : t('chat.scopeNearbyAnnounce', { count: getNearbyChatCount(), metres: SILENT_METRES })
           : t('chat.scopeRoomAnnounce'),
         { dedupeKey: 'chat-scope', forceRepeat: true },
       );
@@ -713,8 +831,20 @@ export function createHudSession(bridge) {
       chatTargetBar.hidden = true;
       chatTargetLabel.textContent = '';
       if (chatScope === 'nearby') {
-        chatInput.placeholder = t('chat.nearbyInputPlaceholder');
-        chatInput.setAttribute('aria-label', t('chat.nearbyInputAria', { metres: SILENT_METRES }));
+        const privateZone = getActivePrivateZone();
+        if (privateZone) {
+          chatInput.placeholder = t('chat.privateInputPlaceholder');
+          chatInput.setAttribute(
+            'aria-label',
+            t('chat.privateInputAria', { name: localizeSpot(privateZone).name }),
+          );
+        } else {
+          chatInput.placeholder = t('chat.nearbyInputPlaceholder');
+          chatInput.setAttribute(
+            'aria-label',
+            t('chat.nearbyInputAria', { metres: SILENT_METRES }),
+          );
+        }
       } else {
         chatInput.placeholder = t('chat.inputPlaceholder');
         chatInput.setAttribute('aria-label', t('chat.inputAria'));
@@ -751,10 +881,16 @@ export function createHudSession(bridge) {
     renderChatTarget();
     if (announce && hadTarget) {
       if (chatScope === 'nearby') {
-        announcer.announcePolite(t('chat.returnedToNearby', { metres: SILENT_METRES }), {
-          dedupeKey: 'chat-target',
-          forceRepeat: true,
-        });
+        const privateZone = getActivePrivateZone();
+        announcer.announcePolite(
+          privateZone
+            ? t('chat.returnedToPrivate', { name: localizeSpot(privateZone).name })
+            : t('chat.returnedToNearby', { metres: SILENT_METRES }),
+          {
+            dedupeKey: 'chat-target',
+            forceRepeat: true,
+          },
+        );
       } else {
         announcer.announcePolite(t('chat.returnedToPublic'), {
           dedupeKey: 'chat-target',
@@ -1386,11 +1522,17 @@ export function createHudSession(bridge) {
         inRangeCount !== undefined
           ? inRangeCount
           : countVisitorsInVoiceRange(self, others, { blockedPeers });
-      const message = t('voice.micOnRangeCount', {
-        count,
-        full: FULL_VOLUME_METRES,
-        silent: SILENT_METRES,
-      });
+      const privateZone = getActivePrivateZone();
+      const message = privateZone
+        ? t('voice.micOnPrivateCount', {
+            count,
+            name: localizeSpot(privateZone).name,
+          })
+        : t('voice.micOnRangeCount', {
+            count,
+            full: FULL_VOLUME_METRES,
+            silent: SILENT_METRES,
+          });
       setMicStatusText('active', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
@@ -1408,14 +1550,22 @@ export function createHudSession(bridge) {
         inRangeCount !== undefined
           ? inRangeCount
           : countVisitorsInVoiceRange(self, others, { blockedPeers });
-      const message = t(
-        coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount',
-        {
-          count,
-          full: FULL_VOLUME_METRES,
-          silent: SILENT_METRES,
-        },
-      );
+      const privateZone = getActivePrivateZone();
+      const message = privateZone
+        ? t(
+            coarsePointer.matches
+              ? 'voice.pttStandbyTouchPrivateCount'
+              : 'voice.pttStandbyPrivateCount',
+            {
+              count,
+              name: localizeSpot(privateZone).name,
+            },
+          )
+        : t(coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount', {
+            count,
+            full: FULL_VOLUME_METRES,
+            silent: SILENT_METRES,
+          });
       setMicStatusText('standby', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
@@ -3810,6 +3960,7 @@ export function createHudSession(bridge) {
     lookController.syncAimMarker();
     districtMap?.syncSelf();
     updateRosterRowArea(self, true, resolvedArea);
+    privateZoneHud.sync(self, { announce: true });
     scheduleRosterRefresh();
     checkInteractions();
   }
@@ -4595,6 +4746,7 @@ export function createHudSession(bridge) {
     lastMove = 0;
     place = undefined;
     setPrompt(null);
+    privateZoneHud.reset();
     setTransitEta('');
     setPadRun(false);
     setTouchMode('joystick');
@@ -5653,7 +5805,12 @@ export function createHudSession(bridge) {
       : { type: 'chat', text, scope: chatScope };
     socket.send(JSON.stringify(payload));
     if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
-      showChatStatus(t('chat.nearbyEmptyStatus', { metres: SILENT_METRES }));
+      const privateZone = getActivePrivateZone();
+      showChatStatus(
+        privateZone
+          ? t('chat.privateEmptyStatus', { name: localizeSpot(privateZone).name })
+          : t('chat.nearbyEmptyStatus', { metres: SILENT_METRES }),
+      );
     }
     chatInput.value = '';
   });
@@ -6732,10 +6889,7 @@ export function createHudSession(bridge) {
     updateCameraUI();
     updatePhotoUI();
     updateTouchModeButton();
-    voiceRangeHint.textContent = t('voice.rangeHint', {
-      full: FULL_VOLUME_METRES,
-      silent: SILENT_METRES,
-    });
+    privateZoneHud.refreshLocale();
     showMic(micState, micMessage, micMessageKey);
     syncHudMicModeOptionLabel();
     updateMicHint();
@@ -6764,6 +6918,7 @@ export function createHudSession(bridge) {
   function refreshHudDistrictLocale() {
     if (self) {
       place = undefined;
+      privateZoneHud.refreshLocale();
       updatePlace();
       if (world) checkInteractions();
     } else {
