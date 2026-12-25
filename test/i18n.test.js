@@ -1255,3 +1255,79 @@ test('paused-motion platform notice, warp toast, and riding fallback localize cl
     setLocale(prevLocale);
   }
 });
+
+test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO parity, and cover all startup references', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [
+    { MESSAGES_EN_STARTUP },
+    { MESSAGES_EN_HUD },
+    { MESSAGES_KO_STARTUP },
+    { MESSAGES_KO_HUD },
+  ] = await Promise.all([
+    import('../src/i18n-core.js'),
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-startup.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  const enStartupKeys = Object.keys(MESSAGES_EN_STARTUP).sort();
+  const enHudKeys = Object.keys(MESSAGES_EN_HUD).sort();
+  const koStartupKeys = Object.keys(MESSAGES_KO_STARTUP).sort();
+  const koHudKeys = Object.keys(MESSAGES_KO_HUD).sort();
+
+  assert.deepEqual(
+    koStartupKeys,
+    enStartupKeys,
+    'EN and KO startup message catalogs must have identical keys',
+  );
+  assert.deepEqual(koHudKeys, enHudKeys, 'EN and KO hud message catalogs must have identical keys');
+
+  const enStartupSet = new Set(enStartupKeys);
+  const enOverlap = enHudKeys.filter((k) => enStartupSet.has(k));
+  assert.deepEqual(enOverlap, [], `Startup and hud EN scopes must be disjoint: ${enOverlap}`);
+
+  const koStartupSet = new Set(koStartupKeys);
+  const koOverlap = koHudKeys.filter((k) => koStartupSet.has(k));
+  assert.deepEqual(koOverlap, [], `Startup and hud KO scopes must be disjoint: ${koOverlap}`);
+
+  const combinedKeys = [...enStartupKeys, ...enHudKeys].sort();
+  assert.deepEqual(
+    combinedKeys,
+    Object.keys(MESSAGES.en).sort(),
+    'Startup and hud scopes must partition the full MESSAGES catalog without gaps',
+  );
+
+  // Every data-i18n* key outside #hud in index.html and every key referenced by src/main.js or src/voice.js
+  // must exist in the startup scope so arrival UI never leaks raw keys before HUD loads.
+  const [html, mainSrc, voiceSrc] = await Promise.all([
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/voice.js', import.meta.url), 'utf8'),
+  ]);
+  const hudStart = html.indexOf('<section id="hud"');
+  const webglNoticeStart = html.indexOf('<div id="webgl-notice"');
+  assert.ok(hudStart > 0 && webglNoticeStart > hudStart);
+  const preHudHtml = `${html.slice(0, hudStart)}\n${html.slice(webglNoticeStart)}`;
+  const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
+  for (const match of preHudHtml.matchAll(attrRe)) {
+    assert.ok(
+      enStartupSet.has(match[1]),
+      `Startup HTML references key "${match[1]}" missing from MESSAGES_EN_STARTUP`,
+    );
+  }
+  const allKeySet = new Set(combinedKeys);
+  for (const [fileName, src] of [
+    ['src/main.js', mainSrc],
+    ['src/voice.js', voiceSrc],
+  ]) {
+    for (const match of src.matchAll(/['"]([a-zA-Z0-9_.-]+)['"]/g)) {
+      const candidate = match[1];
+      if (allKeySet.has(candidate)) {
+        assert.ok(
+          enStartupSet.has(candidate),
+          `${fileName} references key "${candidate}" missing from MESSAGES_EN_STARTUP`,
+        );
+      }
+    }
+  }
+});

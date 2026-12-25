@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
+import '../src/i18n.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
 

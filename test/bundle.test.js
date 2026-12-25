@@ -70,7 +70,9 @@ test('production build emits a pruned district JSON asset and excludes district.
       'audio',
       'voice',
       'district-map',
-      'i18n-ko',
+      'i18n-en-hud',
+      'i18n-ko-startup',
+      'i18n-ko-hud',
       'locale-data-shared',
       'locale-data-en',
       'locale-data-ko',
@@ -124,7 +126,9 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // Dynamic locale chunks must never be preloaded in index.html or merged into index-*.js.
     for (const prefix of [
-      'i18n-ko-',
+      'i18n-en-hud-',
+      'i18n-ko-startup-',
+      'i18n-ko-hud-',
       'locale-data-shared-',
       'locale-data-en-',
       'locale-data-ko-',
@@ -138,18 +142,44 @@ test('production build emits a pruned district JSON asset and excludes district.
     assert.equal(
       indexJs.includes('마리골드 꽃잎을 따라오세요.'),
       false,
-      'index bundle must not embed Korean UI catalog strings from i18n-ko.js',
+      'index bundle must not embed Korean UI catalog strings from i18n-ko-startup.js',
     );
     assert.equal(
       indexJs.includes('Guide Guitarist'),
       false,
       'index bundle must not embed English entity overlays from locale-data-en.js',
     );
+    // Regression guard: post-entry English strings (map.*, help.*, photo.*) must stay in i18n-en-hud-*.js.
+    for (const postEntryCopy of [
+      'Every item in this filter has been discovered!',
+      'Controls & shortcuts',
+      'Capture postcard',
+    ]) {
+      assert.equal(
+        indexJs.includes(postEntryCopy),
+        false,
+        `index bundle must exclude post-entry translation "${postEntryCopy}"`,
+      );
+    }
 
-    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, i18n-ko.js, post-entry HUD session, room switcher, and deferred features).
+    const koStartupChunkName = assetFiles.find((name) => /^i18n-ko-startup-.*\.js$/.test(name));
+    const koHudChunkName = assetFiles.find((name) => /^i18n-ko-hud-.*\.js$/.test(name));
+    const koStartupJs = await readFile(path.join(assetsDir, koStartupChunkName), 'utf8');
+    const koHudJs = await readFile(path.join(assetsDir, koHudChunkName), 'utf8');
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 220_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 220,000 B post-split budget; Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
+      Buffer.byteLength(koStartupJs, 'utf8') < Buffer.byteLength(koHudJs, 'utf8') / 3,
+      `i18n-ko-startup (${Buffer.byteLength(koStartupJs, 'utf8')} B) should be much smaller than i18n-ko-hud (${Buffer.byteLength(koHudJs, 'utf8')} B)`,
+    );
+    assert.equal(
+      koStartupJs.includes('이 필터의 모든 항목을 발견했습니다!'),
+      false,
+      'i18n-ko-startup chunk must exclude post-entry map.* Korean strings',
+    );
+
+    // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, and deferred features).
+    assert.ok(
+      Buffer.byteLength(indexJs, 'utf8') < 160_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 160,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,

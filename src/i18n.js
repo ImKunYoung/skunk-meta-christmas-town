@@ -1,10 +1,14 @@
 import { registerLocaleData, registerLocaleMessages } from './i18n-core.js';
-import { MESSAGES_KO } from './i18n-ko.js';
+import { MESSAGES_EN_HUD } from './i18n-en-hud.js';
+import { MESSAGES_KO_HUD } from './i18n-ko-hud.js';
+import { MESSAGES_KO_STARTUP } from './i18n-ko-startup.js';
 import * as localeDataEn from './locale-data-en.js';
 import * as localeDataKo from './locale-data-ko.js';
 import * as localeDataShared from './locale-data-shared.js';
 
-registerLocaleMessages('ko', MESSAGES_KO);
+registerLocaleMessages('en', MESSAGES_EN_HUD, 'hud');
+registerLocaleMessages('ko', MESSAGES_KO_STARTUP, 'startup');
+registerLocaleMessages('ko', MESSAGES_KO_HUD, 'hud');
 registerLocaleData(localeDataShared, 'shared');
 registerLocaleData(localeDataEn, 'en');
 registerLocaleData(localeDataKo, 'ko');
