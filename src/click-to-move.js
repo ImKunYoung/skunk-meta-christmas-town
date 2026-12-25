@@ -1,3 +1,5 @@
+import { createLocalPathfinder } from './pathfinding.js';
+
 export const CLICK_MAX_MOVE_PX = 5;
 export const CLICK_MAX_DURATION_MS = 250;
 export const DOUBLE_CLICK_MS = 350;
@@ -148,43 +150,93 @@ export function pickGroundPoint({
 }
 
 export function createClickToMoveController({
+  floorAt = null,
+  canStand = null,
   moveFloor,
   resolveSlidingStep,
+  getDistrictVersion = null,
+  pathfinder = null,
+  pathfindingOptions = null,
   walkSpeed,
   runSpeed,
   arrivalRadius = ARRIVAL_RADIUS,
+  waypointRadius = Math.max(ARRIVAL_RADIUS, 0.34),
   stallTimeoutMs = STALL_TIMEOUT_MS,
   yawLerpRate = YAW_LERP_RATE,
   angleLerp = lerpAngle,
 } = {}) {
+  const activePathfinder =
+    pathfinder ??
+    (typeof canStand === 'function' && typeof moveFloor === 'function'
+      ? createLocalPathfinder({
+          floorAt,
+          canStand,
+          moveFloor,
+          getDistrictVersion,
+          ...(pathfindingOptions ?? {}),
+        })
+      : null);
+
   let target = null;
+  let waypoints = [];
+  let waypointIndex = 0;
+  let needsPlan = false;
+  let replanned = false;
   let stalledMs = 0;
 
-  function setTarget(nextTarget, { running = false } = {}) {
+  function clearState() {
+    target = null;
+    waypoints = [];
+    waypointIndex = 0;
+    needsPlan = false;
+    replanned = false;
+    stalledMs = 0;
+  }
+
+  function setTarget(nextTarget, { running = false, from = null } = {}) {
     if (
       !nextTarget ||
       !Number.isFinite(nextTarget.x) ||
       !Number.isFinite(nextTarget.north) ||
       !Number.isFinite(nextTarget.floor)
     ) {
-      target = null;
-      stalledMs = 0;
+      clearState();
       return null;
     }
-    target = {
+    const candidate = {
       x: nextTarget.x,
       north: nextTarget.north,
       floor: nextTarget.floor,
       running: Boolean(running),
     };
+
+    if (activePathfinder && from && Number.isFinite(from.x) && Number.isFinite(from.north)) {
+      const planned = activePathfinder.findPath(from, candidate);
+      if (!planned || planned.length === 0) {
+        clearState();
+        return null;
+      }
+      target = candidate;
+      waypoints = planned;
+      waypointIndex = 0;
+      needsPlan = false;
+      replanned = false;
+      stalledMs = 0;
+      return { ...target };
+    }
+
+    target = candidate;
+    waypoints = [{ x: candidate.x, north: candidate.north, floor: candidate.floor }];
+    waypointIndex = 0;
+    needsPlan = Boolean(activePathfinder);
+    replanned = false;
     stalledMs = 0;
     return { ...target };
   }
 
   function cancel() {
     if (!target) return false;
-    target = null;
-    stalledMs = 0;
+    clearState();
     return true;
   }
 
@@ -196,17 +248,60 @@ export function createClickToMoveController({
     return target ? { ...target } : null;
   }
 
+  function getWaypoints() {
+    return waypoints.slice(waypointIndex).map((wp) => ({ ...wp }));
+  }
+
+  function clearPathCache() {
+    activePathfinder?.clearCache?.();
+  }
+
+  function advanceIntermediateWaypoints(x, north) {
+    while (waypointIndex < waypoints.length - 1) {
+      const wp = waypoints[waypointIndex];
+      if (Math.hypot(wp.x - x, wp.north - north) <= waypointRadius) {
+        waypointIndex += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
   function step({ dt, self, currentYaw, canTurn = true, onStepMoved, onArrived, onStalled }) {
     if (!target || !self || !dt || dt <= 0) return 'idle';
 
-    const dx = target.x - self.x;
-    const dn = target.north - self.north;
+    if (needsPlan && activePathfinder) {
+      needsPlan = false;
+      const planned = activePathfinder.findPath(self, target);
+      if (!planned || planned.length === 0) {
+        const unreachableTarget = { ...target };
+        clearState();
+        onStalled?.(unreachableTarget);
+        return 'stalled';
+      }
+      waypoints = planned;
+      waypointIndex = 0;
+    }
+
+    const totalRemaining = Math.hypot(target.x - self.x, target.north - self.north);
+    if (totalRemaining <= arrivalRadius) {
+      const reached = { ...target };
+      clearState();
+      onArrived?.(reached);
+      return 'arrived';
+    }
+
+    advanceIntermediateWaypoints(self.x, self.north);
+    const activeWaypoint = waypoints[waypointIndex] ?? target;
+    const isFinalWaypoint = waypointIndex >= waypoints.length - 1;
+
+    const dx = activeWaypoint.x - self.x;
+    const dn = activeWaypoint.north - self.north;
     const remaining = Math.hypot(dx, dn);
 
-    if (remaining <= arrivalRadius) {
+    if (isFinalWaypoint && remaining <= arrivalRadius) {
       const reached = { ...target };
-      target = null;
-      stalledMs = 0;
+      clearState();
       onArrived?.(reached);
       return 'arrived';
     }
@@ -225,16 +320,25 @@ export function createClickToMoveController({
 
     const moved = resolved?.moved ?? 0;
     const nextRemaining = resolved
-      ? Math.hypot(target.x - resolved.x, target.north - resolved.north)
+      ? Math.hypot(activeWaypoint.x - resolved.x, activeWaypoint.north - resolved.north)
       : remaining;
     const progress = remaining - nextRemaining;
 
     if (!resolved || (moved < STALL_PROGRESS_EPS && progress < STALL_PROGRESS_EPS)) {
       stalledMs += dt * 1000;
       if (stalledMs >= stallTimeoutMs) {
+        if (!replanned && activePathfinder) {
+          replanned = true;
+          const replan = activePathfinder.findPath(self, target);
+          if (replan && replan.length > 0) {
+            waypoints = replan;
+            waypointIndex = 0;
+            stalledMs = 0;
+            return 'blocked';
+          }
+        }
         const stalledTarget = { ...target };
-        target = null;
-        stalledMs = 0;
+        clearState();
         onStalled?.(stalledTarget);
         return 'stalled';
       }
@@ -254,10 +358,14 @@ export function createClickToMoveController({
       running: target.running,
     });
 
-    if (nextRemaining <= arrivalRadius) {
+    if (!isFinalWaypoint) {
+      advanceIntermediateWaypoints(resolved.x, resolved.north);
+    }
+
+    const finalRemaining = Math.hypot(target.x - resolved.x, target.north - resolved.north);
+    if (finalRemaining <= arrivalRadius) {
       const reached = { ...target };
-      target = null;
-      stalledMs = 0;
+      clearState();
       onArrived?.(reached);
       return 'arrived';
     }
@@ -270,6 +378,8 @@ export function createClickToMoveController({
     cancel,
     isActive,
     getTarget,
+    getWaypoints,
+    clearPathCache,
     step,
   };
 }

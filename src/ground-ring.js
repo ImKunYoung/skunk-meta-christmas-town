@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+export const BLOCKED_RING_DURATION_MS = 600;
+
 const RING_FLOOR_OFFSET = 0.045;
 const CHEVRON_BASE_HEIGHT = 0.42;
 
@@ -128,7 +130,62 @@ export function createGroundRing() {
     chevronMesh,
   );
 
-  group.add(hoverGroup, targetGroup);
+  // Blocked destination ring: distinct coral-red ring + crossed X mark for unreachable clicks.
+  const blockedGroup = new THREE.Group();
+  blockedGroup.name = 'ground-blocked-ring';
+  blockedGroup.visible = false;
+
+  const blockedBacking = createGroundLayer({
+    geometry: new THREE.CircleGeometry(0.56, 48),
+    name: 'ground-blocked-backing',
+    color: 0x260c12,
+    opacity: 0.36,
+    polygonOffset: -1,
+    renderOrder: 3,
+  });
+  const blockedFill = createGroundLayer({
+    geometry: new THREE.CircleGeometry(0.5, 48),
+    name: 'ground-blocked-fill',
+    color: 0xff5a5f,
+    opacity: 0.18,
+    polygonOffset: -1,
+    renderOrder: 4,
+  });
+  const blockedRing = createGroundLayer({
+    geometry: new THREE.RingGeometry(0.39, 0.5, 48),
+    name: 'ground-blocked-outer-ring',
+    color: 0xff6b6b,
+    opacity: 0.94,
+    polygonOffset: -2,
+    renderOrder: 6,
+  });
+  const blockedCrossA = createGroundLayer({
+    geometry: new THREE.PlaneGeometry(0.38, 0.075),
+    name: 'ground-blocked-cross-a',
+    color: 0xffb4b4,
+    opacity: 0.94,
+    polygonOffset: -3,
+    renderOrder: 7,
+  });
+  blockedCrossA.mesh.rotation.z = Math.PI / 4;
+  const blockedCrossB = createGroundLayer({
+    geometry: new THREE.PlaneGeometry(0.38, 0.075),
+    name: 'ground-blocked-cross-b',
+    color: 0xffb4b4,
+    opacity: 0.94,
+    polygonOffset: -3,
+    renderOrder: 7,
+  });
+  blockedCrossB.mesh.rotation.z = -Math.PI / 4;
+  blockedGroup.add(
+    blockedBacking.mesh,
+    blockedFill.mesh,
+    blockedRing.mesh,
+    blockedCrossA.mesh,
+    blockedCrossB.mesh,
+  );
+
+  group.add(hoverGroup, targetGroup, blockedGroup);
 
   const layers = [
     hoverFill,
@@ -139,22 +196,34 @@ export function createGroundRing() {
     targetOuterRing,
     targetRipple,
     { geometry: chevronGeo, material: chevronMat, mesh: chevronMesh },
+    blockedBacking,
+    blockedFill,
+    blockedRing,
+    blockedCrossA,
+    blockedCrossB,
   ];
+
+  let activeBlockedRef = null;
+  let activeBlockedStartedAt = 0;
 
   let lastState = {
     hoverVisible: false,
     targetVisible: false,
+    blockedVisible: false,
     running: false,
     reducedMotion: false,
     rippleScale: 1,
+    blockedScale: 1,
     chevronY: CHEVRON_BASE_HEIGHT,
     target: null,
     hover: null,
+    blocked: null,
   };
 
   function update({
     hover = null,
     target = null,
+    blocked = null,
     cameraPosition = null,
     ambientTime = 0,
     reducedMotion = false,
@@ -209,15 +278,84 @@ export function createGroundRing() {
       }
     }
 
+    let activeBlocked = blocked;
+    let progress = 0;
+    let hasProgress = false;
+    if (activeBlocked) {
+      if (Number.isFinite(activeBlocked.progress)) {
+        hasProgress = true;
+        progress = Math.max(0, Math.min(1, activeBlocked.progress));
+      } else {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (activeBlocked !== activeBlockedRef) {
+          activeBlockedRef = activeBlocked;
+          activeBlockedStartedAt = Number.isFinite(activeBlocked.startedAt)
+            ? activeBlocked.startedAt
+            : now;
+        }
+        const duration =
+          Number.isFinite(activeBlocked.durationMs) && activeBlocked.durationMs > 0
+            ? activeBlocked.durationMs
+            : BLOCKED_RING_DURATION_MS;
+        const elapsed = now - activeBlockedStartedAt;
+        if (elapsed >= duration) {
+          activeBlocked = null;
+        } else {
+          hasProgress = true;
+          progress = Math.max(0, Math.min(1, elapsed / duration));
+        }
+      }
+    } else {
+      activeBlockedRef = null;
+      activeBlockedStartedAt = 0;
+    }
+
+    const showBlocked = Boolean(activeBlocked);
+    blockedGroup.visible = showBlocked;
+    let blockedScale = 1;
+
+    if (showBlocked) {
+      blockedGroup.position.set(
+        activeBlocked.x,
+        activeBlocked.floor + RING_FLOOR_OFFSET,
+        -activeBlocked.north,
+      );
+      const fade = hasProgress ? Math.max(0, 1 - Math.max(0, (progress - 0.55) / 0.45)) : 1;
+
+      if (reducedMotion) {
+        blockedScale = 1;
+        blockedRing.mesh.scale.set(1, 1, 1);
+        blockedFill.mesh.scale.set(1, 1, 1);
+        blockedBacking.material.opacity = 0.34;
+        blockedFill.material.opacity = 0.18;
+        blockedRing.material.opacity = 0.92;
+        blockedCrossA.material.opacity = 0.92;
+        blockedCrossB.material.opacity = 0.92;
+      } else {
+        const pulse = 0.5 + 0.5 * Math.sin(ambientTime * 14);
+        blockedScale = 1 + pulse * 0.1 + progress * 0.12;
+        blockedRing.mesh.scale.set(blockedScale, blockedScale, 1);
+        blockedFill.mesh.scale.set(blockedScale, blockedScale, 1);
+        blockedBacking.material.opacity = 0.36 * fade;
+        blockedFill.material.opacity = (0.14 + pulse * 0.1) * fade;
+        blockedRing.material.opacity = (0.86 + pulse * 0.12) * fade;
+        blockedCrossA.material.opacity = 0.94 * fade;
+        blockedCrossB.material.opacity = 0.94 * fade;
+      }
+    }
+
     lastState = {
       hoverVisible: showHover,
       targetVisible: showTarget,
+      blockedVisible: showBlocked,
       running: Boolean(target?.running),
       reducedMotion: Boolean(reducedMotion),
       rippleScale,
+      blockedScale,
       chevronY,
       target: target ? { ...target } : null,
       hover: hover ? { ...hover } : null,
+      blocked: activeBlocked ? { ...activeBlocked } : null,
     };
     return lastState;
   }
@@ -227,6 +365,7 @@ export function createGroundRing() {
       ...lastState,
       target: lastState.target ? { ...lastState.target } : null,
       hover: lastState.hover ? { ...lastState.hover } : null,
+      blocked: lastState.blocked ? { ...lastState.blocked } : null,
     };
   }
 
@@ -241,6 +380,7 @@ export function createGroundRing() {
     group,
     hoverGroup,
     targetGroup,
+    blockedGroup,
     update,
     getState,
     dispose,

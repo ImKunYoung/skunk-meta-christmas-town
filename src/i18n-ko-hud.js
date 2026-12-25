@@ -101,6 +101,7 @@ export const MESSAGES_KO_HUD = {
   'wayfinding.regionAria': '활성 목적지 안내',
   'wayfinding.clear': '해제',
   'wayfinding.arrivedAnnounce': '{title}에 도착했습니다.',
+  'clickToMove.blocked': '길이 막혀 이동할 수 없습니다.',
   'teleport.jumpTo': '이동',
   'teleport.jumpToAria': '이동, {name}',
   'teleport.jumpToQuietAria': '이동, {name} — 조용한 모드에서는 이용할 수 없습니다',

@@ -204,6 +204,7 @@ function levelBlocksCylinder(level, x, north, yLow, yHigh, radius, rSq) {
 
 export function createNavigation(initialDistrict = null) {
   let district = initialDistrict;
+  let districtVersion = 0;
   let cells = [];
   let minCx = 0;
   let minCn = 0;
@@ -401,6 +402,7 @@ export function createNavigation(initialDistrict = null) {
 
   function setDistrict(nextDistrict) {
     district = nextDistrict;
+    districtVersion += 1;
     cells = [];
     minCx = 0;
     minCn = 0;
@@ -701,6 +703,7 @@ export function createNavigation(initialDistrict = null) {
 
   return {
     setDistrict,
+    getDistrictVersion: () => districtVersion,
     isIndexed: () => indexed,
     regionAt,
     floorAt,

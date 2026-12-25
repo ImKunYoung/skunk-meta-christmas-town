@@ -5,11 +5,13 @@ import {
   canStand,
   clipCameraSegment,
   floorAt,
+  fountains,
   moveFloor,
   RUN_SPEED,
   resolveSlidingStep,
   WALK_SPEED,
 } from '../shared/navigation.js';
+import { createNavigation } from '../shared/navigation-core.js';
 import {
   ARRIVAL_RADIUS,
   CLICK_MAX_DURATION_MS,
@@ -27,7 +29,8 @@ import {
   TOUCH_TAP_MAX_DURATION_MS,
   TOUCH_TAP_MAX_MOVE_PX,
 } from '../src/click-to-move.js';
-import { createGroundRing } from '../src/ground-ring.js';
+import { BLOCKED_RING_DURATION_MS, createGroundRing } from '../src/ground-ring.js';
+import { createLocalPathfinder } from '../src/pathfinding.js';
 import { createCanvasBoundsCache } from '../src/world.js';
 
 test('classifyCanvasPointerRelease distinguishes short clicks from drag-look and touch', () => {
@@ -550,4 +553,374 @@ test('createGroundRing renders hover/destination rings and suppresses animation 
   assert.equal(reducedA.chevronY, reducedB.chevronY);
 
   ring.dispose();
+});
+
+test('click-to-move routes around real plaza fountain in shared/district.json without stalling', () => {
+  const fountain = fountains[0];
+  assert.ok(fountain, 'Expected at least one fountain in shared/district.json');
+  const start = {
+    x: fountain.x - 4,
+    north: fountain.north,
+    floor: floorAt(fountain.x - 4, fountain.north, fountain.floor),
+  };
+  const goal = {
+    x: fountain.x + 4,
+    north: fountain.north,
+    floor: floorAt(fountain.x + 4, fountain.north, fountain.floor),
+  };
+  assert.equal(canStand(start.x, start.north, start.floor), true);
+  assert.equal(canStand(goal.x, goal.north, goal.floor), true);
+  assert.equal(
+    moveFloor(start.x, start.north, goal.x, goal.north, start.floor),
+    undefined,
+    'Straight line across fountain should be blocked',
+  );
+
+  const controller = createClickToMoveController({
+    floorAt,
+    canStand,
+    moveFloor,
+    resolveSlidingStep,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  const self = { ...start };
+  const planned = controller.setTarget(goal, { running: false, from: self });
+  assert.ok(planned, 'Expected pathfinder to find a route around the fountain');
+  assert.ok(
+    controller.getWaypoints().length >= 2,
+    `Expected multi-waypoint detour around fountain, got ${controller.getWaypoints().length}`,
+  );
+
+  let yaw = 0;
+  let arrived = false;
+  let stalled = false;
+  let steps = 0;
+  while (controller.isActive() && steps < 300) {
+    steps += 1;
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: yaw,
+      onStepMoved: ({ x, north, floor, yaw: nextYaw }) => {
+        self.x = x;
+        self.north = north;
+        self.floor = floor;
+        yaw = nextYaw;
+      },
+      onArrived: () => {
+        arrived = true;
+      },
+      onStalled: () => {
+        stalled = true;
+      },
+    });
+  }
+
+  assert.equal(stalled, false, 'Avatar must not stall while routing around fountain');
+  assert.equal(arrived, true, 'Avatar should arrive at destination behind fountain');
+  assert.ok(Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.02);
+});
+
+test('click-to-move routes around concave U-shaped obstacle and arrives cleanly', () => {
+  // Synthetic 24m x 24m plaza with a concave U-shaped wall trapping direct straight-line movement.
+  const nav = createNavigation({
+    walks: [['plaza', -12, 12, -12, 12, 0]],
+    boxes: [
+      // Back wall across x = [-3, 3], north = [1.5, 2.5]
+      [-3, 3, 1.5, 2.5, 0, 2.5],
+      // Left wing along x = [-3, -2], north = [-2.5, 2.5]
+      [-3, -2, -2.5, 2.5, 0, 2.5],
+      // Right wing along x = [2, 3], north = [-2.5, 2.5]
+      [2, 3, -2.5, 2.5, 0, 2.5],
+    ],
+    obbs: [],
+    circles: [],
+  });
+
+  const controller = createClickToMoveController({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    resolveSlidingStep: nav.resolveSlidingStep,
+    getDistrictVersion: nav.getDistrictVersion,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  // Player starts inside the concave pocket at (0, 0) and clicks behind the back wall at (0, 5).
+  const self = { x: 0, north: 0, floor: 0 };
+  const goal = { x: 0, north: 5, floor: 0 };
+  assert.equal(nav.moveFloor(self.x, self.north, goal.x, goal.north, 0), undefined);
+
+  const planned = controller.setTarget(goal, { running: true, from: self });
+  assert.ok(planned, 'Expected A* to route out of concave U-shaped pocket');
+  assert.ok(controller.getWaypoints().length >= 3);
+
+  let arrived = false;
+  let stalled = false;
+  let yaw = 0;
+  for (let i = 0; i < 400 && controller.isActive(); i++) {
+    controller.step({
+      dt: 0.05,
+      self,
+      currentYaw: yaw,
+      onStepMoved: ({ x, north, floor, yaw: nextYaw }) => {
+        self.x = x;
+        self.north = north;
+        self.floor = floor;
+        yaw = nextYaw;
+      },
+      onArrived: () => {
+        arrived = true;
+      },
+      onStalled: () => {
+        stalled = true;
+      },
+    });
+  }
+
+  assert.equal(stalled, false);
+  assert.equal(arrived, true);
+  assert.ok(Math.hypot(self.x - goal.x, self.north - goal.north) <= ARRIVAL_RADIUS + 0.02);
+});
+
+test('pathfinder rejects unreachable walled-off walkable surfaces and cancels active movement', () => {
+  // Two disconnected walkable platforms separated by a void gap.
+  const nav = createNavigation({
+    walks: [
+      ['west', -10, -2, -6, 6, 0],
+      ['east', 2, 10, -6, 6, 0],
+    ],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+
+  const controller = createClickToMoveController({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    resolveSlidingStep: nav.resolveSlidingStep,
+    getDistrictVersion: nav.getDistrictVersion,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  const self = { x: -6, north: 0, floor: 0 };
+  // First start a valid walk on the west platform.
+  assert.ok(controller.setTarget({ x: -4, north: 2, floor: 0 }, { from: self }));
+  assert.equal(controller.isActive(), true);
+
+  // Clicking walkable ground on the disconnected east platform rejects and cancels immediately.
+  const unreachable = { x: 6, north: 0, floor: 0 };
+  assert.equal(nav.canStand(unreachable.x, unreachable.north, unreachable.floor), true);
+  const result = controller.setTarget(unreachable, { from: self });
+  assert.equal(result, null, 'Unreachable target must return null');
+  assert.equal(controller.isActive(), false, 'Active movement must be canceled immediately');
+});
+
+test('string-pulling produces direct line-of-sight segments with no grid zigzag and minimal corner waypoints', () => {
+  const nav = createNavigation({
+    walks: [['plaza', -12, 12, -12, 12, 0]],
+    boxes: [[-1, 1, -1, 1, 0, 2.5]],
+    obbs: [],
+    circles: [],
+  });
+
+  const pathfinder = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+  });
+
+  // Open diagonal on plaza -> single direct waypoint (zero grid zigzag).
+  const openPath = pathfinder.findPath(
+    { x: -8, north: -8, floor: 0 },
+    { x: -2, north: -4, floor: 0 },
+  );
+  assert.ok(openPath);
+  assert.equal(openPath.length, 1, 'Open plaza segment should collapse to 1 direct waypoint');
+  assert.deepEqual(openPath[0], { x: -2, north: -4, floor: 0 });
+
+  // Path around a 2m x 2m pillar should smooth to 2-3 clean segments rather than ~15 grid steps.
+  const detourPath = pathfinder.findPath(
+    { x: -5, north: 0, floor: 0 },
+    { x: 5, north: 0, floor: 0 },
+  );
+  assert.ok(detourPath);
+  assert.ok(
+    detourPath.length >= 2 && detourPath.length <= 4,
+    `Expected smoothed detour of 2-4 waypoints, got ${detourPath.length}`,
+  );
+  // Every smoothed segment must be verified collision-free by moveFloor.
+  let prev = { x: -5, north: 0, floor: 0 };
+  for (const wp of detourPath) {
+    const endFloor = nav.moveFloor(prev.x, prev.north, wp.x, wp.north, prev.floor);
+    assert.notEqual(endFloor, undefined, 'Each smoothed segment must pass moveFloor');
+    prev = { x: wp.x, north: wp.north, floor: endFloor };
+  }
+});
+
+test('local pathfinder tile cache is bounded and clears automatically when district changes', () => {
+  const nav = createNavigation({
+    walks: [['plaza', -20, 20, -20, 20, 0]],
+    boxes: [[-1, 1, -1, 1, 0, 2.5]],
+    obbs: [],
+    circles: [],
+  });
+
+  const pathfinder = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+    maxTiles: 8,
+  });
+
+  // Initially lazy: zero tiles baked before any path query.
+  assert.equal(pathfinder.getCacheStats().tileCount, 0);
+
+  const path = pathfinder.findPath({ x: -6, north: 0, floor: 0 }, { x: 6, north: 0, floor: 0 });
+  assert.ok(path && path.length >= 2);
+  const statsAfter = pathfinder.getCacheStats();
+  assert.ok(statsAfter.tileCount > 0, 'Expected tile cache to populate lazily');
+  assert.ok(
+    statsAfter.tileCount <= statsAfter.maxTiles,
+    `Tile cache (${statsAfter.tileCount}) must stay within maxTiles (${statsAfter.maxTiles})`,
+  );
+
+  // Switching the active district automatically invalidates cached tiles.
+  nav.setDistrict({
+    walks: [['plaza', -20, 20, -20, 20, 0]],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(
+    pathfinder.getCacheStats().tileCount,
+    0,
+    'Tile cache must clear automatically when district changes',
+  );
+});
+
+test('click-to-move attempts one local replan on stall before firing onStalled', () => {
+  let planCalls = 0;
+  let allowMove = false;
+  const controller = createClickToMoveController({
+    moveFloor: () => 0,
+    resolveSlidingStep: (x, north, floor, angle, distance) => {
+      if (!allowMove) return null;
+      return {
+        x: x + Math.sin(angle) * distance,
+        north: north + Math.cos(angle) * distance,
+        floor,
+        moved: distance,
+      };
+    },
+    pathfinder: {
+      findPath: (_from, goal) => {
+        planCalls += 1;
+        return [{ x: goal.x, north: goal.north, floor: goal.floor }];
+      },
+      clearCache: () => {},
+    },
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    angleLerp: lerpAngle,
+  });
+
+  const self = { x: 0, north: 0, floor: 0 };
+  assert.ok(controller.setTarget({ x: 5, north: 0, floor: 0 }, { from: self }));
+  assert.equal(planCalls, 1);
+
+  let stalledCount = 0;
+  // First 400ms stall triggers a single local replan instead of firing onStalled immediately.
+  const firstStallStatus = controller.step({
+    dt: STALL_TIMEOUT_MS / 1000,
+    self,
+    currentYaw: 0,
+    onStalled: () => {
+      stalledCount += 1;
+    },
+  });
+  assert.equal(firstStallStatus, 'blocked');
+  assert.equal(planCalls, 2, 'Expected exactly one replan attempt on first stall');
+  assert.equal(stalledCount, 0);
+  assert.equal(controller.isActive(), true);
+
+  // A second 400ms stall after replan cancels and fires onStalled without replanning again.
+  const secondStallStatus = controller.step({
+    dt: STALL_TIMEOUT_MS / 1000,
+    self,
+    currentYaw: 0,
+    onStalled: () => {
+      stalledCount += 1;
+    },
+  });
+  assert.equal(secondStallStatus, 'stalled');
+  assert.equal(planCalls, 2, 'Must not replan more than once per target');
+  assert.equal(stalledCount, 1);
+  assert.equal(controller.isActive(), false);
+  allowMove = true;
+  assert.equal(allowMove, true);
+});
+
+test('createGroundRing renders coral-red blocked state and stays static under reducedMotion', () => {
+  assert.equal(BLOCKED_RING_DURATION_MS, 600);
+  const ring = createGroundRing();
+  assert.equal(ring.getState().blockedVisible, false);
+  assert.equal(ring.blockedGroup.visible, false);
+
+  const blockedA = ring.update({
+    blocked: { x: 3, north: 8, floor: 0, progress: 0.1 },
+    ambientTime: 0.05,
+    reducedMotion: false,
+  });
+  const blockedB = ring.update({
+    blocked: { x: 3, north: 8, floor: 0, progress: 0.45 },
+    ambientTime: 0.25,
+    reducedMotion: false,
+  });
+  assert.equal(blockedA.blockedVisible, true);
+  assert.equal(ring.blockedGroup.visible, true);
+  assert.notEqual(
+    blockedA.blockedScale,
+    blockedB.blockedScale,
+    'Blocked ring should animate scale when reducedMotion is false',
+  );
+
+  // Under reducedMotion: true, blocked ring renders statically with scale 1 and no pulse.
+  const reducedA = ring.update({
+    blocked: { x: 3, north: 8, floor: 0, progress: 0.1 },
+    ambientTime: 0.05,
+    reducedMotion: true,
+  });
+  const reducedB = ring.update({
+    blocked: { x: 3, north: 8, floor: 0, progress: 0.45 },
+    ambientTime: 0.25,
+    reducedMotion: true,
+  });
+  assert.equal(reducedA.blockedVisible, true);
+  assert.equal(reducedA.blockedScale, 1);
+  assert.equal(reducedB.blockedScale, 1);
+
+  // Clearing blocked hides blockedGroup.
+  const cleared = ring.update({ blocked: null, reducedMotion: false });
+  assert.equal(cleared.blockedVisible, false);
+  assert.equal(ring.blockedGroup.visible, false);
+
+  ring.dispose();
+
+  // Verify src/world.js and src/hud-session.js wire blocked ring feedback and polite announcements.
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  assert.match(worldSrc, /setGroundRing\(\{\s*hover,\s*target,\s*blocked,\s*reducedMotion\s*\}/);
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSrc, /announcer\.announcePolite\(t\('clickToMove\.blocked'\)/);
+  assert.match(hudSrc, /clickToMove\.setTarget\(hit,\s*\{\s*running,\s*from:\s*self\s*\}\)/);
 });
