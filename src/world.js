@@ -27,6 +27,7 @@ import {
 import { createCharacter, createCharacterSystem } from './character.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
+import { createSingleFlightLoader } from './lazy-loader.js';
 import { createNpcSystem } from './npcs.js';
 import {
   createAdditivePoints,
@@ -1572,7 +1573,6 @@ export function createWorld(canvas, names, initialGraphics) {
   const alebrijes = createSoaringAlebrijes(scene);
   const screens = createPresentationScreens(scene);
   let voiceRangeHalo = null;
-  let voiceRangeHaloPromise = null;
   let voiceRangeState = {
     micState: 'off',
     photoMode: false,
@@ -1607,17 +1607,15 @@ export function createWorld(canvas, names, initialGraphics) {
   function getVoiceRangeHaloState() {
     return voiceRangeHalo ? voiceRangeHalo.getState() : emptyVoiceRangeState();
   }
-  function ensureVoiceRangeHalo() {
-    if (voiceRangeHalo || voiceRangeHaloPromise) return;
-    voiceRangeHaloPromise = import('./voice-range-halo.js')
-      .then(({ createVoiceRangeHalo }) => {
+  const ensureVoiceRangeHalo = createSingleFlightLoader(
+    () =>
+      import('./voice-range-halo.js').then(({ createVoiceRangeHalo }) => {
         voiceRangeHalo = createVoiceRangeHalo();
         scene.add(voiceRangeHalo.group);
-      })
-      .catch(() => {
-        voiceRangeHaloPromise = null;
-      });
-  }
+        return voiceRangeHalo;
+      }),
+    { fallback: null },
+  );
   let fountainSparkles = null;
   let transitSystem = null;
   let npcSystem = null;
@@ -1657,7 +1655,6 @@ export function createWorld(canvas, names, initialGraphics) {
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let groundRing = null;
-  let groundRingPromise = null;
   let pickGroundPointFn = null;
   const groundRingState = {
     hover: null,
@@ -1683,20 +1680,20 @@ export function createWorld(canvas, names, initialGraphics) {
       blocked: null,
       reducedMotion: groundRingState.reducedMotion,
     });
-  function ensureGroundRing() {
-    if ((groundRing && pickGroundPointFn) || groundRingPromise) return;
-    groundRingPromise = Promise.all([import('./ground-ring.js'), import('./click-to-move.js')])
-      .then(([{ createGroundRing }, { pickGroundPoint }]) => {
-        if (!groundRing) {
-          groundRing = createGroundRing();
-          scene.add(groundRing.group);
-        }
-        pickGroundPointFn = pickGroundPoint;
-      })
-      .catch(() => {
-        groundRingPromise = null;
-      });
-  }
+  const ensureGroundRing = createSingleFlightLoader(
+    () =>
+      Promise.all([import('./ground-ring.js'), import('./click-to-move.js')]).then(
+        ([{ createGroundRing }, { pickGroundPoint }]) => {
+          if (!groundRing) {
+            groundRing = createGroundRing();
+            scene.add(groundRing.group);
+          }
+          pickGroundPointFn = pickGroundPoint;
+          return groundRing;
+        },
+      ),
+    { fallback: null },
+  );
   let postProcessing = null;
   const actors = createCharacterSystem(scene, names);
   let width = 1;

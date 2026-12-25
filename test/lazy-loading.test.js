@@ -22,6 +22,7 @@ import {
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import { MESSAGES_KO_STARTUP } from '../src/i18n-ko-startup.js';
+import { createSingleFlightLoader } from '../src/lazy-loader.js';
 import * as realLocaleDataEn from '../src/locale-data-en.js';
 import * as realLocaleDataKo from '../src/locale-data-ko.js';
 import * as realLocaleDataShared from '../src/locale-data-shared.js';
@@ -33,6 +34,115 @@ import {
 } from '../src/search.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
+
+test('createSingleFlightLoader deduplicates concurrent calls, caches resolved values including undefined, and exposes peek()', async () => {
+  let calls = 0;
+  let resolveLoad;
+  const loader = createSingleFlightLoader(() => {
+    calls += 1;
+    return new Promise((resolve) => {
+      resolveLoad = resolve;
+    });
+  });
+
+  assert.equal(loader.peek(), null);
+  const first = loader();
+  const second = loader();
+  assert.equal(calls, 1, 'concurrent calls must share a single load invocation');
+  assert.equal(second, first, 'concurrent calls must receive the exact same promise');
+  assert.equal(loader.peek(), first, 'peek() must return the in-flight promise while pending');
+
+  const value = { ready: true };
+  resolveLoad(value);
+  assert.equal(await first, value);
+  assert.equal(await second, value);
+  assert.equal(loader.peek(), null, 'peek() must return null once resolved');
+
+  // Subsequent calls return cached value without invoking load() again
+  assert.equal(await loader(), value);
+  assert.equal(calls, 1);
+
+  // Resolved undefined values must also be cached
+  let undefCalls = 0;
+  const undefLoader = createSingleFlightLoader(async () => {
+    undefCalls += 1;
+  });
+  assert.equal(await undefLoader(), undefined);
+  assert.equal(await undefLoader(), undefined);
+  assert.equal(undefCalls, 1, 'resolved undefined must be cached');
+});
+
+test('createSingleFlightLoader evicts on sync throw and async rejection, invokes onError, returns fallback or rethrows, and retries cleanly', async () => {
+  // Default fallback (null) + sync throw + async rejection + retry
+  let fallbackCalls = 0;
+  const fallbackErrors = [];
+  const fallbackLoader = createSingleFlightLoader(
+    () => {
+      fallbackCalls += 1;
+      if (fallbackCalls === 1) throw new Error('sync boom');
+      if (fallbackCalls === 2) return Promise.reject(new Error('async boom'));
+      return Promise.resolve('ok');
+    },
+    {
+      fallback: null,
+      onError(error) {
+        fallbackErrors.push(error.message);
+      },
+    },
+  );
+
+  assert.equal(await fallbackLoader(), null);
+  assert.equal(fallbackLoader.peek(), null);
+  assert.deepEqual(fallbackErrors, ['sync boom']);
+
+  assert.equal(await fallbackLoader(), null);
+  assert.equal(fallbackLoader.peek(), null);
+  assert.deepEqual(fallbackErrors, ['sync boom', 'async boom']);
+
+  assert.equal(await fallbackLoader(), 'ok');
+  assert.equal(await fallbackLoader(), 'ok');
+  assert.equal(fallbackCalls, 3);
+
+  // Explicit undefined fallback
+  let undefFallbackCalls = 0;
+  const undefFallbackLoader = createSingleFlightLoader(
+    async () => {
+      undefFallbackCalls += 1;
+      if (undefFallbackCalls === 1) throw new Error('style failed');
+      return 'loaded';
+    },
+    { fallback: undefined },
+  );
+  assert.equal(await undefFallbackLoader(), undefined);
+  assert.equal(await undefFallbackLoader(), 'loaded');
+  assert.equal(undefFallbackCalls, 2);
+
+  // Rethrow mode for both sync throw and async rejection, followed by retry success
+  let rethrowCalls = 0;
+  const rethrowErrors = [];
+  const rethrowLoader = createSingleFlightLoader(
+    () => {
+      rethrowCalls += 1;
+      if (rethrowCalls === 1) throw new Error('sync rethrow');
+      if (rethrowCalls === 2) return Promise.reject(new Error('async rethrow'));
+      return Promise.resolve({ ok: true });
+    },
+    {
+      rethrow: true,
+      onError(error) {
+        rethrowErrors.push(error.message);
+      },
+    },
+  );
+
+  await assert.rejects(() => rethrowLoader(), /sync rethrow/);
+  assert.equal(rethrowLoader.peek(), null);
+  await assert.rejects(() => rethrowLoader(), /async rethrow/);
+  assert.equal(rethrowLoader.peek(), null);
+  assert.deepEqual(rethrowErrors, ['sync rethrow', 'async rethrow']);
+  assert.deepEqual(await rethrowLoader(), { ok: true });
+  assert.equal(rethrowCalls, 3);
+});
 
 test('loadLocaleMessages tracks startup and hud scopes, invokes loaders synchronously, deduplicates, retries after failures, falls back to EN while loading, and notifies subscribers', async () => {
   const prevEnHudLoaded = hasLocaleMessages('en', 'hud');
@@ -430,11 +540,16 @@ test('arrive() defers wayfinding, district-map, and hud-room-switcher chunks to 
     drawMapMatch[0].includes('mapGeometry = buildMapGeometry();'),
     'drawMap() must cache buildMapGeometry() into mapGeometry',
   );
-  const ensureDistrictMapMatch = hudJs.match(/function ensureDistrictMap\(\)\s*\{[\s\S]*?\n {2}\}/);
-  assert.ok(ensureDistrictMapMatch, 'expected ensureDistrictMap() in src/hud-session.js');
+  const loadDistrictMapMatch = hudJs.match(
+    /const loadDistrictMap = createSingleFlightLoader\([\s\S]*?\n {2}\);/,
+  );
   assert.ok(
-    /createDistrictMap\(\{[\s\S]*?geometry:\s*mapGeometry\b/.test(ensureDistrictMapMatch[0]),
-    'ensureDistrictMap() must pass cached mapGeometry as geometry to createDistrictMap()',
+    loadDistrictMapMatch,
+    'expected loadDistrictMap single-flight loader in src/hud-session.js',
+  );
+  assert.ok(
+    /createDistrictMap\(\{[\s\S]*?geometry:\s*mapGeometry\b/.test(loadDistrictMapMatch[0]),
+    'loadDistrictMap must pass cached mapGeometry as geometry to createDistrictMap()',
   );
 
   // On-demand entry points and fallback badge rendering must remain wired
@@ -493,24 +608,28 @@ test('src/main.js guards voice init races, pendingMapOpen close cancellation, an
     /close:\s*\([^)]*\)\s*=>\s*\{[\s\S]*pendingMapOpen = null;/.test(mapRegBlock),
     'district-map close handler must cancel pendingMapOpen',
   );
-  assert.ok(
-    hudJs.includes('if (self) {\n              districtMap.open(openOptions);'),
+  assert.match(
+    hudJs,
+    /if \(self\) \{\s*districtMap\.open\(openOptions\);/,
     'ensureDistrictMap must only open pending map if still in-world (self is set)',
   );
 
-  // Lazy audio: resets loadPromise/pendingUnlock and notifies UI on failure, and speaker test resets immediately
-  const lazyAudioStart = mainJs.indexOf('function createLazyCocoAudio()');
-  assert.ok(lazyAudioStart >= 0);
-  const lazyAudioBlock = mainJs.slice(lazyAudioStart, lazyAudioStart + 2000);
+  // Lazy audio: uses createSingleFlightLoader, resets pendingUnlock and notifies UI on failure, and speaker test resets immediately
+  const lazyAudioMatch = mainJs.match(/function createLazyCocoAudio\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(lazyAudioMatch, 'expected createLazyCocoAudio() in src/main.js');
+  const lazyAudioBlock = lazyAudioMatch[0];
   assert.ok(
-    lazyAudioBlock.includes('loadPromise = null;\n          pendingUnlock = false;'),
-    'lazy audio catch handler must clear loadPromise and pendingUnlock',
+    lazyAudioBlock.includes('const ensureEngine = createSingleFlightLoader('),
+    'lazy audio must use createSingleFlightLoader for single-flight retryable loading',
+  );
+  assert.match(
+    lazyAudioBlock,
+    /onError\(error\) \{\s*pendingUnlock = false;\s*console\.error\('Could not load audio engine:', error\);\s*notify\(\);/,
+    'lazy audio onError handler must clear pendingUnlock, log error, and notify listeners so UI cannot stay stuck',
   );
   assert.ok(
-    lazyAudioBlock.includes(
-      "console.error('Could not load audio engine:', error);\n          notify();",
-    ),
-    'lazy audio catch handler must notify listeners so UI cannot stay stuck',
+    lazyAudioBlock.includes('return ensureEngine.peek() ?? Promise.resolve(engine);'),
+    'whenPendingLoad must observe in-flight audio load via ensureEngine.peek()',
   );
   assert.ok(
     mainJs.includes('const played = await cocoAudio.playTestTone();\n  if (!played)'),
@@ -542,36 +661,41 @@ test('src/main.js lazily loads room-switcher on toggle and hud-session on entry 
     'fetchRoomOccupancy() must not eagerly load room-switcher.js before #room-switcher opens',
   );
 
-  // ensureRoomChipReconciler deduplicates in-flight loads and resets promise on failure
-  const switcherMatch = mainJs.match(/function ensureRoomChipReconciler\(\)\s*\{[\s\S]*?\n\}/);
-  assert.ok(switcherMatch, 'expected ensureRoomChipReconciler() in src/main.js');
+  // ensureRoomChipReconciler uses createSingleFlightLoader for deduplication and retry recovery
+  const switcherMatch = mainJs.match(
+    /const ensureRoomChipReconciler = createSingleFlightLoader\([\s\S]*?\n\);/,
+  );
+  assert.ok(
+    switcherMatch,
+    'expected ensureRoomChipReconciler using createSingleFlightLoader in src/main.js',
+  );
   assert.ok(
     switcherMatch[0].includes("import('./room-switcher.js')"),
-    'ensureRoomChipReconciler() must dynamically import ./room-switcher.js',
+    'ensureRoomChipReconciler must dynamically import ./room-switcher.js',
   );
   assert.ok(
-    switcherMatch[0].includes('roomChipReconcilerPromise = null;'),
-    'ensureRoomChipReconciler() must reset roomChipReconcilerPromise on failure for retry',
+    switcherMatch[0].includes('fallback: null'),
+    'ensureRoomChipReconciler must resolve to null on failure for retry',
   );
 
-  // ensureHudSession deduplicates in-flight loads and resets promise on failure
-  const hudMatch = mainJs.match(/function ensureHudSession\(\)\s*\{[\s\S]*?\n\}/);
-  assert.ok(hudMatch, 'expected ensureHudSession() in src/main.js');
+  // ensureHudSession uses createSingleFlightLoader with rethrow for deduplication and retry recovery
+  const hudMatch = mainJs.match(/const ensureHudSession = createSingleFlightLoader\([\s\S]*?\n\);/);
+  assert.ok(hudMatch, 'expected ensureHudSession using createSingleFlightLoader in src/main.js');
   assert.ok(
     hudMatch[0].includes("import('./hud-session.js')"),
-    'ensureHudSession() must dynamically import ./hud-session.js',
+    'ensureHudSession must dynamically import ./hud-session.js',
   );
   assert.ok(
     hudMatch[0].includes("loadLocaleMessages('en', 'hud')"),
-    'ensureHudSession() must load English hud translations in parallel with ./hud-session.js',
+    'ensureHudSession must load English hud translations in parallel with ./hud-session.js',
   );
   assert.ok(
     hudMatch[0].includes("loadLocaleMessages('ko', 'hud')"),
-    'ensureHudSession() must load Korean hud translations in parallel when locale is ko',
+    'ensureHudSession must load Korean hud translations in parallel when locale is ko',
   );
   assert.ok(
-    hudMatch[0].includes('hudSessionPromise = null;'),
-    'ensureHudSession() must reset hudSessionPromise on failure for retry',
+    hudMatch[0].includes('rethrow: true'),
+    'ensureHudSession must rethrow on failure after evicting the in-flight promise for retry',
   );
 });
 

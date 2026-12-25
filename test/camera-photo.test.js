@@ -622,8 +622,8 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   // 3. loadPhotoModule resets cache on rejection, callers catch & show localized toasts, and prewarm catches.
   assert.match(
     hudSrc,
-    /function\s+loadPhotoModule\(\)\s*\{\s*photoModulePromise\s*\?\?=\s*import\('\.\/photo\.js'\)\.catch\(\(error\)\s*=>\s*\{\s*photoModulePromise\s*=\s*null;\s*throw\s+error;\s*\}\);/,
-    'loadPhotoModule must reset photoModulePromise = null and rethrow on import failure',
+    /const\s+loadPhotoModule\s*=\s*createSingleFlightLoader\(\(\)\s*=>\s*import\('\.\/photo\.js'\),\s*\{\s*rethrow:\s*true,?\s*\}\);/,
+    'loadPhotoModule must use createSingleFlightLoader with rethrow: true so import failures evict cache and rethrow',
   );
   const setPhotoBlock = hudSrc.match(/function\s+setPhotoMode\([\s\S]*?\n {2}\}/);
   assert.ok(setPhotoBlock, 'Expected setPhotoMode in hud-session.js');

@@ -78,6 +78,7 @@ import {
 import { rankCandidates, resolveSelectedAction } from './interactions.js';
 import { districtOf, loadProgress, saveProgress } from './journal.js';
 import { buildLangNodes, renderTextWithLang, segmentText } from './lang.js';
+import { createSingleFlightLoader } from './lazy-loader.js';
 import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
@@ -870,38 +871,30 @@ export function createHudSession(bridge) {
   let photoCapturing = false;
   let photoTimerEnabled = false;
   let photoZoomFov = PHOTO_FOV_DEFAULT;
-  let photoModulePromise = null;
   let photoStyleLoaded = false;
-  let photoStylePromise = null;
   let pendingPhotoOpen = null;
   let photoCountdownTimer = null;
   let photoCaptureToken = 0;
   let controlsHelp = null;
-  let controlsHelpPromise = null;
   let pendingControlsHelpOpen = null;
 
-  function loadPhotoModule() {
-    photoModulePromise ??= import('./photo.js').catch((error) => {
-      photoModulePromise = null;
-      throw error;
-    });
-    return photoModulePromise;
-  }
+  const loadPhotoModule = createSingleFlightLoader(() => import('./photo.js'), {
+    rethrow: true,
+  });
 
-  function loadPhotoStyle() {
-    if (photoStyleLoaded) return Promise.resolve();
-    photoStylePromise ??= import('./photo-mode.css')
-      .then(() => {
+  const loadPhotoStyle = createSingleFlightLoader(
+    () =>
+      import('./photo-mode.css').then(() => {
         photoStyleLoaded = true;
-      })
-      .catch((error) => {
-        photoStylePromise = null;
+      }),
+    {
+      fallback: undefined,
+      onError(error) {
         console.error('Could not load photo mode styles:', error);
-      });
-    return photoStylePromise;
-  }
+      },
+    },
+  );
   let wayfinding = null;
-  let wayfindingPromise = null;
   let gymReps = 0;
   let candlesLit = 0;
   let marketSamples = 0;
@@ -911,7 +904,6 @@ export function createHudSession(bridge) {
   let resumeToken = null;
 
   let hudRoomController = null;
-  let hudRoomInitPromise = null;
 
   let rosterRefreshTimer = null;
   let lastRosterRefresh = 0;
@@ -938,35 +930,27 @@ export function createHudSession(bridge) {
   ]);
   let clickToMoveMod = null;
   let clickToMove = null;
-  let clickToMovePromise = null;
   let lastGroundClick = null;
   let lastHoverPickAt = 0;
 
-  function ensureClickToMove() {
-    if (clickToMove) return Promise.resolve(clickToMove);
-    if (!clickToMovePromise) {
-      clickToMovePromise = import('./click-to-move.js')
-        .then((mod) => {
-          clickToMoveMod = mod;
-          clickToMove = mod.createClickToMoveController({
-            floorAt,
-            canStand,
-            moveFloor,
-            resolveSlidingStep,
-            getDistrictVersion: () => walks,
-            walkSpeed: WALK_SPEED,
-            runSpeed: RUN_SPEED,
-            angleLerp: mod.lerpAngle,
-          });
-          return clickToMove;
-        })
-        .catch(() => {
-          clickToMovePromise = null;
-          return null;
+  const ensureClickToMove = createSingleFlightLoader(
+    () =>
+      import('./click-to-move.js').then((mod) => {
+        clickToMoveMod = mod;
+        clickToMove = mod.createClickToMoveController({
+          floorAt,
+          canStand,
+          moveFloor,
+          resolveSlidingStep,
+          getDistrictVersion: () => walks,
+          walkSpeed: WALK_SPEED,
+          runSpeed: RUN_SPEED,
+          angleLerp: mod.lerpAngle,
         });
-    }
-    return clickToMovePromise;
-  }
+        return clickToMove;
+      }),
+    { fallback: null },
+  );
 
   function syncGroundRing({ hover, blocked } = {}) {
     world?.setGroundRing?.({
@@ -1246,11 +1230,9 @@ export function createHudSession(bridge) {
     renderChatTyping({ announce: false });
   }
 
-  function ensureHudRoomSwitcher() {
-    if (hudRoomController) return Promise.resolve(hudRoomController);
-    if (hudRoomInitPromise) return hudRoomInitPromise;
-    hudRoomInitPromise = import('./hud-room-switcher.js')
-      .then(({ createHudRoomSwitcherController }) => {
+  const ensureHudRoomSwitcher = createSingleFlightLoader(
+    () =>
+      import('./hud-room-switcher.js').then(({ createHudRoomSwitcherController }) => {
         hudRoomController = createHudRoomSwitcherController({
           switcherEl: hudRoomSwitcher,
           summaryEl: hudRoomSummary,
@@ -1280,13 +1262,9 @@ export function createHudSession(bridge) {
           }),
         });
         return hudRoomController;
-      })
-      .catch(() => {
-        hudRoomInitPromise = null;
-        return null;
-      });
-    return hudRoomInitPromise;
-  }
+      }),
+    { fallback: null },
+  );
 
   function updateHudRoomBadge() {
     if (hudRoomController) {
@@ -2914,7 +2892,6 @@ export function createHudSession(bridge) {
   }
 
   let districtMap = null;
-  let districtMapPromise = null;
   let pendingMapOpen = null;
   let mapGeometry = null;
 
@@ -2931,6 +2908,73 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'teleport', ...payload }));
   }
 
+  const loadDistrictMap = createSingleFlightLoader(
+    () =>
+      Promise.all([
+        import('./hud-modal-chrome.css'),
+        import('./district-map-modal.css'),
+        import('./district-map.js'),
+      ]).then(([, , { createDistrictMap, mountDistrictMapModal }]) => {
+        districtMapModal = mountDistrictMapModal(hud);
+        districtMapOverlay.element = districtMapModal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(districtMapModal);
+        }
+        districtMap = createDistrictMap({
+          geometry: mapGeometry,
+          getSelf: () => self,
+          getOthers: () => others,
+          isPeerBlocked: (id) => blockedPeers.has(id),
+          discoveredSpots,
+          triggeredEvents,
+          onOpen: () => {
+            clearInput();
+          },
+          onClose: ({ reason }) => {
+            if (reason === 'pointer') focusWorld();
+          },
+          onWaypointReached: (target) => {
+            showToast(t('toast.waypointReachedTitle'), target.title);
+            announcer.announcePolite(t('wayfinding.arrivedAnnounce', { title: target.title }));
+          },
+          onWaypointChange: (next) => {
+            if (wayfinding) {
+              wayfinding.handleWaypointChange(next);
+            } else if (next) {
+              void ensureWayfinding().then((wf) => wf?.handleWaypointChange(next));
+            }
+          },
+          isFollowingVisitor: (id) => Boolean(wayfinding?.isFollowing(id)),
+          onToggleFollow: (id) => {
+            void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
+          },
+          onTeleport: requestTeleport,
+          announcer,
+        });
+        districtMap.syncProgress();
+        districtMap.syncVisitors();
+        if (self) districtMap.syncSelf();
+        if (pendingMapOpen !== null) {
+          const openOptions = pendingMapOpen;
+          pendingMapOpen = null;
+          if (self) {
+            districtMap.open(openOptions);
+          }
+        }
+        return districtMap;
+      }),
+    {
+      fallback: null,
+      onError(error) {
+        if (pendingMapOpen !== null) {
+          pendingMapOpen = null;
+          if (districtMapModal) districtMapModal.hidden = true;
+        }
+        console.error('Could not load district map:', error);
+      },
+    },
+  );
+
   function ensureDistrictMap() {
     const activeLocale = getLocale();
     if (!hasLocaleData(activeLocale)) {
@@ -2940,73 +2984,7 @@ export function createHudSession(bridge) {
         })
         .catch(() => {});
     }
-    if (districtMap) return Promise.resolve(districtMap);
-    if (!districtMapPromise) {
-      districtMapPromise = Promise.all([
-        import('./hud-modal-chrome.css'),
-        import('./district-map-modal.css'),
-        import('./district-map.js'),
-      ])
-        .then(([, , { createDistrictMap, mountDistrictMapModal }]) => {
-          districtMapModal = mountDistrictMapModal(hud);
-          districtMapOverlay.element = districtMapModal;
-          if (getLocale() !== 'en') {
-            applyStaticLocale(districtMapModal);
-          }
-          districtMap = createDistrictMap({
-            geometry: mapGeometry,
-            getSelf: () => self,
-            getOthers: () => others,
-            isPeerBlocked: (id) => blockedPeers.has(id),
-            discoveredSpots,
-            triggeredEvents,
-            onOpen: () => {
-              clearInput();
-            },
-            onClose: ({ reason }) => {
-              if (reason === 'pointer') focusWorld();
-            },
-            onWaypointReached: (target) => {
-              showToast(t('toast.waypointReachedTitle'), target.title);
-              announcer.announcePolite(t('wayfinding.arrivedAnnounce', { title: target.title }));
-            },
-            onWaypointChange: (next) => {
-              if (wayfinding) {
-                wayfinding.handleWaypointChange(next);
-              } else if (next) {
-                void ensureWayfinding().then((wf) => wf?.handleWaypointChange(next));
-              }
-            },
-            isFollowingVisitor: (id) => Boolean(wayfinding?.isFollowing(id)),
-            onToggleFollow: (id) => {
-              void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
-            },
-            onTeleport: requestTeleport,
-            announcer,
-          });
-          districtMap.syncProgress();
-          districtMap.syncVisitors();
-          if (self) districtMap.syncSelf();
-          if (pendingMapOpen !== null) {
-            const openOptions = pendingMapOpen;
-            pendingMapOpen = null;
-            if (self) {
-              districtMap.open(openOptions);
-            }
-          }
-          return districtMap;
-        })
-        .catch((error) => {
-          districtMapPromise = null;
-          if (pendingMapOpen !== null) {
-            pendingMapOpen = null;
-            if (districtMapModal) districtMapModal.hidden = true;
-          }
-          console.error('Could not load district map:', error);
-          return null;
-        });
-    }
-    return districtMapPromise;
+    return loadDistrictMap();
   }
 
   const lookController = createLookController({
@@ -3208,43 +3186,40 @@ export function createHudSession(bridge) {
     );
   }
 
-  function ensureControlsHelp() {
-    if (controlsHelp) return Promise.resolve(controlsHelp);
-    if (!controlsHelpPromise) {
-      controlsHelpPromise = Promise.all([
+  const ensureControlsHelp = createSingleFlightLoader(
+    () =>
+      Promise.all([
         import('./hud-modal-chrome.css'),
         import('./controls-help-modal.css'),
         import('./controls-help-modal.js'),
-      ])
-        .then(([, , { createControlsHelpModal }]) => {
-          controlsHelp = createControlsHelpModal({
-            container: hud,
-            isOpen: isControlsHelpOpen,
-            onClose: (reason) => overlayManager.close('controls-help', { reason }),
-            wireFocusTrap,
-          });
-          controlsHelpOverlay.element = controlsHelp.modal;
-          if (getLocale() !== 'en') {
-            applyStaticLocale(controlsHelp.modal);
-          }
-          if (pendingControlsHelpOpen !== null) {
-            const { tab } = pendingControlsHelpOpen;
-            pendingControlsHelpOpen = null;
-            controlsHelp.open(tab);
-            controlsHelpToggle.setAttribute('aria-expanded', 'true');
-          }
-          return controlsHelp;
-        })
-        .catch((error) => {
-          controlsHelpPromise = null;
-          pendingControlsHelpOpen = null;
-          controlsHelpToggle.setAttribute('aria-expanded', 'false');
-          console.error('Could not load controls help:', error);
-          return null;
+      ]).then(([, , { createControlsHelpModal }]) => {
+        controlsHelp = createControlsHelpModal({
+          container: hud,
+          isOpen: isControlsHelpOpen,
+          onClose: (reason) => overlayManager.close('controls-help', { reason }),
+          wireFocusTrap,
         });
-    }
-    return controlsHelpPromise;
-  }
+        controlsHelpOverlay.element = controlsHelp.modal;
+        if (getLocale() !== 'en') {
+          applyStaticLocale(controlsHelp.modal);
+        }
+        if (pendingControlsHelpOpen !== null) {
+          const { tab } = pendingControlsHelpOpen;
+          pendingControlsHelpOpen = null;
+          controlsHelp.open(tab);
+          controlsHelpToggle.setAttribute('aria-expanded', 'true');
+        }
+        return controlsHelp;
+      }),
+    {
+      fallback: null,
+      onError(error) {
+        pendingControlsHelpOpen = null;
+        controlsHelpToggle.setAttribute('aria-expanded', 'false');
+        console.error('Could not load controls help:', error);
+      },
+    },
+  );
 
   const controlsHelpOverlay = overlayManager.register('controls-help', {
     element: null,
@@ -3291,55 +3266,52 @@ export function createHudSession(bridge) {
       : localizeRegion(area).location || t('hud.exploringDistrict');
   }
 
-  function ensureWayfinding() {
-    if (wayfinding) return Promise.resolve(wayfinding);
-    if (!wayfindingPromise) {
-      wayfindingPromise = import('./wayfinding.js')
-        .then(({ createWayfindingController }) => {
-          wayfinding = createWayfindingController({
-            getSelf: () => self,
-            getOthers: () => others,
-            blockedPeers,
-            getWorld: () => world,
-            getDistrictMap: () => districtMap,
-            ensureDistrictMap,
-            isPhotoMode: () => photoMode,
-            isRiding: () => Boolean(riding),
-            isSitting: () => sitting,
-            clearSitting: () => {
-              if (sitting) dirty = true;
-              sitting = false;
-              if (self) self.sitting = false;
-              world.setSitting(false);
-            },
-            areaFor,
-            showToast,
-            announcer,
-            requestTeleport,
-            onFollowUIUpdate: () => {
-              for (const [id, row] of rosterRows) {
-                const peer = id === self?.id ? self : others.get(id);
-                if (peer) updateRosterRowVoice(row, peer);
-              }
-            },
-            onAngleChanged: (nextYaw) => {
-              if (self && self.angle !== nextYaw) {
-                self.angle = nextYaw;
-                dirty = true;
-              }
-            },
-            onPlaceUpdate: updatePlace,
-          });
-          return wayfinding;
-        })
-        .catch((error) => {
-          wayfindingPromise = null;
-          console.error('Could not load wayfinding:', error);
-          return null;
+  const ensureWayfinding = createSingleFlightLoader(
+    () =>
+      import('./wayfinding.js').then(({ createWayfindingController }) => {
+        wayfinding = createWayfindingController({
+          getSelf: () => self,
+          getOthers: () => others,
+          blockedPeers,
+          getWorld: () => world,
+          getDistrictMap: () => districtMap,
+          ensureDistrictMap,
+          isPhotoMode: () => photoMode,
+          isRiding: () => Boolean(riding),
+          isSitting: () => sitting,
+          clearSitting: () => {
+            if (sitting) dirty = true;
+            sitting = false;
+            if (self) self.sitting = false;
+            world.setSitting(false);
+          },
+          areaFor,
+          showToast,
+          announcer,
+          requestTeleport,
+          onFollowUIUpdate: () => {
+            for (const [id, row] of rosterRows) {
+              const peer = id === self?.id ? self : others.get(id);
+              if (peer) updateRosterRowVoice(row, peer);
+            }
+          },
+          onAngleChanged: (nextYaw) => {
+            if (self && self.angle !== nextYaw) {
+              self.angle = nextYaw;
+              dirty = true;
+            }
+          },
+          onPlaceUpdate: updatePlace,
         });
-    }
-    return wayfindingPromise;
-  }
+        return wayfinding;
+      }),
+    {
+      fallback: null,
+      onError(error) {
+        console.error('Could not load wayfinding:', error);
+      },
+    },
+  );
 
   function locateVisitor(id) {
     if (wayfinding) {

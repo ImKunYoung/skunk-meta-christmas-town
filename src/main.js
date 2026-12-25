@@ -33,6 +33,7 @@ import {
   toggleLocale,
 } from './i18n-core.js';
 import { renderTextWithLang } from './lang.js';
+import { createSingleFlightLoader } from './lazy-loader.js';
 import { createMotionController, executeTickStep } from './motion.js';
 import { deriveRoomOccupancySnapshot } from './room-occupancy.js';
 import { createWebglNoticeController } from './webgl-notice.js';
@@ -200,7 +201,6 @@ function parseSavedChatAlerts(raw) {
 
 function createLazyCocoAudio() {
   let engine = null;
-  let loadPromise = null;
   let musicVolume = 1;
   let sfxVolume = 1;
   let muted = false;
@@ -219,35 +219,32 @@ function createLazyCocoAudio() {
 
   let selectedOutputDeviceId = '';
 
-  function ensureEngine() {
-    if (engine) return Promise.resolve(engine);
-    if (!loadPromise) {
-      loadPromise = import('./audio.js')
-        .then(({ createCocoAudio }) => {
-          engine = createCocoAudio();
-          engine.setMusicVolume(musicVolume);
-          engine.setSfxVolume(sfxVolume);
-          if (selectedOutputDeviceId) {
-            void engine.setOutputDevice(selectedOutputDeviceId);
-          }
-          engine.setMuted(muted);
-          engine.onStateChange(notify);
-          if (pendingUnlock && !muted && !suspended) {
-            engine.unlock();
-          }
-          notify();
-          return engine;
-        })
-        .catch((error) => {
-          loadPromise = null;
-          pendingUnlock = false;
-          console.error('Could not load audio engine:', error);
-          notify();
-          return null;
-        });
-    }
-    return loadPromise;
-  }
+  const ensureEngine = createSingleFlightLoader(
+    () =>
+      import('./audio.js').then(({ createCocoAudio }) => {
+        engine = createCocoAudio();
+        engine.setMusicVolume(musicVolume);
+        engine.setSfxVolume(sfxVolume);
+        if (selectedOutputDeviceId) {
+          void engine.setOutputDevice(selectedOutputDeviceId);
+        }
+        engine.setMuted(muted);
+        engine.onStateChange(notify);
+        if (pendingUnlock && !muted && !suspended) {
+          engine.unlock();
+        }
+        notify();
+        return engine;
+      }),
+    {
+      fallback: null,
+      onError(error) {
+        pendingUnlock = false;
+        console.error('Could not load audio engine:', error);
+        notify();
+      },
+    },
+  );
 
   return {
     unlock() {
@@ -344,7 +341,7 @@ function createLazyCocoAudio() {
       return () => stateListeners.delete(fn);
     },
     whenPendingLoad() {
-      return loadPromise ?? Promise.resolve(engine);
+      return ensureEngine.peek() ?? Promise.resolve(engine);
     },
     get supportsOutputDevice() {
       return engine ? engine.supportsOutputDevice : supportsAudioOutputSelection();
@@ -379,7 +376,7 @@ let savedAudioProcessing = {
   autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
 };
 let voiceMuted = false;
-let voiceModulePromise = null;
+const loadVoiceModule = createSingleFlightLoader(() => import('./voice.js'), { rethrow: true });
 let voiceInitPromise = null;
 let pendingMicToggle = false;
 const savedCameraSettings = loadCameraSettings(getLocalStorage());
@@ -414,7 +411,6 @@ const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
 let hudSession = null;
-let hudSessionPromise = null;
 let joining = false;
 
 function setEntryStatus(key) {
@@ -564,13 +560,10 @@ function findNextOpenOverflowRoom(summary) {
 }
 
 let roomChipReconciler = null;
-let roomChipReconcilerPromise = null;
 
-function ensureRoomChipReconciler() {
-  if (roomChipReconciler) return Promise.resolve(roomChipReconciler);
-  if (roomChipReconcilerPromise) return roomChipReconcilerPromise;
-  roomChipReconcilerPromise = import('./room-switcher.js')
-    .then(({ createRoomChipReconciler }) => {
+const ensureRoomChipReconciler = createSingleFlightLoader(
+  () =>
+    import('./room-switcher.js').then(({ createRoomChipReconciler }) => {
       if (!roomChipReconciler) {
         roomChipReconciler = createRoomChipReconciler({
           roomList,
@@ -581,14 +574,14 @@ function ensureRoomChipReconciler() {
         });
       }
       return roomChipReconciler;
-    })
-    .catch((error) => {
-      roomChipReconcilerPromise = null;
+    }),
+  {
+    fallback: null,
+    onError(error) {
       console.error('Could not load room switcher:', error);
-      return null;
-    });
-  return roomChipReconcilerPromise;
-}
+    },
+  },
+);
 
 function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
@@ -955,27 +948,19 @@ function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
 }
 
 let audioDeviceMonitor = null;
-let audioDeviceMonitorPromise = null;
 
-function ensureAudioDeviceMonitor() {
-  if (audioDeviceMonitor) return Promise.resolve(audioDeviceMonitor);
-  if (!audioDeviceMonitorPromise) {
-    audioDeviceMonitorPromise = import('./audio-device-monitor.js')
-      .then(({ createAudioDeviceMonitor }) => {
-        audioDeviceMonitor = createAudioDeviceMonitor({
-          onDeviceChange: () => {
-            void refreshAudioDevices({ fromDeviceChange: true });
-          },
-        });
-        return audioDeviceMonitor;
-      })
-      .catch(() => {
-        audioDeviceMonitorPromise = null;
-        return null;
+const ensureAudioDeviceMonitor = createSingleFlightLoader(
+  () =>
+    import('./audio-device-monitor.js').then(({ createAudioDeviceMonitor }) => {
+      audioDeviceMonitor = createAudioDeviceMonitor({
+        onDeviceChange: () => {
+          void refreshAudioDevices({ fromDeviceChange: true });
+        },
       });
-  }
-  return audioDeviceMonitorPromise;
-}
+      return audioDeviceMonitor;
+    }),
+  { fallback: null },
+);
 
 async function refreshMicDevices() {
   const activeVoice = voice;
@@ -1220,13 +1205,7 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
     return Promise.resolve(voice);
   }
   if (voiceInitPromise) return voiceInitPromise;
-  if (!voiceModulePromise) {
-    voiceModulePromise = import('./voice.js').catch((error) => {
-      voiceModulePromise = null;
-      throw error;
-    });
-  }
-  const initPromise = Promise.all([voiceModulePromise, cocoAudio.whenPendingLoad()])
+  const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
     .then(([{ createVoice }]) => {
       if (voiceInitPromise !== initPromise) return null;
       if (voice) {
@@ -1338,21 +1317,19 @@ function ensurePrejoinVoice() {
   return initVoiceForConnection(null, { prejoin: true });
 }
 
-function ensureHudSession() {
-  if (hudSession) return Promise.resolve(hudSession);
-  if (hudSessionPromise) return hudSessionPromise;
-  const activeLocale = getLocale();
-  const messageLoads = [loadLocaleMessages('en', 'hud')];
-  if (activeLocale === 'ko') {
-    messageLoads.push(loadLocaleMessages('ko', 'hud'));
-  }
-  hudSessionPromise = Promise.all([
-    import('./hud-session.js'),
-    import('./hud-shell.js'),
-    import('./hud-shell.css'),
-    ...messageLoads,
-  ])
-    .then(([{ createHudSession }, { mountHudShell }]) => {
+const ensureHudSession = createSingleFlightLoader(
+  () => {
+    const activeLocale = getLocale();
+    const messageLoads = [loadLocaleMessages('en', 'hud')];
+    if (activeLocale === 'ko') {
+      messageLoads.push(loadLocaleMessages('ko', 'hud'));
+    }
+    return Promise.all([
+      import('./hud-session.js'),
+      import('./hud-shell.js'),
+      import('./hud-shell.css'),
+      ...messageLoads,
+    ]).then(([{ createHudSession }, { mountHudShell }]) => {
       if (!hudSession) {
         const { hudRoot, photoRoot } = mountHudShell();
         hud = hudRoot;
@@ -1491,14 +1468,15 @@ function ensureHudSession() {
       }
       applyLocale();
       return hudSession;
-    })
-    .catch((error) => {
-      hudSessionPromise = null;
-      console.error('Could not load HUD session:', error);
-      throw error;
     });
-  return hudSessionPromise;
-}
+  },
+  {
+    rethrow: true,
+    onError(error) {
+      console.error('Could not load HUD session:', error);
+    },
+  },
+);
 
 const hudPrewarmer = createHudPrewarmer(() => worldLoaded, ensureHudSession);
 hudPrewarmer.bind(visitorName, entryButton);

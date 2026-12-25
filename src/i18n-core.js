@@ -58,10 +58,10 @@ export function hasLocaleData(locale) {
   return localeData !== null;
 }
 
-function loadLocaleDataPart(part, loader) {
-  if (loadedLocaleDataParts.has(part)) return Promise.resolve(localeData);
-  if (localeDataPartPromises.has(part)) return localeDataPartPromises.get(part);
-  const gen = localeDataResetGen;
+function loadGenerationGuarded({ isLoaded, getValue, inFlight, key, getGen, loader, onResolved }) {
+  if (isLoaded()) return Promise.resolve(getValue());
+  if (inFlight.has(key)) return inFlight.get(key);
+  const gen = getGen();
   let pending;
   try {
     pending = Promise.resolve(loader());
@@ -70,20 +70,34 @@ function loadLocaleDataPart(part, loader) {
   }
   const promise = pending
     .then((mod) => {
-      if (gen === localeDataResetGen) {
-        registerLocaleData(mod, part);
-        localeDataPartPromises.delete(part);
+      if (gen === getGen()) {
+        inFlight.delete(key);
+        onResolved(mod);
       }
-      return localeData;
+      return getValue();
     })
     .catch((error) => {
-      if (gen === localeDataResetGen) {
-        localeDataPartPromises.delete(part);
+      if (gen === getGen()) {
+        inFlight.delete(key);
       }
       throw error;
     });
-  localeDataPartPromises.set(part, promise);
+  inFlight.set(key, promise);
   return promise;
+}
+
+function loadLocaleDataPart(part, loader) {
+  return loadGenerationGuarded({
+    isLoaded: () => loadedLocaleDataParts.has(part),
+    getValue: () => localeData,
+    inFlight: localeDataPartPromises,
+    key: part,
+    getGen: () => localeDataResetGen,
+    loader,
+    onResolved: (mod) => {
+      registerLocaleData(mod, part);
+    },
+  });
 }
 
 export function loadLocaleData(localeOrLoader = currentLocale, loader = null) {
@@ -428,40 +442,24 @@ function extractMessageTable(mod) {
 }
 
 function loadLocaleMessageScope(locale, scope, loader, { notify = true } = {}) {
-  if (hasLocaleMessages(locale, scope)) return Promise.resolve(MESSAGES[locale]);
-  const cacheKey = `${locale}:${scope}`;
-  if (localeMessagesPromises.has(cacheKey)) return localeMessagesPromises.get(cacheKey);
-  const gen = localeMessagesResetGen;
-  let pending;
-  try {
-    pending = Promise.resolve(loader());
-  } catch (error) {
-    return Promise.reject(error);
-  }
-  const promise = pending
-    .then((mod) => {
-      if (gen === localeMessagesResetGen) {
-        const table = extractMessageTable(mod);
-        registerLocaleMessages(locale, table, scope);
-        localeMessagesPromises.delete(cacheKey);
-        if (
-          notify &&
-          (currentLocale === locale ||
-            (locale === 'en' && !hasLocaleMessages(currentLocale, scope)))
-        ) {
-          notifyListeners();
-        }
+  return loadGenerationGuarded({
+    isLoaded: () => hasLocaleMessages(locale, scope),
+    getValue: () => MESSAGES[locale],
+    inFlight: localeMessagesPromises,
+    key: `${locale}:${scope}`,
+    getGen: () => localeMessagesResetGen,
+    loader,
+    onResolved: (mod) => {
+      const table = extractMessageTable(mod);
+      registerLocaleMessages(locale, table, scope);
+      if (
+        notify &&
+        (currentLocale === locale || (locale === 'en' && !hasLocaleMessages(currentLocale, scope)))
+      ) {
+        notifyListeners();
       }
-      return MESSAGES[locale];
-    })
-    .catch((error) => {
-      if (gen === localeMessagesResetGen) {
-        localeMessagesPromises.delete(cacheKey);
-      }
-      throw error;
-    });
-  localeMessagesPromises.set(cacheKey, promise);
-  return promise;
+    },
+  });
 }
 
 export function loadLocaleMessages(
