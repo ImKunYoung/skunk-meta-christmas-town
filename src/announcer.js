@@ -97,3 +97,46 @@ export function createAnnouncer({
     destroy,
   };
 }
+
+export function announceMicTestStatus(
+  announcer,
+  {
+    noteText = '',
+    guideText = '',
+    active = false,
+    pending = false,
+    isTimeout = false,
+    inWorld = false,
+    announce = true,
+  } = {},
+) {
+  if (!announcer) return false;
+  if (!noteText) {
+    announcer.resetKey('mic-test-status');
+    return false;
+  }
+  if (!announce) return false;
+  if (pending || active || isTimeout) {
+    return announcer.announcePolite(noteText, { dedupeKey: 'mic-test-status' });
+  }
+  if (guideText) {
+    if (inWorld) {
+      announcer.resetKey('mic-test-status');
+      return false;
+    }
+    return announcer.announceAssertive(`${noteText} ${guideText}`, {
+      dedupeKey: 'mic-test-status',
+    });
+  }
+  return announcer.announceAssertive(noteText, { dedupeKey: 'mic-test-status' });
+}
+
+export function announceSpeakerStatus(announcer, statusText = '', { announce = true } = {}) {
+  if (!announcer) return false;
+  if (!statusText) {
+    announcer.resetKey('speaker-status');
+    return false;
+  }
+  if (!announce) return false;
+  return announcer.announcePolite(statusText, { dedupeKey: 'speaker-status' });
+}

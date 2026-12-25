@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createAnnouncer } from '../src/announcer.js';
+import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from '../src/announcer.js';
 
 function createFrameQueue() {
   let nextId = 1;
@@ -302,5 +302,222 @@ test('src/hud-session.js syncs #chat-input aria-label and announces DM transitio
   assert.match(
     hudSrc,
     /event\.key === 'Escape' && document\.activeElement === chatInput && chatTarget\) \{\s*event\.preventDefault\(\);\s*clearChatTarget\(\{ announce: true \}\);/,
+  );
+});
+
+test('index.html removes inline live-region roles from the five hidden audio status notes while keeping hidden intact', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+  for (const id of [
+    'arrival-mic-test-status',
+    'arrival-mic-recovery-note',
+    'arrival-speaker-status',
+    'mic-test-status',
+    'speaker-status',
+  ]) {
+    const tagMatch = html.match(new RegExp(`<p\\b[^>]*\\bid="${id}"[^>]*>`));
+    assert.ok(tagMatch, `Expected <p id="${id}"> in index.html`);
+    assert.match(tagMatch[0], /\bhidden\b/, `#${id} must keep the hidden attribute`);
+    assert.doesNotMatch(
+      tagMatch[0],
+      /\brole="(status|alert)"/,
+      `#${id} must not declare role="status" or role="alert"`,
+    );
+    assert.doesNotMatch(tagMatch[0], /\baria-live=/, `#${id} must not declare aria-live`);
+  }
+});
+
+test('announceMicTestStatus routes pending, active, timeout, and errors through shared announcer with dedupe and reset', () => {
+  const politeEl = { textContent: '' };
+  const assertiveEl = { textContent: '' };
+  const frames = createFrameQueue();
+  const announcer = createAnnouncer({
+    politeEl,
+    assertiveEl,
+    scheduleFrame: frames.scheduleFrame,
+    cancelFrame: frames.cancelFrame,
+  });
+
+  // Pending -> polite
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Checking microphone…',
+      pending: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Checking microphone…');
+
+  // Active -> polite
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Testing mic — speak to check level.',
+      active: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Testing mic — speak to check level.');
+
+  // 10-second timeout -> polite (works in both arrival and in-world views)
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Mic test ended after 10 seconds.',
+      isTimeout: true,
+      inWorld: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Mic test ended after 10 seconds.');
+
+  // Duplicate timeout without clearing is deduplicated
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Mic test ended after 10 seconds.',
+      isTimeout: true,
+      inWorld: true,
+    }),
+    false,
+  );
+
+  // Locale switch ({ announce: false }) suppresses announcements
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: '10초가 지나 마이크 테스트가 종료되었습니다.',
+      isTimeout: true,
+      announce: false,
+    }),
+    false,
+  );
+  assert.equal(frames.pendingCount(), 0);
+
+  // Clearing status resets dedupeKey so identical notice re-announces next time
+  assert.equal(announceMicTestStatus(announcer, { noteText: '', announce: false }), false);
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Mic test ended after 10 seconds.',
+      isTimeout: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Mic test ended after 10 seconds.');
+
+  // Pre-join recoverable error combines error + recovery guide via assertive channel
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'No microphone found.',
+      guideText: 'Connect a microphone and try again.',
+      inWorld: false,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(assertiveEl.textContent, 'No microphone found. Connect a microphone and try again.');
+
+  // In-world recoverable error defers to showMicRecoveryCard (no duplicate speech) and resets key
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Checking microphone…',
+      pending: true,
+      inWorld: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'No microphone found.',
+      guideText: 'Connect a microphone and try again.',
+      inWorld: true,
+    }),
+    false,
+  );
+  assert.equal(frames.pendingCount(), 0);
+
+  // Retrying after in-world recoverable error re-announces pending state
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Checking microphone…',
+      pending: true,
+      inWorld: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(politeEl.textContent, 'Checking microphone…');
+
+  // Non-recoverable error announces assertively even when in-world
+  assert.equal(
+    announceMicTestStatus(announcer, {
+      noteText: 'Unexpected microphone error.',
+      inWorld: true,
+    }),
+    true,
+  );
+  frames.flushAll();
+  assert.equal(assertiveEl.textContent, 'Unexpected microphone error.');
+});
+
+test('announceSpeakerStatus announces fallback politely, suppresses on announce:false, and resets on clear', () => {
+  const politeEl = { textContent: '' };
+  const frames = createFrameQueue();
+  const announcer = createAnnouncer({
+    politeEl,
+    scheduleFrame: frames.scheduleFrame,
+    cancelFrame: frames.cancelFrame,
+  });
+
+  const fallbackText = 'Selected speaker unavailable; switched to default output.';
+  assert.equal(announceSpeakerStatus(announcer, fallbackText), true);
+  frames.flushAll();
+  assert.equal(politeEl.textContent, fallbackText);
+
+  // Identical repeat is deduplicated
+  assert.equal(announceSpeakerStatus(announcer, fallbackText), false);
+
+  // Locale re-render suppresses announcement
+  assert.equal(
+    announceSpeakerStatus(announcer, '선택한 스피커를 사용할 수 없어 기본 출력으로 전환했습니다.', {
+      announce: false,
+    }),
+    false,
+  );
+  assert.equal(frames.pendingCount(), 0);
+
+  // Clearing resets dedupeKey so a subsequent fallback re-announces
+  assert.equal(announceSpeakerStatus(announcer, '', { announce: false }), false);
+  assert.equal(announceSpeakerStatus(announcer, fallbackText), true);
+  frames.flushAll();
+  assert.equal(politeEl.textContent, fallbackText);
+});
+
+test('src/main.js and src/hud-session.js wire renderMicTestUI and renderSpeakerStatus with { announce } suppression on locale/boot/reset', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  assert.match(mainSrc, /function renderMicTestUI\(\{ announce = true \} = \{\}\)/);
+  assert.match(mainSrc, /function renderSpeakerStatus\(\{ announce = true \} = \{\}\)/);
+  assert.match(mainSrc, /announceMicTestStatus\(announcer,\s*\{[\s\S]*?isTimeout[\s\S]*?announce/);
+  assert.match(mainSrc, /announceSpeakerStatus\(announcer,\s*statusText,\s*\{\s*announce\s*\}\)/);
+
+  // Locale re-render suppresses announcements
+  const localeFn = mainSrc.match(/function applyLocale\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(localeFn, 'Expected applyLocale() in src/main.js');
+  assert.match(localeFn[0], /renderMicTestUI\(\{ announce: false \}\);/);
+  assert.match(localeFn[0], /renderSpeakerStatus\(\{ announce: false \}\);/);
+
+  // Initial boot suppresses announcements
+  assert.match(
+    mainSrc,
+    /void refreshOutputDevices\(\);\s*renderMicTestUI\(\{ announce: false \}\);\s*renderSpeakerStatus\(\{ announce: false \}\);/,
+  );
+
+  // returnToLanding state reset suppresses announcements
+  assert.match(
+    hudSrc,
+    /renderMicLevel\(0, \{ force: true \}\);\s*renderMicTestUI\(\{ announce: false \}\);\s*renderSpeakerStatus\(\{ announce: false \}\);/,
   );
 });

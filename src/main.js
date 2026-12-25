@@ -10,7 +10,7 @@ import {
   normalizeRoomId,
   parseRoomSearch,
 } from '../shared/rooms.js';
-import { createAnnouncer } from './announcer.js';
+import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { createAudioDeviceMonitor } from './audio-device-monitor.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
@@ -459,8 +459,8 @@ function applyLocale() {
   if (arrivalSpeakerDeviceSelect?.options[0]?.value === '') {
     arrivalSpeakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
   }
-  renderMicTestUI();
-  renderSpeakerStatus();
+  renderMicTestUI({ announce: false });
+  renderSpeakerStatus({ announce: false });
   renderArrivalJoinMuteUI();
   const speakerTestText =
     arrivalSpeakerTestButton?.dataset.state === 'playing'
@@ -804,12 +804,16 @@ function renderMicLevel(level, options) {
   hudSession?.renderMicLevel?.(level, options);
 }
 
-function renderMicTestUI() {
+function renderMicTestUI({ announce = true } = {}) {
   const active = micTestState === 'on';
   const pending = micTestState === 'pending';
   const noteText = micTestMessageKey
     ? t(micTestMessageKey)
     : micTestMessage || (pending ? t('hud.micTestPending') : active ? t('hud.micTestActive') : '');
+  const isTimeout = micTestMessageKey === 'hud.micTestTimedOut';
+  const guideKey =
+    !active && !pending && micTestMessageKey ? MIC_RECOVERY_GUIDES[micTestMessageKey] : null;
+  const guideText = guideKey ? t(guideKey) : '';
   if (arrivalMicTestToggle) {
     syncToggleButton(arrivalMicTestToggle, {
       pressed: active,
@@ -820,13 +824,7 @@ function renderMicTestUI() {
       describedBy: noteText ? 'arrival-mic-test-status' : null,
     });
   }
-  const tone = active
-    ? 'active'
-    : pending
-      ? 'warning'
-      : micTestMessageKey === 'hud.micTestTimedOut'
-        ? null
-        : 'error';
+  const tone = active ? 'active' : pending ? 'warning' : isTimeout ? null : 'error';
   if (arrivalMicTestStatus) {
     if (!noteText) {
       arrivalMicTestStatus.hidden = true;
@@ -840,32 +838,41 @@ function renderMicTestUI() {
     }
   }
   if (arrivalMicRecoveryNote) {
-    const guideKey =
-      !active && !pending && micTestMessageKey ? MIC_RECOVERY_GUIDES[micTestMessageKey] : null;
-    if (guideKey) {
+    if (guideText) {
       arrivalMicRecoveryNote.hidden = false;
-      arrivalMicRecoveryNote.textContent = t(guideKey);
+      arrivalMicRecoveryNote.textContent = guideText;
     } else {
       arrivalMicRecoveryNote.hidden = true;
       arrivalMicRecoveryNote.textContent = '';
     }
   }
   hudSession?.renderHudMicTestUI?.({ active, pending, noteText, tone });
+  announceMicTestStatus(announcer, {
+    noteText,
+    guideText,
+    active,
+    pending,
+    isTimeout,
+    inWorld: Boolean(hudSession?.hasSelf?.()),
+    announce,
+  });
 }
 
-function renderSpeakerStatus() {
+function renderSpeakerStatus({ announce = true } = {}) {
+  const statusText = speakerStatusKey ? t(speakerStatusKey) : '';
   if (arrivalSpeakerStatus) {
-    if (!speakerStatusKey) {
+    if (!statusText) {
       arrivalSpeakerStatus.hidden = true;
       arrivalSpeakerStatus.textContent = '';
       delete arrivalSpeakerStatus.dataset.tone;
     } else {
       arrivalSpeakerStatus.hidden = false;
       arrivalSpeakerStatus.dataset.tone = 'warning';
-      arrivalSpeakerStatus.textContent = t(speakerStatusKey);
+      arrivalSpeakerStatus.textContent = statusText;
     }
   }
   hudSession?.renderHudSpeakerStatus?.();
+  announceSpeakerStatus(announcer, statusText, { announce });
 }
 
 async function applyOutputDevice(deviceId, { notifyFallback = true } = {}) {
@@ -1079,8 +1086,8 @@ if (savedSpeakerDeviceId) {
 }
 if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
 void refreshOutputDevices();
-renderMicTestUI();
-renderSpeakerStatus();
+renderMicTestUI({ announce: false });
+renderSpeakerStatus({ announce: false });
 renderArrivalJoinMuteUI();
 
 function updateMotionButton() {
@@ -1185,7 +1192,7 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
             if (micTestMessageKey === 'voice.denied') {
               micTestMessage = '';
               micTestMessageKey = null;
-              renderMicTestUI();
+              renderMicTestUI({ announce: false });
               cleared = true;
             }
             if (cleared) {
@@ -1413,7 +1420,7 @@ get('join-form').addEventListener('submit', async (event) => {
   if (micTestMessage || micTestMessageKey) {
     micTestMessage = '';
     micTestMessageKey = null;
-    renderMicTestUI();
+    renderMicTestUI({ announce: false });
     hudSession?.renderMicStatus?.();
   }
   cocoAudio.unlock();

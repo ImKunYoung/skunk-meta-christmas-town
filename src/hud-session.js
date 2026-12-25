@@ -1463,7 +1463,7 @@ export function createHudSession(bridge) {
     if (!micRecovery.hidden) micRecovery.hidden = true;
   }
 
-  function showMicRecoveryCard(messageKey, message, source) {
+  function showMicRecoveryCard(messageKey, message, source, { announce = true } = {}) {
     const guideKey = MIC_RECOVERY_GUIDES[messageKey];
     const steps = t(guideKey);
     setMicStatusText(null, '');
@@ -1477,7 +1477,7 @@ export function createHudSession(bridge) {
     micRecovery.dataset.reason = messageKey.slice('voice.'.length);
     micRecoverySource = source;
     micRecovery.hidden = false;
-    announcer.announceAssertive(`${message} ${steps}`, { dedupeKey: 'mic-status' });
+    if (announce) announcer.announceAssertive(`${message} ${steps}`, { dedupeKey: 'mic-status' });
     syncMicDescribedBy();
   }
 
@@ -1502,7 +1502,7 @@ export function createHudSession(bridge) {
     const activeMicMessage = micMessageKey ? t(micMessageKey) : micMessage;
     if (activeMicMessage) {
       if (micMessageKey && MIC_RECOVERY_GUIDES[micMessageKey]) {
-        showMicRecoveryCard(micMessageKey, activeMicMessage, 'live');
+        showMicRecoveryCard(micMessageKey, activeMicMessage, 'live', { announce });
         return;
       }
       hideMicRecovery();
@@ -1513,7 +1513,7 @@ export function createHudSession(bridge) {
     }
     const testMessageKey = getMicTestMessageKey();
     if (self && testMessageKey && MIC_RECOVERY_GUIDES[testMessageKey]) {
-      showMicRecoveryCard(testMessageKey, t(testMessageKey), 'test');
+      showMicRecoveryCard(testMessageKey, t(testMessageKey), 'test', { announce });
       return;
     }
     hideMicRecovery();
@@ -5030,8 +5030,8 @@ export function createHudSession(bridge) {
     setMicTestMessageKey(null);
     setSpeakerStatusKey(null);
     renderMicLevel(0, { force: true });
-    renderMicTestUI();
-    renderSpeakerStatus();
+    renderMicTestUI({ announce: false });
+    renderSpeakerStatus({ announce: false });
     renderArrivalJoinMuteUI();
     syncVolumeControls();
     quietMode = false;
@@ -5478,7 +5478,7 @@ export function createHudSession(bridge) {
     if (testMessageKey && MIC_RECOVERY_GUIDES[testMessageKey]) {
       setMicTestMessage('');
       setMicTestMessageKey(null);
-      renderMicTestUI();
+      renderMicTestUI({ announce: false });
     }
     renderMicStatus();
     releaseHudFocus(event);

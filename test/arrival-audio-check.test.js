@@ -47,11 +47,25 @@ test('arrival screen places #join-form ahead of #room-panel and collapsible #arr
     drawerHtml,
     /id="arrival-mic-level-meter"[^>]*role="meter"[^>]*aria-valuemin="0"[^>]*aria-valuemax="100"/,
   );
-  assert.match(drawerHtml, /id="arrival-mic-test-status"[^>]*role="status"[^>]*aria-live="polite"/);
-  assert.match(
-    drawerHtml,
-    /id="arrival-mic-recovery-note"[^>]*role="status"[^>]*aria-live="polite"/,
-  );
+  for (const id of [
+    'arrival-mic-test-status',
+    'arrival-mic-recovery-note',
+    'arrival-speaker-status',
+  ]) {
+    const tagMatch = drawerHtml.match(new RegExp(`<p\\b[^>]*\\bid="${id}"[^>]*>`));
+    assert.ok(tagMatch, `expected <p id="${id}"> inside #arrival-audio-check`);
+    assert.match(tagMatch[0], /\bhidden\b/, `#${id} must remain hidden when idle`);
+    assert.doesNotMatch(
+      tagMatch[0],
+      /\brole="(status|alert)"/,
+      `#${id} must not declare an inline live-region role`,
+    );
+    assert.doesNotMatch(
+      tagMatch[0],
+      /\baria-live=/,
+      `#${id} must route announcements through the shared announcer instead of inline aria-live`,
+    );
+  }
   assert.match(drawerHtml, /id="arrival-mic-mode"/);
   assert.match(
     drawerHtml,
@@ -60,7 +74,6 @@ test('arrival screen places #join-form ahead of #room-panel and collapsible #arr
   assert.match(drawerHtml, /id="arrival-speaker-device"/);
   assert.match(drawerHtml, /id="arrival-speaker-test"/);
   assert.match(drawerHtml, /id="arrival-speaker-unsupported"/);
-  assert.match(drawerHtml, /id="arrival-speaker-status"[^>]*role="status"[^>]*aria-live="polite"/);
 });
 
 test('arrival audio check EN and KO i18n keys exist and match expectations', () => {
