@@ -351,6 +351,7 @@ export const MESSAGES_KO_HUD = {
   'photo.timer': '3초 타이머',
   'photo.timerAria': '3초 타이머, 3초 카운트다운 촬영 전환',
   'photo.zoom': '줌',
+  'photo.thirdPerson': '3인칭',
   'photo.copy': '복사',
   'photo.copyAria': '복사, 사진을 클립보드에 복사',
   'photo.selfieOrbit': '셀피 회전',

@@ -418,7 +418,7 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
     },
     {
       name: '#photo-view-label',
-      re: /<span[^>]*id="photo-view-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
+      re: /<span[^>]*id="photo-view-label"[^>]*data-i18n="photo\.thirdPerson"/,
     },
     { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
     {

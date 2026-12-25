@@ -574,18 +574,18 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
     });
   }
 
-  // Enter Photo Mode, set a custom zoom FOV, and verify halo hides in Photo Mode.
+  // Enter Photo Mode, set a custom zoom magnification (1.85x -> 40° FOV), and verify halo hides in Photo Mode.
   await clickFast(page.locator('#audio-settings > summary'));
   await clickFast(page.locator('#settings-photo-toggle'));
   await page.locator('#photo-bar').waitFor({ state: 'visible', timeout: 20_000 });
   await page.evaluate(() => {
     const zoom = document.querySelector('#photo-zoom');
-    zoom.value = '40';
+    zoom.value = '1.85';
     zoom.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await page.waitForFunction(
     () =>
-      document.querySelector('#photo-zoom-value')?.textContent?.trim() === '40°' &&
+      document.querySelector('#photo-zoom-value')?.textContent?.trim() === '1.85x' &&
       document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === false,
     null,
     { polling: 100, timeout: 15_000 },
@@ -612,8 +612,8 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
     false,
     'Photo Mode must stay active across reconnect',
   );
-  assert.equal(afterReconnect.zoomValue, '40', 'Photo zoom slider must preserve custom FOV');
-  assert.equal(afterReconnect.zoomLabel, '40°', 'Photo zoom label must preserve custom FOV');
+  assert.equal(afterReconnect.zoomValue, '1.85', 'Photo zoom slider must preserve custom zoom');
+  assert.equal(afterReconnect.zoomLabel, '1.85x', 'Photo zoom label must preserve custom zoom');
   assert.equal(
     afterReconnect.haloVisible,
     false,

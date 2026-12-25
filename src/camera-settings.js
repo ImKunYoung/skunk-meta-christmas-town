@@ -20,6 +20,17 @@ export const WHEEL_PAGE_HEIGHT_PX = 480;
 export const CAMERA_ZOOM_STEP_PER_PX = 0.0045;
 export const PINCH_ZOOM_DELTA_SCALE = 4;
 
+export {
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
+  PHOTO_ZOOM_DEFAULT,
+  PHOTO_ZOOM_MAX,
+  PHOTO_ZOOM_MIN,
+  PHOTO_ZOOM_STEP,
+  photoZoomToFov,
+} from './photo-zoom.js';
+
 export const PHOTO_FOV_MIN = 30;
 export const PHOTO_FOV_MAX = 85;
 export const PHOTO_FOV_DEFAULT = 65;

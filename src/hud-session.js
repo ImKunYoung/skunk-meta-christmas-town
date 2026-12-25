@@ -78,6 +78,7 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
+import { formatPhotoZoom, fovToPhotoZoom, photoZoomToFov } from './photo-zoom.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -1656,7 +1657,7 @@ export function createHudSession(bridge) {
     }
     syncToggleButton(photoViewToggle, {
       pressed: isThird,
-      label,
+      label: t('photo.thirdPerson'),
       labelEl: photoViewLabel,
       title,
       ariaLabel: null,
@@ -1669,9 +1670,10 @@ export function createHudSession(bridge) {
   function syncPhotoZoomUI(fov = photoZoomFov) {
     const clamped = clampPhotoFov(fov);
     photoZoomFov = clamped;
-    const label = `${clamped}°`;
+    const zoom = fovToPhotoZoom(clamped);
+    const label = formatPhotoZoom(zoom);
     if (photoZoom) {
-      photoZoom.value = String(clamped);
+      photoZoom.value = String(zoom);
       photoZoom.setAttribute('aria-valuetext', label);
     }
     if (photoZoomValue) {
@@ -5891,9 +5893,8 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   });
   photoZoom?.addEventListener('input', () => {
-    const nextFov = world
-      ? world.setPhotoFov(Number(photoZoom.value))
-      : clampPhotoFov(photoZoom.value);
+    const targetFov = photoZoomToFov(Number(photoZoom.value));
+    const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
     syncPhotoZoomUI(nextFov);
   });
   photoCopy?.addEventListener('click', (event) => {

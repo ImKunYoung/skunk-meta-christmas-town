@@ -6,12 +6,20 @@ import { createNavigation } from '../shared/navigation-core.js';
 import { createCharacter } from '../src/character.js';
 import {
   clampPhotoFov,
+  clampPhotoZoom,
   copyOrDownloadPhotoBlob,
   createPhotoCountdown,
   formatPhotoFilename,
+  formatPhotoZoom,
+  fovToPhotoZoom,
   PHOTO_FOV_DEFAULT,
   PHOTO_FOV_MAX,
   PHOTO_FOV_MIN,
+  PHOTO_ZOOM_DEFAULT,
+  PHOTO_ZOOM_MAX,
+  PHOTO_ZOOM_MIN,
+  PHOTO_ZOOM_STEP,
+  photoZoomToFov,
 } from '../src/photo.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
@@ -225,6 +233,113 @@ test('clampPhotoFov clamps values to [30, 85] and world/main reset FOV on Photo 
     hudSrc,
     /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?if\s*\(!photoMode\)\s*\{[\s\S]*?world\?\.resetPhotoFov\?\.\(\)/,
     'photoModeController onStateChange must call world.resetPhotoFov() when Photo Mode closes',
+  );
+});
+
+test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with clamping and round-trip stability', async () => {
+  assert.equal(PHOTO_ZOOM_MIN, 0.8);
+  assert.equal(PHOTO_ZOOM_MAX, 2.2);
+  assert.equal(PHOTO_ZOOM_DEFAULT, 1.0);
+  assert.equal(PHOTO_ZOOM_STEP, 0.05);
+
+  // Clamping and invalid inputs
+  assert.equal(clampPhotoZoom(0.2), PHOTO_ZOOM_MIN);
+  assert.equal(clampPhotoZoom(0.8), 0.8);
+  assert.equal(clampPhotoZoom(1.0), 1.0);
+  assert.equal(clampPhotoZoom(2.2), 2.2);
+  assert.equal(clampPhotoZoom(5.0), PHOTO_ZOOM_MAX);
+  assert.equal(clampPhotoZoom(Number.NaN), PHOTO_ZOOM_DEFAULT);
+  assert.equal(clampPhotoZoom('invalid'), PHOTO_ZOOM_DEFAULT);
+  assert.equal(clampPhotoZoom(null), PHOTO_ZOOM_DEFAULT);
+  assert.equal(clampPhotoZoom(''), PHOTO_ZOOM_DEFAULT);
+
+  // Endpoints and default anchor
+  assert.equal(photoZoomToFov(0.8), 85);
+  assert.equal(photoZoomToFov(1.0), 65);
+  assert.equal(photoZoomToFov(2.2), 30);
+  assert.equal(photoZoomToFov(0.1), 85);
+  assert.equal(photoZoomToFov(9.9), 30);
+  assert.equal(photoZoomToFov(Number.NaN), 65);
+
+  assert.equal(fovToPhotoZoom(85), 0.8);
+  assert.equal(fovToPhotoZoom(65), 1.0);
+  assert.equal(fovToPhotoZoom(30), 2.2);
+  assert.equal(fovToPhotoZoom(120), 0.8);
+  assert.equal(fovToPhotoZoom(10), 2.2);
+  assert.equal(fovToPhotoZoom(Number.NaN), 1.0);
+
+  // Round-trip default stability
+  assert.equal(fovToPhotoZoom(photoZoomToFov(PHOTO_ZOOM_DEFAULT)), PHOTO_ZOOM_DEFAULT);
+  assert.equal(photoZoomToFov(fovToPhotoZoom(PHOTO_FOV_DEFAULT)), PHOTO_FOV_DEFAULT);
+
+  // Every 0.05x slider step strictly decreases FOV (zooms in) and round-trips cleanly
+  let prevFov = Infinity;
+  for (let steps = 16; steps <= 44; steps += 1) {
+    const zoom = Math.round(steps * 5) / 100;
+    const fov = photoZoomToFov(zoom);
+    assert.ok(fov < prevFov, `Increasing zoom to ${zoom}x must narrow FOV (${fov}° < ${prevFov}°)`);
+    assert.equal(
+      fovToPhotoZoom(fov),
+      zoom,
+      `Step ${zoom}x -> ${fov}° must round-trip back to ${zoom}x`,
+    );
+    prevFov = fov;
+  }
+
+  // Formatting
+  assert.equal(formatPhotoZoom(0.8), '0.8x');
+  assert.equal(formatPhotoZoom(0.85), '0.85x');
+  assert.equal(formatPhotoZoom(1.0), '1.0x');
+  assert.equal(formatPhotoZoom(1.05), '1.05x');
+  assert.equal(formatPhotoZoom(1.85), '1.85x');
+  assert.equal(formatPhotoZoom(2.2), '2.2x');
+  assert.equal(formatPhotoZoom(Number.NaN), '1.0x');
+
+  // Verify markup, session wiring, and mobile ergonomics CSS
+  const [hudShellSrc, hudSessionSrc, photoCss] = await Promise.all([
+    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
+  ]);
+  assert.match(
+    hudShellSrc,
+    /id="photo-zoom"[^>]*min="0\.8"[^>]*max="2\.2"[^>]*step="0\.05"[^>]*value="1\.0"[^>]*aria-valuetext="1\.0x"/,
+    '#photo-zoom must use magnification bounds 0.8..2.2 step 0.05 default 1.0',
+  );
+  assert.match(
+    hudShellSrc,
+    /id="photo-zoom-value"[^>]*>1\.0x</,
+    '#photo-zoom-value must default to 1.0x',
+  );
+  assert.match(
+    hudShellSrc,
+    /id="photo-view-label"[^>]*data-i18n="photo\.thirdPerson">3rd person</,
+    '#photo-view-label must use concise photo.thirdPerson label',
+  );
+  assert.match(
+    hudSessionSrc,
+    /photoZoom\?\.addEventListener\('input'[\s\S]*?photoZoomToFov\(Number\(photoZoom\.value\)\)[\s\S]*?world\.setPhotoFov/,
+    'photoZoom input handler must convert magnification to FOV degrees before calling world.setPhotoFov',
+  );
+  assert.match(
+    photoCss,
+    /\.photo-zoom-slider\s*\{[^}]*height:\s*44px/,
+    '.photo-zoom-slider must have a 44px vertical touch target',
+  );
+  assert.match(
+    photoCss,
+    /\.photo-zoom-slider::-webkit-slider-runnable-track\s*\{[^}]*height:\s*6px/,
+    '.photo-zoom-slider track must be 6px tall',
+  );
+  assert.match(
+    photoCss,
+    /\.photo-zoom-slider::-webkit-slider-thumb\s*\{[^}]*width:\s*20px;\s*height:\s*20px/,
+    '.photo-zoom-slider thumb must be 20px',
+  );
+  assert.match(
+    photoCss,
+    /@media \(max-width: 520px\)\s*\{[\s\S]*?\.photo-btn\s*\{[^}]*white-space:\s*nowrap/,
+    'Mobile 520px .photo-btn rule must prevent label wrapping',
   );
 });
 

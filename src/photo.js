@@ -1,8 +1,16 @@
 export {
   clampPhotoFov,
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
   PHOTO_FOV_DEFAULT,
   PHOTO_FOV_MAX,
   PHOTO_FOV_MIN,
+  PHOTO_ZOOM_DEFAULT,
+  PHOTO_ZOOM_MAX,
+  PHOTO_ZOOM_MIN,
+  PHOTO_ZOOM_STEP,
+  photoZoomToFov,
 } from './camera-settings.js';
 
 const PHOTO_TIMER_SECONDS = 3;
