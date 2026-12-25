@@ -17,6 +17,7 @@ import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
+import { createHudPrewarmer } from './hud-prewarm.js';
 import {
   getLocale,
   hasLocaleData,
@@ -414,29 +415,20 @@ let appliedHudStaticLocale = 'en';
 
 function applyStaticLocale(root = document) {
   if (!root) return;
-  if (root !== document && typeof root.matches === 'function') {
-    if (root.dataset?.i18n) root.textContent = t(root.dataset.i18n);
-    if (root.dataset?.i18nHtml) root.innerHTML = t(root.dataset.i18nHtml);
-    if (root.dataset?.i18nPlaceholder) root.placeholder = t(root.dataset.i18nPlaceholder);
-    if (root.dataset?.i18nAriaLabel) {
-      root.setAttribute('aria-label', t(root.dataset.i18nAriaLabel));
-    }
-    if (root.dataset?.i18nTitle) root.title = t(root.dataset.i18nTitle);
-  }
-  for (const el of root.querySelectorAll('[data-i18n]')) {
-    el.textContent = t(el.dataset.i18n);
-  }
-  for (const el of root.querySelectorAll('[data-i18n-html]')) {
-    el.innerHTML = t(el.dataset.i18nHtml);
-  }
-  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) {
-    el.placeholder = t(el.dataset.i18nPlaceholder);
-  }
-  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) {
-    el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
-  }
-  for (const el of root.querySelectorAll('[data-i18n-title]')) {
-    el.title = t(el.dataset.i18nTitle);
+  const apply = (el) => {
+    const d = el.dataset;
+    if (!d) return;
+    if (d.i18n) el.textContent = t(d.i18n);
+    if (d.i18nHtml) el.innerHTML = t(d.i18nHtml);
+    if (d.i18nPlaceholder) el.placeholder = t(d.i18nPlaceholder);
+    if (d.i18nAriaLabel) el.setAttribute('aria-label', t(d.i18nAriaLabel));
+    if (d.i18nTitle) el.title = t(d.i18nTitle);
+  };
+  if (root !== document && typeof root.matches === 'function') apply(root);
+  for (const el of root.querySelectorAll(
+    '[data-i18n],[data-i18n-html],[data-i18n-placeholder],[data-i18n-aria-label],[data-i18n-title]',
+  )) {
+    apply(el);
   }
 }
 
@@ -1399,6 +1391,9 @@ function ensureHudSession() {
   return hudSessionPromise;
 }
 
+const hudPrewarmer = createHudPrewarmer(() => worldLoaded, ensureHudSession);
+hudPrewarmer.bind(visitorName, entryButton);
+
 get('join-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (joining || hudSession?.hasActiveSocket?.() || entryButton.disabled) return;
@@ -1434,6 +1429,7 @@ get('join-form').addEventListener('submit', async (event) => {
   entryButton.disabled = true;
   entryStatus.classList.remove('is-error');
   setEntryStatus('status.openingGate');
+  hudPrewarmer.onSubmit();
   try {
     const session = await ensureHudSession();
     session.join(name);
@@ -1601,50 +1597,21 @@ function updateLoadProgress(progress) {
 }
 
 function classifyStartupError(error, phase) {
-  if (phase === 'webgl') {
-    return {
-      retryable: false,
-      statusKey: 'status.webglError',
-    };
-  }
   const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
-  if (detail.includes('webgl')) {
-    return {
-      retryable: false,
-      statusKey: 'status.webglError',
-    };
+  if (phase === 'webgl' || detail.includes('webgl')) {
+    return { retryable: false, statusKey: 'status.webglError' };
   }
-  if (
-    detail.includes('draco') ||
-    detail.includes('wasm') ||
-    detail.includes('webassembly') ||
-    detail.includes('decode')
-  ) {
-    return {
-      retryable: true,
-      statusKey: 'status.decodeError',
-    };
+  if (/draco|wasm|webassembly|decode/.test(detail)) {
+    return { retryable: true, statusKey: 'status.decodeError' };
   }
   if (
     error instanceof TypeError ||
     error instanceof ProgressEvent ||
-    detail.includes('fetch') ||
-    detail.includes('network') ||
-    detail.includes('http') ||
-    detail.includes('status') ||
-    detail.includes('load') ||
-    detail.includes('abort') ||
-    detail.includes('timeout')
+    /fetch|network|http|status|load|abort|timeout/.test(detail)
   ) {
-    return {
-      retryable: true,
-      statusKey: 'status.networkError',
-    };
+    return { retryable: true, statusKey: 'status.networkError' };
   }
-  return {
-    retryable: true,
-    statusKey: 'status.loadError',
-  };
+  return { retryable: true, statusKey: 'status.loadError' };
 }
 
 async function openDistrict() {
@@ -1699,6 +1666,7 @@ async function openDistrict() {
     renderActive = true;
     startRenderLoop();
     entryButton.disabled = false;
+    hudPrewarmer.scheduleIdle();
   } catch (error) {
     pendingCity?.dispose();
     console.error('Could not load the city:', error);
