@@ -2842,6 +2842,7 @@ export function createHudSession(bridge) {
       navPad.hidden = false;
       navPadToggle.setAttribute('aria-expanded', 'true');
       if (options?.reason === 'keyboard') {
+        navPad.scrollTop = 0;
         navPadClose.focus({ preventScroll: true });
       }
     },

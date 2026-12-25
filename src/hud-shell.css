@@ -975,7 +975,9 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
 .controls b { color: #c38a72; margin: 0 3px; }
 .nav-pad {
   grid-row: 2; grid-column: 2 / 4; justify-self: end; align-self: end; z-index: 2; padding: 10px;
-  -webkit-user-select: none; user-select: none; touch-action: none;
+  box-sizing: border-box; max-height: 100%; max-width: calc(100vw - 20px);
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 8px;
+  -webkit-user-select: none; user-select: none; touch-action: pan-y;
 }
 .nav-pad-header {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px;
@@ -1261,6 +1263,17 @@ html[lang="ko"] .route-waypoint { word-break: keep-all; overflow-wrap: break-wor
   .roster-status-bar { flex-wrap: wrap; gap: 6px; }
   .status-picker { flex-wrap: wrap; }
   #leave svg { display: none; }
+}
+@media (max-height: 660px) {
+  .nav-pad {
+    position: fixed;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 6;
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    max-width: calc(100vw - 20px);
+  }
 }
 @media (pointer: coarse) {
   #hud-room-slug-input,
@@ -1595,6 +1608,7 @@ html[lang="ko"] .route-waypoint { word-break: keep-all; overflow-wrap: break-wor
     width: auto; min-width: 112px; color: #ffda98; border-color: #ffcf87; background: #2b1e3d;
   }
   .nav-pad {
+    position: static; inset: auto;
     grid-row: 5; grid-column: 1 / -1; justify-self: stretch; align-self: end;
     width: 100%; max-width: 100%; max-height: min(232px, 39dvh); padding: 6px;
     overflow-x: hidden; overflow-y: auto; background: #140e20ee; z-index: 3;
