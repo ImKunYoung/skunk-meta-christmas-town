@@ -205,8 +205,11 @@ test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short 
   assert.match(shortNavPadRule[1], /bottom:\s*max\(10px,\s*env\(safe-area-inset-bottom\)\)/);
   assert.match(shortNavPadRule[1], /z-index:\s*6/);
   assert.match(shortNavPadRule[1], /max-height:\s*calc\(100vh - 20px\)/);
-  assert.match(shortNavPadRule[1], /max-height:\s*calc\(100dvh - 20px\)/);
   assert.match(shortNavPadRule[1], /max-width:\s*calc\(100vw - 20px\)/);
+  assert.match(
+    shortHeightBlock,
+    /@supports\s*\(height:\s*100dvh\)\s*\{[\s\S]*?\.nav-pad\s*\{[^}]*max-height:\s*calc\(100dvh - 20px\)/,
+  );
 
   const coarseBlock = hudShellCss.slice(coarseIdx);
   const coarseNavPadRule = coarseBlock.match(/\n {2}\.nav-pad\s*\{([^}]*)\}/);

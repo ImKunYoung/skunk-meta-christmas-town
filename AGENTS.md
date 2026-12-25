@@ -20,7 +20,7 @@ npm run build
 npm test
 ```
 
-- `npm run check`: Runs Biome linting, formatting, and assist checks in strict mode (`biome check --error-on-warnings`) across JavaScript and JSON files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`. Use `npm run check:fix` to apply safe fixes.
+- `npm run check`: Runs Biome linting, formatting, and assist checks in strict mode (`biome check --error-on-warnings`) across JavaScript, JSON, and CSS files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`. Use `npm run check:fix` to apply safe fixes.
 - `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh`: Runs ShellCheck static analysis on the OCI deployment and GitHub protection scripts.
 - `actionlint`: Validates GitHub Actions workflows and embedded shell scripts.
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
@@ -52,7 +52,7 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 ## Additional Local Checks
 
 - `npm run check:fix`: Applies safe Biome linting, formatting, and assist fixes (`biome check --write`).
-- `npm run format`: Auto-formats JavaScript and JSON files with Biome.
+- `npm run format`: Auto-formats JavaScript, JSON, and CSS files in `src/` with Biome.
 
 ## Pre-commit Hooks
 

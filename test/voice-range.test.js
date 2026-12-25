@@ -341,7 +341,7 @@ test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="full"\]/);
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="fading"\]/);
   assert.match(styleCss, /\.roster-range-badge\[data-voice-range="out"\]/);
-  assert.match(styleCss, /#roster li\[data-out-of-range-speaking="true"\]/);
+  assert.match(styleCss, /#roster\s+li\[data-out-of-range-speaking="true"\]/);
 });
 
 test('classifyRosterVoiceGroups and countVisitorsInVoiceRange reuse provided rangeByPeer without recomputing ranges', () => {

@@ -206,7 +206,7 @@ test('src/style.css defines distinct non-color shapes for busy/away/afk and hide
   );
   assert.match(
     css,
-    /\.online-dot\[data-presence="busy"\]::after\s*\{[^}]*content:\s*''[^}]*width:\s*6px;[^}]*height:\s*2px;/,
+    /\.online-dot\[data-presence="busy"\]::after\s*\{[^}]*content:\s*['"]['"][^}]*width:\s*6px;[^}]*height:\s*2px;/,
     'busy state should render a centered horizontal bar',
   );
   assert.match(

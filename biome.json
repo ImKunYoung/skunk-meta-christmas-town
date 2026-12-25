@@ -4,6 +4,7 @@
     "includes": [
       "src/**/*.js",
       "src/**/*.json",
+      "src/**/*.css",
       "server/**/*.js",
       "server/**/*.json",
       "shared/**/*.js",
@@ -38,5 +39,17 @@
     "rules": {
       "preset": "recommended"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**/*.css"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    }
+  ]
 }

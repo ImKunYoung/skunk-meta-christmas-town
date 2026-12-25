@@ -698,6 +698,6 @@ test('CSS splits touch .roster-actions into social and safety rows with >= 44px 
   );
   assert.match(
     css,
-    /@media \(pointer: coarse\)[\s\S]*?\.roster-action\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
+    /@media \(pointer: coarse\)[\s\S]*?\.roster-action\s*\{[^}]*min-width:\s*(?:44px|var\(--touch-min\));[^}]*min-height:\s*(?:44px|var\(--touch-min\));/,
   );
 });
