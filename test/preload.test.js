@@ -109,7 +109,7 @@ function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') 
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
   const localeModulePreloads = getModulePreloadLinks(html).filter((tag) =>
-    /locale-data|i18n-ko/.test(tag),
+    /locale-data|i18n-(?:en-hud|ko)/.test(tag),
   );
   assert.deepEqual(
     localeModulePreloads,

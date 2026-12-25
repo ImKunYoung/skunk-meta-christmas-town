@@ -554,10 +554,10 @@ test('audio mixer popover updates sliders, falls back on missing deviceId, KeyV 
 
   // KeyM toggles the district map modal without toggling the microphone.
   await page.keyboard.press('KeyM');
-  assert.equal(await page.locator('#district-map-modal').isHidden(), false);
+  await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout: 25_000 });
   assert.equal(await mic.getAttribute('aria-pressed'), 'false');
   await page.keyboard.press('KeyM');
-  assert.equal(await page.locator('#district-map-modal').isHidden(), true);
+  await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout: 25_000 });
   // KeyV toggles microphone on without releasing pointer lock.
   await page.keyboard.press('KeyV');
   await page

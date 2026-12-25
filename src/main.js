@@ -408,9 +408,20 @@ coarsePointer.addEventListener?.('change', () => {
   syncMicModeOptionLabel();
 });
 
-let appliedStaticLocale = 'en';
+let appliedArrivalStaticLocale = 'en';
+let appliedHudStaticLocale = 'en';
 
 function applyStaticLocale(root = document) {
+  if (!root) return;
+  if (root !== document && typeof root.matches === 'function') {
+    if (root.dataset?.i18n) root.textContent = t(root.dataset.i18n);
+    if (root.dataset?.i18nHtml) root.innerHTML = t(root.dataset.i18nHtml);
+    if (root.dataset?.i18nPlaceholder) root.placeholder = t(root.dataset.i18nPlaceholder);
+    if (root.dataset?.i18nAriaLabel) {
+      root.setAttribute('aria-label', t(root.dataset.i18nAriaLabel));
+    }
+    if (root.dataset?.i18nTitle) root.title = t(root.dataset.i18nTitle);
+  }
   for (const el of root.querySelectorAll('[data-i18n]')) {
     el.textContent = t(el.dataset.i18n);
   }
@@ -436,11 +447,18 @@ function refreshDistrictLocale() {
 
 function applyLocale() {
   const locale = getLocale();
-  const staticLocaleKey = hasLocaleMessages(locale) ? locale : 'en';
+  const arrivalStaticLocaleKey = hasLocaleMessages(locale, 'startup') ? locale : 'en';
+  const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud') ? locale : 'en';
   document.title = t('doc.title');
-  if (staticLocaleKey !== appliedStaticLocale) {
-    applyStaticLocale(document);
-    appliedStaticLocale = staticLocaleKey;
+  if (arrivalStaticLocaleKey !== appliedArrivalStaticLocale) {
+    applyStaticLocale(arrival);
+    applyStaticLocale(canvas);
+    applyStaticLocale(webglNotice);
+    appliedArrivalStaticLocale = arrivalStaticLocaleKey;
+  }
+  if (hudStaticLocaleKey !== appliedHudStaticLocale) {
+    applyStaticLocale(hud);
+    appliedHudStaticLocale = hudStaticLocaleKey;
   }
   if (arrivalMicDeviceSelect?.options[0]?.value === '') {
     arrivalMicDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -1135,8 +1153,13 @@ function ensurePrejoinVoice() {
 function ensureHudSession() {
   if (hudSession) return Promise.resolve(hudSession);
   if (hudSessionPromise) return hudSessionPromise;
-  hudSessionPromise = import('./hud-session.js')
-    .then(({ createHudSession }) => {
+  const activeLocale = getLocale();
+  const messageLoads = [loadLocaleMessages('en', 'hud')];
+  if (activeLocale === 'ko') {
+    messageLoads.push(loadLocaleMessages('ko', 'hud'));
+  }
+  hudSessionPromise = Promise.all([import('./hud-session.js'), ...messageLoads])
+    .then(([{ createHudSession }]) => {
       if (!hudSession) {
         hudSession = createHudSession({
           get,
@@ -1271,6 +1294,7 @@ function ensureHudSession() {
           ROOM_POLL_RETRY_MS,
         });
       }
+      applyLocale();
       return hudSession;
     })
     .catch((error) => {
@@ -1542,7 +1566,8 @@ async function openDistrict() {
     pendingCity = preloadCity();
     const districtPromise = loadDistrict();
     const activeLocale = getLocale();
-    const localeMessagesPromise = activeLocale === 'ko' ? loadLocaleMessages('ko') : null;
+    const localeMessagesPromise =
+      activeLocale === 'ko' ? loadLocaleMessages('ko', 'startup') : null;
     const districtKoPromise = activeLocale === 'ko' ? loadDistrictKo() : null;
     const koLocaleDataPromise = activeLocale === 'ko' ? loadLocaleData('ko') : null;
     districtPromise.catch(() => {});

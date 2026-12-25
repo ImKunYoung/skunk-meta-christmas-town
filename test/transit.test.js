@@ -10,6 +10,7 @@ import {
   TROLLEY_DECK_OFFSET_Y,
   TROLLEY_SPECS,
 } from '../shared/transit.js';
+import '../src/i18n.js';
 import { createTransitSystem } from '../src/transit.js';
 
 function countGeometryTriangles(geom) {

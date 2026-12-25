@@ -125,8 +125,8 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
 
   assert.match(
     mainSrc,
-    /let appliedStaticLocale = 'en';/,
-    'src/main.js must initialize appliedStaticLocale to en so default English boot skips [data-i18n*] sweeps',
+    /let appliedArrivalStaticLocale = 'en';\s*let appliedHudStaticLocale = 'en';/,
+    'src/main.js must initialize appliedArrivalStaticLocale and appliedHudStaticLocale to en so default English boot skips [data-i18n*] sweeps',
   );
   assert.match(
     mainSrc,
@@ -135,8 +135,8 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /const staticLocaleKey = hasLocaleMessages\(locale\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(staticLocaleKey !== appliedStaticLocale\)\s*\{\s*applyStaticLocale\(document\);\s*appliedStaticLocale = staticLocaleKey;\s*\}/,
-    'applyLocale() must gate static DOM sweeps on hasLocaleMessages(locale) and skip when staticLocaleKey matches appliedStaticLocale',
+    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
+    'applyLocale() must track #arrival and #hud static DOM sweeps separately by startup/hud scope and skip when already applied',
   );
 
   const openDistrictMatch = mainSrc.match(/async function openDistrict\(\)[\s\S]*?\n\}/);

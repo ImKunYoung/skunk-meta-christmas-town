@@ -19,7 +19,10 @@ import {
   subscribe,
   t,
 } from '../src/i18n-core.js';
+import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
 import { MESSAGES_KO } from '../src/i18n-ko.js';
+import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
+import { MESSAGES_KO_STARTUP } from '../src/i18n-ko-startup.js';
 import * as realLocaleData from '../src/locale-data.js';
 import * as realLocaleDataEn from '../src/locale-data-en.js';
 import * as realLocaleDataKo from '../src/locale-data-ko.js';
@@ -32,73 +35,103 @@ import {
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 
-test('loadLocaleMessages invokes loader synchronously, deduplicates, retries after failures, falls back to EN while loading, and notifies subscribers', async () => {
-  const prevKoLoaded = hasLocaleMessages('ko');
+test('loadLocaleMessages tracks startup and hud scopes, invokes loaders synchronously, deduplicates, retries after failures, falls back to EN while loading, and notifies subscribers', async () => {
+  const prevEnHudLoaded = hasLocaleMessages('en', 'hud');
+  const prevKoStartupLoaded = hasLocaleMessages('ko', 'startup');
+  const prevKoHudLoaded = hasLocaleMessages('ko', 'hud');
   const prevLocale = getLocale();
+  registerLocaleMessages('en', null, 'hud');
   registerLocaleMessages('ko', null);
-  assert.equal(hasLocaleMessages('en'), true);
+  assert.equal(hasLocaleMessages('en', 'startup'), true);
+  assert.equal(hasLocaleMessages('en', 'hud'), false);
+  assert.equal(hasLocaleMessages('en'), false);
+  assert.equal(hasLocaleMessages('ko', 'startup'), false);
+  assert.equal(hasLocaleMessages('ko', 'hud'), false);
   assert.equal(hasLocaleMessages('ko'), false);
-  // While KO catalog is unloaded, t() must fall back to MESSAGES.en instead of returning raw keys.
-  assert.equal(t('hud.leave', null, 'ko'), 'Leave');
+  // While KO startup catalog is unloaded, t() must fall back to MESSAGES.en startup keys.
+  assert.equal(t('arrival.joinButton', null, 'ko'), 'Cross the bridge');
 
   try {
     // Synchronous throw must reject and leave cache clean for retries
     let syncThrowCalls = 0;
-    const syncThrowPromise = loadLocaleMessages('ko', () => {
+    const syncThrowPromise = loadLocaleMessages('ko', 'startup', () => {
       syncThrowCalls += 1;
-      throw new Error('simulated sync i18n-ko throw');
+      throw new Error('simulated sync i18n-ko-startup throw');
     });
     assert.equal(
       syncThrowCalls,
       1,
       'loadLocaleMessages must invoke loader synchronously before returning',
     );
-    await assert.rejects(() => syncThrowPromise, /simulated sync i18n-ko throw/);
-    assert.equal(hasLocaleMessages('ko'), false);
+    await assert.rejects(() => syncThrowPromise, /simulated sync i18n-ko-startup throw/);
+    assert.equal(hasLocaleMessages('ko', 'startup'), false);
 
     // Async rejection clears cache so subsequent retry succeeds
     let asyncAttempts = 0;
     await assert.rejects(
       () =>
-        loadLocaleMessages('ko', async () => {
+        loadLocaleMessages('ko', 'startup', async () => {
           asyncAttempts += 1;
-          throw new Error('simulated i18n-ko network failure');
+          throw new Error('simulated i18n-ko-startup network failure');
         }),
-      /simulated i18n-ko network failure/,
+      /simulated i18n-ko-startup network failure/,
     );
     assert.equal(asyncAttempts, 1);
-    assert.equal(hasLocaleMessages('ko'), false);
+    assert.equal(hasLocaleMessages('ko', 'startup'), false);
 
-    // Deduplication and subscriber notification when currentLocale === 'ko'
-    let resolveDeferred;
-    let loadCalls = 0;
-    const first = loadLocaleMessages('ko', () => {
-      loadCalls += 1;
+    // Deduplication and subscriber notification for startup scope
+    let resolveStartup;
+    let startupLoadCalls = 0;
+    const firstStartup = loadLocaleMessages('ko', 'startup', () => {
+      startupLoadCalls += 1;
       return new Promise((resolve) => {
-        resolveDeferred = resolve;
+        resolveStartup = resolve;
       });
     });
-    assert.equal(loadCalls, 1, 'loadLocaleMessages must invoke loader synchronously');
+    assert.equal(startupLoadCalls, 1, 'loadLocaleMessages must invoke loader synchronously');
 
-    const second = loadLocaleMessages('ko', () => {
-      loadCalls += 1;
-      return Promise.resolve({ MESSAGES_KO });
+    const secondStartup = loadLocaleMessages('ko', 'startup', () => {
+      startupLoadCalls += 1;
+      return Promise.resolve({ MESSAGES_KO_STARTUP });
     });
-    assert.equal(loadCalls, 1, 'concurrent loadLocaleMessages calls must share in-flight promise');
-    assert.equal(second, first);
+    assert.equal(
+      startupLoadCalls,
+      1,
+      'concurrent loadLocaleMessages calls must share in-flight promise',
+    );
+    assert.equal(secondStartup, firstStartup);
 
     const notified = [];
     const unsubscribe = subscribe((loc) => notified.push(loc));
     try {
       setLocale('ko');
-      const countBeforeResolve = notified.length;
-      resolveDeferred({ MESSAGES_KO });
-      await first;
+      const countBeforeStartupResolve = notified.length;
+      resolveStartup({ MESSAGES_KO_STARTUP });
+      await firstStartup;
+      assert.equal(hasLocaleMessages('ko', 'startup'), true);
+      assert.equal(hasLocaleMessages('ko', 'hud'), false);
+      assert.equal(hasLocaleMessages('ko'), false);
+      assert.equal(t('arrival.joinButton', null, 'ko'), '다리 건너기');
+      assert.ok(
+        notified.length > countBeforeStartupResolve,
+        'loadLocaleMessages must notify subscribers when Korean startup catalog finishes loading',
+      );
+
+      // Load EN hud fallback first, verify KO falls back to EN hud before KO hud loads
+      await loadLocaleMessages('en', 'hud', () => Promise.resolve({ MESSAGES_EN_HUD }));
+      assert.equal(hasLocaleMessages('en', 'hud'), true);
+      assert.equal(hasLocaleMessages('en'), true);
+      assert.equal(t('hud.leave', null, 'ko'), 'Leave');
+
+      // Load KO hud scope and verify notification + translation
+      const countBeforeHudResolve = notified.length;
+      await loadLocaleMessages('ko', 'hud', () => Promise.resolve({ MESSAGES_KO_HUD }));
+      assert.equal(hasLocaleMessages('ko', 'hud'), true);
       assert.equal(hasLocaleMessages('ko'), true);
       assert.equal(t('hud.leave', null, 'ko'), '나가기');
       assert.ok(
-        notified.length > countBeforeResolve,
-        'loadLocaleMessages must notify subscribers when Korean catalog finishes loading',
+        notified.length > countBeforeHudResolve,
+        'loadLocaleMessages must notify subscribers when Korean hud catalog finishes loading',
       );
     } finally {
       unsubscribe();
@@ -106,14 +139,59 @@ test('loadLocaleMessages invokes loader synchronously, deduplicates, retries aft
 
     // Subsequent call returns cached table without invoking loader again
     let postCacheCalls = 0;
-    await loadLocaleMessages('ko', () => {
+    await loadLocaleMessages('ko', 'startup', () => {
+      postCacheCalls += 1;
+      throw new Error('should not invoke loader once cached');
+    });
+    await loadLocaleMessages('ko', 'hud', () => {
       postCacheCalls += 1;
       throw new Error('should not invoke loader once cached');
     });
     assert.equal(postCacheCalls, 0);
+
+    // Switching EN -> KO while HUD scope is active must not notify subscribers with partial
+    // KO startup strings before KO hud strings are also loaded.
+    setLocale('en');
+    registerLocaleMessages('ko', null);
+    assert.equal(hasLocaleMessages('en', 'hud'), true);
+    assert.equal(hasLocaleMessages('ko', 'startup'), false);
+    assert.equal(hasLocaleMessages('ko', 'hud'), false);
+    const atomicSnapshots = [];
+    const unsubscribeAtomic = subscribe(() => {
+      atomicSnapshots.push({
+        locale: getLocale(),
+        koStartup: hasLocaleMessages('ko', 'startup'),
+        koHud: hasLocaleMessages('ko', 'hud'),
+      });
+    });
+    try {
+      setLocale('ko');
+      await loadLocaleMessages('ko', 'all');
+      const partialKoNotification = atomicSnapshots.find(
+        (snap) => snap.locale === 'ko' && snap.koStartup && !snap.koHud,
+      );
+      assert.equal(
+        partialKoNotification,
+        undefined,
+        'setLocale("ko") with HUD scope active must not notify subscribers with partial KO startup before KO hud loads',
+      );
+      assert.ok(
+        atomicSnapshots.some((snap) => snap.locale === 'ko' && snap.koStartup && snap.koHud),
+        'setLocale("ko") with HUD scope active must notify subscribers once both KO scopes are loaded',
+      );
+    } finally {
+      unsubscribeAtomic();
+    }
   } finally {
     setLocale(prevLocale);
-    registerLocaleMessages('ko', prevKoLoaded ? MESSAGES_KO : null);
+    registerLocaleMessages('en', prevEnHudLoaded ? MESSAGES_EN_HUD : null, 'hud');
+    registerLocaleMessages('ko', null);
+    if (prevKoStartupLoaded && prevKoHudLoaded) {
+      registerLocaleMessages('ko', MESSAGES_KO);
+    } else {
+      if (prevKoStartupLoaded) registerLocaleMessages('ko', MESSAGES_KO_STARTUP, 'startup');
+      if (prevKoHudLoaded) registerLocaleMessages('ko', MESSAGES_KO_HUD, 'hud');
+    }
   }
 });
 
@@ -276,8 +354,13 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
     'openDistrict must not gate entryButton on unconditional localeDataPromise',
   );
   assert.ok(
-    openDistrictBody.includes("loadLocaleMessages('ko')"),
-    'openDistrict must load Korean UI catalog on demand when locale is ko',
+    openDistrictBody.includes("loadLocaleMessages('ko', 'startup')"),
+    'openDistrict must load only the Korean startup UI catalog on demand when locale is ko',
+  );
+  assert.equal(
+    openDistrictBody.includes("loadLocaleMessages('ko', 'hud')"),
+    false,
+    'openDistrict must defer Korean post-entry HUD translations until city entry',
   );
   const awaitReadyIdx = openDistrictBody.indexOf('await districtReady;');
   const enableEntryIdx = openDistrictBody.indexOf('entryButton.disabled = false;');
@@ -397,6 +480,14 @@ test('src/main.js lazily loads room-switcher on toggle and hud-session on entry 
   assert.ok(
     hudMatch[0].includes("import('./hud-session.js')"),
     'ensureHudSession() must dynamically import ./hud-session.js',
+  );
+  assert.ok(
+    hudMatch[0].includes("loadLocaleMessages('en', 'hud')"),
+    'ensureHudSession() must load English hud translations in parallel with ./hud-session.js',
+  );
+  assert.ok(
+    hudMatch[0].includes("loadLocaleMessages('ko', 'hud')"),
+    'ensureHudSession() must load Korean hud translations in parallel when locale is ko',
   );
   assert.ok(
     hudMatch[0].includes('hudSessionPromise = null;'),
