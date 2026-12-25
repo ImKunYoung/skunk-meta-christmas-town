@@ -27,3 +27,74 @@ test('sky dome renders late in opaque pass with Early-Z far-plane depth configur
   assert.match(material.fragmentShader, /if\s*\(\s*h\s*>\s*0\.05\s*\)/);
   assert.match(material.fragmentShader, /if\s*\(\s*h\s*>\s*0\.02\s*\)/);
 });
+
+test('sky dome samples a pre-baked tileable 2D noise LUT with no runtime fbm loop', () => {
+  const sky = firmament();
+  const { material } = sky;
+
+  const lutUniform = material.uniforms.noiseLut;
+  assert.ok(lutUniform, 'expected noiseLut uniform on sky ShaderMaterial');
+  const lut = lutUniform.value;
+  assert.ok(
+    lut instanceof THREE.DataTexture,
+    'expected noiseLut uniform to be a THREE.DataTexture',
+  );
+  assert.equal(lut.wrapS, THREE.RepeatWrapping);
+  assert.equal(lut.wrapT, THREE.RepeatWrapping);
+  assert.equal(lut.minFilter, THREE.LinearFilter);
+  assert.equal(lut.magFilter, THREE.LinearFilter);
+
+  const { data, width, height } = lut.image;
+  assert.ok(data instanceof Uint8Array, 'expected Uint8Array backing buffer for noise LUT');
+  assert.equal(width, height, 'expected square noise LUT texture');
+  assert.ok(width >= 64, `expected LUT width >= 64, got ${width}`);
+  assert.ok(
+    data.byteLength <= 256 * 1024,
+    `expected LUT memory <= 256 KiB, got ${data.byteLength} bytes`,
+  );
+
+  // Verify non-uniform noise values and seamless periodic wrapping across opposite edges.
+  let minVal = 255;
+  let maxVal = 0;
+  let interiorDiff = 0;
+  let wrapXDiff = 0;
+  let wrapYDiff = 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const val = data[row + x];
+      if (val < minVal) minVal = val;
+      if (val > maxVal) maxVal = val;
+      if (x + 1 < width) interiorDiff += Math.abs(val - data[row + x + 1]);
+    }
+    wrapXDiff += Math.abs(data[row] - data[row + width - 1]);
+  }
+  for (let x = 0; x < width; x++) {
+    wrapYDiff += Math.abs(data[x] - data[(height - 1) * width + x]);
+  }
+  assert.ok(maxVal - minVal > 64, `expected dynamic noise range, got [${minVal}, ${maxVal}]`);
+  const meanInterior = interiorDiff / (height * (width - 1));
+  const meanWrapX = wrapXDiff / height;
+  const meanWrapY = wrapYDiff / width;
+  assert.ok(
+    meanWrapX <= meanInterior * 2.5,
+    `expected seamless X wrap (wrap=${meanWrapX.toFixed(2)}, interior=${meanInterior.toFixed(2)})`,
+  );
+  assert.ok(
+    meanWrapY <= meanInterior * 2.5,
+    `expected seamless Y wrap (wrap=${meanWrapY.toFixed(2)}, interior=${meanInterior.toFixed(2)})`,
+  );
+
+  // Fragment shader samples the LUT (at most 4 lookups) and has no runtime fbm/noise functions.
+  const fs = material.fragmentShader;
+  assert.match(fs, /uniform\s+sampler2D\s+noiseLut\s*;/);
+  assert.doesNotMatch(fs, /\bfloat\s+fbm\s*\(/);
+  assert.doesNotMatch(fs, /\bfloat\s+noise\s*\(/);
+  assert.doesNotMatch(fs, /\bfbm\s*\(/);
+  const lutLookups = fs.match(/texture2D\s*\(\s*noiseLut\b/g) ?? [];
+  assert.equal(
+    lutLookups.length,
+    4,
+    `expected 4 noiseLut texture2D lookups, got ${lutLookups.length}`,
+  );
+});
