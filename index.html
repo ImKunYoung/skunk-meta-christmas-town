@@ -177,14 +177,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-motion"/><path class="motion-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="motion-label" data-i18n="hud.motionPause">Pause motion</span>
         </button>
+        <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle reflow-btn" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
+          <span class="locale-opt" data-lang="en">EN</span> <span class="locale-sep" aria-hidden="true">/</span> <span class="locale-opt" data-lang="ko">KO</span>
+        </button>
       </div>
       <section class="entry">
-        <div class="entry-head reflow-row">
-          <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
-          <button id="arrival-locale-toggle" type="button" class="plaque button-quiet locale-toggle reflow-btn" aria-label="EN / KO, switch language between English and Korean" data-i18n-aria-label="locale.toggleAria">
-            <span class="locale-opt" data-lang="en">EN</span> <span class="locale-sep" aria-hidden="true">/</span> <span class="locale-opt" data-lang="ko">KO</span>
-          </button>
-        </div>
+        <div class="entry-seal"><svg aria-hidden="true"><use href="#icon-skull"/></svg></div>
         <p class="eyebrow entry-eyebrow" lang="es"><span></span> DÍA DE MUERTOS <span></span></p>
         <h1 id="entry-title" data-i18n-html="arrival.titleHtml">Land of<br />the <em>Dead</em></h1>
         <p class="entry-tagline" data-i18n="arrival.tagline">Follow the marigolds.</p>
@@ -196,6 +194,36 @@
           <strong id="invite-destination" class="entry-invite-destination"></strong>
         </div>
         <p id="entry-copy" class="entry-copy" data-i18n="arrival.copy">Cross the golden bridge into a city of lights. There’s a place for you on the other side.</p>
+        <form id="join-form" novalidate>
+          <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
+          <div class="entry-field">
+            <input id="visitor-name" name="visitor-name" autocomplete="nickname" placeholder="e.g. Marisol" data-i18n-placeholder="arrival.namePlaceholder" maxlength="24" required />
+            <button id="join-button" type="submit" disabled><span id="join-button-label" data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+          </div>
+          <p id="visitor-name-error" class="entry-field-error" role="alert" hidden></p>
+        </form>
+        <div class="entry-loading" id="entry-loading">
+          <div class="entry-status-row">
+            <div class="entry-status" role="status" aria-live="polite" id="entry-status">Downloading city…</div>
+            <span class="entry-progress-meta" id="entry-progress-meta">0% · 0.0 / 2.2 MB</span>
+          </div>
+          <div
+            id="entry-progress"
+            class="entry-progress"
+            role="progressbar"
+            aria-label="City loading progress"
+            data-i18n-aria-label="arrival.loadingProgressAria"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div id="entry-progress-bar" class="entry-progress-bar"></div>
+          </div>
+          <div class="entry-actions">
+            <button id="retry-load" type="button" class="entry-retry" data-i18n="arrival.retryLoad" hidden>Retry</button>
+          </div>
+          <p class="entry-note" id="entry-note" data-i18n="arrival.reconnectNote">Auto-reconnect preserves your place if your connection drops.</p>
+        </div>
         <div id="room-panel" class="entry-room">
           <div class="room-occupancy-row">
             <div class="room-occupancy-main">
@@ -295,36 +323,6 @@
             </div>
           </div>
         </details>
-        <form id="join-form" novalidate>
-          <label for="visitor-name" class="eyebrow" data-i18n="arrival.nameLabel">YOUR VISITOR NAME</label>
-          <div class="entry-field">
-            <input id="visitor-name" name="visitor-name" autocomplete="nickname" placeholder="e.g. Marisol" data-i18n-placeholder="arrival.namePlaceholder" maxlength="24" required />
-            <button id="join-button" type="submit" disabled><span id="join-button-label" data-i18n="arrival.joinButton">Cross the bridge</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-          </div>
-          <p id="visitor-name-error" class="entry-field-error" role="alert" hidden></p>
-        </form>
-        <div class="entry-loading" id="entry-loading">
-          <div class="entry-status-row">
-            <div class="entry-status" role="status" aria-live="polite" id="entry-status">Downloading city…</div>
-            <span class="entry-progress-meta" id="entry-progress-meta">0% · 0.0 / 2.2 MB</span>
-          </div>
-          <div
-            id="entry-progress"
-            class="entry-progress"
-            role="progressbar"
-            aria-label="City loading progress"
-            data-i18n-aria-label="arrival.loadingProgressAria"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="0"
-          >
-            <div id="entry-progress-bar" class="entry-progress-bar"></div>
-          </div>
-          <div class="entry-actions">
-            <button id="retry-load" type="button" class="entry-retry" data-i18n="arrival.retryLoad" hidden>Retry</button>
-          </div>
-          <p class="entry-note" id="entry-note" data-i18n="arrival.reconnectNote">Auto-reconnect preserves your place if your connection drops.</p>
-        </div>
       </section>
       <footer class="entry-footer"><span lang="es">01 / PUENTE DE FLORES</span><span data-i18n-html="arrival.footerWorld">COCO <b>·</b> A FAN-MADE WORLD</span></footer>
       </section>

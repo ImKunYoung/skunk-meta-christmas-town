@@ -7,14 +7,18 @@ const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'ut
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
-test('arrival screen includes collapsible #arrival-audio-check drawer between #room-panel and #join-form', () => {
+test('arrival screen places #join-form ahead of #room-panel and collapsible #arrival-audio-check drawer', () => {
+  const copyIdx = indexHtml.indexOf('id="entry-copy"');
+  const inviteIdx = indexHtml.indexOf('id="invite-preview"');
+  const joinIdx = indexHtml.indexOf('id="join-form"');
   const roomIdx = indexHtml.indexOf('id="room-panel"');
   const audioIdx = indexHtml.indexOf('id="arrival-audio-check"');
-  const joinIdx = indexHtml.indexOf('id="join-form"');
 
-  assert.ok(roomIdx > 0, 'expected #room-panel in index.html');
+  assert.ok(inviteIdx > 0, 'expected #invite-preview in index.html');
+  assert.ok(copyIdx > inviteIdx, '#entry-copy must appear after #invite-preview');
+  assert.ok(joinIdx > copyIdx, '#join-form must appear after #entry-copy');
+  assert.ok(roomIdx > joinIdx, '#room-panel must appear after #join-form');
   assert.ok(audioIdx > roomIdx, '#arrival-audio-check must appear after #room-panel');
-  assert.ok(joinIdx > audioIdx, '#arrival-audio-check must appear before #join-form');
 
   const drawerMatch = indexHtml.match(
     /<details id="arrival-audio-check"[^>]*>([\s\S]*?)<\/details>/,
@@ -111,4 +115,38 @@ test('src/style.css preserves .entry 29.125rem max width and caps .entry-audio-b
   assert.ok(bodyBlock, 'expected .entry-audio-body rule in src/style.css');
   assert.match(bodyBlock[0], /max-height:/);
   assert.match(bodyBlock[0], /overflow-y:\s*auto/);
+});
+
+test('arrival screen compacts mobile layout at <=420px width or <=640px height without CSS order reordering', () => {
+  const controlsMatch = indexHtml.match(/<div id="arrival-controls"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(controlsMatch, 'expected #arrival-controls in index.html');
+  const motionIdx = controlsMatch[1].indexOf('id="motion-toggle"');
+  const localeIdx = controlsMatch[1].indexOf('id="arrival-locale-toggle"');
+  assert.ok(motionIdx > 0, 'expected #motion-toggle inside #arrival-controls');
+  assert.ok(
+    localeIdx > motionIdx,
+    'expected #arrival-locale-toggle after #motion-toggle inside #arrival-controls',
+  );
+
+  const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSrc,
+    /arrivalControls\.prepend\(motionButton\)/,
+    'returnToLanding must prepend #motion-toggle into #arrival-controls to preserve order',
+  );
+
+  const mobileArrivalMatch = styleCss.match(
+    /@media \(max-width: 420px\), \(max-height: 640px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(mobileArrivalMatch, 'expected @media (max-width: 420px), (max-height: 640px) block');
+  assert.match(mobileArrivalMatch[1], /\.entry-seal\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(
+    mobileArrivalMatch[1],
+    /html\[lang="ko"\]\s+#entry-title[\s\S]*word-break:\s*keep-all/,
+  );
+  assert.doesNotMatch(
+    mobileArrivalMatch[1],
+    /\border\s*:/,
+    'must not use CSS order reordering on Arrival',
+  );
 });
