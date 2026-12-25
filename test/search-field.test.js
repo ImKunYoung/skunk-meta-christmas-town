@@ -5,8 +5,13 @@ import { createAnnouncer } from '../src/announcer.js';
 import { getLocale, MESSAGES, setLocale, t } from '../src/i18n.js';
 import { createSearchFieldController, DEFAULT_SEARCH_DEBOUNCE_MS } from '../src/search-field.js';
 
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml =
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+const styleCss =
+  fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 function createTimerQueue() {
@@ -288,16 +293,15 @@ test('CSS hardens .search-field-input border contrast and .search-field-clear ta
   assert.match(clearRule[1], /min-height:\s*24px/);
 
   // Coarse pointer clear target >= 44x44px and input min-height 44px + 48px right padding
-  const coarseBlock = styleCss.match(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(coarseBlock, 'expected @media (pointer: coarse) block in src/style.css');
+  const coarseCss = [...styleCss.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g)]
+    .map((m) => m[1])
+    .join('\n');
+  assert.ok(coarseCss.length > 0, 'expected @media (pointer: coarse) block in src/style.css');
   assert.match(
-    coarseBlock[1],
+    coarseCss,
     /\.search-field-input[\s\S]*?min-height:\s*44px[\s\S]*?padding-right:\s*48px/,
   );
-  assert.match(
-    coarseBlock[1],
-    /\.search-field-clear\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/,
-  );
+  assert.match(coarseCss, /\.search-field-clear\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/);
 
   // #roster-empty must not duplicate live-region announcements
   const rosterEmptyMatch = indexHtml.match(/<p\b[^>]*id="roster-empty"[^>]*>/);

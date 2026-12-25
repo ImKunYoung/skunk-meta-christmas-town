@@ -331,7 +331,10 @@ test('EN and KO localization strings exist for live mic status, roster voice gro
 
 test('world.js adds voiceRangeHalo directly to scene (not localAvatar) and style.css styles out-of-range speakers', () => {
   const worldJs = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
-  const styleCss = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const styleCss =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
   assert.match(worldJs, /import\('\.\/voice-range-halo\.js'\)/);
   assert.match(worldJs, /scene\.add\(voiceRangeHalo\.group\);/);
@@ -628,7 +631,9 @@ test('createPrivateZoneHudController updates badge, voiceRangeHint, and localize
 });
 
 test('index.html exposes #private-zone-badge without live-region attributes and hud-session.js wires createPrivateZoneHudController', () => {
-  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const indexHtml =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
   const badgeMatch = indexHtml.match(/<div\b[^>]*id="private-zone-badge"[^>]*>/);

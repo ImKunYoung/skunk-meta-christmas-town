@@ -9,6 +9,12 @@ import {
   mountControlsHelpModal,
 } from '../src/controls-help-modal.js';
 import { DISTRICT_MAP_MODAL_HTML, mountDistrictMapModal } from '../src/district-map-modal.js';
+import {
+  HUD_SHELL_HTML,
+  HUD_SVG_SYMBOLS_HTML,
+  mountHudShell,
+  PHOTO_SHELL_HTML,
+} from '../src/hud-shell.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
@@ -17,6 +23,12 @@ test('source index.html and src/style.css exclude deferred modals and photo CSS 
   const indexHtml = readFileSync(new URL('index.html', root), 'utf8');
   const styleCss = readFileSync(new URL('src/style.css', root), 'utf8');
 
+  assert.equal(indexHtml.includes('id="hud"'), false, 'index.html must not embed #hud eagerly');
+  assert.equal(
+    indexHtml.includes('id="photo-bar"'),
+    false,
+    'index.html must not embed #photo-bar eagerly',
+  );
   assert.equal(
     indexHtml.includes('id="district-map-modal"'),
     false,
@@ -27,13 +39,30 @@ test('source index.html and src/style.css exclude deferred modals and photo CSS 
     false,
     'index.html must not embed #controls-help-modal eagerly',
   );
+  const arrivalSymbolIds = [...indexHtml.matchAll(/<symbol\s+id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    arrivalSymbolIds.sort(),
+    ['icon-arrow', 'icon-mic', 'icon-motion', 'icon-skull', 'icon-spark'],
+    'index.html must keep only the 5 arrival SVG symbols',
+  );
+  assert.ok(indexHtml.includes('id="webgl-notice"'), 'index.html must keep #webgl-notice');
   assert.ok(indexHtml.includes('id="hud-live-polite"'), 'index.html must keep #hud-live-polite');
   assert.ok(
     indexHtml.includes('id="hud-live-assertive"'),
     'index.html must keep #hud-live-assertive',
   );
 
-  for (const selector of ['.map-modal', '.help-modal', '.photo-bar']) {
+  for (const selector of [
+    '.map-modal',
+    '.help-modal',
+    '.photo-bar',
+    '#hud',
+    '.top-bar',
+    '.roster-popover',
+    '.chat-log-wrap',
+    '.nav-pad',
+    '.touch-controls',
+  ]) {
     assert.equal(
       styleCss.includes(selector),
       false,
@@ -65,33 +94,49 @@ test('built dist/index.html is minified, excludes deferred modals, and emits spl
   const distAssetsDir = path.join(rootDir, 'dist', 'assets');
   const assetFiles = readdirSync(distAssetsDir);
 
-  // Minified HTML must have no indentation newlines and must drop >40% from pre-optimization baseline.
+  // Minified HTML must have no indentation newlines and must drop >40% from the 57,576 B pre-HUD-deferral baseline.
   assert.equal(
     />\n\s+</.test(distHtml),
     false,
     'dist/index.html must collapse inter-tag whitespace newlines',
   );
   assert.ok(
-    Buffer.byteLength(distHtml, 'utf8') < 65_000,
+    Buffer.byteLength(distHtml, 'utf8') < 34_000,
     `dist/index.html (${Buffer.byteLength(distHtml, 'utf8')} B) exceeds minified size budget`,
   );
+  assert.equal(distHtml.includes('id="hud"'), false);
+  assert.equal(distHtml.includes('id="photo-bar"'), false);
   assert.equal(distHtml.includes('id="district-map-modal"'), false);
   assert.equal(distHtml.includes('id="controls-help-modal"'), false);
 
-  // Inline spaces between phrasing elements must survive HTML minification (WCAG SC 2.5.3 Label in Name).
-  assert.match(distHtml, /\s<kbd\b/, 'dist/index.html must preserve inline space before <kbd>');
+  // Inline spaces between phrasing elements must survive in HUD shell markup (WCAG SC 2.5.3 Label in Name).
   assert.match(
-    distHtml,
-    /id="hud-locale-toggle"[\s\S]*?<\/span> <span class="locale-pills">/,
-    'dist/index.html must preserve inline space between #hud-locale-toggle label and locale pills',
+    HUD_SHELL_HTML,
+    /\s<kbd\b/,
+    'HUD_SHELL_HTML must preserve inline space before <kbd>',
+  );
+  assert.match(
+    HUD_SHELL_HTML,
+    /id="hud-locale-toggle"[\s\S]*?<\/span>\s+<span class="locale-pills">/,
+    'HUD_SHELL_HTML must preserve inline whitespace between #hud-locale-toggle label and locale pills',
   );
 
-  // Initial render-blocking CSS must exclude deferred modal/photo selectors and keep reduced-motion rules.
+  // Initial render-blocking CSS must exclude deferred HUD/modal/photo selectors and keep reduced-motion rules.
   const indexCssName = assetFiles.find((name) => /^index-.*\.css$/.test(name));
   assert.ok(indexCssName, 'expected dist/assets/index-*.css');
   const indexCss = readFileSync(path.join(distAssetsDir, indexCssName), 'utf8');
 
-  for (const selector of ['.map-modal', '.help-modal', '.photo-bar']) {
+  for (const selector of [
+    '.map-modal',
+    '.help-modal',
+    '.photo-bar',
+    '#hud',
+    '.top-bar',
+    '.roster-popover',
+    '.chat-log-wrap',
+    '.nav-pad',
+    '.touch-controls',
+  ]) {
     assert.equal(
       indexCss.includes(selector),
       false,
@@ -108,8 +153,8 @@ test('built dist/index.html is minified, excludes deferred modals, and emits spl
     `render-blocking ${indexCssName} must keep prefers-reduced-motion rules`,
   );
 
-  // Separate CSS chunks must be emitted for District Map, Controls Help, and Photo Mode.
-  for (const prefix of ['district-map-modal', 'controls-help-modal', 'photo-mode']) {
+  // Separate CSS chunks must be emitted for HUD Shell, District Map, Controls Help, and Photo Mode.
+  for (const prefix of ['hud-shell', 'district-map-modal', 'controls-help-modal', 'photo-mode']) {
     const cssChunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.css$`).test(name));
     assert.ok(cssChunk, `expected separate ${prefix}-*.css chunk in dist/assets`);
     assert.equal(
@@ -135,8 +180,18 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
-    'applyLocale() must track #arrival and #hud static DOM sweeps separately by startup/hud scope and skip when already applied',
+    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hud && hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*applyStaticLocale\(photoBar\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
+    'applyLocale() must track #arrival and mounted #hud/#photo-bar static DOM sweeps separately by startup/hud scope and skip when already applied',
+  );
+  assert.match(
+    mainSrc,
+    /import\('\.\/hud-shell\.js'\)[\s\S]*?import\('\.\/hud-shell\.css'\)/,
+    'ensureHudSession() must dynamically load ./hud-shell.js and ./hud-shell.css in parallel',
+  );
+  assert.match(
+    mainSrc,
+    /if \(locale !== 'en'\)\s*\{\s*applyStaticLocale\(hudRoot\);\s*applyStaticLocale\(photoRoot\);/,
+    'ensureHudSession() must localize hudRoot and photoRoot immediately after mount when locale is not en',
   );
 
   const openDistrictMatch = mainSrc.match(/async function openDistrict\(\)[\s\S]*?\n\}/);
@@ -271,4 +326,73 @@ test('lazy modal mount helpers are idempotent and preserve dialog IDs and tab/cl
 
   ctrl.close();
   assert.equal(helpA.hidden, true);
+});
+
+test('mountHudShell is idempotent and mounts post-entry icons, #hud, and #photo-bar', () => {
+  assert.ok(HUD_SHELL_HTML.includes('id="hud"'));
+  assert.ok(PHOTO_SHELL_HTML.includes('id="photo-bar"'));
+  const postEntrySymbols = [...HUD_SVG_SYMBOLS_HTML.matchAll(/<symbol\s+id="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  assert.equal(postEntrySymbols.length, 36, 'expected 36 post-entry SVG symbols in hud-shell.js');
+
+  const mounted = new Map();
+  const iconLibrary = {
+    dataset: {},
+    children: [],
+    append(node) {
+      this.children.push(node);
+      if (node.id) mounted.set(node.id, node);
+    },
+  };
+  const container = {
+    appended: [],
+    append(node) {
+      this.appended.push(node);
+      if (node.id) mounted.set(node.id, node);
+    },
+  };
+  const fakeDoc = {
+    getElementById: (id) => mounted.get(id) ?? null,
+    querySelector: (sel) => (sel === '.icon-library' ? iconLibrary : null),
+    createElementNS: () => ({
+      _children: [],
+      get firstChild() {
+        return this._children[0] ?? null;
+      },
+      set innerHTML(val) {
+        this._children = [...val.matchAll(/<(symbol|defs)\b[^>]*>/g)].map((m) => ({
+          tagName: m[1],
+          id: m[0].match(/id="([^"]+)"/)?.[1] ?? '',
+        }));
+        const origAppend = iconLibrary.append.bind(iconLibrary);
+        iconLibrary.append = (node) => {
+          this._children.shift();
+          origAppend(node);
+        };
+      },
+    }),
+    createElement: () => ({
+      set innerHTML(val) {
+        const ids = [...val.matchAll(/<(?:section|div)\s+id="([^"]+)"/g)].map((m) => m[1]);
+        const nodes = ids.map((id) => ({ id }));
+        this.content = { firstElementChild: nodes[0], children: nodes };
+      },
+    }),
+  };
+
+  const first = mountHudShell(container, fakeDoc);
+  const second = mountHudShell(container, fakeDoc);
+  assert.equal(first.hudRoot, second.hudRoot, 'mountHudShell must be idempotent for #hud');
+  assert.equal(
+    first.photoRoot,
+    second.photoRoot,
+    'mountHudShell must be idempotent for #photo-bar',
+  );
+  assert.equal(iconLibrary.dataset.hudIconsMounted, 'true');
+  assert.equal(
+    iconLibrary.children.length,
+    37,
+    'expected 36 symbols + 1 defs appended to .icon-library',
+  );
 });

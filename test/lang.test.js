@@ -170,7 +170,9 @@ test('renderTextWithLang and buildLangNodes keep English text as plain text node
 });
 
 test('index.html marks all static Spanish labels with lang="es" without breaking .entry-eyebrow', () => {
-  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html =
+    fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   assert.match(
     html,
     /<p class="eyebrow entry-eyebrow" lang="es"><span><\/span> DÍA DE MUERTOS <span><\/span><\/p>/,

@@ -4,8 +4,13 @@ import { test } from 'node:test';
 import { createSettingsTabsController } from '../src/hud-controls.js';
 import { MESSAGES } from '../src/i18n.js';
 
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml =
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+const styleCss =
+  fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
 function createMockClassList(initial = []) {
   const set = new Set(initial);
@@ -199,9 +204,10 @@ test('Settings CSS enforces 312px width cap, removes inconsistent classes, and s
     '.audio-action-compact rule should be removed',
   );
 
-  const coarseBlock = styleCss.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(coarseBlock, 'Expected @media (pointer: coarse) block in src/style.css');
-  const coarseCss = coarseBlock[1];
+  const coarseCss = [...styleCss.matchAll(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/g)]
+    .map((m) => m[1])
+    .join('\n');
+  assert.ok(coarseCss.length > 0, 'Expected @media (pointer: coarse) block in src/style.css');
   for (const selector of [
     '.settings-tab',
     '.settings-actions > button',

@@ -162,7 +162,9 @@ test('AFK tracker triggers after 60s in a hidden tab and cancels if visible befo
 });
 
 test('index.html collapsed presence summary marks decorative icons hidden and exposes status pill and sr-only text', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const summaryMatch = html.match(
     /<details[^>]*class="plaque presence-card"[^>]*>\s*<summary>([\s\S]*?)<\/summary>/,
   );
@@ -192,7 +194,10 @@ test('index.html collapsed presence summary marks decorative icons hidden and ex
 });
 
 test('src/style.css defines distinct non-color shapes for busy/away/afk and hides status pill below 520px', () => {
-  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const css =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    '\n' +
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
   assert.match(
     css,

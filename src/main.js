@@ -42,7 +42,8 @@ const get = (id) => document.getElementById(id);
 const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
-const hud = get('hud');
+let hud = get('hud');
+let photoBar = get('photo-bar');
 const entryStatus = get('entry-status');
 const entryProgress = get('entry-progress');
 const entryProgressBar = get('entry-progress-bar');
@@ -89,7 +90,16 @@ const arrivalSpeakerStatus = get('arrival-speaker-status');
 const webglNotice = get('webgl-notice');
 const hudLivePolite = get('hud-live-polite');
 const hudLiveAssertive = get('hud-live-assertive');
-const localeButtons = [get('arrival-locale-toggle'), get('hud-locale-toggle')].filter(Boolean);
+const localeButtons = [];
+function bindLocaleButton(btn) {
+  if (!btn || localeButtons.includes(btn)) return;
+  localeButtons.push(btn);
+  btn.addEventListener('click', (event) => {
+    toggleLocale();
+    if (hudSession?.hasSelf?.()) hudSession.releaseHudFocus(event);
+  });
+}
+bindLocaleButton(get('arrival-locale-toggle'));
 
 const announcer = createAnnouncer({
   politeEl: hudLivePolite,
@@ -449,8 +459,9 @@ function applyLocale() {
     applyStaticLocale(webglNotice);
     appliedArrivalStaticLocale = arrivalStaticLocaleKey;
   }
-  if (hudStaticLocaleKey !== appliedHudStaticLocale) {
+  if (hud && hudStaticLocaleKey !== appliedHudStaticLocale) {
     applyStaticLocale(hud);
+    applyStaticLocale(photoBar);
     appliedHudStaticLocale = hudStaticLocaleKey;
   }
   if (arrivalMicDeviceSelect?.options[0]?.value === '') {
@@ -648,7 +659,7 @@ function shouldPollRoomOccupancy() {
   if (document.hidden) return false;
   const hasSelf = Boolean(hudSession?.hasSelf?.());
   const arrivalOpen = !hasSelf && !arrival.hidden;
-  const hudPopoverOpen = Boolean(hasSelf && !hud.hidden && hudSession?.isHudRoomSwitcherOpen?.());
+  const hudPopoverOpen = Boolean(hasSelf && !hud?.hidden && hudSession?.isHudRoomSwitcherOpen?.());
   return arrivalOpen || hudPopoverOpen;
 }
 
@@ -773,12 +784,6 @@ function updateInvitePreview() {
   }
 }
 
-for (const btn of localeButtons) {
-  btn.addEventListener('click', (event) => {
-    toggleLocale();
-    if (hudSession?.hasSelf?.()) hudSession.releaseHudFocus(event);
-  });
-}
 subscribeLocale(applyLocale);
 
 function renderArrivalJoinMuteUI() {
@@ -1251,16 +1256,31 @@ function ensureHudSession() {
   if (activeLocale === 'ko') {
     messageLoads.push(loadLocaleMessages('ko', 'hud'));
   }
-  hudSessionPromise = Promise.all([import('./hud-session.js'), ...messageLoads])
-    .then(([{ createHudSession }]) => {
+  hudSessionPromise = Promise.all([
+    import('./hud-session.js'),
+    import('./hud-shell.js'),
+    import('./hud-shell.css'),
+    ...messageLoads,
+  ])
+    .then(([{ createHudSession }, { mountHudShell }]) => {
       if (!hudSession) {
+        const { hudRoot, photoRoot } = mountHudShell();
+        hud = hudRoot;
+        photoBar = photoRoot;
+        bindLocaleButton(get('hud-locale-toggle'));
+        const locale = getLocale();
+        if (locale !== 'en') {
+          applyStaticLocale(hudRoot);
+          applyStaticLocale(photoRoot);
+          appliedHudStaticLocale = hasLocaleMessages(locale, 'hud') ? locale : 'en';
+        }
         hudSession = createHudSession({
           get,
           applyLocale,
           applyStaticLocale,
           canvas,
           arrival,
-          hud,
+          hud: hudRoot,
           arrivalControls,
           motionButton,
           visitorName,

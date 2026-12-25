@@ -120,11 +120,13 @@ test('world.js captures frames synchronously without enabling preserveDrawingBuf
 });
 
 test('photo mode hides .emote-bar, scopes touch controls to :not(.photo-mode-move), exposes #photo-bar pose/move controls, and wires isPhotoMode gating in hud-session.js', async () => {
-  const [css, hudSrc, html] = await Promise.all([
+  const [css, hudSrc, indexHtml, hudShellJs] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
   ]);
+  const html = `${indexHtml}\n${hudShellJs}`;
 
   const photoHideBlock = css.match(
     /\/\* Photo Mode \*\/[\s\S]*?display:\s*none\s*!important;\s*\}/,
