@@ -736,7 +736,7 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
 <div id="photo-countdown" class="photo-countdown" hidden></div>
 <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>`;
 
-export function mountHudIcons(doc = document) {
+function mountHudIcons(doc = document) {
   const iconLibrary = doc.querySelector?.('.icon-library') ?? null;
   if (!iconLibrary) return false;
   if (iconLibrary.dataset?.hudIconsMounted === 'true' || doc.getElementById('icon-chat')) {
