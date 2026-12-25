@@ -83,7 +83,7 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-desc" data-i18n="help.kbCamera">1st / 3rd person view</span>
             </li>
             <li class="help-row">
-              <span class="help-keys"><kbd data-i18n="help.keyWheel">Wheel</kbd></span>
+              <span class="help-keys"><kbd data-i18n="help.keyWheel">Wheel</kbd><span class="help-sep">/</span><kbd>+</kbd><span class="help-sep">/</span><kbd>-</kbd></span>
               <span class="help-desc" data-i18n="help.kbZoom">Zoom camera / 1st person</span>
             </li>
             <li class="help-row">
@@ -195,8 +195,8 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-desc" data-i18n="help.kbCamera">1st / 3rd person view</span>
             </li>
             <li class="help-row">
-              <span class="help-keys"><kbd data-i18n="help.touchPinch">Pinch</kbd></span>
-              <span class="help-desc" data-i18n="help.touchPinchZoom">Two-finger zoom / 1st person</span>
+              <span class="help-keys"><kbd data-i18n="help.touchPinch">Pinch</kbd><span class="help-sep">/</span><kbd data-i18n="touch.modeTapPad">Tap pad</kbd></span>
+              <span class="help-desc" data-i18n="help.touchPinchZoom">Zoom camera / 1st person</span>
             </li>
             <li class="help-row">
               <span class="help-keys"><kbd data-i18n="hud.photoMode">Photo</kbd></span>

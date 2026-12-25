@@ -22,8 +22,10 @@ import { isOverflowRoomId } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, resolvePrivateVoiceZone, SILENT_METRES } from '../shared/voice.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import {
+  CAMERA_ZOOM_BUTTON_DELTA_Y,
   clampLookSensitivity,
   clampPhotoFov,
+  MAX_CAMERA_ZOOM_DISTANCE,
   PHOTO_FOV_DEFAULT,
   pinchSpanDeltaToZoomDeltaY,
   saveCameraSettings,
@@ -608,6 +610,8 @@ export function createHudSession(bridge) {
   const navPadToggle = get('nav-pad-toggle');
   const navPadClose = get('nav-pad-close');
   const navRunToggle = get('nav-run-toggle');
+  const navZoomIn = get('nav-zoom-in');
+  const navZoomOut = get('nav-zoom-out');
   const navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
 
   const micButton = get('mic-toggle');
@@ -1872,6 +1876,28 @@ export function createHudSession(bridge) {
     const selfie = Boolean(world?.selfieOrbit);
     photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
     photoSelfieToggle.title = t('photo.selfieOrbitAria');
+    const zoomDistance = world?.cameraZoomDistance ?? 0;
+    const atMinZoom = !isThird;
+    const atMaxZoom = isThird && zoomDistance >= MAX_CAMERA_ZOOM_DISTANCE - 1e-6;
+    if (navZoomIn) {
+      navZoomIn.disabled = atMinZoom;
+    }
+    if (navZoomOut) {
+      navZoomOut.disabled = atMaxZoom;
+    }
+  }
+
+  function stepWorldZoom(direction) {
+    if (!self || !world || (direction !== -1 && direction !== 1)) return null;
+    const zoomResult = world.adjustCameraZoom(direction * CAMERA_ZOOM_BUTTON_DELTA_Y, 0);
+    updateCameraUI();
+    if (!zoomResult) return null;
+    const announcement =
+      zoomResult.cameraMode === 'first-person'
+        ? t('camera.zoomFirstPerson')
+        : t('camera.zoomDistance', { meters: Number(zoomResult.zoomDistance).toFixed(1) });
+    announcer.announcePolite(announcement, { dedupeKey: 'camera-zoom' });
+    return zoomResult;
   }
 
   function syncPhotoZoomUI(fov = photoZoomFov) {
@@ -6308,7 +6334,7 @@ export function createHudSession(bridge) {
       }
       if (!world) return;
       const zoomResult = world.adjustCameraZoom(event.deltaY, event.deltaMode);
-      if (zoomResult?.modeChanged) {
+      if (zoomResult) {
         updateCameraUI();
       }
     },
@@ -6360,6 +6386,9 @@ export function createHudSession(bridge) {
       else if (code === 'ArrowRight') applyTurn(KEY_TAP_YAW, 0);
       else if (code === 'PageUp') applyTurn(0, KEY_TAP_PITCH);
       else if (code === 'PageDown') applyTurn(0, -KEY_TAP_PITCH);
+    },
+    onZoomCamera: (direction) => {
+      stepWorldZoom(direction);
     },
     characterWalkKeys,
     navigationKeys,
@@ -6558,13 +6587,26 @@ export function createHudSession(bridge) {
       case 'strafe-right':
         navInput.pendingWalk = { forward: 0, right: 1, remaining: PAD_TAP_STEP };
         break;
+      case 'zoom-in':
+        stepWorldZoom(-1);
+        break;
+      case 'zoom-out':
+        stepWorldZoom(1);
+        break;
     }
   }
 
   for (const btn of navPadButtons) {
     const action = btn.dataset.navAction;
     btn.addEventListener('pointerdown', (event) => {
-      if (!self || event.button !== 0 || action === 'level-view') return;
+      if (
+        !self ||
+        event.button !== 0 ||
+        action === 'level-view' ||
+        action === 'zoom-in' ||
+        action === 'zoom-out'
+      )
+        return;
       navInput.suppressClickButton = null;
       if (document.activeElement === chatInput) chatInput.blur();
       try {
@@ -6859,7 +6901,7 @@ export function createHudSession(bridge) {
           const deltaY = pinchSpanDeltaToZoomDeltaY(pinchState.span, nextSpan);
           if (deltaY !== 0) {
             const zoomResult = world.adjustCameraZoom(deltaY, 0);
-            if (zoomResult?.modeChanged) {
+            if (zoomResult) {
               updateCameraUI();
             }
           }

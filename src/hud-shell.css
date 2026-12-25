@@ -2770,6 +2770,10 @@ html[lang="ko"] .hud-room-note {
   grid-template-rows: repeat(3, 1fr);
   gap: 5px;
 }
+.nav-zoom-stack {
+  display: grid;
+  gap: 5px;
+}
 .nav-btn {
   min-width: 36px;
   min-height: 36px;
@@ -2783,16 +2787,24 @@ html[lang="ko"] .hud-room-note {
   font-weight: 700;
   touch-action: none;
 }
-.nav-btn:hover {
+.nav-zoom-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.nav-btn:hover:not(:disabled) {
   border-color: #f6ba7088;
   background: #26193b;
   color: #fff4dd;
 }
-.nav-btn[data-active="true"],
-.nav-btn:active {
+.nav-btn[data-active="true"]:not(:disabled),
+.nav-btn:active:not(:disabled) {
   background: #f6ba7038;
   border-color: #ffcf87;
   color: #fff4dd;
+}
+.nav-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .nav-run {
   font-size: 10px;
@@ -4153,7 +4165,7 @@ html[lang="ko"] .route-waypoint {
   }
   .nav-pad-groups {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, auto));
+    grid-template-columns: repeat(3, minmax(0, auto));
     gap: 6px;
     justify-content: space-evenly;
     align-items: start;
@@ -4161,7 +4173,8 @@ html[lang="ko"] .route-waypoint {
   .nav-group {
     gap: 3px;
   }
-  .nav-grid {
+  .nav-grid,
+  .nav-zoom-stack {
     gap: 3px;
   }
   .nav-btn,
@@ -4169,6 +4182,10 @@ html[lang="ko"] .route-waypoint {
     min-width: 44px;
     min-height: 44px;
     font-size: 15px;
+  }
+  .nav-zoom-btn svg {
+    width: 18px;
+    height: 18px;
   }
   .nav-run {
     font-size: 11px;
