@@ -237,10 +237,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     preJoinTimers.delete(socket);
   }
 
-  function rejectJoin(socket, code, message) {
+  function rejectJoin(socket, closeCode, errorCode, message) {
     clearPreJoinTimer(socket);
-    send(socket, JSON.stringify({ type: 'error', message }));
-    if (socket.readyState === WebSocket.OPEN) socket.close(code, message);
+    send(socket, JSON.stringify({ type: 'error', code: errorCode, message }));
+    if (socket.readyState === WebSocket.OPEN) socket.close(closeCode, message);
   }
 
   function findNearestStandablePlatform(vehicle, x, north) {
@@ -1599,18 +1599,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (firstMissingId && reclaimOldestEmptyRoom()) {
         return { room: createRoomInstance(firstMissingId) };
       }
-      return { room: null, error: 'The district is full. Try again shortly.' };
+      return {
+        room: null,
+        errorCode: 'district_full',
+        error: 'The district is full. Try again shortly.',
+      };
     }
 
     const existing = rooms.get(requestedRoomId);
     if (existing) {
       if (existing.players.size >= ROOM_CAPACITY) {
-        return { room: null, error: 'This room is full. Try again shortly.' };
+        return {
+          room: null,
+          errorCode: 'room_full',
+          error: 'This room is full. Try again shortly.',
+        };
       }
       return { room: existing };
     }
     if (rooms.size >= maxRooms && !reclaimOldestEmptyRoom()) {
-      return { room: null, error: 'The district is full. Try again shortly.' };
+      return {
+        room: null,
+        errorCode: 'district_full',
+        error: 'The district is full. Try again shortly.',
+      };
     }
     return { room: createRoomInstance(requestedRoomId) };
   }
@@ -1684,24 +1696,30 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (message.type === 'join') {
           const name = text(message.name, 24);
           if (!name) {
-            rejectJoin(socket, 1008, 'Enter a name from 1 to 24 characters.');
+            rejectJoin(socket, 1008, 'invalid_name', 'Enter a name from 1 to 24 characters.');
             return;
           }
           if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
-            rejectJoin(socket, 1013, 'Too many visitors are already connected from your network.');
+            rejectJoin(
+              socket,
+              1013,
+              'ip_connection_limit',
+              'Too many visitors are already connected from your network.',
+            );
             return;
           }
           if (!consumeJoinToken(ip)) {
             rejectJoin(
               socket,
               1013,
+              'join_rate_limited',
               'Too many join attempts from your network. Try again shortly.',
             );
             return;
           }
-          const { room: targetRoom, error } = resolveTargetRoom(requestedRoomId);
+          const { room: targetRoom, errorCode, error } = resolveTargetRoom(requestedRoomId);
           if (!targetRoom) {
-            rejectJoin(socket, 1013, error);
+            rejectJoin(socket, 1013, errorCode, error);
             return;
           }
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';

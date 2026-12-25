@@ -32,6 +32,12 @@ export const MESSAGES_KO_STARTUP = {
   'status.openingGate': '입국 관문을 여는 중…',
   'status.connectionLost': '연결이 끊겼습니다. 다시 다리를 건너 입장해 주세요.',
   'status.unreachable': '도시에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+  'status.invalidName': '이름은 1~24자 사이로 입력해 주세요.',
+  'status.ipConnectionLimit': '현재 네트워크에서 이미 너무 많은 방문자가 접속 중입니다.',
+  'status.joinRateLimited':
+    '현재 네트워크에서 입장 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+  'status.roomFull': '이 방이 가득 찼습니다. 잠시 후 다시 시도해 주세요.',
+  'status.districtFull': '도시가 가득 찼습니다. 잠시 후 다시 시도해 주세요.',
   'status.left': '도시를 떠났습니다. 언제든 다시 다리를 건너오세요.',
   'status.webglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
   'hud.motionPause': '모션 일시정지',
@@ -57,10 +63,20 @@ export const MESSAGES_KO_STARTUP = {
   'toast.micFallbackDetail': '이전 마이크 연결이 끊겨 시스템 기본 마이크로 계속 입력합니다.',
   'toast.speakerFallbackTitle': '기본 스피커로 전환됨',
   'toast.speakerFallbackDetail': '이전 스피커 연결이 끊겨 시스템 기본 출력으로 전환했습니다.',
+  'toast.speakerFallbackHeadsetDetail':
+    '이전 스피커 연결이 끊겨 기본 출력으로 전환했습니다. {device}이(가) 연결되었습니다. 마이크와 스피커를 전환할까요?',
+  'toast.speakerFallbackMicDetail':
+    '이전 스피커 연결이 끊겨 기본 출력으로 전환했습니다. {device}이(가) 연결되었습니다. 마이크를 전환할까요?',
+  'toast.speakerFallbackSpeakerDetail':
+    '이전 스피커 연결이 끊겨 기본 출력으로 전환했습니다. {device}이(가) 연결되었습니다. 스피커를 전환할까요?',
   'toast.newAudioDeviceTitle': '새 오디오 장치',
   'toast.newHeadsetDetail': '{device}이(가) 연결되었습니다. 마이크와 스피커를 전환할까요?',
   'toast.newMicDetail': '{device}이(가) 연결되었습니다. 마이크를 전환할까요?',
   'toast.newSpeakerDetail': '{device}이(가) 연결되었습니다. 스피커를 전환할까요?',
+  'toast.audioSwitchedTitle': '오디오 장치 전환됨',
+  'toast.audioSwitchedHeadsetDetail': '마이크와 스피커를 {device}(으)로 전환했습니다.',
+  'toast.audioSwitchedMicDetail': '마이크를 {device}(으)로 전환했습니다.',
+  'toast.audioSwitchedSpeakerDetail': '스피커를 {device}(으)로 전환했습니다.',
   'toast.switchAudioAction': '전환',
   'toast.switchAudioActionAria': '전환: {device}',
   'voice.unsupported': '마이크는 HTTPS 또는 로컬 환경의 지원 브라우저에서 사용할 수 있습니다.',

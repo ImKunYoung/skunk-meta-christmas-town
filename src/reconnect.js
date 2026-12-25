@@ -1,6 +1,7 @@
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_BASE_DELAY_MS = 1_000;
 const DEFAULT_MAX_DELAY_MS = 16_000;
+const DEFAULT_ERROR_KEY = 'connection.error';
 
 export function backoffDelay(
   attempt,
@@ -23,7 +24,7 @@ export function createReconnectController({
   let state = 'idle'; // 'idle' | 'waiting' | 'connecting' | 'offline' | 'error'
   let attempt = 0;
   let timer = null;
-  let errorMessage = '';
+  let errorKey = '';
 
   function clearTimer() {
     if (timer !== null) {
@@ -38,7 +39,7 @@ export function createReconnectController({
       attempt,
       maxAttempts,
       delayMs,
-      errorMessage,
+      errorKey,
     });
   }
 
@@ -46,7 +47,7 @@ export function createReconnectController({
     clearTimer();
     attempt += 1;
     state = 'connecting';
-    errorMessage = '';
+    errorKey = '';
     emit(0);
     onAttempt(attempt);
   }
@@ -55,14 +56,14 @@ export function createReconnectController({
     clearTimer();
     if (attempt >= maxAttempts) {
       state = 'offline';
-      errorMessage = '';
+      errorKey = '';
       emit(0);
       return;
     }
     const nextAttempt = attempt + 1;
     const delayMs = backoffDelay(nextAttempt, baseDelayMs, maxDelayMs);
     state = 'waiting';
-    errorMessage = '';
+    errorKey = '';
     emit(delayMs);
     timer = schedule(() => {
       timer = null;
@@ -99,14 +100,14 @@ export function createReconnectController({
     clearTimer();
     attempt = 0;
     state = 'idle';
-    errorMessage = '';
+    errorKey = '';
     emit(0);
   }
 
-  function fail(message) {
+  function fail(key) {
     clearTimer();
     state = 'error';
-    errorMessage = message || 'Could not reconnect to the district.';
+    errorKey = key || DEFAULT_ERROR_KEY;
     emit(0);
   }
 
@@ -114,7 +115,7 @@ export function createReconnectController({
     clearTimer();
     attempt = 0;
     state = 'idle';
-    errorMessage = '';
+    errorKey = '';
   }
 
   return {
@@ -124,6 +125,6 @@ export function createReconnectController({
     markConnected,
     fail,
     cancel,
-    getState: () => ({ state, attempt, maxAttempts, errorMessage }),
+    getState: () => ({ state, attempt, maxAttempts, errorKey }),
   };
 }

@@ -214,6 +214,11 @@ export const MESSAGES_EN_STARTUP = {
   'status.openingGate': 'Opening the arrival gate…',
   'status.connectionLost': 'Connection lost. Cross again to rejoin.',
   'status.unreachable': 'The local district could not be reached. Try again.',
+  'status.invalidName': 'Enter a name from 1 to 24 characters.',
+  'status.ipConnectionLimit': 'Too many visitors are already connected from your network.',
+  'status.joinRateLimited': 'Too many join attempts from your network. Try again shortly.',
+  'status.roomFull': 'This room is full. Try again shortly.',
+  'status.districtFull': 'The district is full. Try again shortly.',
   'status.left': 'You left the district. Cross again any time.',
   'status.webglError':
     'The city could not be rendered. Use a WebGL 2 browser and reload this page.',
@@ -242,10 +247,20 @@ export const MESSAGES_EN_STARTUP = {
   'toast.speakerFallbackTitle': 'Speaker switched to default',
   'toast.speakerFallbackDetail':
     'Your previous speaker disconnected. Audio output moved to the system default.',
+  'toast.speakerFallbackHeadsetDetail':
+    'Your previous speaker disconnected and output moved to default. {device} connected. Switch microphone and speaker?',
+  'toast.speakerFallbackMicDetail':
+    'Your previous speaker disconnected and output moved to default. {device} connected. Switch microphone?',
+  'toast.speakerFallbackSpeakerDetail':
+    'Your previous speaker disconnected and output moved to default. {device} connected. Switch speaker?',
   'toast.newAudioDeviceTitle': 'New audio device',
   'toast.newHeadsetDetail': '{device} connected. Switch microphone and speaker?',
   'toast.newMicDetail': '{device} connected. Switch microphone?',
   'toast.newSpeakerDetail': '{device} connected. Switch speaker?',
+  'toast.audioSwitchedTitle': 'Audio device switched',
+  'toast.audioSwitchedHeadsetDetail': 'Microphone and speaker switched to {device}.',
+  'toast.audioSwitchedMicDetail': 'Microphone switched to {device}.',
+  'toast.audioSwitchedSpeakerDetail': 'Speaker switched to {device}.',
   'toast.switchAudioAction': 'Switch',
   'toast.switchAudioActionAria': 'Switch to {device}',
   'voice.unsupported': 'Microphone needs a supported browser on HTTPS or loopback.',
