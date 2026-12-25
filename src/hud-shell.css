@@ -19,7 +19,6 @@
 #hud .meeting-slide-reader,
 #hud .emote-bar,
 #hud .route,
-#hud .map-backdrop,
 #hud .nav-pad {
   pointer-events: auto;
 }
@@ -3499,14 +3498,6 @@ html[lang="ko"] .route-waypoint {
   .hud-room-popover {
     width: min(340px, calc(100vw - 20px));
   }
-  #hud .route.is-expanded .route-footer {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 3px;
-  }
-  #hud .route.is-expanded .map-inspect {
-    text-align: left;
-  }
 }
 @media (max-width: 520px) {
   .top-bar {
@@ -4317,8 +4308,6 @@ html[lang="ko"] .route-waypoint {
     padding: 0;
     order: 21;
   }
-  #camera-toggle,
-  #photo-toggle,
   .audio-quick-group > button,
   .audio-settings summary {
     padding: 0 6px;
