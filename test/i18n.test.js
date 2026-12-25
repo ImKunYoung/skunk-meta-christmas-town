@@ -1381,6 +1381,293 @@ test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO 
   }
 });
 
+const VOID_HTML_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+function extractTopLevelElements(fragment) {
+  const cleaned = fragment.replace(/<!--[\s\S]*?-->/g, '');
+  const tagRe = /<\/?([a-zA-Z][\w-]*)(\s[^>]*?)?(\/?)>/g;
+  const elements = [];
+  let depth = 0;
+  let startIndex = -1;
+  let rootTag = null;
+  let rootId = null;
+
+  for (const match of cleaned.matchAll(tagRe)) {
+    const [full, rawTag, attrs = '', selfClose] = match;
+    const tag = rawTag.toLowerCase();
+    const isClosing = full.startsWith('</');
+    const isVoid = selfClose === '/' || VOID_HTML_TAGS.has(tag);
+
+    if (isClosing) {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && startIndex !== -1) {
+          elements.push({
+            tag: rootTag,
+            id: rootId,
+            html: cleaned.slice(startIndex, match.index + full.length),
+          });
+          startIndex = -1;
+          rootTag = null;
+          rootId = null;
+        }
+      }
+      continue;
+    }
+
+    if (depth === 0) {
+      const idMatch = attrs.match(/\bid="([^"]+)"/);
+      const id = idMatch ? idMatch[1] : null;
+      if (isVoid) {
+        elements.push({ tag, id, html: full });
+      } else {
+        depth = 1;
+        startIndex = match.index;
+        rootTag = tag;
+        rootId = id;
+      }
+    } else if (!isVoid) {
+      depth += 1;
+    }
+  }
+
+  return elements;
+}
+
+test('every top-level data-i18n* container in index.html and hud-shell.js is passed to applyStaticLocale() in src/main.js', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const [{ HUD_SHELL_HTML, PHOTO_SHELL_HTML }, indexHtml, mainSrc] = await Promise.all([
+    import('../src/hud-shell.js'),
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+  ]);
+
+  const i18nAttrRe = /\bdata-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/;
+  const mainMatch = indexHtml.match(/<main\b[^>]*\bid="app"[^>]*>([\s\S]*?)<\/main>/);
+  assert.ok(mainMatch, 'Expected <main id="app"> container in index.html');
+  const outsideMainHtml = indexHtml.replace(mainMatch[0], '');
+  assert.equal(
+    i18nAttrRe.test(outsideMainHtml),
+    false,
+    'index.html must not place data-i18n* attributes outside <main id="app">',
+  );
+
+  // Map element ID -> variable name for top-level get('<id>') lookups in src/main.js.
+  const idToVar = new Map();
+  for (const match of mainSrc.matchAll(/(?:const|let)\s+(\w+)\s*=\s*get\('([^']+)'\);/g)) {
+    idToVar.set(match[2], match[1]);
+  }
+
+  const startupBranchMatch = mainSrc.match(
+    /if\s*\(arrivalStaticLocaleKey\s*!==\s*appliedArrivalStaticLocale\)\s*\{([\s\S]*?)\n\s*\}/,
+  );
+  assert.ok(startupBranchMatch, 'Expected startup static locale branch in applyLocale()');
+  const startupAppliedVars = new Set(
+    [...startupBranchMatch[1].matchAll(/applyStaticLocale\((\w+)\)/g)].map((m) => m[1]),
+  );
+
+  const hudBranchMatch = mainSrc.match(
+    /if\s*\(hud\s*&&\s*hudStaticLocaleKey\s*!==\s*appliedHudStaticLocale\)\s*\{([\s\S]*?)\n\s*\}/,
+  );
+  assert.ok(hudBranchMatch, 'Expected HUD static locale branch in applyLocale()');
+  const hudAppliedVars = new Set(
+    [...hudBranchMatch[1].matchAll(/applyStaticLocale\((\w+)\)/g)].map((m) => m[1]),
+  );
+
+  const startupContainers = extractTopLevelElements(mainMatch[1]).filter((el) =>
+    i18nAttrRe.test(el.html),
+  );
+  assert.ok(startupContainers.length >= 3, 'Expected startup data-i18n* containers in index.html');
+  for (const container of startupContainers) {
+    assert.ok(
+      container.id,
+      `Top-level <${container.tag}> in index.html with data-i18n* must have an id`,
+    );
+    const varName = idToVar.get(container.id);
+    assert.ok(
+      varName,
+      `Top-level #${container.id} in index.html must be queried via get('${container.id}') in src/main.js`,
+    );
+    assert.ok(
+      startupAppliedVars.has(varName),
+      `Startup container #${container.id} (${varName}) must be passed to applyStaticLocale() in the startup branch of applyLocale()`,
+    );
+  }
+
+  const hudContainers = [
+    ...extractTopLevelElements(HUD_SHELL_HTML),
+    ...extractTopLevelElements(PHOTO_SHELL_HTML),
+  ].filter((el) => i18nAttrRe.test(el.html));
+  assert.deepEqual(
+    hudContainers.map((el) => el.id),
+    ['hud', 'photo-bar'],
+    'Expected #hud and #photo-bar as top-level data-i18n* containers in src/hud-shell.js',
+  );
+  for (const container of hudContainers) {
+    const varName = idToVar.get(container.id);
+    assert.ok(
+      varName,
+      `Post-entry #${container.id} must be queried via get('${container.id}') in src/main.js`,
+    );
+    assert.ok(
+      hudAppliedVars.has(varName),
+      `Post-entry container #${container.id} (${varName}) must be passed to applyStaticLocale() in the HUD branch of applyLocale()`,
+    );
+    assert.equal(
+      startupAppliedVars.has(varName),
+      false,
+      `Post-entry container #${container.id} (${varName}) must stay in the HUD branch, not the startup branch`,
+    );
+  }
+});
+
+test('#photo-bar static labels, titles, and ARIA attributes update cleanly when switching between en and ko', async () => {
+  const [{ PHOTO_SHELL_HTML }, { MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
+    import('../src/hud-shell.js'),
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  const photoBarElement = extractTopLevelElements(PHOTO_SHELL_HTML).find(
+    (el) => el.id === 'photo-bar',
+  );
+  assert.ok(photoBarElement, 'Expected #photo-bar root element in PHOTO_SHELL_HTML');
+
+  const ATTR_TO_DATASET = [
+    ['data-i18n', 'i18n'],
+    ['data-i18n-html', 'i18nHtml'],
+    ['data-i18n-placeholder', 'i18nPlaceholder'],
+    ['data-i18n-aria-label', 'i18nAriaLabel'],
+    ['data-i18n-title', 'i18nTitle'],
+  ];
+
+  const makeMockNode = (openTag) => {
+    const dataset = {};
+    for (const [attr, prop] of ATTR_TO_DATASET) {
+      const m = openTag.match(new RegExp(`\\b${attr}="([^"]+)"`));
+      if (m) dataset[prop] = m[1];
+    }
+    const idMatch = openTag.match(/\bid="([^"]+)"/);
+    const classMatch = openTag.match(/\bclass="([^"]+)"/);
+    const attrs = new Map();
+    const ariaMatch = openTag.match(/\baria-label="([^"]+)"/);
+    if (ariaMatch) attrs.set('aria-label', ariaMatch[1]);
+    const titleMatch = openTag.match(/\btitle="([^"]+)"/);
+    return {
+      id: idMatch ? idMatch[1] : '',
+      className: classMatch ? classMatch[1] : '',
+      dataset,
+      textContent: '',
+      innerHTML: '',
+      placeholder: '',
+      title: titleMatch ? titleMatch[1] : '',
+      setAttribute(name, value) {
+        attrs.set(name, value);
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      matches: () => true,
+    };
+  };
+
+  const openTags = [...photoBarElement.html.matchAll(/<([a-zA-Z][\w-]*)(\s[^>]*?)?>/g)]
+    .map((m) => m[0])
+    .filter((tag) => /data-i18n(?:-(?:html|placeholder|aria-label|title))?="/.test(tag));
+
+  assert.ok(openTags.length >= 15, `Expected #photo-bar i18n nodes, found ${openTags.length}`);
+  const rootNode = makeMockNode(openTags[0]);
+  assert.equal(rootNode.id, 'photo-bar');
+  assert.equal(rootNode.dataset.i18nAriaLabel, 'photo.toolbarAria');
+  const descendantNodes = openTags.slice(1).map(makeMockNode);
+  rootNode.querySelectorAll = () => descendantNodes;
+
+  const applyStaticLocaleMirror = (root) => {
+    const apply = (el) => {
+      const d = el.dataset;
+      if (!d) return;
+      if (d.i18n) el.textContent = t(d.i18n);
+      if (d.i18nHtml) el.innerHTML = t(d.i18nHtml);
+      if (d.i18nPlaceholder) el.placeholder = t(d.i18nPlaceholder);
+      if (d.i18nAriaLabel) el.setAttribute('aria-label', t(d.i18nAriaLabel));
+      if (d.i18nTitle) el.title = t(d.i18nTitle);
+    };
+    if (typeof root.matches === 'function') apply(root);
+    for (const el of root.querySelectorAll()) {
+      apply(el);
+    }
+  };
+
+  const allNodes = [rootNode, ...descendantNodes];
+  const prevLocale = getLocale();
+  try {
+    setLocale('ko');
+    applyStaticLocaleMirror(rootNode);
+    for (const node of allNodes) {
+      const d = node.dataset;
+      if (d.i18n) {
+        assert.ok(MESSAGES_KO_HUD[d.i18n], `Missing KO HUD key "${d.i18n}"`);
+        assert.equal(node.textContent, MESSAGES_KO_HUD[d.i18n]);
+        assert.ok(
+          HANGUL.test(node.textContent),
+          `Expected Hangul for ${d.i18n}: ${node.textContent}`,
+        );
+      }
+      if (d.i18nAriaLabel) {
+        assert.ok(MESSAGES_KO_HUD[d.i18nAriaLabel], `Missing KO HUD key "${d.i18nAriaLabel}"`);
+        assert.equal(node.getAttribute('aria-label'), MESSAGES_KO_HUD[d.i18nAriaLabel]);
+        assert.ok(
+          HANGUL.test(node.getAttribute('aria-label')),
+          `Expected Hangul for aria-label ${d.i18nAriaLabel}`,
+        );
+      }
+      if (d.i18nTitle) {
+        assert.ok(MESSAGES_KO_HUD[d.i18nTitle], `Missing KO HUD key "${d.i18nTitle}"`);
+        assert.equal(node.title, MESSAGES_KO_HUD[d.i18nTitle]);
+        assert.ok(HANGUL.test(node.title), `Expected Hangul for title ${d.i18nTitle}`);
+      }
+    }
+
+    setLocale('en');
+    applyStaticLocaleMirror(rootNode);
+    for (const node of allNodes) {
+      const d = node.dataset;
+      if (d.i18n) {
+        assert.ok(MESSAGES_EN_HUD[d.i18n], `Missing EN HUD key "${d.i18n}"`);
+        assert.equal(node.textContent, MESSAGES_EN_HUD[d.i18n]);
+        assert.ok(!HANGUL.test(node.textContent), `Hangul leaked in EN for ${d.i18n}`);
+      }
+      if (d.i18nAriaLabel) {
+        assert.ok(MESSAGES_EN_HUD[d.i18nAriaLabel], `Missing EN HUD key "${d.i18nAriaLabel}"`);
+        assert.equal(node.getAttribute('aria-label'), MESSAGES_EN_HUD[d.i18nAriaLabel]);
+        assert.ok(!HANGUL.test(node.getAttribute('aria-label')), `Hangul leaked in EN aria-label`);
+      }
+      if (d.i18nTitle) {
+        assert.ok(MESSAGES_EN_HUD[d.i18nTitle], `Missing EN HUD key "${d.i18nTitle}"`);
+        assert.equal(node.title, MESSAGES_EN_HUD[d.i18nTitle]);
+        assert.ok(!HANGUL.test(node.title), `Hangul leaked in EN title`);
+      }
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
 test('join rejection startup keys and HUD reconnect/chat error fallback keys have complete EN and KO copy', async () => {
   const [
     { MESSAGES_EN_STARTUP },
