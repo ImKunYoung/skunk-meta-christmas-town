@@ -1267,11 +1267,12 @@ test('controls-help tab panels are keyboard-focusable with inset focus ring and 
   }
 });
 
-test('shortcut dispatcher blocks HUD shortcuts while photo mode is active while preserving movement and look keys', () => {
+test('shortcut dispatcher blocks non-posing HUD shortcuts while photo mode is active while preserving emotes, raise-hand, movement, and look keys', () => {
   const canvas = createMockElement('canvas', { id: 'world' });
   const chatInput = createMockElement('input', { id: 'chat-input', interactive: true });
 
   let photoMode = true;
+  let shortcutsEnabled = true;
   let mapOpen = false;
   let helpOpen = false;
   const calls = [];
@@ -1299,17 +1300,19 @@ test('shortcut dispatcher blocks HUD shortcuts while photo mode is active while 
     isEditableTarget: (target) => target === chatInput,
     hasShortcutModifier: (e) => e.ctrlKey || e.altKey || e.metaKey,
     canUseCharacterShortcuts: (e) => {
+      if (!shortcutsEnabled) return false;
       if (e.ctrlKey || e.altKey || e.metaKey) return false;
       if (overlayManager.hasOpenOverlay()) return false;
       return docState.activeElement === canvas;
     },
-    isCharacterShortcutsEnabled: () => true,
+    isCharacterShortcutsEnabled: () => shortcutsEnabled,
     isPhotoMode: () => photoMode,
     overlayManager,
     getActionCount: () => 2,
     cycleAction: (dir) => calls.push(`cycle:${dir}`),
     emoteKeys: { Digit1: 'wave', Digit2: 'clap', Digit3: 'cheer', Digit4: 'heart' },
     sendEmote: (emote) => calls.push(`emote:${emote}`),
+    toggleRaiseHand: () => calls.push('raise-hand'),
     toggleMic: () => calls.push('mic-toggle'),
     hasActiveAction: () => true,
     triggerInteraction: () => calls.push('interact'),
@@ -1349,13 +1352,9 @@ test('shortcut dispatcher blocks HUD shortcuts while photo mode is active while 
 
   docState.activeElement = canvas;
 
-  // Non-photo HUD shortcuts are blocked while photoMode is true
+  // Non-posing HUD shortcuts remain blocked while photoMode is true
   for (const ev of [
     makeKeyEvent({ code: 'KeyM', key: 'm', target: canvas }),
-    makeKeyEvent({ code: 'Digit1', key: '1', target: canvas }),
-    makeKeyEvent({ code: 'Digit2', key: '2', target: canvas }),
-    makeKeyEvent({ code: 'Digit3', key: '3', target: canvas }),
-    makeKeyEvent({ code: 'Digit4', key: '4', target: canvas }),
     makeKeyEvent({ code: 'KeyV', key: 'v', target: canvas }),
     makeKeyEvent({ code: 'KeyE', key: 'e', target: canvas }),
     makeKeyEvent({ code: 'KeyQ', key: 'q', target: canvas }),
@@ -1370,6 +1369,38 @@ test('shortcut dispatcher blocks HUD shortcuts while photo mode is active while 
   assert.deepEqual(calls, []);
   assert.equal(mapOpen, false);
   assert.equal(helpOpen, false);
+
+  // Emotes (Digit1-Digit4) and raise-hand (Digit5) fire in photo mode
+  for (const [code, key] of [
+    ['Digit1', '1'],
+    ['Digit2', '2'],
+    ['Digit3', '3'],
+    ['Digit4', '4'],
+    ['Digit5', '5'],
+  ]) {
+    const ev = makeKeyEvent({ code, key, target: canvas });
+    assert.equal(dispatch(ev), true, `${code} must fire in photo mode`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(calls, ['emote:wave', 'emote:clap', 'emote:cheer', 'emote:heart', 'raise-hand']);
+  calls.length = 0;
+
+  // Digit5 repeat stays ignored and Digit1-Digit5 respect canUseCharacterShortcuts
+  assert.equal(
+    dispatch(makeKeyEvent({ code: 'Digit5', key: '5', repeat: true, target: canvas })),
+    false,
+  );
+  shortcutsEnabled = false;
+  for (const [code, key] of [
+    ['Digit1', '1'],
+    ['Digit5', '5'],
+  ]) {
+    const ev = makeKeyEvent({ code, key, target: canvas });
+    assert.equal(dispatch(ev), false, `${code} must stay blocked when shortcuts are disabled`);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  shortcutsEnabled = true;
+  assert.deepEqual(calls, []);
 
   // Movement (WASD, arrows) and camera look keys remain functional during photo mode
   for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown']) {

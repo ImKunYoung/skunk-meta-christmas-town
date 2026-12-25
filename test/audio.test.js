@@ -1475,3 +1475,66 @@ test('footsteps, chimes, and NPC ambience remain audible when Park music is mute
     );
   });
 });
+
+test('marimba NPC ambience schedules dual-partial waveforms, 3.98 harmonic ratio, and full onended disconnection', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+    const listener = { x: 0, north: 0, floor: 0, yaw: 0 };
+    const meetingNpc = {
+      def: { id: 'npc-meeting-marimba', role: 'planner', name: 'Elena' },
+      x: 1,
+      north: 0,
+      floor: 0,
+    };
+
+    audio.unlock();
+    audio.setMuted(true);
+
+    // First update initializes the NPC timer in [0, 0.35); advancing to 0.4 guarantees
+    // triggerNpcPhrase fires exactly once (meeting phrase interval is 2.2s).
+    audio.update(0.1, listener, [meetingNpc]);
+    env.advanceTo(0.4);
+    audio.update(0.1, listener, [meetingNpc]);
+
+    const oscs = env.nodes.filter((n) => n.kind === 'OscillatorNode');
+    assert.equal(oscs.length, 2, 'playMarimba must allocate fundamental and overtone oscillators');
+
+    const [fundamental, overtone] = oscs;
+    assert.equal(fundamental.type, 'sine', 'marimba fundamental must use sine waveform');
+    assert.equal(overtone.type, 'triangle', 'marimba overtone must use triangle waveform');
+
+    const f1 = fundamental.frequency.events.find((e) => e.method === 'setValueAtTime')?.value;
+    const f2 = overtone.frequency.events.find((e) => e.method === 'setValueAtTime')?.value;
+    assert.ok(f1 > 0, 'expected positive fundamental frequency');
+    assert.ok(
+      Math.abs(f2 / f1 - 3.98) < 1e-9,
+      `expected 3.98 harmonic ratio, got ${f2 / f1} (${f2} / ${f1})`,
+    );
+
+    // Overtone ends earlier (startTime + 0.09) than fundamental (startTime + 0.35 + 0.03)
+    // and must disconnect independently before the fundamental finishes.
+    assert.ok(
+      overtone.stopTime < fundamental.stopTime,
+      'overtone partial must stop before fundamental partial',
+    );
+    env.advanceTo(overtone.stopTime + 0.01);
+    assert.equal(overtone.disconnectCalls, 1, 'overtone oscillator must disconnect onended');
+    assert.equal(
+      fundamental.disconnectCalls,
+      0,
+      'fundamental oscillator must remain connected until its own stopTime',
+    );
+
+    // Advance past fundamental end and verify every ephemeral voice node is disconnected.
+    env.advanceTo(fundamental.stopTime + 0.1);
+    assert.equal(fundamental.disconnectCalls, 1, 'fundamental oscillator must disconnect onended');
+    const totalDisconnects = env.nodes.reduce((sum, n) => sum + n.disconnectCalls, 0);
+    const livePanners = env.panners.filter((p) => p.disconnectCalls === 0).length;
+    assert.equal(
+      env.nodes.length - totalDisconnects,
+      9 + 2 * livePanners,
+      'all ephemeral marimba voice nodes must disconnect onended',
+    );
+  });
+});

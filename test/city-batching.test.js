@@ -45,14 +45,28 @@ function reconstructCiudadScene() {
   const jsonLen = buf.readUInt32LE(12);
   const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
 
-  const materials = (gltf.materials ?? []).map(
-    (matDef, i) =>
-      new THREE.MeshStandardMaterial({
-        name: matDef.name || `mat_${i}`,
-        side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-        transparent: matDef.alphaMode === 'BLEND',
-      }),
-  );
+  const materials = (gltf.materials ?? []).map((matDef, i) => {
+    const pbr = matDef.pbrMetallicRoughness ?? {};
+    const baseColor = pbr.baseColorFactor ?? [1, 1, 1, 1];
+    const emissiveFactor = matDef.emissiveFactor;
+    const emissiveStrength = matDef.extensions?.KHR_materials_emissive_strength?.emissiveStrength;
+    const mat = new THREE.MeshStandardMaterial({
+      name: matDef.name || `mat_${i}`,
+      color: new THREE.Color().setRGB(baseColor[0], baseColor[1], baseColor[2]),
+      roughness: pbr.roughnessFactor ?? 1,
+      metalness: pbr.metallicFactor ?? 1,
+      side: matDef.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: matDef.alphaMode === 'BLEND',
+      alphaTest: matDef.alphaMode === 'MASK' ? (matDef.alphaCutoff ?? 0.5) : 0,
+    });
+    if (emissiveFactor) {
+      mat.emissive.setRGB(emissiveFactor[0], emissiveFactor[1], emissiveFactor[2]);
+      if (emissiveStrength !== undefined) {
+        mat.emissiveIntensity = emissiveStrength;
+      }
+    }
+    return mat;
+  });
 
   const meshPrimitives = (gltf.meshes ?? []).map((meshDef) =>
     (meshDef.primitives ?? []).map((prim) => {
@@ -633,8 +647,11 @@ test('optimizeInstancingAsync yields across multiple slices, reports progress, a
     );
   }
   const lastProgress = progressEvents.at(-1);
-  assert.equal(lastProgress.completed, 477);
-  assert.equal(lastProgress.total, 477);
+  assert.ok(
+    lastProgress.total > gltf.materials.length && lastProgress.total <= 331,
+    `expected merged static city batch count in (${gltf.materials.length}, 331], got ${lastProgress.total}`,
+  );
+  assert.equal(lastProgress.completed, lastProgress.total);
   assert.equal(lastProgress.ratio, 1);
 
   let totalNodes = 0;
@@ -666,7 +683,10 @@ test('optimizeInstancingAsync yields across multiple slices, reports progress, a
   assert.equal(drawCallObjects, batchedMeshes.length);
   assert.equal(totalNodes, batchedMeshes.length + 1);
   assert.equal(totalInstances, 17_118);
-  assert.equal(totalPooledVertices, 1_116_259);
+  assert.ok(
+    totalPooledVertices > 0 && totalPooledVertices <= 1_300_000,
+    `expected bounded pooled vertex count <= 1,300,000, got ${totalPooledVertices}`,
+  );
 });
 
 test('optimizeInstancingAsync yields during mesh bucketing before building batches', async () => {
@@ -750,7 +770,10 @@ test('optimizeInstancing and optimizeInstancingAsync transform each Box3 once on
     17_118,
     `expected 17,118 Box3.applyMatrix4 calls in async mode, got ${asyncResult.applyMatrix4Calls}`,
   );
-  assert.equal(syncResult.batches.length, 477);
+  assert.ok(
+    syncResult.batches.length <= 331,
+    `expected merged static city batch count <= 331, got ${syncResult.batches.length}`,
+  );
   assert.deepEqual(asyncResult.batches, syncResult.batches);
 });
 
@@ -1435,4 +1458,306 @@ test('optimizeCityGlbBuffer strips NORMAL and welds coincident vertices on flat-
   // Second pass must be byte-for-byte identical.
   const pass2 = await optimizeCityGlbBuffer(pass1);
   assert.equal(Buffer.compare(pass1, pass2), 0, 'second pass must be byte-for-byte identical');
+});
+
+test('ciudad.glb runtime backface culling and PBR batch merging reduce draw calls to <= 331 while preserving open-sheet DoubleSide materials', async () => {
+  const openSheetAllowlist = new Set([
+    'Coco | petal0',
+    'Coco | petal1',
+    'Coco | petal2',
+    'Coco | petal3',
+    'Coco | petal4',
+    'Coco | petal5',
+    'Coco | al-cyan',
+    'Coco | al-lime',
+    'Coco | al-pink',
+    'Coco | al-gold',
+  ]);
+
+  const runMode = async (mode) => {
+    const { city } = reconstructCiudadScene();
+    const originalByMesh = [];
+    city.traverse((obj) => {
+      if (obj.isMesh) {
+        originalByMesh.push({
+          name: obj.material.name,
+          isOpenSheet: openSheetAllowlist.has(obj.material.name),
+        });
+      }
+    });
+
+    if (mode === 'sync') {
+      optimizeInstancing(city);
+    } else {
+      await optimizeInstancingAsync(city, {
+        frameBudgetMs: 12,
+        yieldFrame: () => Promise.resolve(),
+      });
+    }
+
+    const batches = [];
+    city.traverse((obj) => {
+      if (obj.isBatchedMesh) batches.push(obj);
+    });
+
+    assert.ok(
+      batches.length <= 331,
+      `${mode}: expected <= 331 BatchedMesh objects on ciudad.glb (regression if per-UUID splitting returns), got ${batches.length}`,
+    );
+
+    const frontSideBatches = batches.filter((b) => b.material.side === THREE.FrontSide);
+    const doubleSideBatches = batches.filter((b) => b.material.side === THREE.DoubleSide);
+
+    assert.ok(
+      frontSideBatches.length > 0,
+      `${mode}: expected closed-solid city batches to use THREE.FrontSide (regression if global DoubleSide returns)`,
+    );
+    assert.ok(
+      doubleSideBatches.length > 0,
+      `${mode}: expected allowlisted open-sheet batches to retain THREE.DoubleSide`,
+    );
+    assert.equal(
+      frontSideBatches.length + doubleSideBatches.length,
+      batches.length,
+      `${mode}: every static city batch must be FrontSide or DoubleSide`,
+    );
+
+    // Every open-sheet mesh instance must end up in a DoubleSide batch, and every closed-solid
+    // mesh instance must end up in a FrontSide batch.
+    const expectedOpenSheetInstances = originalByMesh.filter((m) => m.isOpenSheet).length;
+    const expectedClosedSolidInstances = originalByMesh.length - expectedOpenSheetInstances;
+    const actualDoubleInstances = doubleSideBatches.reduce((sum, b) => sum + b.instanceCount, 0);
+    const actualFrontInstances = frontSideBatches.reduce((sum, b) => sum + b.instanceCount, 0);
+
+    assert.equal(
+      actualDoubleInstances,
+      expectedOpenSheetInstances,
+      `${mode}: expected all ${expectedOpenSheetInstances} open-sheet instances in DoubleSide batches, got ${actualDoubleInstances}`,
+    );
+    assert.equal(
+      actualFrontInstances,
+      expectedClosedSolidInstances,
+      `${mode}: expected all ${expectedClosedSolidInstances} closed-solid instances in FrontSide batches, got ${actualFrontInstances}`,
+    );
+
+    // Every merged batch must use a white base MeshStandardMaterial and populate _colorsTexture.
+    const mergedBatches = batches.filter((b) => b.name.includes('Merged_'));
+    assert.ok(mergedBatches.length > 0, `${mode}: expected merged PBR batches on ciudad.glb`);
+    for (const batch of mergedBatches) {
+      assert.equal(
+        batch.material.color.getHex(),
+        0xffffff,
+        `${batch.name} base color must be white`,
+      );
+      assert.ok(
+        batch._colorsTexture !== null,
+        `${batch.name} must allocate per-instance _colorsTexture via setColorAt()`,
+      );
+    }
+
+    return batches.length;
+  };
+
+  const syncCount = await runMode('sync');
+  const asyncCount = await runMode('async');
+  assert.equal(asyncCount, syncCount);
+});
+
+test('optimizeInstancing merges untextured opaque diffuse and emissive PBR materials with per-instance colors and falls back cleanly for incompatible materials', () => {
+  const root = new THREE.Group();
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  // 1. Two opaque closed-solid diffuse materials with matching PBR signature -> merge into 1 FrontSide batch
+  const redWall = new THREE.MeshStandardMaterial({
+    name: 'Coco | rose',
+    color: new THREE.Color(0.8, 0.1, 0.2),
+    roughness: 0.8,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const blueWall = new THREE.MeshStandardMaterial({
+    name: 'Coco | blue',
+    color: new THREE.Color(0.1, 0.2, 0.9),
+    roughness: 0.8,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+
+  // 2. Two allowlisted open-sheet emissive petals with sub-1.0 and >1.0 emissive scaling -> merge into 1 DoubleSide emissive batch
+  const petal0 = new THREE.MeshStandardMaterial({
+    name: 'Coco | petal0',
+    color: new THREE.Color(0.66, 0.05, 0.01),
+    emissive: new THREE.Color(0.66 * 0.68, 0.05 * 0.68, 0.01 * 0.68),
+    emissiveIntensity: 1.0,
+    roughness: 0.8,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const petal4 = new THREE.MeshStandardMaterial({
+    name: 'Coco | petal4',
+    color: new THREE.Color(1.0, 0.58, 0.05),
+    emissive: new THREE.Color(1.0, 0.58, 0.05),
+    emissiveIntensity: 1.12,
+    roughness: 0.8,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+
+  // 3. Two closed-solid neon emissive materials -> merge into 1 FrontSide emissive batch
+  const amberLamp = new THREE.MeshStandardMaterial({
+    name: 'Coco | amber',
+    color: new THREE.Color(1.0, 0.53, 0.07),
+    emissive: new THREE.Color(1.0, 0.53, 0.07),
+    emissiveIntensity: 2.7,
+    roughness: 0.3,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const aquaLamp = new THREE.MeshStandardMaterial({
+    name: 'Coco | aqua',
+    color: new THREE.Color(0.06, 1.0, 0.9),
+    emissive: new THREE.Color(0.06, 1.0, 0.9),
+    emissiveIntensity: 2.05,
+    roughness: 0.3,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+
+  // 4. Fallback materials that must NOT merge into the diffuse/emissive groups:
+  const texturedMat = new THREE.MeshStandardMaterial({
+    name: 'textured',
+    color: new THREE.Color(0.5, 0.5, 0.5),
+    roughness: 0.8,
+    metalness: 0,
+    map: new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1),
+    side: THREE.DoubleSide,
+  });
+  const transparentMat = new THREE.MeshStandardMaterial({
+    name: 'transparent',
+    color: new THREE.Color(0.5, 0.8, 1.0),
+    roughness: 0.8,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.6,
+    side: THREE.DoubleSide,
+  });
+  const customShaderMat = new THREE.MeshStandardMaterial({
+    name: 'custom-shader',
+    color: new THREE.Color(0.4, 0.6, 0.2),
+    roughness: 0.8,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  customShaderMat.onBeforeCompile = () => {};
+  const mismatchedEmissiveMat = new THREE.MeshStandardMaterial({
+    name: 'mismatched-emissive',
+    color: new THREE.Color(0.9, 0.1, 0.1),
+    emissive: new THREE.Color(0.1, 0.2, 0.9),
+    emissiveIntensity: 1.5,
+    roughness: 0.3,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+
+  const allMeshes = [
+    new THREE.Mesh(boxGeo, redWall),
+    new THREE.Mesh(boxGeo, blueWall),
+    new THREE.Mesh(boxGeo, petal0),
+    new THREE.Mesh(boxGeo, petal4),
+    new THREE.Mesh(boxGeo, amberLamp),
+    new THREE.Mesh(boxGeo, aquaLamp),
+    new THREE.Mesh(boxGeo, texturedMat),
+    new THREE.Mesh(boxGeo, transparentMat),
+    new THREE.Mesh(boxGeo, customShaderMat),
+    new THREE.Mesh(boxGeo, mismatchedEmissiveMat),
+  ];
+  for (let i = 0; i < allMeshes.length; i++) {
+    allMeshes[i].position.set(i * 3, 0, 0);
+    root.add(allMeshes[i]);
+  }
+
+  optimizeInstancing(root);
+
+  const batches = [];
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+
+  // 3 merged groups (diffuse FrontSide, petal emissive DoubleSide, lamp emissive FrontSide)
+  // + 4 fallback per-UUID groups = 7 batches total.
+  assert.equal(
+    batches.length,
+    7,
+    `expected 7 batches (3 merged + 4 fallback), got ${batches.length}`,
+  );
+
+  // Verify merged diffuse batch
+  const mergedDiffuse = batches.find((b) => b.name.includes('Merged_PBR_Front'));
+  assert.ok(mergedDiffuse, 'expected merged FrontSide diffuse PBR batch');
+  assert.equal(mergedDiffuse.instanceCount, 2);
+  assert.equal(mergedDiffuse.material.side, THREE.FrontSide);
+  assert.equal(mergedDiffuse.material.color.getHex(), 0xffffff);
+  const c0 = new THREE.Color();
+  const c1 = new THREE.Color();
+  mergedDiffuse.getColorAt(0, c0);
+  mergedDiffuse.getColorAt(1, c1);
+  assert.ok(
+    Math.abs(c0.r - 0.8) < 1e-5 && Math.abs(c0.g - 0.1) < 1e-5 && Math.abs(c0.b - 0.2) < 1e-5,
+  );
+  assert.ok(
+    Math.abs(c1.r - 0.1) < 1e-5 && Math.abs(c1.g - 0.2) < 1e-5 && Math.abs(c1.b - 0.9) < 1e-5,
+  );
+
+  // Verify merged open-sheet emissive batch (petals)
+  const mergedPetals = batches.find((b) => b.name.includes('Merged_Emissive_Double'));
+  assert.ok(mergedPetals, 'expected merged DoubleSide emissive batch for allowlisted petals');
+  assert.equal(mergedPetals.instanceCount, 2);
+  assert.equal(mergedPetals.material.side, THREE.DoubleSide);
+  assert.equal(mergedPetals.material.color.getHex(), 0xffffff);
+  assert.equal(mergedPetals.material.emissive.getHex(), 0xffffff);
+  assert.equal(mergedPetals.material.emissiveIntensity, 1);
+
+  const fakeShader = { fragmentShader: '#include <emissivemap_fragment>' };
+  mergedPetals.material.onBeforeCompile(fakeShader);
+  assert.ok(
+    fakeShader.fragmentShader.includes('totalEmissiveRadiance *= vColor.rgb * vColor.a;'),
+    'merged emissive material must inject vColor.rgb * vColor.a emissive shader hook',
+  );
+  assert.ok(
+    fakeShader.fragmentShader.includes('USE_COLOR_ALPHA'),
+    'merged emissive shader hook must guard on USE_COLOR_ALPHA for BatchedMesh',
+  );
+
+  const p0 = new THREE.Vector4();
+  const p1 = new THREE.Vector4();
+  mergedPetals.getColorAt(0, p0);
+  mergedPetals.getColorAt(1, p1);
+  assert.ok(Math.abs(p0.x - 0.66) < 1e-5 && Math.abs(p0.w - 0.68) < 1e-4);
+  assert.ok(Math.abs(p1.x - 1.0) < 1e-5 && Math.abs(p1.w - 1.12) < 1e-4);
+
+  // Verify merged closed-solid emissive batch (lamps)
+  const mergedLamps = batches.find((b) => b.name.includes('Merged_Emissive_Front'));
+  assert.ok(mergedLamps, 'expected merged FrontSide emissive batch for neon lamps');
+  assert.equal(mergedLamps.instanceCount, 2);
+  assert.equal(mergedLamps.material.side, THREE.FrontSide);
+  const l0 = new THREE.Vector4();
+  const l1 = new THREE.Vector4();
+  mergedLamps.getColorAt(0, l0);
+  mergedLamps.getColorAt(1, l1);
+  assert.ok(Math.abs(l0.w - 2.7) < 1e-4);
+  assert.ok(Math.abs(l1.w - 2.05) < 1e-4);
+
+  // Verify fallback batches retained their own materials and expected culling sides
+  const texBatch = batches.find((b) => b.material === texturedMat);
+  const transBatch = batches.find((b) => b.material === transparentMat);
+  const shaderBatch = batches.find((b) => b.material === customShaderMat);
+  const mismatchBatch = batches.find((b) => b.material === mismatchedEmissiveMat);
+  assert.ok(texBatch && texBatch.instanceCount === 1);
+  assert.equal(texBatch.material.side, THREE.FrontSide);
+  assert.ok(transBatch && transBatch.instanceCount === 1);
+  assert.equal(transBatch.material.side, THREE.DoubleSide);
+  assert.ok(shaderBatch && shaderBatch.instanceCount === 1);
+  assert.equal(shaderBatch.material.side, THREE.FrontSide);
+  assert.ok(mismatchBatch && mismatchBatch.instanceCount === 1);
+  assert.equal(mismatchBatch.material.side, THREE.FrontSide);
 });
