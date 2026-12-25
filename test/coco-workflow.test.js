@@ -70,3 +70,14 @@ test('dependabot.yml monitors github-actions and npm, and coco.yml runs a produc
     /- name: Audit production dependencies\n\s+if: matrix\.node-version == '24'\n\s+run: npm audit --omit=dev --audit-level=high/,
   );
 });
+
+test('coco.yml restricts package and attest jobs to refs/heads/main for push and workflow_dispatch', async () => {
+  const workflow = await readFile(cocoWorkflowPath, 'utf8');
+  const packageJob = extractJobBlock(workflow, 'package');
+  const attestJob = extractJobBlock(workflow, 'attest');
+  const mainOnlyCondition =
+    /^\s+if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)$/m;
+
+  assert.match(packageJob, mainOnlyCondition);
+  assert.match(attestJob, mainOnlyCondition);
+});
