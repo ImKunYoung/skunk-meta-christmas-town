@@ -187,7 +187,6 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.copy':
     'Cross the golden bridge into a city of lights. There’s a place for you on the other side.',
   'arrival.inviteBadge': 'INVITED DESTINATION',
-  'arrival.inviteHostDest': 'Beside your host',
   'arrival.inviteSpotCopy':
     'You’ve been invited to meet at {place}. Enter your name to arrive right there.',
   'arrival.inviteHostCopy':
