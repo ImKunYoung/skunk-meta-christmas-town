@@ -494,14 +494,14 @@ export function createShortcutDispatcher({
     }
 
     if (emoteKeys[event.code]) {
-      if (isPhotoMode() || !canUseCharacterShortcuts(event)) return false;
+      if (!canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       sendEmote(emoteKeys[event.code]);
       return true;
     }
 
     if (raiseHandKey && event.code === raiseHandKey) {
-      if (isPhotoMode() || event.repeat || !canUseCharacterShortcuts(event)) return false;
+      if (event.repeat || !canUseCharacterShortcuts(event)) return false;
       event.preventDefault();
       toggleRaiseHand();
       return true;
