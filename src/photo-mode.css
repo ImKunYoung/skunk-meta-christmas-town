@@ -50,6 +50,12 @@ body.photo-mode .connection-banner {
   background: #edac70; border-color: #ffcf8f; color: #2d1730; font-weight: 800;
 }
 .photo-btn-shutter:hover:not(:disabled) { background: #ffca88; border-color: #ffe2b3; color: #2d1730; }
+.photo-btn-shutter.is-cancelling {
+  background: #8f2538; border-color: #f38ba0; color: #fff6e5;
+}
+.photo-btn-shutter.is-cancelling:hover:not(:disabled) {
+  background: #a82e44; border-color: #ffb3c2; color: #fff6e5;
+}
 .photo-zoom-group {
   display: inline-flex; align-items: center; gap: 8px;
   min-height: 44px; padding: 6px 14px; border-radius: 999px;

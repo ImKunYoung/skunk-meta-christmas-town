@@ -413,3 +413,164 @@ test('hud-session.js wheel listener preserves cycleAction priority and routes op
     'cycleAction must run before adjustCameraZoom, and updateCameraUI() must follow mode changes',
   );
 });
+
+test('Photo Mode guards Escape with optional chaining, supports pointer countdown cancel, and retries failed photo module imports', async () => {
+  const [hudSrc, cssSrc] = await Promise.all([
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
+  ]);
+
+  // 1. Escape handler guards photoCountdownTimer?.isRunning() and preserves overlay -> cancel -> exit order.
+  const escapeBlock = hudSrc.match(
+    /if\s*\(\s*event\.key\s*===\s*'Escape'\s*&&\s*photoMode\s*\)\s*\{[\s\S]*?setPhotoMode\(false[\s\S]*?return\s+true;\s*\}/,
+  );
+  assert.ok(escapeBlock, 'Expected Escape photoMode handler in hud-session.js');
+  assert.match(
+    escapeBlock[0],
+    /if\s*\(\s*photoCountdownTimer\?\.isRunning\(\)\s*\)\s*\{[\s\S]*?cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\)/,
+    'Escape handler must use optional chaining on photoCountdownTimer?.isRunning() before cancelling countdown',
+  );
+  assert.ok(
+    !escapeBlock[0].includes('photoCountdownTimer.isRunning()'),
+    'Escape handler must not call unguarded photoCountdownTimer.isRunning()',
+  );
+  const overlayIdx = escapeBlock[0].indexOf('overlayManager.handleEscape()');
+  const cancelIdx = escapeBlock[0].indexOf('photoCountdownTimer?.isRunning()');
+  const exitIdx = escapeBlock[0].indexOf('setPhotoMode(false');
+  assert.ok(
+    overlayIdx < cancelIdx && cancelIdx < exitIdx,
+    'Escape order must be overlayManager.handleEscape() -> photoCountdownTimer?.isRunning() -> setPhotoMode(false)',
+  );
+
+  // 2. Pointer countdown cancellation: photoShutter stays enabled during countdown, switches to Cancel,
+  //    routes clicks to cancelPhotoCountdown({ notify: true }), and photoTimerToggle cancels when turned off.
+  assert.match(
+    hudSrc,
+    /const\s+photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
+    'hud-session.js must query #photo-shutter-label',
+  );
+  const updatePhotoBlock = hudSrc.match(/function\s+updatePhotoUI\(\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(updatePhotoBlock, 'Expected updatePhotoUI() in hud-session.js');
+  assert.match(
+    updatePhotoBlock[0],
+    /const\s+countdownRunning\s*=\s*Boolean\(photoCountdownTimer\?\.isRunning\(\)\)/,
+    'updatePhotoUI must track countdownRunning separately from captureBlocked',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /const\s+captureBlocked\s*=\s*photoCapturing\s*\|\|\s*Boolean\(world\?\.contextLost\)/,
+    'updatePhotoUI must keep photoShutter disabled while capturing or contextLost',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /photoShutter\.disabled\s*=\s*captureBlocked;/,
+    'updatePhotoUI must keep photoShutter enabled while countdown is running',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /photoShutter\.classList\.toggle\('is-cancelling',\s*countdownRunning\)/,
+    'updatePhotoUI must toggle is-cancelling class on photoShutter during countdown',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /countdownRunning\s*\?\s*t\('photo\.cancelCountdownAria'\)\s*:\s*t\('photo\.shutterAria'\)/,
+    'updatePhotoUI must swap photoShutter aria-label during countdown',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /countdownRunning\s*\?\s*t\('photo\.cancelCountdown'\)\s*:\s*t\('photo\.shutter'\)/,
+    'updatePhotoUI must swap photoShutterLabel text during countdown',
+  );
+  assert.match(
+    updatePhotoBlock[0],
+    /photoCopy\.disabled\s*=\s*captureBlocked\s*\|\|\s*countdownRunning;/,
+    'updatePhotoUI must keep photoCopy disabled during capture, contextLost, or countdown',
+  );
+  assert.match(
+    cssSrc,
+    /\.photo-btn-shutter\.is-cancelling\s*\{/,
+    'photo-mode.css must style .photo-btn-shutter.is-cancelling',
+  );
+  assert.match(
+    hudSrc,
+    /photoShutter\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
+    'photoShutter click handler must cancel an active countdown and otherwise trigger download capture',
+  );
+  assert.match(
+    hudSrc,
+    /photoTimerToggle\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(!photoTimerEnabled\s*&&\s*photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);/,
+    'photoTimerToggle click handler must cancel an active countdown when toggled off',
+  );
+
+  // 3. loadPhotoModule resets cache on rejection, callers catch & show localized toasts, and prewarm catches.
+  assert.match(
+    hudSrc,
+    /function\s+loadPhotoModule\(\)\s*\{\s*photoModulePromise\s*\?\?=\s*import\('\.\/photo\.js'\)\.catch\(\(error\)\s*=>\s*\{\s*photoModulePromise\s*=\s*null;\s*throw\s+error;\s*\}\);/,
+    'loadPhotoModule must reset photoModulePromise = null and rethrow on import failure',
+  );
+  const setPhotoBlock = hudSrc.match(/function\s+setPhotoMode\([\s\S]*?\n {2}\}/);
+  assert.ok(setPhotoBlock, 'Expected setPhotoMode in hud-session.js');
+  assert.match(
+    setPhotoBlock[0],
+    /\.catch\(\(error\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showToast\(t\('photo\.errorLoadTitle'\),\s*t\('photo\.errorLoadDetail'\)\)/,
+    'setPhotoMode must clear pendingPhotoOpen and show localized error toast on import failure',
+  );
+  const captureBlock = hudSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
+  assert.ok(captureBlock, 'Expected capturePhotoNow in hud-session.js');
+  assert.match(
+    captureBlock[0],
+    /photoMod\s*=\s*await\s+loadPhotoModule\(\);[\s\S]*?catch\s*\(error\)\s*\{[\s\S]*?showToast\(t\('photo\.errorTitle'\),\s*t\('photo\.errorLoadDetail'\)\)/,
+    'capturePhotoNow must catch loadPhotoModule rejections and show localized error toast',
+  );
+  const takePhotoBlock = hudSrc.match(/async\s+function\s+takePhoto\([\s\S]*?\n {2}\}/);
+  assert.ok(takePhotoBlock, 'Expected takePhoto in hud-session.js');
+  assert.match(
+    takePhotoBlock[0],
+    /const\s+token\s*=\s*\+\+photoCaptureToken;[\s\S]*?photoMod\s*=\s*await\s+loadPhotoModule\(\);[\s\S]*?catch\s*\(error\)\s*\{[\s\S]*?if\s*\(token\s*===\s*photoCaptureToken\s*&&\s*self\s*&&\s*photoMode\)\s*\{\s*showToast\(t\('photo\.errorTitle'\),\s*t\('photo\.errorLoadDetail'\)\);/,
+    'takePhoto must catch loadPhotoModule rejections with photoCaptureToken guard and show localized error toast',
+  );
+  assert.match(
+    hudSrc,
+    /void\s+loadPhotoModule\(\)\.catch\(\(\)\s*=>\s*\{\}\);/,
+    'photoModeController prewarm must attach .catch(() => {}) to avoid unhandled rejections',
+  );
+});
+
+test('loadPhotoModule-style retry cache resets on rejection and succeeds on subsequent retry', async () => {
+  let cachedPromise = null;
+  let attempts = 0;
+  function loadWithRetry(importer) {
+    cachedPromise ??= importer().catch((error) => {
+      cachedPromise = null;
+      throw error;
+    });
+    return cachedPromise;
+  }
+
+  await assert.rejects(
+    () =>
+      loadWithRetry(async () => {
+        attempts += 1;
+        throw new Error('transient network error');
+      }),
+    /transient network error/,
+  );
+  assert.equal(attempts, 1);
+  assert.equal(cachedPromise, null);
+
+  const mod = { createPhotoCountdown };
+  const loaded = await loadWithRetry(async () => {
+    attempts += 1;
+    return mod;
+  });
+  assert.equal(attempts, 2);
+  assert.equal(loaded, mod);
+
+  // Subsequent calls reuse the resolved module without invoking the importer again.
+  const cached = await loadWithRetry(async () => {
+    attempts += 1;
+    throw new Error('should not re-import after success');
+  });
+  assert.equal(attempts, 2);
+  assert.equal(cached, mod);
+});
