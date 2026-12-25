@@ -153,14 +153,30 @@ test('built dist/index.html is minified, excludes deferred modals, and emits spl
     `render-blocking ${indexCssName} must keep prefers-reduced-motion rules`,
   );
 
-  // Separate CSS chunks must be emitted for HUD Shell, District Map, Controls Help, and Photo Mode.
-  for (const prefix of ['hud-shell', 'district-map-modal', 'controls-help-modal', 'photo-mode']) {
+  // Separate CSS chunks must be emitted for HUD Shell, Modal Chrome, District Map, Controls Help, and Photo Mode.
+  for (const prefix of [
+    'hud-shell',
+    'hud-modal-chrome',
+    'district-map-modal',
+    'controls-help-modal',
+    'photo-mode',
+  ]) {
     const cssChunk = assetFiles.find((name) => new RegExp(`^${prefix}-.*\\.css$`).test(name));
     assert.ok(cssChunk, `expected separate ${prefix}-*.css chunk in dist/assets`);
     assert.equal(
       distHtml.includes(cssChunk),
       false,
       `dist/index.html must not eagerly link deferred ${cssChunk}`,
+    );
+  }
+
+  const hudShellCssName = assetFiles.find((name) => /^hud-shell-.*\.css$/.test(name));
+  const hudShellCss = readFileSync(path.join(distAssetsDir, hudShellCssName), 'utf8');
+  for (const selector of ['.map-modal', '.help-modal', '.map-icon-btn']) {
+    assert.equal(
+      hudShellCss.includes(selector),
+      false,
+      `deferred ${hudShellCssName} must exclude modal selector ${selector}`,
     );
   }
 });

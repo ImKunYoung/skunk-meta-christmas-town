@@ -14,7 +14,7 @@ import {
 } from './calavera.js';
 import { localizeNpc } from './i18n-core.js';
 import { invalidateNameplateSize } from './nameplate.js';
-import { createParticleShaderMaterial } from './particles.js';
+import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
 const coneGeo = new THREE.ConeGeometry(0.11, 0.24, 8);
@@ -271,29 +271,16 @@ export function createNpcSystem(scene, namesContainer) {
   const sparkMat = createParticleShaderMaterial({
     size: 0.24,
     opacity: 0.88,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uSize;
-      uniform float uScale;
-      attribute vec3 color;
-      attribute vec2 aSpark;
-      varying vec3 vColor;
-      #include <fog_pars_vertex>
-
-      void main() {
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute vec2 aSpark;',
+      body: /* glsl */ `
         float phase = fract(uTime * 0.65 + aSpark.x);
         float angle = phase * 10.995574287564276 + aSpark.y;
         float rad = 0.25 + phase * 0.42;
 
         vec3 p = position + vec3(cos(angle) * rad, 1.45 + phase * 1.35, sin(angle) * rad);
-
-        vColor = color;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
-        #include <fog_vertex>
-      }
-    `,
+      `,
+    }),
   });
   const musicSparks = new THREE.Points(sparkGeo, sparkMat);
   musicSparks.frustumCulled = false;

@@ -1,5 +1,5 @@
 """Bespoke enterable hero landmarks for the 4x Coco Land of the Dead."""
-from math import atan2, cos, pi, sin, sqrt
+from math import cos, pi, sin, sqrt
 
 from coco_geom import (
     ALEBRIJE,
