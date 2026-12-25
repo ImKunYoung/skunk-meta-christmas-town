@@ -591,9 +591,15 @@ function createHudWayfindingHarness({
   );
 
   const fakeDoc = { getElementById: (id) => byId.get(id) ?? null };
+  const faceTowardCalls = [];
+  const angleChanges = [];
+  let placeUpdates = 0;
   const world = {
     yaw: 0,
-    faceToward: (x0, n0, x1, n1) => Math.atan2(x1 - x0, n1 - n0),
+    faceToward: (x0, n0, x1, n1) => {
+      faceTowardCalls.push({ x0, n0, x1, n1 });
+      return Math.atan2(x1 - x0, n1 - n0);
+    },
     getBeaconHost: () =>
       scene && camera ? { scene, camera, getViewport: () => ({ width: 1280, height: 720 }) } : null,
   };
@@ -635,10 +641,13 @@ function createHudWayfindingHarness({
       followUIUpdates += 1;
     },
     onAngleChanged: (yaw) => {
+      angleChanges.push(yaw);
       self.angle = yaw;
       world.yaw = yaw;
     },
-    onPlaceUpdate: () => {},
+    onPlaceUpdate: () => {
+      placeUpdates += 1;
+    },
   });
 
   return {
@@ -647,6 +656,9 @@ function createHudWayfindingHarness({
     toasts,
     announcements,
     world,
+    faceTowardCalls,
+    angleChanges,
+    getPlaceUpdates: () => placeUpdates,
     getFollowUIUpdates: () => followUIUpdates,
     getMapFollowRefreshes: () => mapFollowRefreshes,
     getMapWaypoint: () => mapWaypoint,
@@ -1149,4 +1161,179 @@ test('stationary syncFrame skips redundant transform mutations under reduced mot
   } finally {
     setLocale('en');
   }
+});
+
+test('locateVisitor faces target, updates waypoint and place, ignores blocked/missing peers, and manages active follow state', () => {
+  setLocale('en');
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 3, north: 4, floor: 2.5, angle: 0, quietMode: false };
+  const sofia = { id: 'p3', name: 'Sofia', x: 10, north: 0, floor: 0, angle: 0, quietMode: false };
+  const blockedPeer = {
+    id: 'p4',
+    name: 'Diego',
+    x: -5,
+    north: 5,
+    floor: 0,
+    angle: 0,
+    quietMode: false,
+  };
+  const others = new Map([
+    [mateo.id, mateo],
+    [sofia.id, sofia],
+    [blockedPeer.id, blockedPeer],
+  ]);
+  const blockedPeers = new Set([blockedPeer.id]);
+  const h = createHudWayfindingHarness({ self, others, blockedPeers });
+
+  try {
+    // 1. Missing and blocked peers are ignored with no side effects
+    h.controller.locateVisitor('missing-peer');
+    h.controller.locateVisitor(blockedPeer.id);
+    assert.equal(h.faceTowardCalls.length, 0);
+    assert.equal(h.angleChanges.length, 0);
+    assert.equal(h.controller.hasActiveWaypoint(), false);
+    assert.equal(h.getMapWaypoint(), null);
+    assert.equal(h.getPlaceUpdates(), 0);
+    assert.equal(h.toasts.length, 0);
+
+    // 2. Locating an available peer faces target, invokes onAngleChanged, activates waypoint, calls onPlaceUpdate, and shows toast
+    const expectedMateoYaw = Math.atan2(mateo.x - self.x, mateo.north - self.north);
+    h.controller.locateVisitor(mateo.id);
+    assert.deepEqual(h.faceTowardCalls, [
+      { x0: self.x, n0: self.north, x1: mateo.x, n1: mateo.north },
+    ]);
+    assert.deepEqual(h.angleChanges, [expectedMateoYaw]);
+    assert.equal(self.angle, expectedMateoYaw);
+    assert.equal(h.controller.hasActiveWaypoint(), true);
+    assert.deepEqual(h.getMapWaypoint(), {
+      kind: 'visitor',
+      id: mateo.id,
+      title: mateo.name,
+      x: mateo.x,
+      north: mateo.north,
+      floor: mateo.floor,
+    });
+    assert.equal(h.byId.get('wayfinding-pill').hidden, false);
+    assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'waypoint');
+    assert.equal(h.getPlaceUpdates(), 1);
+    assert.deepEqual(h.toasts, [
+      {
+        title: t('toast.locatingTitle', { name: mateo.name }),
+        detail: t('toast.locatingDetail', {
+          area: 'Plaza de la Cruz',
+          distance: 5,
+          elevation: t('locate.above', { meters: '2.5' }),
+        }),
+      },
+    ]);
+
+    // 3. Locating the same peer while following leaves the follow active
+    assert.equal(h.controller.startFollowing(mateo.id), true);
+    h.toasts.length = 0;
+    h.announcements.length = 0;
+    h.faceTowardCalls.length = 0;
+    h.angleChanges.length = 0;
+    const placeUpdatesBeforeSame = h.getPlaceUpdates();
+
+    h.controller.locateVisitor(mateo.id);
+    assert.equal(h.controller.isFollowing(mateo.id), true);
+    assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'follow');
+    assert.equal(h.faceTowardCalls.length, 1);
+    assert.equal(h.angleChanges.length, 1);
+    assert.equal(h.getPlaceUpdates(), placeUpdatesBeforeSame + 1);
+    assert.equal(h.announcements.length, 0);
+    assert.equal(h.toasts.length, 1);
+    assert.equal(h.toasts[0].title, t('toast.locatingTitle', { name: mateo.name }));
+
+    // 4. Locating a different peer stops the active follow silently and switches waypoint
+    h.toasts.length = 0;
+    h.announcements.length = 0;
+    h.faceTowardCalls.length = 0;
+    h.angleChanges.length = 0;
+    const followUIBeforeDiff = h.getFollowUIUpdates();
+    const expectedSofiaYaw = Math.atan2(sofia.x - self.x, sofia.north - self.north);
+
+    h.controller.locateVisitor(sofia.id);
+    assert.equal(h.controller.isFollowingAny(), false);
+    assert.equal(h.controller.isFollowing(mateo.id), false);
+    assert.ok(h.getFollowUIUpdates() > followUIBeforeDiff);
+    assert.deepEqual(h.faceTowardCalls, [
+      { x0: self.x, n0: self.north, x1: sofia.x, n1: sofia.north },
+    ]);
+    assert.deepEqual(h.angleChanges, [expectedSofiaYaw]);
+    assert.deepEqual(h.getMapWaypoint(), {
+      kind: 'visitor',
+      id: sofia.id,
+      title: sofia.name,
+      x: sofia.x,
+      north: sofia.north,
+      floor: sofia.floor,
+    });
+    assert.equal(h.byId.get('wayfinding-pill').dataset.mode, 'waypoint');
+    assert.equal(h.announcements.length, 0, 'stopping follow for locate must stay silent');
+    assert.deepEqual(h.toasts, [
+      {
+        title: t('toast.locatingTitle', { name: sofia.name }),
+        detail: t('toast.locatingDetail', {
+          area: 'Plaza de la Cruz',
+          distance: 10,
+          elevation: t('locate.sameLevel'),
+        }),
+      },
+    ]);
+  } finally {
+    setLocale('en');
+  }
+});
+
+test('3D waypoint beacon configures additive materials for beam, core, and ring and non-additive material for diamond', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 200);
+  camera.position.set(0, 2, 10);
+  camera.lookAt(0, 0, -10);
+  camera.updateMatrixWorld();
+
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 6, north: 8, floor: 1, angle: 0, quietMode: false };
+  const others = new Map([[mateo.id, mateo]]);
+  const h = createHudWayfindingHarness({ self, others, scene, camera });
+
+  h.controller.locateVisitor(mateo.id);
+
+  const beaconGroup = scene.getObjectByName('waypoint-beacon');
+  assert.ok(beaconGroup, 'expected waypoint-beacon group to be added to scene');
+  assert.equal(beaconGroup.children.length, 4);
+
+  const [beam, core, ring, diamond] = beaconGroup.children;
+  const expectedAdditive = [
+    { name: 'beam', mesh: beam, hex: 'f5a623', opacity: 0.26 },
+    { name: 'core', mesh: core, hex: 'ffdf8e', opacity: 0.38 },
+    { name: 'ring', mesh: ring, hex: 'ffba3a', opacity: 0.58 },
+  ];
+
+  for (const { name, mesh, hex, opacity } of expectedAdditive) {
+    assert.ok(
+      mesh.material instanceof THREE.MeshBasicMaterial,
+      `${name} should use MeshBasicMaterial`,
+    );
+    assert.equal(mesh.material.color.getHexString(), hex, `${name} color`);
+    assert.equal(mesh.material.opacity, opacity, `${name} opacity`);
+    assert.equal(mesh.material.transparent, true, `${name} transparent`);
+    assert.equal(mesh.material.blending, THREE.AdditiveBlending, `${name} blending`);
+    assert.equal(mesh.material.side, THREE.DoubleSide, `${name} side`);
+    assert.equal(mesh.material.depthWrite, false, `${name} depthWrite`);
+    assert.equal(mesh.material.fog, false, `${name} fog`);
+  }
+
+  assert.ok(
+    diamond.material instanceof THREE.MeshBasicMaterial,
+    'diamond should use MeshBasicMaterial',
+  );
+  assert.equal(diamond.material.color.getHexString(), 'ffc96f');
+  assert.equal(diamond.material.opacity, 0.94);
+  assert.equal(diamond.material.transparent, true);
+  assert.equal(diamond.material.fog, false);
+  assert.equal(diamond.material.blending, THREE.NormalBlending);
+  assert.equal(diamond.material.side, THREE.FrontSide);
+  assert.equal(diamond.material.depthWrite, true);
 });

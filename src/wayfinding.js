@@ -255,6 +255,18 @@ export function computeFollowStep({ self, target, dt, walkSpeed, runSpeed, wasMo
   };
 }
 
+function createAdditiveBeaconMaterial(color, opacity) {
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  });
+}
+
 export function createWayfindingController({
   doc = document,
   getSelf,
@@ -412,45 +424,21 @@ export function createWayfindingController({
 
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.16, 0.34, 28, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#f5a623',
-        transparent: true,
-        opacity: 0.26,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        fog: false,
-      }),
+      createAdditiveBeaconMaterial('#f5a623', 0.26),
     );
     beam.position.y = 14;
     beam.renderOrder = 2;
 
     const core = new THREE.Mesh(
       new THREE.CylinderGeometry(0.05, 0.11, 28, 8, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#ffdf8e',
-        transparent: true,
-        opacity: 0.38,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        fog: false,
-      }),
+      createAdditiveBeaconMaterial('#ffdf8e', 0.38),
     );
     core.position.y = 14;
     core.renderOrder = 2;
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.72, 24),
-      new THREE.MeshBasicMaterial({
-        color: '#ffba3a',
-        transparent: true,
-        opacity: 0.58,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        fog: false,
-      }),
+      createAdditiveBeaconMaterial('#ffba3a', 0.58),
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
@@ -910,6 +898,19 @@ export function createWayfindingController({
     return true;
   }
 
+  function focusVisitorTarget(self, target) {
+    const nextYaw = getWorld().faceToward(self.x, self.north, target.x, target.north);
+    onAngleChanged?.(nextYaw);
+    setActiveWaypoint({
+      kind: 'visitor',
+      id: target.id,
+      title: target.name,
+      x: target.x,
+      north: target.north,
+      floor: target.floor,
+    });
+  }
+
   function startFollowing(id) {
     const self = getSelf();
     if (!self) return false;
@@ -931,16 +932,7 @@ export function createWayfindingController({
       wasMoving: false,
       lastProbeAt: 0,
     };
-    const nextYaw = getWorld().faceToward(self.x, self.north, target.x, target.north);
-    onAngleChanged?.(nextYaw);
-    setActiveWaypoint({
-      kind: 'visitor',
-      id: target.id,
-      title: target.name,
-      x: target.x,
-      north: target.north,
-      floor: target.floor,
-    });
+    focusVisitorTarget(self, target);
     refreshFollowUI();
     showToast(wt('follow.startedTitle', { name: target.name }), wt('follow.startedDetail'));
     announcer.announcePolite(wt('follow.startedAnnounce', { name: target.name }));
@@ -967,16 +959,7 @@ export function createWayfindingController({
     const distance = metrics.distanceMeters;
     const elevation = formatElevationLabel(metrics);
     const area = areaFor(target, false);
-    const nextYaw = getWorld().faceToward(self.x, self.north, target.x, target.north);
-    onAngleChanged?.(nextYaw);
-    setActiveWaypoint({
-      kind: 'visitor',
-      id: target.id,
-      title: target.name,
-      x: target.x,
-      north: target.north,
-      floor: target.floor,
-    });
+    focusVisitorTarget(self, target);
     onPlaceUpdate?.();
     showToast(
       t('toast.locatingTitle', { name: target.name }),
