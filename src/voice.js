@@ -39,6 +39,12 @@ function safeDisconnect(node) {
   }
 }
 
+function resolveCaptureErrorKey(error, isFallback) {
+  if (error?.name === 'NotAllowedError') return 'voice.denied';
+  if (error?.name === 'NotFoundError') return 'voice.noDevice';
+  return isFallback ? 'voice.disconnected' : 'voice.failed';
+}
+
 function lookupPeer(peers, id) {
   if (!peers) return null;
   if (peers instanceof Map) return peers.get(id) ?? null;
@@ -608,6 +614,37 @@ export function createVoice(
     showMic('off', message, messageKey);
   }
 
+  function enterPttStandby() {
+    if (transmitting) {
+      transmitting = false;
+      clearSpeaking();
+      sendMic(false);
+    }
+    resetMutedSpeech();
+    showMic('standby');
+  }
+
+  function beginTransmitting() {
+    resetMutedSpeech();
+    transmitting = true;
+    sendMic(true);
+    showMic('on');
+  }
+
+  async function restartActiveStream() {
+    if (capture) {
+      const wasPttActive = pttActive;
+      const wasTransmitting = transmitting;
+      const wasPending = !capture.input;
+      stop();
+      pttActive = wasPttActive;
+      await startCapture({ transmit: wasPending || wasTransmitting });
+    } else if (testCapture) {
+      stopTest();
+      await startTest();
+    }
+  }
+
   async function openStream({
     echoCancellation = true,
     noiseSuppression = true,
@@ -735,14 +772,7 @@ export function createVoice(
       return true;
     } catch (error) {
       if (testCapture === attempt) {
-        const key =
-          error?.name === 'NotAllowedError'
-            ? 'voice.denied'
-            : error?.name === 'NotFoundError'
-              ? 'voice.noDevice'
-              : isFallback
-                ? 'voice.disconnected'
-                : 'voice.failed';
+        const key = resolveCaptureErrorKey(error, isFallback);
         stopTest(t(key), key);
       }
       return false;
@@ -840,36 +870,20 @@ export function createVoice(
       });
       if (!pipeline) return;
       if (mode === 'ptt' && !pttActive) {
-        if (transmitting) {
-          transmitting = false;
-          clearSpeaking();
-          sendMic(false);
-        }
-        resetMutedSpeech();
-        showMic('standby');
+        enterPttStandby();
       } else if (mode === 'toggle' && !transmit) {
         transmitting = false;
         resetMutedSpeech();
         showMic('off');
       } else {
-        resetMutedSpeech();
-        transmitting = true;
-        sendMic(true);
-        showMic('on');
+        beginTransmitting();
       }
       if (isFallback) {
         onMicFallback?.({ kind: 'capture', previousDeviceId });
       }
     } catch (error) {
       if (capture === attempt) {
-        const key =
-          error?.name === 'NotAllowedError'
-            ? 'voice.denied'
-            : error?.name === 'NotFoundError'
-              ? 'voice.noDevice'
-              : isFallback
-                ? 'voice.disconnected'
-                : 'voice.failed';
+        const key = resolveCaptureErrorKey(error, isFallback);
         stop(t(key), key);
       }
     }
@@ -906,10 +920,7 @@ export function createVoice(
           return;
         }
         resume();
-        resetMutedSpeech();
-        transmitting = true;
-        sendMic(true);
-        showMic('on');
+        beginTransmitting();
         return;
       }
       stop();
@@ -928,13 +939,7 @@ export function createVoice(
       return mode;
     }
     if (capture?.input) {
-      if (transmitting) {
-        transmitting = false;
-        clearSpeaking();
-        sendMic(false);
-      }
-      resetMutedSpeech();
-      showMic('standby');
+      enterPttStandby();
     }
     return mode;
   }
@@ -944,13 +949,7 @@ export function createVoice(
     if (!nextActive) {
       pttActive = false;
       if (mode !== 'ptt' || !capture?.input) return;
-      if (transmitting) {
-        transmitting = false;
-        clearSpeaking();
-        sendMic(false);
-      }
-      resetMutedSpeech();
-      showMic('standby');
+      enterPttStandby();
       return;
     }
     if (mode !== 'ptt') return;
@@ -960,10 +959,7 @@ export function createVoice(
       return;
     }
     if (capture.input && !transmitting) {
-      resetMutedSpeech();
-      transmitting = true;
-      sendMic(true);
-      showMic('on');
+      beginTransmitting();
     }
   }
 
@@ -971,17 +967,7 @@ export function createVoice(
     const nextDeviceId = typeof deviceId === 'string' ? deviceId : '';
     if (nextDeviceId === selectedDeviceId) return;
     selectedDeviceId = nextDeviceId;
-    if (capture) {
-      const wasPttActive = pttActive;
-      const wasTransmitting = transmitting;
-      const wasPending = !capture.input;
-      stop();
-      pttActive = wasPttActive;
-      await startCapture({ transmit: wasPending || wasTransmitting });
-    } else if (testCapture) {
-      stopTest();
-      await startTest();
-    }
+    await restartActiveStream();
   }
 
   async function setAudioProcessing(next = {}) {
@@ -1006,17 +992,7 @@ export function createVoice(
       updated.autoGainControl !== audioProcessing.autoGainControl;
     if (!changed) return { ...audioProcessing };
     audioProcessing = updated;
-    if (capture) {
-      const wasPttActive = pttActive;
-      const wasTransmitting = transmitting;
-      const wasPending = !capture.input;
-      stop();
-      pttActive = wasPttActive;
-      await startCapture({ transmit: wasPending || wasTransmitting });
-    } else if (testCapture) {
-      stopTest();
-      await startTest();
-    }
+    await restartActiveStream();
     return { ...audioProcessing };
   }
 
