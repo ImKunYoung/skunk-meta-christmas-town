@@ -278,6 +278,170 @@ function geometryTriangleCount(geometry) {
 
 const BUCKET_YIELD_CHUNK_MASK = 255;
 
+const OPEN_SHEET_CITY_MATERIALS = new Set([
+  'Coco | petal0',
+  'Coco | petal1',
+  'Coco | petal2',
+  'Coco | petal3',
+  'Coco | petal4',
+  'Coco | petal5',
+  'Coco | al-cyan',
+  'Coco | al-lime',
+  'Coco | al-pink',
+  'Coco | al-gold',
+]);
+
+function normalizeStaticCityMaterialSide(material) {
+  if (
+    !material.transparent &&
+    !(material.alphaTest > 0) &&
+    material.side === THREE.DoubleSide &&
+    !OPEN_SHEET_CITY_MATERIALS.has(material.name)
+  ) {
+    material.side = THREE.FrontSide;
+  }
+  return material.side;
+}
+
+function hasMaterialTextures(material) {
+  return Boolean(
+    material.map ||
+      material.normalMap ||
+      material.roughnessMap ||
+      material.metalnessMap ||
+      material.emissiveMap ||
+      material.aoMap ||
+      material.lightMap ||
+      material.alphaMap ||
+      material.bumpMap ||
+      material.displacementMap ||
+      material.envMap,
+  );
+}
+
+function hasCustomMaterialShader(material) {
+  return (
+    material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
+    material.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+  );
+}
+
+function quantizePbrScalar(value) {
+  return Math.round((Number.isFinite(value) ? value : 0) * 10_000);
+}
+
+function classifyStaticMaterial(material, materialCache) {
+  let info = materialCache.get(material.uuid);
+  if (info !== undefined) return info;
+
+  const side = normalizeStaticCityMaterialSide(material);
+  const fallback = {
+    mergeable: false,
+    key: `uuid:${material.uuid}`,
+    side,
+    emissiveMode: 'none',
+    effectiveEmissiveIntensity: 0,
+  };
+
+  if (
+    !material.isMeshStandardMaterial ||
+    material.isMeshPhysicalMaterial ||
+    material.transparent ||
+    material.opacity !== 1 ||
+    material.alphaTest > 0 ||
+    material.vertexColors ||
+    material.depthWrite !== true ||
+    material.depthTest !== true ||
+    material.blending !== THREE.NormalBlending ||
+    material.toneMapped !== true ||
+    hasMaterialTextures(material) ||
+    hasCustomMaterialShader(material)
+  ) {
+    materialCache.set(material.uuid, fallback);
+    return fallback;
+  }
+
+  const emissive = material.emissive;
+  const emissiveIntensity = material.emissiveIntensity ?? 1;
+  const hasEmissive =
+    Boolean(emissive) &&
+    (emissive.r !== 0 || emissive.g !== 0 || emissive.b !== 0) &&
+    emissiveIntensity > 0;
+
+  let emissiveMode = 'none';
+  let effectiveEmissiveIntensity = 0;
+
+  if (hasEmissive) {
+    const color = material.color;
+    const cc = color ? color.r * color.r + color.g * color.g + color.b * color.b : 0;
+    if (cc <= 1e-12) {
+      materialCache.set(material.uuid, fallback);
+      return fallback;
+    }
+    const scale = (emissive.r * color.r + emissive.g * color.g + emissive.b * color.b) / cc;
+    if (
+      !(scale > 0) ||
+      Math.abs(emissive.r - scale * color.r) > 1e-3 ||
+      Math.abs(emissive.g - scale * color.g) > 1e-3 ||
+      Math.abs(emissive.b - scale * color.b) > 1e-3
+    ) {
+      materialCache.set(material.uuid, fallback);
+      return fallback;
+    }
+    emissiveMode = 'vcolor';
+    effectiveEmissiveIntensity = scale * emissiveIntensity;
+  }
+
+  const key = [
+    'pbr',
+    `s:${side}`,
+    `r:${quantizePbrScalar(material.roughness)}`,
+    `m:${quantizePbrScalar(material.metalness)}`,
+    `f:${material.flatShading ? 1 : 0}`,
+    `t:${material.transparent ? 1 : 0}`,
+    `a:${quantizePbrScalar(material.alphaTest)}`,
+    `e:${emissiveMode}`,
+    `i:${emissiveMode === 'vcolor' ? 'vcolor' : '0'}`,
+  ].join('|');
+
+  info = {
+    mergeable: true,
+    key,
+    side,
+    emissiveMode,
+    effectiveEmissiveIntensity,
+  };
+  materialCache.set(material.uuid, info);
+  return info;
+}
+
+function createMergedBatchMaterial(template, info) {
+  const isEmissive = info.emissiveMode === 'vcolor';
+  const sideTag = info.side === THREE.DoubleSide ? 'Double' : 'Front';
+  const rTag = Math.round((template.roughness ?? 0) * 100);
+  const material = new THREE.MeshStandardMaterial({
+    name: `${isEmissive ? 'Merged_Emissive' : 'Merged_PBR'}_${sideTag}_r${rTag}`,
+    color: 0xffffff,
+    roughness: template.roughness,
+    metalness: template.metalness,
+    flatShading: template.flatShading,
+    side: info.side,
+    transparent: false,
+    alphaTest: 0,
+    ...(isEmissive ? { emissive: 0xffffff, emissiveIntensity: 1 } : {}),
+  });
+  if (isEmissive) {
+    material.customProgramCacheKey = () => 'city-batch-emissive-vcolor';
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n  totalEmissiveRadiance *= vColor.rgb * vColor.a;\n#endif',
+      );
+    };
+  }
+  return material;
+}
+
 function unionInstanceBoundingBox(targetBox, geometry, matrix, scratchBox) {
   if (!geometry.boundingBox) geometry.computeBoundingBox();
   const geoBox = geometry.boundingBox;
@@ -307,12 +471,13 @@ function createInstancingBucketContext(
     minCoarseTriangles,
     meshBox: new THREE.Box3(),
     signatureCache: new Map(),
+    materialCache: new Map(),
     materialGroups: new Map(),
   };
 }
 
 function bucketStaticMesh(mesh, ctx) {
-  const { cellSize, meshBox, signatureCache, materialGroups } = ctx;
+  const { cellSize, meshBox, signatureCache, materialCache, materialGroups } = ctx;
   const geo = mesh.geometry;
   let sig = signatureCache.get(geo.uuid);
   if (sig === undefined) {
@@ -322,11 +487,14 @@ function bucketStaticMesh(mesh, ctx) {
   if (!sig) return;
   if (!geo.boundingBox) geo.computeBoundingBox();
 
+  const matInfo = classifyStaticMaterial(mesh.material, materialCache);
   const tris = geometryTriangleCount(geo);
-  const matKey = `${mesh.material.uuid}|${sig}`;
+  const matKey = `${matInfo.key}|${sig}`;
   let group = materialGroups.get(matKey);
   if (!group) {
     group = {
+      materialInfo: matInfo,
+      sourceMaterials: new Set(),
       totalTris: 0,
       allMeshes: [],
       bounds: new THREE.Box3().makeEmpty(),
@@ -334,6 +502,7 @@ function bucketStaticMesh(mesh, ctx) {
     };
     materialGroups.set(matKey, group);
   }
+  group.sourceMaterials.add(mesh.material);
   group.totalTris += tris;
   group.allMeshes.push(mesh);
 
@@ -365,15 +534,29 @@ function bucketStaticMesh(mesh, ctx) {
 }
 
 function finalizeInstancingBuckets(root, ctx) {
-  const { cellSize, minMaterialTriangles, minCellTriangles, minCoarseTriangles, materialGroups } =
-    ctx;
+  const {
+    cellSize,
+    minMaterialTriangles,
+    minCellTriangles,
+    minCoarseTriangles,
+    materialCache,
+    materialGroups,
+  } = ctx;
   const buckets = [];
   for (const group of materialGroups.values()) {
+    const isMerged = group.materialInfo.mergeable && group.sourceMaterials.size > 1;
+    const mergedMaterial = isMerged
+      ? createMergedBatchMaterial(group.allMeshes[0].material, group.materialInfo)
+      : null;
+    const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';
+
     if (cellSize <= 0 || group.totalTris < minMaterialTriangles || group.cells.size <= 1) {
       buckets.push({
         cellTag: null,
         list: group.allMeshes,
         bounds: cellSize > 0 && !group.bounds.isEmpty() ? group.bounds : null,
+        mergedMaterial,
+        isEmissiveMerged,
       });
       continue;
     }
@@ -386,6 +569,8 @@ function finalizeInstancingBuckets(root, ctx) {
           cellTag: `${cell.gx}_${cell.gz}`,
           list: cell.meshes,
           bounds: cell.bounds.isEmpty() ? null : cell.bounds,
+          mergedMaterial,
+          isEmissiveMerged,
         });
       } else if (cell.fallback) {
         for (let i = 0; i < cell.meshes.length; i++) fallbackList.push(cell.meshes[i]);
@@ -411,6 +596,8 @@ function finalizeInstancingBuckets(root, ctx) {
           cellTag: `c_${coarse.cgx}_${coarse.cgz}`,
           list: coarse.meshes,
           bounds: coarse.bounds.isEmpty() ? null : coarse.bounds,
+          mergedMaterial,
+          isEmissiveMerged,
         });
       } else {
         const superKey = `s_${Math.floor(coarse.cgx / 2)}_${Math.floor(coarse.cgz / 2)}`;
@@ -428,10 +615,18 @@ function finalizeInstancingBuckets(root, ctx) {
         cellTag: superTag,
         list: superCell.meshes,
         bounds: superCell.bounds.isEmpty() ? null : superCell.bounds,
+        mergedMaterial,
+        isEmissiveMerged,
       });
     }
     if (fallbackList.length > 0) {
-      buckets.push({ cellTag: 'fallback', list: fallbackList, bounds: null });
+      buckets.push({
+        cellTag: 'fallback',
+        list: fallbackList,
+        bounds: null,
+        mergedMaterial,
+        isEmissiveMerged,
+      });
     }
   }
 
@@ -439,6 +634,7 @@ function finalizeInstancingBuckets(root, ctx) {
   const invRootMatrix = rootIsIdentity ? null : root.matrixWorld.clone().invert();
   const tempMatrix = invRootMatrix ? new THREE.Matrix4() : null;
   const tempBox = new THREE.Box3();
+  const tempColor4 = new THREE.Vector4();
   const replaced = [];
 
   return {
@@ -448,6 +644,8 @@ function finalizeInstancingBuckets(root, ctx) {
     invRootMatrix,
     tempMatrix,
     tempBox,
+    tempColor4,
+    materialCache,
     replaced,
   };
 }
@@ -464,9 +662,18 @@ function collectInstancingBuckets(root, options = {}) {
 }
 
 function buildMaterialBatch(bucket, root, state) {
-  const { cellSize, rootIsIdentity, invRootMatrix, tempMatrix, tempBox, replaced } = state;
-  const { cellTag, list, bounds } = bucket;
-  const { material } = list[0];
+  const {
+    cellSize,
+    rootIsIdentity,
+    invRootMatrix,
+    tempMatrix,
+    tempBox,
+    tempColor4,
+    materialCache,
+    replaced,
+  } = state;
+  const { cellTag, list, bounds, mergedMaterial, isEmissiveMerged } = bucket;
+  const material = mergedMaterial ?? list[0].material;
   const uniqueGeos = new Map();
   let maxVertexCount = 0;
   let maxIndexCount = 0;
@@ -512,6 +719,21 @@ function buildMaterialBatch(bucket, root, state) {
       ? mesh.matrixWorld
       : tempMatrix.multiplyMatrices(invRootMatrix, mesh.matrixWorld);
     batch.setMatrixAt(instanceId, instanceMatrix);
+    if (mergedMaterial) {
+      const srcMat = mesh.material;
+      if (isEmissiveMerged) {
+        const info = materialCache.get(srcMat.uuid);
+        tempColor4.set(
+          srcMat.color.r,
+          srcMat.color.g,
+          srcMat.color.b,
+          info.effectiveEmissiveIntensity,
+        );
+        batch.setColorAt(instanceId, tempColor4);
+      } else {
+        batch.setColorAt(instanceId, srcMat.color);
+      }
+    }
     if (!canReuseBucketBounds) {
       unionInstanceBoundingBox(batchBoundingBox, mesh.geometry, instanceMatrix, tempBox);
     }
