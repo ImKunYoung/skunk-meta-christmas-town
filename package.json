@@ -14,7 +14,7 @@
     "lint": "biome lint --error-on-warnings",
     "format": "biome format --write",
     "format:check": "biome format --error-on-warnings",
-    "prepare": "node -e \"import('node:fs').then(async fs => { if (fs.existsSync('.git') && fs.existsSync('node_modules/lefthook')) { const { execFileSync } = await import('node:child_process'); execFileSync('lefthook', ['install'], { stdio: 'inherit', shell: process.platform === 'win32' }); } })\"",
+    "prepare": "node -e \"import('node:fs').then(async ({ existsSync }) => { if (existsSync('scripts/install-hooks.js')) { const { installHooks } = await import('./scripts/install-hooks.js'); installHooks(); } })\"",
     "test": "node --test 'test/*.test.js'",
     "test:browser": "npm run build && node test/browser/browser.js",
     "test:voice": "npm run build && node --test test/browser/voice.browser.test.js",

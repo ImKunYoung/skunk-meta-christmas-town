@@ -56,7 +56,7 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 
 ## Pre-commit Hooks
 
-`lefthook` (`lefthook.yml`) is installed automatically via `npm ci` (`prepare` script) and runs Biome, `shellcheck`, and `actionlint` in parallel on staged files. Do not bypass hooks (`--no-verify`) or add lint ignore directives to mask real errors.
+`lefthook` (`lefthook.yml`) is installed automatically via `npm ci` (`prepare` script via `scripts/install-hooks.js`) and runs Biome, `shellcheck`, and `actionlint` in parallel on staged files. The `prepare` script skips installation in CI environments (`CI` set to a value other than `false` or `0`) and when Git has a custom `core.hooksPath` configured; if you need to install hooks manually in that setup, run `npx lefthook install`. Do not bypass hooks (`--no-verify`) or add lint ignore directives to mask real errors.
 
 ## Out of Scope for JavaScript Linting
 
