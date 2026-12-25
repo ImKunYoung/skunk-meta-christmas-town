@@ -225,6 +225,7 @@ export function createHudSession(bridge) {
   const settingsPhotoLabel = get('settings-photo-label');
   const photoBar = get('photo-bar');
   const photoShutter = get('photo-shutter');
+  const photoShutterLabel = get('photo-shutter-label');
   const photoTimerToggle = get('photo-timer-toggle');
   const photoZoom = get('photo-zoom');
   const photoZoomValue = get('photo-zoom-value');
@@ -509,7 +510,10 @@ export function createHudSession(bridge) {
   let pendingControlsHelpOpen = null;
 
   function loadPhotoModule() {
-    photoModulePromise ??= import('./photo.js');
+    photoModulePromise ??= import('./photo.js').catch((error) => {
+      photoModulePromise = null;
+      throw error;
+    });
     return photoModulePromise;
   }
 
@@ -1472,11 +1476,21 @@ export function createHudSession(bridge) {
       settingsPhotoLabel.textContent = photoText;
     }
     photoBar.hidden = !photoMode;
-    const busy =
-      photoCapturing || Boolean(photoCountdownTimer?.isRunning()) || Boolean(world?.contextLost);
-    photoShutter.disabled = busy;
+    const countdownRunning = Boolean(photoCountdownTimer?.isRunning());
+    const captureBlocked = photoCapturing || Boolean(world?.contextLost);
+    photoShutter.disabled = captureBlocked;
+    photoShutter.classList.toggle('is-cancelling', countdownRunning);
+    photoShutter.setAttribute(
+      'aria-label',
+      countdownRunning ? t('photo.cancelCountdownAria') : t('photo.shutterAria'),
+    );
+    if (photoShutterLabel) {
+      photoShutterLabel.textContent = countdownRunning
+        ? t('photo.cancelCountdown')
+        : t('photo.shutter');
+    }
     if (photoCopy) {
-      photoCopy.disabled = busy;
+      photoCopy.disabled = captureBlocked || countdownRunning;
     }
     if (photoTimerToggle) {
       photoTimerToggle.setAttribute('aria-pressed', String(photoTimerEnabled));
@@ -1497,14 +1511,23 @@ export function createHudSession(bridge) {
       return photoModeController.setActive(true, options);
     }
     pendingPhotoOpen = options;
-    void Promise.all([loadPhotoStyle(), loadPhotoModule()]).then(() => {
-      if (pendingPhotoOpen === null) return;
-      const openOptions = pendingPhotoOpen;
-      pendingPhotoOpen = null;
-      if (self) {
-        photoModeController.setActive(true, openOptions);
-      }
-    });
+    void Promise.all([loadPhotoStyle(), loadPhotoModule()])
+      .then(() => {
+        if (pendingPhotoOpen === null) return;
+        const openOptions = pendingPhotoOpen;
+        pendingPhotoOpen = null;
+        if (self) {
+          photoModeController.setActive(true, openOptions);
+        }
+      })
+      .catch((error) => {
+        const wasPending = pendingPhotoOpen !== null;
+        pendingPhotoOpen = null;
+        console.error('Could not load photo module:', error);
+        if (wasPending && self) {
+          showToast(t('photo.errorLoadTitle'), t('photo.errorLoadDetail'));
+        }
+      });
     return true;
   }
 
@@ -1565,8 +1588,26 @@ export function createHudSession(bridge) {
     photoCapturing = true;
     updatePhotoUI();
     try {
-      const [{ copyOrDownloadPhotoBlob, downloadPhotoBlob, formatPhotoFilename }, blob] =
-        await Promise.all([loadPhotoModule(), world.captureFrame()]);
+      let photoMod;
+      try {
+        photoMod = await loadPhotoModule();
+      } catch (error) {
+        console.error('Could not load photo module:', error);
+        showToast(t('photo.errorTitle'), t('photo.errorLoadDetail'));
+        return;
+      }
+      const { copyOrDownloadPhotoBlob, downloadPhotoBlob, formatPhotoFilename } = photoMod;
+      let blob;
+      try {
+        blob = await world.captureFrame();
+      } catch (error) {
+        console.error('Could not capture photo frame:', error);
+        showToast(
+          t('photo.errorTitle'),
+          world.contextLost ? t('photo.errorContextLost') : t('photo.errorFailed'),
+        );
+        return;
+      }
       if (!blob || blob.size === 0) {
         showToast(
           t('photo.errorTitle'),
@@ -1604,8 +1645,18 @@ export function createHudSession(bridge) {
     }
     if (photoTimerEnabled) {
       const token = ++photoCaptureToken;
-      const { createPhotoCountdown } = await loadPhotoModule();
+      let photoMod;
+      try {
+        photoMod = await loadPhotoModule();
+      } catch (error) {
+        console.error('Could not load photo module:', error);
+        if (token === photoCaptureToken && self && photoMode) {
+          showToast(t('photo.errorTitle'), t('photo.errorLoadDetail'));
+        }
+        return;
+      }
       if (token !== photoCaptureToken || !self || !world || world.contextLost || !photoMode) return;
+      const { createPhotoCountdown } = photoMod;
       photoCountdownTimer ??= createPhotoCountdown();
       photoCountdownTimer.start({
         onTick: (remaining) => {
@@ -2476,7 +2527,7 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
-        void loadPhotoModule();
+        void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);
       document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
@@ -5591,11 +5642,18 @@ export function createHudSession(bridge) {
     });
   });
   photoShutter.addEventListener('click', (event) => {
-    void takePhoto('download');
+    if (photoCountdownTimer?.isRunning()) {
+      cancelPhotoCountdown({ notify: true });
+    } else {
+      void takePhoto('download');
+    }
     releaseHudFocus(event);
   });
   photoTimerToggle?.addEventListener('click', (event) => {
     photoTimerEnabled = !photoTimerEnabled;
+    if (!photoTimerEnabled && photoCountdownTimer?.isRunning()) {
+      cancelPhotoCountdown({ notify: true });
+    }
     updatePhotoUI();
     releaseHudFocus(event);
   });
@@ -5746,7 +5804,7 @@ export function createHudSession(bridge) {
         event.preventDefault();
         return true;
       }
-      if (photoCountdownTimer.isRunning()) {
+      if (photoCountdownTimer?.isRunning()) {
         cancelPhotoCountdown({ notify: true });
         event.preventDefault();
         return true;

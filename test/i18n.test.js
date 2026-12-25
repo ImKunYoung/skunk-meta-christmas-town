@@ -711,6 +711,12 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
       ariaKey: 'hud.photoModeAria',
     },
     {
+      name: '#photo-shutter (countdown cancel state)',
+      visibleKey: 'photo.cancelCountdown',
+      ariaKey: 'photo.cancelCountdownAria',
+      requireStart: true,
+    },
+    {
       name: '.roster-mute (mute)',
       visibleKey: 'hud.mutePeer',
       ariaKey: 'hud.mutePeerAria',
@@ -1251,6 +1257,18 @@ test('paused-motion platform notice, warp toast, and riding fallback localize cl
     });
     assert.equal(koFallbackPrompt, '다음 승강장로 바로 이동');
     assert.ok(!koFallbackPrompt.includes('Next Station'));
+
+    setLocale('en');
+    assert.equal(t('photo.cancelCountdown'), 'Cancel');
+    assert.ok(t('photo.cancelCountdownAria').startsWith('Cancel'));
+    assert.ok(t('photo.errorLoadTitle').length > 0 && !HANGUL.test(t('photo.errorLoadTitle')));
+    assert.ok(t('photo.errorLoadDetail').length > 0 && !HANGUL.test(t('photo.errorLoadDetail')));
+
+    setLocale('ko');
+    assert.equal(t('photo.cancelCountdown'), '취소');
+    assert.ok(t('photo.cancelCountdownAria').startsWith('취소'));
+    assert.ok(HANGUL.test(t('photo.errorLoadTitle')));
+    assert.ok(HANGUL.test(t('photo.errorLoadDetail')));
   } finally {
     setLocale(prevLocale);
   }
