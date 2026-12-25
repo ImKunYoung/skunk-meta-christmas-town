@@ -58,7 +58,7 @@
 }
 .map-stage.is-dragging { cursor: grabbing; }
 .map-stage:focus-visible { outline: 2px solid #ffc174; outline-offset: -2px; }
-.map-canvas-svg { width: 100%; height: 100%; display: block; --pin-scale: 1; }
+.map-canvas-svg { width: 100%; height: 100%; display: block; --pin-scale: 1; --pin-hit-scale: 1; }
 .map-canvas-svg .walk-route, .legend-swatch .walk-route { fill: #d9777f36; stroke: #d9777faa; stroke-width: 1.1; vector-effect: non-scaling-stroke; }
 .map-canvas-svg .high-route, .legend-swatch .high-route { fill: url(#map-skyway-hatch); stroke: #45e3ceb8; stroke-width: 1.2; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
 .map-canvas-svg .transit-route, .legend-swatch .transit-route { fill: none; stroke: #f59e0bd9; stroke-width: 2; stroke-dasharray: 10 5; stroke-linecap: butt; vector-effect: non-scaling-stroke; }
@@ -496,6 +496,11 @@
   }
   .visitor-card-row {
     gap: var(--touch-gap);
+  }
+}
+@media (pointer: coarse), (max-width: 900px) {
+  .pin-hit {
+    transform: scale(var(--pin-hit-scale, 1));
   }
 }
 @media (pointer: coarse) and (max-width: 900px) {

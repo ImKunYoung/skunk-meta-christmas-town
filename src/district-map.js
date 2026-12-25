@@ -110,6 +110,8 @@ const PAN_STEP_RATIO = 0.2;
 const PAN_BOUNDARY_EPS = 0.01;
 const PIN_VISIBILITY_MARGIN_RATIO = 0.08;
 const PIN_OVERLAY_BUFFER_PX = 14;
+const MIN_PIN_TOUCH_TARGET_PX = 44;
+const MIN_PIN_HIT_RADIUS = 11;
 const WAYPOINT_REACH_DIST = 5.5;
 const WAYPOINT_REACH_FLOOR = 3.2;
 
@@ -280,6 +282,11 @@ export function createDistrictMap({
   let centerX = vbX + vbW / 2;
   let centerY = vbY + vbH / 2;
   let lastPinScaleZoom = null;
+  let lastPinHitScaleValue = '';
+  let lastPinHitScaleZoom = null;
+  let lastPinHitRectW = null;
+  let lastPinHitRectH = null;
+  let cachedSvgRect = null;
   let viewBoxRafId = 0;
   let cachedMapRect = null;
   let districtInitialized = false;
@@ -457,6 +464,53 @@ export function createDistrictMap({
     setButtonDisabled(panEastBtn, !canPan || centerX >= maxCx - PAN_BOUNDARY_EPS);
   }
 
+  function syncPinHitScale(w, h) {
+    let rect = cachedMapRect;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      rect = cachedSvgRect;
+    }
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      if (typeof mapSvg.getBoundingClientRect === 'function') {
+        const measured = mapSvg.getBoundingClientRect();
+        if (measured && measured.width > 0 && measured.height > 0) {
+          rect = { width: measured.width, height: measured.height };
+          cachedSvgRect = rect;
+        }
+      }
+    }
+
+    const rectW = rect && rect.width > 0 ? rect.width : 0;
+    const rectH = rect && rect.height > 0 ? rect.height : 0;
+    if (
+      zoom === lastPinHitScaleZoom &&
+      rectW === lastPinHitRectW &&
+      rectH === lastPinHitRectH &&
+      lastPinHitScaleValue !== ''
+    ) {
+      return;
+    }
+
+    lastPinHitScaleZoom = zoom;
+    lastPinHitRectW = rectW;
+    lastPinHitRectH = rectH;
+
+    let nextScale = 1;
+    if (rectW > 0 && rectH > 0 && w > 0 && h > 0) {
+      const pxPerUnit = Math.min(rectW / w, rectH / h);
+      const pinScale = 1 / zoom ** 0.55;
+      const denom = 2 * MIN_PIN_HIT_RADIUS * pinScale * pxPerUnit;
+      if (Number.isFinite(denom) && denom > 0) {
+        nextScale = Math.max(1, MIN_PIN_TOUCH_TARGET_PX / denom);
+      }
+    }
+
+    const nextValue = String(nextScale);
+    if (nextValue !== lastPinHitScaleValue) {
+      lastPinHitScaleValue = nextValue;
+      mapSvg.style.setProperty('--pin-hit-scale', nextValue);
+    }
+  }
+
   function applyViewBox() {
     cancelScheduledViewBox();
     const w = vbW / zoom;
@@ -475,6 +529,7 @@ export function createDistrictMap({
       lastPinScaleZoom = zoom;
       mapSvg.style.setProperty('--pin-scale', String(1 / zoom ** 0.55));
     }
+    syncPinHitScale(w, h);
     syncPanButtonStates(minCx, maxCx, minCy, maxCy);
   }
 
@@ -2275,6 +2330,7 @@ export function createDistrictMap({
       setBackgroundInert(true);
     }
     ensureDistrictInitialized();
+    cachedSvgRect = null;
     populateDistrictOptions();
     syncSelf();
     syncVisitors();
@@ -2307,6 +2363,7 @@ export function createDistrictMap({
     cancelScheduledViewBox();
     panDrag = null;
     cachedMapRect = null;
+    cachedSvgRect = null;
     lastDetailCardHeight = '';
     modal.hidden = true;
     setBackgroundInert(false);
@@ -2402,6 +2459,7 @@ export function createDistrictMap({
 
   function invalidateMapRect() {
     cachedMapRect = null;
+    cachedSvgRect = null;
   }
 
   globalThis.window?.addEventListener?.('resize', invalidateMapRect);
@@ -2777,7 +2835,9 @@ export function createDistrictMap({
   });
 
   globalThis.window?.addEventListener?.('resize', () => {
-    if (!modal.hidden && selectedPin) syncDetailCardOffset({ forceMeasure: true });
+    if (modal.hidden) return;
+    scheduleViewBox();
+    if (selectedPin) syncDetailCardOffset({ forceMeasure: true });
   });
 
   // Initialize static map pins and default viewBox if geometry was provided eagerly
