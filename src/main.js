@@ -1261,7 +1261,6 @@ function ensureHudSession() {
           entryButton,
           entryStatus,
           arrivalAudioCheck,
-          arrivalSpeakerTestButton,
           coarsePointer,
           announcer,
           motion,
@@ -1296,8 +1295,6 @@ function ensureHudSession() {
           requestMicToggle,
           getWorld: () => world,
           isWorldLoaded: () => worldLoaded,
-          isDistrictLoaded: () => districtLoaded,
-          isRenderPaused: () => renderPaused,
           getVoice: () => voice,
           clearVoice: () => {
             voice?.close();
@@ -1316,9 +1313,6 @@ function ensureHudSession() {
             voiceMuted = value;
           },
           getVoiceBlocked: () => voiceBlocked,
-          setVoiceBlocked: (value) => {
-            voiceBlocked = value;
-          },
           getSavedMicDeviceId: () => savedMicDeviceId,
           setSavedMicDeviceId: (value) => {
             savedMicDeviceId = value;
@@ -1329,11 +1323,9 @@ function ensureHudSession() {
           setSavedAudioProcessing: (value) => {
             savedAudioProcessing = value;
           },
-          getMicTestState: () => micTestState,
           setMicTestState: (value) => {
             micTestState = value;
           },
-          getMicTestMessage: () => micTestMessage,
           setMicTestMessage: (value) => {
             micTestMessage = value;
           },
