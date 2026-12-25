@@ -4066,3 +4066,146 @@ test('transit platform warp allows valid same-line platform jumps and rejects of
   traveler.wire.terminate();
   observer.wire.terminate();
 });
+
+test('meeting spots isolate relayVoice and nearby chat while keeping room chat, DMs, quietMode, blocks, and open passersby working', async (t) => {
+  let fakeNow = 500_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, undefined, {
+    maxPlayersPerIp: 10,
+    maxConnectionsPerIp: 12,
+  });
+
+  const speaker = await connect(origin, 'Speaker');
+  const sameZone = await connect(origin, 'SameZone');
+  const quietInZone = await connect(origin, 'QuietInZone');
+  const outsiderA = await connect(origin, 'OutsiderA');
+  const outsiderB = await connect(origin, 'OutsiderB');
+  const miradorPeer = await connect(origin, 'MiradorPeer');
+
+  // Place speaker, sameZone, quietInZone, outsiderA, and outsiderB at meeting-consejo, and miradorPeer in meeting-mirador.
+  const poses = new Map();
+  for (const client of [speaker, sameZone, quietInZone, outsiderA, outsiderB]) {
+    client.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+    const tp = await client.take('teleport');
+    poses.set(client, { x: tp.x, north: tp.north, floor: tp.floor });
+    await miradorPeer.take('move');
+  }
+  miradorPeer.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await miradorPeer.take('teleport');
+
+  // Walk each participant smoothly from their teleport landing pose to exact test coordinates.
+  const walkTo = async (client, observer, targetX, targetNorth) => {
+    const { x, north } = poses.get(client);
+    const dist = Math.hypot(targetX - x, targetNorth - north);
+    const steps = Math.max(1, Math.ceil(dist / 0.9));
+    for (let i = 1; i <= steps; i++) {
+      const nx = i === steps ? targetX : x + ((targetX - x) * i) / steps;
+      const nn = i === steps ? targetNorth : north + ((targetNorth - north) * i) / steps;
+      fakeNow += 250;
+      client.send({ type: 'move', x: nx, north: nn, angle: 0 });
+      const moved = await observer.takeMove(client.welcome.self.id);
+      poses.set(client, { x: moved.x, north: moved.north, floor: moved.floor });
+    }
+  };
+
+  // Position speaker at West (-5 m) and sameZone at East (+5 m) of meeting-consejo (10 m apart),
+  // and outsiderA / outsiderB just outside the 6.2 m radius to the east (+7.2 m and +8.0 m).
+  await walkTo(speaker, miradorPeer, 149, 61.2);
+  await walkTo(sameZone, miradorPeer, 159, 61.2);
+  await walkTo(outsiderA, miradorPeer, 161.2, 61.2);
+  await walkTo(outsiderB, miradorPeer, 162.0, 61.2);
+
+  // Enable quietMode on quietInZone.
+  quietInZone.send({ type: 'quiet_mode', enabled: true });
+  await quietInZone.take('quiet_mode');
+
+  // Enable mic on speaker and outsiderA (mic broadcasts a 'voice' update).
+  fakeNow += 300;
+  speaker.send({ type: 'mic', enabled: true });
+  await sameZone.take('voice');
+  fakeNow += 300;
+  outsiderA.send({ type: 'mic', enabled: true });
+  await sameZone.take('voice');
+
+  const voicePayload = Buffer.alloc(VOICE_SAMPLES, 0x55);
+  fakeNow += 100;
+  speaker.wire.send(voicePayload);
+
+  // Send a nearby chat message from speaker inside meeting-consejo.
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'Private consejo agenda', scope: 'nearby' });
+  const senderChat = await speaker.take('chat');
+  const sameZoneChat = await sameZone.take('chat');
+  assert.equal(senderChat.text, 'Private consejo agenda');
+  assert.equal(sameZoneChat.text, 'Private consejo agenda');
+  assert.equal(sameZoneChat.scope, 'nearby');
+
+  // Verify sameZone received full-volume (255) voice frame from speaker even at 10 m apart.
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(
+    sameZone.voiceFrames.length >= 1,
+    'same-zone peer 10 m apart must receive voice frames',
+  );
+  assert.equal(
+    sameZone.voiceFrames[0][VOICE_ID_BYTES],
+    255,
+    'same-zone peer must receive full volume (255) without distance falloff',
+  );
+
+  // Send room-wide chat barrier and verify outsiders, quietInZone, and miradorPeer got zero voice frames and zero nearby chat.
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'Room announcement', scope: 'room' });
+  for (const peer of [outsiderA, outsiderB, quietInZone, miradorPeer]) {
+    const barrier = await peer.take('chat');
+    assert.equal(barrier.text, 'Room announcement');
+    assert.equal(
+      peer.voiceFrames.length,
+      0,
+      'outside, quiet, and other-zone peers must receive zero voice frames from meeting-consejo',
+    );
+    assert.equal(
+      peer.inbox.filter((m) => m.type === 'chat' && m.text === 'Private consejo agenda').length,
+      0,
+      'outside, quiet, and other-zone peers must receive zero nearby chat from meeting-consejo',
+    );
+  }
+
+  // Direct message from inside meeting-consejo to outsiderA still works.
+  fakeNow += 500;
+  speaker.send({ type: 'chat', text: 'DM from meeting', to: outsiderA.welcome.self.id });
+  const dmOut = await outsiderA.take('chat');
+  assert.equal(dmOut.dm, true);
+  assert.equal(dmOut.text, 'DM from meeting');
+
+  // Passersby outside the meeting spot still hear each other's voice and nearby chat normally, while meeting participants hear nothing.
+  sameZone.voiceFrames.length = 0;
+  fakeNow += 500;
+  outsiderA.wire.send(voicePayload);
+  outsiderA.send({ type: 'chat', text: 'Hallway chat', scope: 'nearby' });
+  const outsiderBChat = await outsiderB.take('chat');
+  assert.equal(outsiderBChat.text, 'Hallway chat');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(outsiderB.voiceFrames.length >= 1, 'open passersby must still hear each other');
+  assert.equal(
+    sameZone.voiceFrames.length,
+    0,
+    'meeting-spot participant must not hear hallway voice',
+  );
+  assert.equal(
+    sameZone.inbox.filter((m) => m.type === 'chat' && m.text === 'Hallway chat').length,
+    0,
+    'meeting-spot participant must not receive hallway nearby chat',
+  );
+
+  // Slide switching inside meeting-consejo continues working unchanged.
+  fakeNow += 600;
+  speaker.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const slideMsg = await sameZone.take('meeting_slide');
+  assert.equal(slideMsg.spotId, 'meeting-consejo');
+  assert.equal(slideMsg.slideIndex, 1);
+
+  for (const client of [speaker, sameZone, quietInZone, outsiderA, outsiderB, miradorPeer]) {
+    client.wire.terminate();
+  }
+});

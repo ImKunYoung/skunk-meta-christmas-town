@@ -155,13 +155,20 @@ export const MESSAGES_KO_HUD = {
   'chat.scopeRoom': '전체',
   'chat.scopeNearby': '주변 ({count})',
   'chat.scopeNearbyAria': '{metres}m 이내 주변 방문자 ({count}명)',
+  'chat.scopePrivate': '비공개 ({count})',
+  'chat.scopePrivateAria': '비공개 구역 {name} 방문자 ({count}명)',
   'chat.scopeRoomAnnounce': '전체 채팅으로 전환했습니다',
   'chat.scopeNearbyAnnounce': '주변 채팅으로 전환했습니다 ({metres}m 이내 {count}명)',
+  'chat.scopePrivateAnnounce': '{name} 비공개 구역 채팅으로 전환했습니다 ({count}명)',
   'chat.nearbyBadge': '주변',
   'chat.nearbyInputPlaceholder': '주변 방문자에게 메시지 입력…',
   'chat.nearbyInputAria': '주변 메시지 ({metres}m 이내)',
   'chat.nearbyEmptyStatus': '{metres}m 이내에 다른 방문자가 없습니다.',
+  'chat.privateInputPlaceholder': '비공개 구역 방문자에게 메시지 입력…',
+  'chat.privateInputAria': '비공개 구역 메시지 ({name})',
+  'chat.privateEmptyStatus': '{name}에 다른 방문자가 없습니다.',
   'chat.returnedToNearby': '주변 채팅으로 돌아왔습니다 ({metres}m 이내)',
+  'chat.returnedToPrivate': '{name} 비공개 구역 채팅으로 돌아왔습니다',
   'chat.jumpLatestSingular': '새 메시지 1개 ↓',
   'chat.jumpLatestPlural': '새 메시지 {count}개 ↓',
   'chat.emojiToggleAria': '이모지 넣기',
@@ -261,13 +268,26 @@ export const MESSAGES_KO_HUD = {
   'voice.retry': '마이크 다시 시도',
   'voice.dismiss': '닫기',
   'voice.rangeHint': '음성 전달 범위 {full}–{silent} m',
+  'voice.rangeHintPrivate': '비공개 구역 · {name} (구역 내 최대 음량)',
+  'voice.privateZoneBadge': '비공개 구역 · {name}',
+  'voice.privateZoneEntered':
+    '{name} 비공개 구역에 들어왔습니다. 음성과 주변 채팅이 이 구역으로 제한됩니다.',
+  'voice.privateZoneLeft':
+    '{name} 비공개 구역을 나왔습니다. 음성과 주변 채팅이 일반 근접 범위로 돌아갑니다.',
+  'voice.privateZoneLeftGeneric':
+    '비공개 구역을 나왔습니다. 음성과 주변 채팅이 일반 근접 범위로 돌아갑니다.',
   'voice.micOnRangeCount': '마이크 켜짐 · {count}명 범위 내 ({full}–{silent} m)',
+  'voice.micOnPrivateCount': '마이크 켜짐 · {name} 비공개 구역 {count}명',
   'voice.micPending': '마이크 연결 중…',
   'voice.pttStandbyCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · B 키를 눌러 말하기',
+  'voice.pttStandbyPrivateCount':
+    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · B 키를 눌러 말하기',
   'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기',
   'voice.pttStandbyTouchCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 마이크 버튼을 눌러 말하기',
+  'voice.pttStandbyTouchPrivateCount':
+    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · 마이크 버튼을 눌러 말하기',
   'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
   'voice.speaking': '말하는 중',
   'voice.speakingOutOfRange': '말하는 중 (범위 밖)',

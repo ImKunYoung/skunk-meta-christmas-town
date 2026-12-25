@@ -112,13 +112,18 @@ export function syncRosterRowVoiceState({
   voice = null,
   t,
   range = undefined,
+  zones = undefined,
 }) {
   const micOn = Boolean(player.mic);
   const own = Boolean(self && self.id === player.id);
   const blocked = !own && Boolean(blockedPeers?.has?.(player.id));
   const muted = !own && Boolean(voice?.isPeerMuted?.(player.id));
   const resolvedRange =
-    range !== undefined ? range : own ? null : computePeerVoiceRange(self, player);
+    range !== undefined
+      ? range
+      : own
+        ? null
+        : computePeerVoiceRange(self, player, zones !== undefined ? { zones } : undefined);
   const inRange = own ? true : Boolean(resolvedRange?.inRange);
   const outOfRangeSpeaking = Boolean(
     !own && micOn && player.speaking && !blocked && !muted && !inRange,
@@ -160,11 +165,16 @@ export function syncRosterRowRange({
   t,
   locale = '',
   range = undefined,
+  zones = undefined,
 }) {
   const own = Boolean(self && self.id === player.id);
   const blocked = !own && Boolean(blockedPeers?.has?.(player.id));
   const resolvedRange =
-    range !== undefined ? range : own ? null : computePeerVoiceRange(self, player);
+    range !== undefined
+      ? range
+      : own
+        ? null
+        : computePeerVoiceRange(self, player, zones !== undefined ? { zones } : undefined);
   if (own) {
     if ('voiceRange' in row.item.dataset) {
       delete row.item.dataset.voiceRange;

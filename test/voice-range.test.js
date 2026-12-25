@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { spots } from '../shared/navigation.js';
 import { FULL_VOLUME_METRES, SILENT_METRES, voiceVolume } from '../shared/voice.js';
-import { MESSAGES, setLocale, t } from '../src/i18n.js';
+import { createPrivateZoneHudController } from '../src/hud-session.js';
+import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
   classifyRosterVoiceGroups,
   computePeerVoiceRange,
@@ -430,4 +432,209 @@ test('classifyRosterVoiceGroups suppresses sub-metre swap thrashing when quantiz
     ),
     ['beto', 'ana'],
   );
+});
+
+test('computePeerVoiceRange, countVisitorsInVoiceRange, and classifyRosterVoiceGroups isolate meeting-spot participants', () => {
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = spots.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const selfInside = { id: 'self', x: consejo.x - 5, north: consejo.north, floor: consejo.floor };
+  const peerSameZoneFar = {
+    id: 'same-far',
+    name: 'Mateo',
+    x: consejo.x + 5,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const peerOutsideNear = {
+    id: 'outside-near',
+    name: 'Sofia',
+    x: consejo.x - 7.2,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const peerOtherMeeting = {
+    id: 'other-meeting',
+    name: 'Elena',
+    x: mirador.x,
+    north: mirador.north,
+    floor: mirador.floor,
+  };
+
+  // Same meeting zone 10 m apart -> full volume (255), inRange true, tier full.
+  const sameRange = computePeerVoiceRange(selfInside, peerSameZoneFar);
+  assert.equal(sameRange.volume, 255);
+  assert.equal(sameRange.inRange, true);
+  assert.equal(sameRange.tier, 'full');
+  assert.equal(sameRange.privateZoneId, 'meeting-consejo');
+  assert.equal(sameRange.samePrivateZone, true);
+
+  // Outsider 2.2 m away across the 6.2 m boundary -> volume 0, inRange false, tier out.
+  const outsideRange = computePeerVoiceRange(selfInside, peerOutsideNear);
+  assert.equal(outsideRange.volume, 0);
+  assert.equal(outsideRange.inRange, false);
+  assert.equal(outsideRange.tier, 'out');
+  assert.equal(outsideRange.samePrivateZone, false);
+
+  const others = new Map([
+    [peerSameZoneFar.id, peerSameZoneFar],
+    [peerOutsideNear.id, peerOutsideNear],
+    [peerOtherMeeting.id, peerOtherMeeting],
+  ]);
+  assert.equal(countVisitorsInVoiceRange(selfInside, others), 1);
+  const { inRange, outOfRange } = classifyRosterVoiceGroups(selfInside, others);
+  assert.deepEqual(
+    inRange.map((entry) => entry.player.id),
+    ['same-far'],
+  );
+  assert.deepEqual(
+    outOfRange.map((entry) => entry.player.id),
+    ['outside-near', 'other-meeting'],
+  );
+
+  // Outsider perspective: cannot hear meeting-spot participants, can hear another outsider within 12 m.
+  const otherOutsider = {
+    id: 'other-outsider',
+    name: 'Diego',
+    x: consejo.x - 9.2,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const outsiderOthers = new Map([
+    [selfInside.id, selfInside],
+    [otherOutsider.id, otherOutsider],
+  ]);
+  assert.equal(countVisitorsInVoiceRange(peerOutsideNear, outsiderOthers), 1);
+  assert.deepEqual(
+    classifyRosterVoiceGroups(peerOutsideNear, outsiderOthers).inRange.map((e) => e.player.id),
+    ['other-outsider'],
+  );
+});
+
+test('createPrivateZoneHudController updates badge, voiceRangeHint, and localized EN/KO screen-reader announcements on enter and leave', () => {
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = spots.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const badgeEl = { hidden: true, dataset: {} };
+  const labelEl = { textContent: '' };
+  const voiceRangeHintEl = { textContent: '' };
+  const announcements = [];
+  const resetKeys = [];
+  const zoneChanges = [];
+  const announcer = {
+    announcePolite(message, opts) {
+      announcements.push({ message, opts });
+    },
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
+
+  setLocale('en');
+  const controller = createPrivateZoneHudController({
+    badgeEl,
+    labelEl,
+    voiceRangeHintEl,
+    announcer,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+    onZoneChange: (next, prev) =>
+      zoneChanges.push({ next: next?.id ?? null, prev: prev?.id ?? null }),
+  });
+
+  // Initial open-area sync keeps badge hidden and emits no announcement.
+  const openPos = { x: 0, north: 74, floor: 0.9 };
+  controller.sync(openPos, { announce: true });
+  assert.equal(badgeEl.hidden, true);
+  assert.equal(labelEl.textContent, '');
+  assert.equal(voiceRangeHintEl.textContent, 'Voice carries 3–12 m');
+  assert.equal(announcements.length, 0);
+
+  // Entering meeting-consejo shows EN badge, updates voiceRangeHint, and announces politely.
+  const insideConsejo = { x: consejo.x, north: consejo.north, floor: consejo.floor };
+  const entered = controller.sync(insideConsejo, { announce: true });
+  assert.equal(entered.changed, true);
+  assert.equal(entered.zone?.id, 'meeting-consejo');
+  assert.equal(badgeEl.hidden, false);
+  assert.equal(badgeEl.dataset.zoneId, 'meeting-consejo');
+  assert.match(labelEl.textContent, /Private zone/);
+  assert.match(voiceRangeHintEl.textContent, /Private zone/);
+  assert.equal(announcements.length, 1);
+  assert.match(announcements[0].message, /Entered private zone/);
+  assert.equal(announcements[0].opts.dedupeKey, 'private-zone');
+
+  // Staying inside meeting-consejo does not duplicate announcements.
+  const stayed = controller.sync({ x: consejo.x + 2, north: consejo.north, floor: consejo.floor });
+  assert.equal(stayed.changed, false);
+  assert.equal(announcements.length, 1);
+
+  // Switching locale to KO refreshes badge and hint to Korean without re-announcing.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.match(labelEl.textContent, /비공개 구역/);
+  assert.match(voiceRangeHintEl.textContent, /비공개 구역/);
+  assert.equal(announcements.length, 1);
+
+  // Leaving meeting-consejo while in KO hides badge, restores open range hint, and announces in Korean.
+  const left = controller.sync(openPos, { announce: true });
+  assert.equal(left.changed, true);
+  assert.equal(left.zone, null);
+  assert.equal(badgeEl.hidden, true);
+  assert.equal('zoneId' in badgeEl.dataset, false);
+  assert.equal(voiceRangeHintEl.textContent, '음성 전달 범위 3–12 m');
+  assert.equal(announcements.length, 2);
+  assert.match(announcements[1].message, /비공개 구역을 나왔습니다/);
+
+  // Entering meeting-mirador in KO announces in Korean, and reset clears state cleanly.
+  controller.sync({ x: mirador.x, north: mirador.north, floor: mirador.floor }, { announce: true });
+  assert.equal(announcements.length, 3);
+  assert.match(announcements[2].message, /비공개 구역에 들어왔습니다/);
+  controller.reset();
+  assert.equal(badgeEl.hidden, true);
+  assert.equal(controller.getActiveZone(), null);
+  assert.deepEqual(resetKeys, ['private-zone']);
+  assert.deepEqual(zoneChanges, [
+    { next: 'meeting-consejo', prev: null },
+    { next: null, prev: 'meeting-consejo' },
+    { next: 'meeting-mirador', prev: null },
+  ]);
+
+  // Verify all private-zone EN and KO HUD localization keys exist.
+  const privateKeys = [
+    'voice.rangeHintPrivate',
+    'voice.privateZoneBadge',
+    'voice.privateZoneEntered',
+    'voice.privateZoneLeft',
+    'voice.privateZoneLeftGeneric',
+    'voice.micOnPrivateCount',
+    'voice.pttStandbyPrivateCount',
+    'voice.pttStandbyTouchPrivateCount',
+    'chat.scopePrivate',
+    'chat.scopePrivateAria',
+    'chat.scopePrivateAnnounce',
+    'chat.privateInputPlaceholder',
+    'chat.privateInputAria',
+    'chat.privateEmptyStatus',
+    'chat.returnedToPrivate',
+  ];
+  for (const key of privateKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO key: ${key}`);
+  }
+  setLocale('en');
+});
+
+test('index.html exposes #private-zone-badge without live-region attributes and hud-session.js wires createPrivateZoneHudController', () => {
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const badgeMatch = indexHtml.match(/<div\b[^>]*id="private-zone-badge"[^>]*>/);
+  assert.ok(badgeMatch, 'expected #private-zone-badge in index.html');
+  assert.doesNotMatch(badgeMatch[0], /\brole="status"|\brole="alert"|\baria-live=/);
+  assert.match(indexHtml, /id="private-zone-label"/);
+  assert.match(hudSrc, /createPrivateZoneHudController\(/);
+  assert.match(hudSrc, /privateZoneHud\.sync\(self/);
 });

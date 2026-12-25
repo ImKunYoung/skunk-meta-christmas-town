@@ -7,8 +7,56 @@ export const VOICE_BACKLOG = 2_048;
 
 export const FULL_VOLUME_METRES = 3;
 export const SILENT_METRES = 12;
+export const PRIVATE_ZONE_FLOOR_TOLERANCE = 2.4;
 
-export function voiceVolume(a, b, heightDifference) {
+export function getPrivateVoiceZones(spots) {
+  if (!Array.isArray(spots) || spots.length === 0) return [];
+  return spots.filter((spot) => spot?.kind === 'meeting');
+}
+
+export function resolvePrivateVoiceZone(
+  position,
+  zones,
+  { floorTolerance = PRIVATE_ZONE_FLOOR_TOLERANCE } = {},
+) {
+  if (
+    !position ||
+    !Array.isArray(zones) ||
+    zones.length === 0 ||
+    !Number.isFinite(position.x) ||
+    !Number.isFinite(position.north)
+  ) {
+    return null;
+  }
+  const floor = Number.isFinite(position.floor) ? position.floor : 0;
+  let closest = null;
+  let closestDistSq = Infinity;
+  for (const spot of zones) {
+    if (spot?.kind !== 'meeting') continue;
+    if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north) || !Number.isFinite(spot.radius)) {
+      continue;
+    }
+    const spotFloor = Number.isFinite(spot.floor) ? spot.floor : 0;
+    if (Math.abs(floor - spotFloor) > floorTolerance) continue;
+    const dx = position.x - spot.x;
+    const dn = position.north - spot.north;
+    const distSq = dx * dx + dn * dn;
+    if (distSq <= spot.radius * spot.radius && distSq < closestDistSq) {
+      closestDistSq = distSq;
+      closest = spot;
+    }
+  }
+  return closest;
+}
+
+export function voiceVolume(a, b, heightDifference, zones = null) {
+  if (Array.isArray(zones) && zones.length > 0) {
+    const zoneA = resolvePrivateVoiceZone(a, zones);
+    const zoneB = resolvePrivateVoiceZone(b, zones);
+    if (zoneA || zoneB) {
+      return zoneA && zoneB && zoneA.id === zoneB.id ? 255 : 0;
+    }
+  }
   const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
   if (distanceSquared >= SILENT_METRES ** 2) return 0;
   if (distanceSquared <= FULL_VOLUME_METRES ** 2) return 255;

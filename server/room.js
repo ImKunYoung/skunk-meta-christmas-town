@@ -26,6 +26,8 @@ import {
   TROLLEY_SPECS,
 } from '../shared/transit.js';
 import {
+  getPrivateVoiceZones,
+  PRIVATE_ZONE_FLOOR_TOLERANCE,
   VOICE_BACKLOG,
   VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
@@ -42,11 +44,11 @@ const TELEPORT_INTERVAL = 3000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
-const MEETING_SPOTS = spots.filter((spot) => spot.kind === 'meeting');
+const MEETING_SPOTS = getPrivateVoiceZones(spots);
 const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
-const MEETING_SPOT_FLOOR_TOLERANCE = 2.4;
+const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
 const MOVE_BURST = 3;
@@ -689,6 +691,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           peer.player,
           listener.player,
           peer.player.floor - listener.player.floor,
+          MEETING_SPOTS,
         );
         if (volume <= 0) continue;
         callback(target, listener, volume);

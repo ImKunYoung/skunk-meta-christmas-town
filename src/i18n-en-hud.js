@@ -156,13 +156,20 @@ export const MESSAGES_EN_HUD = {
   'chat.scopeRoom': 'Room',
   'chat.scopeNearby': 'Nearby ({count})',
   'chat.scopeNearbyAria': 'Nearby visitors within {metres} metres ({count} in range)',
+  'chat.scopePrivate': 'Private ({count})',
+  'chat.scopePrivateAria': 'Private zone visitors in {name} ({count} in zone)',
   'chat.scopeRoomAnnounce': 'Switched to Room chat',
   'chat.scopeNearbyAnnounce': 'Switched to Nearby chat ({count} within {metres} m)',
+  'chat.scopePrivateAnnounce': 'Switched to Private zone chat in {name} ({count} in zone)',
   'chat.nearbyBadge': 'Nearby',
   'chat.nearbyInputPlaceholder': 'Message nearby visitors…',
   'chat.nearbyInputAria': 'Nearby message (within {metres} m)',
   'chat.nearbyEmptyStatus': 'No visitors are within {metres} m.',
+  'chat.privateInputPlaceholder': 'Message visitors in this private zone…',
+  'chat.privateInputAria': 'Private zone message ({name})',
+  'chat.privateEmptyStatus': 'No other visitors are in {name}.',
   'chat.returnedToNearby': 'Returned to Nearby chat (within {metres} m)',
+  'chat.returnedToPrivate': 'Returned to Private zone chat ({name})',
   'chat.jumpLatestSingular': '1 new message ↓',
   'chat.jumpLatestPlural': '{count} new messages ↓',
   'chat.emojiToggleAria': 'Insert emoji',
@@ -262,13 +269,26 @@ export const MESSAGES_EN_HUD = {
   'voice.retry': 'Retry microphone',
   'voice.dismiss': 'Dismiss',
   'voice.rangeHint': 'Voice carries {full}–{silent} m',
+  'voice.rangeHintPrivate': 'Private zone · {name} (full volume inside)',
+  'voice.privateZoneBadge': 'Private zone · {name}',
+  'voice.privateZoneEntered':
+    'Entered private zone: {name}. Voice and nearby chat are private here.',
+  'voice.privateZoneLeft':
+    'Left private zone: {name}. Voice and nearby chat returned to open proximity.',
+  'voice.privateZoneLeftGeneric':
+    'Left private zone. Voice and nearby chat returned to open proximity.',
   'voice.micOnRangeCount': 'Mic on · {count} in range ({full}–{silent} m)',
+  'voice.micOnPrivateCount': 'Mic on · {count} in private zone ({name})',
   'voice.micPending': 'Connecting microphone…',
   'voice.pttStandbyCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold B to speak',
+  'voice.pttStandbyPrivateCount':
+    'Push-to-talk ready · {count} in private zone ({name}) · Hold B to speak',
   'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the mic button to speak',
   'voice.pttStandbyTouchCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the mic button to speak',
+  'voice.pttStandbyTouchPrivateCount':
+    'Push-to-talk ready · {count} in private zone ({name}) · Hold the mic button to speak',
   'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
   'voice.speaking': 'Speaking',
   'voice.speakingOutOfRange': 'Speaking (out of range)',
