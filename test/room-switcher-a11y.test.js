@@ -407,15 +407,25 @@ test('.room-switcher-body caps height with internal vertical scroll so footer ba
   );
 });
 
-test('#join-form provides novalidate, required #visitor-name, and hidden role="alert" #visitor-name-error', () => {
+test('#join-form provides novalidate, nickname-autocompleted required #visitor-name, and hidden role="alert" #visitor-name-error', () => {
   const formMatch = indexHtml.match(/<form\b[^>]*id="join-form"[^>]*>[\s\S]*?<\/form>/);
   assert.ok(formMatch, 'expected #join-form in index.html');
   const formOpenTag = formMatch[0].match(/<form\b[^>]*>/)[0];
   assert.match(formOpenTag, /\bnovalidate\b/, '#join-form must include novalidate');
+  assert.doesNotMatch(
+    formOpenTag,
+    /\bautocomplete="off"/i,
+    '#join-form must omit autocomplete="off" so browser autofill works on #visitor-name',
+  );
 
   const inputMatch = formMatch[0].match(/<input\b[^>]*id="visitor-name"[^>]*>/);
   assert.ok(inputMatch, 'expected #visitor-name inside #join-form');
   assert.match(inputMatch[0], /\brequired\b/, '#visitor-name must keep required attribute');
+  assert.match(
+    inputMatch[0],
+    /\bautocomplete="nickname"/,
+    '#visitor-name must set autocomplete="nickname" per WCAG 2.2 SC 1.3.5 / H98',
+  );
 
   const errorMatch = formMatch[0].match(/<p\b[^>]*id="visitor-name-error"[^>]*>/);
   assert.ok(errorMatch, 'expected #visitor-name-error inside #join-form');
