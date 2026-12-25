@@ -2915,10 +2915,11 @@ export function createHudSession(bridge) {
     if (districtMap) return Promise.resolve(districtMap);
     if (!districtMapPromise) {
       districtMapPromise = Promise.all([
+        import('./hud-modal-chrome.css'),
         import('./district-map-modal.css'),
         import('./district-map.js'),
       ])
-        .then(([, { createDistrictMap, mountDistrictMapModal }]) => {
+        .then(([, , { createDistrictMap, mountDistrictMapModal }]) => {
           districtMapModal = mountDistrictMapModal(hud);
           districtMapOverlay.element = districtMapModal;
           if (getLocale() !== 'en') {
@@ -3171,10 +3172,11 @@ export function createHudSession(bridge) {
     if (controlsHelp) return Promise.resolve(controlsHelp);
     if (!controlsHelpPromise) {
       controlsHelpPromise = Promise.all([
+        import('./hud-modal-chrome.css'),
         import('./controls-help-modal.css'),
         import('./controls-help-modal.js'),
       ])
-        .then(([, { createControlsHelpModal }]) => {
+        .then(([, , { createControlsHelpModal }]) => {
           controlsHelp = createControlsHelpModal({
             container: hud,
             isOpen: isControlsHelpOpen,

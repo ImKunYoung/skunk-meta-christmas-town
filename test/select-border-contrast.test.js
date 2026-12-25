@@ -13,6 +13,7 @@ const indexHtml = [
 const styleCss = [
   '../src/style.css',
   '../src/hud-shell.css',
+  '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',

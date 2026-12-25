@@ -1,40 +1,15 @@
 /* Controls & Shortcuts Help Modal */
 .help-modal {
-  position: fixed;
-  inset: 0;
   z-index: 41;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  pointer-events: auto;
-}
-.help-modal-backdrop {
-  position: absolute;
-  inset: 0;
-  background: #120b1ad9;
 }
 .help-modal-shell {
-  position: relative;
-  z-index: 1;
   width: min(760px, 100%);
   max-height: calc(100dvh - 40px);
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
-  border-radius: 14px;
-  background: #241c2cfa;
-  border: 1px solid #534434;
-  box-shadow: 0 24px 64px #090514b8;
-  color: #ebdef4;
 }
 .help-modal-header {
-  display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
   padding: 20px 24px 14px;
-  flex: none;
 }
 .help-modal-heading {
   display: flex;
@@ -57,42 +32,11 @@
   color: #ebdef4;
   letter-spacing: -0.01em;
 }
-.help-modal-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
 .help-shortcut-pill {
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 11px;
   font-weight: 500;
-  color: #d8c3ad;
-  background: #120b1acc;
-  border: 1px solid #534434b3;
   white-space: nowrap;
-}
-.help-modal .map-icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #d8c3ad;
-  display: grid;
-  place-items: center;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.help-modal .map-icon-btn:hover {
-  background: #2f273799;
-  color: #ffc174;
-}
-.help-modal .map-icon-btn svg {
-  width: 18px;
-  height: 18px;
 }
 .help-tabs {
   display: flex;
@@ -255,23 +199,6 @@
   }
 }
 @media (pointer: coarse) {
-  .help-shortcut-pill {
-    display: none;
-  }
-  .help-modal .map-icon-btn {
-    width: var(--touch-min);
-    height: var(--touch-min);
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-    border-radius: 10px;
-    border: 1px solid #f6ba7073;
-    background: #1b1722;
-    color: #ebdef4;
-  }
-  .help-modal .map-icon-btn svg {
-    width: 20px;
-    height: 20px;
-  }
   .help-tabs {
     gap: 16px;
     flex-wrap: wrap;
