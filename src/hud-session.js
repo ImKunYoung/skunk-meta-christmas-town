@@ -416,6 +416,7 @@ export function createHudSession(bridge) {
   let scrolledUpUnreadCount = 0;
   let localTypingActive = false;
   let localTypingTargetId = null;
+  let localTypingScope = 'room';
   let lastTypingSentAt = -Infinity;
   let localTypingStopTimer = null;
   const remoteTypingPeers = new Map();
@@ -650,7 +651,7 @@ export function createHudSession(bridge) {
   }
 
   function getNearbyChatCount() {
-    return self ? countVisitorsInVoiceRange(self, others, { blockedPeers }) : 0;
+    return self ? countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }) : 0;
   }
 
   function renderChatScope() {
@@ -677,6 +678,12 @@ export function createHudSession(bridge) {
     const normalized = nextScope === 'nearby' ? 'nearby' : 'room';
     const changed = chatScope !== normalized;
     chatScope = normalized;
+    if (changed && !chatTarget && localTypingActive) {
+      stopLocalTyping({ send: true });
+      if (chatInput.value.trim().length > 0) {
+        handleLocalChatInput();
+      }
+    }
     renderChatTarget();
     if (announce && changed) {
       announcer.announcePolite(
@@ -1227,6 +1234,7 @@ export function createHudSession(bridge) {
       },
       onPeerQuiet: (peerId, nextQuiet) => {
         wayfinding?.handlePeerQuiet?.(peerId, nextQuiet);
+        renderChatScope();
       },
     });
   }
@@ -3932,11 +3940,11 @@ export function createHudSession(bridge) {
     }
   }
 
-  function sendTypingPacket(typing, targetId = chatTarget?.id ?? null) {
+  function sendTypingPacket(typing, targetId = chatTarget?.id ?? null, scope = chatScope) {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     const payload = targetId
       ? { type: 'typing', typing, to: targetId }
-      : { type: 'typing', typing };
+      : { type: 'typing', typing, scope };
     socket.send(JSON.stringify(payload));
   }
 
@@ -3944,10 +3952,11 @@ export function createHudSession(bridge) {
     clearTimeout(localTypingStopTimer);
     localTypingStopTimer = null;
     if (localTypingActive && send) {
-      sendTypingPacket(false, localTypingTargetId);
+      sendTypingPacket(false, localTypingTargetId, localTypingScope);
     }
     localTypingActive = false;
     localTypingTargetId = null;
+    localTypingScope = chatScope;
     lastTypingSentAt = -Infinity;
   }
 
@@ -3955,22 +3964,22 @@ export function createHudSession(bridge) {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     const hasText = chatInput.value.trim().length > 0;
     const targetId = chatTarget?.id ?? null;
+    const scope = targetId ? null : chatScope;
     if (!hasText) {
       stopLocalTyping({ send: true });
       return;
     }
     const now = performance.now();
-    if (
-      !localTypingActive ||
-      localTypingTargetId !== targetId ||
-      now - lastTypingSentAt >= CHAT_TYPING_THROTTLE_MS
-    ) {
-      if (localTypingActive && localTypingTargetId !== targetId) {
-        sendTypingPacket(false, localTypingTargetId);
+    const contextChanged =
+      localTypingTargetId !== targetId || (!targetId && localTypingScope !== scope);
+    if (!localTypingActive || contextChanged || now - lastTypingSentAt >= CHAT_TYPING_THROTTLE_MS) {
+      if (localTypingActive && contextChanged) {
+        sendTypingPacket(false, localTypingTargetId, localTypingScope);
       }
-      sendTypingPacket(true, targetId);
+      sendTypingPacket(true, targetId, scope ?? chatScope);
       localTypingActive = true;
       localTypingTargetId = targetId;
+      localTypingScope = scope ?? chatScope;
       lastTypingSentAt = now;
     }
     clearTimeout(localTypingStopTimer);

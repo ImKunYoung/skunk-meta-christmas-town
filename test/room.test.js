@@ -3656,6 +3656,150 @@ test('room and DM typing events respect targeting, quietMode, blocks, clear-on-s
   b.wire.terminate();
 });
 
+test('nearby typing scopes to reachable non-quiet, non-blocked peers within 12 m and clears without room-wide leaks', async (t) => {
+  let fakeNow = 450_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, undefined, {
+    maxPlayersPerIp: 10,
+    maxConnectionsPerIp: 12,
+  });
+  const alma = await connect(origin, 'Alma');
+  const nearPeer = await connect(origin, 'Beto');
+  const farPeer = await connect(origin, 'Carla');
+  const quietPeer = await connect(origin, 'Dante');
+  const blockerPeer = await connect(origin, 'Elena');
+
+  // Move farPeer beyond 12 m from spawn
+  farPeer.send({ type: 'teleport', targetType: 'spot', spotId: 'cafe-cantina-musica' });
+  const farArrival = await farPeer.take('teleport');
+  assert.ok(
+    Math.hypot(farArrival.x - alma.welcome.self.x, farArrival.north - alma.welcome.self.north) >
+      SILENT_METRES,
+  );
+
+  // Enable quietMode on quietPeer and block Alma on blockerPeer
+  quietPeer.send({ type: 'quiet_mode', enabled: true });
+  await quietPeer.take('quiet_mode');
+  blockerPeer.send({ type: 'block_peer', targetId: alma.welcome.self.id, blocked: true });
+  await blockerPeer.take('block_peer');
+
+  const clearInboxes = () => {
+    for (const peer of [alma, nearPeer, farPeer, quietPeer, blockerPeer]) {
+      peer.inbox.length = 0;
+    }
+  };
+
+  // 1. Nearby typing goes only to nearPeer (never sender, farPeer, quietPeer, or blockerPeer)
+  clearInboxes();
+  alma.send({ type: 'typing', typing: true, scope: 'nearby' });
+  const nearStart = await nearPeer.take('typing');
+  assert.deepEqual(nearStart, {
+    type: 'typing',
+    id: alma.welcome.self.id,
+    name: 'Alma',
+    typing: true,
+    scope: 'nearby',
+  });
+  await delay(40);
+  for (const peer of [alma, farPeer, quietPeer, blockerPeer]) {
+    assert.equal(
+      peer.inbox.some((p) => p.type === 'typing'),
+      false,
+      'sender and ineligible peers must not receive nearby typing start',
+    );
+  }
+
+  // 2. Submitting a Nearby chat clears typing only for nearPeer without room-wide typing: false leaks
+  fakeNow += 500;
+  alma.send({ type: 'chat', text: 'Quiet corner check', scope: 'nearby' });
+  const nearStopOnSend = await nearPeer.take('typing');
+  assert.deepEqual(nearStopOnSend, {
+    type: 'typing',
+    id: alma.welcome.self.id,
+    name: 'Alma',
+    typing: false,
+    scope: 'nearby',
+  });
+  await nearPeer.take('chat');
+  await alma.take('chat');
+  await delay(40);
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    assert.equal(
+      peer.inbox.some((p) => p.type === 'typing'),
+      false,
+      'ineligible peers must not receive typing: false when clearing nearby typing on chat submit',
+    );
+  }
+
+  // 3. Switching from Room to Nearby while typing stops Room audience and starts only Nearby audience
+  fakeNow += 2_000;
+  clearInboxes();
+  alma.send({ type: 'typing', typing: true, scope: 'room' });
+  for (const peer of [nearPeer, farPeer, quietPeer, blockerPeer]) {
+    const start = await peer.take('typing');
+    assert.deepEqual(start, {
+      type: 'typing',
+      id: alma.welcome.self.id,
+      name: 'Alma',
+      typing: true,
+    });
+  }
+
+  // Switch directly to nearby: server clears old room scope and starts nearby scope
+  alma.send({ type: 'typing', typing: true, scope: 'nearby' });
+  const nearRoomStop = await nearPeer.take('typing');
+  assert.equal(nearRoomStop.typing, false);
+  assert.equal('scope' in nearRoomStop, false);
+  const nearNearbyStart = await nearPeer.take('typing');
+  assert.deepEqual(nearNearbyStart, {
+    type: 'typing',
+    id: alma.welcome.self.id,
+    name: 'Alma',
+    typing: true,
+    scope: 'nearby',
+  });
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    const roomStop = await peer.take('typing');
+    assert.equal(roomStop.typing, false);
+    assert.equal('scope' in roomStop, false);
+  }
+  await delay(40);
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    assert.equal(
+      peer.inbox.some((p) => p.type === 'typing' && p.typing === true),
+      false,
+      'ineligible peers must not receive nearby typing: true after Room -> Nearby switch',
+    );
+  }
+
+  // 4. Disconnecting while typing in Nearby scope clears only nearPeer without room-wide typing: false leaks
+  clearInboxes();
+  alma.wire.close(1000);
+  const nearStopOnDisconnect = await nearPeer.take('typing');
+  assert.deepEqual(nearStopOnDisconnect, {
+    type: 'typing',
+    id: alma.welcome.self.id,
+    name: 'Alma',
+    typing: false,
+    scope: 'nearby',
+  });
+  await nearPeer.take('leave');
+  for (const peer of [farPeer, quietPeer, blockerPeer]) {
+    await peer.take('leave');
+    assert.equal(
+      peer.inbox.some((p) => p.type === 'typing'),
+      false,
+      'ineligible peers must not receive typing: false when a nearby typist disconnects',
+    );
+  }
+
+  nearPeer.wire.terminate();
+  farPeer.wire.terminate();
+  quietPeer.wire.terminate();
+  blockerPeer.wire.terminate();
+});
+
 test('meeting_slide isolates slide indices per meeting room, supports prev/next wrapping, hydrates welcome for late joiners and reconnects, and validates proximity', async (t) => {
   let fakeNow = 50_000;
   t.mock.method(performance, 'now', () => fakeNow);
