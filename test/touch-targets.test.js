@@ -107,3 +107,34 @@ test('src/style.css keeps desktop fine-pointer map pan controls and compact sizi
   // Performance guardrail: no backdrop-filter on modals/overlays
   assert.doesNotMatch(styleCss, /backdrop-filter\s*:/);
 });
+
+test('src/district-map-modal.css scales .pin-hit via --pin-hit-scale on coarse-pointer and narrow screens without expanding focus rings', () => {
+  const mapCss = fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
+
+  // Default --pin-hit-scale: 1 on .map-canvas-svg
+  const canvasRule = mapCss.match(/\.map-canvas-svg\s*\{([^}]+)\}/);
+  assert.ok(canvasRule, 'expected .map-canvas-svg rule');
+  assert.match(canvasRule[1], /--pin-hit-scale:\s*1\s*;/);
+
+  // Base desktop .pin-hit rule does not apply --pin-hit-scale transform
+  const basePinHit = mapCss.match(/\.pin-hit\s*\{([^}]+)\}/);
+  assert.ok(basePinHit, 'expected base .pin-hit rule');
+  assert.doesNotMatch(basePinHit[1], /--pin-hit-scale/);
+
+  // Coarse-pointer or narrow-screen media query scales .pin-hit
+  const pinHitMedia = mapCss.match(
+    /@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(pinHitMedia, 'expected @media (pointer: coarse), (max-width: 900px) block');
+  assert.match(
+    pinHitMedia[1],
+    /\.pin-hit\s*\{[^}]*transform:\s*scale\(var\(--pin-hit-scale,\s*1\)\)\s*;/,
+  );
+
+  // Focus rings stay anchored to visible pin glyphs rather than .pin-hit
+  assert.match(mapCss, /\.map-pin:focus-visible\s*\{\s*outline:\s*none;\s*\}/);
+  assert.match(mapCss, /\.transit-pin:focus-visible\s+\.pin-shape\s*\{/);
+  assert.match(mapCss, /\.landmark-pin:focus-visible\s+\.pin-halo\s*\{/);
+  assert.match(mapCss, /\.landmark-pin:focus-visible\s+\.pin-dot\s*\{/);
+  assert.match(mapCss, /\.visitor-pin:focus-visible\s+\.visitor-dot\s*\{/);
+});

@@ -821,3 +821,150 @@ test('close() resets searchQuery, hides clear button, clears pin search classes,
     harness.cleanup();
   }
 });
+
+test('--pin-hit-scale scales inversely with zoom and viewport size, stays dirty-checked on pure pan, and refreshes on open and resize', () => {
+  const prevWindow = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const resizeListeners = [];
+  const rafQueue = new Map();
+  let nextRafId = 1;
+
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.push(fn);
+    },
+    removeEventListener() {},
+  };
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextRafId++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    rafQueue.delete(id);
+  };
+
+  function flushRaf() {
+    const callbacks = Array.from(rafQueue.values());
+    rafQueue.clear();
+    for (const cb of callbacks) cb();
+  }
+
+  const harness = setupDistrictMapHarness();
+  const { map, byId } = harness;
+
+  try {
+    const mapSvg = byId.get('district-map-svg');
+    let svgRect = { width: 0, height: 0 };
+    mapSvg.getBoundingClientRect = () => svgRect;
+
+    const styleWrites = [];
+    const origSetProperty = mapSvg.style.setProperty.bind(mapSvg.style);
+    mapSvg.style.setProperty = (name, value) => {
+      styleWrites.push([name, String(value)]);
+      origSetProperty(name, value);
+    };
+
+    // Zero rect before layout keeps --pin-hit-scale at 1
+    map.open();
+    assert.equal(mapSvg.style.getPropertyValue('--pin-hit-scale'), '1');
+
+    // Phone-sized SVG viewport on open() computes --pin-hit-scale >= 1 so 11-unit pin renders >= 44px
+    svgRect = { width: 340, height: 280 };
+    map.open();
+    const [, , vbW1, vbH1] = mapSvg.getAttribute('viewBox').split(' ').map(Number);
+    const pinScale1 = Number(mapSvg.style.getPropertyValue('--pin-scale'));
+    const hitScale1 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const pxPerUnit1 = Math.min(340 / vbW1, 280 / vbH1);
+    const expected1 = Math.max(1, 44 / (2 * 11 * pinScale1 * pxPerUnit1));
+    assert.ok(
+      Math.abs(hitScale1 - expected1) < 1e-9,
+      `expected --pin-hit-scale ${expected1}, got ${hitScale1}`,
+    );
+    assert.ok(hitScale1 > 1, 'narrow viewport at 1x zoom should scale up .pin-hit');
+    assert.ok(2 * 11 * pinScale1 * hitScale1 * pxPerUnit1 >= 44 - 1e-6);
+
+    // Base .pin-hit r attributes stay intact (11 for landmarks, 12 for transit)
+    assert.equal(
+      byId.get('modal-map-landmarks').children[0].querySelector('.pin-hit').getAttribute('r'),
+      '11',
+    );
+    assert.equal(
+      byId.get('modal-map-transit').children[0].querySelector('.pin-hit').getAttribute('r'),
+      '12',
+    );
+
+    // Zooming in reduces --pin-hit-scale inversely while keeping rendered hit box >= 44px
+    byId.get('map-zoom-in').dispatchEvent({ type: 'click' });
+    const [, , vbW2, vbH2] = mapSvg.getAttribute('viewBox').split(' ').map(Number);
+    const pinScale2 = Number(mapSvg.style.getPropertyValue('--pin-scale'));
+    const hitScale2 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const pxPerUnit2 = Math.min(340 / vbW2, 280 / vbH2);
+    assert.ok(
+      hitScale2 < hitScale1,
+      `expected --pin-hit-scale to decrease on zoom in (${hitScale2} < ${hitScale1})`,
+    );
+    assert.ok(2 * 11 * pinScale2 * hitScale2 * pxPerUnit2 >= 44 - 1e-6);
+
+    // Pure panning does not rewrite --pin-hit-scale or --pin-scale
+    const mapStage = byId.get('district-map-stage');
+    mapStage.setPointerCapture = () => {};
+    mapStage.hasPointerCapture = () => false;
+    mapStage.releasePointerCapture = () => {};
+    styleWrites.length = 0;
+    const viewBoxBeforePan = mapSvg.getAttribute('viewBox');
+    mapStage.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      pointerId: 1,
+      clientX: 120,
+      clientY: 120,
+      target: { closest: () => null },
+    });
+    mapStage.dispatchEvent({
+      type: 'pointermove',
+      pointerId: 1,
+      clientX: 150,
+      clientY: 140,
+    });
+    flushRaf();
+    mapStage.dispatchEvent({ type: 'pointerup', pointerId: 1 });
+    assert.notEqual(
+      mapSvg.getAttribute('viewBox'),
+      viewBoxBeforePan,
+      'expected pointer drag to pan the viewBox',
+    );
+    assert.equal(
+      styleWrites.filter(([k]) => k === '--pin-hit-scale').length,
+      0,
+      'pure panning must not rewrite --pin-hit-scale',
+    );
+    assert.equal(
+      styleWrites.filter(([k]) => k === '--pin-scale').length,
+      0,
+      'pure panning must not rewrite --pin-scale',
+    );
+
+    // Window resize recalculates --pin-hit-scale for new SVG viewport dimensions
+    svgRect = { width: 720, height: 520 };
+    for (const fn of resizeListeners) fn();
+    flushRaf();
+    const hitScaleResized = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const pxPerUnitResized = Math.min(720 / vbW2, 520 / vbH2);
+    const expectedResized = Math.max(1, 44 / (2 * 11 * pinScale2 * pxPerUnitResized));
+    assert.ok(
+      Math.abs(hitScaleResized - expectedResized) < 1e-9,
+      `expected resized --pin-hit-scale ${expectedResized}, got ${hitScaleResized}`,
+    );
+    assert.ok(
+      hitScaleResized < hitScale2,
+      'larger viewport after resize should reduce --pin-hit-scale',
+    );
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    harness.cleanup();
+  }
+});
