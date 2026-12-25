@@ -516,3 +516,39 @@ test('fails fast with exit 2 on invalid arguments without calling gh or leaking 
     await harness.cleanup();
   }
 });
+
+test('works when invoked from a different working directory and matches renamed ruleset by branch target', async () => {
+  const state = makeDriftedState();
+  state.rulesets[0].name = 'legacy-main-protection';
+  state.rulesets[0].conditions = {
+    ref_name: {
+      include: ['~DEFAULT_BRANCH'],
+      exclude: [],
+    },
+  };
+
+  const harness = await createHarness(state);
+  try {
+    const env = {
+      ...process.env,
+      PATH: `${path.join(harness.sandbox, 'bin')}:${process.env.PATH}`,
+      GH_STATE_FILE: path.join(harness.sandbox, 'state.json'),
+      GH_LOG_FILE: path.join(harness.sandbox, 'gh-calls.log'),
+    };
+    const { stdout, stderr } = await execFileAsync('bash', [applyScript], {
+      cwd: harness.sandbox,
+      env,
+    });
+    assert.equal(stderr, '');
+    assert.match(stdout, /All GitHub protections verified/);
+    assert.match(stdout, /GitHub protections applied/);
+
+    const calls = await harness.getCalls();
+    const putRuleset = calls.find(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/rulesets/30276954`,
+    );
+    assert.ok(putRuleset, 'Expected PUT to update existing ruleset matched by target branch');
+  } finally {
+    await harness.cleanup();
+  }
+});

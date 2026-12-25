@@ -14,14 +14,14 @@ Run every command enforced by the `verify` job in `.github/workflows/coco.yml` b
 
 ```sh
 npm run check
-shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh
+shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh
 actionlint
 npm run build
 npm test
 ```
 
 - `npm run check`: Runs Biome linting, formatting, and assist checks in strict mode (`biome check --error-on-warnings`) across JavaScript and JSON files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`. Use `npm run check:fix` to apply safe fixes.
-- `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh`: Runs ShellCheck static analysis on the OCI deployment and GitHub protection scripts.
+- `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh`: Runs ShellCheck static analysis on the OCI deployment and GitHub protection scripts.
 - `actionlint`: Validates GitHub Actions workflows and embedded shell scripts.
 - `npm run build`: Builds the production client bundle and pre-compressed static assets in `dist/`.
 - `npm test`: Runs the unit and integration suite via `node --test 'test/*.test.js'`. Any new unit test added as `test/<name>.test.js` is discovered automatically without editing `package.json`.

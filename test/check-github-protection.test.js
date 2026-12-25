@@ -344,3 +344,33 @@ test('fails fast with exit 2 on invalid REPO without calling gh', async () => {
     await harness.cleanup();
   }
 });
+
+test('works when invoked from a different working directory', async () => {
+  const harness = await createHarness(makeCompliantResponses());
+  try {
+    const env = {
+      ...process.env,
+      PATH: `${path.join(harness.sandbox, 'bin')}:${process.env.PATH}`,
+      GH_RESPONSES_FILE: path.join(harness.sandbox, 'responses.json'),
+      GH_LOG_FILE: harness.logFile,
+    };
+    const { stdout, stderr } = await execFileAsync('bash', [checkScript], {
+      cwd: harness.sandbox,
+      env,
+    });
+    assert.equal(stderr, '');
+    assert.match(stdout, /All GitHub protections verified/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('shared helper library contains only read-only helpers and no mutating API calls', async () => {
+  const commonLib = await readFile(
+    path.join(rootDir, 'ops', 'lib', 'github-protection-common.sh'),
+    'utf8',
+  );
+  assert.doesNotMatch(commonLib, /\bgh_write_json\b/);
+  assert.doesNotMatch(commonLib, /\bgh_delete\b/);
+  assert.doesNotMatch(commonLib, /--method\s+(PUT|POST|PATCH|DELETE)\b/);
+});

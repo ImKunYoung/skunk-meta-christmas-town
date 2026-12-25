@@ -5,6 +5,10 @@ set -euo pipefail
 # environment deployment branch lock for ImKunYoung/skunk-meta-christmas-town.
 # Never prints tokens or secrets. Use --dry-run to preview planned API changes.
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=ops/lib/github-protection-common.sh
+source "${script_dir}/lib/github-protection-common.sh"
+
 repo=${REPO:-ImKunYoung/skunk-meta-christmas-town}
 branch=${BRANCH:-main}
 environment=${ENVIRONMENT:-oci-production}
@@ -145,22 +149,7 @@ while (( $# > 0 )); do
   esac
 done
 
-if [[ ! $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-  printf 'Invalid REPO: %s\n' "$repo" >&2
-  exit 2
-fi
-if [[ -z $branch || $branch =~ [[:space:]] ]]; then
-  printf 'Invalid BRANCH: %s\n' "$branch" >&2
-  exit 2
-fi
-if [[ -z $environment || $environment =~ [[:space:]] ]]; then
-  printf 'Invalid ENVIRONMENT: %s\n' "$environment" >&2
-  exit 2
-fi
-if [[ -z $required_check ]]; then
-  printf 'Invalid REQUIRED_CHECK: must not be empty\n' >&2
-  exit 2
-fi
+validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check"
 if [[ -z $ruleset_name ]]; then
   printf 'Invalid RULESET_NAME: must not be empty\n' >&2
   exit 2
@@ -190,17 +179,7 @@ for tid in "${env_reviewer_team_ids[@]}"; do
   fi
 done
 
-for cmd in gh jq; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    printf 'Missing required command: %s\n' "$cmd" >&2
-    exit 2
-  fi
-done
-
-gh_get() {
-  local endpoint=$1
-  gh api --method GET -H 'Accept: application/vnd.github+json' "$endpoint"
-}
+require_github_protection_commands
 
 gh_write_json() {
   local method=$1
@@ -338,30 +317,11 @@ reconcile_ruleset() {
     if [[ -n $target_id ]]; then
       existing_detail=$(gh_get "repos/${repo}/rulesets/${target_id}")
     else
-      local target_ref="refs/heads/${branch}"
-      local id detail targets_branch
+      local id detail
       while IFS= read -r id; do
         [[ -z $id ]] && continue
         detail=$(gh_get "repos/${repo}/rulesets/${id}")
-        targets_branch=$(
-          jq -r \
-            --arg ref "$target_ref" \
-            --arg branch "$branch" \
-            '
-            (.conditions.ref_name.include // []) as $inc |
-            (.conditions.ref_name.exclude // []) as $exc |
-            (
-              ($inc | index($ref) != null) or
-              ($inc | index("~ALL") != null) or
-              ($branch == "main" and ($inc | index("~DEFAULT_BRANCH") != null))
-            ) and (
-              ($exc | index($ref) == null) and
-              ($exc | index("~ALL") == null) and
-              ($branch != "main" or ($exc | index("~DEFAULT_BRANCH") == null))
-            )
-            ' <<<"$detail"
-        )
-        if [[ $targets_branch == "true" ]]; then
+        if ruleset_targets_branch "$detail" "$branch"; then
           target_id=$id
           existing_detail=$detail
           break
@@ -421,8 +381,8 @@ reconcile_environment() {
   fi
 
   if env_json=$(gh_get "repos/${repo}/environments/${environment}" 2>/dev/null); then
-    custom_enabled=$(jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"$env_json")
-    protected_enabled=$(jq -r '.deployment_branch_policy.protected_branches // false' <<<"$env_json")
+    custom_enabled=$(env_custom_branch_policies_enabled "$env_json")
+    protected_enabled=$(env_protected_branches_enabled "$env_json")
   fi
 
   if [[ $custom_enabled == "true" ]]; then
@@ -449,21 +409,13 @@ reconcile_branch_policies() {
   fi
 
   local has_target_branch
-  has_target_branch=$(
-    jq -r --arg branch "$branch" \
-      'any(.branch_policies[]?; .name == $branch and ((.type // "branch") == "branch"))' \
-      <<<"$policies_json"
-  )
+  has_target_branch=$(branch_policies_has_target_branch "$policies_json" "$branch")
 
   local -a unexpected_ids=()
   local pid
   while IFS= read -r pid; do
     [[ -n $pid ]] && unexpected_ids+=("$pid")
-  done < <(
-    jq -r --arg branch "$branch" \
-      '.branch_policies[]? | select(.name != $branch or ((.type // "branch") != "branch")) | .id' \
-      <<<"$policies_json"
-  )
+  done < <(branch_policies_unexpected_ids "$policies_json" "$branch")
 
   if [[ $has_target_branch == "true" && ${#unexpected_ids[@]} -eq 0 ]]; then
     printf '[OK] Environment '\''%s'\'' deployment branch policies already restrict deployments exclusively to '\''%s'\''.\n' "$environment" "$branch"
@@ -491,7 +443,6 @@ if [[ $dry_run == true ]]; then
 fi
 
 if [[ $skip_verify == false ]]; then
-  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   if [[ -x "${script_dir}/check-github-protection.sh" ]]; then
     REPO="$repo" BRANCH="$branch" ENVIRONMENT="$environment" REQUIRED_CHECK="$required_check" \
       "${script_dir}/check-github-protection.sh"

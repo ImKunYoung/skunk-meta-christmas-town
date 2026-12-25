@@ -36,7 +36,7 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
 
   assert.match(
     verifyJob,
-    /shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh/,
+    /shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh/,
   );
 
   assert.doesNotMatch(verifyJob, /^\s+concurrency:/m);
@@ -91,7 +91,7 @@ test('coco.yml gates static checks to Node 24, caches actionlint, and keeps buil
   assert.match(checkStep, node24Guard);
 
   const shellcheckStep = steps.find((step) =>
-    /run: shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh/.test(
+    /run: shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh ops\/lib\/github-protection-common\.sh/.test(
       step,
     ),
   );
