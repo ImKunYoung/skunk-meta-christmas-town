@@ -7,6 +7,7 @@ validate_github_protection_inputs() {
   local branch=${2:-}
   local environment=${3:-}
   local required_check=${4:-}
+  local required_check_integration_id=${5-15368}
 
   if [[ ! $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
     printf 'Invalid REPO: %s\n' "$repo" >&2
@@ -22,6 +23,10 @@ validate_github_protection_inputs() {
   fi
   if [[ -z $required_check ]]; then
     printf 'Invalid REQUIRED_CHECK: must not be empty\n' >&2
+    exit 2
+  fi
+  if [[ ! $required_check_integration_id =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Invalid REQUIRED_CHECK_INTEGRATION_ID: %s (expected positive integer)\n' "$required_check_integration_id" >&2
     exit 2
   fi
 }
@@ -68,14 +73,81 @@ ruleset_targets_branch() {
   [[ $matches == "true" ]]
 }
 
+ruleset_unexpected_bypass_actors_summary() {
+  local ruleset_json=$1
+  local allow_admin_mode=${2:-}
+  jq -r --arg allow_mode "$allow_admin_mode" '
+    [
+      (.bypass_actors // [])[] |
+      select(
+        ($allow_mode == "") or
+        (.actor_type != "RepositoryRole") or
+        (.actor_id != 5) or
+        (.bypass_mode != $allow_mode)
+      ) |
+      "\(.actor_type // "unknown"):\(.actor_id // "none"):\(.bypass_mode // "unknown")"
+    ] | join(", ")
+  ' <<<"$ruleset_json"
+}
+
 env_custom_branch_policies_enabled() {
   local env_json=$1
+  if [[ -z $env_json ]]; then
+    printf 'false\n'
+    return 0
+  fi
   jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"$env_json"
 }
 
 env_protected_branches_enabled() {
   local env_json=$1
+  if [[ -z $env_json ]]; then
+    printf 'false\n'
+    return 0
+  fi
   jq -r '.deployment_branch_policy.protected_branches // false' <<<"$env_json"
+}
+
+env_can_admins_bypass() {
+  local env_json=$1
+  if [[ -z $env_json ]]; then
+    return 0
+  fi
+  jq -r 'if (.can_admins_bypass | type) == "boolean" then .can_admins_bypass else empty end' <<<"$env_json"
+}
+
+env_prevent_self_review() {
+  local env_json=$1
+  if [[ -z $env_json ]]; then
+    return 0
+  fi
+  jq -r '
+    (
+      ([.protection_rules[]? | select(.type == "required_reviewers") | .prevent_self_review | select(type == "boolean")] | first)
+      // (if (.prevent_self_review | type) == "boolean" then .prevent_self_review else null end)
+    ) | if type == "boolean" then . else empty end
+  ' <<<"$env_json"
+}
+
+env_required_reviewers_json() {
+  local env_json=$1
+  if [[ -z $env_json ]]; then
+    printf '[]\n'
+    return 0
+  fi
+  jq -c '
+    [
+      (
+        ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?])
+        + (.reviewers // [])
+      )[]
+      | {
+          type: .type,
+          id: (.reviewer.id // .id)
+        }
+      | select((.type == "User" or .type == "Team") and (.id | type) == "number")
+    ] | unique_by([.type, .id])
+  ' <<<"$env_json"
 }
 
 branch_policies_has_target_branch() {
