@@ -777,6 +777,123 @@ async function assertNarrowSettingsMenuLabels(page, { touch }) {
   }
 }
 
+async function assertDesktopSettingsAudioPopover(page) {
+  const settings = page.locator('#audio-settings');
+  await settings.evaluate((el) => {
+    el.open = true;
+  });
+  await page.waitForFunction(() => document.querySelector('#audio-settings')?.open === true, null, {
+    timeout,
+  });
+  try {
+    for (const locale of ['en', 'ko']) {
+      if (locale === 'ko') {
+        await page.locator('#settings-tab-general').dispatchEvent('click');
+        await page.locator('#hud-locale-toggle').dispatchEvent('click');
+        await page.waitForFunction(
+          () => document.documentElement.lang === 'ko' && /[가-힣]/.test(document.title),
+          null,
+          { timeout, polling: 100 },
+        );
+      }
+      await page.locator('#settings-tab-audio').dispatchEvent('click');
+      await page.waitForFunction(
+        () => !document.getElementById('settings-panel-audio')?.hidden,
+        null,
+        { timeout, polling: 100 },
+      );
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+
+      const layout = await page.evaluate(() => {
+        const popover = document.querySelector('.audio-popover');
+        const routeCard = document.querySelector('#route-card');
+        const emoteBar = document.querySelector('#emote-bar');
+        const tabs = document.querySelector('.settings-tabs');
+        const voiceSlider = document.querySelector('#voice-volume');
+        const rectOf = (el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height, top: r.top, bottom: r.bottom };
+        };
+        const popoverRect = rectOf(popover);
+        const routeRect = rectOf(routeCard);
+        const emoteRect = rectOf(emoteBar);
+        const initialTabsRect = rectOf(tabs);
+        const scrollInfo = {
+          scrollHeight: popover.scrollHeight,
+          clientHeight: popover.clientHeight,
+          scrollWidth: popover.scrollWidth,
+          clientWidth: popover.clientWidth,
+        };
+        popover.scrollTop = popover.scrollHeight;
+        const scrolledTop = popover.scrollTop;
+        const scrolledTabsRect = rectOf(tabs);
+        const voiceRect = rectOf(voiceSlider);
+        popover.scrollTop = 0;
+        return {
+          popoverRect,
+          routeRect,
+          emoteRect,
+          initialTabsRect,
+          scrolledTop,
+          scrolledTabsRect,
+          voiceRect,
+          scrollInfo,
+        };
+      });
+
+      assertInViewport(
+        layout.popoverRect,
+        1280,
+        800,
+        `.audio-popover (1280x800, locale=${locale})`,
+      );
+      assert.ok(
+        layout.scrollInfo.scrollWidth <= layout.scrollInfo.clientWidth + 1,
+        `Expected no horizontal overflow in .audio-popover at 1280x800 (${locale}): ${JSON.stringify(layout.scrollInfo)}`,
+      );
+      assert.equal(
+        boxesOverlap(layout.popoverRect, layout.routeRect),
+        false,
+        `Expected .audio-popover to clear #route-card at 1280x800 (${locale}): popover=${JSON.stringify(layout.popoverRect)} route=${JSON.stringify(layout.routeRect)}`,
+      );
+      assert.equal(
+        boxesOverlap(layout.popoverRect, layout.emoteRect),
+        false,
+        `Expected .audio-popover to clear #emote-bar at 1280x800 (${locale}): popover=${JSON.stringify(layout.popoverRect)} emote=${JSON.stringify(layout.emoteRect)}`,
+      );
+      assert.ok(
+        layout.scrolledTop > 0,
+        `Expected #settings-panel-audio to scroll inside clamped .audio-popover (${locale}): ${JSON.stringify(layout.scrollInfo)}`,
+      );
+      assert.ok(
+        layout.scrolledTabsRect.top >= layout.popoverRect.top - 1 &&
+          layout.scrolledTabsRect.top <= layout.popoverRect.top + 4,
+        `Expected sticky .settings-tabs pinned at top of .audio-popover when scrolled (${locale}): tabs=${JSON.stringify(layout.scrolledTabsRect)} popover=${JSON.stringify(layout.popoverRect)}`,
+      );
+      assert.ok(
+        layout.voiceRect.bottom <= layout.popoverRect.bottom + 1 &&
+          layout.voiceRect.top >= layout.scrolledTabsRect.bottom - 1,
+        `Expected #voice-volume visible below sticky .settings-tabs when scrolled (${locale}): voice=${JSON.stringify(layout.voiceRect)} tabs=${JSON.stringify(layout.scrolledTabsRect)} popover=${JSON.stringify(layout.popoverRect)}`,
+      );
+    }
+  } finally {
+    const lang = await page.evaluate(() => document.documentElement.lang);
+    if (lang !== 'en') {
+      await page.locator('#settings-tab-general').dispatchEvent('click');
+      await page.locator('#hud-locale-toggle').dispatchEvent('click');
+      await page.waitForFunction(() => document.documentElement.lang === 'en', null, {
+        timeout,
+        polling: 100,
+      });
+    }
+    await settings.evaluate((el) => {
+      el.open = false;
+    });
+  }
+}
+
 async function responsiveHud(mode = 'all') {
   if (mode === 'all' || mode === 'pointer') {
     const nonTouch = await visit(390, 844, false);
@@ -846,6 +963,9 @@ async function responsiveHud(mode = 'all') {
           await page.locator('#event-toast').waitFor({ state: 'visible', timeout });
         }
         await assertHudLayout(page, width, height, false);
+        if (width === 1280 && height === 800) {
+          await assertDesktopSettingsAudioPopover(page);
+        }
         await maybeCapture(page, tag);
       }
     } finally {
