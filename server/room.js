@@ -615,7 +615,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return null;
     }
 
-    function sendTypingUpdate(socket, peer, typing, target = null) {
+    function sendTypingUpdate(socket, peer, typing, target = null, scope = 'room') {
       if (target) {
         if (
           target.socket.readyState !== WebSocket.OPEN ||
@@ -636,6 +636,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
         );
         return;
       }
+      if (scope === 'nearby') {
+        const payload = JSON.stringify({
+          type: 'typing',
+          id: peer.player.id,
+          name: peer.player.name,
+          typing,
+          scope: 'nearby',
+        });
+        forEachNearbyListener(socket, peer, (listenerSocket) => {
+          send(listenerSocket, payload);
+        });
+        return;
+      }
       broadcast(
         {
           type: 'typing',
@@ -650,14 +663,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
     function clearPeerTyping(socket, peer) {
       if (!peer.typing) return;
       const prevTo = peer.typingTo;
+      const prevScope = peer.typingScope ?? 'room';
       peer.typing = false;
       peer.typingTo = null;
+      peer.typingScope = 'room';
       if (prevTo) {
         const target = findPeerById(prevTo);
         if (target) sendTypingUpdate(socket, peer, false, target);
         return;
       }
-      sendTypingUpdate(socket, peer, false);
+      sendTypingUpdate(socket, peer, false, null, prevScope);
     }
 
     function forEachNearbyListener(socket, peer, callback, { maxBacklog = Infinity } = {}) {
@@ -781,6 +796,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         mic: false,
         typing: false,
         typingTo: null,
+        typingScope: 'room',
         riding: null,
       });
       socketToRoom.set(socket, instance);
@@ -1373,15 +1389,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
           peer.typing = message.typing;
           peer.typingTo = message.typing ? targetId : null;
+          peer.typingScope = 'room';
           sendTypingUpdate(socket, peer, message.typing, target);
           return;
         }
-        if (peer.typing && peer.typingTo !== null) {
+        const scope = message.scope === 'nearby' ? 'nearby' : 'room';
+        if (peer.typing && (peer.typingTo !== null || peer.typingScope !== scope)) {
           clearPeerTyping(socket, peer);
+          if (!message.typing) return;
         }
         peer.typing = message.typing;
         peer.typingTo = null;
-        sendTypingUpdate(socket, peer, message.typing);
+        peer.typingScope = message.typing ? scope : 'room';
+        sendTypingUpdate(socket, peer, message.typing, null, scope);
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;

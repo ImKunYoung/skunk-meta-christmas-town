@@ -103,6 +103,32 @@ test('countVisitorsInVoiceRange and classifyRosterVoiceGroups partition, sort, a
   );
 });
 
+test('countVisitorsInVoiceRange counts quietMode peers by default and excludes them when excludeQuiet is true', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    ['open-near', { id: 'open-near', name: 'Elena', x: 2, north: 0, floor: 0, quietMode: false }],
+    ['quiet-near', { id: 'quiet-near', name: 'Dante', x: 3, north: 0, floor: 0, quietMode: true }],
+    [
+      'blocked-near',
+      { id: 'blocked-near', name: 'Diego', x: 1, north: 0, floor: 0, quietMode: false },
+    ],
+    ['quiet-far', { id: 'quiet-far', name: 'Lucia', x: 20, north: 0, floor: 0, quietMode: true }],
+  ]);
+  const blockedPeers = new Set(['blocked-near']);
+
+  // Default (excludeQuiet = false) keeps microphone range counts unchanged.
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers }), 2);
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: false }), 2);
+
+  // Nearby chat count excludes quietMode peers as well as blocked and out-of-range peers.
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }), 1);
+
+  // When only quietMode peers are in voice range, excludeQuiet drops the count to 0.
+  others.get('open-near').quietMode = true;
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers }), 2);
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }), 0);
+});
+
 test('shouldShowVoiceRangeHalo shows for mic on or standby and hides when off, in photo mode, or without player', () => {
   assert.equal(
     shouldShowVoiceRangeHalo({ micState: 'on', photoMode: false, hasPlayer: true }),

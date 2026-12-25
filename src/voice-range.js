@@ -38,7 +38,7 @@ export function computePeerVoiceRange(self, peer) {
 export function countVisitorsInVoiceRange(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null } = {},
+  { blockedPeers = null, rangeByPeer = null, excludeQuiet = false } = {},
 ) {
   if (!self || !others) return 0;
   const iterable = typeof others.values === 'function' ? others.values() : others;
@@ -46,6 +46,7 @@ export function countVisitorsInVoiceRange(
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
     if (blockedPeers?.has?.(peer.id)) continue;
+    if (excludeQuiet && peer.quietMode) continue;
     const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer);
     if (range.inRange) {
       count += 1;
