@@ -110,6 +110,7 @@ const PAN_STEP_RATIO = 0.2;
 const PAN_BOUNDARY_EPS = 0.01;
 const PIN_VISIBILITY_MARGIN_RATIO = 0.08;
 const PIN_OVERLAY_BUFFER_PX = 14;
+const MIN_PIN_TARGET_PX = 24;
 const MIN_PIN_TOUCH_TARGET_PX = 44;
 const MIN_PIN_HIT_RADIUS = 11;
 const WAYPOINT_REACH_DIST = 5.5;
@@ -283,6 +284,7 @@ export function createDistrictMap({
   let centerY = vbY + vbH / 2;
   let lastPinScaleZoom = null;
   let lastPinHitScaleValue = '';
+  let lastPinHitScaleDesktopValue = '';
   let lastPinHitScaleZoom = null;
   let lastPinHitRectW = null;
   let lastPinHitRectH = null;
@@ -486,7 +488,8 @@ export function createDistrictMap({
       zoom === lastPinHitScaleZoom &&
       rectW === lastPinHitRectW &&
       rectH === lastPinHitRectH &&
-      lastPinHitScaleValue !== ''
+      lastPinHitScaleValue !== '' &&
+      lastPinHitScaleDesktopValue !== ''
     ) {
       return;
     }
@@ -496,12 +499,14 @@ export function createDistrictMap({
     lastPinHitRectH = rectH;
 
     let nextScale = 1;
+    let nextDesktopScale = 1;
     if (rectW > 0 && rectH > 0 && w > 0 && h > 0) {
       const pxPerUnit = Math.min(rectW / w, rectH / h);
       const pinScale = 1 / zoom ** 0.55;
       const denom = 2 * MIN_PIN_HIT_RADIUS * pinScale * pxPerUnit;
       if (Number.isFinite(denom) && denom > 0) {
         nextScale = Math.max(1, MIN_PIN_TOUCH_TARGET_PX / denom);
+        nextDesktopScale = Math.max(1, MIN_PIN_TARGET_PX / denom);
       }
     }
 
@@ -509,6 +514,12 @@ export function createDistrictMap({
     if (nextValue !== lastPinHitScaleValue) {
       lastPinHitScaleValue = nextValue;
       mapSvg.style.setProperty('--pin-hit-scale', nextValue);
+    }
+
+    const nextDesktopValue = String(nextDesktopScale);
+    if (nextDesktopValue !== lastPinHitScaleDesktopValue) {
+      lastPinHitScaleDesktopValue = nextDesktopValue;
+      mapSvg.style.setProperty('--pin-hit-scale-desktop', nextDesktopValue);
     }
   }
 

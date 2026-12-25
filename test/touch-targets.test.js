@@ -251,20 +251,22 @@ test('src/style.css keeps desktop fine-pointer map pan controls and compact sizi
   assert.doesNotMatch(styleCss, /backdrop-filter\s*:/);
 });
 
-test('src/district-map-modal.css scales .pin-hit via --pin-hit-scale on coarse-pointer and narrow screens without expanding focus rings', () => {
+test('src/district-map-modal.css scales .pin-hit via --pin-hit-scale-desktop by default and --pin-hit-scale on coarse-pointer and narrow screens without expanding focus rings', () => {
   const mapCss = fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
 
-  // Default --pin-hit-scale: 1 on .map-canvas-svg
+  // Default --pin-hit-scale: 1 and --pin-hit-scale-desktop: 1 on .map-canvas-svg
   const canvasRule = mapCss.match(/\.map-canvas-svg\s*\{([^}]+)\}/);
   assert.ok(canvasRule, 'expected .map-canvas-svg rule');
   assert.match(canvasRule[1], /--pin-hit-scale:\s*1\s*;/);
+  assert.match(canvasRule[1], /--pin-hit-scale-desktop:\s*1\s*;/);
 
-  // Base desktop .pin-hit rule does not apply --pin-hit-scale transform
+  // Base desktop .pin-hit rule applies --pin-hit-scale-desktop transform (not 44px --pin-hit-scale)
   const basePinHit = mapCss.match(/\.pin-hit\s*\{([^}]+)\}/);
   assert.ok(basePinHit, 'expected base .pin-hit rule');
-  assert.doesNotMatch(basePinHit[1], /--pin-hit-scale/);
+  assert.match(basePinHit[1], /transform:\s*scale\(var\(--pin-hit-scale-desktop,\s*1\)\)\s*;/);
+  assert.doesNotMatch(basePinHit[1], /var\(--pin-hit-scale(?![-\w])/);
 
-  // Coarse-pointer or narrow-screen media query scales .pin-hit
+  // Coarse-pointer or narrow-screen media query scales .pin-hit via 44px --pin-hit-scale
   const pinHitMedia = mapCss.match(
     /@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/,
   );

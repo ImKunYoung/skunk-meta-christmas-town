@@ -822,7 +822,7 @@ test('close() resets searchQuery, hides clear button, clears pin search classes,
   }
 });
 
-test('--pin-hit-scale scales inversely with zoom and viewport size, stays dirty-checked on pure pan, and refreshes on open and resize', () => {
+test('--pin-hit-scale and --pin-hit-scale-desktop scale inversely with zoom and viewport size, stay dirty-checked on pure pan, and refresh on open and resize', () => {
   const prevWindow = globalThis.window;
   const prevRaf = globalThis.requestAnimationFrame;
   const prevCancelRaf = globalThis.cancelAnimationFrame;
@@ -866,24 +866,33 @@ test('--pin-hit-scale scales inversely with zoom and viewport size, stays dirty-
       origSetProperty(name, value);
     };
 
-    // Zero rect before layout keeps --pin-hit-scale at 1
+    // Zero rect before layout keeps --pin-hit-scale and --pin-hit-scale-desktop at 1
     map.open();
     assert.equal(mapSvg.style.getPropertyValue('--pin-hit-scale'), '1');
+    assert.equal(mapSvg.style.getPropertyValue('--pin-hit-scale-desktop'), '1');
 
-    // Phone-sized SVG viewport on open() computes --pin-hit-scale >= 1 so 11-unit pin renders >= 44px
+    // Phone-sized SVG viewport on open() computes --pin-hit-scale (>= 44px) and --pin-hit-scale-desktop (>= 24px)
     svgRect = { width: 340, height: 280 };
     map.open();
     const [, , vbW1, vbH1] = mapSvg.getAttribute('viewBox').split(' ').map(Number);
     const pinScale1 = Number(mapSvg.style.getPropertyValue('--pin-scale'));
     const hitScale1 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const desktopScale1 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale-desktop'));
     const pxPerUnit1 = Math.min(340 / vbW1, 280 / vbH1);
     const expected1 = Math.max(1, 44 / (2 * 11 * pinScale1 * pxPerUnit1));
+    const expectedDesktop1 = Math.max(1, 24 / (2 * 11 * pinScale1 * pxPerUnit1));
     assert.ok(
       Math.abs(hitScale1 - expected1) < 1e-9,
       `expected --pin-hit-scale ${expected1}, got ${hitScale1}`,
     );
+    assert.ok(
+      Math.abs(desktopScale1 - expectedDesktop1) < 1e-9,
+      `expected --pin-hit-scale-desktop ${expectedDesktop1}, got ${desktopScale1}`,
+    );
     assert.ok(hitScale1 > 1, 'narrow viewport at 1x zoom should scale up .pin-hit');
+    assert.ok(desktopScale1 > 1, 'narrow viewport at 1x zoom should scale up desktop .pin-hit');
     assert.ok(2 * 11 * pinScale1 * hitScale1 * pxPerUnit1 >= 44 - 1e-6);
+    assert.ok(2 * 11 * pinScale1 * desktopScale1 * pxPerUnit1 >= 24 - 1e-6);
 
     // Base .pin-hit r attributes stay intact (11 for landmarks, 12 for transit)
     assert.equal(
@@ -895,19 +904,25 @@ test('--pin-hit-scale scales inversely with zoom and viewport size, stays dirty-
       '12',
     );
 
-    // Zooming in reduces --pin-hit-scale inversely while keeping rendered hit box >= 44px
+    // Zooming in reduces both hit scales inversely while keeping rendered hit boxes >= 44px and >= 24px
     byId.get('map-zoom-in').dispatchEvent({ type: 'click' });
     const [, , vbW2, vbH2] = mapSvg.getAttribute('viewBox').split(' ').map(Number);
     const pinScale2 = Number(mapSvg.style.getPropertyValue('--pin-scale'));
     const hitScale2 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const desktopScale2 = Number(mapSvg.style.getPropertyValue('--pin-hit-scale-desktop'));
     const pxPerUnit2 = Math.min(340 / vbW2, 280 / vbH2);
     assert.ok(
       hitScale2 < hitScale1,
       `expected --pin-hit-scale to decrease on zoom in (${hitScale2} < ${hitScale1})`,
     );
+    assert.ok(
+      desktopScale2 < desktopScale1,
+      `expected --pin-hit-scale-desktop to decrease on zoom in (${desktopScale2} < ${desktopScale1})`,
+    );
     assert.ok(2 * 11 * pinScale2 * hitScale2 * pxPerUnit2 >= 44 - 1e-6);
+    assert.ok(2 * 11 * pinScale2 * desktopScale2 * pxPerUnit2 >= 24 - 1e-6);
 
-    // Pure panning does not rewrite --pin-hit-scale or --pin-scale
+    // Pure panning does not rewrite --pin-hit-scale, --pin-hit-scale-desktop, or --pin-scale
     const mapStage = byId.get('district-map-stage');
     mapStage.setPointerCapture = () => {};
     mapStage.hasPointerCapture = () => false;
@@ -941,26 +956,42 @@ test('--pin-hit-scale scales inversely with zoom and viewport size, stays dirty-
       'pure panning must not rewrite --pin-hit-scale',
     );
     assert.equal(
+      styleWrites.filter(([k]) => k === '--pin-hit-scale-desktop').length,
+      0,
+      'pure panning must not rewrite --pin-hit-scale-desktop',
+    );
+    assert.equal(
       styleWrites.filter(([k]) => k === '--pin-scale').length,
       0,
       'pure panning must not rewrite --pin-scale',
     );
 
-    // Window resize recalculates --pin-hit-scale for new SVG viewport dimensions
+    // Window resize recalculates both scales for new SVG viewport dimensions (and clamps desktop scale at 1 when >= 24px)
     svgRect = { width: 720, height: 520 };
     for (const fn of resizeListeners) fn();
     flushRaf();
     const hitScaleResized = Number(mapSvg.style.getPropertyValue('--pin-hit-scale'));
+    const desktopScaleResized = Number(mapSvg.style.getPropertyValue('--pin-hit-scale-desktop'));
     const pxPerUnitResized = Math.min(720 / vbW2, 520 / vbH2);
     const expectedResized = Math.max(1, 44 / (2 * 11 * pinScale2 * pxPerUnitResized));
+    const expectedDesktopResized = Math.max(1, 24 / (2 * 11 * pinScale2 * pxPerUnitResized));
     assert.ok(
       Math.abs(hitScaleResized - expectedResized) < 1e-9,
       `expected resized --pin-hit-scale ${expectedResized}, got ${hitScaleResized}`,
     );
     assert.ok(
+      Math.abs(desktopScaleResized - expectedDesktopResized) < 1e-9,
+      `expected resized --pin-hit-scale-desktop ${expectedDesktopResized}, got ${desktopScaleResized}`,
+    );
+    assert.ok(
       hitScaleResized < hitScale2,
       'larger viewport after resize should reduce --pin-hit-scale',
     );
+    assert.ok(
+      desktopScaleResized <= desktopScale2 && desktopScaleResized >= 1,
+      'larger viewport after resize should reduce --pin-hit-scale-desktop without shrinking below 1',
+    );
+    assert.ok(2 * 11 * pinScale2 * desktopScaleResized * pxPerUnitResized >= 24 - 1e-6);
   } finally {
     globalThis.window = prevWindow;
     globalThis.requestAnimationFrame = prevRaf;

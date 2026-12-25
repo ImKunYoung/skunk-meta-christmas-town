@@ -371,6 +371,8 @@ export const MESSAGES_KO_HUD = {
   'photo.posesAria': '사진 모드 포즈',
   'photo.move': '이동',
   'photo.moveToggleAria': '이동, 사진 모드에서 터치 이동 조작 전환',
+  'photo.tools': '도구',
+  'photo.toolsAria': '도구, 카메라 옵션 서랍 전환',
   'photo.exit': '나가기',
   'photo.exitAria': '나가기, 사진 모드 종료 (Esc)',
   'photo.savedTitle': '사진 저장됨',
@@ -388,6 +390,8 @@ export const MESSAGES_KO_HUD = {
   'photo.errorLoadDetail': '사진 모드를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   'photo.toastEnterTitle': '사진 모드 켜짐',
   'photo.toastEnterDetail': 'Space 키로 촬영하거나 Esc 키로 나갈 수 있습니다.',
+  'photo.toastEnterDetailTouch':
+    '촬영 버튼을 탭해 사진을 찍거나 도구에서 카메라 옵션을 열어보세요.',
   'photo.toastExitTitle': '사진 모드 꺼짐',
   'photo.toastExitDetail': '기본 HUD로 돌아왔습니다.',
   'camera.toastFirstTitle': '1인칭 시점',
