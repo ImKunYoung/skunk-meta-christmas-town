@@ -4798,6 +4798,7 @@ export function createHudSession(bridge) {
       chatEmpty.hidden = false;
       resetUnread();
       resetScrolledUpUnread();
+      closeMentionPopover();
       setEmojiPopoverOpen(false);
       stopLocalTyping({ send: false });
       clearAllRemoteTyping();
@@ -4851,6 +4852,10 @@ export function createHudSession(bridge) {
     afkTracker.start();
     updateCameraUI();
     updatePhotoUI();
+    if (photoMode) {
+      world.setPhotoFov?.(photoZoomFov);
+    }
+    syncVoiceRangeHalo();
     for (const player of packet.players) {
       const normalizedPlayer = {
         ...player,

@@ -428,3 +428,206 @@ test('reconnect restores transit ETA visibility when ETA text matches pre-discon
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('room switch and reconnect resync voice halo, close @ mention popover, and preserve Photo Mode zoom', {
+  timeout: 120_000,
+}, async (t) => {
+  let server = await startCityServer();
+  t.after(() => server.stop());
+
+  const browser = await launchBrowser({
+    noSandbox: true,
+    fakeMediaDevice: true,
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 760 },
+    deviceScaleFactor: 0.25,
+    reducedMotion: 'reduce',
+    permissions: ['microphone'],
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await throttleAnimationFrames(page);
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Elena',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 60_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 30_000,
+  });
+
+  // Connect a peer in the initial room so @ mention suggestions populate.
+  const peer = await connectWsVisitor(server.origin, 'Mateo');
+  t.after(() => peer.ws.close());
+
+  // Wait for Mateo to appear in the roster.
+  await page.waitForFunction(
+    () => Boolean(document.querySelector('#roster')?.textContent?.includes('Mateo')),
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+
+  // Enable microphone and confirm the 3D voice-range halo is visible.
+  const micToggle = page.locator('#mic-toggle');
+  if ((await micToggle.getAttribute('aria-pressed')) !== 'true') {
+    await clickFast(micToggle);
+  }
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === true,
+    null,
+    { polling: 100, timeout: 30_000 },
+  );
+
+  // Type an @ mention in chat so the mention popover opens with ARIA state.
+  await page.evaluate(() => {
+    const input = document.querySelector('#chat-input');
+    input.focus();
+    input.value = 'Hola @Ma';
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForFunction(
+    () => {
+      const pop = document.querySelector('#chat-mention-popover');
+      const input = document.querySelector('#chat-input');
+      return (
+        Boolean(pop && !pop.hidden && pop.children.length > 0) &&
+        input?.getAttribute('aria-expanded') === 'true' &&
+        Boolean(input?.getAttribute('aria-activedescendant'))
+      );
+    },
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+
+  // Switch to a custom room via the HUD room switcher.
+  await clickFast(page.locator('#hud-room-trigger'));
+  await page.locator('#hud-room-slug-input').waitFor({ state: 'visible', timeout: 15_000 });
+  await page.evaluate(() => {
+    const slugInput = document.querySelector('#hud-room-slug-input');
+    slugInput.value = 'fiesta-resync';
+    slugInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await clickFast(page.locator('#hud-room-slug-apply'));
+
+  // Wait for room switch to complete and verify mention popover closed while draft & voice halo persist.
+  await page.waitForFunction(
+    () => document.querySelector('#hud-room-label')?.textContent?.includes('fiesta-resync'),
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+  await page.waitForFunction(
+    () => document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === true,
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+
+  const afterSwitch = await page.evaluate(() => {
+    const pop = document.querySelector('#chat-mention-popover');
+    const input = document.querySelector('#chat-input');
+    const mic = document.querySelector('#mic-toggle');
+    return {
+      popoverHidden: Boolean(pop?.hidden),
+      popoverChildren: pop?.children?.length ?? -1,
+      ariaExpanded: input?.getAttribute('aria-expanded'),
+      ariaActiveDescendant: input?.getAttribute('aria-activedescendant'),
+      draftValue: input?.value ?? '',
+      micPressed: mic?.getAttribute('aria-pressed'),
+      haloVisible: Boolean(
+        document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible,
+      ),
+    };
+  });
+  assert.equal(afterSwitch.popoverHidden, true, 'Mention popover must close on room switch');
+  assert.equal(afterSwitch.popoverChildren, 0, 'Stale mention candidates must be cleared');
+  assert.equal(afterSwitch.ariaExpanded, null, 'chatInput aria-expanded must be removed');
+  assert.equal(
+    afterSwitch.ariaActiveDescendant,
+    null,
+    'chatInput aria-activedescendant must be removed',
+  );
+  assert.equal(
+    afterSwitch.draftValue,
+    'Hola @Ma',
+    'User-typed draft text must be preserved when closing mention popover',
+  );
+  assert.equal(afterSwitch.micPressed, 'true', 'Mic must remain active after room switch');
+  assert.equal(
+    afterSwitch.haloVisible,
+    true,
+    '3D voice-range halo must remain visible after room switch with active mic',
+  );
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/arrive-resync-room-switch.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Enter Photo Mode, set a custom zoom FOV, and verify halo hides in Photo Mode.
+  await clickFast(page.locator('#audio-settings > summary'));
+  await clickFast(page.locator('#settings-photo-toggle'));
+  await page.locator('#photo-bar').waitFor({ state: 'visible', timeout: 20_000 });
+  await page.evaluate(() => {
+    const zoom = document.querySelector('#photo-zoom');
+    zoom.value = '40';
+    zoom.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#photo-zoom-value')?.textContent?.trim() === '40°' &&
+      document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === false,
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+
+  // Stop and restart the server to trigger reconnect while in Photo Mode.
+  const port = server.port;
+  await server.stop();
+  await waitForBannerVisible(page, 20_000);
+
+  server = await startCityServer(port);
+  await waitForBannerState(page, 'reconnected', 30_000);
+
+  const afterReconnect = await page.evaluate(() => ({
+    photoBarHidden: Boolean(document.querySelector('#photo-bar')?.hidden),
+    zoomValue: document.querySelector('#photo-zoom')?.value ?? '',
+    zoomLabel: document.querySelector('#photo-zoom-value')?.textContent?.trim() ?? '',
+    haloVisible: Boolean(
+      document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible,
+    ),
+  }));
+  assert.equal(
+    afterReconnect.photoBarHidden,
+    false,
+    'Photo Mode must stay active across reconnect',
+  );
+  assert.equal(afterReconnect.zoomValue, '40', 'Photo zoom slider must preserve custom FOV');
+  assert.equal(afterReconnect.zoomLabel, '40°', 'Photo zoom label must preserve custom FOV');
+  assert.equal(
+    afterReconnect.haloVisible,
+    false,
+    'Voice-range halo must stay hidden while Photo Mode is active',
+  );
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/arrive-resync-photo-reconnect.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
