@@ -2,6 +2,10 @@ export const CLICK_MAX_MOVE_PX = 5;
 export const CLICK_MAX_DURATION_MS = 250;
 export const DOUBLE_CLICK_MS = 350;
 export const DOUBLE_CLICK_MAX_PX = 16;
+export const TOUCH_TAP_MAX_MOVE_PX = 12;
+export const TOUCH_TAP_MAX_DURATION_MS = 320;
+export const TOUCH_DOUBLE_TAP_MS = 400;
+export const TOUCH_DOUBLE_TAP_MAX_PX = 28;
 export const ARRIVAL_RADIUS = 0.28;
 export const STALL_TIMEOUT_MS = 400;
 export const MAX_PICK_DISTANCE = 48;
@@ -42,11 +46,15 @@ export function classifyCanvasPointerRelease({
   endY,
   durationMs,
   dragged = false,
+  pinched = false,
   pointerType = 'mouse',
 }) {
-  if (pointerType === 'touch') return 'ignore';
+  if (pinched) return 'ignore';
+  const isTouch = pointerType === 'touch';
+  const maxMovePx = isTouch ? TOUCH_TAP_MAX_MOVE_PX : CLICK_MAX_MOVE_PX;
+  const maxDurationMs = isTouch ? TOUCH_TAP_MAX_DURATION_MS : CLICK_MAX_DURATION_MS;
   const movedPx = Math.hypot((endX ?? startX) - startX, (endY ?? startY) - startY);
-  if (dragged || movedPx > CLICK_MAX_MOVE_PX || durationMs > CLICK_MAX_DURATION_MS) {
+  if (dragged || movedPx > maxMovePx || durationMs > maxDurationMs) {
     return 'drag';
   }
   return 'click';
@@ -54,10 +62,20 @@ export function classifyCanvasPointerRelease({
 
 export function isDoubleClickGround(prevClick, nextClick) {
   if (!prevClick || !nextClick) return false;
+  if (
+    prevClick.pointerType &&
+    nextClick.pointerType &&
+    prevClick.pointerType !== nextClick.pointerType
+  ) {
+    return false;
+  }
+  const isTouch = nextClick.pointerType === 'touch' || prevClick.pointerType === 'touch';
+  const maxMs = isTouch ? TOUCH_DOUBLE_TAP_MS : DOUBLE_CLICK_MS;
+  const maxPx = isTouch ? TOUCH_DOUBLE_TAP_MAX_PX : DOUBLE_CLICK_MAX_PX;
   const elapsed = nextClick.at - prevClick.at;
-  if (elapsed < 0 || elapsed > DOUBLE_CLICK_MS) return false;
+  if (elapsed < 0 || elapsed > maxMs) return false;
   const distPx = Math.hypot(nextClick.x - prevClick.x, nextClick.y - prevClick.y);
-  return distPx <= DOUBLE_CLICK_MAX_PX;
+  return distPx <= maxPx;
 }
 
 /**
