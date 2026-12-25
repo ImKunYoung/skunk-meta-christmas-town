@@ -332,3 +332,127 @@ test('all select elements in index.html are covered by --input-border CSS rules'
     );
   }
 });
+
+test('roster volume slider track, tick, and muted states meet WCAG 2.2 SC 1.4.11 contrast', () => {
+  const controlBorder = readRootToken('--control-border');
+  const trackBorder = readRootToken('--track-border');
+  const dim = readRootToken('--dim');
+
+  const rosterSurface = '#1c132b';
+  const mutedRowRule = styleCss.match(/#roster\s+li\[data-muted="true"\]\s*\{([^}]+)\}/);
+  assert.ok(mutedRowRule, 'expected muted roster row rule in src/style.css');
+  const mutedTintMatch = mutedRowRule[1].match(/background:\s*(#[0-9a-fA-F]{6,8})/);
+  assert.ok(mutedTintMatch, 'expected background hex on muted roster row');
+  const mutedRowSurface = compositeOver(mutedTintMatch[1], rosterSurface);
+  assert.equal(
+    mutedRowSurface,
+    '#2c192f',
+    'expected muted row tint over #1c132b to composite to #2c192f',
+  );
+
+  // Unfilled track uses --track-border (not translucent white)
+  const sliderRule = styleCss.match(/(?:^|\n)\.roster-volume-slider\s*\{([^}]+)\}/);
+  assert.ok(sliderRule, 'expected .roster-volume-slider rule in src/style.css');
+  assert.match(sliderRule[1], /var\(--track-border\)\s+var\(--volume-pct,\s*50%\)/);
+  assert.match(sliderRule[1], /var\(--track-border\)\s+100%/);
+  assert.doesNotMatch(sliderRule[1], /rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.14\s*\)/);
+
+  // 100% baseline tick uses --control-border (WCAG Technique G209)
+  const tickRule = styleCss.match(/\.roster-volume-tick\s*\{([^}]+)\}/);
+  assert.ok(tickRule, 'expected .roster-volume-tick rule in src/style.css');
+  assert.match(tickRule[1], /background:\s*var\(--control-border\)/);
+
+  // Interactive muted volume row omits sub-1 container opacity dimming
+  const mutedVolumeRules = [
+    ...styleCss.matchAll(/#roster\s+li\[data-muted="true"\]\s+\.roster-volume\s*\{([^}]+)\}/g),
+  ];
+  for (const [, body] of mutedVolumeRules) {
+    const opacityMatch = body.match(/opacity:\s*([0-9.]+)/);
+    assert.ok(
+      !opacityMatch || Number(opacityMatch[1]) >= 1,
+      `expected muted .roster-volume to omit sub-1 opacity, got ${opacityMatch?.[0]}`,
+    );
+  }
+
+  // Muted slider filled track uses --control-border and unfilled track uses --track-border
+  // via background-image so mobile background-size/position/repeat stay intact
+  const mutedSliderRule = styleCss.match(
+    /#roster\s+li\[data-muted="true"\]\s+\.roster-volume-slider\s*\{([^}]+)\}/,
+  );
+  assert.ok(mutedSliderRule, 'expected muted .roster-volume-slider rule in src/style.css');
+  assert.match(mutedSliderRule[1], /background-image:\s*linear-gradient\(/);
+  assert.match(mutedSliderRule[1], /var\(--control-border\)\s+0%/);
+  assert.match(mutedSliderRule[1], /var\(--control-border\)\s+var\(--volume-pct,\s*50%\)/);
+  assert.match(mutedSliderRule[1], /var\(--track-border\)\s+var\(--volume-pct,\s*50%\)/);
+  assert.match(mutedSliderRule[1], /var\(--track-border\)\s+100%/);
+
+  // WebKit and Firefox thumb parity in unmuted and muted states
+  const webkitThumbRule = styleCss.match(
+    /(?:^|\n)\.roster-volume-slider::-webkit-slider-thumb\s*\{([^}]+)\}/,
+  );
+  const mozThumbRule = styleCss.match(
+    /(?:^|\n)\.roster-volume-slider::-moz-range-thumb\s*\{([^}]+)\}/,
+  );
+  assert.ok(
+    webkitThumbRule && mozThumbRule,
+    'expected unmuted WebKit and Firefox slider thumb rules',
+  );
+  const unmutedThumbHex = webkitThumbRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  const unmutedMozThumbHex = mozThumbRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  assert.ok(unmutedThumbHex, 'expected opaque hex on unmuted WebKit thumb');
+  assert.equal(
+    unmutedMozThumbHex,
+    unmutedThumbHex,
+    'expected WebKit/Firefox unmuted thumb color parity',
+  );
+
+  const mutedWebkitThumbRule = styleCss.match(
+    /#roster\s+li\[data-muted="true"\]\s+\.roster-volume-slider::-webkit-slider-thumb\s*\{([^}]+)\}/,
+  );
+  const mutedMozThumbRule = styleCss.match(
+    /#roster\s+li\[data-muted="true"\]\s+\.roster-volume-slider::-moz-range-thumb\s*\{([^}]+)\}/,
+  );
+  assert.ok(
+    mutedWebkitThumbRule && mutedMozThumbRule,
+    'expected muted WebKit and Firefox slider thumb rules',
+  );
+  const mutedThumbHex = mutedWebkitThumbRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  const mutedMozThumbHex = mutedMozThumbRule[1].match(/background:\s*(#[0-9a-fA-F]{6})/)?.[1];
+  assert.ok(mutedThumbHex, 'expected opaque hex on muted WebKit thumb');
+  assert.equal(mutedMozThumbHex, mutedThumbHex, 'expected WebKit/Firefox muted thumb color parity');
+
+  // Preserve --dim on muted .roster-volume-value and 2px #ffcf87 :focus-visible ring
+  const mutedValueRule = styleCss.match(
+    /#roster\s+li\[data-muted="true"\]\s+\.roster-volume-value\s*\{([^}]+)\}/,
+  );
+  assert.ok(mutedValueRule, 'expected muted .roster-volume-value rule in src/style.css');
+  assert.match(mutedValueRule[1], /color:\s*var\(--dim\)/);
+
+  const sliderFocusRule = styleCss.match(/\.roster-volume-slider:focus-visible\s*\{([^}]+)\}/);
+  assert.ok(sliderFocusRule, 'expected .roster-volume-slider:focus-visible rule in src/style.css');
+  assert.match(sliderFocusRule[1], /outline:\s*2px solid #ffcf87/);
+
+  // Contrast checks >= 3:1 against both #1c132b and #2c192f
+  const surfaces = [
+    { label: 'roster surface #1c132b', hex: rosterSurface },
+    { label: 'muted row surface #2c192f', hex: mutedRowSurface },
+  ];
+  const sliderColors = [
+    { label: 'unfilled track (--track-border)', hex: trackBorder, min: 3 },
+    { label: 'baseline tick & muted fill (--control-border)', hex: controlBorder, min: 3 },
+    { label: 'unmuted fill start (#f59e0b)', hex: '#f59e0b', min: 3 },
+    { label: 'unmuted fill end & thumb', hex: unmutedThumbHex, min: 3 },
+    { label: 'muted thumb', hex: mutedThumbHex, min: 3 },
+    { label: 'muted value (--dim)', hex: dim, min: 4.5 },
+  ];
+
+  for (const surface of surfaces) {
+    for (const color of sliderColors) {
+      const ratio = contrastRatio(color.hex, surface.hex);
+      assert.ok(
+        ratio >= color.min,
+        `expected ${color.label} (${color.hex}) vs ${surface.label} (${surface.hex}) >= ${color.min}:1, got ${ratio.toFixed(2)}:1`,
+      );
+    }
+  }
+});

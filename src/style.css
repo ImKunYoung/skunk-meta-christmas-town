@@ -857,7 +857,6 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
   padding-left: 20px; padding-top: 2px; min-width: 0;
 }
 .roster-volume[hidden] { display: none; }
-#roster li[data-muted="true"] .roster-volume { opacity: 0.62; }
 .roster-volume-icon {
   width: 14px; height: 14px; flex: none; color: var(--dim);
 }
@@ -868,7 +867,7 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
 .roster-volume-tick {
   position: absolute; left: 50%; top: 50%;
   width: 2px; height: 9px; border-radius: 999px;
-  background: #d8c3ad5c; transform: translate(-50%, -50%);
+  background: var(--control-border); transform: translate(-50%, -50%);
   pointer-events: none;
 }
 .roster-volume-slider {
@@ -880,8 +879,17 @@ html[lang="ko"] .hud-room-note { word-break: keep-all; }
     to right,
     #f59e0b 0%,
     #ffc174 var(--volume-pct, 50%),
-    rgba(255, 255, 255, 0.14) var(--volume-pct, 50%),
-    rgba(255, 255, 255, 0.14) 100%
+    var(--track-border) var(--volume-pct, 50%),
+    var(--track-border) 100%
+  );
+}
+#roster li[data-muted="true"] .roster-volume-slider {
+  background-image: linear-gradient(
+    to right,
+    var(--control-border) 0%,
+    var(--control-border) var(--volume-pct, 50%),
+    var(--track-border) var(--volume-pct, 50%),
+    var(--track-border) 100%
   );
 }
 .roster-volume-slider:focus-visible {
