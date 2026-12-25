@@ -12,6 +12,7 @@ import {
 } from '../shared/rooms.js';
 import { createAnnouncer } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
+import { createAudioDeviceMonitor } from './audio-device-monitor.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
@@ -917,15 +918,22 @@ function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
   selectEl.value = activeId && seen.has(activeId) ? activeId : '';
 }
 
+const audioDeviceMonitor = createAudioDeviceMonitor({
+  onDeviceChange: () => {
+    void refreshAudioDevices({ fromDeviceChange: true });
+  },
+});
+
 async function refreshMicDevices() {
   const activeVoice = voice;
-  if (!activeVoice) return;
+  if (!activeVoice) return null;
   const devices = await activeVoice.listInputDevices();
-  if (voice !== activeVoice) return;
+  if (voice !== activeVoice) return null;
   const defaultLabel = t('hud.defaultMic');
   const activeId = activeVoice.inputDeviceId || savedMicDeviceId;
   populateAudioDeviceSelect(arrivalMicDeviceSelect, devices, defaultLabel, activeId);
   hudSession?.populateHudMicDevices?.(devices, defaultLabel, activeId);
+  return devices;
 }
 
 async function refreshOutputDevices() {
@@ -936,17 +944,89 @@ async function refreshOutputDevices() {
   if (arrivalSpeakerDeviceSelect) arrivalSpeakerDeviceSelect.hidden = !supported;
   if (arrivalSpeakerUnsupported) arrivalSpeakerUnsupported.hidden = supported;
   hudSession?.setHudSpeakerSupport?.(supported);
-  if (!supported || !activeVoice) return;
+  if (!supported || !activeVoice) return { supported, devices: [] };
   const devices = await activeVoice.listOutputDevices();
-  if (voice !== activeVoice) return;
+  if (voice !== activeVoice) return null;
   const defaultLabel = t('hud.defaultSpeaker');
   const activeId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
   populateAudioDeviceSelect(arrivalSpeakerDeviceSelect, devices, defaultLabel, activeId);
   hudSession?.populateHudOutputDevices?.(devices, defaultLabel, activeId);
+  return { supported, devices };
 }
 
-async function refreshAudioDevices() {
-  await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
+function showNewAudioDeviceToast(candidate, supportsOutput) {
+  if (!candidate || !hudSession?.hasSelf?.()) return;
+  const hasInput = Boolean(candidate.input);
+  const hasOutput = Boolean(candidate.output && supportsOutput);
+  if (!hasInput && !hasOutput) return;
+  const deviceLabel = candidate.label || t(hasInput ? 'hud.defaultMic' : 'hud.defaultSpeaker');
+  const detailKey =
+    hasInput && hasOutput
+      ? 'toast.newHeadsetDetail'
+      : hasInput
+        ? 'toast.newMicDetail'
+        : 'toast.newSpeakerDetail';
+  hudSession.showToast(t('toast.newAudioDeviceTitle'), t(detailKey, { device: deviceLabel }), {
+    actionLabel: t('toast.switchAudioAction'),
+    actionAriaLabel: t('toast.switchAudioActionAria', { device: deviceLabel }),
+    durationMs: 8000,
+    onAction: () => {
+      if (hasInput) {
+        applyMicDeviceSelection(candidate.input.deviceId);
+      }
+      if (hasOutput) {
+        void applyOutputDevice(candidate.output.deviceId);
+      }
+      void refreshAudioDevices();
+    },
+  });
+}
+
+async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
+  const activeVoice = voice;
+  const [inputs, outputInfo] = await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
+  if (!activeVoice || voice !== activeVoice || !inputs || !outputInfo) return;
+  const { supported: supportsOutput, devices: outputs } = outputInfo;
+
+  if (!fromDeviceChange) {
+    if (!audioDeviceMonitor.initialized) {
+      audioDeviceMonitor.syncBaseline({ inputs, outputs, supportsOutput });
+    }
+    return;
+  }
+
+  const activeOutputId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
+  const { outputDisconnected, switchCandidate } = audioDeviceMonitor.evaluate({
+    inputs,
+    outputs,
+    activeOutputId,
+    supportsOutput,
+    allowSwitchPrompt: Boolean(hudSession?.hasSelf?.()),
+  });
+
+  if (
+    savedMicDeviceId &&
+    savedMicDeviceId !== 'default' &&
+    !inputs.some((device) => device.deviceId === savedMicDeviceId)
+  ) {
+    savedMicDeviceId = '';
+    writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+    if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
+    hudSession?.setHudMicDeviceValue?.('');
+  }
+
+  if (outputDisconnected && supportsOutput) {
+    await applyOutputDevice('');
+    speakerStatusKey = 'hud.speakerFallback';
+    renderSpeakerStatus();
+    if (hudSession?.hasSelf?.()) {
+      hudSession.showToast(t('toast.speakerFallbackTitle'), t('toast.speakerFallbackDetail'));
+    }
+  }
+
+  if (switchCandidate) {
+    showNewAudioDeviceToast(switchCandidate, supportsOutput);
+  }
 }
 
 function applyMicModeSelection(value) {
@@ -1091,6 +1171,20 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
                 writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
               }
               void refreshAudioDevices();
+            }
+          },
+          onMicFallback() {
+            savedMicDeviceId = '';
+            writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+            if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
+            hudSession?.setHudMicDeviceValue?.('');
+            void refreshAudioDevices();
+            if (hudSession?.hasSelf?.()) {
+              hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'));
+            } else {
+              announcer.announcePolite(
+                `${t('toast.micFallbackTitle')} — ${t('toast.micFallbackDetail')}`,
+              );
             }
           },
           onPermissionChange(state) {
@@ -1391,7 +1485,7 @@ arrivalAudioCheck?.addEventListener('toggle', () => {
 });
 
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-  void refreshAudioDevices();
+  audioDeviceMonitor.scheduleChange();
 });
 motionButton.addEventListener('click', () => {
   motion.toggle();

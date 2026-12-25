@@ -6674,6 +6674,7 @@ export function createHudSession(bridge) {
     },
     releaseHudFocus,
     showMic,
+    showToast,
     renderMicStatus,
     updateVoiceButton,
     onVoiceSpeaking(speaking) {

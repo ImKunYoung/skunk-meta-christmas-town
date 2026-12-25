@@ -1158,14 +1158,18 @@ test('createVoice stops tracks and skips worklet wiring on stale async attempts 
   }
 });
 
-test('createVoice stops active mic test and live capture with voice.disconnected on track ended and ignores stale tracks', async () => {
+test('createVoice falls back once to default mic on track ended, preserves PTT state, stops on fallback failure, and ignores stale tracks', async () => {
   const env = createVoiceTestEnv();
   const micEvents = [];
   const testEvents = [];
+  const fallbackEvents = [];
+  const sentPackets = [];
   const fakeSocket = {
     readyState: 1,
     bufferedAmount: 0,
-    send() {},
+    send(payload) {
+      sentPackets.push(payload);
+    },
   };
 
   try {
@@ -1177,15 +1181,31 @@ test('createVoice stops active mic test and live capture with voice.disconnected
       {
         onTestStateChange: (state, message, messageKey) =>
           testEvents.push({ state, message, messageKey }),
+        onMicFallback: (info) => fallbackEvents.push(info),
       },
     );
 
-    // Track ended during mic test stops the test with voice.disconnected.
+    // 1. Track ended during mic test clears selectedDeviceId and falls back once to default mic.
+    await voice.setInputDevice('mic-1');
+    assert.equal(voice.inputDeviceId, 'mic-1');
     assert.equal(await voice.startTest(), true);
     const firstTestTrack = env.createdTracks.at(-1);
+    const constraintsBeforeTestFallback = env.gumConstraints.length;
     firstTestTrack.listeners.get('ended')();
-    assert.equal(voice.testing, false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(voice.testing, true);
+    assert.equal(voice.inputDeviceId, '');
     assert.equal(firstTestTrack.readyState, 'ended');
+    assert.equal(env.gumConstraints.length, constraintsBeforeTestFallback + 1);
+    assert.equal(env.gumConstraints.at(-1).audio.deviceId, undefined);
+    assert.deepEqual(fallbackEvents.at(-1), { kind: 'test', previousDeviceId: 'mic-1' });
+
+    // Firing ended on the fallback test track must NOT retry again; it stops with voice.disconnected.
+    const fallbackTestTrack = env.createdTracks.at(-1);
+    const constraintsBeforeSecondTestEnd = env.gumConstraints.length;
+    fallbackTestTrack.listeners.get('ended')();
+    assert.equal(voice.testing, false);
+    assert.equal(env.gumConstraints.length, constraintsBeforeSecondTestEnd);
     assert.deepEqual(testEvents.at(-1), {
       state: 'off',
       message: t('voice.disconnected'),
@@ -1197,24 +1217,66 @@ test('createVoice stops active mic test and live capture with voice.disconnected
     firstTestTrack.listeners.get('ended')();
     assert.equal(voice.testing, true);
 
-    // Track ended during live capture stops capture with voice.disconnected.
+    // 2. Track ended during live capture falls back once to default mic and keeps transmission active.
+    await voice.setInputDevice('mic-1');
     await voice.toggle();
     assert.equal(voice.testing, false);
+    assert.equal(voice.inputDeviceId, 'mic-1');
     const firstCaptureTrack = env.createdTracks.at(-1);
     firstCaptureTrack.listeners.get('ended')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(firstCaptureTrack.readyState, 'ended');
+    assert.equal(voice.inputDeviceId, '');
+    assert.equal(micEvents.at(-1).state, 'on');
+    assert.deepEqual(fallbackEvents.at(-1), { kind: 'capture', previousDeviceId: 'mic-1' });
+
+    // Single-retry guard: if the fallback live track also ends, stop cleanly with voice.disconnected.
+    const fallbackCaptureTrack = env.createdTracks.at(-1);
+    const constraintsBeforeSecondLiveEnd = env.gumConstraints.length;
+    fallbackCaptureTrack.listeners.get('ended')();
+    assert.equal(env.gumConstraints.length, constraintsBeforeSecondLiveEnd);
     assert.deepEqual(micEvents.at(-1), {
       state: 'off',
       message: t('voice.disconnected'),
       messageKey: 'voice.disconnected',
     });
 
-    // Firing ended on a stale capture track does not stop a newer live capture.
+    // Firing ended on a stale capture track does not affect a newer live capture.
     await voice.toggle();
-    const secondCaptureTrack = env.createdTracks.at(-1);
+    const freshCaptureTrack = env.createdTracks.at(-1);
     firstCaptureTrack.listeners.get('ended')();
-    assert.equal(secondCaptureTrack.readyState, 'live');
+    assert.equal(freshCaptureTrack.readyState, 'live');
     assert.equal(micEvents.at(-1).state, 'on');
+
+    // 3. PTT standby is preserved across automatic mic fallback (no accidental transmission).
+    voice.setMode('ptt');
+    assert.equal(micEvents.at(-1).state, 'standby');
+    sentPackets.length = 0;
+    freshCaptureTrack.listeners.get('ended')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(micEvents.at(-1).state, 'standby');
+    assert.equal(
+      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
+      false,
+      'fallback in PTT standby must not transmit mic:true',
+    );
+
+    // 4. Disconnecting the only microphone fails cleanly with voice.noDevice and no retry loop.
+    voice.setMode('toggle');
+    await voice.toggle();
+    const onlyMicTrack = env.createdTracks.at(-1);
+    const notFound = new Error('No microphone');
+    notFound.name = 'NotFoundError';
+    env.setGetUserMediaError(notFound);
+    const constraintsBeforeNoDevice = env.gumConstraints.length;
+    onlyMicTrack.listeners.get('ended')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(env.gumConstraints.length, constraintsBeforeNoDevice + 1);
+    assert.deepEqual(micEvents.at(-1), {
+      state: 'off',
+      message: t('voice.noDevice'),
+      messageKey: 'voice.noDevice',
+    });
 
     voice.close();
   } finally {
