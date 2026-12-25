@@ -2421,3 +2421,179 @@ test('voice processing toggles default on, restart active capture and mic test, 
 
   assert.deepEqual(errors, []);
 });
+
+test('private meeting spot anchors 6.2 m voice halo, hides badge and halo in Photo Mode, and restores open rings on leave', {
+  timeout: 180_000,
+}, async (t) => {
+  const { origin, stop } = await startCityServer();
+  t.after(stop);
+  const browser = await launchBrowser({
+    fakeMediaDevice: true,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    permissions: ['microphone'],
+    viewport: { width: 1280, height: 720 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  const mic = page.locator('#mic-toggle');
+  await joinVisitor(page, {
+    origin,
+    name: 'Frida',
+    joinReadyTimeout: 60_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 30_000,
+    readyLocator: mic,
+    readyState: undefined,
+    readyTimeout: 60_000,
+  });
+
+  // Enable microphone so the 3D voice halo is active in open proximity mode.
+  await mic.dispatchEvent('click');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#mic-toggle')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo?.visible === true,
+    null,
+    { polling: 100, timeout: 30_000 },
+  );
+
+  const openBefore = await page.evaluate(() => ({
+    halo: document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo,
+    badgeHidden: Boolean(document.querySelector('#private-zone-badge')?.hidden),
+  }));
+  assert.equal(openBefore.badgeHidden, true);
+  assert.equal(openBefore.halo.mode, 'open');
+  assert.equal(openBefore.halo.innerRadius, 3);
+  assert.equal(openBefore.halo.outerRadius, 12);
+  assert.equal(openBefore.halo.outerVisible, true);
+
+  // Warp to meeting-consejo via the District Map modal.
+  async function warpToSpot(spotId) {
+    await page.locator('#map-toggle').dispatchEvent('click');
+    await page.locator('#district-map-modal').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator(`[data-pin-id="${spotId}"]`).dispatchEvent('click');
+    await page.locator('#map-detail-warp').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator('#map-detail-warp').dispatchEvent('click');
+    await page.locator('#district-map-modal').waitFor({ state: 'hidden', timeout: 20_000 });
+  }
+
+  await warpToSpot('meeting-consejo');
+  await page.waitForFunction(
+    () => {
+      const badge = document.querySelector('#private-zone-badge');
+      const halo = document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo;
+      return (
+        badge &&
+        !badge.hidden &&
+        badge.dataset.zoneId === 'meeting-consejo' &&
+        halo?.visible === true &&
+        halo?.mode === 'private-zone'
+      );
+    },
+    null,
+    { polling: 100, timeout: 30_000 },
+  );
+
+  const insideMeeting = await page.evaluate(() => {
+    const badge = document.querySelector('#private-zone-badge');
+    return {
+      halo: document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo,
+      badgeDisplay: badge ? getComputedStyle(badge).display : null,
+      badgeHidden: Boolean(badge?.hidden),
+    };
+  });
+  assert.equal(insideMeeting.badgeHidden, false);
+  assert.notEqual(insideMeeting.badgeDisplay, 'none');
+  assert.equal(insideMeeting.halo.visible, true);
+  assert.equal(insideMeeting.halo.mode, 'private-zone');
+  assert.equal(insideMeeting.halo.privateZoneId, 'meeting-consejo');
+  assert.equal(insideMeeting.halo.effectiveRadius, 6.2);
+  assert.equal(insideMeeting.halo.outerRadius, null);
+  assert.equal(insideMeeting.halo.outerVisible, false);
+  assert.equal(insideMeeting.halo.x, 154);
+  assert.equal(insideMeeting.halo.z, -61.2);
+
+  if (process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/meeting-room-normal-halo-badge.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Enter Photo Mode inside meeting-consejo -> #private-zone-badge has display: none and halo is hidden.
+  await page.locator('#audio-settings > summary').dispatchEvent('click');
+  await page.locator('#settings-photo-toggle').dispatchEvent('click');
+  await page.locator('#photo-bar').waitFor({ state: 'visible', timeout: 20_000 });
+  await page.waitForFunction(
+    () => {
+      const badge = document.querySelector('#private-zone-badge');
+      const halo = document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo;
+      return (
+        document.body.classList.contains('photo-mode') &&
+        badge &&
+        getComputedStyle(badge).display === 'none' &&
+        halo?.visible === false
+      );
+    },
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+
+  if (process.env.CAPTURE_PRIVATE_HALO_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/meeting-room-photo-mode-clean.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Exit Photo Mode -> #private-zone-badge and private-zone halo restore.
+  await page.locator('#photo-exit').dispatchEvent('click');
+  await page.waitForFunction(
+    () => {
+      const badge = document.querySelector('#private-zone-badge');
+      const halo = document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo;
+      return (
+        !document.body.classList.contains('photo-mode') &&
+        badge &&
+        getComputedStyle(badge).display !== 'none' &&
+        halo?.visible === true &&
+        halo?.mode === 'private-zone'
+      );
+    },
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+
+  // Leave meeting-consejo to an open plaza spot -> halo returns to 3 m / 12 m open rings.
+  await warpToSpot('cafe-plaza-terrace');
+  await page.waitForFunction(
+    () => {
+      const badge = document.querySelector('#private-zone-badge');
+      const halo = document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo;
+      return Boolean(badge?.hidden) && halo?.visible === true && halo?.mode === 'open';
+    },
+    null,
+    { polling: 100, timeout: 30_000 },
+  );
+
+  const openAfter = await page.evaluate(
+    () => document.querySelector('#world')?.__renderInfo?.()?.voiceRangeHalo,
+  );
+  assert.equal(openAfter.visible, true);
+  assert.equal(openAfter.mode, 'open');
+  assert.equal(openAfter.privateZoneId, null);
+  assert.equal(openAfter.innerRadius, 3);
+  assert.equal(openAfter.outerRadius, 12);
+  assert.equal(openAfter.effectiveRadius, 12);
+  assert.equal(openAfter.outerVisible, true);
+  assert.deepEqual(errors, []);
+});

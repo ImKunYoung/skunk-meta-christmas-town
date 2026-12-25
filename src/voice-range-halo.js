@@ -69,6 +69,16 @@ function createHaloLayer({ geometry, name, color, opacity, polygonOffset, render
   return { geometry, material, mesh };
 }
 
+function isValidPrivateZone(zone) {
+  return Boolean(
+    zone &&
+      Number.isFinite(zone.x) &&
+      Number.isFinite(zone.north) &&
+      Number.isFinite(zone.radius) &&
+      zone.radius > 0,
+  );
+}
+
 export function createVoiceRangeHalo() {
   const group = new THREE.Group();
   group.name = 'voice-range-halo';
@@ -130,8 +140,12 @@ export function createVoiceRangeHalo() {
     visible: false,
     standby: false,
     reducedMotion: false,
+    mode: 'open',
+    privateZoneId: null,
     innerRadius: VOICE_HALO_INNER_RADIUS,
     outerRadius: VOICE_HALO_OUTER_RADIUS,
+    effectiveRadius: VOICE_HALO_OUTER_RADIUS,
+    outerVisible: false,
     x: 0,
     y: 0,
     z: 0,
@@ -144,22 +158,37 @@ export function createVoiceRangeHalo() {
     standby = false,
     ambientTime = 0,
     reducedMotion = false,
+    privateZone = null,
   } = {}) {
+    const isPrivateZone = isValidPrivateZone(privateZone);
     const show = Boolean(visible && player);
     group.visible = show;
     if (!show) {
+      fadeZone.visible = !isPrivateZone;
+      outerRing.visible = !isPrivateZone;
       lastState = {
         ...lastState,
         visible: false,
         standby: Boolean(standby),
         reducedMotion: Boolean(reducedMotion),
+        mode: isPrivateZone ? 'private-zone' : 'open',
+        privateZoneId: isPrivateZone ? (privateZone.id ?? null) : null,
+        innerRadius: isPrivateZone ? privateZone.radius : VOICE_HALO_INNER_RADIUS,
+        outerRadius: isPrivateZone ? null : VOICE_HALO_OUTER_RADIUS,
+        effectiveRadius: isPrivateZone ? privateZone.radius : VOICE_HALO_OUTER_RADIUS,
+        outerVisible: false,
       };
       return lastState;
     }
 
-    const x = player.x;
-    const y = (player.floor ?? 0) + VOICE_HALO_FLOOR_OFFSET;
-    const z = -player.north;
+    const x = isPrivateZone ? privateZone.x : player.x;
+    const baseFloor = isPrivateZone
+      ? Number.isFinite(privateZone.floor)
+        ? privateZone.floor
+        : (player.floor ?? 0)
+      : (player.floor ?? 0);
+    const y = baseFloor + VOICE_HALO_FLOOR_OFFSET;
+    const z = -(isPrivateZone ? privateZone.north : player.north);
     group.position.set(x, y, z);
 
     const toneScale = standby ? 0.68 : 1;
@@ -171,8 +200,14 @@ export function createVoiceRangeHalo() {
       pulseOpacity = (wave - 0.5) * 0.14;
     }
 
-    innerRing.scale.set(pulseScale, pulseScale, 1);
-    innerFill.scale.set(pulseScale, pulseScale, 1);
+    const radiusScale = isPrivateZone ? privateZone.radius / VOICE_HALO_INNER_RADIUS : 1;
+    const combinedScale = radiusScale * pulseScale;
+
+    innerRing.scale.set(combinedScale, combinedScale, 1);
+    innerFill.scale.set(combinedScale, combinedScale, 1);
+    fadeZone.visible = !isPrivateZone;
+    outerRing.visible = !isPrivateZone;
+
     innerRingLayer.material.opacity = Math.min(
       0.92,
       Math.max(0.35, (0.76 + pulseOpacity) * toneScale),
@@ -188,12 +223,16 @@ export function createVoiceRangeHalo() {
       visible: true,
       standby: Boolean(standby),
       reducedMotion: Boolean(reducedMotion),
-      innerRadius: VOICE_HALO_INNER_RADIUS,
-      outerRadius: VOICE_HALO_OUTER_RADIUS,
+      mode: isPrivateZone ? 'private-zone' : 'open',
+      privateZoneId: isPrivateZone ? (privateZone.id ?? null) : null,
+      innerRadius: isPrivateZone ? privateZone.radius : VOICE_HALO_INNER_RADIUS,
+      outerRadius: isPrivateZone ? null : VOICE_HALO_OUTER_RADIUS,
+      effectiveRadius: isPrivateZone ? privateZone.radius : VOICE_HALO_OUTER_RADIUS,
+      outerVisible: !isPrivateZone,
       x,
       y,
       z,
-      innerScale: pulseScale,
+      innerScale: combinedScale,
     };
     return lastState;
   }

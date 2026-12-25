@@ -89,11 +89,11 @@ test('arrive() resyncs voice-range halo and restores Photo Mode FOV after updati
   );
   assert.ok(updatePhotoUiIdx < syncHaloIdx, 'updatePhotoUI() must run before syncVoiceRangeHalo()');
 
-  // Verify syncVoiceRangeHalo() forwards micState, photoMode, and reducedMotion to world.
+  // Verify syncVoiceRangeHalo() forwards micState, photoMode, reducedMotion, and privateZone to world.
   const syncHaloSrc = extractBlock(hudSessionSrc, 'function syncVoiceRangeHalo()');
   assert.match(
     syncHaloSrc,
-    /world\?\.setVoiceRangeHalo\?\.\(\{\s*micState,\s*photoMode,\s*reducedMotion:\s*motion\.paused,?\s*\}\)/,
+    /world\?\.setVoiceRangeHalo\?\.\(\{\s*micState,\s*photoMode,\s*reducedMotion:\s*motion\.paused,\s*privateZone:\s*privateZoneHud\.getActiveZone\(\),?\s*\}\)/,
   );
 });
 
