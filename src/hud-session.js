@@ -2629,12 +2629,7 @@ export function createHudSession(bridge) {
     setPrompt(resolved.active, resolved.index, resolved.candidates.length);
   }
 
-  function disembarkRider(dest) {
-    riding = null;
-    world?.setRiding(false);
-    manualSelectionId = null;
-    manualSelectionOrigin = null;
-    lastRideMoveHintAt = -Infinity;
+  function completePlatformArrival(dest, { mode, lineId, toastTitle, toastDetail }) {
     self.x = dest.x;
     self.north = dest.north;
     self.floor = dest.floor;
@@ -2643,7 +2638,8 @@ export function createHudSession(bridge) {
       socket.send(
         JSON.stringify({
           type: 'transit',
-          mode: 'disembark',
+          mode,
+          ...(lineId !== undefined ? { lineId } : {}),
           x: dest.x,
           north: dest.north,
           floor: dest.floor,
@@ -2651,11 +2647,21 @@ export function createHudSession(bridge) {
         }),
       );
     }
-    showToast(
-      t('toast.disembarkTitle', { station: localizeStation(dest) }),
-      t('toast.disembarkDetail'),
-    );
+    showToast(toastTitle, toastDetail);
     updatePlace();
+  }
+
+  function disembarkRider(dest) {
+    riding = null;
+    world?.setRiding(false);
+    manualSelectionId = null;
+    manualSelectionOrigin = null;
+    lastRideMoveHintAt = -Infinity;
+    completePlatformArrival(dest, {
+      mode: 'disembark',
+      toastTitle: t('toast.disembarkTitle', { station: localizeStation(dest) }),
+      toastDetail: t('toast.disembarkDetail'),
+    });
   }
 
   function warpToPlatform(dest, lineId) {
@@ -2670,28 +2676,12 @@ export function createHudSession(bridge) {
     dirty = false;
     positionDirty = false;
     lastMove = performance.now();
-    self.x = dest.x;
-    self.north = dest.north;
-    self.floor = dest.floor;
-    playBell();
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: 'transit',
-          mode: 'warp',
-          lineId,
-          x: dest.x,
-          north: dest.north,
-          floor: dest.floor,
-          angle: self.angle,
-        }),
-      );
-    }
-    showToast(
-      t('toast.platformWarpTitle', { station: localizeStation(dest) }),
-      t('toast.platformWarpDetail'),
-    );
-    updatePlace();
+    completePlatformArrival(dest, {
+      mode: 'warp',
+      lineId,
+      toastTitle: t('toast.platformWarpTitle', { station: localizeStation(dest) }),
+      toastDetail: t('toast.platformWarpDetail'),
+    });
     checkInteractions();
   }
 
@@ -7017,6 +7007,19 @@ export function createHudSession(bridge) {
     });
   }
 
+  function applyAutoWalkStep({ x: x1, north: n1, floor: nextFloor, yaw: nextYaw, moved, running }) {
+    self.x = x1;
+    self.north = n1;
+    self.floor = nextFloor;
+    world.setYaw(nextYaw);
+    self.angle = nextYaw;
+    lookController.syncAimMarker();
+    dirty = true;
+    markLocalActivity({ throttle: true });
+    positionDirty = true;
+    cocoAudio.stepMovement(moved, place, running);
+  }
+
   function walk(dt, time) {
     // Smooth scenic ride synchronization when aboard a Trolley or Cable Car!
     if (riding) {
@@ -7167,18 +7170,7 @@ export function createHudSession(bridge) {
         canStand,
         walkSpeed: WALK_SPEED,
         runSpeed: RUN_SPEED,
-        onStepMoved: ({ x: x1, north: n1, floor: nextFloor, yaw: nextYaw, moved, running }) => {
-          self.x = x1;
-          self.north = n1;
-          self.floor = nextFloor;
-          world.setYaw(nextYaw);
-          self.angle = nextYaw;
-          lookController.syncAimMarker();
-          dirty = true;
-          markLocalActivity({ throttle: true });
-          positionDirty = true;
-          cocoAudio.stepMovement(moved, place, running);
-        },
+        onStepMoved: applyAutoWalkStep,
       });
     } else if (dt && clickToMove?.isActive() && !sitting) {
       clickToMove.step({
@@ -7186,18 +7178,7 @@ export function createHudSession(bridge) {
         self,
         currentYaw: world.yaw,
         canTurn: !drag?.dragged && !world.selfieOrbit,
-        onStepMoved: ({ x: x1, north: n1, floor: nextFloor, yaw: nextYaw, moved, running }) => {
-          self.x = x1;
-          self.north = n1;
-          self.floor = nextFloor;
-          world.setYaw(nextYaw);
-          self.angle = nextYaw;
-          lookController.syncAimMarker();
-          dirty = true;
-          markLocalActivity({ throttle: true });
-          positionDirty = true;
-          cocoAudio.stepMovement(moved, place, running);
-        },
+        onStepMoved: applyAutoWalkStep,
         onArrived: () => {
           syncGroundRing();
         },
@@ -7234,6 +7215,18 @@ export function createHudSession(bridge) {
       pitchDelta: pitchDir * HOLD_PITCH_SPEED * dt * getLookSensitivity(),
     });
   }
+  function refreshHudLocationLocale() {
+    if (self) {
+      place = undefined;
+      updatePlace();
+      if (world) checkInteractions();
+    } else {
+      const start = localizeRegion('Marigold Bridge');
+      locationLabel.textContent = start.location;
+      routeName.textContent = start.caption;
+    }
+  }
+
   function applyHudLocale() {
     if (micDeviceSelect.options[0]?.value === '') {
       micDeviceSelect.options[0].textContent = t('hud.defaultMic');
@@ -7268,29 +7261,17 @@ export function createHudSession(bridge) {
     lastEtaText = '';
     if (self) {
       updatePresence({ syncMap: false });
-      place = undefined;
-      updatePlace();
-      if (world) checkInteractions();
-    } else {
-      const start = localizeRegion('Marigold Bridge');
-      locationLabel.textContent = start.location;
-      routeName.textContent = start.caption;
     }
+    refreshHudLocationLocale();
     districtMap?.refreshLocale?.();
     updateHudRoomBadge();
   }
 
   function refreshHudDistrictLocale() {
     if (self) {
-      place = undefined;
       privateZoneHud.refreshLocale();
-      updatePlace();
-      if (world) checkInteractions();
-    } else {
-      const start = localizeRegion('Marigold Bridge');
-      locationLabel.textContent = start.location;
-      routeName.textContent = start.caption;
     }
+    refreshHudLocationLocale();
     districtMap?.refreshLocale?.();
     world?.refreshLocale?.();
     updateInvitePreview();
