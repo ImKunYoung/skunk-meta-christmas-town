@@ -38,7 +38,7 @@ jobs:
         run: npm run check
       - name: Run shellcheck
         if: matrix.node-version == '24'
-        run: shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh
+        run: shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh ops/lib/ci-release-common.sh
       - name: Cache actionlint
         if: matrix.node-version == '24'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -208,6 +208,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coco-release-${{ github.sha }}
@@ -215,10 +216,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha256sum -c --strict coco-release.tgz.sha256
-          [[ $(wc -l < coco-release.tgz.sha256) -eq 1 ]]
-          read -r expected_sha256 checksum_file < coco-release.tgz.sha256
-          [[ $expected_sha256 =~ ^[0-9a-f]{64}$ && $checksum_file == 'coco-release.tgz' ]]
+          # shellcheck source=ops/lib/ci-release-common.sh
+          source ops/lib/ci-release-common.sh
+          verify_release_checksum coco-release.tgz.sha256 coco-release.tgz >/dev/null
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -255,18 +255,12 @@ jobs:
           OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          [[ $OCI_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_USER =~ ^[a-z_][a-z_0-9-]*$ ]]
           [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
-          : "${OCI_SSH_KEY:?missing deployment key}" "${OCI_KNOWN_HOSTS:?missing pinned host key}"
           release_order=$(git rev-list --count "$GITHUB_SHA")
           [[ $release_order =~ ^[1-9][0-9]*$ ]]
-          umask 077
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf -- "$ssh_dir"' EXIT
-          printf '%s\n' "$OCI_SSH_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          target="$OCI_USER@$OCI_HOST"
-          ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
+          # shellcheck source=ops/lib/ci-release-common.sh
+          source ops/lib/ci-release-common.sh
+          setup_oci_ssh
           active_release=$(ssh "${ssh_opts[@]}" "$target" bash -s <<'EOF'
           current=$(readlink "$HOME/coco/current" 2>/dev/null || true)
           printf '%s\n' "${current##*/}"
@@ -334,20 +328,11 @@ jobs:
           RELEASE_ORDER: ${{ steps.freshness.outputs.release_order }}
         run: |
           set -euo pipefail
-          [[ $OCI_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_USER =~ ^[a-z_][a-z_0-9-]*$ ]]
           [[ $RELEASE_ORDER =~ ^[1-9][0-9]*$ ]]
-          : "${OCI_SSH_KEY:?missing deployment key}" "${OCI_KNOWN_HOSTS:?missing pinned host key}"
-          sha256sum -c --strict coco-release.tgz.sha256
-          [[ $(wc -l < coco-release.tgz.sha256) -eq 1 ]]
-          read -r expected_sha256 checksum_file < coco-release.tgz.sha256
-          [[ $expected_sha256 =~ ^[0-9a-f]{64}$ && $checksum_file == 'coco-release.tgz' ]]
-          umask 077
-          ssh_dir=$(mktemp -d)
-          trap 'rm -rf -- "$ssh_dir"' EXIT
-          printf '%s\n' "$OCI_SSH_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          target="$OCI_USER@$OCI_HOST"
-          ssh_opts=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15)
+          # shellcheck source=ops/lib/ci-release-common.sh
+          source ops/lib/ci-release-common.sh
+          expected_sha256=$(verify_release_checksum coco-release.tgz.sha256 coco-release.tgz)
+          setup_oci_ssh
           upload_ssh=("${ssh_opts[@]}" "$target" "umask 077; cat > \"\$HOME/.coco-${GITHUB_SHA}.tgz\"")
           deploy_ssh=("${ssh_opts[@]}" "$target" "bash -s -- ${GITHUB_SHA} ${expected_sha256} ${RELEASE_ORDER}")
           ssh "${upload_ssh[@]}" < coco-release.tgz
