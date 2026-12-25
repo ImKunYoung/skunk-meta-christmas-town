@@ -423,12 +423,7 @@ export function hasLocaleMessages(locale = currentLocale, scope = 'all') {
 
 function extractMessageTable(mod) {
   return (
-    mod?.MESSAGES_EN_HUD ??
-    mod?.MESSAGES_KO_STARTUP ??
-    mod?.MESSAGES_KO_HUD ??
-    mod?.MESSAGES_KO ??
-    mod?.default ??
-    mod
+    mod?.MESSAGES_EN_HUD ?? mod?.MESSAGES_KO_STARTUP ?? mod?.MESSAGES_KO_HUD ?? mod?.default ?? mod
   );
 }
 
