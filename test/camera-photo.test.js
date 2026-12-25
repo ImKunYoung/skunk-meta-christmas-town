@@ -323,7 +323,7 @@ test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with 
   );
   assert.match(
     photoCss,
-    /\.photo-zoom-slider\s*\{[^}]*height:\s*44px/,
+    /\.photo-zoom-slider\s*\{[^}]*height:\s*(?:44px|var\(--touch-min\))/,
     '.photo-zoom-slider must have a 44px vertical touch target',
   );
   assert.match(

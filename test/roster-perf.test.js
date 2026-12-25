@@ -8,8 +8,11 @@ import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,
   applySinglePeerQuietUpdate,
+  countVoiceRangePeers,
+  createChatScopeRenderState,
   createRosterFilterState,
   resetRosterFilterState,
+  syncChatScopeControls,
   syncRosterRowRange,
   syncRosterRowVoiceState,
 } from '../src/roster-perf.js';
@@ -1063,4 +1066,221 @@ test('syncRosterRowVoiceState and syncRosterRowRange isolate meeting-spot partic
   assert.equal(outVoice.outOfRangeSpeaking, true);
   assert.equal(outRange.tier, 'out');
   assert.equal(outRow.item._rawDataset.voiceRange, 'out');
+});
+
+test('syncChatScopeControls skips redundant DOM writes on unchanged ticks, guards hidden chat, and refreshes on count, scope, DM, private zone, or locale changes', () => {
+  setLocale('en');
+  const stats = { reads: 0, writes: 0 };
+  const chatScopeBar = createTrackedElement('div', stats);
+  const chatScopeRoomBtn = createTrackedElement('button', stats);
+  const chatScopeNearbyBtn = createTrackedElement('button', stats);
+  const state = createChatScopeRenderState();
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  let tCalls = 0;
+  const countedT = (key, vars) => {
+    tCalls += 1;
+    return realT(key, vars);
+  };
+
+  let countGetterCalls = 0;
+  const run = (overrides = {}) =>
+    syncChatScopeControls({
+      state,
+      chatBodyHidden: false,
+      chatScopeBar,
+      chatScopeRoomBtn,
+      chatScopeNearbyBtn,
+      dmActive: false,
+      isNearby: false,
+      nearbyCount: 2,
+      privateZone: null,
+      localizeSpot: (spot) => ({ name: spot.name }),
+      locale: 'en:1:1',
+      t: countedT,
+      silentMetres: 26,
+      ...overrides,
+    });
+
+  // Initial render writes hidden, 2x aria-pressed, 2x textContent, and nearby aria-label (6 writes).
+  assert.equal(run(), true);
+  assert.equal(stats.writes, 6);
+  assert.equal(chatScopeBar._rawHidden(), false);
+  assert.equal(chatScopeRoomBtn._rawAttrs.get('aria-pressed'), 'true');
+  assert.equal(chatScopeNearbyBtn._rawAttrs.get('aria-pressed'), 'false');
+  assert.equal(chatScopeRoomBtn.textContent, realT('chat.scopeRoom'));
+  assert.equal(chatScopeNearbyBtn.textContent, realT('chat.scopeNearby', { count: 2 }));
+  assert.equal(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label'),
+    realT('chat.scopeNearbyAria', { count: 2, metres: 26 }),
+  );
+
+  // Unchanged steady-state movement ticks perform 0 DOM writes and 0 t() calls.
+  stats.writes = 0;
+  tCalls = 0;
+  for (let i = 0; i < 22; i++) {
+    assert.equal(run(), false);
+  }
+  assert.equal(stats.writes, 0, 'unchanged ticks must perform 0 DOM writes');
+  assert.equal(tCalls, 0, 'unchanged ticks must perform 0 t() calls');
+
+  // Count-only change writes only nearby textContent and aria-label (2 writes).
+  stats.writes = 0;
+  tCalls = 0;
+  assert.equal(run({ nearbyCount: 3 }), true);
+  assert.equal(stats.writes, 2);
+  assert.equal(chatScopeNearbyBtn.textContent, realT('chat.scopeNearby', { count: 3 }));
+  assert.equal(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label'),
+    realT('chat.scopeNearbyAria', { count: 3, metres: 26 }),
+  );
+
+  // Scope-only toggle writes only aria-pressed on both buttons (2 writes, 0 t() calls).
+  stats.writes = 0;
+  tCalls = 0;
+  assert.equal(run({ nearbyCount: 3, isNearby: true }), true);
+  assert.equal(stats.writes, 2);
+  assert.equal(tCalls, 0);
+  assert.equal(chatScopeRoomBtn._rawAttrs.get('aria-pressed'), 'false');
+  assert.equal(chatScopeNearbyBtn._rawAttrs.get('aria-pressed'), 'true');
+
+  // DM-only toggle writes only chatScopeBar.hidden (1 write, 0 t() calls).
+  stats.writes = 0;
+  tCalls = 0;
+  assert.equal(run({ nearbyCount: 3, isNearby: true, dmActive: true }), true);
+  assert.equal(stats.writes, 1);
+  assert.equal(tCalls, 0);
+  assert.equal(chatScopeBar._rawHidden(), true);
+
+  // Entering a private zone updates nearby button text and aria-label to private zone copy.
+  stats.writes = 0;
+  tCalls = 0;
+  assert.equal(
+    run({ nearbyCount: 3, isNearby: true, dmActive: false, privateZone: consejo }),
+    true,
+  );
+  assert.equal(stats.writes, 3); // chatScopeBar.hidden + textContent + aria-label
+  assert.equal(chatScopeNearbyBtn.textContent, realT('chat.scopePrivate', { count: 3 }));
+  assert.equal(
+    chatScopeNearbyBtn._rawAttrs.get('aria-label'),
+    realT('chat.scopePrivateAria', { count: 3, name: consejo.name }),
+  );
+
+  // Locale change refreshes room label and nearby/private labels.
+  stats.writes = 0;
+  tCalls = 0;
+  setLocale('ko');
+  assert.equal(
+    run({
+      nearbyCount: 3,
+      isNearby: true,
+      dmActive: false,
+      privateZone: consejo,
+      locale: 'ko:1:1',
+    }),
+    true,
+  );
+  assert.equal(stats.writes, 3); // room textContent + nearby textContent + nearby aria-label
+  assert.equal(chatScopeRoomBtn.textContent, realT('chat.scopeRoom'));
+  setLocale('en');
+
+  // While chat is hidden, calls perform 0 DOM writes, 0 t() calls, and skip lazy count evaluation.
+  stats.writes = 0;
+  tCalls = 0;
+  countGetterCalls = 0;
+  assert.equal(
+    run({
+      chatBodyHidden: true,
+      nearbyCount: () => {
+        countGetterCalls += 1;
+        return 7;
+      },
+      locale: 'en:1:1',
+      privateZone: null,
+    }),
+    false,
+  );
+  assert.equal(stats.writes, 0, 'hidden chat must skip DOM writes');
+  assert.equal(tCalls, 0, 'hidden chat must skip t() calls');
+  assert.equal(countGetterCalls, 0, 'hidden chat must skip lazy count getter');
+
+  // Reopening chat immediately flushes changes that happened while hidden.
+  stats.writes = 0;
+  assert.equal(
+    run({
+      chatBodyHidden: false,
+      nearbyCount: 7,
+      isNearby: true,
+      dmActive: false,
+      privateZone: null,
+      locale: 'en:1:1',
+    }),
+    true,
+  );
+  assert.equal(stats.writes, 3);
+  assert.equal(chatScopeNearbyBtn.textContent, realT('chat.scopeNearby', { count: 7 }));
+});
+
+test('countVoiceRangePeers computes inRangeCount and nearbyChatCount in a single scan with blocked and quiet filtering', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  const nearActive = { id: 'p1', x: 2, north: 0, floor: 0, quietMode: false };
+  const nearQuiet = { id: 'p2', x: 3, north: 0, floor: 0, quietMode: true };
+  const nearBlocked = { id: 'p3', x: 1, north: 0, floor: 0, quietMode: false };
+  const farActive = { id: 'p4', x: 60, north: 0, floor: 0, quietMode: false };
+
+  let valuesCalls = 0;
+  const peerList = [nearActive, nearQuiet, nearBlocked, farActive];
+  const others = {
+    values() {
+      valuesCalls += 1;
+      return peerList.values();
+    },
+  };
+  const blockedPeers = new Set(['p3']);
+
+  const counts = countVoiceRangePeers(self, others, { blockedPeers });
+  assert.equal(valuesCalls, 1, 'countVoiceRangePeers must scan others exactly once');
+  assert.deepEqual(counts, { inRangeCount: 2, nearbyChatCount: 1 });
+});
+
+test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voice range counts across callers', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8').replace(
+    /^ {2}/gm,
+    '',
+  );
+
+  const renderScopeFn = hudSrc.match(
+    /function renderChatScope\(\{ nearbyCount = undefined \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(
+    renderScopeFn,
+    'expected renderChatScope({ nearbyCount = undefined } = {}) in src/hud-session.js',
+  );
+  assert.match(renderScopeFn[1], /if\s*\(!chatScopeBar \|\| chatBody\?\.hidden\)\s*return;/);
+  assert.match(renderScopeFn[1], /syncChatScopeControls\(/);
+  assert.match(renderScopeFn[1], /locale:\s*getRosterLocaleKey\(\)/);
+
+  const refreshFn = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
+  assert.match(refreshFn[1], /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/);
+  assert.match(refreshFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.doesNotMatch(refreshFn[1], /renderChatScope\(\)/);
+
+  const updatePresenceFn = hudSrc.match(
+    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(updatePresenceFn, 'expected updatePresence in src/hud-session.js');
+  assert.match(updatePresenceFn[1], /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.doesNotMatch(updatePresenceFn[1], /renderChatScope\(\)/);
+
+  const blockFn = hudSrc.match(/function setPeerBlocked\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(blockFn, 'expected setPeerBlocked in src/hud-session.js');
+  assert.match(blockFn[1], /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers\s*\}\)/);
+  assert.match(blockFn[1], /renderChatScope\(\{\s*nearbyCount:\s*counts\.nearbyChatCount\s*\}\)/);
+  assert.match(
+    blockFn[1],
+    /renderMicStatus\(\{\s*announce:\s*false,\s*inRangeCount:\s*counts\.inRangeCount\s*\}\)/,
+  );
+  assert.doesNotMatch(blockFn[1], /renderChatScope\(\)/);
 });
