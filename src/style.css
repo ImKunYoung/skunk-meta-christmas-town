@@ -170,7 +170,6 @@ svg { width: 1em; height: 1em; flex: none; display: block; }
   position: relative; z-index: 2; align-self: stretch; gap: 7px;
 }
 .entry { width: min(100%, 29.125rem); margin-block: auto; padding-bottom: 0.5rem; }
-.entry-head { justify-content: space-between; gap: 12px; }
 .entry-seal {
   height: 46px; width: 46px; display: grid; place-items: center; border-radius: 50%;
   border: 1px solid #eab78483; background: #f4b67517; color: var(--gold); box-shadow: inset 0 0 0 3px #23172e;
@@ -266,7 +265,7 @@ html[lang="ko"] .room-overflow-notice { word-break: keep-all; }
 .room-slug-hint { margin: 0; font-size: 0.6875rem; line-height: 1.35; color: #b8a6be; }
 .room-slug-error { margin: 0; font-size: 0.72rem; color: #ffb9a8; }
 .entry-audio-check {
-  margin: 0 0 12px; padding: 9px 12px;
+  margin: 0; padding: 9px 12px;
   border-radius: 10px; border: 1px solid var(--edge);
   background: #170f25; box-shadow: 0 6px 20px #0b061d52;
 }
@@ -345,7 +344,7 @@ html[lang="ko"] .room-overflow-notice { word-break: keep-all; }
 .entry-field button:hover:not(:disabled) { background: #ffca88; }
 .entry-field button svg { width: 1.125rem; height: 1.125rem; flex: none; }
 input::placeholder { color: #a993aa; opacity: 1; }
-.entry-loading { margin-top: 10px; }
+.entry-loading { margin: 10px 0 12px; }
 .entry-status-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   font-size: 0.75rem; min-height: 1.4em;
@@ -2387,11 +2386,31 @@ body.in-world .webgl-notice { top: 76px; }
   .presence { flex-wrap: wrap; gap: var(--touch-gap); }
   .hud-room-switcher:not([open]) { display: none; }
 }
-@media (max-height: 560px) {
-  #entry-title { font-size: clamp(2.75rem, 2.5rem + 3vw, 4.25rem); }
+@media (max-width: 420px), (max-height: 640px) {
+  .arrival {
+    gap: 0.35rem;
+    padding: 10px clamp(14px, 5vw, 20px) 12px;
+  }
+  .arrival-controls { justify-content: space-between; }
+  .entry { margin-block: 4px auto; padding-bottom: 0.25rem; }
   .entry-seal { display: none; }
-  .entry-eyebrow { margin-top: 0; }
-  .entry-copy { margin-bottom: 13px; }
+  .entry-eyebrow { margin: 2px 0 4px; }
+  #entry-title {
+    font-size: clamp(2rem, 1.75rem + 2.4vw, 2.5rem);
+    line-height: 1;
+  }
+  html[lang="ko"] #entry-title {
+    font-size: clamp(1.9rem, 1.65rem + 2.2vw, 2.35rem);
+    line-height: 1.08;
+    word-break: keep-all;
+  }
+  .entry-tagline { margin: 6px 0 4px; font-size: 0.95rem; line-height: 1.25; }
+  .entry-invite { margin: 6px 0 8px; padding: 6px 10px; }
+  .entry-copy { font-size: 0.8rem; line-height: 1.4; margin: 0 0 10px; }
+  .entry form label { margin-bottom: 5px; }
+  .entry-loading { margin: 8px 0 10px; }
+  .entry-room { margin: 0 0 8px; padding: 8px 10px; gap: 4px; }
+  .entry-audio-check { padding: 8px 10px; }
 }
 html[data-motion="paused"] { scroll-behavior: auto; }
 html[data-motion="paused"] *,

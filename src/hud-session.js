@@ -4932,7 +4932,7 @@ export function createHudSession(bridge) {
     world.clear();
     updateCameraUI();
     updatePhotoUI();
-    arrivalControls.append(motionButton);
+    arrivalControls.prepend(motionButton);
     hud.hidden = true;
     arrival.hidden = false;
     document.body.classList.remove('in-world');
