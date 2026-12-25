@@ -313,8 +313,15 @@ test('CSS hardens .search-field-input border contrast and .search-field-clear ta
 test('refreshRosterAreas filters without emitting duplicate polite announcements', () => {
   const refreshMatch = hudSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(refreshMatch, 'expected refreshRosterAreas in src/hud-session.js');
-  assert.match(refreshMatch[1], /applyRosterFilter\(\)/);
+  assert.match(refreshMatch[1], /syncRosterVoiceRangeSnapshot\(/);
   assert.doesNotMatch(refreshMatch[1], /announcePolite/);
+
+  const syncSnapshotMatch = hudSrc.match(
+    /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(syncSnapshotMatch, 'expected syncRosterVoiceRangeSnapshot in src/hud-session.js');
+  assert.match(syncSnapshotMatch[1], /applyRosterFilter\(\)/);
+  assert.doesNotMatch(syncSnapshotMatch[1], /announcePolite/);
 
   const filterMatch = hudSrc.match(/function applyRosterFilter\(\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(filterMatch, 'expected applyRosterFilter in src/hud-session.js');
