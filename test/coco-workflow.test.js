@@ -52,6 +52,14 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   );
 });
 
+function extractStepBlocks(jobBlock) {
+  const stepsMarker = '\n    steps:\n';
+  const stepsIndex = jobBlock.indexOf(stepsMarker);
+  assert.notEqual(stepsIndex, -1, 'Expected steps section in job');
+  const stepsBody = jobBlock.slice(stepsIndex + stepsMarker.length);
+  return stepsBody.split(/\n(?= {6}- )/);
+}
+
 test('dependabot.yml monitors github-actions and npm, and coco.yml runs a production npm audit', async () => {
   const [dependabot, workflow] = await Promise.all([
     readFile(dependabotPath, 'utf8'),
@@ -69,6 +77,58 @@ test('dependabot.yml monitors github-actions and npm, and coco.yml runs a produc
     verifyJob,
     /- name: Audit production dependencies\n\s+if: matrix\.node-version == '24'\n\s+run: npm audit --omit=dev --audit-level=high/,
   );
+});
+
+test('coco.yml gates static checks to Node 24, caches actionlint, and keeps build and test ungated', async () => {
+  const workflow = await readFile(cocoWorkflowPath, 'utf8');
+  const verifyJob = extractJobBlock(workflow, 'verify');
+  const steps = extractStepBlocks(verifyJob);
+  const node24Guard = /^\s+if: matrix\.node-version == '24'$/m;
+
+  const checkStep = steps.find((step) => /\brun: npm run check\b/.test(step));
+  assert.ok(checkStep, 'Expected npm run check step in verify job');
+  assert.match(checkStep, /- name: /);
+  assert.match(checkStep, node24Guard);
+
+  const shellcheckStep = steps.find((step) =>
+    /run: shellcheck ops\/deploy-oci\.sh ops\/check-github-protection\.sh ops\/apply-github-protection\.sh/.test(
+      step,
+    ),
+  );
+  assert.ok(shellcheckStep, 'Expected shellcheck step in verify job');
+  assert.match(shellcheckStep, /- name: /);
+  assert.match(shellcheckStep, node24Guard);
+
+  const cacheActionlintIndex = steps.findIndex((step) =>
+    /uses: actions\/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0/.test(step),
+  );
+  assert.notEqual(cacheActionlintIndex, -1, 'Expected actionlint cache step in verify job');
+  const cacheActionlintStep = steps[cacheActionlintIndex];
+  assert.match(cacheActionlintStep, /- name: /);
+  assert.match(cacheActionlintStep, node24Guard);
+  assert.match(cacheActionlintStep, /^\s+path: ~\/\.cache\/actionlint$/m);
+  assert.match(cacheActionlintStep, /^\s+key: actionlint-\$\{\{ runner\.os \}\}-1\.7\.12$/m);
+
+  const runActionlintIndex = steps.findIndex((step) => /- name: Run actionlint\b/.test(step));
+  assert.notEqual(runActionlintIndex, -1, 'Expected Run actionlint step in verify job');
+  assert.ok(
+    cacheActionlintIndex < runActionlintIndex,
+    'Expected actionlint cache step to run before Run actionlint',
+  );
+  const runActionlintStep = steps[runActionlintIndex];
+  assert.match(runActionlintStep, node24Guard);
+  assert.match(runActionlintStep, /cache_dir="\$\{HOME\}\/\.cache\/actionlint"/);
+  assert.match(runActionlintStep, /ACTIONLINT_SHA256=/);
+  assert.match(runActionlintStep, /sha256sum -c --strict -/);
+  assert.match(runActionlintStep, /tar -xzf "\$archive" -C "\$cache_dir" actionlint/);
+
+  const buildStep = steps.find((step) => /\brun: npm run build\b/.test(step));
+  assert.ok(buildStep, 'Expected npm run build step in verify job');
+  assert.doesNotMatch(buildStep, /^\s+if:/m);
+
+  const testStep = steps.find((step) => /\brun: npm test\b/.test(step));
+  assert.ok(testStep, 'Expected npm test step in verify job');
+  assert.doesNotMatch(testStep, /^\s+if:/m);
 });
 
 test('coco.yml restricts package and attest jobs to refs/heads/main for push and workflow_dispatch', async () => {
