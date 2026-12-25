@@ -283,6 +283,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   });
   await page.waitForFunction(
     () =>
+      document.getElementById('hud') &&
       !document.getElementById('hud').hidden &&
       document.getElementById('voice-toggle')?.getAttribute('aria-pressed') === 'true',
     null,
@@ -1281,7 +1282,10 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     readyLocator: null,
   });
   await page.waitForFunction(
-    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    () =>
+      document.getElementById('hud') &&
+      !document.getElementById('hud').hidden &&
+      Boolean(document.getElementById('mic-toggle')),
     null,
     { timeout: 15_000 },
   );
@@ -1494,7 +1498,10 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
     readyLocator: null,
   });
   await page.waitForFunction(
-    () => !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-toggle')),
+    () =>
+      document.getElementById('hud') &&
+      !document.getElementById('hud').hidden &&
+      Boolean(document.getElementById('mic-toggle')),
     null,
     { timeout: 25_000 },
   );
@@ -1934,7 +1941,9 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
   });
   await page.waitForFunction(
     () =>
-      !document.getElementById('hud').hidden && Boolean(document.getElementById('mic-test-toggle')),
+      document.getElementById('hud') &&
+      !document.getElementById('hud').hidden &&
+      Boolean(document.getElementById('mic-test-toggle')),
     null,
     { timeout: 15_000 },
   );
@@ -2134,6 +2143,7 @@ test('remote voices route through per-peer HRTF PannerNode, track peer movement,
   });
   await page.waitForFunction(
     () =>
+      document.getElementById('hud') &&
       !document.getElementById('hud').hidden &&
       document.getElementById('voice-toggle')?.getAttribute('aria-pressed') === 'true',
     null,
@@ -2242,6 +2252,7 @@ test('voice processing toggles default on, restart active capture and mic test, 
     });
     await page.waitForFunction(
       () =>
+        document.getElementById('hud') &&
         !document.getElementById('hud').hidden &&
         document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
       null,
