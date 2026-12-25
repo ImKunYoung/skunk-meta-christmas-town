@@ -2161,6 +2161,181 @@ body.in-world .webgl-notice { top: 76px; }
   .audio-settings summary { padding: 0 6px; }
   #leave { padding: 0 6px; }
 }
+@media (pointer: coarse) and (max-width: 420px) {
+  .emote-bar {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    justify-self: center;
+    align-self: end;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px 6px;
+    gap: var(--touch-gap);
+  }
+  .touch-controls {
+    grid-row: 4;
+    grid-column: 1;
+  }
+  .side-panels {
+    grid-row: 4;
+    grid-column: 2;
+    max-height: max(44px, calc(100dvh - 180px));
+  }
+  #hud[data-touch-mode="pad"] .side-panels {
+    max-height: max(44px, calc(100dvh - 436px));
+  }
+  .solo-welcome-banner {
+    padding: 8px 10px 6px;
+    gap: 6px;
+  }
+  .solo-welcome-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .solo-welcome-actions .solo-btn-primary,
+  .solo-welcome-actions .solo-btn-secondary {
+    flex: 1 1 0;
+    min-width: var(--touch-min);
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .chat {
+    width: 100%;
+    padding: 0 8px;
+  }
+  .chat header {
+    gap: 4px;
+  }
+  .chat h2 {
+    min-width: 0;
+    gap: 5px;
+    overflow: hidden;
+  }
+  .chat h2 > span:first-of-type {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #hud:not([data-chat-open="true"]) #chat-alert-toggle {
+    display: none;
+  }
+  #hud[data-chat-open="true"] #route-card,
+  #hud[data-chat-open="true"] #emote-bar,
+  #hud[data-chat-open="true"] .touch-controls,
+  #hud[data-chat-open="true"] .nav-pad {
+    display: none;
+  }
+  #hud[data-chat-open="true"] .side-panels {
+    grid-row: 3 / -1;
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    align-self: end;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 96px);
+    overflow: visible;
+    z-index: 6;
+  }
+  #hud[data-chat-open="true"] .chat {
+    width: 100%;
+    max-width: 100%;
+    padding: 0 10px 10px;
+    border-radius: 16px;
+    background: #1a1324f2;
+    border-color: #ffffff24;
+    box-shadow: 0 8px 32px #0000007a;
+  }
+  #hud[data-chat-open="true"] .chat header {
+    padding: 6px 2px 6px;
+    border-bottom: 1px solid #ffffff1a;
+    margin-bottom: 8px;
+  }
+  #hud[data-chat-open="true"] .chat h2 {
+    font-size: 14px;
+    gap: 8px;
+  }
+  #hud[data-chat-open="true"] #chat-body {
+    display: flex;
+    flex-direction: column;
+  }
+  #hud[data-chat-open="true"] #chat-body[hidden] {
+    display: none;
+  }
+  #hud[data-chat-open="true"] .chat-scope {
+    order: -1;
+    flex-wrap: nowrap;
+    padding: 3px;
+    margin-bottom: 8px;
+    border-radius: 999px;
+    background: #120c1d;
+    border: 1px solid #ffffff1c;
+    gap: 6px;
+  }
+  #hud[data-chat-open="true"] .chat-scope-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: var(--touch-min);
+    padding: 8px 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-color: transparent;
+    background: transparent;
+  }
+  #hud[data-chat-open="true"] .chat-scope-btn[aria-pressed="true"] {
+    background: #2a1f38;
+    border-color: #d4a359;
+    color: #fff1d0;
+  }
+  #hud[data-chat-open="true"] .chat-scope-btn[data-chat-scope="nearby"][aria-pressed="true"] {
+    background: #0f2f36;
+    border-color: #4ad8c8;
+    color: #9cf5eb;
+  }
+  #hud[data-chat-open="true"] #chat-log {
+    height: min(148px, 26dvh);
+  }
+  #hud[data-chat-open="true"] #chat-form {
+    display: flex;
+    align-items: center;
+    gap: var(--touch-gap);
+    padding-top: 8px;
+    border-top: 1px solid #ffffff1a;
+  }
+  #hud[data-chat-open="true"] #chat-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: var(--touch-min);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  #hud[data-chat-open="true"] #chat-form > button {
+    flex: none;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    border-radius: 10px;
+    padding: 0;
+  }
+  #hud[data-chat-open="true"] .chat-emoji-popover {
+    right: 0;
+    left: auto;
+    bottom: calc(100% + 6px);
+    max-width: 100%;
+  }
+  #hud[data-chat-open="true"] .chat-mention-popover {
+    left: 0;
+    right: 0;
+    max-width: 100%;
+  }
+}
 @media (pointer: coarse) and (max-width: 380px) {
   #hud { --touch-inset: 6px; }
   .brand { padding: 2px; }
