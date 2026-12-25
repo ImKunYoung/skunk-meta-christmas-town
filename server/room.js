@@ -72,6 +72,7 @@ const MOVE_BACKLOG = 16 * 1024;
 const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
+const VOICE_LISTENER_OPTIONS = { maxBacklog: VOICE_BACKLOG };
 const MAX_ROOMS = 8;
 const ROOM_CAPACITY = spawns.length;
 const MAX_CONNECTIONS = ROOM_CAPACITY * MAX_ROOMS + 32;
@@ -172,6 +173,16 @@ function decrement(map, key) {
   const next = (map.get(key) ?? 0) - 1;
   if (next > 0) map.set(key, next);
   else map.delete(key);
+}
+
+function isPeerAvailableTo(targetPeer, senderId) {
+  return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
+}
+
+function meetingSpotDistance(player, spot) {
+  if (Math.abs(player.floor - spot.floor) > MEETING_SPOT_FLOOR_TOLERANCE) return null;
+  const distance = Math.hypot(player.x - spot.x, player.north - spot.north);
+  return distance <= spot.radius ? distance : null;
 }
 
 export function attachRoom(http, publicOrigin, options = {}) {
@@ -604,31 +615,25 @@ export function attachRoom(http, publicOrigin, options = {}) {
       return null;
     }
 
-    function clearPeerTyping(socket, peer) {
-      if (!peer.typing) return;
-      const prevTo = peer.typingTo;
-      peer.typing = false;
-      peer.typingTo = null;
-      if (prevTo) {
-        const target = findPeerById(prevTo);
+    function sendTypingUpdate(socket, peer, typing, target = null) {
+      if (target) {
         if (
-          target &&
-          target.socket.readyState === WebSocket.OPEN &&
-          !target.peer.player.quietMode &&
-          !target.peer.blockedIds.has(peer.player.id)
+          target.socket.readyState !== WebSocket.OPEN ||
+          !isPeerAvailableTo(target.peer, peer.player.id)
         ) {
-          send(
-            target.socket,
-            JSON.stringify({
-              type: 'typing',
-              id: peer.player.id,
-              name: peer.player.name,
-              typing: false,
-              dm: true,
-              to: target.peer.player.id,
-            }),
-          );
+          return;
         }
+        send(
+          target.socket,
+          JSON.stringify({
+            type: 'typing',
+            id: peer.player.id,
+            name: peer.player.name,
+            typing,
+            dm: true,
+            to: target.peer.player.id,
+          }),
+        );
         return;
       }
       broadcast(
@@ -636,10 +641,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
           type: 'typing',
           id: peer.player.id,
           name: peer.player.name,
-          typing: false,
+          typing,
         },
         socket,
       );
+    }
+
+    function clearPeerTyping(socket, peer) {
+      if (!peer.typing) return;
+      const prevTo = peer.typingTo;
+      peer.typing = false;
+      peer.typingTo = null;
+      if (prevTo) {
+        const target = findPeerById(prevTo);
+        if (target) sendTypingUpdate(socket, peer, false, target);
+        return;
+      }
+      sendTypingUpdate(socket, peer, false);
+    }
+
+    function forEachNearbyListener(socket, peer, callback, { maxBacklog = Infinity } = {}) {
+      for (const [target, listener] of players) {
+        if (
+          target === socket ||
+          target.readyState !== WebSocket.OPEN ||
+          target.bufferedAmount >= maxBacklog ||
+          !isPeerAvailableTo(listener, peer.player.id)
+        ) {
+          continue;
+        }
+        const volume = voiceVolume(
+          peer.player,
+          listener.player,
+          peer.player.floor - listener.player.floor,
+        );
+        if (volume <= 0) continue;
+        callback(target, listener, volume);
+      }
     }
 
     function remove(socket, { explicitLeave = false } = {}) {
@@ -1009,18 +1047,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
           sendTeleportRejected(socket, 'self_target');
           return;
         }
-        let targetPeer = null;
-        for (const candidate of players.values()) {
-          if (candidate.player.id === message.playerId) {
-            targetPeer = candidate;
-            break;
-          }
-        }
-        if (!targetPeer) {
+        const targetEntry = findPeerById(message.playerId);
+        if (!targetEntry) {
           sendTeleportRejected(socket, 'player_not_found');
           return;
         }
-        if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
+        const targetPeer = targetEntry.peer;
+        if (!isPeerAvailableTo(targetPeer, peer.player.id)) {
           sendTeleportRejected(socket, 'target_unavailable');
           return;
         }
@@ -1101,43 +1134,27 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!consumeToken(peer.rateLimits.voice)) return;
 
       let fullFrame = null;
-      for (const [target, listener] of players) {
-        if (
-          target === socket ||
-          target.readyState !== WebSocket.OPEN ||
-          target.bufferedAmount >= VOICE_BACKLOG ||
-          listener.player.quietMode ||
-          listener.blockedIds.has(peer.player.id)
-        )
-          continue;
-        const volume = voiceVolume(
-          peer.player,
-          listener.player,
-          peer.player.floor - listener.player.floor,
-        );
-        if (!volume) continue;
-        if (volume === 255) {
-          if (!fullFrame) {
-            fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-            peer.idBytes.copy(fullFrame, 0);
-            fullFrame[VOICE_ID_BYTES] = 255;
-            data.copy(fullFrame, VOICE_HEADER_BYTES);
+      forEachNearbyListener(
+        socket,
+        peer,
+        (target, _listener, volume) => {
+          if (volume === 255) {
+            if (!fullFrame) {
+              fullFrame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+              peer.idBytes.copy(fullFrame, 0);
+              fullFrame[VOICE_ID_BYTES] = 255;
+              data.copy(fullFrame, VOICE_HEADER_BYTES);
+            }
+            target.send(fullFrame);
+            return;
           }
-          target.send(fullFrame);
-          continue;
-        }
-        const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
-        peer.idBytes.copy(frame, 0);
-        frame[VOICE_ID_BYTES] = volume;
-        data.copy(frame, VOICE_HEADER_BYTES);
-        target.send(frame);
-      }
-    }
-
-    function isNearMeetingSpot(player, spot) {
-      return (
-        Math.hypot(player.x - spot.x, player.north - spot.north) <= spot.radius &&
-        Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
+          const frame = Buffer.allocUnsafe(VOICE_HEADER_BYTES + VOICE_SAMPLES);
+          peer.idBytes.copy(frame, 0);
+          frame[VOICE_ID_BYTES] = volume;
+          data.copy(frame, VOICE_HEADER_BYTES);
+          target.send(frame);
+        },
+        VOICE_LISTENER_OPTIONS,
       );
     }
 
@@ -1146,20 +1163,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (typeof requestedSpotId !== 'string' || !requestedSpotId) return null;
         const spot = SPOTS_BY_ID.get(requestedSpotId);
         if (spot?.kind !== 'meeting') return null;
-        return isNearMeetingSpot(player, spot) ? spot : null;
+        return meetingSpotDistance(player, spot) !== null ? spot : null;
       }
       let closest = null;
       let closestDist = Infinity;
       for (const spot of MEETING_SPOTS) {
-        const d = Math.hypot(player.x - spot.x, player.north - spot.north);
-        if (
-          d <= spot.radius &&
-          Math.abs(player.floor - spot.floor) <= MEETING_SPOT_FLOOR_TOLERANCE
-        ) {
-          if (d < closestDist) {
-            closestDist = d;
-            closest = spot;
-          }
+        const distance = meetingSpotDistance(player, spot);
+        if (distance !== null && distance < closestDist) {
+          closestDist = distance;
+          closest = spot;
         }
       }
       return closest;
@@ -1278,18 +1290,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const hasTarget = message.to !== undefined && message.to !== null && message.to !== '';
         if (hasTarget) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
-          let targetSocket = null;
-          let targetPeer = null;
-          if (targetId && targetId !== peer.player.id) {
-            for (const [candidateSocket, candidatePeer] of players) {
-              if (candidatePeer.player.id === targetId) {
-                targetSocket = candidateSocket;
-                targetPeer = candidatePeer;
-                break;
-              }
-            }
-          }
-          if (!targetSocket || !targetPeer || targetSocket.readyState !== WebSocket.OPEN) {
+          const target = targetId && targetId !== peer.player.id ? findPeerById(targetId) : null;
+          if (!target || target.socket.readyState !== WebSocket.OPEN) {
             send(
               socket,
               JSON.stringify({
@@ -1300,7 +1302,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
-          if (targetPeer.player.quietMode || targetPeer.blockedIds.has(peer.player.id)) {
+          if (!isPeerAvailableTo(target.peer, peer.player.id)) {
             send(
               socket,
               JSON.stringify({
@@ -1321,11 +1323,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
             text: line,
             ts: Date.now(),
             dm: true,
-            to: targetPeer.player.id,
-            toName: targetPeer.player.name,
+            to: target.peer.player.id,
+            toName: target.peer.player.name,
           });
           send(socket, payload);
-          send(targetSocket, payload);
+          send(target.socket, payload);
           return;
         }
         peer.chatAt = now;
@@ -1341,21 +1343,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         if (scope === 'nearby') {
           const payload = JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' });
           send(socket, payload);
-          for (const [target, listener] of players) {
-            if (
-              target === socket ||
-              target.readyState !== WebSocket.OPEN ||
-              listener.player.quietMode ||
-              listener.blockedIds.has(peer.player.id)
-            )
-              continue;
-            const volume = voiceVolume(
-              peer.player,
-              listener.player,
-              peer.player.floor - listener.player.floor,
-            );
-            if (volume > 0) send(target, payload);
-          }
+          forEachNearbyListener(socket, peer, (target) => {
+            send(target, payload);
+          });
           return;
         }
         chatHistory.push(entry);
@@ -1371,24 +1361,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const targetId = typeof message.to === 'string' ? message.to.trim() : '';
           if (!targetId || targetId === peer.player.id) return;
           const target = findPeerById(targetId);
-          if (!target || target.socket.readyState !== WebSocket.OPEN) return;
-          if (target.peer.player.quietMode || target.peer.blockedIds.has(peer.player.id)) return;
+          if (
+            !target ||
+            target.socket.readyState !== WebSocket.OPEN ||
+            !isPeerAvailableTo(target.peer, peer.player.id)
+          ) {
+            return;
+          }
           if (peer.typing && peer.typingTo !== targetId) {
             clearPeerTyping(socket, peer);
           }
           peer.typing = message.typing;
           peer.typingTo = message.typing ? targetId : null;
-          send(
-            target.socket,
-            JSON.stringify({
-              type: 'typing',
-              id: peer.player.id,
-              name: peer.player.name,
-              typing: message.typing,
-              dm: true,
-              to: target.peer.player.id,
-            }),
-          );
+          sendTypingUpdate(socket, peer, message.typing, target);
           return;
         }
         if (peer.typing && peer.typingTo !== null) {
@@ -1396,15 +1381,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
         peer.typing = message.typing;
         peer.typingTo = null;
-        broadcast(
-          {
-            type: 'typing',
-            id: peer.player.id,
-            name: peer.player.name,
-            typing: message.typing,
-          },
-          socket,
-        );
+        sendTypingUpdate(socket, peer, message.typing);
       }
       if (message.type === 'emote') {
         if (typeof message.emote !== 'string' || !EMOTES.has(message.emote)) return;
@@ -1437,16 +1414,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
-        let targetSocket = null;
-        let targetPeer = null;
-        for (const [candidateSocket, candidatePeer] of players) {
-          if (candidatePeer.player.id === targetId) {
-            targetSocket = candidateSocket;
-            targetPeer = candidatePeer;
-            break;
-          }
-        }
-        if (!targetSocket || !targetPeer || targetSocket.readyState !== WebSocket.OPEN) {
+        const target = findPeerById(targetId);
+        if (!target || target.socket.readyState !== WebSocket.OPEN) {
           send(
             socket,
             JSON.stringify({
@@ -1457,11 +1426,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           );
           return;
         }
-        if (
-          targetPeer.player.quietMode ||
-          targetPeer.blockedIds.has(peer.player.id) ||
-          peer.blockedIds.has(targetId)
-        ) {
+        if (!isPeerAvailableTo(target.peer, peer.player.id) || peer.blockedIds.has(targetId)) {
           send(
             socket,
             JSON.stringify({
@@ -1497,7 +1462,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
         }
         send(
-          targetSocket,
+          target.socket,
           JSON.stringify({
             type: 'ring',
             fromId: peer.player.id,
@@ -1512,8 +1477,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           socket,
           JSON.stringify({
             type: 'ring_sent',
-            targetId: targetPeer.player.id,
-            targetName: targetPeer.player.name,
+            targetId: target.peer.player.id,
+            targetName: target.peer.player.name,
           }),
         );
       }
