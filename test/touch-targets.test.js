@@ -83,6 +83,12 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   assert.match(volumeSliderRule[1], /background-position:\s*center\s*;/);
   assert.match(volumeSliderRule[1], /background-repeat:\s*no-repeat\s*;/);
 
+  const photoZoomSliderRule = baseCss.match(/(?:^|\n)\.photo-zoom-slider\s*\{([^}]+)\}/);
+  assert.ok(photoZoomSliderRule, 'expected base .photo-zoom-slider rule');
+  assert.match(photoZoomSliderRule[1], /min-width:\s*var\(--target-min\)\s*;/);
+  assert.match(photoZoomSliderRule[1], /min-height:\s*var\(--(?:target|touch)-min\)\s*;/);
+  assert.match(photoZoomSliderRule[1], /height:\s*var\(--(?:target|touch)-min\)\s*;/);
+
   const chatActionsRule = baseCss.match(/(?:^|\n)\.chat-header-actions\s*\{([^}]+)\}/);
   assert.ok(chatActionsRule, 'expected base .chat-header-actions rule');
   assert.match(chatActionsRule[1], /gap:\s*var\(--target-gap\)\s*;/);
@@ -185,11 +191,30 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.map-zoom-action',
     '.map-zoom-reset',
     '.help-tab-btn',
+    '.photo-zoom-slider',
   ]) {
     assert.ok(
       coarseCss.includes(selector),
       `expected coarse-pointer touch target rule for ${selector}`,
     );
+  }
+
+  const coarsePhotoSlider = coarseCss.match(/\.photo-zoom-slider\s*\{([^}]+)\}/);
+  assert.ok(coarsePhotoSlider, 'expected coarse-pointer .photo-zoom-slider rule');
+  assert.match(coarsePhotoSlider[1], /height:\s*var\(--touch-min\)\s*;/);
+  assert.match(coarsePhotoSlider[1], /min-height:\s*var\(--touch-min\)\s*;/);
+
+  const coarsePhotoWebkitThumb = coarseCss.match(
+    /\.photo-zoom-slider::-webkit-slider-thumb\s*\{([^}]+)\}/,
+  );
+  const coarsePhotoMozThumb = coarseCss.match(
+    /\.photo-zoom-slider::-moz-range-thumb\s*\{([^}]+)\}/,
+  );
+  assert.ok(coarsePhotoWebkitThumb, 'expected coarse-pointer WebKit photo zoom thumb rule');
+  assert.ok(coarsePhotoMozThumb, 'expected coarse-pointer Firefox photo zoom thumb rule');
+  for (const thumbBody of [coarsePhotoWebkitThumb[1], coarsePhotoMozThumb[1]]) {
+    assert.match(thumbBody, /width:\s*20px\s*;/);
+    assert.match(thumbBody, /height:\s*20px\s*;/);
   }
 
   // Ensure #hud-invite-btn is never shrunk below 44px inside any @media (pointer: coarse) block
