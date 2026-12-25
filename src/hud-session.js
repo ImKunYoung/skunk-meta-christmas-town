@@ -3291,19 +3291,54 @@ export function createHudSession(bridge) {
 
   let rosterQuery = '';
 
-  const rosterInRangeHeading = document.createElement('li');
+  const rosterSelfList = document.createElement('ul');
+  rosterSelfList.className = 'roster-list roster-self-list';
+  rosterSelfList.hidden = true;
+
+  const rosterInRangeGroup = document.createElement('div');
+  rosterInRangeGroup.className = 'roster-group';
+  rosterInRangeGroup.dataset.rosterGroup = 'in-range';
+  rosterInRangeGroup.hidden = true;
+
+  const rosterInRangeHeading = document.createElement('h2');
+  rosterInRangeHeading.id = 'roster-group-in-range';
   rosterInRangeHeading.className = 'roster-group-header';
   rosterInRangeHeading.dataset.rosterGroup = 'in-range';
-  rosterInRangeHeading.setAttribute('role', 'presentation');
-  rosterInRangeHeading.hidden = true;
 
-  const rosterOutOfRangeHeading = document.createElement('li');
+  const rosterInRangeList = document.createElement('ul');
+  rosterInRangeList.className = 'roster-list';
+  rosterInRangeList.setAttribute('aria-labelledby', rosterInRangeHeading.id);
+  rosterInRangeGroup.append(rosterInRangeHeading, rosterInRangeList);
+
+  const rosterOutOfRangeGroup = document.createElement('div');
+  rosterOutOfRangeGroup.className = 'roster-group';
+  rosterOutOfRangeGroup.dataset.rosterGroup = 'out-of-range';
+  rosterOutOfRangeGroup.hidden = true;
+
+  const rosterOutOfRangeHeading = document.createElement('h2');
+  rosterOutOfRangeHeading.id = 'roster-group-out-of-range';
   rosterOutOfRangeHeading.className = 'roster-group-header';
   rosterOutOfRangeHeading.dataset.rosterGroup = 'out-of-range';
-  rosterOutOfRangeHeading.setAttribute('role', 'presentation');
-  rosterOutOfRangeHeading.hidden = true;
+
+  const rosterOutOfRangeList = document.createElement('ul');
+  rosterOutOfRangeList.className = 'roster-list';
+  rosterOutOfRangeList.setAttribute('aria-labelledby', rosterOutOfRangeHeading.id);
+  rosterOutOfRangeGroup.append(rosterOutOfRangeHeading, rosterOutOfRangeList);
+
+  function clearRosterContainers() {
+    rosterSelfList.replaceChildren();
+    rosterInRangeList.replaceChildren();
+    rosterOutOfRangeList.replaceChildren();
+    rosterSelfList.hidden = true;
+    rosterInRangeGroup.hidden = true;
+    rosterOutOfRangeGroup.hidden = true;
+    roster.replaceChildren();
+  }
 
   function syncRosterGroups({ rangeByPeer = null } = {}) {
+    const activeEl = document.activeElement;
+    const hadFocusInRoster = Boolean(activeEl && roster.contains(activeEl));
+
     const selfRow = self ? rosterRows.get(self.id) : null;
     const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
       blockedPeers,
@@ -3311,56 +3346,68 @@ export function createHudSession(bridge) {
       quantizeMetres: true,
     });
 
+    const selfItems = selfRow ? [selfRow.item] : [];
+    const inRangeItems = [];
     let visibleInRange = 0;
     for (const entry of inRange) {
       const row = rosterRows.get(entry.player.id);
-      if (row && !row.item.hidden) visibleInRange += 1;
+      if (row) {
+        inRangeItems.push(row.item);
+        if (!row.item.hidden) visibleInRange += 1;
+      }
     }
+    const outOfRangeItems = [];
     let visibleOutOfRange = 0;
     for (const entry of outOfRange) {
       const row = rosterRows.get(entry.player.id);
-      if (row && !row.item.hidden) visibleOutOfRange += 1;
+      if (row) {
+        outOfRangeItems.push(row.item);
+        if (!row.item.hidden) visibleOutOfRange += 1;
+      }
+    }
+
+    const selfHidden = !selfRow || selfRow.item.hidden;
+    if (rosterSelfList.hidden !== selfHidden) {
+      rosterSelfList.hidden = selfHidden;
     }
 
     const inRangeHidden = visibleInRange === 0;
-    if (rosterInRangeHeading.hidden !== inRangeHidden) {
-      rosterInRangeHeading.hidden = inRangeHidden;
+    if (rosterInRangeGroup.hidden !== inRangeHidden) {
+      rosterInRangeGroup.hidden = inRangeHidden;
     }
     const inRangeText = t('roster.inVoiceRangeHeading', { count: visibleInRange });
     if (rosterInRangeHeading.textContent !== inRangeText) {
       rosterInRangeHeading.textContent = inRangeText;
     }
     const outOfRangeHidden = visibleOutOfRange === 0;
-    if (rosterOutOfRangeHeading.hidden !== outOfRangeHidden) {
-      rosterOutOfRangeHeading.hidden = outOfRangeHidden;
+    if (rosterOutOfRangeGroup.hidden !== outOfRangeHidden) {
+      rosterOutOfRangeGroup.hidden = outOfRangeHidden;
     }
     const outOfRangeText = t('roster.outOfRangeHeading', { count: visibleOutOfRange });
     if (rosterOutOfRangeHeading.textContent !== outOfRangeText) {
       rosterOutOfRangeHeading.textContent = outOfRangeText;
     }
 
+    reconcileChildren(rosterSelfList, selfItems, document);
+    reconcileChildren(rosterInRangeList, inRangeItems, document);
+    reconcileChildren(rosterOutOfRangeList, outOfRangeItems, document);
+
     const desired = [];
-    if (selfRow) desired.push(selfRow.item);
-    if (inRange.length > 0) {
-      desired.push(rosterInRangeHeading);
-      for (const entry of inRange) {
-        const row = rosterRows.get(entry.player.id);
-        if (row) desired.push(row.item);
-      }
-    } else if (rosterInRangeHeading.parentNode) {
-      rosterInRangeHeading.remove();
-    }
-    if (outOfRange.length > 0) {
-      desired.push(rosterOutOfRangeHeading);
-      for (const entry of outOfRange) {
-        const row = rosterRows.get(entry.player.id);
-        if (row) desired.push(row.item);
-      }
-    } else if (rosterOutOfRangeHeading.parentNode) {
-      rosterOutOfRangeHeading.remove();
-    }
+    if (selfItems.length > 0) desired.push(rosterSelfList);
+    if (inRangeItems.length > 0) desired.push(rosterInRangeGroup);
+    if (outOfRangeItems.length > 0) desired.push(rosterOutOfRangeGroup);
 
     reconcileChildren(roster, desired, document);
+
+    if (
+      hadFocusInRoster &&
+      activeEl &&
+      roster.contains(activeEl) &&
+      document.activeElement !== activeEl &&
+      typeof activeEl.focus === 'function'
+    ) {
+      activeEl.focus({ preventScroll: true });
+    }
   }
 
   function applyRosterFilter() {
@@ -3484,7 +3531,6 @@ export function createHudSession(bridge) {
     if (!selfRow) {
       selfRow = visitorRow(self, true);
       rosterRows.set(self.id, selfRow);
-      roster.prepend(selfRow.item);
     } else if (shouldRefreshRows) {
       selfRow.nameEl.textContent = `${self.name}${t('hud.youSuffix')}`;
       if (selfRow.dot && self.color) {
@@ -3507,7 +3553,6 @@ export function createHudSession(bridge) {
         if (!row) {
           row = visitorRow(player, false);
           rosterRows.set(player.id, row);
-          roster.append(row.item);
         } else if (shouldRefreshRows) {
           row.nameEl.textContent = player.name;
           if (row.dot && player.color) {
@@ -4420,7 +4465,7 @@ export function createHudSession(bridge) {
     if (isRoomSwitch) {
       rosterRows.clear();
       clearRosterSearch();
-      roster.replaceChildren();
+      clearRosterContainers();
       clearChatTarget();
       renderedChatKeys.clear();
       clearChatStatus();
@@ -4703,7 +4748,7 @@ export function createHudSession(bridge) {
     rosterRows.clear();
     clearRosterSearch();
     districtMap?.syncVisitors();
-    roster.replaceChildren();
+    clearRosterContainers();
     chatInput.value = '';
     chatScope = 'room';
     clearChatTarget();

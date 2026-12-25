@@ -558,6 +558,64 @@ async function labelInNameAccessibility() {
       });
       await page.locator('#roster .roster-message').first().waitFor({ state: 'visible', timeout });
       await assertLabelContentNameMismatch(page, `Visitor Roster (${locale})`);
+      const rosterA11y = await page.evaluate(async () => {
+        const rosterEl = document.querySelector('#roster');
+        const scan = await window.axe.run('#roster', {
+          runOnly: { type: 'rule', values: ['list', 'listitem'] },
+        });
+        const visibleGroups = [...rosterEl.querySelectorAll('.roster-group:not([hidden])')].map(
+          (group) => {
+            const heading = group.querySelector('h2.roster-group-header');
+            const list = group.querySelector('ul');
+            return {
+              headingId: heading?.id ?? null,
+              headingText: heading?.textContent?.trim() ?? '',
+              listLabelledBy: list?.getAttribute('aria-labelledby') ?? null,
+              itemCount: list ? list.querySelectorAll(':scope > li').length : 0,
+            };
+          },
+        );
+        return {
+          tagName: rosterEl?.tagName ?? null,
+          role: rosterEl?.getAttribute('role') ?? null,
+          presentationCount: rosterEl?.querySelectorAll('[role="presentation"]').length ?? -1,
+          visibleGroups,
+          violations: scan.violations.map((v) => ({
+            id: v.id,
+            nodes: v.nodes.map((n) => ({
+              target: n.target,
+              html: n.html,
+              failureSummary: n.failureSummary,
+            })),
+          })),
+        };
+      });
+      assert.equal(rosterA11y.tagName, 'DIV', `Expected #roster to be a <div> (${locale})`);
+      assert.equal(rosterA11y.role, 'region', `Expected #roster role="region" (${locale})`);
+      assert.equal(
+        rosterA11y.presentationCount,
+        0,
+        `Expected zero [role="presentation"] elements inside #roster (${locale})`,
+      );
+      assert.ok(
+        rosterA11y.visibleGroups.length >= 1,
+        `Expected at least one visible roster group with 2 visitors (${locale})`,
+      );
+      for (const group of rosterA11y.visibleGroups) {
+        assert.ok(group.headingId, `Expected roster group <h2> to have an id (${locale})`);
+        assert.ok(group.headingText.length > 0, `Expected roster group <h2> text (${locale})`);
+        assert.equal(
+          group.listLabelledBy,
+          group.headingId,
+          `Expected group <ul> aria-labelledby to match <h2> id (${locale})`,
+        );
+        assert.ok(group.itemCount >= 1, `Expected visible group <ul> to contain items (${locale})`);
+      }
+      assert.deepEqual(
+        rosterA11y.violations,
+        [],
+        `Expected zero axe-core list/listitem violations on #roster (${locale}): ${JSON.stringify(rosterA11y.violations)}`,
+      );
       await page.evaluate(() => {
         document.querySelector('.presence-card').open = false;
       });
