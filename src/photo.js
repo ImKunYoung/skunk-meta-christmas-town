@@ -5,7 +5,7 @@ export {
   PHOTO_FOV_MIN,
 } from './camera-settings.js';
 
-export const PHOTO_TIMER_SECONDS = 3;
+const PHOTO_TIMER_SECONDS = 3;
 
 function pad2(n) {
   return String(n).padStart(2, '0');

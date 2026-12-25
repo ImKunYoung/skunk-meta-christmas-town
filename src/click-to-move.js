@@ -8,24 +8,13 @@ export const TOUCH_DOUBLE_TAP_MS = 400;
 export const TOUCH_DOUBLE_TAP_MAX_PX = 28;
 export const ARRIVAL_RADIUS = 0.28;
 export const STALL_TIMEOUT_MS = 400;
-export const MAX_PICK_DISTANCE = 48;
-export const YAW_LERP_RATE = 10;
 
+const MAX_PICK_DISTANCE = 48;
+const YAW_LERP_RATE = 10;
 const MIN_PICK_DISTANCE = 0.45;
 const DEFAULT_PICK_STEP = 0.35;
 const FLOOR_MATCH_TOLERANCE = 0.38;
 const STALL_PROGRESS_EPS = 0.012;
-
-export const CANCEL_MOVE_KEYS = new Set([
-  'KeyW',
-  'KeyA',
-  'KeyS',
-  'KeyD',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-]);
 
 function normalizeAngleDelta(delta) {
   let d = delta;
