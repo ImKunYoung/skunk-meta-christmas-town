@@ -270,7 +270,10 @@ export const MESSAGES_EN_STARTUP = {
   'status.networkError':
     'Could not download the city over the network. Check your connection and try again.',
   'status.loadError': 'Could not load the city right now. Try again in a moment.',
+  'status.webglRegionAria': 'Graphics status',
   'status.webglPaused': 'Graphics paused while WebGL resets. Rendering will resume automatically…',
+  'status.webglStuck': 'Graphics did not recover automatically. Reload the page to continue.',
+  'status.webglReload': 'Reload page',
   'status.webglResumed': 'Graphics resumed.',
   'hud.micNumbered': 'Microphone {index}',
   'voice.pausedReconnecting': 'Microphone paused while reconnecting.',

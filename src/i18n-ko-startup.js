@@ -84,8 +84,11 @@ export const MESSAGES_KO_STARTUP = {
   'status.networkError':
     '네트워크에서 도시를 다운로드할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',
   'status.loadError': '지금 도시를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.',
+  'status.webglRegionAria': '그래픽 상태',
   'status.webglPaused':
     'WebGL 재설정 중 그래픽이 일시 정지되었습니다. 렌더링이 자동으로 재개됩니다…',
+  'status.webglStuck': '그래픽이 자동으로 복구되지 않았습니다. 계속하려면 페이지를 새로고침하세요.',
+  'status.webglReload': '페이지 새로고침',
   'status.webglResumed': '그래픽이 재개되었습니다.',
   'hud.micNumbered': '마이크 {index}',
   'voice.pausedReconnecting': '재연결 중 마이크가 일시 중지되었습니다.',

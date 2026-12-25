@@ -190,8 +190,9 @@
       <footer class="entry-footer"><span lang="es">01 / PUENTE DE FLORES</span><span data-i18n-html="arrival.footerWorld">COCO <b>·</b> A FAN-MADE WORLD</span></footer>
       </section>
 
-      <div id="webgl-notice" class="webgl-notice plaque" data-i18n="status.webglPaused" hidden>
-        Graphics paused while WebGL resets. Rendering will resume automatically…
+      <div id="webgl-notice" class="webgl-notice plaque" role="region" aria-label="Graphics status" data-i18n-aria-label="status.webglRegionAria" hidden>
+        <span id="webgl-notice-message" class="webgl-notice-message" data-i18n="status.webglPaused">Graphics paused while WebGL resets. Rendering will resume automatically…</span>
+        <button id="webgl-reload" type="button" class="webgl-reload" data-i18n="status.webglReload">Reload page</button>
       </div>
 
       <div id="hud-live-polite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

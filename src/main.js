@@ -12,7 +12,6 @@ import {
 } from '../shared/rooms.js';
 import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
-import { createAudioDeviceMonitor } from './audio-device-monitor.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
 import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
@@ -36,6 +35,7 @@ import {
 import { renderTextWithLang } from './lang.js';
 import { createMotionController, executeTickStep } from './motion.js';
 import { deriveRoomOccupancySnapshot } from './room-occupancy.js';
+import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
 const get = (id) => document.getElementById(id);
@@ -88,6 +88,8 @@ const arrivalSpeakerTestButton = get('arrival-speaker-test');
 const arrivalSpeakerUnsupported = get('arrival-speaker-unsupported');
 const arrivalSpeakerStatus = get('arrival-speaker-status');
 const webglNotice = get('webgl-notice');
+const webglNoticeMessage = get('webgl-notice-message');
+const webglReloadButton = get('webgl-reload');
 const hudLivePolite = get('hud-live-polite');
 const hudLiveAssertive = get('hud-live-assertive');
 const localeButtons = [];
@@ -104,6 +106,28 @@ bindLocaleButton(get('arrival-locale-toggle'));
 const announcer = createAnnouncer({
   politeEl: hudLivePolite,
   assertiveEl: hudLiveAssertive,
+});
+
+const webglNoticeController = createWebglNoticeController({
+  noticeEl: webglNotice,
+  messageEl: webglNoticeMessage,
+  reloadButtonEl: webglReloadButton,
+  t,
+  doc: document,
+  focusFallback: () => {
+    if (arrival && !arrival.hidden) {
+      visitorName?.focus?.({ preventScroll: true });
+    } else {
+      const hudTitle = get('hud-title');
+      if (hudTitle && hud && !hud.hidden) {
+        hudTitle.focus({ preventScroll: true });
+      } else {
+        canvas?.focus?.({ preventScroll: true });
+      }
+    }
+  },
+  announcer,
+  reload: () => window.location.reload(),
 });
 
 const AUDIO_STORAGE_KEYS = {
@@ -464,6 +488,7 @@ function applyLocale() {
     applyStaticLocale(photoBar);
     appliedHudStaticLocale = hudStaticLocaleKey;
   }
+  webglNoticeController.refreshLocale();
   if (arrivalMicDeviceSelect?.options[0]?.value === '') {
     arrivalMicDeviceSelect.options[0].textContent = t('hud.defaultMic');
   }
@@ -922,11 +947,28 @@ function populateAudioDeviceSelect(selectEl, devices, defaultLabel, activeId) {
   selectEl.value = activeId && seen.has(activeId) ? activeId : '';
 }
 
-const audioDeviceMonitor = createAudioDeviceMonitor({
-  onDeviceChange: () => {
-    void refreshAudioDevices({ fromDeviceChange: true });
-  },
-});
+let audioDeviceMonitor = null;
+let audioDeviceMonitorPromise = null;
+
+function ensureAudioDeviceMonitor() {
+  if (audioDeviceMonitor) return Promise.resolve(audioDeviceMonitor);
+  if (!audioDeviceMonitorPromise) {
+    audioDeviceMonitorPromise = import('./audio-device-monitor.js')
+      .then(({ createAudioDeviceMonitor }) => {
+        audioDeviceMonitor = createAudioDeviceMonitor({
+          onDeviceChange: () => {
+            void refreshAudioDevices({ fromDeviceChange: true });
+          },
+        });
+        return audioDeviceMonitor;
+      })
+      .catch(() => {
+        audioDeviceMonitorPromise = null;
+        return null;
+      });
+  }
+  return audioDeviceMonitorPromise;
+}
 
 async function refreshMicDevices() {
   const activeVoice = voice;
@@ -988,19 +1030,23 @@ function showNewAudioDeviceToast(candidate, supportsOutput) {
 
 async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
   const activeVoice = voice;
-  const [inputs, outputInfo] = await Promise.all([refreshMicDevices(), refreshOutputDevices()]);
-  if (!activeVoice || voice !== activeVoice || !inputs || !outputInfo) return;
+  const [inputs, outputInfo, monitor] = await Promise.all([
+    refreshMicDevices(),
+    refreshOutputDevices(),
+    ensureAudioDeviceMonitor(),
+  ]);
+  if (!activeVoice || voice !== activeVoice || !inputs || !outputInfo || !monitor) return;
   const { supported: supportsOutput, devices: outputs } = outputInfo;
 
   if (!fromDeviceChange) {
-    if (!audioDeviceMonitor.initialized) {
-      audioDeviceMonitor.syncBaseline({ inputs, outputs, supportsOutput });
+    if (!monitor.initialized) {
+      monitor.syncBaseline({ inputs, outputs, supportsOutput });
     }
     return;
   }
 
   const activeOutputId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
-  const { outputDisconnected, switchCandidate } = audioDeviceMonitor.evaluate({
+  const { outputDisconnected, switchCandidate } = monitor.evaluate({
     inputs,
     outputs,
     activeOutputId,
@@ -1500,7 +1546,7 @@ arrivalAudioCheck?.addEventListener('toggle', () => {
 });
 
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-  audioDeviceMonitor.scheduleChange();
+  void ensureAudioDeviceMonitor().then((monitor) => monitor?.scheduleChange());
 });
 motionButton.addEventListener('click', () => {
   motion.toggle();
@@ -1564,13 +1610,12 @@ function pauseRenderLoop() {
     rafId = null;
   }
   hudSession?.onRenderPaused?.();
-  webglNotice.hidden = false;
-  announcer.announceAssertive(t('status.webglPaused'));
+  webglNoticeController.showPaused();
 }
 
 function resumeRenderLoop() {
   renderPaused = false;
-  webglNotice.hidden = true;
+  webglNoticeController.hide();
   announcer.announcePolite(t('status.webglResumed'));
   hudSession?.onRenderResumed?.();
   startRenderLoop();
