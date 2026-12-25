@@ -4590,7 +4590,6 @@ export function createHudSession(bridge) {
       hideConnectionBanner();
       overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
       hudRoomController?.handleRoomSwitched({ roomId: getActiveRoomId(), autoOverflowed });
-      districtMap?.syncVisitors();
     } else if (!isReconnect) {
       void ensureHudRoomSwitcher();
       updateHudRoomBadge();
@@ -4631,7 +4630,6 @@ export function createHudSession(bridge) {
         { key: packet.resumed ? 'connection.reconnectedResumed' : 'connection.reconnected' },
         { showActions: false, autoDismissMs: 4500 },
       );
-      districtMap?.syncVisitors();
     }
   }
 
