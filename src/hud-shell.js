@@ -325,6 +325,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
                 <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
               </button>
+              <button id="settings-respawn" type="button" class="button-quiet settings-item reflow-btn" title="Return to the arrival bridge if stuck or lost" data-i18n-title="hud.respawnTitle">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
+                <span id="settings-respawn-label" data-i18n="hud.respawn">Respawn</span>
+              </button>
               <button id="controls-help-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-haspopup="dialog" aria-controls="controls-help-modal" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-help"/></svg>
                 <span id="controls-help-label" data-i18n="hud.controlsHelp">Controls &amp; help</span>

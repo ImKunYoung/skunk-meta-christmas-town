@@ -485,6 +485,7 @@ export function createHudSession(bridge) {
   const settingsPanelGeneral = get('settings-panel-general');
   const settingsPanelAudio = get('settings-panel-audio');
   const settingsPanelDisplay = get('settings-panel-display');
+  const settingsRespawnButton = get('settings-respawn');
   const controlsHelpToggle = get('controls-help-toggle');
   const micModeSelect = get('mic-mode');
   const micDeviceSelect = get('mic-device');
@@ -5371,7 +5372,9 @@ export function createHudSession(bridge) {
           updatePlace();
           districtMap?.close();
           world.celebrate('petal_whirl', self.x, self.north, self.floor);
-          if (packet.targetType === 'spot') {
+          if (packet.targetType === 'spawn') {
+            showToast(t('teleport.respawnedTitle'), t('teleport.respawnedDetail'));
+          } else if (packet.targetType === 'spot') {
             const spot = packet.spotId ? spots.find((s) => s.id === packet.spotId) : null;
             const spotName = spot ? localizeSpot(spot).name : packet.label;
             showToast(
@@ -5844,6 +5847,11 @@ export function createHudSession(bridge) {
     } else {
       overlayManager.close('nav-pad', { reason });
     }
+  });
+  settingsRespawnButton?.addEventListener('click', (event) => {
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    overlayManager.close('audio-settings', { reason });
+    requestTeleport({ targetType: 'spawn' });
   });
   navPadClose.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';

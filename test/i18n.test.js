@@ -225,6 +225,12 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('teleport.jumpTo'), '이동');
     assert.equal(t('teleport.warpHere'), '여기로 이동');
     assert.ok(t('teleport.arrivedSpotTitle', { name: 'Plaza' }).includes('Plaza'));
+    assert.equal(t('hud.respawn'), '처음 위치로');
+    assert.ok(HANGUL.test(t('hud.respawnTitle')));
+    assert.equal(t('teleport.respawnedTitle'), '입장 위치로 복귀');
+    assert.ok(HANGUL.test(t('teleport.respawnedDetail')));
+    assert.equal(t('help.keySettingsRespawn'), '설정 · 처음 위치로');
+    assert.ok(HANGUL.test(t('help.respawnDesc')));
     assert.ok(t('teleport.cooldownDetail', { seconds: 3 }).includes('3'));
     assert.equal(
       t('toast.meetingSyncedDetail', {
@@ -260,6 +266,12 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('teleport.jumpTo'), 'Jump to');
     assert.equal(t('teleport.warpHere'), 'Warp here');
     assert.ok(t('teleport.arrivedPlayerTitle', { name: 'Luna' }).includes('Luna'));
+    assert.equal(t('hud.respawn'), 'Respawn');
+    assert.ok(t('hud.respawnTitle').length > 0);
+    assert.equal(t('teleport.respawnedTitle'), 'Returned to arrival');
+    assert.ok(t('teleport.respawnedDetail').length > 0);
+    assert.equal(t('help.keySettingsRespawn'), 'Settings · Respawn');
+    assert.ok(t('help.respawnDesc').length > 0);
     assert.equal(
       t('toast.meetingSyncedDetail', {
         presenter: 'Luna',

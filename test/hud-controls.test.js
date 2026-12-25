@@ -2454,3 +2454,60 @@ test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard o
 
   manager.destroy();
 });
+
+test('Settings General includes #settings-respawn wired to spawn teleport and Controls Help documents recovery in both tabs', () => {
+  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const helpModalSrc = readFileSync(
+    new URL('../src/controls-help-modal.js', import.meta.url),
+    'utf8',
+  );
+
+  // Settings -> General -> #settings-actions includes #settings-respawn button
+  const generalPanel = hudShellSrc.match(
+    /<div id="settings-panel-general"[\s\S]*?<div id="settings-actions" class="settings-actions">([\s\S]*?)<\/div>\s*<\/div>\s*<div id="settings-panel-audio"/,
+  );
+  assert.ok(generalPanel, 'Expected #settings-actions inside #settings-panel-general');
+  assert.match(
+    generalPanel[1],
+    /<button id="settings-respawn"[^>]*class="button-quiet settings-item reflow-btn"[^>]*data-i18n-title="hud\.respawnTitle"[^>]*>[\s\S]*?<use href="#icon-compass"\/>[\s\S]*?data-i18n="hud\.respawn"/,
+    'Expected #settings-respawn button inside #settings-actions with compass icon and i18n hooks',
+  );
+
+  // hud-session.js wires #settings-respawn to close audio-settings and request spawn teleport
+  assert.match(
+    hudSessionSrc,
+    /const settingsRespawnButton = get\('settings-respawn'\);/,
+    'Expected hud-session.js to look up #settings-respawn',
+  );
+  assert.match(
+    hudSessionSrc,
+    /settingsRespawnButton\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?overlayManager\.close\('audio-settings',\s*\{\s*reason\s*\}\);[\s\S]*?requestTeleport\(\{\s*targetType:\s*'spawn'\s*\}\);[\s\S]*?\}\);/,
+    'Expected #settings-respawn click handler to close audio-settings and request spawn teleport',
+  );
+  assert.match(
+    hudSessionSrc,
+    /if\s*\(packet\.targetType === 'spawn'\)\s*\{\s*showToast\(t\('teleport\.respawnedTitle'\),\s*t\('teleport\.respawnedDetail'\)\);/,
+    'Expected case teleport to show dedicated respawn toast for targetType === spawn',
+  );
+
+  // Both Keyboard & Mouse and Touch & Mobile panels in Controls Help document Settings · Respawn
+  const kbPanel = helpModalSrc.match(
+    /<div id="controls-panel-keyboard"[\s\S]*?(?=<div id="controls-panel-touch")/,
+  );
+  const touchPanel = helpModalSrc.match(
+    /<div id="controls-panel-touch"[\s\S]*?(?=<footer class="help-modal-footer")/,
+  );
+  assert.ok(kbPanel, 'Expected #controls-panel-keyboard in controls-help-modal.js');
+  assert.ok(touchPanel, 'Expected #controls-panel-touch in controls-help-modal.js');
+  for (const [label, panel] of [
+    ['Keyboard & Mouse', kbPanel[0]],
+    ['Touch & Mobile', touchPanel[0]],
+  ]) {
+    assert.match(
+      panel,
+      /data-i18n="help\.keySettingsRespawn"[\s\S]*?data-i18n="help\.respawnDesc"/,
+      `Expected Settings Respawn recovery row in ${label} Controls Help panel`,
+    );
+  }
+});

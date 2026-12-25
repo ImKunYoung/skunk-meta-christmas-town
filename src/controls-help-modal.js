@@ -134,6 +134,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
               <span class="help-keys"><kbd>?</kbd><span class="help-sep">/</span><kbd>H</kbd></span>
               <span class="help-desc" data-i18n="help.kbHelp">Controls &amp; shortcuts</span>
             </li>
+            <li class="help-row">
+              <span class="help-keys"><kbd data-i18n="help.keySettingsRespawn">Settings · Respawn</kbd></span>
+              <span class="help-desc" data-i18n="help.respawnDesc">Return to arrival</span>
+            </li>
           </ul>
         </section>
       </div>
@@ -211,6 +215,10 @@ export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="he
             <li class="help-row">
               <span class="help-keys"><kbd data-i18n="map.modalTitle">District Map</kbd></span>
               <span class="help-desc" data-i18n="help.touchMapDesc">Tap mini-map for pins, waypoints &amp; warp</span>
+            </li>
+            <li class="help-row">
+              <span class="help-keys"><kbd data-i18n="help.keySettingsRespawn">Settings · Respawn</kbd></span>
+              <span class="help-desc" data-i18n="help.respawnDesc">Return to arrival</span>
             </li>
           </ul>
         </section>
