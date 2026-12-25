@@ -104,6 +104,62 @@ export function preloadCity() {
   };
 }
 
+const SKY_NOISE_LUT_SIZE = 256;
+const SKY_NOISE_LUT_BASE_PERIOD = 8;
+
+function hash2Periodic(ix, iy, period, seed) {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  const n = Math.sin((x + seed * 13.7) * 127.13 + (y + seed * 7.1) * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function periodicValueNoise(u, v, period, seed) {
+  const px = u * period;
+  const py = v * period;
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash2Periodic(ix, iy, period, seed);
+  const b = hash2Periodic(ix + 1, iy, period, seed);
+  const c = hash2Periodic(ix, iy + 1, period, seed);
+  const d = hash2Periodic(ix + 1, iy + 1, period, seed);
+  const ab = a + (b - a) * sx;
+  const cd = c + (d - c) * sx;
+  return ab + (cd - ab) * sy;
+}
+
+function createSkyNoiseLut(size = SKY_NOISE_LUT_SIZE, basePeriod = SKY_NOISE_LUT_BASE_PERIOD) {
+  const data = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      let sum = 0;
+      let amp = 0.5;
+      let period = basePeriod;
+      for (let octave = 0; octave < 4; octave++) {
+        sum += amp * periodicValueNoise(u, v, period, octave);
+        period *= 2;
+        amp *= 0.5;
+      }
+      data[y * size + x] = Math.round(Math.min(1, Math.max(0, sum)) * 255);
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /**
  * Dreamlike Pixar *Coco* Fantasy Sky Dome:
  * Velvety midnight indigo zenith -> royal twilight violet -> glowing orchid-magenta & warm
@@ -111,9 +167,11 @@ export function preloadCity() {
  * multi-colored twinkling starfield, Milky Way stardust band, and luminous pearlescent moon!
  */
 export function firmament() {
+  const noiseLut = createSkyNoiseLut();
   const material = new THREE.ShaderMaterial({
     uniforms: {
       elapsed: { value: 0 },
+      noiseLut: { value: noiseLut },
       zenith: { value: new THREE.Color('#06041c') },
       midSky: { value: new THREE.Color('#1d1358') },
       horizon: { value: new THREE.Color('#5a2d8c') },
@@ -130,34 +188,18 @@ export function firmament() {
     }`,
     fragmentShader: `
       uniform float elapsed;
+      uniform sampler2D noiseLut;
       uniform vec3 zenith, midSky, horizon, horizonGlow, nadir, auroraA, auroraB, lunar;
       varying vec3 sky;
 
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.13, 311.7))) * 43758.5453123); }
-      float noise(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash(i), hash(i + vec2(1., 0.)), f.x),
-          mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x),
-          f.y
-        );
-      }
-      float fbm(vec2 p) {
-        float v = 0.0, a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * noise(p);
-          p = p * 2.03 + vec2(13.7, 7.1);
-          a *= 0.5;
-        }
-        return v;
-      }
 
       void main() {
         vec3 d = normalize(sky);
         float h = d.y;
         float az = atan(d.x, -d.z);
         vec2 uv = vec2(az, h);
+        float azNorm = az * 0.15915494;
 
         // Layered Pixar Coco twilight gradient
         vec3 col = mix(horizon, midSky, smoothstep(-0.04, 0.28, h));
@@ -170,15 +212,16 @@ export function firmament() {
         col += horizonGlow * hBand * 0.34 * glowVar;
 
         // Animated luminous Coco nebula clouds catching magenta & lavender city light
-        float cloudA = fbm(vec2(az * 3.2 + elapsed * 0.008, h * 7.5));
-        float cloudB = fbm(vec2(az * 6.5 - elapsed * 0.012, h * 14.0 + 4.2));
+        float cloudA = texture2D(noiseLut, vec2(azNorm * 3.0 + elapsed * 0.001, h * 0.9375)).r;
+        float cloudB = texture2D(noiseLut, vec2(azNorm * 5.0 - elapsed * 0.0015, h * 1.75 + 0.525)).r;
         float cloudMask = smoothstep(0.38, 0.82, cloudA * 0.65 + cloudB * 0.35);
         vec3 cloudCol = mix(vec3(0.78, 0.44, 0.92), vec3(1.0, 0.62, 0.76), smoothstep(0.0, 0.3, 0.3 - h));
         col = mix(col, cloudCol, cloudMask * exp(-abs(h - 0.18) * 3.8) * 0.40);
 
         // Subtle shimmering fantasy aurora ribbons high across the violet dome
         if (h > 0.12) {
-          float wave = sin(az * 3.0 + elapsed * 0.14 + fbm(vec2(az * 2.5, elapsed * 0.05)) * 2.8);
+          float aurNoise = texture2D(noiseLut, vec2(azNorm * 2.0, elapsed * 0.00625)).r;
+          float wave = sin(az * 3.0 + elapsed * 0.14 + aurNoise * 2.8);
           float aur = exp(-abs(h - (0.38 + wave * 0.09)) * 16.0) * smoothstep(0.12, 0.36, h);
           vec3 aurCol = mix(auroraA, auroraB, 0.5 + 0.5 * sin(az * 2.2 - elapsed * 0.18));
           col += aurCol * aur * 0.24;
@@ -187,7 +230,8 @@ export function firmament() {
         // Diagonal Milky Way stardust veil
         if (h > 0.05) {
           float mwDist = abs(d.x * 0.55 + d.y * 0.75 - d.z * 0.35 - 0.35);
-          float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * fbm(uv * vec2(7.0, 12.0));
+          float mwNoise = texture2D(noiseLut, vec2(azNorm * 6.0, h * 1.5)).r;
+          float mw = exp(-mwDist * 5.2) * smoothstep(0.05, 0.38, h) * mwNoise;
           col += vec3(0.45, 0.38, 0.85) * mw * 0.22;
         }
 
