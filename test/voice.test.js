@@ -1475,7 +1475,8 @@ test('createVoice defaults audio processing constraints to true, updates via set
     ]);
     assert.equal(voice.inputDeviceId, '');
     assert.equal(micEvents.at(-1).state, 'on');
-    await voice.toggle();
+    voice.disconnect();
+    voice.rebind(fakeSocket);
 
     // OverconstrainedError on processing constraints themselves falls back to standard { audio: true }.
     env.setGetUserMediaHook((constraints) => {
@@ -1840,4 +1841,184 @@ test('shared/voice.js private meeting zones give full volume inside and zero acr
     resolvePrivateVoiceZone({ x: cafe.x, north: cafe.north, floor: cafe.floor }, spots),
     null,
   );
+});
+
+test('createVoice warns on sustained muted speech with cooldown in PTT standby and toggle soft-mute without transmitting frames', async () => {
+  const env = createVoiceTestEnv();
+  const micStates = [];
+  const mutedSpeechEvents = [];
+  const sentPackets = [];
+  const levels = [];
+  const fakeSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(payload) {
+      sentPackets.push(payload);
+    },
+  };
+
+  let fakeNow = 10_000;
+  const origPerfNow = performance.now.bind(performance);
+  performance.now = () => fakeNow;
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(fakeSocket, (state) => micStates.push(state), {
+      onMutedSpeech: (info) => mutedSpeechEvents.push(info),
+      onInputLevel: (lvl) => levels.push(lvl),
+    });
+
+    const frame = new ArrayBuffer(VOICE_SAMPLES);
+
+    // 1. Push-to-Talk standby: brief spikes (< 12 frames) do not trigger warning.
+    voice.setMode('ptt');
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'standby');
+    const pttWorklet = env.workletNodes.at(-1);
+    sentPackets.length = 0;
+
+    for (let i = 0; i < 8; i++) {
+      pttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
+    }
+    pttWorklet.port.onmessage({ data: { frame, speaking: false, level: 0 } });
+    for (let i = 0; i < 11; i++) {
+      pttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
+    }
+    assert.deepEqual(mutedSpeechEvents, []);
+    assert.deepEqual(sentPackets, [], 'PTT standby must transmit zero frames');
+    assert.deepEqual(levels, [0], 'emitInputLevel(0) deduplication must hold in standby');
+
+    // 12th consecutive speaking frame triggers onMutedSpeech({ mode: 'ptt' }).
+    pttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
+    assert.deepEqual(mutedSpeechEvents, [{ mode: 'ptt' }]);
+
+    // Within 12s cooldown, another sustained burst does NOT re-trigger.
+    fakeNow += 11_999;
+    for (let i = 0; i < 15; i++) {
+      pttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
+    }
+    assert.equal(mutedSpeechEvents.length, 1);
+
+    // After 12s cooldown elapses, sustained speech triggers again.
+    fakeNow += 1;
+    for (let i = 0; i < 12; i++) {
+      pttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
+    }
+    assert.deepEqual(mutedSpeechEvents, [{ mode: 'ptt' }, { mode: 'ptt' }]);
+    assert.deepEqual(sentPackets, []);
+
+    // Switching back to toggle mode stops the PTT capture and ends its track.
+    const pttTrack = env.createdTracks.at(-1);
+    voice.setMode('toggle');
+    assert.equal(pttTrack.readyState, 'ended');
+
+    // 2. Toggle mode soft-mute keeps track open, warns on sustained speech, and resumes without re-calling getUserMedia.
+    const gumBeforeToggle = env.gumConstraints.length;
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'on');
+    assert.equal(env.gumConstraints.length, gumBeforeToggle + 1);
+    const toggleTrack = env.createdTracks.at(-1);
+    const toggleWorklet = env.workletNodes.at(-1);
+
+    // Soft-mute via toggle(): track stays live, mic:false sent, state becomes 'off'.
+    sentPackets.length = 0;
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'off');
+    assert.equal(toggleTrack.readyState, 'live');
+    assert.deepEqual(sentPackets, [JSON.stringify({ type: 'mic', enabled: false })]);
+
+    // Sustained speech while soft-muted triggers onMutedSpeech({ mode: 'toggle' }) after cooldown, with zero audio frames sent.
+    sentPackets.length = 0;
+    fakeNow += 12_000;
+    for (let i = 0; i < 12; i++) {
+      toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    }
+    assert.deepEqual(mutedSpeechEvents.at(-1), { mode: 'toggle' });
+    assert.deepEqual(sentPackets, [], 'toggle soft-mute must transmit zero frames');
+
+    // Quiet mode suppresses muted-speech warnings.
+    voice.setQuietMode(true);
+    fakeNow += 12_000;
+    for (let i = 0; i < 15; i++) {
+      toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    }
+    assert.equal(mutedSpeechEvents.length, 3);
+    voice.setQuietMode(false);
+
+    // Unmuting via toggle() resumes transmission without re-calling getUserMedia.
+    const gumBeforeResume = env.gumConstraints.length;
+    await voice.toggle();
+    assert.equal(env.gumConstraints.length, gumBeforeResume);
+    assert.equal(micStates.at(-1), 'on');
+    assert.equal(toggleTrack.readyState, 'live');
+    assert.equal(sentPackets.at(-1), JSON.stringify({ type: 'mic', enabled: true }));
+
+    // Frames now transmit again.
+    toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    assert.equal(sentPackets.includes(frame), true);
+
+    // 3. Soft-mute state is preserved across onTrackEnded fallback, setInputDevice, and setAudioProcessing.
+    await voice.toggle(); // back to soft-mute
+    assert.equal(micStates.at(-1), 'off');
+    sentPackets.length = 0;
+
+    // setInputDevice while soft-muted reopens stream without transmitting.
+    await voice.setInputDevice('mic-2');
+    assert.equal(micStates.at(-1), 'off');
+    assert.equal(
+      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
+      false,
+      'setInputDevice while soft-muted must not transmit mic:true',
+    );
+    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    assert.equal(sentPackets.includes(frame), false);
+
+    // setAudioProcessing while soft-muted reopens stream without transmitting.
+    await voice.setAudioProcessing({ noiseSuppression: false });
+    assert.equal(micStates.at(-1), 'off');
+    assert.equal(
+      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
+      false,
+      'setAudioProcessing while soft-muted must not transmit mic:true',
+    );
+    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    assert.equal(sentPackets.includes(frame), false);
+
+    // onTrackEnded fallback while soft-muted reopens default stream without transmitting.
+    const softMutedTrack = env.createdTracks.at(-1);
+    softMutedTrack.listeners.get('ended')();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(micStates.at(-1), 'off');
+    assert.equal(
+      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
+      false,
+      'onTrackEnded fallback while soft-muted must not transmit mic:true',
+    );
+    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    assert.equal(sentPackets.includes(frame), false);
+
+    // 4. disconnect(), startTest(), and close() still tear down tracks when soft-muted.
+    const trackBeforeDisconnect = env.createdTracks.at(-1);
+    voice.disconnect();
+    assert.equal(trackBeforeDisconnect.readyState, 'ended');
+
+    voice.rebind(fakeSocket);
+    await voice.toggle(); // on
+    await voice.toggle(); // soft-muted
+    const trackBeforeTest = env.createdTracks.at(-1);
+    assert.equal(trackBeforeTest.readyState, 'live');
+    assert.equal(await voice.startTest(), true);
+    assert.equal(trackBeforeTest.readyState, 'ended');
+    voice.stopTest();
+
+    await voice.toggle(); // on
+    await voice.toggle(); // soft-muted
+    const trackBeforeClose = env.createdTracks.at(-1);
+    assert.equal(trackBeforeClose.readyState, 'live');
+    voice.close();
+    assert.equal(trackBeforeClose.readyState, 'ended');
+  } finally {
+    performance.now = origPerfNow;
+    env.restore();
+  }
 });

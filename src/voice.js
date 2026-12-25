@@ -1,6 +1,7 @@
 import {
   decodeSample,
   VOICE_BACKLOG,
+  VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
   VOICE_ID_BYTES,
   VOICE_RATE,
@@ -16,6 +17,8 @@ const START_DELAY = 0.06;
 const MAX_QUEUE = 0.12;
 const IDLE_PANNER_GRACE_SECONDS = 1.5;
 const SPEAKING_THROTTLE_MS = 150;
+const MUTED_SPEECH_FRAMES = Math.round(480 / VOICE_FRAME_MS); // 12 * 40 ms = 480 ms sustained speech.
+const MUTED_SPEECH_COOLDOWN_MS = 12_000;
 const MAX_LOOPBACK_GAIN = 0.45;
 const LOOPBACK_DELAY_SECONDS = 0.15;
 const MAX_TEST_DURATION_MS = 10_000;
@@ -153,6 +156,7 @@ export function createVoice(
   {
     onPlaybackBlocked,
     onSpeaking,
+    onMutedSpeech,
     onInputLevel,
     onTestStateChange,
     onPermissionChange,
@@ -187,6 +191,8 @@ export function createVoice(
   let speaking = false;
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
+  let mutedSpeechFrames = 0;
+  let lastMutedSpeechAt = -Infinity;
   let lastInputLevel = null;
   let quietMode = false;
   let permissionStatus = null;
@@ -544,6 +550,10 @@ export function createVoice(
     }
   }
 
+  function resetMutedSpeech() {
+    mutedSpeechFrames = 0;
+  }
+
   function emitInputLevel(level) {
     const next =
       typeof level === 'number' && Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
@@ -592,6 +602,7 @@ export function createVoice(
     pttActive = false;
     const wasTransmitting = transmitting;
     transmitting = false;
+    resetMutedSpeech();
     teardownCaptureAttempt(attempt);
     if (wasTransmitting) sendMic(false);
     showMic('off', message, messageKey);
@@ -746,7 +757,7 @@ export function createVoice(
     return startTest();
   }
 
-  async function startCapture({ isFallback = false, previousDeviceId = '' } = {}) {
+  async function startCapture({ isFallback = false, previousDeviceId = '', transmit = true } = {}) {
     if (!isFallback && testCapture) stopTest();
     if (!connection || connection.readyState !== WebSocket.OPEN) {
       if (isFallback) {
@@ -767,7 +778,7 @@ export function createVoice(
     resume();
     const attempt = { isFallback };
     capture = attempt;
-    if (!isFallback) {
+    if (!isFallback && transmit) {
       showMic('pending');
     }
     try {
@@ -781,14 +792,36 @@ export function createVoice(
             return;
           }
           const disconnectedDeviceId = selectedDeviceId;
+          const wasTransmitting = transmitting;
           selectedDeviceId = '';
           capture = undefined;
           teardownCaptureAttempt(attempt);
-          void startCapture({ isFallback: true, previousDeviceId: disconnectedDeviceId });
+          void startCapture({
+            isFallback: true,
+            previousDeviceId: disconnectedDeviceId,
+            transmit: wasTransmitting,
+          });
         },
         onMessage: (data) => {
           if (!transmitting) {
             emitInputLevel(0);
+            if (
+              !quietMode &&
+              connection?.readyState === WebSocket.OPEN &&
+              data?.speaking === true
+            ) {
+              mutedSpeechFrames++;
+              if (mutedSpeechFrames >= MUTED_SPEECH_FRAMES) {
+                const now = performance.now();
+                if (now - lastMutedSpeechAt >= MUTED_SPEECH_COOLDOWN_MS) {
+                  lastMutedSpeechAt = now;
+                  onMutedSpeech?.({ mode });
+                }
+                mutedSpeechFrames = 0;
+              }
+            } else {
+              mutedSpeechFrames = 0;
+            }
             return;
           }
           if (typeof data?.level === 'number') {
@@ -812,8 +845,14 @@ export function createVoice(
           clearSpeaking();
           sendMic(false);
         }
+        resetMutedSpeech();
         showMic('standby');
+      } else if (mode === 'toggle' && !transmit) {
+        transmitting = false;
+        resetMutedSpeech();
+        showMic('off');
       } else {
+        resetMutedSpeech();
         transmitting = true;
         sendMic(true);
         showMic('on');
@@ -852,6 +891,27 @@ export function createVoice(
 
   async function toggle() {
     if (capture) {
+      if (mode === 'toggle' && capture.input) {
+        if (transmitting) {
+          transmitting = false;
+          resetMutedSpeech();
+          clearSpeaking();
+          emitInputLevel(0);
+          sendMic(false);
+          showMic('off');
+          return;
+        }
+        if (!connection || connection.readyState !== WebSocket.OPEN) {
+          stop(t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
+          return;
+        }
+        resume();
+        resetMutedSpeech();
+        transmitting = true;
+        sendMic(true);
+        showMic('on');
+        return;
+      }
       stop();
       return;
     }
@@ -873,6 +933,7 @@ export function createVoice(
         clearSpeaking();
         sendMic(false);
       }
+      resetMutedSpeech();
       showMic('standby');
     }
     return mode;
@@ -888,6 +949,7 @@ export function createVoice(
         clearSpeaking();
         sendMic(false);
       }
+      resetMutedSpeech();
       showMic('standby');
       return;
     }
@@ -898,6 +960,7 @@ export function createVoice(
       return;
     }
     if (capture.input && !transmitting) {
+      resetMutedSpeech();
       transmitting = true;
       sendMic(true);
       showMic('on');
@@ -910,9 +973,11 @@ export function createVoice(
     selectedDeviceId = nextDeviceId;
     if (capture) {
       const wasPttActive = pttActive;
+      const wasTransmitting = transmitting;
+      const wasPending = !capture.input;
       stop();
       pttActive = wasPttActive;
-      await startCapture();
+      await startCapture({ transmit: wasPending || wasTransmitting });
     } else if (testCapture) {
       stopTest();
       await startTest();
@@ -943,9 +1008,11 @@ export function createVoice(
     audioProcessing = updated;
     if (capture) {
       const wasPttActive = pttActive;
+      const wasTransmitting = transmitting;
+      const wasPending = !capture.input;
       stop();
       pttActive = wasPttActive;
-      await startCapture();
+      await startCapture({ transmit: wasPending || wasTransmitting });
     } else if (testCapture) {
       stopTest();
       await startTest();
@@ -1065,6 +1132,7 @@ export function createVoice(
       connection = null;
       stopTest();
       stop();
+      lastMutedSpeechAt = -Infinity;
       setBlocked(false);
       scheduled.clear();
       clearPeerPanners();
