@@ -17,7 +17,7 @@ required_check_integration_id=${REQUIRED_CHECK_INTEGRATION_ID:-15368}
 ruleset_name=${RULESET_NAME:-protect-main}
 ruleset_id=${RULESET_ID:-}
 required_approvals=0
-strict_status_checks=false
+strict_status_checks=true
 admin_bypass_mode=""
 env_no_admin_bypass=false
 env_prevent_self_review=false
@@ -44,7 +44,8 @@ Options:
       --ruleset-id ID              Explicit ruleset ID to update in place (auto-detected if omitted)
       --ruleset-name NAME          Ruleset name (default: protect-main)
       --required-approvals N       Opt-in approving review count on PRs (default: 0)
-      --strict-status-checks       Opt-in: require branch to be up to date before merging
+      --strict-status-checks       Require branch to be up to date before merging (default)
+      --no-strict-status-checks    Opt-out: allow merging without branch being up to date
       --admin-bypass [MODE]        Opt-in: add Repository Admin bypass actor (always|pull_request; default: always)
       --env-reviewer-user-id ID    Opt-in: require GitHub user ID as environment reviewer (repeatable)
       --env-reviewer-team-id ID    Opt-in: require GitHub team ID as environment reviewer (repeatable)
@@ -112,6 +113,10 @@ while (( $# > 0 )); do
       ;;
     --strict-status-checks)
       strict_status_checks=true
+      shift
+      ;;
+    --no-strict-status-checks)
+      strict_status_checks=false
       shift
       ;;
     --admin-bypass)
@@ -488,6 +493,7 @@ if [[ $skip_verify == false ]]; then
     ENVIRONMENT="$environment" \
     REQUIRED_CHECK="$required_check" \
     REQUIRED_CHECK_INTEGRATION_ID="$required_check_integration_id" \
+    REQUIRE_STRICT_STATUS_CHECKS="$strict_status_checks" \
     ALLOW_ADMIN_BYPASS_MODE="$admin_bypass_mode" \
     REQUIRE_ENV_NO_ADMIN_BYPASS="$env_no_admin_bypass" \
     REQUIRE_ENV_PREVENT_SELF_REVIEW="$env_prevent_self_review" \

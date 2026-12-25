@@ -2,7 +2,7 @@
 
 This runbook configures and audits live GitHub protections for `ImKunYoung/skunk-meta-christmas-town` so that:
 
-1. `main` cannot receive direct pushes, force pushes, branch deletions, or merges without a passing `ci-gate` status check from `.github/workflows/coco.yml`.
+1. `main` cannot receive direct pushes, force pushes, branch deletions, or merges without an up-to-date branch (`strict_required_status_checks_policy: true`) and a passing `ci-gate` status check from `.github/workflows/coco.yml`.
 2. The `oci-production` GitHub Actions environment only releases `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY`, and `OCI_KNOWN_HOSTS` to deployments running on `main`.
 
 ## Prerequisites
@@ -10,9 +10,9 @@ This runbook configures and audits live GitHub protections for `ImKunYoung/skunk
 - [GitHub CLI (`gh`)](https://cli.github.com/) authenticated as a repository administrator (`gh auth status`).
 - `jq` installed locally (used by `ops/apply-github-protection.sh` and `ops/check-github-protection.sh`).
 
-## Quick Start (Recommended): One-command idempotent apply
+## Quick Start (Recommended): Apply, lock, and verify end to end
 
-Use `ops/apply-github-protection.sh` to preview and idempotently apply both the `protect-main` branch ruleset (`ci-gate`) and the `oci-production` deployment branch lock (`main` only):
+Use `ops/apply-github-protection.sh` to preview and idempotently apply both the `protect-main` branch ruleset (requiring only `ci-gate` with `strict_required_status_checks_policy: true`) and the `oci-production` deployment branch lock (`main` only), then configure `PROTECTION_AUDIT_TOKEN` and verify the drift-check workflow:
 
 1. Preview planned API mutations without modifying GitHub settings:
 
@@ -26,15 +26,28 @@ Use `ops/apply-github-protection.sh` to preview and idempotently apply both the 
 ./ops/apply-github-protection.sh
 ```
 
-The script automatically locates the existing `protect-main` ruleset (for example, ID `30276954`) and updates it in place via `PUT` (or creates it via `POST` if missing), enables `custom_branch_policies: true` on `oci-production`, creates the `main` deployment branch policy if absent, and removes any unexpected deployment branch policies. Re-running it when already compliant is a safe no-op.
+3. Create a **read-only fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **Administration: `Read-only`** and **Metadata: `Read-only`** (no write permissions), and save it as the `PROTECTION_AUDIT_TOKEN` repository Actions secret:
 
-### Optional hardening flags
+```sh
+gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town
+```
 
-Admin bypass and required reviewers are opt-in so a solo maintainer is not locked out of merging after `ci-gate` passes:
+4. Trigger a manual `workflow_dispatch` run of `.github/workflows/protection-drift-check.yml` and confirm it exits `0` with passing checks in `$GITHUB_STEP_SUMMARY`:
+
+```sh
+gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
+gh run list --workflow protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town --limit 5
+```
+
+The apply script automatically locates the existing `protect-main` ruleset (for example, ID `30276954`) and updates it in place via `PUT` (or creates it via `POST` if missing) with `strict_required_status_checks_policy: true` and `ci-gate` as the sole required status check, enables `custom_branch_policies: true` on `oci-production`, creates the `main` deployment branch policy if absent, and removes any unexpected deployment branch policies. Re-running it when already compliant is a safe no-op.
+
+### Optional flags
+
+Strict up-to-date status checks (`strict_required_status_checks_policy: true`) are enabled by default. Admin bypass and required reviewers remain opt-in so a solo maintainer is not locked out of merging after `ci-gate` passes:
 
 - `--ruleset-id 30276954`: Target a specific ruleset ID explicitly instead of auto-detecting `protect-main`.
 - `--required-approvals 1`: Require at least `N` approving pull request reviews (default: `0`).
-- `--strict-status-checks`: Require PR branches to be up to date with `main` before merging.
+- `--strict-status-checks` / `--no-strict-status-checks`: Require PR branches to be up to date with `main` before merging (enabled by default; pass `--no-strict-status-checks` to opt out).
 - `--admin-bypass [always|pull_request]`: Opt in to a Repository Admin (`actor_id: 5`) bypass actor on the ruleset.
 - `--env-reviewer-user-id <USER_ID>` / `--env-reviewer-team-id <TEAM_ID>`: Require manual approval before `deploy-oci` runs (repeatable; look up user IDs with `gh api /users/<github-username> --jq '.id'`).
 - `--no-env-admin-bypass` / `--prevent-self-review`: Enforce `can_admins_bypass: false` or `prevent_self_review: true` on `oci-production`.
@@ -99,11 +112,12 @@ gh api \
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": false,
+        "strict_required_status_checks_policy": true,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "ci-gate"
+            "context": "ci-gate",
+            "integration_id": 15368
           }
         ]
       }
@@ -115,7 +129,7 @@ EOF
 
 ### Create a new ruleset (`POST`)
 
-If no `main` ruleset exists yet, create an active repository ruleset targeting `refs/heads/main` that blocks branch deletions and force pushes, requires pull requests, and requires the `ci-gate` status check before merging:
+If no `main` ruleset exists yet, create an active repository ruleset targeting `refs/heads/main` that blocks branch deletions and force pushes, requires pull requests, and requires the `ci-gate` status check on an up-to-date branch before merging:
 
 ```sh
 gh api \
@@ -124,7 +138,7 @@ gh api \
   /repos/ImKunYoung/skunk-meta-christmas-town/rulesets \
   --input - <<'EOF'
 {
-  "name": "Protect main",
+  "name": "protect-main",
   "target": "branch",
   "enforcement": "active",
   "bypass_actors": [],
@@ -154,11 +168,12 @@ gh api \
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": false,
+        "strict_required_status_checks_policy": true,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "ci-gate"
+            "context": "ci-gate",
+            "integration_id": 15368
           }
         ]
       }
@@ -173,7 +188,7 @@ EOF
 ### Optional ruleset hardening and admin bypass
 
 - **Require peer review:** Change `"required_approving_review_count": 0` to `1` (or higher) if multiple maintainers review pull requests. Leaving it at `0` still enforces pull requests and the `ci-gate` check while allowing a solo maintainer to merge after CI passes.
-- **Require up-to-date branch before merge:** Set `"strict_required_status_checks_policy": true` if you want GitHub to require branches to be rebased/merged with `main` before merging.
+- **Require up-to-date branch before merge (enabled by default):** `"strict_required_status_checks_policy": true` requires branches to be rebased/merged with `main` before merging so `ci-gate` validates the latest base commit. Only set it to `false` (or pass `--no-strict-status-checks`) if you intentionally want to allow non-strict merges.
 - **Optional admin bypass:** `bypass_actors` defaults to `[]` so nobody can accidentally bypass `ci-gate` or push directly to `main`. If you intentionally want repository administrators to have an emergency bypass, add:
   ```json
   {
@@ -282,7 +297,7 @@ gh api -H "Accept: application/vnd.github+json" /repos/ImKunYoung/skunk-meta-chr
 
 ## 5. Configure the scheduled drift-check workflow
 
-The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-github-protection.sh` daily, on `workflow_dispatch`, and on pushes to `main` touching `.github/workflows/**` or `ops/**`. Because the default `GITHUB_TOKEN` cannot read repository rulesets or environment branch policies, configure a dedicated **read-only** token:
+The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-github-protection.sh` daily, on `workflow_dispatch`, and on pushes to `main` touching `.github/workflows/**` or `ops/**`. It verifies that `main` enforces `ci-gate` as the sole required status check with `strict_required_status_checks_policy: true` (failing if legacy checks or non-strict settings remain) and that `oci-production` restricts deployments exclusively to `main`. Because the default `GITHUB_TOKEN` cannot read repository rulesets or environment branch policies, configure a dedicated **read-only** token:
 
 1. Create a **fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **read-only** repository permissions:
    - **Administration**: `Read-only`
@@ -295,7 +310,7 @@ The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-gi
 gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
 ```
 
-4. Confirm the `workflow_dispatch` run exits `0` and inspect the **GitHub Protection Drift Check** step summary on the Actions run page to verify every branch ruleset and `oci-production` deployment branch policy check passed:
+4. Confirm the `workflow_dispatch` run exits `0` and inspect the **GitHub Protection Drift Check** step summary on the Actions run page to verify every branch ruleset (including strict status checks and no legacy checks) and `oci-production` deployment branch policy check passed:
 
 ```sh
 gh run list --workflow protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town --limit 5
