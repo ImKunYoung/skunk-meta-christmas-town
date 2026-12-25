@@ -4070,6 +4070,35 @@ export function createHudSession(bridge) {
     rosterSearchController.clear({ focusInput: false, announce: false });
   }
 
+  function syncRosterVoiceRangeSnapshot({ onPeer, afterPeers, afterGroups, afterChatScope } = {}) {
+    const rangeByPeer = new Map();
+    let inRangeCount = 0;
+    let nearbyChatCount = 0;
+    activeVoiceRangeSnapshot = rangeByPeer;
+    try {
+      for (const player of others.values()) {
+        const range = computePeerVoiceRange(self, player);
+        rangeByPeer.set(player.id, range);
+        if (range.inRange && !blockedPeers.has(player.id)) {
+          inRangeCount += 1;
+          if (!player.quietMode) nearbyChatCount += 1;
+        }
+        onPeer?.(player, range);
+      }
+      afterPeers?.();
+      applyRosterFilter();
+    } finally {
+      activeVoiceRangeSnapshot = null;
+    }
+    syncRosterGroups({ rangeByPeer });
+    afterGroups?.();
+    renderChatScope({ nearbyCount: nearbyChatCount });
+    afterChatScope?.();
+    if (micState === 'on' || micState === 'standby') {
+      renderMicStatus({ announce: false, inRangeCount });
+    }
+  }
+
   function refreshRosterAreas() {
     rosterRefreshTimer = null;
     lastRosterRefresh = performance.now();
@@ -4088,31 +4117,13 @@ export function createHudSession(bridge) {
     }
     rosterAreasDirty = false;
     if (self) updateRosterRowArea(self, true);
-    const rangeByPeer = new Map();
-    let inRangeCount = 0;
-    let nearbyChatCount = 0;
-    activeVoiceRangeSnapshot = rangeByPeer;
-    try {
-      for (const player of others.values()) {
+    syncRosterVoiceRangeSnapshot({
+      onPeer(player, range) {
         updateRosterRowArea(player, false);
-        const range = computePeerVoiceRange(self, player);
-        rangeByPeer.set(player.id, range);
-        if (range.inRange && !blockedPeers.has(player.id)) {
-          inRangeCount += 1;
-          if (!player.quietMode) nearbyChatCount += 1;
-        }
         const row = rosterRows.get(player.id);
         if (row) updateRosterRowRange(row, player, range);
-      }
-      applyRosterFilter();
-    } finally {
-      activeVoiceRangeSnapshot = null;
-    }
-    syncRosterGroups({ rangeByPeer });
-    renderChatScope({ nearbyCount: nearbyChatCount });
-    if (micState === 'on' || micState === 'standby') {
-      renderMicStatus({ announce: false, inRangeCount });
-    }
+      },
+    });
   }
 
   function scheduleRosterRefresh() {
@@ -4167,18 +4178,8 @@ export function createHudSession(bridge) {
       updateRosterRowPresence(selfRow, self);
     }
 
-    const rangeByPeer = new Map();
-    let inRangeCount = 0;
-    let nearbyChatCount = 0;
-    activeVoiceRangeSnapshot = rangeByPeer;
-    try {
-      for (const player of others.values()) {
-        const range = computePeerVoiceRange(self, player);
-        rangeByPeer.set(player.id, range);
-        if (range.inRange && !blockedPeers.has(player.id)) {
-          inRangeCount += 1;
-          if (!player.quietMode) nearbyChatCount += 1;
-        }
+    syncRosterVoiceRangeSnapshot({
+      onPeer(player) {
         let row = rosterRows.get(player.id);
         if (!row) {
           row = visitorRow(player, false);
@@ -4192,21 +4193,19 @@ export function createHudSession(bridge) {
           updateRosterRowVoice(row, player);
           updateRosterRowPresence(row, player);
         }
-      }
-      if (shouldRefreshRows) {
-        rosterAreasDirty = false;
-      }
-      applyRosterFilter();
-    } finally {
-      activeVoiceRangeSnapshot = null;
-    }
-    syncRosterGroups({ rangeByPeer });
-    soloBannerController.syncPresence(others.size);
-    renderChatScope({ nearbyCount: nearbyChatCount });
-    if (isMentionPopoverOpen()) updateMentionAutocomplete();
-    if (micState === 'on' || micState === 'standby') {
-      renderMicStatus({ announce: false, inRangeCount });
-    }
+      },
+      afterPeers() {
+        if (shouldRefreshRows) {
+          rosterAreasDirty = false;
+        }
+      },
+      afterGroups() {
+        soloBannerController.syncPresence(others.size);
+      },
+      afterChatScope() {
+        if (isMentionPopoverOpen()) updateMentionAutocomplete();
+      },
+    });
     if (syncMap) districtMap?.syncVisitors();
   }
 
