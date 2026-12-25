@@ -1546,3 +1546,111 @@ test('chat_rate_limited packet uses localized chat.rateLimited copy instead of s
     setLocale(prevLocale);
   }
 });
+
+test('unrecognized chat_error packet uses localized chat.errorGeneric copy instead of raw packet.message', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const showStatusMatch = hudSrc.match(/function showChatStatus\([\s\S]*?\n {2}\}/);
+  const chatErrorCaseMatch = hudSrc.match(/case 'chat_error':[\s\S]*?break;/);
+
+  assert.ok(showStatusMatch, 'Expected showChatStatus() in src/hud-session.js');
+  assert.ok(chatErrorCaseMatch, "Expected case 'chat_error' in src/hud-session.js");
+
+  const prevLocale = getLocale();
+  try {
+    const serverPacket = {
+      type: 'chat_error',
+      code: 'unexpected_server_code',
+      message: 'Raw English server message that must not leak.',
+    };
+
+    for (const locale of ['ko', 'en']) {
+      setLocale(locale);
+      const chatStatus = { textContent: '' };
+      const sandbox = {
+        chatStatus,
+        chatStatusTimer: undefined,
+        clearChatTarget: () => {},
+        t: realT,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+      };
+
+      vm.runInNewContext(
+        `${showStatusMatch[0]}\nfunction handlePacket(packet) {\n  switch (packet.type) {\n    ${chatErrorCaseMatch[0]}\n  }\n}`,
+        sandbox,
+      );
+
+      sandbox.handlePacket(serverPacket);
+      assert.equal(chatStatus.textContent, realT('chat.errorGeneric'));
+      assert.notEqual(chatStatus.textContent, serverPacket.message);
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('error packet maps structured codes to localized startup/reconnect keys and falls back safely', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const joinMapMatch = hudSrc.match(/const JOIN_ERROR_KEYS = \{[\s\S]*?\};/);
+  const resolveMatch = hudSrc.match(/function resolveErrorKey\([\s\S]*?\n {2}\}/);
+  const errorCaseMatch = hudSrc.match(/case 'error':[\s\S]*?break;/);
+
+  assert.ok(joinMapMatch, 'Expected JOIN_ERROR_KEYS in src/hud-session.js');
+  assert.ok(resolveMatch, 'Expected resolveErrorKey() in src/hud-session.js');
+  assert.ok(errorCaseMatch, "Expected case 'error' in src/hud-session.js");
+
+  const landingCalls = [];
+  const reconnectFailCalls = [];
+  let voiceDisconnected = 0;
+
+  const sandbox = {
+    socket: {},
+    self: undefined,
+    connection: { close: () => {} },
+    returnToLanding: (key) => landingCalls.push(key),
+    getVoice: () => ({
+      disconnect: () => {
+        voiceDisconnected += 1;
+      },
+    }),
+    reconnect: {
+      fail: (key) => reconnectFailCalls.push(key),
+    },
+  };
+
+  vm.runInNewContext(
+    `${joinMapMatch[0]}\n${resolveMatch[0]}\nfunction handlePacket(packet) {\n  switch (packet.type) {\n    ${errorCaseMatch[0]}\n  }\n}`,
+    sandbox,
+  );
+
+  const expectedByCode = [
+    ['invalid_name', 'status.invalidName'],
+    ['ip_connection_limit', 'status.ipConnectionLimit'],
+    ['join_rate_limited', 'status.joinRateLimited'],
+    ['room_full', 'status.roomFull'],
+    ['district_full', 'status.districtFull'],
+  ];
+
+  // Pre-arrival (!self): maps each code to startup key, unknown/missing falls back to status.unreachable
+  sandbox.self = undefined;
+  for (const [code, expectedKey] of expectedByCode) {
+    sandbox.handlePacket({ type: 'error', code, message: 'Raw English error' });
+    assert.equal(landingCalls.at(-1), expectedKey);
+  }
+  sandbox.handlePacket({ type: 'error', code: 'unknown_code', message: 'Raw English error' });
+  assert.equal(landingCalls.at(-1), 'status.unreachable');
+  sandbox.handlePacket({ type: 'error', message: 'Raw English error' });
+  assert.equal(landingCalls.at(-1), 'status.unreachable');
+
+  // Post-arrival (self): maps each code to startup key, unknown/missing falls back to connection.error
+  sandbox.self = { id: 'p1' };
+  for (const [code, expectedKey] of expectedByCode) {
+    sandbox.handlePacket({ type: 'error', code, message: 'Raw English error' });
+    assert.equal(reconnectFailCalls.at(-1), expectedKey);
+  }
+  sandbox.handlePacket({ type: 'error', code: 'toString', message: 'Raw English error' });
+  assert.equal(reconnectFailCalls.at(-1), 'connection.error');
+  sandbox.handlePacket({ type: 'error', message: 'Raw English error' });
+  assert.equal(reconnectFailCalls.at(-1), 'connection.error');
+  assert.equal(voiceDisconnected, expectedByCode.length + 2);
+});

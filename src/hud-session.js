@@ -4755,9 +4755,23 @@ export function createHudSession(bridge) {
     announcer,
   });
 
+  const JOIN_ERROR_KEYS = {
+    invalid_name: 'status.invalidName',
+    ip_connection_limit: 'status.ipConnectionLimit',
+    join_rate_limited: 'status.joinRateLimited',
+    room_full: 'status.roomFull',
+    district_full: 'status.districtFull',
+  };
+
+  function resolveErrorKey(code, fallbackKey) {
+    return typeof code === 'string' && Object.hasOwn(JOIN_ERROR_KEYS, code)
+      ? JOIN_ERROR_KEYS[code]
+      : fallbackKey;
+  }
+
   function resolveConnectionBannerMessage(payload) {
-    if (!payload) return '';
-    return payload.rawMessage ?? t(payload.key, payload.vars ?? null);
+    if (!payload?.key) return '';
+    return t(payload.key, payload.vars ?? null);
   }
 
   function renderConnectionBanner() {
@@ -4772,10 +4786,10 @@ export function createHudSession(bridge) {
 
   function showConnectionBanner(
     state,
-    { key = null, vars = null, rawMessage = null } = {},
+    { key = null, vars = null } = {},
     { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
   ) {
-    const payload = { state, key, vars, rawMessage };
+    const payload = { state, key, vars };
     const message = resolveConnectionBannerMessage(payload);
     connectionBannerController.show(state, message, {
       showActions,
@@ -5034,7 +5048,7 @@ export function createHudSession(bridge) {
       if (!self || !sessionName) return;
       connectRoom(sessionName, { isReconnect: true });
     },
-    onStateChange({ state, attempt, maxAttempts, errorMessage }) {
+    onStateChange({ state, attempt, maxAttempts, errorKey }) {
       setChatEnabled(state === 'idle');
       if (state === 'waiting') {
         showConnectionBanner(
@@ -5057,14 +5071,14 @@ export function createHudSession(bridge) {
       } else if (state === 'error') {
         showConnectionBanner(
           'offline',
-          { rawMessage: errorMessage },
+          { key: errorKey || 'connection.error' },
           { showActions: true, retryDisabled: false },
         );
       }
     },
   });
 
-  function returnToLanding(statusKey, rawMessage = null) {
+  function returnToLanding(statusKey) {
     photoMoveEnabled = false;
     document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
@@ -5150,7 +5164,7 @@ export function createHudSession(bridge) {
     document.body.classList.remove('in-world');
     entryButton.disabled = !isWorldLoaded();
     entryStatus.classList.remove('is-error');
-    setEntryStatus(statusKey, rawMessage);
+    setEntryStatus(statusKey);
     const serverUnavailable =
       statusKey === 'status.connectionLost' || statusKey === 'status.unreachable';
     if (serverUnavailable) {
@@ -5252,10 +5266,10 @@ export function createHudSession(bridge) {
           socket = undefined;
           connection.close();
           if (!self) {
-            returnToLanding('status.unreachable', packet.message);
+            returnToLanding(resolveErrorKey(packet.code, 'status.unreachable'));
           } else {
             getVoice()?.disconnect();
-            reconnect.fail(packet.message);
+            reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
           }
           break;
         case 'join': {
@@ -5492,8 +5506,8 @@ export function createHudSession(bridge) {
             showChatStatus(t('chat.recipientOffline'));
           } else if (packet.code === 'recipient_unavailable') {
             showChatStatus(t('chat.recipientUnavailable'));
-          } else if (packet.message) {
-            showChatStatus(packet.message);
+          } else {
+            showChatStatus(t('chat.errorGeneric'));
           }
           break;
       }

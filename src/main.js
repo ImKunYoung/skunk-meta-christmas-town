@@ -413,15 +413,13 @@ let roomFetchPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
-let entryStatusRaw = null;
 let hudSession = null;
 let hudSessionPromise = null;
 let joining = false;
 
-function setEntryStatus(key, rawMessage = null) {
+function setEntryStatus(key) {
   entryStatusKey = key;
-  entryStatusRaw = rawMessage;
-  entryStatus.textContent = rawMessage ?? t(key);
+  entryStatus.textContent = t(key);
 }
 
 function updateLocaleButtons() {
@@ -505,7 +503,7 @@ function applyLocale() {
   if (arrivalSpeakerTestButton) arrivalSpeakerTestButton.textContent = speakerTestText;
   syncMicModeOptionLabel();
   updateLocaleButtons();
-  entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
+  entryStatus.textContent = t(entryStatusKey);
   updateMotionButton();
   hudSession?.applyLocale?.();
   world?.refreshLocale?.();
