@@ -15,6 +15,27 @@ void main() {
 }
 `;
 
+export function buildParticleVertexShader({ attributes = '', body }) {
+  const customAttributes = attributes.trim();
+  return /* glsl */ `
+uniform float uTime;
+uniform float uSize;
+uniform float uScale;
+attribute vec3 color;
+${customAttributes ? `${customAttributes}\n` : ''}varying vec3 vColor;
+#include <fog_pars_vertex>
+
+void main() {
+${body}
+  vColor = color;
+  vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
+  #include <fog_vertex>
+}
+`;
+}
+
 export function createParticleShaderMaterial({ size, opacity, vertexShader }) {
   return new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([
@@ -77,16 +98,9 @@ export function createSkyLanterns() {
   const mat = createParticleShaderMaterial({
     size: 0.92,
     opacity: 0.94,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uSize;
-      uniform float uScale;
-      attribute vec3 color;
-      attribute vec4 aParams;
-      varying vec3 vColor;
-      #include <fog_pars_vertex>
-
-      void main() {
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute vec4 aParams;',
+      body: /* glsl */ `
         float speed = aParams.x;
         float phase = aParams.y;
         float spawnTime = aParams.z;
@@ -108,14 +122,8 @@ export function createSkyLanterns() {
           float span = 115.0 - yReset;
           p.y = yReset + mod(tAfter * ambientSpeed, span);
         }
-
-        vColor = color;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
-        #include <fog_vertex>
-      }
-    `,
+      `,
+    }),
   });
 
   const points = new THREE.Points(geo, mat);
@@ -219,16 +227,9 @@ export function createFountainSparkles() {
   const mat = createParticleShaderMaterial({
     size: 0.24,
     opacity: 0.9,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uSize;
-      uniform float uScale;
-      attribute vec3 color;
-      attribute vec3 aParams;
-      varying vec3 vColor;
-      #include <fog_pars_vertex>
-
-      void main() {
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute vec3 aParams;',
+      body: /* glsl */ `
         float phase = fract(uTime * 0.95 + aParams.y);
         float ang = aParams.z + uTime * 0.4;
         float rad = phase * aParams.x;
@@ -236,14 +237,8 @@ export function createFountainSparkles() {
         float arcY = 2.65 + (1.0 - p2 * p2) * 1.15 - phase * 2.15;
 
         vec3 p = position + vec3(cos(ang) * rad, max(0.55, arcY), sin(ang) * rad);
-
-        vColor = color;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
-        #include <fog_vertex>
-      }
-    `,
+      `,
+    }),
   });
 
   const points = new THREE.Points(geo, mat);
@@ -308,29 +303,16 @@ export function createWonderlandFireflies() {
   const mat = createParticleShaderMaterial({
     size: 0.34,
     opacity: 0.85,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uSize;
-      uniform float uScale;
-      attribute vec3 color;
-      attribute float aPhase;
-      varying vec3 vColor;
-      #include <fog_pars_vertex>
-
-      void main() {
+    vertexShader: buildParticleVertexShader({
+      attributes: 'attribute float aPhase;',
+      body: /* glsl */ `
         vec3 p = position;
         // Closed-form integrals of the original sine/cosine drift velocities
         p.x += (cos(aPhase) - cos(uTime * 0.72 + aPhase)) * (0.35 / 0.72);
         p.y += (sin(uTime * 0.95 + aPhase * 1.3) - sin(aPhase * 1.3)) * (0.24 / 0.95);
         p.z += (sin(uTime * 0.65 + aPhase * 0.8) - sin(aPhase * 0.8)) * (0.35 / 0.65);
-
-        vColor = color;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));
-        #include <fog_vertex>
-      }
-    `,
+      `,
+    }),
   });
 
   const points = new THREE.Points(geo, mat);
