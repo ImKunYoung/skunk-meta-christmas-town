@@ -4563,6 +4563,21 @@ export function createHudSession(bridge) {
     renderMentionPopover();
   }
 
+  function getChatInputMaxLength() {
+    return Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+  }
+
+  function applyChatInputInsertion(result) {
+    if (result.inserted) {
+      chatInput.value = result.value;
+      chatInput.focus();
+      chatInput.setSelectionRange(result.cursor, result.cursor);
+      handleLocalChatInput();
+    } else {
+      chatInput.focus();
+    }
+  }
+
   function selectMentionCandidate(index) {
     if (!mentionRange) {
       closeMentionPopover();
@@ -4573,17 +4588,14 @@ export function createHudSession(bridge) {
       closeMentionPopover();
       return;
     }
-    const maxLen = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
-    const result = applyMentionSelection(chatInput.value, mentionRange, candidate.name, maxLen);
+    const result = applyMentionSelection(
+      chatInput.value,
+      mentionRange,
+      candidate.name,
+      getChatInputMaxLength(),
+    );
     closeMentionPopover();
-    if (result.inserted) {
-      chatInput.value = result.value;
-      chatInput.focus();
-      chatInput.setSelectionRange(result.cursor, result.cursor);
-      handleLocalChatInput();
-    } else {
-      chatInput.focus();
-    }
+    applyChatInputInsertion(result);
   }
 
   function applyEmojiPopoverState(open) {
@@ -6115,16 +6127,8 @@ export function createHudSession(bridge) {
     const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
     const start = chatInput.selectionStart ?? chatInput.value.length;
     const end = chatInput.selectionEnd ?? start;
-    const maxLen = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
-    const result = insertEmojiAtCursor(chatInput.value, emoji, start, end, maxLen);
-    if (result.inserted) {
-      chatInput.value = result.value;
-      chatInput.focus();
-      chatInput.setSelectionRange(result.cursor, result.cursor);
-      handleLocalChatInput();
-    } else {
-      chatInput.focus();
-    }
+    const result = insertEmojiAtCursor(chatInput.value, emoji, start, end, getChatInputMaxLength());
+    applyChatInputInsertion(result);
   });
   document.addEventListener('pointerdown', (event) => {
     if (
@@ -6174,7 +6178,7 @@ export function createHudSession(bridge) {
     setChatAlertsEnabled(!chatAlertsEnabled, { persist: true, announce: true });
     releaseHudFocus(event);
   });
-  emoteBar.addEventListener('click', (event) => {
+  function handleEmoteActionClick(event) {
     const handBtn = event.target.closest('[data-action="raise-hand"]');
     if (handBtn) {
       toggleRaiseHand();
@@ -6184,7 +6188,8 @@ export function createHudSession(bridge) {
     const btn = event.target.closest('[data-emote]');
     if (btn) sendEmote(btn.dataset.emote);
     releaseHudFocus(event);
-  });
+  }
+  emoteBar.addEventListener('click', handleEmoteActionClick);
   spotAction.addEventListener('click', (event) => {
     triggerInteraction();
     releaseHudFocus(event);
@@ -6284,17 +6289,7 @@ export function createHudSession(bridge) {
     toggleSelfieOrbit();
     releaseHudFocus(event);
   });
-  photoPoseGroup?.addEventListener('click', (event) => {
-    const handBtn = event.target.closest('[data-action="raise-hand"]');
-    if (handBtn) {
-      toggleRaiseHand();
-      releaseHudFocus(event);
-      return;
-    }
-    const btn = event.target.closest('[data-emote]');
-    if (btn) sendEmote(btn.dataset.emote);
-    releaseHudFocus(event);
-  });
+  photoPoseGroup?.addEventListener('click', handleEmoteActionClick);
   photoMoveToggle?.addEventListener('click', (event) => {
     photoMoveEnabled = !photoMoveEnabled;
     if (photoMoveEnabled) {
@@ -6811,18 +6806,36 @@ export function createHudSession(bridge) {
     lookController.resetPitch();
   }
 
+  function focusAndCaptureCanvasPointer(pointerId) {
+    if (document.activeElement === chatInput) chatInput.blur();
+    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    canvas.focus({ preventScroll: true });
+    try {
+      canvas.setPointerCapture?.(pointerId);
+    } catch {}
+  }
+
+  function createCanvasDragState(event, pointerType) {
+    return {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      downAt: event.timeStamp || performance.now(),
+      pointerType,
+      dragged: false,
+      pinched: false,
+    };
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
     if (!self || event.button !== 0 || document.pointerLockElement === canvas) return;
     const pointerType = event.pointerType || 'mouse';
     if (pointerType === 'touch') {
-      if (document.activeElement === chatInput) chatInput.blur();
-      if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
-        document.activeElement.blur();
-      }
-      canvas.focus({ preventScroll: true });
-      try {
-        canvas.setPointerCapture?.(event.pointerId);
-      } catch {}
+      focusAndCaptureCanvasPointer(event.pointerId);
       activeCanvasTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (activeCanvasTouches.size >= 2) {
         lookController.clearPending();
@@ -6838,40 +6851,13 @@ export function createHudSession(bridge) {
       }
       if (!drag && !suppressNextTouchTap) {
         if (!clickToMove) void ensureClickToMove();
-        drag = {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          startX: event.clientX,
-          startY: event.clientY,
-          downAt: event.timeStamp || performance.now(),
-          pointerType: 'touch',
-          dragged: false,
-          pinched: false,
-        };
+        drag = createCanvasDragState(event, 'touch');
       }
       return;
     }
     if (drag || pinchState) return;
-    if (document.activeElement === chatInput) chatInput.blur();
-    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
-    canvas.focus({ preventScroll: true });
-    try {
-      canvas.setPointerCapture?.(event.pointerId);
-    } catch {}
-    drag = {
-      id: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      startX: event.clientX,
-      startY: event.clientY,
-      downAt: event.timeStamp || performance.now(),
-      pointerType,
-      dragged: false,
-      pinched: false,
-    };
+    focusAndCaptureCanvasPointer(event.pointerId);
+    drag = createCanvasDragState(event, pointerType);
   });
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
