@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
   CAMERA_STORAGE_KEYS,
+  CAMERA_ZOOM_BUTTON_DELTA_Y,
   CAMERA_ZOOM_STEP_PER_PX,
   clampCameraZoomDistance,
   clampLookSensitivity,
@@ -421,5 +422,111 @@ test('touch tap-to-move and pinch-zoom help entries exist in Touch & Mobile tab 
     helpHtml,
     /id="controls-panel-touch"[\s\S]*?data-i18n="help\.touchPinch"[\s\S]*?data-i18n="help\.touchPinchZoom"/,
     'Expected Pinch zoom row inside #controls-panel-touch',
+  );
+});
+
+test('CAMERA_ZOOM_BUTTON_DELTA_Y steps zoom cleanly across bounds and stays idempotent at limits', () => {
+  assert.ok(CAMERA_ZOOM_BUTTON_DELTA_Y > 0);
+
+  // Zooming in from first-person is an idempotent no-op.
+  assert.deepEqual(
+    stepCameraZoom({
+      mode: 'first-person',
+      distance: MIN_CAMERA_ZOOM_DISTANCE,
+      deltaY: -CAMERA_ZOOM_BUTTON_DELTA_Y,
+      deltaMode: 0,
+    }),
+    { mode: 'first-person', distance: MIN_CAMERA_ZOOM_DISTANCE, modeChanged: false },
+  );
+
+  // Zooming out from first-person enters third-person smoothly.
+  const firstStepOut = stepCameraZoom({
+    mode: 'first-person',
+    distance: MIN_CAMERA_ZOOM_DISTANCE,
+    deltaY: CAMERA_ZOOM_BUTTON_DELTA_Y,
+    deltaMode: 0,
+  });
+  assert.equal(firstStepOut.mode, 'third-person');
+  assert.equal(firstStepOut.modeChanged, true);
+  assert.ok(
+    Math.abs(
+      firstStepOut.distance -
+        (MIN_CAMERA_ZOOM_DISTANCE + CAMERA_ZOOM_BUTTON_DELTA_Y * CAMERA_ZOOM_STEP_PER_PX),
+    ) < 1e-12,
+  );
+
+  // Repeated zoom-out steps clamp cleanly at MAX_CAMERA_ZOOM_DISTANCE and stay idempotent.
+  let state = firstStepOut;
+  for (let i = 0; i < 30; i += 1) {
+    state = stepCameraZoom({
+      mode: state.mode,
+      distance: state.distance,
+      deltaY: CAMERA_ZOOM_BUTTON_DELTA_Y,
+      deltaMode: 0,
+    });
+  }
+  assert.equal(state.mode, 'third-person');
+  assert.equal(state.distance, MAX_CAMERA_ZOOM_DISTANCE);
+  assert.equal(state.modeChanged, false);
+
+  // Repeated zoom-in steps return to first-person and remain idempotent there.
+  for (let i = 0; i < 30; i += 1) {
+    state = stepCameraZoom({
+      mode: state.mode,
+      distance: state.distance,
+      deltaY: -CAMERA_ZOOM_BUTTON_DELTA_Y,
+      deltaMode: 0,
+    });
+  }
+  assert.equal(state.mode, 'first-person');
+  assert.equal(state.distance, MIN_CAMERA_ZOOM_DISTANCE);
+  assert.equal(state.modeChanged, false);
+});
+
+test('nav-pad zoom buttons and Controls Help zoom documentation have EN/KO parity', async () => {
+  const keys = [
+    'navPad.zoomGroupAria',
+    'navPad.zoom',
+    'navPad.zoomInAria',
+    'navPad.zoomInTitle',
+    'navPad.zoomOutAria',
+    'navPad.zoomOutTitle',
+    'camera.zoomFirstPerson',
+    'camera.zoomDistance',
+  ];
+  for (const key of keys) {
+    assert.ok(key in MESSAGES.en, `Missing MESSAGES.en[${key}]`);
+    assert.ok(key in MESSAGES.ko, `Missing MESSAGES.ko[${key}]`);
+    assert.ok(MESSAGES.en[key].trim().length > 0, `Empty MESSAGES.en[${key}]`);
+    assert.ok(MESSAGES.ko[key].trim().length > 0, `Empty MESSAGES.ko[${key}]`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in MESSAGES.en[${key}]`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in MESSAGES.ko[${key}]`);
+  }
+
+  const hudShellHtml = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  assert.match(
+    hudShellHtml,
+    /id="nav-zoom-in"[^>]*data-nav-action="zoom-in"[^>]*data-i18n-aria-label="navPad\.zoomInAria"[\s\S]*?<use href="#icon-plus"\/>/,
+    'Expected #nav-zoom-in button with zoom-in action and #icon-plus in #nav-pad',
+  );
+  assert.match(
+    hudShellHtml,
+    /id="nav-zoom-out"[^>]*data-nav-action="zoom-out"[^>]*data-i18n-aria-label="navPad\.zoomOutAria"[\s\S]*?<use href="#icon-minus"\/>/,
+    'Expected #nav-zoom-out button with zoom-out action and #icon-minus in #nav-pad',
+  );
+
+  const helpHtml = await readFile(
+    new URL('../src/controls-help-modal.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    helpHtml,
+    /<kbd data-i18n="help\.keyWheel">Wheel<\/kbd><span class="help-sep">\/<\/span><kbd>\+<\/kbd><span class="help-sep">\/<\/span><kbd>-<\/kbd>/,
+    'Expected desktop Controls Help zoom row to list Wheel / + / -',
+  );
+  assert.match(
+    helpHtml,
+    /<kbd data-i18n="help\.touchPinch">Pinch<\/kbd><span class="help-sep">\/<\/span><kbd data-i18n="touch\.modeTapPad">Tap pad<\/kbd>/,
+    'Expected touch Controls Help zoom row to list Pinch / Tap pad',
   );
 });

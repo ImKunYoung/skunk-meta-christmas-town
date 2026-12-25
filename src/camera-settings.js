@@ -18,6 +18,7 @@ export const FIRST_PERSON_SNAP_DISTANCE = MIN_CAMERA_ZOOM_DISTANCE;
 export const WHEEL_LINE_HEIGHT_PX = 16;
 export const WHEEL_PAGE_HEIGHT_PX = 480;
 export const CAMERA_ZOOM_STEP_PER_PX = 0.0045;
+export const CAMERA_ZOOM_BUTTON_DELTA_Y = 120;
 export const PINCH_ZOOM_DELTA_SCALE = 4;
 
 export {

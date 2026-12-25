@@ -421,6 +421,7 @@ export function createShortcutDispatcher({
   lookKeys,
   resetCameraPitch,
   handleLookKeyTap,
+  onZoomCamera = () => {},
   characterWalkKeys,
   navigationKeys,
   addKey,
@@ -547,6 +548,22 @@ export function createShortcutDispatcher({
         handleLookKeyTap(event.code);
       }
       addKey(event.code);
+      return true;
+    }
+
+    const isZoomIn =
+      event.key === '+' ||
+      event.code === 'Equal' ||
+      (!event.shiftKey && (event.code === 'NumpadAdd' || event.key === '='));
+    const isZoomOut =
+      !event.shiftKey &&
+      (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-');
+    if (isZoomIn || isZoomOut) {
+      if (hasShortcutModifier(event) || overlayManager.hasOpenOverlay() || isHudFocused()) {
+        return false;
+      }
+      event.preventDefault();
+      onZoomCamera(isZoomIn ? -1 : 1);
       return true;
     }
 

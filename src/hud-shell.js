@@ -660,6 +660,17 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <button type="button" class="button-quiet nav-btn nav-down" data-nav-action="move-back" aria-label="Move back" data-i18n-aria-label="navPad.moveBackAria" title="Move back (S / Down)" data-i18n-title="navPad.moveBackTitle">▼</button>
       </div>
     </div>
+    <div class="nav-group nav-group-zoom" role="group" aria-label="Zoom controls" data-i18n-aria-label="navPad.zoomGroupAria">
+      <span class="nav-group-label" data-i18n="navPad.zoom">Zoom</span>
+      <div class="nav-zoom-stack">
+        <button id="nav-zoom-in" type="button" class="button-quiet nav-btn nav-zoom-btn" data-nav-action="zoom-in" aria-label="Zoom in" data-i18n-aria-label="navPad.zoomInAria" title="Zoom in (+)" data-i18n-title="navPad.zoomInTitle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-plus"/></svg>
+        </button>
+        <button id="nav-zoom-out" type="button" class="button-quiet nav-btn nav-zoom-btn" data-nav-action="zoom-out" aria-label="Zoom out" data-i18n-aria-label="navPad.zoomOutAria" title="Zoom out (-)" data-i18n-title="navPad.zoomOutTitle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-minus"/></svg>
+        </button>
+      </div>
+    </div>
   </div>
 </section>
 <div class="touch-controls" id="touch-controls" data-mode="joystick" role="group" aria-label="Touch navigation controls" data-i18n-aria-label="touch.ariaLabel">

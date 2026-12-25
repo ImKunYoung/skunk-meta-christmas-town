@@ -2512,6 +2512,140 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
   }
 });
 
+test('createShortcutDispatcher handles keyboard zoom shortcuts and respects modifier, editable, overlay, and focus guards', () => {
+  const zooms = [];
+  let inWorld = true;
+  let editable = false;
+  let hasOverlay = false;
+  let mapOpen = false;
+  let helpOpen = false;
+  let hudFocused = false;
+
+  const dispatch = createShortcutDispatcher({
+    isInWorld: () => inWorld,
+    isEditableTarget: () => editable,
+    hasShortcutModifier: (e) => Boolean(e.ctrlKey || e.altKey || e.metaKey),
+    canUseCharacterShortcuts: () => true,
+    isCharacterShortcutsEnabled: () => true,
+    overlayManager: {
+      handleEscape: () => false,
+      hasOpenOverlay: () => hasOverlay,
+    },
+    getActionCount: () => 0,
+    cycleAction: () => {},
+    emoteKeys: {},
+    sendEmote: () => {},
+    toggleMic: () => {},
+    hasActiveAction: () => false,
+    triggerInteraction: () => {},
+    openDistrictMap: () => {},
+    isDistrictMapOpen: () => mapOpen,
+    closeDistrictMap: () => {},
+    isControlsHelpOpen: () => helpOpen,
+    canOpenChatWithEnter: () => false,
+    openChat: () => {},
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    onZoomCamera: (dir) => zooms.push(dir),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown']),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+    isHudFocused: () => hudFocused,
+  });
+
+  // Zoom in: Equal, Shift+Equal ('+'), NumpadAdd, and '+'/'=' key fallbacks
+  for (const evInit of [
+    { code: 'Equal', key: '=' },
+    { code: 'Equal', key: '+', shiftKey: true },
+    { code: 'NumpadAdd', key: '+' },
+    { code: 'BracketRight', key: '+' },
+    { code: 'Unknown', key: '=' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected zoom-in for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(zooms, [-1, -1, -1, -1, -1]);
+
+  // Zoom out: Minus, NumpadSubtract, and '-' key fallback
+  zooms.length = 0;
+  for (const evInit of [
+    { code: 'Minus', key: '-' },
+    { code: 'NumpadSubtract', key: '-' },
+    { code: 'Slash', key: '-' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected zoom-out for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(zooms, [1, 1, 1]);
+
+  // Shift+Minus ('_') is not treated as zoom-out
+  zooms.length = 0;
+  const shiftMinus = makeKeyEvent({ code: 'Minus', key: '_', shiftKey: true });
+  assert.equal(dispatch(shiftMinus), false);
+  assert.equal(shiftMinus.defaultPrevented, false);
+  assert.deepEqual(zooms, []);
+
+  // Browser zoom chords (Ctrl/Cmd/Alt with + / = / -) must never be intercepted
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    for (const evInit of [
+      { code: 'Equal', key: '=', ...mod },
+      { code: 'Equal', key: '+', shiftKey: true, ...mod },
+      { code: 'NumpadAdd', key: '+', ...mod },
+      { code: 'Minus', key: '-', ...mod },
+      { code: 'NumpadSubtract', key: '-', ...mod },
+    ]) {
+      const ev = makeKeyEvent(evInit);
+      assert.equal(dispatch(ev), false, `Must ignore modified chord ${JSON.stringify(evInit)}`);
+      assert.equal(ev.defaultPrevented, false);
+    }
+  }
+  assert.deepEqual(zooms, []);
+
+  // Editable target blocks zoom keys
+  editable = true;
+  const editEv = makeKeyEvent({ code: 'Equal', key: '+' });
+  assert.equal(dispatch(editEv), false);
+  assert.equal(editEv.defaultPrevented, false);
+  editable = false;
+
+  // Open overlay blocks zoom keys
+  hasOverlay = true;
+  const overlayEv = makeKeyEvent({ code: 'Minus', key: '-' });
+  assert.equal(dispatch(overlayEv), false);
+  assert.equal(overlayEv.defaultPrevented, false);
+  hasOverlay = false;
+
+  // Open district map blocks zoom keys
+  mapOpen = true;
+  const mapEv = makeKeyEvent({ code: 'Equal', key: '=' });
+  assert.equal(dispatch(mapEv), false);
+  mapOpen = false;
+
+  // Open controls help blocks zoom keys
+  helpOpen = true;
+  const helpEv = makeKeyEvent({ code: 'Minus', key: '-' });
+  assert.equal(dispatch(helpEv), false);
+  helpOpen = false;
+
+  // Focused HUD control blocks zoom keys
+  hudFocused = true;
+  const hudEv = makeKeyEvent({ code: 'Equal', key: '=' });
+  assert.equal(dispatch(hudEv), false);
+  hudFocused = false;
+
+  // Not in world blocks zoom keys
+  inWorld = false;
+  const lobbyEv = makeKeyEvent({ code: 'Equal', key: '=' });
+  assert.equal(dispatch(lobbyEv), false);
+  assert.deepEqual(zooms, []);
+});
+
 test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
