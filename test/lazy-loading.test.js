@@ -494,3 +494,40 @@ test('src/main.js lazily loads room-switcher on toggle and hud-session on entry 
     'ensureHudSession() must reset hudSessionPromise on failure for retry',
   );
 });
+
+test('every key passed to createHudSession in src/main.js is read in src/hud-session.js', async () => {
+  const [mainJs, hudJs] = await Promise.all([
+    readFile(path.join(rootDir, 'src/main.js'), 'utf8'),
+    readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8'),
+  ]);
+
+  const callMatch = mainJs.match(/hudSession = createHudSession\(\{([\s\S]*?)\n {8}\}\);/);
+  assert.ok(callMatch, 'expected createHudSession({...}) call in src/main.js');
+  const passedKeys = [...callMatch[1].matchAll(/^\s{10}(\w+)(?:,|:)/gm)].map((match) => match[1]);
+  assert.ok(passedKeys.length > 0, 'expected bridge properties in createHudSession call');
+
+  const destrMatch = hudJs.match(
+    /export function createHudSession\(bridge\)\s*\{\s*const \{([\s\S]*?)\} = bridge;/,
+  );
+  assert.ok(destrMatch, 'expected bridge destructuring in createHudSession');
+  const destructuredKeys = new Set(
+    [...destrMatch[1].matchAll(/^\s*(\w+),/gm)].map((match) => match[1]),
+  );
+  const directKeys = new Set([...hudJs.matchAll(/\bbridge\.(\w+)/g)].map((match) => match[1]));
+  const readKeys = new Set([...destructuredKeys, ...directKeys]);
+
+  const unusedKeys = passedKeys.filter((key) => !readKeys.has(key));
+  assert.deepEqual(
+    unusedKeys,
+    [],
+    `createHudSession bridge contains unused keys: ${unusedKeys.join(', ')}`,
+  );
+
+  const passedSet = new Set(passedKeys);
+  const missingKeys = [...readKeys].filter((key) => !passedSet.has(key));
+  assert.deepEqual(
+    missingKeys,
+    [],
+    `createHudSession reads keys not passed by src/main.js: ${missingKeys.join(', ')}`,
+  );
+});
