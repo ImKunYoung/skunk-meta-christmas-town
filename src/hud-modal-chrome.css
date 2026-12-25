@@ -1,0 +1,85 @@
+/* Shared HUD Modal Chrome (District Map & Controls Help) */
+:where(.map-modal, .help-modal) {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: auto;
+}
+:where(.map-modal-backdrop, .help-modal-backdrop) {
+  position: absolute;
+  inset: 0;
+  background: #120b1ad9;
+}
+:where(.map-modal-shell, .help-modal-shell) {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: #241c2cfa;
+  border: 1px solid #534434;
+  box-shadow: 0 24px 64px #090514b8;
+  color: #ebdef4;
+}
+:where(.map-modal-header, .help-modal-header) {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+:where(.map-modal-actions, .help-modal-actions) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+:where(.map-shortcut-pill, .help-shortcut-pill) {
+  font-size: 11px;
+  color: #d8c3ad;
+  background: #120b1acc;
+  border: 1px solid #534434b3;
+}
+.map-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #d8c3ad;
+  display: grid;
+  place-items: center;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.map-icon-btn:hover {
+  background: #2f273799;
+  color: #ffc174;
+}
+.map-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+@media (pointer: coarse) {
+  :where(.map-shortcut-pill, .help-shortcut-pill) {
+    display: none;
+  }
+  .map-icon-btn {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    border-radius: 10px;
+    border: 1px solid #f6ba7073;
+    background: #1b1722;
+    color: #ebdef4;
+  }
+  .map-icon-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+}

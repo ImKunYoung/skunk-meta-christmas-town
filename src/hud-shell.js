@@ -584,23 +584,23 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
         <input id="chat-input" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="chat-mention-popover" aria-label="Message" data-i18n-aria-label="chat.inputAria" placeholder="Write a message…" data-i18n-placeholder="chat.inputPlaceholder" maxlength="280" required />
         <button type="button" id="chat-emoji-toggle" class="chat-emoji-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="chat-emoji-popover" aria-label="Insert emoji" data-i18n-aria-label="chat.emojiToggleAria" title="Insert emoji" data-i18n-title="chat.emojiToggleAria"><svg aria-hidden="true"><use href="#icon-emoji"/></svg></button>
-        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
-        <div id="chat-emoji-popover" class="chat-emoji-popover" role="group" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
+        <div id="chat-emoji-popover" class="chat-emoji-popover" role="dialog" aria-label="Emoji picker" data-i18n-aria-label="chat.emojiPickerAria" hidden>
           <div class="chat-emoji-grid">
-            <button type="button" class="chat-emoji-item" data-emoji="👋">👋</button>
-            <button type="button" class="chat-emoji-item" data-emoji="👏">👏</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎉">🎉</button>
-            <button type="button" class="chat-emoji-item" data-emoji="❤️">❤️</button>
-            <button type="button" class="chat-emoji-item" data-emoji="😊">😊</button>
-            <button type="button" class="chat-emoji-item" data-emoji="😂">😂</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🔥">🔥</button>
-            <button type="button" class="chat-emoji-item" data-emoji="✨">✨</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎄">🎄</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🎸">🎸</button>
-            <button type="button" class="chat-emoji-item" data-emoji="🌮">🌮</button>
-            <button type="button" class="chat-emoji-item" data-emoji="☕">☕</button>
+            <button type="button" class="chat-emoji-item" data-emoji="👋" aria-label="Waving hand" data-i18n-aria-label="chat.emojiWaveAria">👋</button>
+            <button type="button" class="chat-emoji-item" data-emoji="👏" aria-label="Clapping hands" data-i18n-aria-label="chat.emojiClapAria">👏</button>
+            <button type="button" class="chat-emoji-item" data-emoji="🎉" aria-label="Party popper" data-i18n-aria-label="chat.emojiPartyAria">🎉</button>
+            <button type="button" class="chat-emoji-item" data-emoji="❤️" aria-label="Red heart" data-i18n-aria-label="chat.emojiHeartAria">❤️</button>
+            <button type="button" class="chat-emoji-item" data-emoji="😊" aria-label="Smiling face" data-i18n-aria-label="chat.emojiSmileAria">😊</button>
+            <button type="button" class="chat-emoji-item" data-emoji="😂" aria-label="Face with tears of joy" data-i18n-aria-label="chat.emojiLaughAria">😂</button>
+            <button type="button" class="chat-emoji-item" data-emoji="🔥" aria-label="Fire" data-i18n-aria-label="chat.emojiFireAria">🔥</button>
+            <button type="button" class="chat-emoji-item" data-emoji="✨" aria-label="Sparkles" data-i18n-aria-label="chat.emojiSparklesAria">✨</button>
+            <button type="button" class="chat-emoji-item" data-emoji="🎄" aria-label="Christmas tree" data-i18n-aria-label="chat.emojiTreeAria">🎄</button>
+            <button type="button" class="chat-emoji-item" data-emoji="🎸" aria-label="Guitar" data-i18n-aria-label="chat.emojiGuitarAria">🎸</button>
+            <button type="button" class="chat-emoji-item" data-emoji="🌮" aria-label="Taco" data-i18n-aria-label="chat.emojiTacoAria">🌮</button>
+            <button type="button" class="chat-emoji-item" data-emoji="☕" aria-label="Coffee" data-i18n-aria-label="chat.emojiCoffeeAria">☕</button>
           </div>
         </div>
+        <button type="submit" aria-label="Send message" data-i18n-aria-label="chat.sendAria"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
       </form>
       <p id="chat-status" role="status" aria-live="polite"></p>
     </div>

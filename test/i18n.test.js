@@ -1416,3 +1416,51 @@ test('join rejection startup keys and HUD reconnect/chat error fallback keys hav
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
   }
 });
+
+test('all 12 chat emoji picker buttons have localized EN and KO aria-label keys and matching markup', async () => {
+  const [{ MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }, { HUD_SHELL_HTML }] = await Promise.all([
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-hud.js'),
+    import('../src/hud-shell.js'),
+  ]);
+
+  const expectedEmojis = [
+    ['👋', 'chat.emojiWaveAria'],
+    ['👏', 'chat.emojiClapAria'],
+    ['🎉', 'chat.emojiPartyAria'],
+    ['❤️', 'chat.emojiHeartAria'],
+    ['😊', 'chat.emojiSmileAria'],
+    ['😂', 'chat.emojiLaughAria'],
+    ['🔥', 'chat.emojiFireAria'],
+    ['✨', 'chat.emojiSparklesAria'],
+    ['🎄', 'chat.emojiTreeAria'],
+    ['🎸', 'chat.emojiGuitarAria'],
+    ['🌮', 'chat.emojiTacoAria'],
+    ['☕', 'chat.emojiCoffeeAria'],
+  ];
+
+  const emojiButtons = [
+    ...HUD_SHELL_HTML.matchAll(/<button\b([^>]*\bclass="chat-emoji-item"[^>]*)>([^<]+)<\/button>/g),
+  ];
+  assert.equal(emojiButtons.length, expectedEmojis.length, 'Expected 12 .chat-emoji-item buttons');
+
+  for (let i = 0; i < expectedEmojis.length; i += 1) {
+    const [emoji, key] = expectedEmojis[i];
+    const [, attrs, glyph] = emojiButtons[i];
+    assert.equal(glyph.trim(), emoji, `Expected emoji ${emoji} at index ${i}`);
+    assert.ok(MESSAGES_EN_HUD[key], `Missing EN HUD key ${key}`);
+    assert.ok(MESSAGES_KO_HUD[key], `Missing KO HUD key ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
+    assert.equal(
+      attrs.match(/\bdata-i18n-aria-label="([^"]+)"/)?.[1],
+      key,
+      `Expected data-i18n-aria-label="${key}" on emoji button ${emoji}`,
+    );
+    assert.equal(
+      attrs.match(/\baria-label="([^"]+)"/)?.[1],
+      MESSAGES_EN_HUD[key],
+      `Expected static English aria-label on emoji button ${emoji} to match MESSAGES_EN_HUD['${key}']`,
+    );
+  }
+});

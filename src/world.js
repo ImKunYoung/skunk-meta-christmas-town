@@ -1577,18 +1577,33 @@ export function createWorld(canvas, names, initialGraphics) {
     micState: 'off',
     photoMode: false,
     reducedMotion: false,
+    privateZone: null,
   };
-  const emptyVoiceRangeState = () => ({
-    visible: false,
-    standby: voiceRangeState.micState === 'standby',
-    reducedMotion: voiceRangeState.reducedMotion,
-    innerRadius: VOICE_HALO_INNER_RADIUS,
-    outerRadius: VOICE_HALO_OUTER_RADIUS,
-    x: 0,
-    y: 0,
-    z: 0,
-    innerScale: 1,
-  });
+  const emptyVoiceRangeState = () => {
+    const zone = voiceRangeState.privateZone;
+    const isPrivateZone = Boolean(
+      zone &&
+        Number.isFinite(zone.x) &&
+        Number.isFinite(zone.north) &&
+        Number.isFinite(zone.radius) &&
+        zone.radius > 0,
+    );
+    return {
+      visible: false,
+      standby: voiceRangeState.micState === 'standby',
+      reducedMotion: voiceRangeState.reducedMotion,
+      mode: isPrivateZone ? 'private-zone' : 'open',
+      privateZoneId: isPrivateZone ? (zone.id ?? null) : null,
+      innerRadius: isPrivateZone ? zone.radius : VOICE_HALO_INNER_RADIUS,
+      outerRadius: isPrivateZone ? null : VOICE_HALO_OUTER_RADIUS,
+      effectiveRadius: isPrivateZone ? zone.radius : VOICE_HALO_OUTER_RADIUS,
+      outerVisible: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      innerScale: 1,
+    };
+  };
   function getVoiceRangeHaloState() {
     return voiceRangeHalo ? voiceRangeHalo.getState() : emptyVoiceRangeState();
   }
@@ -1894,10 +1909,11 @@ export function createWorld(canvas, names, initialGraphics) {
     setLocalHandRaised(raised) {
       localAvatar?.setHandRaised?.(raised);
     },
-    setVoiceRangeHalo({ micState, photoMode, reducedMotion } = {}) {
+    setVoiceRangeHalo({ micState, photoMode, reducedMotion, privateZone } = {}) {
       if (micState !== undefined) voiceRangeState.micState = micState;
       if (photoMode !== undefined) voiceRangeState.photoMode = Boolean(photoMode);
       if (reducedMotion !== undefined) voiceRangeState.reducedMotion = Boolean(reducedMotion);
+      if (privateZone !== undefined) voiceRangeState.privateZone = privateZone || null;
       const visible = shouldShowVoiceRangeHalo({
         micState: voiceRangeState.micState,
         photoMode: voiceRangeState.photoMode,
@@ -1911,6 +1927,7 @@ export function createWorld(canvas, names, initialGraphics) {
           visible: false,
           standby: voiceRangeState.micState === 'standby',
           reducedMotion: voiceRangeState.reducedMotion,
+          privateZone: voiceRangeState.privateZone,
         });
       }
       return getVoiceRangeHaloState();
@@ -2120,12 +2137,14 @@ export function createWorld(canvas, names, initialGraphics) {
         ...voiceRangeState,
         micState: 'off',
         photoMode: false,
+        privateZone: null,
       };
       voiceRangeHalo?.update({
         player: null,
         visible: false,
         standby: false,
         reducedMotion: voiceRangeState.reducedMotion,
+        privateZone: null,
       });
       groundRingState.hover = groundRingState.target = groundRingState.blocked = null;
       clearGroundRing();
@@ -2365,6 +2384,7 @@ export function createWorld(canvas, names, initialGraphics) {
         standby: voiceRangeState.micState === 'standby',
         ambientTime,
         reducedMotion,
+        privateZone: voiceRangeState.privateZone,
       });
       groundRing?.update({
         ...(player ? groundRingState : null),

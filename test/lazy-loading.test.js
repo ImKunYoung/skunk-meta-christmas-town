@@ -20,12 +20,11 @@ import {
   t,
 } from '../src/i18n-core.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
-import { MESSAGES_KO } from '../src/i18n-ko.js';
 import { MESSAGES_KO_HUD } from '../src/i18n-ko-hud.js';
 import { MESSAGES_KO_STARTUP } from '../src/i18n-ko-startup.js';
-import * as realLocaleData from '../src/locale-data.js';
 import * as realLocaleDataEn from '../src/locale-data-en.js';
 import * as realLocaleDataKo from '../src/locale-data-ko.js';
+import * as realLocaleDataShared from '../src/locale-data-shared.js';
 import {
   matchesEventSearch,
   matchesSpotSearch,
@@ -186,12 +185,8 @@ test('loadLocaleMessages tracks startup and hud scopes, invokes loaders synchron
     setLocale(prevLocale);
     registerLocaleMessages('en', prevEnHudLoaded ? MESSAGES_EN_HUD : null, 'hud');
     registerLocaleMessages('ko', null);
-    if (prevKoStartupLoaded && prevKoHudLoaded) {
-      registerLocaleMessages('ko', MESSAGES_KO);
-    } else {
-      if (prevKoStartupLoaded) registerLocaleMessages('ko', MESSAGES_KO_STARTUP, 'startup');
-      if (prevKoHudLoaded) registerLocaleMessages('ko', MESSAGES_KO_HUD, 'hud');
-    }
+    if (prevKoStartupLoaded) registerLocaleMessages('ko', MESSAGES_KO_STARTUP, 'startup');
+    if (prevKoHudLoaded) registerLocaleMessages('ko', MESSAGES_KO_HUD, 'hud');
   }
 });
 
@@ -250,7 +245,11 @@ test('loadLocaleData invokes loader synchronously, deduplicates in-flight calls,
     );
   } finally {
     registerLocaleData(null);
-    if (prevLoaded) registerLocaleData(realLocaleData);
+    if (prevLoaded) {
+      registerLocaleData(realLocaleDataShared, 'shared');
+      registerLocaleData(realLocaleDataEn, 'en');
+      registerLocaleData(realLocaleDataKo, 'ko');
+    }
   }
 });
 
@@ -296,7 +295,11 @@ test('loadLocaleData clears failed promise cache so subsequent retries succeed p
     assert.ok(cached?.SPOT_KO);
   } finally {
     registerLocaleData(null);
-    if (prevLoaded) registerLocaleData(realLocaleData);
+    if (prevLoaded) {
+      registerLocaleData(realLocaleDataShared, 'shared');
+      registerLocaleData(realLocaleDataEn, 'en');
+      registerLocaleData(realLocaleDataKo, 'ko');
+    }
   }
 });
 
@@ -311,7 +314,7 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
   assert.equal(hasLocaleData('all'), true);
 
   const spot = district.spots.find(
-    (s) => realLocaleData.SPOT_EN[s.id] && realLocaleData.SPOT_KO[s.id],
+    (s) => realLocaleDataEn.SPOT_EN[s.id] && realLocaleDataKo.SPOT_KO[s.id],
   );
   assert.ok(spot, 'expected a spot with both EN and KO locale overlays');
   const enSpot = localizeSpot(spot, 'en');
@@ -319,14 +322,20 @@ test('bilingual search matches both EN and KO after loadAllLocaleData and openDi
   assert.equal(matchesSpotSearch(spot, enSpot.name), true);
   assert.equal(matchesSpotSearch(spot, koSpot.name), true);
 
-  const ev = district.events.find((e) => realLocaleData.EVENT_EN[e.id]);
+  const ev = district.events.find((e) => realLocaleDataEn.EVENT_EN[e.id]);
   assert.ok(ev, 'expected an event with EN overlay');
-  assert.equal(matchesEventSearch(ev, realLocaleData.EVENT_EN[ev.id].title), true);
+  assert.equal(matchesEventSearch(ev, realLocaleDataEn.EVENT_EN[ev.id].title), true);
 
-  const stationId = Object.keys(realLocaleData.STATION_LABELS)[0];
+  const stationId = Object.keys(realLocaleDataShared.STATION_LABELS)[0];
   const station = { id: stationId, name: stationId, district: 'Plaza of Memories' };
-  assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].en), true);
-  assert.equal(matchesStationSearch(station, realLocaleData.STATION_LABELS[stationId].ko), true);
+  assert.equal(
+    matchesStationSearch(station, realLocaleDataShared.STATION_LABELS[stationId].en),
+    true,
+  );
+  assert.equal(
+    matchesStationSearch(station, realLocaleDataShared.STATION_LABELS[stationId].ko),
+    true,
+  );
 
   // Before locale-data-shared loads, the arrival bridge region still preserves its Spanish caption.
   registerLocaleData(null);

@@ -642,4 +642,131 @@ test('index.html exposes #private-zone-badge without live-region attributes and 
   assert.match(indexHtml, /id="private-zone-label"/);
   assert.match(hudSrc, /createPrivateZoneHudController\(/);
   assert.match(hudSrc, /privateZoneHud\.sync\(self/);
+  assert.match(hudSrc, /privateZone:\s*privateZoneHud\.getActiveZone\(\)/);
+  assert.match(hudSrc, /onZoneChange:\s*\(\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
+
+  const photoModeCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
+  assert.match(photoModeCss, /body\.photo-mode\s+\.private-zone-badge/);
+});
+
+test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides outer layers, and restores open rings on leave', () => {
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = spots.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const halo = createVoiceRangeHalo();
+  const initialGeometries = [
+    halo.innerFill.geometry,
+    halo.innerRing.geometry,
+    halo.fadeZone.geometry,
+    halo.outerRing.geometry,
+  ];
+  const initialMaterials = [
+    halo.innerFill.material,
+    halo.innerRing.material,
+    halo.fadeZone.material,
+    halo.outerRing.material,
+  ];
+
+  // Enter meeting-consejo while player is offset from room center.
+  const playerInConsejo = { x: consejo.x + 2.4, north: consejo.north - 1.8, floor: consejo.floor };
+  const consejoState = halo.update({
+    player: playerInConsejo,
+    visible: true,
+    standby: false,
+    ambientTime: 0.75,
+    reducedMotion: true,
+    privateZone: consejo,
+  });
+
+  const expectedScale = consejo.radius / VOICE_HALO_INNER_RADIUS;
+  assert.equal(halo.group.visible, true);
+  assert.equal(consejoState.visible, true);
+  assert.equal(consejoState.mode, 'private-zone');
+  assert.equal(consejoState.privateZoneId, 'meeting-consejo');
+  assert.equal(consejoState.innerRadius, 6.2);
+  assert.equal(consejoState.outerRadius, null);
+  assert.equal(consejoState.effectiveRadius, 6.2);
+  assert.equal(consejoState.outerVisible, false);
+  assert.equal(consejoState.x, consejo.x);
+  assert.ok(Math.abs(consejoState.y - (consejo.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
+  assert.equal(consejoState.z, -consejo.north);
+  assert.equal(halo.group.position.x, consejo.x);
+  assert.ok(Math.abs(halo.group.position.y - (consejo.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
+  assert.equal(halo.group.position.z, -consejo.north);
+  assert.ok(Math.abs(halo.innerRing.scale.x - expectedScale) < 1e-6);
+  assert.ok(Math.abs(halo.innerFill.scale.x - expectedScale) < 1e-6);
+  assert.ok(Math.abs(consejoState.innerScale - expectedScale) < 1e-6);
+  assert.equal(halo.fadeZone.visible, false);
+  assert.equal(halo.outerRing.visible, false);
+  const activeRingOpacity = halo.innerRing.material.opacity;
+  const activeFillOpacity = halo.innerFill.material.opacity;
+
+  // Motion running pulses around the 6.2 m scale; standby dims opacity in private-zone mode.
+  const pulsedStandby = halo.update({
+    player: playerInConsejo,
+    visible: true,
+    standby: true,
+    ambientTime: 0.75,
+    reducedMotion: false,
+    privateZone: mirador,
+  });
+  assert.equal(pulsedStandby.mode, 'private-zone');
+  assert.equal(pulsedStandby.privateZoneId, 'meeting-mirador');
+  assert.equal(pulsedStandby.standby, true);
+  assert.equal(pulsedStandby.x, mirador.x);
+  assert.ok(Math.abs(pulsedStandby.y - (mirador.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
+  assert.equal(pulsedStandby.z, -mirador.north);
+  assert.ok(pulsedStandby.innerScale > expectedScale);
+  assert.ok(halo.innerRing.material.opacity < activeRingOpacity);
+  assert.ok(halo.innerFill.material.opacity < activeFillOpacity);
+  assert.equal(halo.fadeZone.visible, false);
+  assert.equal(halo.outerRing.visible, false);
+
+  // Leaving meeting spot restores player-centered 3 m / 12 m rings immediately.
+  const openPlayer = { x: 10.5, north: 74.2, floor: 0.9 };
+  const openState = halo.update({
+    player: openPlayer,
+    visible: true,
+    standby: false,
+    ambientTime: 1.5,
+    reducedMotion: true,
+    privateZone: null,
+  });
+  assert.equal(openState.visible, true);
+  assert.equal(openState.mode, 'open');
+  assert.equal(openState.privateZoneId, null);
+  assert.equal(openState.innerRadius, VOICE_HALO_INNER_RADIUS);
+  assert.equal(openState.outerRadius, VOICE_HALO_OUTER_RADIUS);
+  assert.equal(openState.effectiveRadius, VOICE_HALO_OUTER_RADIUS);
+  assert.equal(openState.outerVisible, true);
+  assert.equal(openState.x, openPlayer.x);
+  assert.ok(Math.abs(openState.y - (openPlayer.floor + VOICE_HALO_FLOOR_OFFSET)) < 1e-6);
+  assert.equal(openState.z, -openPlayer.north);
+  assert.equal(halo.innerRing.scale.x, 1);
+  assert.equal(halo.innerFill.scale.x, 1);
+  assert.equal(halo.fadeZone.visible, true);
+  assert.equal(halo.outerRing.visible, true);
+
+  // Verify geometries and materials were reused without reallocation.
+  assert.deepEqual(
+    [
+      halo.innerFill.geometry,
+      halo.innerRing.geometry,
+      halo.fadeZone.geometry,
+      halo.outerRing.geometry,
+    ],
+    initialGeometries,
+  );
+  assert.deepEqual(
+    [
+      halo.innerFill.material,
+      halo.innerRing.material,
+      halo.fadeZone.material,
+      halo.outerRing.material,
+    ],
+    initialMaterials,
+  );
+
+  halo.dispose();
 });
