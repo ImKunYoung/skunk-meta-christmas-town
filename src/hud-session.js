@@ -23,6 +23,7 @@ import {
   clampLookSensitivity,
   clampPhotoFov,
   PHOTO_FOV_DEFAULT,
+  pinchSpanDeltaToZoomDeltaY,
   saveCameraSettings,
 } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
@@ -542,6 +543,7 @@ export function createHudSession(bridge) {
   let lookHintKey = 'controls.dragToLook';
   let chatStatusTimer;
   const CLICK_DRAG_THRESHOLD_PX = 5;
+  const TOUCH_DRAG_THRESHOLD_PX = 12;
   const CLICK_CANCEL_KEYS = new Set([
     'KeyW',
     'KeyA',
@@ -5968,6 +5970,7 @@ export function createHudSession(bridge) {
   joystick.addEventListener('pointerdown', (event) => {
     if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
     event.preventDefault();
+    if (clickToMove?.isActive()) cancelClickToMove();
     if (document.activeElement === chatInput) chatInput.blur();
     const rect = joystick.getBoundingClientRect();
     try {
@@ -5988,13 +5991,40 @@ export function createHudSession(bridge) {
     });
   }
 
+  const activeCanvasTouches = new Map();
+  let pinchState = null;
+  let suppressNextTouchTap = false;
+
+  function getTouchPinchSpan() {
+    if (activeCanvasTouches.size < 2) return 0;
+    const [first, second] = activeCanvasTouches.values();
+    return Math.hypot(second.x - first.x, second.y - first.y);
+  }
+
+  function releaseCanvasPointerCapture(pointerId) {
+    try {
+      if (canvas.hasPointerCapture?.(pointerId)) canvas.releasePointerCapture(pointerId);
+    } catch {}
+  }
+
+  function clearCanvasTouches() {
+    for (const pointerId of activeCanvasTouches.keys()) {
+      releaseCanvasPointerCapture(pointerId);
+    }
+    activeCanvasTouches.clear();
+    pinchState = null;
+    suppressNextTouchTap = false;
+  }
+
   function releaseLook() {
     lookController.clearPending();
     if (drag) {
       const { id } = drag;
       drag = undefined;
-      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      releaseCanvasPointerCapture(id);
     }
+    clearCanvasTouches();
+    lastGroundClick = null;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   }
 
@@ -6008,13 +6038,55 @@ export function createHudSession(bridge) {
   }
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (!self || drag || event.button !== 0 || document.pointerLockElement === canvas) return;
+    if (!self || event.button !== 0 || document.pointerLockElement === canvas) return;
+    const pointerType = event.pointerType || 'mouse';
+    if (pointerType === 'touch') {
+      if (document.activeElement === chatInput) chatInput.blur();
+      if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      canvas.focus({ preventScroll: true });
+      try {
+        canvas.setPointerCapture?.(event.pointerId);
+      } catch {}
+      activeCanvasTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activeCanvasTouches.size >= 2) {
+        lookController.clearPending();
+        if (drag) {
+          drag.pinched = true;
+          drag = undefined;
+        }
+        suppressNextTouchTap = true;
+        lastGroundClick = null;
+        syncGroundRing({ hover: null });
+        pinchState = { span: getTouchPinchSpan() };
+        return;
+      }
+      if (!drag && !suppressNextTouchTap) {
+        if (!clickToMove) void ensureClickToMove();
+        drag = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          startX: event.clientX,
+          startY: event.clientY,
+          downAt: event.timeStamp || performance.now(),
+          pointerType: 'touch',
+          dragged: false,
+          pinched: false,
+        };
+      }
+      return;
+    }
+    if (drag || pinchState) return;
     if (document.activeElement === chatInput) chatInput.blur();
     if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
       document.activeElement.blur();
     }
     canvas.focus({ preventScroll: true });
-    canvas.setPointerCapture(event.pointerId);
+    try {
+      canvas.setPointerCapture?.(event.pointerId);
+    } catch {}
     drag = {
       id: event.pointerId,
       x: event.clientX,
@@ -6022,14 +6094,16 @@ export function createHudSession(bridge) {
       startX: event.clientX,
       startY: event.clientY,
       downAt: event.timeStamp || performance.now(),
-      pointerType: event.pointerType || 'mouse',
+      pointerType,
       dragged: false,
+      pinched: false,
     };
   });
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
     if (locked) {
       drag = undefined;
+      clearCanvasTouches();
       syncGroundRing({ hover: null });
     }
     lookHintKey = locked ? 'controls.mouseLook' : 'controls.dragToLook';
@@ -6042,10 +6116,38 @@ export function createHudSession(bridge) {
   });
   canvas.addEventListener('pointermove', (event) => {
     if (!self || document.pointerLockElement === canvas) return;
+    if (event.pointerType === 'touch' && activeCanvasTouches.has(event.pointerId)) {
+      activeCanvasTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activeCanvasTouches.size >= 2) {
+        const nextSpan = getTouchPinchSpan();
+        if (
+          pinchState &&
+          pinchState.span > 0 &&
+          nextSpan > 0 &&
+          world &&
+          !overlayManager.hasOpenOverlay() &&
+          !isControlsHelpOpen() &&
+          !districtMap?.isOpen() &&
+          pendingMapOpen === null
+        ) {
+          const deltaY = pinchSpanDeltaToZoomDeltaY(pinchState.span, nextSpan);
+          if (deltaY !== 0) {
+            const zoomResult = world.adjustCameraZoom(deltaY, 0);
+            if (zoomResult?.modeChanged) {
+              updateCameraUI();
+            }
+          }
+        }
+        pinchState = { span: nextSpan };
+        return;
+      }
+    }
     if (drag?.id === event.pointerId) {
       if (!drag.dragged) {
+        const thresholdPx =
+          drag.pointerType === 'touch' ? TOUCH_DRAG_THRESHOLD_PX : CLICK_DRAG_THRESHOLD_PX;
         const movedPx = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-        if (movedPx <= CLICK_DRAG_THRESHOLD_PX) return;
+        if (movedPx <= thresholdPx) return;
         drag.dragged = true;
         syncGroundRing({ hover: null });
       }
@@ -6056,6 +6158,7 @@ export function createHudSession(bridge) {
     }
     if (
       drag ||
+      pinchState ||
       riding ||
       photoMode ||
       event.pointerType === 'touch' ||
@@ -6073,13 +6176,34 @@ export function createHudSession(bridge) {
     if (!drag) syncGroundRing({ hover: null });
   });
   canvas.addEventListener('pointerup', (event) => {
+    if (activeCanvasTouches.has(event.pointerId)) {
+      activeCanvasTouches.delete(event.pointerId);
+      releaseCanvasPointerCapture(event.pointerId);
+      if (activeCanvasTouches.size < 2) {
+        pinchState = null;
+      }
+      if (suppressNextTouchTap) {
+        if (drag?.id === event.pointerId) drag = undefined;
+        if (activeCanvasTouches.size === 0) suppressNextTouchTap = false;
+        return;
+      }
+    }
     if (drag?.id !== event.pointerId) return;
     const activeDrag = drag;
     drag = undefined;
-    try {
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-    } catch {}
-    if (!self || riding || document.pointerLockElement === canvas) return;
+    releaseCanvasPointerCapture(event.pointerId);
+    if (
+      !self ||
+      riding ||
+      photoMode ||
+      document.pointerLockElement === canvas ||
+      overlayManager.hasOpenOverlay() ||
+      isControlsHelpOpen() ||
+      districtMap?.isOpen() ||
+      pendingMapOpen !== null
+    ) {
+      return;
+    }
     if (!clickToMove || !clickToMoveMod) {
       void ensureClickToMove();
       return;
@@ -6092,26 +6216,38 @@ export function createHudSession(bridge) {
       endY: event.clientY,
       durationMs: upAt - activeDrag.downAt,
       dragged: activeDrag.dragged,
+      pinched: activeDrag.pinched,
       pointerType: activeDrag.pointerType,
     });
     if (gesture !== 'click') return;
     const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
     if (!hit) return;
-    const clickSample = { x: event.clientX, y: event.clientY, at: upAt };
+    const clickSample = {
+      x: event.clientX,
+      y: event.clientY,
+      at: upAt,
+      pointerType: activeDrag.pointerType,
+    };
     const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
     lastGroundClick = clickSample;
     if (sitting) {
       sitting = false;
+      self.sitting = false;
       world.setSitting(false);
     }
     if (wayfinding?.isFollowingAny()) {
       wayfinding.stopFollowing({ reason: 'manual' });
     }
     clickToMove.setTarget(hit, { running });
-    syncGroundRing({ hover: hit });
+    syncGroundRing({ hover: activeDrag.pointerType === 'touch' ? null : hit });
   });
   for (const type of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, (event) => {
+      if (activeCanvasTouches.has(event.pointerId)) {
+        activeCanvasTouches.delete(event.pointerId);
+        if (activeCanvasTouches.size < 2) pinchState = null;
+        if (activeCanvasTouches.size === 0) suppressNextTouchTap = false;
+      }
       if (drag?.id === event.pointerId) drag = undefined;
     });
   }
