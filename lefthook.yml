@@ -2,7 +2,7 @@ pre-commit:
   parallel: true
   commands:
     biome:
-      glob: '*.{js,json}'
+      glob: '*.{js,json,css}'
       exclude: ['dist/**', 'node_modules/**', 'package-lock.json', 'shared/district.json']
       run: npx --no-install biome check --error-on-warnings --no-errors-on-unmatched {staged_files}
     shellcheck:
