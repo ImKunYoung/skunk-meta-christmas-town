@@ -32,8 +32,126 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+
+          write_summary() {
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              cat >> "$GITHUB_STEP_SUMMARY"
+            else
+              cat >/dev/null
+            fi
+          }
+
           if [[ -z "${GH_TOKEN:-}" ]]; then
             printf 'Missing PROTECTION_AUDIT_TOKEN repository secret (read-only fine-grained PAT with Administration: Read and Metadata: Read). See ops/github-protection-runbook.md.\n' >&2
+            write_summary <<EOF
+          ## GitHub Protection Drift Check
+
+          - **Status**: Failed — missing \`PROTECTION_AUDIT_TOKEN\` secret
+          - **Repository**: \`${REPO}\`
+
+          ### Diagnostic
+
+          The \`PROTECTION_AUDIT_TOKEN\` repository Actions secret is not configured. Because the default \`GITHUB_TOKEN\` cannot read repository rulesets or environment deployment branch policies, this workflow requires a dedicated **read-only** fine-grained PAT scoped only to \`${REPO}\` with:
+
+          - **Administration**: \`Read-only\`
+          - **Metadata**: \`Read-only\`
+
+          ### Remediation
+
+          1. Create a read-only fine-grained PAT and store it as \`PROTECTION_AUDIT_TOKEN\`:
+             \`\`\`sh
+             gh secret set PROTECTION_AUDIT_TOKEN --repo ${REPO}
+             \`\`\`
+          2. Trigger a manual verification run via \`workflow_dispatch\`:
+             \`\`\`sh
+             gh workflow run protection-drift-check.yml --repo ${REPO}
+             \`\`\`
+          3. See \`ops/github-protection-runbook.md\` for full setup and token rotation instructions.
+          EOF
             exit 1
           fi
-          ./ops/check-github-protection.sh
+
+          stdout_file=$(mktemp)
+          stderr_file=$(mktemp)
+          trap 'rm -f -- "$stdout_file" "$stderr_file"' EXIT
+
+          status=0
+          ./ops/check-github-protection.sh >"$stdout_file" 2>"$stderr_file" || status=$?
+
+          cat "$stdout_file"
+          cat "$stderr_file" >&2
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              printf '## GitHub Protection Drift Check\n\n'
+              if (( status == 0 )); then
+                printf -- '- **Status**: Passed — live protections match policy\n'
+              else
+                printf -- "- **Status**: Failed — protection drift or audit error detected (exit code \`%d\`)\n" "$status"
+              fi
+              printf -- "- **Repository**: \`%s\`\n\n" "$REPO"
+
+              printf '### Check Results\n\n'
+              found_checks=0
+              while IFS= read -r line; do
+                case "$line" in
+                  '[OK] '*)
+                    printf -- '- %s\n' "$line"
+                    found_checks=1
+                    ;;
+                esac
+              done < "$stdout_file"
+              while IFS= read -r line; do
+                case "$line" in
+                  '[FAIL] '*)
+                    printf -- '- %s\n' "$line"
+                    found_checks=1
+                    ;;
+                esac
+              done < "$stderr_file"
+              if (( found_checks == 0 )); then
+                printf -- '- No individual check results were reported.\n'
+              fi
+
+              if (( status != 0 )); then
+                extra_errors=0
+                while IFS= read -r line; do
+                  case "$line" in
+                    ''|'[FAIL] '*|'GitHub protection drift detected '*)
+                      ;;
+                    *)
+                      if (( extra_errors == 0 )); then
+                        printf '\n### Additional Diagnostics\n\n'
+                        extra_errors=1
+                      fi
+                      printf -- '- %s\n' "$line"
+                      ;;
+                  esac
+                done < "$stderr_file"
+
+                cat <<'EOF'
+
+          ### Remediation
+
+          Preview and apply live protections as a repository administrator:
+
+          ```sh
+          ./ops/apply-github-protection.sh --dry-run
+          ./ops/apply-github-protection.sh
+          ```
+
+          Then re-run this workflow via `workflow_dispatch`:
+
+          ```sh
+          EOF
+                printf 'gh workflow run protection-drift-check.yml --repo %s\n' "$REPO"
+                cat <<'EOF'
+          ```
+
+          See `ops/github-protection-runbook.md` for full instructions, including `PROTECTION_AUDIT_TOKEN` rotation if API authentication failed.
+          EOF
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit "$status"
