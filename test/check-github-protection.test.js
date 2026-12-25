@@ -48,6 +48,7 @@ function makeCompliantResponses() {
           {
             type: 'required_status_checks',
             parameters: {
+              strict_required_status_checks_policy: true,
               required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
             },
           },
@@ -207,7 +208,10 @@ test('supports rules split across multiple active rulesets including ~DEFAULT_BR
         { type: 'pull_request', parameters: { required_approving_review_count: 1 } },
         {
           type: 'required_status_checks',
-          parameters: { required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }] },
+          parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
+          },
         },
       ],
     },
@@ -279,7 +283,10 @@ test('honors REQUIRED_CHECK environment override', async () => {
     { type: 'pull_request', parameters: { required_approving_review_count: 0 } },
     {
       type: 'required_status_checks',
-      parameters: { required_status_checks: [{ context: 'custom-gate', integration_id: 15368 }] },
+      parameters: {
+        strict_required_status_checks_policy: true,
+        required_status_checks: [{ context: 'custom-gate', integration_id: 15368 }],
+      },
     },
   ];
 
@@ -506,12 +513,60 @@ test('audits environment can_admins_bypass, prevent_self_review, and required_re
   }
 });
 
-test('fails fast with exit 2 on invalid REQUIRED_CHECK_INTEGRATION_ID, ALLOW_ADMIN_BYPASS_MODE, or env audit flags', async () => {
+test('fails when strict_required_status_checks_policy is disabled or omitted and honors REQUIRE_STRICT_STATUS_CHECKS=false', async () => {
+  const responses = makeCompliantResponses();
+  responses[
+    `repos/${REPO}/rulesets/101`
+  ].body.rules[3].parameters.strict_required_status_checks_policy = false;
+
+  const harness = await createHarness(responses);
+  try {
+    const failed = await harness.run();
+    assert.equal(failed.code, 1);
+    assert.match(
+      failed.stderr,
+      /Strict required status checks policy \(strict_required_status_checks_policy=true\) is not enabled/,
+    );
+
+    const optOut = await harness.run({ REQUIRE_STRICT_STATUS_CHECKS: 'false' });
+    assert.equal(optOut.code, 0, optOut.stderr);
+    assert.match(optOut.stdout, /All GitHub protections verified/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails when legacy or extra required status checks remain alongside ci-gate', async () => {
+  const responses = makeCompliantResponses();
+  responses[`repos/${REPO}/rulesets/101`].body.rules[3].parameters.required_status_checks = [
+    { context: 'ci-gate', integration_id: 15368 },
+    { context: 'verify (22)' },
+    { context: 'browser-tour', integration_id: 15368 },
+  ];
+
+  const harness = await createHarness(responses);
+  try {
+    const res = await harness.run();
+    assert.equal(res.code, 1);
+    assert.match(
+      res.stderr,
+      /Unexpected required status checks on active ruleset\(s\) targeting main: ruleset 101 \(verify \(22\), browser-tour \(integration_id=15368\)\)/,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('fails fast with exit 2 on invalid REQUIRED_CHECK_INTEGRATION_ID, REQUIRE_STRICT_STATUS_CHECKS, ALLOW_ADMIN_BYPASS_MODE, or env audit flags', async () => {
   const harness = await createHarness(makeCompliantResponses());
   try {
     const badId = await harness.run({ REQUIRED_CHECK_INTEGRATION_ID: 'not-a-number' });
     assert.equal(badId.code, 2);
     assert.match(badId.stderr, /Invalid REQUIRED_CHECK_INTEGRATION_ID/);
+
+    const badStrict = await harness.run({ REQUIRE_STRICT_STATUS_CHECKS: 'maybe' });
+    assert.equal(badStrict.code, 2);
+    assert.match(badStrict.stderr, /Invalid REQUIRE_STRICT_STATUS_CHECKS/);
 
     const badBypass = await harness.run({ ALLOW_ADMIN_BYPASS_MODE: 'sometimes' });
     assert.equal(badBypass.code, 2);
