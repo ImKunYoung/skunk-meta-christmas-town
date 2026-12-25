@@ -61,6 +61,7 @@ export function createInstancedBatcher(scene, options = {}) {
   const bucketMap = new Map();
   const buckets = [];
   let unitCapacity = 0;
+  let generation = 0;
 
   // Reusable scratch objects (zero per-frame heap allocations)
   const frustum = new Frustum();
@@ -88,8 +89,10 @@ export function createInstancedBatcher(scene, options = {}) {
         mesh: null,
         activeCount: 0,
         prevCount: 0,
-        matrixChanged: false,
-        colorChanged: false,
+        dirtyMatMin: Infinity,
+        dirtyMatMax: -1,
+        dirtyColMin: Infinity,
+        dirtyColMax: -1,
       });
     }
     buckets[idx].piecesPerUnit += 1;
@@ -98,6 +101,7 @@ export function createInstancedBatcher(scene, options = {}) {
 
   function allocate(initialCapacity = 1) {
     unitCapacity = Math.max(1, initialCapacity);
+    generation += 1;
     for (let b = 0; b < buckets.length; b++) {
       const bucket = buckets[b];
       const cap = unitCapacity * bucket.piecesPerUnit;
@@ -115,6 +119,7 @@ export function createInstancedBatcher(scene, options = {}) {
   function ensureCapacity(neededUnits) {
     if (neededUnits <= unitCapacity) return;
     const nextCapacity = Math.max(unitCapacity * 2, neededUnits);
+    generation += 1;
     for (let b = 0; b < buckets.length; b++) {
       const bucket = buckets[b];
       const cap = nextCapacity * bucket.piecesPerUnit;
@@ -141,8 +146,10 @@ export function createInstancedBatcher(scene, options = {}) {
     for (let b = 0; b < buckets.length; b++) {
       const bucket = buckets[b];
       bucket.activeCount = 0;
-      bucket.matrixChanged = false;
-      bucket.colorChanged = false;
+      bucket.dirtyMatMin = Infinity;
+      bucket.dirtyMatMax = -1;
+      bucket.dirtyColMin = Infinity;
+      bucket.dirtyColMax = -1;
     }
   }
 
@@ -154,6 +161,12 @@ export function createInstancedBatcher(scene, options = {}) {
     if (dx * dx + dy * dy + dz * dz > cullDistSq) return false;
     cullSphere.center.set(x, cy, z);
     return frustum.intersectsSphere(cullSphere);
+  }
+
+  function advanceUnit() {
+    for (let b = 0; b < buckets.length; b++) {
+      buckets[b].activeCount += buckets[b].piecesPerUnit;
+    }
   }
 
   function packPieces(pieces, slotMats, color) {
@@ -169,16 +182,14 @@ export function createInstancedBatcher(scene, options = {}) {
       const matArr = im.instanceMatrix.array;
       const el = tmpPieceMat.elements;
       const mOff = idx * 16;
-      if (!bucket.matrixChanged) {
-        for (let k = 0; k < 16; k++) {
-          if (matArr[mOff + k] !== Math.fround(el[k])) {
-            bucket.matrixChanged = true;
-            break;
-          }
-        }
+      let k = 0;
+      for (; k < 16; k++) {
+        if (matArr[mOff + k] !== Math.fround(el[k])) break;
       }
-      if (bucket.matrixChanged) {
-        for (let k = 0; k < 16; k++) matArr[mOff + k] = el[k];
+      if (k < 16) {
+        for (; k < 16; k++) matArr[mOff + k] = el[k];
+        if (idx < bucket.dirtyMatMin) bucket.dirtyMatMin = idx;
+        if (idx > bucket.dirtyMatMax) bucket.dirtyMatMax = idx;
       }
 
       if (bucket.usesColor && color) {
@@ -190,7 +201,8 @@ export function createInstancedBatcher(scene, options = {}) {
           colArr[cOff + 2] !== Math.fround(color.b)
         ) {
           im.setColorAt(idx, color);
-          bucket.colorChanged = true;
+          if (idx < bucket.dirtyColMin) bucket.dirtyColMin = idx;
+          if (idx > bucket.dirtyColMax) bucket.dirtyColMax = idx;
         }
       }
     }
@@ -201,14 +213,35 @@ export function createInstancedBatcher(scene, options = {}) {
       const bucket = buckets[b];
       const im = bucket.mesh;
       const count = bucket.activeCount;
-      const countChanged = count !== bucket.prevCount;
       im.count = count;
       im.visible = count > 0;
-      if (count > 0 && (countChanged || bucket.matrixChanged)) {
-        im.instanceMatrix.needsUpdate = true;
-      }
-      if (bucket.usesColor && count > 0 && (countChanged || bucket.colorChanged)) {
-        im.instanceColor.needsUpdate = true;
+      if (count > 0) {
+        let matMin = bucket.dirtyMatMin;
+        let matMax = bucket.dirtyMatMax;
+        let colMin = bucket.dirtyColMin;
+        let colMax = bucket.dirtyColMax;
+
+        if (count > bucket.prevCount) {
+          const newStart = Math.max(bucket.prevCount, 0);
+          const newEnd = count - 1;
+          if (newStart < matMin) matMin = newStart;
+          if (newEnd > matMax) matMax = newEnd;
+          if (bucket.usesColor) {
+            if (newStart < colMin) colMin = newStart;
+            if (newEnd > colMax) colMax = newEnd;
+          }
+        }
+
+        if (matMax >= matMin) {
+          im.instanceMatrix.clearUpdateRanges();
+          im.instanceMatrix.addUpdateRange(matMin * 16, (matMax - matMin + 1) * 16);
+          im.instanceMatrix.needsUpdate = true;
+        }
+        if (bucket.usesColor && colMax >= colMin) {
+          im.instanceColor.clearUpdateRanges();
+          im.instanceColor.addUpdateRange(colMin * 3, (colMax - colMin + 1) * 3);
+          im.instanceColor.needsUpdate = true;
+        }
       }
       bucket.prevCount = count;
     }
@@ -244,6 +277,7 @@ export function createInstancedBatcher(scene, options = {}) {
     ensureCapacity,
     beginFrame,
     isVisible,
+    advanceUnit,
     packPieces,
     endFrame,
     hideAll,
@@ -253,6 +287,9 @@ export function createInstancedBatcher(scene, options = {}) {
     },
     get bucketCount() {
       return buckets.length;
+    },
+    get generation() {
+      return generation;
     },
   };
 }
