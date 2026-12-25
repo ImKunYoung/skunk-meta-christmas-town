@@ -2,9 +2,41 @@
 set -euo pipefail
 
 sha=${1:?commit SHA required}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
+
+root="$HOME/coco"
+archive="$HOME/.coco-$sha.tgz"
+release=''
+link=''
+old=''
+switched=0
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    if (( switched )); then
+      if [[ -n $old ]]; then
+        activate "$old" && systemctl --user restart coco.service || echo 'Rollback failed' >&2
+      else
+        rm -f -- "$root/current"
+        systemctl --user stop coco.service || echo 'Failed to stop initial release' >&2
+      fi
+    fi
+    if [[ -n $release && $(readlink "$root/current" || true) != "$release" ]]; then
+      rm -rf -- "$release"
+    fi
+  fi
+  rm -f -- "$archive"
+  if [[ -n $link ]]; then
+    rm -f -- "$link"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
 expected_sha256=${2:?SHA-256 digest required}
 release_order=${3:-${RELEASE_ORDER:-}}
-[[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 2
 [[ $expected_sha256 =~ ^[0-9a-f]{64}$ ]] || exit 2
 if [[ -n $release_order && ! $release_order =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid release order: $release_order" >&2
@@ -20,7 +52,6 @@ if [[ ! $keep_releases =~ ^[1-9][0-9]*$ ]]; then
   echo "Invalid KEEP_RELEASES: $keep_releases" >&2
   exit 2
 fi
-root="$HOME/coco"
 order_file="$root/current-release-order"
 old_order=''
 if [[ -f $order_file ]]; then
@@ -41,12 +72,10 @@ if [[ -n $release_order && -n $old_order ]]; then
     fi
   fi
 fi
-archive="$HOME/.coco-$sha.tgz"
 mkdir -p "$root/releases"
 release=$(mktemp -d "$root/releases/$sha.XXXXXX")
 link="$root/.current-${release##*/}"
 old=$(readlink "$root/current" || true)
-switched=0
 
 activate() {
   ln -s -- "$1" "$link" && mv -Tf -- "$link" "$root/current"
@@ -85,27 +114,6 @@ prune_old_releases() {
     fi
   done < <(find "$root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%p\0' | LC_ALL=C sort -z -rn)
 }
-
-cleanup() {
-  local status=$?
-  trap - EXIT
-  if (( status != 0 )); then
-    if (( switched )); then
-      if [[ -n $old ]]; then
-        activate "$old" && systemctl --user restart coco.service || echo 'Rollback failed' >&2
-      else
-        rm -f -- "$root/current"
-        systemctl --user stop coco.service || echo 'Failed to stop initial release' >&2
-      fi
-    fi
-    if [[ $(readlink "$root/current" || true) != "$release" ]]; then
-      rm -rf -- "$release"
-    fi
-  fi
-  rm -f -- "$archive" "$link"
-  exit "$status"
-}
-trap cleanup EXIT
 
 printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -
 tar -xzf "$archive" -C "$release"
