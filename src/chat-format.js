@@ -282,7 +282,7 @@ export function populateChatLine(line, payload, ctx) {
   if (isIncomingDm) {
     const replyBtn = doc.createElement('button');
     replyBtn.type = 'button';
-    replyBtn.className = 'chat-reply-btn';
+    replyBtn.className = 'chat-reply-btn target-min';
     replyBtn.dataset.dmSenderId = id ?? '';
     replyBtn.dataset.dmSenderName = name ?? '';
     replyBtn.textContent = t('chat.reply');

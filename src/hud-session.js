@@ -3231,7 +3231,7 @@ export function createHudSession(bridge) {
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'roster-btn';
+    btn.className = 'roster-btn target-min';
     const dot = document.createElement('span');
     dot.className = 'roster-dot';
     dot.style.setProperty('--avatar-color', player.color);
@@ -3437,7 +3437,7 @@ export function createHudSession(bridge) {
 
       volumeReset = document.createElement('button');
       volumeReset.type = 'button';
-      volumeReset.className = 'roster-volume-reset';
+      volumeReset.className = 'roster-volume-reset target-min';
       volumeReset.textContent = t('roster.volumeReset');
       volumeReset.setAttribute('aria-label', t('roster.volumeResetAria', { name: player.name }));
 

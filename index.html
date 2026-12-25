@@ -392,15 +392,15 @@
                 <div class="roster-status-bar">
                   <span id="status-picker-label" class="roster-status-label" data-i18n="presence.yourStatus">Your status</span>
                   <div id="status-picker" class="status-picker" role="group" aria-labelledby="status-picker-label">
-                    <button type="button" class="status-pill" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
+                    <button type="button" class="status-pill target-min" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
                       <span class="status-dot status-dot-active" aria-hidden="true"></span>
                       <span data-i18n="presence.active">Active</span>
                     </button>
-                    <button type="button" class="status-pill" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
+                    <button type="button" class="status-pill target-min" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
                       <span class="status-dot status-dot-busy" aria-hidden="true"></span>
                       <span data-i18n="presence.busy">Busy</span>
                     </button>
-                    <button type="button" class="status-pill" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
+                    <button type="button" class="status-pill target-min" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
                       <span class="status-dot status-dot-away" aria-hidden="true"></span>
                       <span data-i18n="presence.away">Away</span>
                     </button>
@@ -655,8 +655,8 @@
           <div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
             <span class="wayfinding-dot" aria-hidden="true"></span>
             <span id="wayfinding-text" class="wayfinding-text"></span>
-            <button id="wayfinding-jump" type="button" class="wayfinding-btn wayfinding-jump reflow-btn" data-i18n="teleport.jumpTo" hidden>Jump to</button>
-            <button id="wayfinding-action" type="button" class="wayfinding-btn wayfinding-action reflow-btn" data-i18n="wayfinding.clear">Clear</button>
+            <button id="wayfinding-jump" type="button" class="wayfinding-btn wayfinding-jump reflow-btn target-min" data-i18n="teleport.jumpTo" hidden>Jump to</button>
+            <button id="wayfinding-action" type="button" class="wayfinding-btn wayfinding-action reflow-btn target-min" data-i18n="wayfinding.clear">Clear</button>
           </div>
           <div id="solo-welcome-banner" class="solo-welcome-banner plaque" role="region" aria-label="Solo room welcome" data-i18n-aria-label="solo.bannerRegionAria" hidden>
             <div class="solo-welcome-copy">
@@ -673,7 +673,7 @@
                 <span data-i18n="solo.exploreMap">Explore District Map</span>
               </button>
             </div>
-            <button id="solo-welcome-dismiss" type="button" class="solo-welcome-dismiss" data-i18n="solo.dismiss">Dismiss</button>
+            <button id="solo-welcome-dismiss" type="button" class="solo-welcome-dismiss target-min" data-i18n="solo.dismiss">Dismiss</button>
           </div>
           <p id="mic-status" class="plaque"></p>
           <div id="mic-recovery" class="mic-recovery plaque" role="region" aria-label="Microphone recovery" data-i18n-aria-label="voice.recoveryRegionAria" hidden>
@@ -722,20 +722,20 @@
           <header>
             <h2><svg aria-hidden="true"><use href="#icon-chat"/></svg> <span data-i18n="chat.title">Plaza chat</span> <span id="chat-unread" class="chat-unread reflow-pill" hidden>0</span></h2>
             <div class="chat-header-actions">
-              <button type="button" class="chat-alert-toggle" id="chat-alert-toggle" aria-pressed="true" data-state="on" aria-label="Chat alerts" data-i18n-aria-label="chat.alertAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
-              <button type="button" class="collapse" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
+              <button type="button" class="chat-alert-toggle target-min" id="chat-alert-toggle" aria-pressed="true" data-state="on" aria-label="Chat alerts" data-i18n-aria-label="chat.alertAria" title="Chat alerts on" data-i18n-title="chat.alertOnTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="chat-alert-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="collapse target-min" id="chat-toggle" aria-controls="chat-body" aria-expanded="true" aria-label="Hide chat">−</button>
             </div>
           </header>
           <div id="chat-body">
             <div class="chat-log-wrap">
               <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
               <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
-              <button type="button" id="chat-jump-latest" class="chat-jump-latest" hidden></button>
+              <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
             </div>
             <p id="chat-typing" class="chat-typing" role="status" aria-live="polite" hidden></p>
             <div id="chat-target" class="chat-target" hidden>
               <span id="chat-target-label" class="chat-target-label"></span>
-              <button type="button" id="chat-target-clear" class="chat-target-clear" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
+              <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
             </div>
             <div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
               <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
@@ -770,7 +770,7 @@
         <aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
           <div class="route-header">
             <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-            <button id="map-toggle" type="button" class="map-toggle" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
+            <button id="map-toggle" type="button" class="map-toggle target-min" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
               <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
             </button>
           </div>

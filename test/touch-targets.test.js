@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
+const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
+const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
 const styleCss = [
   '../src/style.css',
   '../src/district-map-modal.css',
@@ -15,6 +20,116 @@ function extractCoarseBlocks(css) {
   const matches = [...css.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g)];
   return matches.map((m) => m[1]).join('\n');
 }
+
+function stripMediaBlocks(css) {
+  return css.replace(/@media\s+[^{]+\{[\s\S]*?\n\}/g, '');
+}
+
+test('src/style.css defines --target-min: 24px, --target-gap: 4px, and the shared .target-min primitive', () => {
+  const rootMatch = mainStyleCss.match(/:root\s*\{([^}]+)\}/);
+  assert.ok(rootMatch, 'expected :root rule in src/style.css');
+  assert.match(rootMatch[1], /--target-min:\s*24px\s*;/);
+  assert.match(rootMatch[1], /--target-gap:\s*4px\s*;/);
+
+  const targetMinRule = mainStyleCss.match(/\.target-min\s*\{([^}]+)\}/);
+  assert.ok(targetMinRule, 'expected shared .target-min primitive in src/style.css');
+  assert.match(targetMinRule[1], /min-width:\s*var\(--target-min\)\s*;/);
+  assert.match(targetMinRule[1], /min-height:\s*var\(--target-min\)\s*;/);
+  assert.match(targetMinRule[1], /height:\s*auto\s*;/);
+  assert.match(targetMinRule[1], /display:\s*inline-flex\s*;/);
+  assert.match(targetMinRule[1], /align-items:\s*center\s*;/);
+  assert.match(targetMinRule[1], /justify-content:\s*center\s*;/);
+});
+
+test('base fine-pointer rules cover all compact HUD controls without breaking narrow viewports or inline author buttons', () => {
+  const baseCss = stripMediaBlocks(mainStyleCss);
+
+  for (const selector of [
+    '.wayfinding-btn',
+    '.status-pill',
+    '.roster-btn',
+    '.roster-volume-slider',
+    '.roster-volume-reset',
+    '.solo-welcome-dismiss',
+    '.chat-alert-toggle',
+    '.collapse',
+    '.chat-jump-latest',
+    '.chat-reply-btn',
+    '.chat-target-clear',
+    '.map-toggle',
+  ]) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rule = baseCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]+)\\}`));
+    assert.ok(rule, `expected base fine-pointer rule for ${selector}`);
+    assert.match(
+      rule[1],
+      /min-height:\s*var\(--target-min\)\s*;/,
+      `expected ${selector} to enforce min-height: var(--target-min)`,
+    );
+    assert.match(
+      rule[1],
+      /min-width:\s*var\(--target-min\)\s*;/,
+      `expected ${selector} to enforce min-width: var(--target-min)`,
+    );
+  }
+
+  const volumeSliderRule = baseCss.match(/(?:^|\n)\.roster-volume-slider\s*\{([^}]+)\}/);
+  assert.ok(volumeSliderRule, 'expected base .roster-volume-slider rule');
+  assert.match(volumeSliderRule[1], /height:\s*var\(--target-min\)\s*;/);
+  assert.match(volumeSliderRule[1], /background-size:\s*100%\s+4px\s*;/);
+  assert.match(volumeSliderRule[1], /background-position:\s*center\s*;/);
+  assert.match(volumeSliderRule[1], /background-repeat:\s*no-repeat\s*;/);
+
+  const chatActionsRule = baseCss.match(/(?:^|\n)\.chat-header-actions\s*\{([^}]+)\}/);
+  assert.ok(chatActionsRule, 'expected base .chat-header-actions rule');
+  assert.match(chatActionsRule[1], /gap:\s*var\(--target-gap\)\s*;/);
+
+  // Narrow-viewport media query must not shrink .wayfinding-btn or .map-toggle below 24px
+  const narrow650 = mainStyleCss.match(/@media\s*\(max-width:\s*650px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(narrow650, 'expected @media (max-width: 650px) block');
+  assert.doesNotMatch(narrow650[1], /\.wayfinding-btn\s*\{/);
+  assert.doesNotMatch(narrow650[1], /\.map-toggle\s*\{/);
+
+  // WCAG 2.2 SC 2.5.8 inline exception: .chat-author-btn remains inline inside chat text
+  const authorBtnRule = baseCss.match(/(?:^|\n)\.chat-author-btn\s*\{([^}]+)\}/);
+  assert.ok(authorBtnRule, 'expected base .chat-author-btn rule');
+  assert.match(authorBtnRule[1], /display:\s*inline\s*;/);
+  assert.doesNotMatch(authorBtnRule[1], /--target-min/);
+
+  // Verify HTML and JS apply .target-min primitive to compact HUD controls
+  for (const id of [
+    'wayfinding-jump',
+    'wayfinding-action',
+    'solo-welcome-dismiss',
+    'chat-alert-toggle',
+    'chat-toggle',
+    'chat-jump-latest',
+    'chat-target-clear',
+    'map-toggle',
+  ]) {
+    const tagMatch = indexHtml.match(new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `expected button #${id} in index.html`);
+    assert.match(
+      tagMatch[0],
+      /class="[^"]*\btarget-min\b/,
+      `expected #${id} in index.html to include .target-min`,
+    );
+  }
+  const statusPills =
+    indexHtml.match(/<button\b[^>]*class="[^"]*\bstatus-pill\b[^"]*"[^>]*>/g) ?? [];
+  assert.equal(statusPills.length, 3, 'expected 3 .status-pill buttons in index.html');
+  for (const pill of statusPills) {
+    assert.match(
+      pill,
+      /class="[^"]*\btarget-min\b/,
+      'expected .status-pill to include .target-min',
+    );
+  }
+  assert.match(chatFormatJs, /replyBtn\.className\s*=\s*'chat-reply-btn target-min'/);
+  assert.match(chatFormatJs, /authorBtn\.className\s*=\s*'chat-author-btn'/);
+  assert.match(hudSessionJs, /btn\.className\s*=\s*'roster-btn target-min'/);
+  assert.match(hudSessionJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
+});
 
 test('src/style.css defines --touch-min: 44px and reusable coarse-pointer utility classes', () => {
   const rootMatch = styleCss.match(/:root\s*\{([^}]+)\}/);
