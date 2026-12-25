@@ -653,7 +653,23 @@ async function labelInNameAccessibility() {
         document.querySelector('.presence-card').open = false;
       });
 
-      // 4. Photo Mode (entered via Settings -> General, then shutter, view toggle, and exit)
+      // 4. Photo Mode (entered via Settings -> General, then Escape exit, shutter/view toggle, #photo-exit, and 3s timer Escape cancel/exit)
+      if (locale === 'en') {
+        // Fresh-session Escape exit before any timed capture initializes photoCountdownTimer
+        const errorsBeforeFreshEscape = errors.length;
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#settings-photo-toggle').click();
+        await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
+        await page.keyboard.press('Escape');
+        await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+        assert.equal(
+          errors.length,
+          errorsBeforeFreshEscape,
+          `Expected zero page errors on fresh Photo Mode Escape exit, got: ${JSON.stringify(errors.slice(errorsBeforeFreshEscape))}`,
+        );
+      }
       await page.evaluate(() => {
         document.querySelector('#audio-settings').open = true;
       });
@@ -676,6 +692,50 @@ async function labelInNameAccessibility() {
       );
       await page.locator('#photo-exit').click();
       await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+
+      if (locale === 'en') {
+        // 3-second timer active: 1st Escape cancels countdown, 2nd Escape exits Photo Mode
+        const errorsBeforeTimerEscape = errors.length;
+        await page.evaluate(() => {
+          document.querySelector('#audio-settings').open = true;
+        });
+        await page.locator('#settings-photo-toggle').click();
+        await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
+        await page.locator('#photo-timer-toggle').click();
+        await page.waitForFunction(
+          () =>
+            document.querySelector('#photo-timer-toggle')?.getAttribute('aria-pressed') === 'true',
+          null,
+          { timeout },
+        );
+        await page.locator('#photo-shutter').dispatchEvent('click');
+        await page.waitForFunction(
+          () => {
+            const el = document.querySelector('#photo-countdown');
+            return Boolean(el && !el.hidden && el.textContent.trim().length > 0);
+          },
+          null,
+          { timeout, polling: 50 },
+        );
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(
+          () => Boolean(document.querySelector('#photo-countdown')?.hidden),
+          null,
+          { timeout, polling: 50 },
+        );
+        assert.equal(
+          await page.evaluate(() => !document.querySelector('#photo-bar')?.hidden),
+          true,
+          'Expected first Escape during 3s photo countdown to cancel countdown while keeping Photo Mode open',
+        );
+        await page.keyboard.press('Escape');
+        await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
+        assert.equal(
+          errors.length,
+          errorsBeforeTimerEscape,
+          `Expected zero page errors on 3s countdown Escape cancel + exit, got: ${JSON.stringify(errors.slice(errorsBeforeTimerEscape))}`,
+        );
+      }
     }
   } finally {
     if (peerWire && peerWire.readyState === WebSocket.OPEN) {

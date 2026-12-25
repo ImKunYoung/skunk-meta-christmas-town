@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
@@ -10,6 +11,7 @@ import {
   syncToggleButton,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
+import { createPhotoCountdown } from '../src/photo.js';
 
 function createMockElement(tagName = 'div', { id = '', interactive = false } = {}) {
   const listeners = new Map();
@@ -2219,4 +2221,163 @@ test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label
     assert.equal(button.title, t('chat.alertOffTitle', null, locale));
     assert.equal(button.textContent, svgPlaceholder);
   }
+});
+
+test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape with null and active photoCountdownTimer in overlay -> cancel -> exit order', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const fnMatch = hudSrc.match(/function handleExtraShortcutKeyDown\(event\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(fnMatch, 'Expected handleExtraShortcutKeyDown in src/hud-session.js');
+
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const photoToggle = createMockElement('button', { id: 'photo-toggle', interactive: true });
+  const photoBar = createMockElement('div', { id: 'photo-bar' });
+  const photoShutter = photoBar.addChild(
+    createMockElement('button', { id: 'photo-shutter', interactive: true }),
+  );
+  photoBar.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, photoToggle, photoBar, mapToggle, mapModal].some((root) =>
+        root.contains(target),
+      );
+    },
+  };
+
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  overlayManager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+
+  const cancelCalls = [];
+  const pttReleases = [];
+  const sandbox = {
+    self: { id: 'visitor-1' },
+    photoMode: false,
+    photoCountdownTimer: null,
+    overlayManager,
+    releaseTouchPttHold: (scope) => pttReleases.push(scope),
+    getVoice: () => null,
+    cancelPhotoCountdown: (opts = {}) => {
+      cancelCalls.push({ notify: Boolean(opts.notify) });
+      return Boolean(sandbox.photoCountdownTimer?.cancel('cancelled'));
+    },
+    setPhotoMode: (active, options = {}) => controller.setActive(active, options),
+  };
+
+  const controller = createPhotoModeController({
+    doc,
+    canvas,
+    trigger: photoToggle,
+    photoBar,
+    primaryFocus: photoShutter,
+    overlayManager,
+    focusWorld: () => canvas.focus(),
+    onStateChange: (active) => {
+      sandbox.photoMode = active;
+      photoBar.hidden = !active;
+    },
+  });
+
+  const handleExtraShortcutKeyDown = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+  const makeEscapeEvent = () => {
+    let prevented = false;
+    return {
+      key: 'Escape',
+      preventDefault() {
+        prevented = true;
+      },
+      get defaultPrevented() {
+        return prevented;
+      },
+    };
+  };
+
+  // 1. Fresh Photo Mode session before any timed capture (photoCountdownTimer === null)
+  docState.activeElement = canvas;
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+  assert.equal(sandbox.photoMode, true);
+  assert.equal(sandbox.photoCountdownTimer, null);
+  assert.equal(photoBar.hidden, false);
+
+  const freshEsc = makeEscapeEvent();
+  assert.doesNotThrow(() => {
+    assert.equal(handleExtraShortcutKeyDown(freshEsc), true);
+  });
+  assert.equal(freshEsc.defaultPrevented, true);
+  assert.equal(controller.isActive(), false);
+  assert.equal(sandbox.photoMode, false);
+  assert.equal(photoBar.hidden, true);
+  assert.equal(cancelCalls.length, 0);
+
+  // 2. Priority order with open overlay + running countdown:
+  //    1st Escape closes overlay -> 2nd Escape cancels countdown -> 3rd Escape exits Photo Mode.
+  let nextTimerId = 1;
+  const scheduled = new Map();
+  const countdown = createPhotoCountdown({
+    seconds: 3,
+    intervalMs: 1000,
+    setTimer: (fn) => {
+      const id = nextTimerId++;
+      scheduled.set(id, fn);
+      return id;
+    },
+    clearTimer: (id) => {
+      scheduled.delete(id);
+    },
+  });
+
+  assert.equal(controller.setActive(true, { reason: 'keyboard', opener: canvas }), true);
+  sandbox.photoCountdownTimer = countdown;
+  countdown.start({});
+  assert.equal(countdown.isRunning(), true);
+  overlayManager.open('district-map', { opener: mapToggle });
+  assert.equal(overlayManager.getOpenId(), 'district-map');
+
+  // 1st Escape: closes overlay first, leaving countdown running and Photo Mode active
+  const esc1 = makeEscapeEvent();
+  assert.equal(handleExtraShortcutKeyDown(esc1), true);
+  assert.equal(esc1.defaultPrevented, true);
+  assert.equal(overlayManager.hasOpenOverlay(), false);
+  assert.equal(countdown.isRunning(), true);
+  assert.equal(controller.isActive(), true);
+  assert.equal(cancelCalls.length, 0);
+
+  // 2nd Escape: cancels active countdown with notify: true, keeping Photo Mode active
+  const esc2 = makeEscapeEvent();
+  assert.equal(handleExtraShortcutKeyDown(esc2), true);
+  assert.equal(esc2.defaultPrevented, true);
+  assert.equal(countdown.isRunning(), false);
+  assert.deepEqual(cancelCalls, [{ notify: true }]);
+  assert.equal(controller.isActive(), true);
+  assert.equal(photoBar.hidden, false);
+
+  // 3rd Escape: exits Photo Mode cleanly
+  const esc3 = makeEscapeEvent();
+  assert.equal(handleExtraShortcutKeyDown(esc3), true);
+  assert.equal(esc3.defaultPrevented, true);
+  assert.equal(controller.isActive(), false);
+  assert.equal(sandbox.photoMode, false);
+  assert.equal(photoBar.hidden, true);
+  assert.equal(scheduled.size, 0);
+
+  overlayManager.destroy();
 });
