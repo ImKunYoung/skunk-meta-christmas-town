@@ -6,7 +6,6 @@ export const MESSAGES_KO_STARTUP = {
   'arrival.copy':
     '황금빛 다리를 건너 불빛의 도시로 들어오세요. 건너편에 당신을 위한 자리가 기다리고 있습니다.',
   'arrival.inviteBadge': '초대 목적지',
-  'arrival.inviteHostDest': '초대한 친구 곁',
   'arrival.inviteSpotCopy': '{place}에서 만나도록 초대받았습니다. 이름을 입력하고 바로 합류하세요.',
   'arrival.inviteHostCopy':
     '친구가 불빛의 도시에 초대했습니다. 이름을 입력하고 바로 곁으로 합류하세요.',
