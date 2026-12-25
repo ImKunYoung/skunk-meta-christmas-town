@@ -2004,6 +2004,29 @@ export function createHudSession(bridge) {
 
     // In-range Interactive Spot Actions
     for (const spot of nearSpots) {
+      if (spot.kind === 'meeting') {
+        candidates.push(
+          {
+            id: `spot:${spot.id}`,
+            type: 'spot',
+            spot,
+            slideAction: 'next',
+            label: t('prompt.nextSlide'),
+            x: spot.x,
+            north: spot.north,
+          },
+          {
+            id: `spot:${spot.id}:prev`,
+            type: 'spot',
+            spot,
+            slideAction: 'prev',
+            label: t('prompt.prevSlide'),
+            x: spot.x,
+            north: spot.north,
+          },
+        );
+        continue;
+      }
       const locSpot = localizeSpot(spot);
       let label = locSpot.action;
       if (spot.kind === 'fitness' && gymReps > 0)
@@ -2240,14 +2263,16 @@ export function createHudSession(bridge) {
         return;
       }
       if (spot.kind === 'meeting') {
+        const action = act.slideAction === 'prev' ? 'prev' : 'next';
         if (socket?.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'meeting_slide', action: 'next', spotId: spot.id }));
+          socket.send(JSON.stringify({ type: 'meeting_slide', action, spotId: spot.id }));
           return;
         }
-        const title = world.nextMeetingSlide();
+        const slide = world.stepMeetingSlide?.(spot.id, action === 'prev' ? -1 : 1);
+        if (!slide) return;
         playBell();
         world.celebrate('meeting_slide', self.x, self.north, self.floor);
-        showToast(t('toast.meetingTitle'), t('toast.meetingDetail', { title }));
+        showToast(t('toast.meetingTitle'), t('toast.meetingDetail', { title: slide.title }));
         return;
       }
       if (spot.kind === 'supermarket') {
@@ -4445,8 +4470,8 @@ export function createHudSession(bridge) {
     world.setLocalPresence(self);
     world.setLocalQuietMode?.(quietMode);
     world.setLocalHandRaised?.(self.handRaised);
-    world.setMeetingSlide?.(
-      Number.isInteger(packet.meetingSlideIndex) ? packet.meetingSlideIndex : 0,
+    world.setMeetingSlides?.(
+      packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {},
     );
     updateQuietModeUI();
     updateStatusPickerUI();
@@ -5013,20 +5038,17 @@ export function createHudSession(bridge) {
           break;
         case 'meeting_slide': {
           if (!Number.isInteger(packet.slideIndex)) break;
-          const slide = world.setMeetingSlide?.(packet.slideIndex);
-          const spot =
-            (typeof packet.spotId === 'string'
-              ? spots.find((s) => s.id === packet.spotId && s.kind === 'meeting')
-              : null) ?? spots.find((s) => s.kind === 'meeting');
-          if (
-            self &&
-            spot &&
+          if (typeof packet.spotId !== 'string' || !packet.spotId) break;
+          const spot = spots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+          if (!spot) break;
+          const slide = world.setMeetingSlide?.(spot.id, packet.slideIndex);
+          const isNearby =
+            Boolean(self) &&
             Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
-            Math.abs(self.floor - spot.floor) <= 2.4
-          ) {
-            playBell();
-            world.celebrate('meeting_slide', spot.x, spot.north, spot.floor);
-          }
+            Math.abs(self.floor - spot.floor) <= 2.4;
+          if (!isNearby) break;
+          playBell();
+          world.celebrate('meeting_slide', spot.x, spot.north, spot.floor);
           if (packet.presenterId && blockedPeers.has(packet.presenterId)) break;
           if (slide) {
             const presenter =

@@ -368,6 +368,8 @@ export const MESSAGES_KO = {
   'prompt.fitnessReps': '{action} ({count}회)',
   'prompt.candlesLit': '{action} ({count}개 점등)',
   'prompt.marketSamples': '{action} ({count}회)',
+  'prompt.nextSlide': '다음 프레젠테이션 슬라이드',
+  'prompt.prevSlide': '이전 프레젠테이션 슬라이드',
   'toast.stoodUpTitle': '자리에서 일어났습니다',
   'toast.stoodUpDetail': '불빛의 도시 탐험을 계속해 보세요!',
   'toast.boardTrolleyTitle': '탑승 완료 · {vehicle}',

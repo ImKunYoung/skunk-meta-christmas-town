@@ -3656,17 +3656,26 @@ test('room and DM typing events respect targeting, quietMode, blocks, clear-on-s
   b.wire.terminate();
 });
 
-test('meeting_slide syncs slide index across room, hydrates welcome for late joiners and reconnects, and validates proximity', async (t) => {
+test('meeting_slide isolates slide indices per meeting room, supports prev/next wrapping, hydrates welcome for late joiners and reconnects, and validates proximity', async (t) => {
+  let fakeNow = 50_000;
+  t.mock.method(performance, 'now', () => fakeNow);
   const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
   const a = await connect(origin, 'Luna');
   const b = await connect(origin, 'Mateo');
   await a.take('join');
 
-  assert.equal(a.welcome.meetingSlideIndex, 0);
-  assert.equal(b.welcome.meetingSlideIndex, 0);
+  assert.deepEqual(a.welcome.meetingSlides, {
+    'meeting-consejo': 0,
+    'meeting-mirador': 0,
+  });
+  assert.deepEqual(b.welcome.meetingSlides, {
+    'meeting-consejo': 0,
+    'meeting-mirador': 0,
+  });
 
   // Out-of-range sender at spawn is ignored (both with explicit spotId and omitted spotId).
   a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
   a.send({ type: 'meeting_slide', action: 'next' });
   a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
   await a.take('block_peer');
@@ -3676,13 +3685,13 @@ test('meeting_slide syncs slide index across room, hydrates welcome for late joi
     'out-of-range meeting_slide requests must not broadcast',
   );
 
-  // Teleport Luna to Casa del Consejo and advance the slide.
+  // Teleport Luna to Casa del Consejo.
   a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
   await a.take('teleport');
 
-  // Invalid action or non-meeting spotId is rejected even when standing in a meeting room.
+  // Invalid action, non-meeting spotId, or mismatched meeting spotId is rejected even when standing in a meeting room.
   const nonMeetingSpot = spots.find((s) => s.kind !== 'meeting');
-  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  a.send({ type: 'meeting_slide', action: 'jump', spotId: 'meeting-consejo' });
   a.send({ type: 'meeting_slide', action: 'next', spotId: nonMeetingSpot.id });
   a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-mirador' });
   a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
@@ -3693,68 +3702,109 @@ test('meeting_slide syncs slide index across room, hydrates welcome for late joi
     'invalid action, non-meeting spotId, or mismatched meeting spotId must be ignored',
   );
 
-  // Valid meeting_slide at meeting-consejo increments slideIndex to 1 and broadcasts to all clients.
+  // Prev from slide 0 at meeting-consejo wraps to slide 3 and leaves meeting-mirador at 0.
+  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  const consejoPrevForA = await a.take('meeting_slide');
+  const consejoPrevForB = await b.take('meeting_slide');
+  const expectedConsejo3 = {
+    type: 'meeting_slide',
+    slideIndex: 3,
+    presenterId: a.welcome.self.id,
+    presenterName: 'Luna',
+    spotId: 'meeting-consejo',
+  };
+  assert.deepEqual(consejoPrevForA, expectedConsejo3);
+  assert.deepEqual(consejoPrevForB, expectedConsejo3);
+
+  // Next from slide 3 at meeting-consejo wraps back to slide 0, then next advances to slide 1.
   a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
-  const slide1ForA = await a.take('meeting_slide');
-  const slide1ForB = await b.take('meeting_slide');
-  const expected1 = {
+  assert.equal((await a.take('meeting_slide')).slideIndex, 0);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 0);
+
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  const consejo1ForA = await a.take('meeting_slide');
+  const consejo1ForB = await b.take('meeting_slide');
+  assert.deepEqual(consejo1ForA, {
     type: 'meeting_slide',
     slideIndex: 1,
     presenterId: a.welcome.self.id,
     presenterName: 'Luna',
     spotId: 'meeting-consejo',
-  };
-  assert.deepEqual(slide1ForA, expected1);
-  assert.deepEqual(slide1ForB, expected1);
+  });
+  assert.deepEqual(consejo1ForB, consejo1ForA);
 
   // Teleport Mateo to Sala Mirador and advance without explicit spotId (resolves nearest meeting spot).
+  // Sala Mirador starts independently at 0, so next advances it to 1 without altering meeting-consejo.
   b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
   await b.take('teleport');
   b.send({ type: 'meeting_slide', action: 'next' });
-  const slide2ForA = await a.take('meeting_slide');
-  const slide2ForB = await b.take('meeting_slide');
-  const expected2 = {
+  const mirador1ForA = await a.take('meeting_slide');
+  const mirador1ForB = await b.take('meeting_slide');
+  const expectedMirador1 = {
     type: 'meeting_slide',
-    slideIndex: 2,
+    slideIndex: 1,
     presenterId: b.welcome.self.id,
     presenterName: 'Mateo',
     spotId: 'meeting-mirador',
   };
-  assert.deepEqual(slide2ForA, expected2);
-  assert.deepEqual(slide2ForB, expected2);
+  assert.deepEqual(mirador1ForA, expectedMirador1);
+  assert.deepEqual(mirador1ForB, expectedMirador1);
 
-  // Late joiner in the same room receives meetingSlideIndex: 2 in welcome.
+  // Advance Sala Mirador once more to slide 2 so both rooms hold distinct non-zero indices.
+  b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-mirador' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 2);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 2);
+
+  // Late joiner in the same room receives both rooms' active indices in welcome.meetingSlides.
   const late = await connect(origin, 'Sofia');
-  assert.equal(late.welcome.meetingSlideIndex, 2);
+  assert.deepEqual(late.welcome.meetingSlides, {
+    'meeting-consejo': 1,
+    'meeting-mirador': 2,
+  });
 
-  // A separate room keeps its own independent slide index (starts at 0).
+  // A separate room keeps its own independent slide map (both rooms start at 0).
   const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
-  assert.equal(otherRoom.welcome.meetingSlideIndex, 0);
+  assert.deepEqual(otherRoom.welcome.meetingSlides, {
+    'meeting-consejo': 0,
+    'meeting-mirador': 0,
+  });
+  otherRoom.wire.terminate();
 
-  // Reconnecting with a resumeToken also receives the current active meetingSlideIndex.
+  // Reconnecting with a resumeToken also receives the current per-room meetingSlides map.
   const resumeToken = b.welcome.resumeToken;
   const bClosed = once(b.wire, 'close');
   b.wire.close(1000);
   await bClosed;
   await a.take('leave');
 
+  fakeNow += 1000;
   a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
-  assert.equal((await a.take('meeting_slide')).slideIndex, 3);
-  assert.equal((await late.take('meeting_slide')).slideIndex, 3);
+  assert.equal((await a.take('meeting_slide')).slideIndex, 2);
+  assert.equal((await late.take('meeting_slide')).slideIndex, 2);
 
   const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
   assert.equal(reconnectedB.welcome.resumed, true);
-  assert.equal(reconnectedB.welcome.meetingSlideIndex, 3);
+  assert.deepEqual(reconnectedB.welcome.meetingSlides, {
+    'meeting-consejo': 2,
+    'meeting-mirador': 2,
+  });
 
-  // Next advance wraps modulo 4 back to 0.
-  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
-  assert.equal((await a.take('meeting_slide')).slideIndex, 0);
-  assert.equal((await reconnectedB.take('meeting_slide')).slideIndex, 0);
+  // Rewinding meeting-consejo leaves meeting-mirador at 2.
+  fakeNow += 1000;
+  a.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await reconnectedB.take('meeting_slide')).slideIndex, 1);
+
+  const checkSync = await connect(origin, 'Elena');
+  assert.deepEqual(checkSync.welcome.meetingSlides, {
+    'meeting-consejo': 1,
+    'meeting-mirador': 2,
+  });
 
   a.wire.terminate();
   late.wire.terminate();
-  otherRoom.wire.terminate();
   reconnectedB.wire.terminate();
+  checkSync.wire.terminate();
 });
 
 test('meeting_slide enforces per-peer token-bucket rate limiting without dropping the connection', async (t) => {
@@ -3771,13 +3821,17 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
 
   // Sending 6 rapid meeting_slide requests at the same timestamp broadcasts only the initial burst (3).
   for (let i = 0; i < 6; i++) {
-    presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+    presenter.send({
+      type: 'meeting_slide',
+      action: i === 2 ? 'prev' : 'next',
+      spotId: 'meeting-consejo',
+    });
   }
   presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
   await presenter.take('block_peer');
-  await listener.take('meeting_slide');
-  await listener.take('meeting_slide');
-  await listener.take('meeting_slide');
+  assert.equal((await listener.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await listener.take('meeting_slide')).slideIndex, 2);
+  assert.equal((await listener.take('meeting_slide')).slideIndex, 1);
 
   // Sync one more round-trip on presenter socket to ensure no 4th slide was broadcast.
   presenter.send({ type: 'chat', text: 'slide-rate-limit-barrier' });
@@ -3792,12 +3846,12 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
   await listener.take('chat');
   assert.equal(listener.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
 
-  // Completing the refill interval allows one more slide advance (wrapping to 0), dropping a second.
+  // Completing the refill interval allows one more slide step (to 2), dropping a second.
   fakeNow += 1;
   presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
-  presenter.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  presenter.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
   const refilled = await listener.take('meeting_slide');
-  assert.equal(refilled.slideIndex, 0);
+  assert.equal(refilled.slideIndex, 2);
 
   presenter.send({ type: 'block_peer', targetId: listener.welcome.self.id, blocked: false });
   await presenter.take('block_peer');

@@ -554,6 +554,8 @@ export const MESSAGES = {
     'prompt.fitnessReps': '{action} ({count} reps)',
     'prompt.candlesLit': '{action} ({count} lit)',
     'prompt.marketSamples': '{action} ({count})',
+    'prompt.nextSlide': 'Next presentation slide',
+    'prompt.prevSlide': 'Previous presentation slide',
     'toast.stoodUpTitle': 'You stood up',
     'toast.stoodUpDetail': 'Continue exploring the city of lights!',
     'toast.boardTrolleyTitle': 'Boarded · {vehicle}',
