@@ -289,10 +289,38 @@ The `.github/workflows/protection-drift-check.yml` workflow runs `./ops/check-gi
    - **Metadata**: `Read-only`
    - Do **not** grant any write permissions. The drift-check workflow is strictly read-only and never modifies repository settings.
 2. Store the token as a repository Actions secret named `PROTECTION_AUDIT_TOKEN` (Settings → Secrets and variables → Actions → New repository secret, or via `gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town`).
-3. Verify the workflow immediately by running a manual dispatch:
+3. Verify the workflow immediately after applying live protections by triggering a manual `workflow_dispatch` run:
 
 ```sh
 gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
 ```
 
-If `PROTECTION_AUDIT_TOKEN` is missing or expired, the workflow fails clearly with a diagnostic message pointing back to this runbook.
+4. Confirm the `workflow_dispatch` run exits `0` and inspect the **GitHub Protection Drift Check** step summary on the Actions run page to verify every branch ruleset and `oci-production` deployment branch policy check passed:
+
+```sh
+gh run list --workflow protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town --limit 5
+```
+
+If `PROTECTION_AUDIT_TOKEN` is missing or expired, or if live protections drift, the workflow fails strictly with a non-zero exit code and writes a diagnostic summary with remediation commands to the workflow step summary (`$GITHUB_STEP_SUMMARY`).
+
+### Rotating `PROTECTION_AUDIT_TOKEN`
+
+Fine-grained personal access tokens expire on their configured expiration date. Rotate `PROTECTION_AUDIT_TOKEN` before expiration (or immediately if a drift-check run reports an authentication error):
+
+1. Generate a new **fine-grained personal access token** scoped only to `ImKunYoung/skunk-meta-christmas-town` with **read-only** repository permissions:
+   - **Administration**: `Read-only`
+   - **Metadata**: `Read-only`
+   - Do **not** grant any write permissions.
+2. Replace the `PROTECTION_AUDIT_TOKEN` repository Actions secret:
+
+```sh
+gh secret set PROTECTION_AUDIT_TOKEN --repo ImKunYoung/skunk-meta-christmas-town
+```
+
+3. Trigger a `workflow_dispatch` run and confirm it exits `0` with a passing step summary:
+
+```sh
+gh workflow run protection-drift-check.yml --repo ImKunYoung/skunk-meta-christmas-town
+```
+
+4. Revoke the superseded fine-grained personal access token in GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens.
