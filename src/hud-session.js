@@ -413,6 +413,8 @@ export function createHudSession(bridge) {
   let mentionCandidates = [];
   let mentionRange = null;
   let mentionActiveIndex = 0;
+  let mentionScrollRafId = null;
+  let pendingMentionScrollId = '';
   let chatInputComposing = false;
   let scrolledUpUnreadCount = 0;
   let localTypingActive = false;
@@ -3876,7 +3878,64 @@ export function createHudSession(bridge) {
     );
   }
 
+  function cancelMentionScroll() {
+    pendingMentionScrollId = '';
+    if (mentionScrollRafId !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(mentionScrollRafId);
+      }
+      mentionScrollRafId = null;
+    }
+  }
+
+  function scheduleMentionScroll(activeId) {
+    if (!activeId) {
+      cancelMentionScroll();
+      return;
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      const activeEl = document.getElementById(activeId);
+      activeEl?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    pendingMentionScrollId = activeId;
+    if (mentionScrollRafId !== null) return;
+    mentionScrollRafId = requestAnimationFrame(() => {
+      mentionScrollRafId = null;
+      const targetId = pendingMentionScrollId;
+      pendingMentionScrollId = '';
+      if (!targetId || !isMentionPopoverOpen()) return;
+      const activeEl = document.getElementById(targetId);
+      activeEl?.scrollIntoView?.({ block: 'nearest' });
+    });
+  }
+
+  function syncMentionActiveDescendant(activeId) {
+    if (activeId) {
+      chatInput.setAttribute('aria-activedescendant', activeId);
+      scheduleMentionScroll(activeId);
+    } else {
+      cancelMentionScroll();
+      chatInput.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function mentionCandidatesEqual(prev, next) {
+    if (prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i += 1) {
+      if (
+        prev[i].id !== next[i].id ||
+        prev[i].name !== next[i].name ||
+        prev[i].color !== next[i].color
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function closeMentionPopover() {
+    cancelMentionScroll();
     mentionCandidates = [];
     mentionRange = null;
     mentionActiveIndex = 0;
@@ -3907,13 +3966,35 @@ export function createHudSession(bridge) {
     chatMentionPopover.hidden = false;
     chatInput.setAttribute('role', 'combobox');
     chatInput.setAttribute('aria-expanded', 'true');
-    if (activeId) {
-      chatInput.setAttribute('aria-activedescendant', activeId);
-      const activeEl = document.getElementById(activeId);
-      activeEl?.scrollIntoView?.({ block: 'nearest' });
-    } else {
-      chatInput.removeAttribute('aria-activedescendant');
+    syncMentionActiveDescendant(activeId);
+  }
+
+  function updateMentionSelectionInPlace(previousIndex, nextIndex) {
+    if (!chatMentionPopover || mentionCandidates.length === 0) {
+      closeMentionPopover();
+      return;
     }
+    const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, nextIndex));
+    mentionActiveIndex = clamped;
+    if (
+      !chatFormatMod?.updateMentionActiveOption ||
+      chatMentionPopover.hidden ||
+      chatMentionPopover.children.length !== mentionCandidates.length
+    ) {
+      renderMentionPopover();
+      return;
+    }
+    const activeId = chatFormatMod.updateMentionActiveOption(
+      chatMentionPopover,
+      previousIndex,
+      clamped,
+      document,
+    );
+    if (!activeId) {
+      renderMentionPopover();
+      return;
+    }
+    syncMentionActiveDescendant(activeId);
   }
 
   function updateMentionAutocomplete() {
@@ -3943,11 +4024,25 @@ export function createHudSession(bridge) {
       closeMentionPopover();
       return;
     }
-    const prevActiveId = mentionCandidates[mentionActiveIndex]?.id ?? null;
+    const wasOpen = isMentionPopoverOpen();
+    const prevCandidates = mentionCandidates;
+    const prevActiveIndex = mentionActiveIndex;
+    const prevActiveId = prevCandidates[prevActiveIndex]?.id ?? null;
     mentionRange = range;
     mentionCandidates = candidates;
     const preservedIndex = prevActiveId ? candidates.findIndex((c) => c.id === prevActiveId) : -1;
-    mentionActiveIndex = Math.max(preservedIndex, 0);
+    const nextActiveIndex = Math.max(preservedIndex, 0);
+    mentionActiveIndex = nextActiveIndex;
+    if (
+      wasOpen &&
+      mentionCandidatesEqual(prevCandidates, candidates) &&
+      chatMentionPopover.children.length === candidates.length
+    ) {
+      if (nextActiveIndex !== prevActiveIndex) {
+        updateMentionSelectionInPlace(prevActiveIndex, nextActiveIndex);
+      }
+      return;
+    }
     renderMentionPopover();
   }
 
@@ -5460,14 +5555,15 @@ export function createHudSession(bridge) {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       event.stopPropagation();
-      mentionActiveIndex = (mentionActiveIndex + 1) % mentionCandidates.length;
-      renderMentionPopover();
+      const prevIndex = mentionActiveIndex;
+      const nextIndex = (prevIndex + 1) % mentionCandidates.length;
+      updateMentionSelectionInPlace(prevIndex, nextIndex);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       event.stopPropagation();
-      mentionActiveIndex =
-        (mentionActiveIndex - 1 + mentionCandidates.length) % mentionCandidates.length;
-      renderMentionPopover();
+      const prevIndex = mentionActiveIndex;
+      const nextIndex = (prevIndex - 1 + mentionCandidates.length) % mentionCandidates.length;
+      updateMentionSelectionInPlace(prevIndex, nextIndex);
     } else if (event.key === 'Enter' || event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
