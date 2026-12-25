@@ -148,6 +148,40 @@ test('loadLocaleMessages tracks startup and hud scopes, invokes loaders synchron
       throw new Error('should not invoke loader once cached');
     });
     assert.equal(postCacheCalls, 0);
+
+    // Switching EN -> KO while HUD scope is active must not notify subscribers with partial
+    // KO startup strings before KO hud strings are also loaded.
+    setLocale('en');
+    registerLocaleMessages('ko', null);
+    assert.equal(hasLocaleMessages('en', 'hud'), true);
+    assert.equal(hasLocaleMessages('ko', 'startup'), false);
+    assert.equal(hasLocaleMessages('ko', 'hud'), false);
+    const atomicSnapshots = [];
+    const unsubscribeAtomic = subscribe(() => {
+      atomicSnapshots.push({
+        locale: getLocale(),
+        koStartup: hasLocaleMessages('ko', 'startup'),
+        koHud: hasLocaleMessages('ko', 'hud'),
+      });
+    });
+    try {
+      setLocale('ko');
+      await loadLocaleMessages('ko', 'all');
+      const partialKoNotification = atomicSnapshots.find(
+        (snap) => snap.locale === 'ko' && snap.koStartup && !snap.koHud,
+      );
+      assert.equal(
+        partialKoNotification,
+        undefined,
+        'setLocale("ko") with HUD scope active must not notify subscribers with partial KO startup before KO hud loads',
+      );
+      assert.ok(
+        atomicSnapshots.some((snap) => snap.locale === 'ko' && snap.koStartup && snap.koHud),
+        'setLocale("ko") with HUD scope active must notify subscribers once both KO scopes are loaded',
+      );
+    } finally {
+      unsubscribeAtomic();
+    }
   } finally {
     setLocale(prevLocale);
     registerLocaleMessages('en', prevEnHudLoaded ? MESSAGES_EN_HUD : null, 'hud');
