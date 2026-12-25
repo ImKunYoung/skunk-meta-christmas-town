@@ -1638,3 +1638,326 @@ test('createCharacter and createCharacterSystem render seated pose, snap under r
     system.dispose();
   });
 });
+
+test('createInstancedBatcher uploads only dirty float subranges and skips uploads when count shrinks', () => {
+  const scene = new Scene();
+  const coatMat = new MeshStandardMaterial({ color: 0xffffff });
+  const batcher = createInstancedBatcher(scene, { colorMaterial: coatMat });
+
+  const b0 = batcher.registerBucket(boxGeo, boneMat);
+  batcher.registerBucket(boxGeo, boneMat); // 2 pieces per unit in b0
+  const b1 = batcher.registerBucket(torsoGeo, coatMat); // 1 piece per unit in b1
+
+  batcher.allocate(5);
+  const plainMesh = scene.children[b0];
+  const colorMesh = scene.children[b1];
+
+  const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  camera.position.set(0, 1.6, 5);
+  camera.lookAt(0, 1.05, 0);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+
+  const pieces = [
+    { bucketIndex: b0, slot: 0, localMatrix: makePieceMatrix(0, 1, 0) },
+    { bucketIndex: b0, slot: 0, localMatrix: makePieceMatrix(0, 2, 0) },
+    { bucketIndex: b1, slot: 0, localMatrix: makePieceMatrix(0, 0.5, 0) },
+  ];
+  const slot0 = [new Matrix4().makeTranslation(-2, 0, 0)];
+  const slot1 = [new Matrix4().makeTranslation(0, 0, 0)];
+  const slot2 = [new Matrix4().makeTranslation(2, 0, 0)];
+  const red = new Color('#ff2244');
+  const green = new Color('#22cc66');
+  const blue = new Color('#2266ff');
+  const gold = new Color('#ffbb22');
+
+  try {
+    // Frame 1: initial pack of 3 units into capacity 5 -> uploads only active range [0, 3 units)
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1, green);
+    batcher.packPieces(pieces, slot2, blue);
+    batcher.endFrame();
+
+    assert.equal(plainMesh.count, 6);
+    assert.equal(colorMesh.count, 3);
+    assert.deepEqual(plainMesh.instanceMatrix.updateRanges, [{ start: 0, count: 6 * 16 }]);
+    assert.deepEqual(colorMesh.instanceMatrix.updateRanges, [{ start: 0, count: 3 * 16 }]);
+    assert.deepEqual(colorMesh.instanceColor.updateRanges, [{ start: 0, count: 3 * 3 }]);
+
+    const plainVer1 = plainMesh.instanceMatrix.version;
+    const colorMatVer1 = colorMesh.instanceMatrix.version;
+    const colorColVer1 = colorMesh.instanceColor.version;
+
+    // Frame 2: only middle unit (unit 1) moves -> only unit 1 float subrange uploaded, 0 color uploads
+    const slot1Moved = [new Matrix4().makeTranslation(0.5, 0, 0)];
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1Moved, green);
+    batcher.packPieces(pieces, slot2, blue);
+    batcher.endFrame();
+
+    assert.equal(plainMesh.instanceMatrix.version, plainVer1 + 1);
+    assert.equal(colorMesh.instanceMatrix.version, colorMatVer1 + 1);
+    assert.equal(colorMesh.instanceColor.version, colorColVer1, 'unchanged colors must not upload');
+    assert.deepEqual(plainMesh.instanceMatrix.updateRanges, [{ start: 2 * 16, count: 2 * 16 }]);
+    assert.deepEqual(colorMesh.instanceMatrix.updateRanges, [{ start: 1 * 16, count: 1 * 16 }]);
+
+    // Frame 3: only unit 2 changes color -> 0 matrix uploads, only unit 2 color subrange uploaded
+    const plainVer2 = plainMesh.instanceMatrix.version;
+    const colorMatVer2 = colorMesh.instanceMatrix.version;
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1Moved, green);
+    batcher.packPieces(pieces, slot2, gold);
+    batcher.endFrame();
+
+    assert.equal(plainMesh.instanceMatrix.version, plainVer2);
+    assert.equal(colorMesh.instanceMatrix.version, colorMatVer2);
+    assert.equal(colorMesh.instanceColor.version, colorColVer1 + 1);
+    assert.deepEqual(colorMesh.instanceColor.updateRanges, [{ start: 2 * 3, count: 1 * 3 }]);
+
+    // Frame 4: shrink active count from 3 to 2 without changing units 0 & 1 -> 0 GPU uploads
+    const colorColVer3 = colorMesh.instanceColor.version;
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1Moved, green);
+    batcher.endFrame();
+
+    assert.equal(plainMesh.count, 4);
+    assert.equal(plainMesh.visible, true);
+    assert.equal(colorMesh.count, 2);
+    assert.equal(colorMesh.visible, true);
+    assert.equal(
+      plainMesh.instanceMatrix.version,
+      plainVer2,
+      'shrinking count must not upload matrices',
+    );
+    assert.equal(
+      colorMesh.instanceMatrix.version,
+      colorMatVer2,
+      'shrinking count must not upload matrices',
+    );
+    assert.equal(
+      colorMesh.instanceColor.version,
+      colorColVer3,
+      'shrinking count must not upload colors',
+    );
+
+    // Frame 5: grow active count from 2 back to 3 (units 0 & 1 unchanged) -> only newly active unit 2 uploaded
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1Moved, green);
+    batcher.packPieces(pieces, slot2, gold);
+    batcher.endFrame();
+
+    assert.equal(plainMesh.count, 6);
+    assert.equal(colorMesh.count, 3);
+    assert.equal(plainMesh.instanceMatrix.version, plainVer2 + 1);
+    assert.equal(colorMesh.instanceMatrix.version, colorMatVer2 + 1);
+    assert.equal(colorMesh.instanceColor.version, colorColVer3 + 1);
+    assert.deepEqual(plainMesh.instanceMatrix.updateRanges, [{ start: 4 * 16, count: 2 * 16 }]);
+    assert.deepEqual(colorMesh.instanceMatrix.updateRanges, [{ start: 2 * 16, count: 1 * 16 }]);
+    assert.deepEqual(colorMesh.instanceColor.updateRanges, [{ start: 2 * 3, count: 1 * 3 }]);
+
+    // Frame 6: ensureCapacity reallocates buffers -> generation increments and active range uploads
+    const genBefore = batcher.generation;
+    batcher.ensureCapacity(8);
+    assert.equal(batcher.generation, genBefore + 1);
+    const grownPlain = scene.children[b0];
+    const grownColor = scene.children[b1];
+
+    batcher.beginFrame(camera);
+    batcher.packPieces(pieces, slot0, red);
+    batcher.packPieces(pieces, slot1Moved, green);
+    batcher.endFrame();
+
+    assert.equal(grownPlain.count, 4);
+    assert.equal(grownColor.count, 2);
+    assert.deepEqual(grownPlain.instanceMatrix.updateRanges, [{ start: 0, count: 4 * 16 }]);
+    assert.deepEqual(grownColor.instanceMatrix.updateRanges, [{ start: 0, count: 2 * 16 }]);
+    assert.deepEqual(grownColor.instanceColor.updateRanges, [{ start: 0, count: 2 * 3 }]);
+  } finally {
+    batcher.dispose();
+    coatMat.dispose();
+  }
+});
+
+test('createCharacterSystem settles idle visitors, skips rig recomputation on steady frames, and repacks on state or order changes', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 1.64, 0);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const system = createCharacterSystem(scene, namesContainer, { initialCapacity: 4 });
+    const p0 = system.add({
+      id: 'v0',
+      name: 'V0',
+      color: '#e66559',
+      x: -2,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const p1 = system.add({
+      id: 'v1',
+      name: 'V1',
+      color: '#52c6b2',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const p2 = system.add({
+      id: 'v2',
+      name: 'V2',
+      color: '#f2b84b',
+      x: 2,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+
+    // Frame 1: initial pack of all 3 visible visitors
+    system.animate(camera, 1000, 600, 0.016, false);
+    const meshes = scene.children.filter((c) => c.isInstancedMesh);
+    assert.ok(meshes.length > 0);
+    // Find a 1-piece-per-unit bucket (e.g., torso coat bucket with instanceColor and count === 3)
+    const coatMesh = meshes.find((m) => m.instanceColor && m.count === 3);
+    assert.ok(coatMesh, 'expected a 1-piece-per-unit coat InstancedMesh bucket');
+
+    const matVersionsAfterFrame1 = meshes.map((m) => m.instanceMatrix.version);
+    const colVerAfterFrame1 = coatMesh.instanceColor.version;
+
+    // Frame 2: all 3 settled and idle -> 0 GPU uploads
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.deepEqual(
+      meshes.map((m) => m.instanceMatrix.version),
+      matVersionsAfterFrame1,
+      'settled idle visitors must produce 0 matrix uploads',
+    );
+    assert.equal(coatMesh.instanceColor.version, colVerAfterFrame1);
+
+    // Plant sentinel values in v0 (index 0) and v2 (index 2) to prove packPieces is skipped
+    const origV0M12 = coatMesh.instanceMatrix.array[0 * 16 + 12];
+    coatMesh.instanceMatrix.array[0 * 16 + 12] = 999.25;
+    coatMesh.instanceMatrix.array[2 * 16 + 12] = -999.25;
+
+    // Frame 3: still settled -> sentinels remain untouched (rig recomputation & packPieces skipped)
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.equal(
+      coatMesh.instanceMatrix.array[0 * 16 + 12],
+      999.25,
+      'settled visitor v0 must skip packPieces',
+    );
+    assert.equal(
+      coatMesh.instanceMatrix.array[2 * 16 + 12],
+      -999.25,
+      'settled visitor v2 must skip packPieces',
+    );
+    assert.deepEqual(
+      meshes.map((m) => m.instanceMatrix.version),
+      matVersionsAfterFrame1,
+    );
+
+    // Frame 4: move only v2 -> v2 repacks and only v2's matrix subrange uploads; v0 stays skipped
+    system.update({ id: 'v2', x: 3.5, north: 8, floor: 0, angle: 0.4, sitting: false });
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.equal(
+      coatMesh.instanceMatrix.array[0 * 16 + 12],
+      999.25,
+      'unmoved v0 must remain on fast path while v2 moves',
+    );
+    assert.notEqual(
+      coatMesh.instanceMatrix.array[2 * 16 + 12],
+      -999.25,
+      'moving v2 must immediately repack',
+    );
+    assert.deepEqual(coatMesh.instanceMatrix.updateRanges, [{ start: 2 * 16, count: 16 }]);
+    assert.equal(
+      coatMesh.instanceColor.version,
+      colVerAfterFrame1,
+      'moving v2 without color change must not upload instanceColor',
+    );
+
+    // Step until v2 settles deterministically via epsilon snapping
+    for (let i = 0; i < 120; i++) {
+      system.animate(camera, 1000, 600, 0.016, false);
+    }
+    assert.equal(p2.x, p2.targetX, 'x must snap to exact targetX');
+    assert.equal(p2.z, p2.targetZ, 'z must snap to exact targetZ');
+    assert.equal(p2.rotY, -p2.targetAngle, 'rotY must snap to exact -targetAngle');
+    assert.equal(p2.pace, 0, 'pace must snap to exact 0');
+
+    // One more frame after settling -> 0 uploads
+    const settledVersions = meshes.map((m) => m.instanceMatrix.version);
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.deepEqual(
+      meshes.map((m) => m.instanceMatrix.version),
+      settledVersions,
+      'newly settled visitor must stop uploading',
+    );
+
+    // Restore v0 sentinel and verify sitting, handRaised, and emote each trigger immediate repack
+    coatMesh.instanceMatrix.array[0 * 16 + 12] = origV0M12;
+    coatMesh.instanceMatrix.array[1 * 16 + 12] = 777.5;
+    system.update({ id: 'v1', x: 0, north: 8, floor: 0, angle: 0, sitting: true });
+    system.animate(camera, 1000, 600, 0.016, true);
+    assert.notEqual(
+      coatMesh.instanceMatrix.array[1 * 16 + 12],
+      777.5,
+      'sitting must trigger repack',
+    );
+    assert.equal(p1.sitBlend, 1);
+
+    coatMesh.instanceMatrix.array[1 * 16 + 12] = 777.5;
+    system.setHandRaised('v1', true);
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.notEqual(
+      coatMesh.instanceMatrix.array[1 * 16 + 12],
+      777.5,
+      'handRaised must trigger repack',
+    );
+
+    coatMesh.instanceMatrix.array[1 * 16 + 12] = 777.5;
+    system.triggerEmote('v1', 'wave');
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.notEqual(
+      coatMesh.instanceMatrix.array[1 * 16 + 12],
+      777.5,
+      'triggerEmote must trigger repack',
+    );
+
+    // Clearing emote repacks back to resting pose and then settles
+    system.clearBubble('v1');
+    system.animate(camera, 1000, 600, 0.016, false);
+    const afterEmoteVersions = meshes.map((m) => m.instanceMatrix.version);
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.deepEqual(
+      meshes.map((m) => m.instanceMatrix.version),
+      afterEmoteVersions,
+      'visitor must re-settle after emote clears',
+    );
+
+    // Frustum / packing order shift: move v0 behind camera so v1 shifts from slot 1 to slot 0
+    p0.x = 0;
+    p0.z = 25;
+    p0.targetX = 0;
+    p0.targetZ = 25;
+    system.animate(camera, 1000, 600, 0.016, false);
+    assert.equal(coatMesh.count, 2, 'culled v0 must shrink active count to 2');
+    // Slot 0 must now hold v1's coat color (#52c6b2)
+    const expectedV1Color = new Color('#52c6b2');
+    assert.ok(
+      Math.abs(coatMesh.instanceColor.array[0] - expectedV1Color.r) < 1e-4 &&
+        Math.abs(coatMesh.instanceColor.array[1] - expectedV1Color.g) < 1e-4 &&
+        Math.abs(coatMesh.instanceColor.array[2] - expectedV1Color.b) < 1e-4,
+      'shifted packing order must immediately repack v1 into slot 0',
+    );
+
+    system.dispose();
+  });
+});
