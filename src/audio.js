@@ -946,22 +946,36 @@ export function createCocoAudio() {
     osc.stop(endTime);
   }
 
-  function playCelesta(freq, time, dur, vol, dest) {
+  function playDualPartialVoice(
+    freq,
+    time,
+    dur,
+    vol,
+    dest,
+    {
+      overtoneType,
+      overtoneRatio,
+      overtoneGainScale,
+      attack,
+      overtoneAttack = 0.004,
+      overtoneDur,
+      end1,
+      end2,
+    },
+  ) {
     if (!ctx || vol < 0.001) return;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
-    const g1 = createGainEnvelope(time, vol, 0.007, dur);
-    const g2 = createGainEnvelope(time, vol * 0.22, 0.004, dur * 0.32);
+    const g1 = createGainEnvelope(time, vol, attack, dur);
+    const g2 = createGainEnvelope(time, vol * overtoneGainScale, overtoneAttack, overtoneDur);
 
     osc1.type = 'sine';
-    osc2.type = 'sine';
+    osc2.type = overtoneType;
     osc1.frequency.setValueAtTime(freq, time);
-    osc2.frequency.setValueAtTime(freq * 3.0, time);
+    osc2.frequency.setValueAtTime(freq * overtoneRatio, time);
 
     osc1.connect(g1).connect(dest);
     osc2.connect(g2).connect(dest);
-    const end1 = time + dur + 0.04;
-    const end2 = time + dur * 0.36 + 0.02;
     registerVoice(dest, [osc1], [g1], end1);
     registerVoice(dest, [osc2], [g2], end2);
     osc1.start(time);
@@ -970,27 +984,30 @@ export function createCocoAudio() {
     osc2.stop(end2);
   }
 
-  function playMarimba(freq, time, dur, vol, dest) {
-    if (!ctx || vol < 0.001) return;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const g1 = createGainEnvelope(time, vol, 0.006, dur);
-    const g2 = createGainEnvelope(time, vol * 0.16, 0.004, 0.065);
-    osc1.type = 'sine';
-    osc2.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, time);
-    osc2.frequency.setValueAtTime(freq * 3.98, time);
+  function playCelesta(freq, time, dur, vol, dest) {
+    playDualPartialVoice(freq, time, dur, vol, dest, {
+      overtoneType: 'sine',
+      overtoneRatio: 3.0,
+      overtoneGainScale: 0.22,
+      attack: 0.007,
+      overtoneAttack: 0.004,
+      overtoneDur: dur * 0.32,
+      end1: time + dur + 0.04,
+      end2: time + dur * 0.36 + 0.02,
+    });
+  }
 
-    osc1.connect(g1).connect(dest);
-    osc2.connect(g2).connect(dest);
-    const end1 = time + dur + 0.03;
-    const end2 = time + 0.09;
-    registerVoice(dest, [osc1], [g1], end1);
-    registerVoice(dest, [osc2], [g2], end2);
-    osc1.start(time);
-    osc2.start(time);
-    osc1.stop(end1);
-    osc2.stop(end2);
+  function playMarimba(freq, time, dur, vol, dest) {
+    playDualPartialVoice(freq, time, dur, vol, dest, {
+      overtoneType: 'triangle',
+      overtoneRatio: 3.98,
+      overtoneGainScale: 0.16,
+      attack: 0.006,
+      overtoneAttack: 0.004,
+      overtoneDur: 0.065,
+      end1: time + dur + 0.03,
+      end2: time + 0.09,
+    });
   }
 
   function playAccordion(freq, time, dur, vol, dest) {
