@@ -937,6 +937,39 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
   assert.match(syncGroupsFn[1], /quantizeMetres:\s*true/);
   assert.match(syncGroupsFn[1], /reconcileChildren\(roster, desired, document\)/);
   assert.doesNotMatch(syncGroupsFn[1], /roster\.replaceChildren\(/);
+  assert.match(syncGroupsFn[1], /activeEl\.focus\(\{ preventScroll: true \}\)/);
+
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(
+    indexHtml,
+    /<div\s+id="roster"\s+role="region"\s+aria-label="Visitors in the district"\s+data-i18n-aria-label="hud\.rosterAria"><\/div>/,
+    'expected #roster to be a semantic role="region" container in index.html',
+  );
+  assert.match(
+    mainSrc,
+    /rosterInRangeHeading\s*=\s*document\.createElement\('h2'\)/,
+    'expected rosterInRangeHeading to be an <h2> element',
+  );
+  assert.match(
+    mainSrc,
+    /rosterOutOfRangeHeading\s*=\s*document\.createElement\('h2'\)/,
+    'expected rosterOutOfRangeHeading to be an <h2> element',
+  );
+  assert.match(
+    mainSrc,
+    /rosterInRangeList\.setAttribute\('aria-labelledby', rosterInRangeHeading\.id\)/,
+    'expected rosterInRangeList to reference rosterInRangeHeading via aria-labelledby',
+  );
+  assert.match(
+    mainSrc,
+    /rosterOutOfRangeList\.setAttribute\('aria-labelledby', rosterOutOfRangeHeading\.id\)/,
+    'expected rosterOutOfRangeList to reference rosterOutOfRangeHeading via aria-labelledby',
+  );
+  assert.doesNotMatch(
+    mainSrc,
+    /roster(?:InRange|OutOfRange)Heading\.setAttribute\('role',\s*'presentation'\)/,
+    'roster group headings must not use role="presentation"',
+  );
 
   const refreshFn = mainSrc.match(/function refreshRosterAreas\(\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(refreshFn, 'expected refreshRosterAreas in src/hud-session.js');
