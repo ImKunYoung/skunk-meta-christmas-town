@@ -4,9 +4,12 @@ import test from 'node:test';
 
 const html =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
   fs.readFileSync(new URL('../src/district-map-modal.js', import.meta.url), 'utf8');
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
   '\n' +
   fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8') +
   '\n' +

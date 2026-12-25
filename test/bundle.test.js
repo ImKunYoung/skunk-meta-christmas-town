@@ -78,6 +78,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-ko',
       'room-switcher',
       'hud-session',
+      'hud-shell',
     ]) {
       const dynamicChunk = assetFiles.find((name) =>
         new RegExp(`^${chunkPrefix}-.*\\.js$`).test(name),
@@ -132,6 +133,7 @@ test('production build emits a pruned district JSON asset and excludes district.
       'locale-data-shared-',
       'locale-data-en-',
       'locale-data-ko-',
+      'hud-shell-',
     ]) {
       assert.equal(
         indexHtml.includes(prefix),

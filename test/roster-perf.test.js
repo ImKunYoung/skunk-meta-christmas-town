@@ -939,7 +939,9 @@ test('src/hud-session.js uses single-pass rangeByPeer snapshots, in-place reconc
   assert.doesNotMatch(syncGroupsFn[1], /roster\.replaceChildren\(/);
   assert.match(syncGroupsFn[1], /activeEl\.focus\(\{ preventScroll: true \}\)/);
 
-  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const indexHtml =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   assert.match(
     indexHtml,
     /<div\s+id="roster"\s+role="region"\s+aria-label="Visitors in the district"\s+data-i18n-aria-label="hud\.rosterAria"><\/div>/,

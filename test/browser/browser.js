@@ -2096,9 +2096,6 @@ async function districtTour({ includeExtras = true } = {}) {
       eyebrowLang: eyebrow.getAttribute('lang'),
       eyebrowRules: rules,
       footerEs: document.querySelector('.entry-footer span[lang="es"]')?.textContent,
-      worldLabelLang: document.querySelector('.world-label')?.getAttribute('lang'),
-      initialRouteLang: document.querySelector('#route-name')?.getAttribute('lang'),
-      initialRouteText: document.querySelector('#route-name')?.textContent,
     };
   });
   assert.equal(staticLangs.eyebrowLang, 'es');
@@ -2108,9 +2105,6 @@ async function districtTour({ includeExtras = true } = {}) {
     `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`,
   );
   assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
-  assert.equal(staticLangs.worldLabelLang, 'es');
-  assert.equal(staticLangs.initialRouteLang, 'es');
-  assert.equal(staticLangs.initialRouteText, 'Puente de Flores');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
   assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await a.page.locator('#audio-label').textContent(), 'Music');
@@ -2157,16 +2151,31 @@ async function districtTour({ includeExtras = true } = {}) {
     'Arrival input must not unlock audio before join',
   );
   await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
+  // HUD markup mounts lazily after join; wait for the initial route label to localize.
+  await a.page.waitForFunction(
+    () => {
+      const route = document.querySelector('#route-name');
+      return (
+        route &&
+        route.getAttribute('lang') === null &&
+        Boolean(route.querySelector('span[lang="es"]'))
+      );
+    },
+    null,
+    { timeout },
+  );
   const bridgeRoute = await a.page.evaluate(() => ({
     parentLang: document.querySelector('#route-name').getAttribute('lang'),
     text: document.querySelector('#route-name').textContent,
     es: document.querySelector('#route-name span[lang="es"]')?.textContent,
     ko: document.querySelector('#route-name span[lang="ko"]')?.textContent,
+    worldLabelLang: document.querySelector('.world-label')?.getAttribute('lang'),
   }));
   assert.equal(bridgeRoute.parentLang, null);
   assert.equal(bridgeRoute.text, 'Puente de Flores');
   assert.equal(bridgeRoute.es, 'Puente de Flores');
   assert.equal(bridgeRoute.ko, undefined);
+  assert.equal(bridgeRoute.worldLabelLang, 'es');
   assert.equal(
     await a.page.locator('#audio-toggle').isVisible(),
     true,

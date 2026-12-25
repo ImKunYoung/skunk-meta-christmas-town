@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 const mainStyleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const indexHtml =
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
 const chatFormatJs = fs.readFileSync(new URL('../src/chat-format.js', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
 const styleCss = [
   '../src/style.css',
+  '../src/hud-shell.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
@@ -42,7 +45,7 @@ test('src/style.css defines --target-min: 24px, --target-gap: 4px, and the share
 });
 
 test('base fine-pointer rules cover all compact HUD controls without breaking narrow viewports or inline author buttons', () => {
-  const baseCss = stripMediaBlocks(mainStyleCss);
+  const baseCss = stripMediaBlocks(styleCss);
 
   for (const selector of [
     '.wayfinding-btn',

@@ -322,12 +322,19 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
 
 test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
+  const [
+    { DISTRICT_MAP_MODAL_HTML },
+    { CONTROLS_HELP_MODAL_HTML },
+    { HUD_SHELL_HTML, PHOTO_SHELL_HTML },
+  ] = await Promise.all([
     import('../src/district-map-modal.js'),
     import('../src/controls-help-modal.js'),
+    import('../src/hud-shell.js'),
   ]);
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    HUD_SHELL_HTML,
+    PHOTO_SHELL_HTML,
     DISTRICT_MAP_MODAL_HTML,
     CONTROLS_HELP_MODAL_HTML,
   ].join('\n');
@@ -528,7 +535,12 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   }
 
   const { readFile } = await import('node:fs/promises');
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const { HUD_SHELL_HTML, PHOTO_SHELL_HTML } = await import('../src/hud-shell.js');
+  const html = [
+    await readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    HUD_SHELL_HTML,
+    PHOTO_SHELL_HTML,
+  ].join('\n');
   assert.match(
     html,
     /id="arrival-locale-toggle"[^>]*aria-label="EN \/ KO, switch language between English and Korean"[^>]*data-i18n-aria-label="locale\.toggleAria">\s*<span class="locale-opt" data-lang="en">EN<\/span> <span class="locale-sep" aria-hidden="true">\/<\/span> <span class="locale-opt" data-lang="ko">KO<\/span>/,
@@ -630,10 +642,12 @@ function extractVisibleControlText(attrs, innerHtml, messages) {
 
 test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name across EN and KO', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [html, mainSrc] = await Promise.all([
+  const [indexHtml, { HUD_SHELL_HTML, PHOTO_SHELL_HTML }, mainSrc] = await Promise.all([
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    import('../src/hud-shell.js'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
+  const html = [indexHtml, HUD_SHELL_HTML, PHOTO_SHELL_HTML].join('\n');
 
   // 1. Verify #settings-quiet-toggle is always-visible in Settings -> General and uses G211 (no aria-label override).
   const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
@@ -822,12 +836,19 @@ test('EN and KO message catalogs have identical placeholders and clean single-la
 
 test('index.html data-i18n* attributes resolve in EN/KO and cover all static HUD controls', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
+  const [
+    { DISTRICT_MAP_MODAL_HTML },
+    { CONTROLS_HELP_MODAL_HTML },
+    { HUD_SHELL_HTML, PHOTO_SHELL_HTML },
+  ] = await Promise.all([
     import('../src/district-map-modal.js'),
     import('../src/controls-help-modal.js'),
+    import('../src/hud-shell.js'),
   ]);
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    HUD_SHELL_HTML,
+    PHOTO_SHELL_HTML,
     DISTRICT_MAP_MODAL_HTML,
     CONTROLS_HELP_MODAL_HTML,
   ].join('\n');
@@ -1322,10 +1343,8 @@ test('startup and post-entry (hud) message scopes are disjoint, have 100% EN/KO 
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/voice.js', import.meta.url), 'utf8'),
   ]);
-  const hudStart = html.indexOf('<section id="hud"');
-  const webglNoticeStart = html.indexOf('<div id="webgl-notice"');
-  assert.ok(hudStart > 0 && webglNoticeStart > hudStart);
-  const preHudHtml = `${html.slice(0, hudStart)}\n${html.slice(webglNoticeStart)}`;
+  assert.equal(html.includes('<section id="hud"'), false, 'index.html must not embed #hud');
+  const preHudHtml = html;
   const attrRe = /data-i18n(?:-(?:html|placeholder|aria-label|title))?="([^"]+)"/g;
   for (const match of preHudHtml.matchAll(attrRe)) {
     assert.ok(

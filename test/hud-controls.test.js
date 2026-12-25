@@ -496,8 +496,12 @@ test('shortcut dispatcher enforces Keys off, routes KeyM to map, KeyV to mic mut
 });
 
 test('prompt markup exposes always-mounted polite status region and aligns #spot-cycle label in name', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const css =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
   // #prompt-status must be mounted inside #prompt-stack without hidden
   const stackMatch = html.match(
@@ -1574,8 +1578,12 @@ test('entering photo mode closes every registered overlay via overlayManager.clo
 });
 
 test('top-bar Invite pill and solo-room empty-state markup IDs are present in index.html', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const css =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
   assert.match(html, /<details id="presence-menu" class="plaque presence-card">/);
   assert.match(
@@ -1862,8 +1870,12 @@ test('shortcut dispatcher scopes lookKeys and navigationKeys away from open over
 });
 
 test('#chat-log is focusable via tabindex="0" and styled with an inset :focus-visible outline', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const css =
+    readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
   const chatLogMatch = html.match(/<ol\b[^>]*id="chat-log"[^>]*>/);
   assert.ok(chatLogMatch, 'Expected <ol id="chat-log"> in index.html');
@@ -2152,7 +2164,9 @@ test('photo mode keyboard exit restores savedOpener when #photo-toggle is hidden
 });
 
 test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label across on and off states', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
   const btnMatch = html.match(/<button\b[^>]*id="chat-alert-toggle"[^>]*>/);

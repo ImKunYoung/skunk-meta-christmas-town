@@ -20,6 +20,7 @@ import {
   wireTablist,
 } from '../src/district-map.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
+import { HUD_SHELL_HTML, HUD_SVG_SYMBOLS_HTML } from '../src/hud-shell.js';
 import {
   getLocale,
   localizeEvent,
@@ -34,9 +35,13 @@ import { districtOf } from '../src/journal.js';
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
   '\n' +
+  HUD_SHELL_HTML +
+  '\n' +
   DISTRICT_MAP_MODAL_HTML;
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
+  '\n' +
+  fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8') +
   '\n' +
   fs.readFileSync(new URL('../src/district-map-modal.css', import.meta.url), 'utf8');
 const districtMapSrc = fs.readFileSync(new URL('../src/district-map.js', import.meta.url), 'utf8');
@@ -1646,7 +1651,7 @@ test('index.html defines shared SVG symbol and pattern primitives for the Distri
     /<svg\b[^>]*class="icon-library"[^>]*>([\s\S]*?)<\/svg>/,
   );
   assert.ok(iconLibraryMatch, 'expected .icon-library SVG container in index.html');
-  const libraryBody = iconLibraryMatch[1];
+  const libraryBody = `${iconLibraryMatch[1]}\n${HUD_SVG_SYMBOLS_HTML}`;
 
   const patternMatch = libraryBody.match(
     /<pattern\b[^>]*id="map-skyway-hatch"[^>]*>([\s\S]*?)<\/pattern>/,

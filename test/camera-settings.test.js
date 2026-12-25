@@ -170,7 +170,9 @@ test('camera settings controls exist in index.html and have EN/KO localization p
     assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in MESSAGES.ko[${key}]`);
   }
 
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const html =
+    (await readFile(new URL('../index.html', import.meta.url), 'utf8')) +
+    (await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'));
   assert.match(
     html,
     /id="camera-settings"[^>]*data-i18n-aria-label="hud\.cameraGroupAria"/,
@@ -334,6 +336,7 @@ test('scroll zoom help entry exists in index.html and has EN/KO localization par
 
   const html =
     (await readFile(new URL('../index.html', import.meta.url), 'utf8')) +
+    (await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8')) +
     (await readFile(new URL('../src/controls-help-modal.js', import.meta.url), 'utf8'));
   assert.match(
     html,
