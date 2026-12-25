@@ -456,10 +456,19 @@ input::placeholder { color: #a993aa; opacity: 1; }
 #motion-toggle:not([data-state="paused"]) .motion-slash { display: none; }
 .webgl-notice {
   position: fixed; left: 50%; top: 18px; translate: -50% 0; z-index: 20;
-  max-width: min(480px, calc(100vw - 24px)); padding: 9px 15px; text-align: center;
-  font-size: 12px; line-height: 1.4; color: var(--cream); border-color: #f6ba7088;
-  box-shadow: 0 8px 26px #0b061fc8;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px;
+  max-width: min(560px, calc(100vw - 24px)); padding: 9px 14px;
+  font-size: 12px; line-height: 1.4; color: var(--cream); border-color: #f6ba7099;
+  box-shadow: 0 8px 26px #0b061fcc;
 }
+.webgl-notice[data-state="stuck"] { border-color: #e66559b3; }
+.webgl-notice-message { text-align: center; }
+html[lang="ko"] .webgl-notice-message { word-break: keep-all; }
+.webgl-reload {
+  padding: 6px 11px; border: 1px solid #ffcf8f; border-radius: 6px;
+  background: #edac70; color: #2d1730; font-size: 12px; font-weight: 750; white-space: nowrap;
+}
+.webgl-reload:hover:not(:disabled) { background: #ffca88; }
 body.in-world .webgl-notice { top: 76px; }
 @media (max-width: 650px) {
   .entry { padding-bottom: 0.35rem; }
@@ -514,7 +523,8 @@ body.in-world .webgl-notice { top: 76px; }
   #retry-load,
   #room-switcher > summary,
   #room-slug-input,
-  #room-slug-apply {
+  #room-slug-apply,
+  #webgl-reload {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
   }
