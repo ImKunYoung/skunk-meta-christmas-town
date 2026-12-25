@@ -172,7 +172,8 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   );
   await a.mic.dispatchEvent('click');
   assert.equal(await a.mic.getAttribute('aria-pressed'), 'false');
-  assert.deepEqual(await trackStates(a.page), ['ended']);
+  // Toggle-mode mute is a soft mute: the capture stays live so muted speech can be detected.
+  assert.deepEqual(await trackStates(a.page), ['live']);
 
   await b.mic.dispatchEvent('click');
   await b.page
@@ -1418,13 +1419,21 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   );
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
-  // 6. Cleanly turn off mic and verify voice.unsupported hides #mic-retry.
+  // 6. Cleanly turn off mic, tear down the soft-muted capture by cycling #mic-mode, and verify
+  //    voice.unsupported hides #mic-retry on the next capture attempt.
   await page.evaluate(() => document.getElementById('mic-toggle').click());
   await page.waitForFunction(
     () => document.getElementById('mic-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
     { timeout: 10_000 },
   );
+  await page.evaluate(() => {
+    const select = document.querySelector('#mic-mode');
+    select.value = 'ptt';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    select.value = 'toggle';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
