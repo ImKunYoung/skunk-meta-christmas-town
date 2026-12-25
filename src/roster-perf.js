@@ -288,3 +288,117 @@ export function applySinglePeerQuietUpdate({
   }
   return true;
 }
+
+export function createChatScopeRenderState() {
+  return {
+    dmActive: null,
+    isNearby: null,
+    nearbyCount: null,
+    privateZoneId: undefined,
+    locale: null,
+  };
+}
+
+export function syncChatScopeControls({
+  state,
+  chatBodyHidden = false,
+  chatScopeBar,
+  chatScopeRoomBtn = null,
+  chatScopeNearbyBtn = null,
+  dmActive,
+  isNearby,
+  nearbyCount,
+  privateZone = null,
+  localizeSpot = null,
+  locale = '',
+  t,
+  silentMetres,
+}) {
+  if (!chatScopeBar || chatBodyHidden) return false;
+  const nextDmActive = Boolean(dmActive);
+  const nextIsNearby = Boolean(isNearby);
+  const nextNearbyCount =
+    typeof nearbyCount === 'function' ? nearbyCount() : Number(nearbyCount ?? 0);
+  const nextPrivateZoneId = privateZone?.id ?? null;
+  const nextLocale = String(locale ?? '');
+
+  let wrote = false;
+
+  if (state.dmActive !== nextDmActive) {
+    chatScopeBar.hidden = nextDmActive;
+    state.dmActive = nextDmActive;
+    wrote = true;
+  }
+
+  const scopeChanged = state.isNearby !== nextIsNearby;
+  const localeChanged = state.locale !== nextLocale;
+  const nearbyLabelChanged =
+    localeChanged ||
+    state.nearbyCount !== nextNearbyCount ||
+    state.privateZoneId !== nextPrivateZoneId;
+
+  if (chatScopeRoomBtn) {
+    if (scopeChanged) {
+      chatScopeRoomBtn.setAttribute('aria-pressed', String(!nextIsNearby));
+      wrote = true;
+    }
+    if (localeChanged) {
+      chatScopeRoomBtn.textContent = t('chat.scopeRoom');
+      wrote = true;
+    }
+  }
+
+  if (chatScopeNearbyBtn) {
+    if (scopeChanged) {
+      chatScopeNearbyBtn.setAttribute('aria-pressed', String(nextIsNearby));
+      wrote = true;
+    }
+    if (nearbyLabelChanged) {
+      if (privateZone) {
+        const zoneName = localizeSpot ? localizeSpot(privateZone).name : (privateZone.name ?? '');
+        chatScopeNearbyBtn.textContent = t('chat.scopePrivate', { count: nextNearbyCount });
+        chatScopeNearbyBtn.setAttribute(
+          'aria-label',
+          t('chat.scopePrivateAria', { count: nextNearbyCount, name: zoneName }),
+        );
+      } else {
+        chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nextNearbyCount });
+        chatScopeNearbyBtn.setAttribute(
+          'aria-label',
+          t('chat.scopeNearbyAria', { count: nextNearbyCount, metres: silentMetres }),
+        );
+      }
+      wrote = true;
+    }
+  }
+
+  state.isNearby = nextIsNearby;
+  state.nearbyCount = nextNearbyCount;
+  state.privateZoneId = nextPrivateZoneId;
+  state.locale = nextLocale;
+  return wrote;
+}
+
+export function countVoiceRangePeers(
+  self,
+  others,
+  { blockedPeers = null, rangeByPeer = null, zones = undefined } = {},
+) {
+  let inRangeCount = 0;
+  let nearbyChatCount = 0;
+  if (!self || !others) return { inRangeCount, nearbyChatCount };
+  const iterable = typeof others.values === 'function' ? others.values() : others;
+  const rangeOpts = zones !== undefined ? { zones } : undefined;
+  for (const peer of iterable) {
+    if (!peer || peer.id === self.id) continue;
+    if (blockedPeers?.has?.(peer.id)) continue;
+    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, rangeOpts);
+    if (range.inRange) {
+      inRangeCount += 1;
+      if (!peer.quietMode) {
+        nearbyChatCount += 1;
+      }
+    }
+  }
+  return { inRangeCount, nearbyChatCount };
+}

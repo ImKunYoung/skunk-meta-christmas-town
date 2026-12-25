@@ -93,8 +93,11 @@ import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,
   applySinglePeerQuietUpdate,
+  countVoiceRangePeers,
+  createChatScopeRenderState,
   createRosterFilterState,
   resetRosterFilterState,
+  syncChatScopeControls,
   syncRosterRowRange,
   syncRosterRowVoiceState,
 } from './roster-perf.js';
@@ -907,6 +910,7 @@ export function createHudSession(bridge) {
   let rosterAreasDirty = false;
   let lastRosterLocale = null;
   const rosterFilterState = createRosterFilterState();
+  const chatScopeRenderState = createChatScopeRenderState();
 
   const ROSTER_REFRESH_MS = 450;
 
@@ -1034,34 +1038,23 @@ export function createHudSession(bridge) {
     return self ? countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }) : 0;
   }
 
-  function renderChatScope() {
-    if (!chatScopeBar) return;
-    const dmActive = Boolean(chatTarget);
-    chatScopeBar.hidden = dmActive;
-    const isNearby = chatScope === 'nearby';
-    const nearbyCount = getNearbyChatCount();
-    const privateZone = getActivePrivateZone();
-    if (chatScopeRoomBtn) {
-      chatScopeRoomBtn.setAttribute('aria-pressed', String(!isNearby));
-      chatScopeRoomBtn.textContent = t('chat.scopeRoom');
-    }
-    if (chatScopeNearbyBtn) {
-      chatScopeNearbyBtn.setAttribute('aria-pressed', String(isNearby));
-      if (privateZone) {
-        const zoneName = localizeSpot(privateZone).name;
-        chatScopeNearbyBtn.textContent = t('chat.scopePrivate', { count: nearbyCount });
-        chatScopeNearbyBtn.setAttribute(
-          'aria-label',
-          t('chat.scopePrivateAria', { count: nearbyCount, name: zoneName }),
-        );
-      } else {
-        chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nearbyCount });
-        chatScopeNearbyBtn.setAttribute(
-          'aria-label',
-          t('chat.scopeNearbyAria', { count: nearbyCount, metres: SILENT_METRES }),
-        );
-      }
-    }
+  function renderChatScope({ nearbyCount = undefined } = {}) {
+    if (!chatScopeBar || chatBody?.hidden) return;
+    syncChatScopeControls({
+      state: chatScopeRenderState,
+      chatBodyHidden: Boolean(chatBody?.hidden),
+      chatScopeBar,
+      chatScopeRoomBtn,
+      chatScopeNearbyBtn,
+      dmActive: Boolean(chatTarget),
+      isNearby: chatScope === 'nearby',
+      nearbyCount: nearbyCount !== undefined ? nearbyCount : getNearbyChatCount(),
+      privateZone: getActivePrivateZone(),
+      localizeSpot,
+      locale: getRosterLocaleKey(),
+      t,
+      silentMetres: SILENT_METRES,
+    });
   }
 
   function setChatScope(nextScope, { announce = false } = {}) {
@@ -1674,10 +1667,16 @@ export function createHudSession(bridge) {
     if (self) {
       if (presenceCard?.open) syncRosterGroups();
       else rosterAreasDirty = true;
-      renderChatScope();
+      const needChatScope = Boolean(chatScopeBar && !chatBody.hidden);
+      const needMicStatus = micState === 'on' || micState === 'standby';
+      const counts =
+        needChatScope || needMicStatus
+          ? countVoiceRangePeers(self, others, { blockedPeers })
+          : null;
+      if (needChatScope) renderChatScope({ nearbyCount: counts.nearbyChatCount });
       if (isMentionPopoverOpen()) updateMentionAutocomplete();
-      if (micState === 'on' || micState === 'standby') {
-        renderMicStatus({ announce: false });
+      if (needMicStatus) {
+        renderMicStatus({ announce: false, inRangeCount: counts.inRangeCount });
       }
     }
     districtMap?.syncVisitorBlock?.(id);
@@ -4005,9 +4004,14 @@ export function createHudSession(bridge) {
     lastRosterRefresh = performance.now();
     if (!presenceCard?.open) {
       rosterAreasDirty = true;
-      renderChatScope();
-      if (micState === 'on' || micState === 'standby') {
-        renderMicStatus({ announce: false });
+      const needChatScope = Boolean(chatScopeBar && !chatBody.hidden);
+      const needMicStatus = micState === 'on' || micState === 'standby';
+      if (needChatScope || needMicStatus) {
+        const { inRangeCount, nearbyChatCount } = countVoiceRangePeers(self, others, {
+          blockedPeers,
+        });
+        if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
+        if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
       }
       return;
     }
@@ -4015,13 +4019,17 @@ export function createHudSession(bridge) {
     if (self) updateRosterRowArea(self, true);
     const rangeByPeer = new Map();
     let inRangeCount = 0;
+    let nearbyChatCount = 0;
     activeVoiceRangeSnapshot = rangeByPeer;
     try {
       for (const player of others.values()) {
         updateRosterRowArea(player, false);
         const range = computePeerVoiceRange(self, player);
         rangeByPeer.set(player.id, range);
-        if (range.inRange && !blockedPeers.has(player.id)) inRangeCount += 1;
+        if (range.inRange && !blockedPeers.has(player.id)) {
+          inRangeCount += 1;
+          if (!player.quietMode) nearbyChatCount += 1;
+        }
         const row = rosterRows.get(player.id);
         if (row) updateRosterRowRange(row, player, range);
       }
@@ -4030,7 +4038,7 @@ export function createHudSession(bridge) {
       activeVoiceRangeSnapshot = null;
     }
     syncRosterGroups({ rangeByPeer });
-    renderChatScope();
+    renderChatScope({ nearbyCount: nearbyChatCount });
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false, inRangeCount });
     }
@@ -4090,12 +4098,16 @@ export function createHudSession(bridge) {
 
     const rangeByPeer = new Map();
     let inRangeCount = 0;
+    let nearbyChatCount = 0;
     activeVoiceRangeSnapshot = rangeByPeer;
     try {
       for (const player of others.values()) {
         const range = computePeerVoiceRange(self, player);
         rangeByPeer.set(player.id, range);
-        if (range.inRange && !blockedPeers.has(player.id)) inRangeCount += 1;
+        if (range.inRange && !blockedPeers.has(player.id)) {
+          inRangeCount += 1;
+          if (!player.quietMode) nearbyChatCount += 1;
+        }
         let row = rosterRows.get(player.id);
         if (!row) {
           row = visitorRow(player, false);
@@ -4119,7 +4131,7 @@ export function createHudSession(bridge) {
     }
     syncRosterGroups({ rangeByPeer });
     soloBannerController.syncPresence(others.size);
-    renderChatScope();
+    renderChatScope({ nearbyCount: nearbyChatCount });
     if (isMentionPopoverOpen()) updateMentionAutocomplete();
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false, inRangeCount });
