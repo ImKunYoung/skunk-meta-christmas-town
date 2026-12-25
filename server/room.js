@@ -1022,7 +1022,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleTeleport(socket, peer, message) {
       const { targetType } = message;
-      if (targetType !== 'spot' && targetType !== 'player') {
+      if (targetType !== 'spot' && targetType !== 'player' && targetType !== 'spawn') {
         sendTeleportRejected(socket, 'invalid_target');
         return;
       }
@@ -1040,7 +1040,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let spotId;
       let playerId;
 
-      if (targetType === 'spot') {
+      if (targetType === 'spawn') {
+        const existing = [];
+        for (const [otherSocket, otherPeer] of players) {
+          if (otherSocket === socket) continue;
+          existing.push(otherPeer.player);
+        }
+        pose = pickSpawnPose(existing);
+        targetX = pose.x;
+        targetNorth = pose.north;
+      } else if (targetType === 'spot') {
         const spot = typeof message.spotId === 'string' ? SPOTS_BY_ID.get(message.spotId) : null;
         if (!spot) {
           sendTeleportRejected(socket, 'unknown_spot');
@@ -1106,7 +1115,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
       const { player } = peer;
       const dx = targetX - pose.x;
       const dn = targetNorth - pose.north;
-      const angle = normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
+      const angle =
+        targetType === 'spawn'
+          ? normalizeAngle(pose.angle)
+          : normalizeAngle(Math.hypot(dx, dn) > 1e-4 ? Math.atan2(dx, dn) : player.angle);
 
       peer.riding = null;
       peer.credit = MAX_CREDIT;

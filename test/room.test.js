@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
-import { canStand, moveFloor, spawns, spots } from '../shared/navigation.js';
+import { canStand, floorAt, moveFloor, spawns, spots } from '../shared/navigation.js';
 import {
   CABLE_CABIN_OFFSET_Y,
   getTransitVehicle,
@@ -1746,6 +1746,137 @@ test('teleporting while riding transit clears riding state cleanly and teleporti
       'must not trigger a position snap-back after teleporting off transit',
     );
   }
+});
+
+test('spawn teleport returns an unoccupied arrival pose facing pose.angle, clears riding and sitting, and enforces cooldown', async (t) => {
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
+  const a = await connect(origin, 'Alma');
+  assert.equal(a.welcome.self.x, spawns[0][0]);
+  assert.equal(a.welcome.self.north, spawns[0][1]);
+
+  // Move Alma away to a transit-adjacent landmark, sit down, then board transit
+  let boardableVehicle = null;
+  let boardableSpot = null;
+  for (const vId of ['trolley-red', 'teleferico-norte-0']) {
+    const v = getTransitVehicle(vId);
+    if (!v) continue;
+    for (const s of spots) {
+      if (
+        v.platforms.some(
+          (p) => Math.hypot(s.x - p.x, s.north - p.north) <= 14 && Math.abs(s.floor - p.floor) <= 4,
+        )
+      ) {
+        boardableVehicle = v;
+        boardableSpot = s;
+        break;
+      }
+    }
+    if (boardableVehicle) break;
+  }
+  assert.ok(boardableVehicle && boardableSpot);
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: boardableSpot.id });
+  const spotArrival = await a.take('teleport');
+  a.send({
+    type: 'move',
+    x: spotArrival.x,
+    north: spotArrival.north,
+    angle: 2.1,
+    sitting: true,
+  });
+  a.send({ type: 'transit', mode: 'board', vehicle: boardableVehicle.id });
+
+  // Connect Beto while spawns[0] is free so Beto occupies spawns[0]
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+  assert.equal(b.welcome.self.x, spawns[0][0]);
+  assert.equal(b.welcome.self.north, spawns[0][1]);
+
+  // Wait out Alma's teleport cooldown, then respawn -> must pick an unoccupied spawn pose (spawns[1]) facing 0
+  await delay(140);
+  a.inbox.length = 0;
+  b.inbox.length = 0;
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const respawn = await a.take('teleport');
+  assert.equal(respawn.targetType, 'spawn');
+  assert.equal(respawn.x, spawns[1][0]);
+  assert.equal(respawn.north, spawns[1][1]);
+  assert.equal(respawn.floor, floorAt(spawns[1][0], spawns[1][1]));
+  assert.equal(respawn.angle, 0);
+  assert.equal(canStand(respawn.x, respawn.north, respawn.floor), true);
+  assert.ok(
+    Math.hypot(respawn.x - b.welcome.self.x, respawn.north - b.welcome.self.north) > 0.85,
+    'spawn teleport must avoid spawn slot occupied by another peer',
+  );
+
+  // Broadcast move clears sitting state and matches arrival pose
+  const moveBroadcast = await b.take('move');
+  assert.equal(moveBroadcast.id, a.welcome.self.id);
+  assert.equal(moveBroadcast.x, respawn.x);
+  assert.equal(moveBroadcast.north, respawn.north);
+  assert.equal(moveBroadcast.floor, respawn.floor);
+  assert.equal(moveBroadcast.angle, 0);
+  assert.equal(moveBroadcast.sitting, false);
+
+  // Rapid second spawn teleport within cooldown is rejected
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const rejected = await a.take('teleport_rejected');
+  assert.equal(rejected.reason, 'cooldown');
+  assert.ok(rejected.retryAfterMs > 0);
+
+  // Verify riding was cleared and sitting is also cleared by spawn teleport
+  await delay(60);
+  const stepX = respawn.x + 0.1;
+  const stepN = respawn.north;
+  const nextFloor = moveFloor(respawn.x, respawn.north, stepX, stepN, respawn.floor);
+  if (nextFloor !== undefined) {
+    a.send({ type: 'move', x: stepX, north: stepN, angle: 1.5 });
+    const walked = await b.takeMove(a.welcome.self.id);
+    assert.equal(walked.x, stepX);
+    assert.equal(
+      a.inbox.filter((m) => m.type === 'position').length,
+      0,
+      'must not snap back after spawn teleport clears riding state',
+    );
+
+    // Sit in place (distance === 0 <= SIT_MOVE_TOLERANCE) and confirm broadcast shows sitting: true
+    await delay(50);
+    a.send({ type: 'move', x: stepX, north: stepN, angle: 1.5, sitting: true });
+    const sat = await b.takeMove(a.welcome.self.id);
+    assert.equal(sat.sitting, true);
+  }
+
+  // Respawn while sitting -> clears sitting in broadcast move
+  await delay(140);
+  b.inbox.length = 0;
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const afterSitRespawn = await a.take('teleport');
+  const afterSitMove = await b.take('move');
+  assert.equal(afterSitMove.id, a.welcome.self.id);
+  assert.equal(afterSitMove.x, afterSitRespawn.x);
+  assert.equal(afterSitMove.north, afterSitRespawn.north);
+  assert.equal(afterSitMove.sitting, false);
+
+  // Once Beto leaves, Alma respawns onto spawns[0] and a follow-up respawn while already on spawns[0]
+  // excludes Alma from occupancy checks so she stays on spawns[0]
+  const betoLeft = once(b.wire, 'close');
+  b.send({ type: 'leave' });
+  await a.take('leave');
+  await betoLeft;
+
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const soloFirst = await a.take('teleport');
+  assert.equal(soloFirst.x, spawns[0][0]);
+  assert.equal(soloFirst.north, spawns[0][1]);
+  assert.equal(soloFirst.angle, 0);
+
+  await delay(140);
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const soloSecond = await a.take('teleport');
+  assert.equal(soloSecond.x, spawns[0][0]);
+  assert.equal(soloSecond.north, spawns[0][1]);
+  assert.equal(soloSecond.angle, 0);
 });
 
 test('chat history ring buffer stores latest 30 public messages with server timestamps and delivers them in welcome', async (t) => {
