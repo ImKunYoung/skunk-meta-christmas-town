@@ -15,6 +15,7 @@ loadDistrict(districtData);
 
 const styleCss = [
   '../src/style.css',
+  '../src/hud-modal-chrome.css',
   '../src/district-map-modal.css',
   '../src/controls-help-modal.css',
   '../src/photo-mode.css',
@@ -29,10 +30,17 @@ const hudSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url)
 const worldSrc = fs.readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
 
 function extractRuleBody(css, selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]+)\\}`));
-  assert.ok(match, `expected CSS rule for ${selector}`);
-  return match[1];
+  const bodies = [];
+  for (const [, rawSelectors, body] of css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+    const cleaned = rawSelectors.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    const unwrapped = cleaned.replace(/:where\(([^)]+)\)/g, '$1');
+    const selectors = unwrapped.split(',').map((part) => part.trim());
+    if (selectors.includes(selector)) {
+      bodies.push(body);
+    }
+  }
+  assert.ok(bodies.length > 0, `expected CSS rule for ${selector}`);
+  return bodies.join('\n');
 }
 
 function parseHexAlpha(ruleBody, selector) {
