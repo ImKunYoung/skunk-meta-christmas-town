@@ -525,3 +525,73 @@ test('src/main.js and src/hud-session.js wire renderMicTestUI and renderSpeakerS
     /renderMicLevel\(0, \{ force: true \}\);\s*renderMicTestUI\(\{ announce: false \}\);\s*renderSpeakerStatus\(\{ announce: false \}\);/,
   );
 });
+
+test('index.html and src/hud-shell.js remove live-region roles from all seven hidden status regions and mount zero hidden live regions', () => {
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+
+  for (const id of [
+    'visitor-name-error',
+    'room-overflow-notice',
+    'room-slug-error',
+    'hud-room-status',
+    'hud-room-error',
+    'chat-typing',
+    'photo-countdown',
+  ]) {
+    const tagMatch = html.match(new RegExp(`<[^>]*\\bid="${id}"[^>]*>`));
+    assert.ok(tagMatch, `Expected #${id} in HTML templates`);
+    assert.match(tagMatch[0], /\bhidden\b/, `#${id} must keep the hidden attribute`);
+    assert.doesNotMatch(
+      tagMatch[0],
+      /\brole="(status|alert)"/,
+      `#${id} must not declare role="status" or role="alert"`,
+    );
+    assert.doesNotMatch(tagMatch[0], /\baria-live=/, `#${id} must not declare aria-live`);
+    assert.doesNotMatch(tagMatch[0], /\baria-atomic=/, `#${id} must not declare aria-atomic`);
+  }
+
+  // Global invariant: zero live-region elements in index.html or src/hud-shell.js may carry hidden
+  const liveTagPattern = /<[^>]+(?:\brole="(?:status|alert)"|\baria-live=")[^>]*>/g;
+  const liveTags = html.match(liveTagPattern) ?? [];
+  assert.ok(liveTags.length > 0, 'Expected persistent live regions in HTML templates');
+  for (const tag of liveTags) {
+    assert.doesNotMatch(
+      tag,
+      /\bhidden\b/,
+      `Live region element must never mount with hidden attribute: ${tag}`,
+    );
+  }
+});
+
+test('src/main.js and src/hud-session.js route room overflow, photo countdown, and chat typing through shared announcer', () => {
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  // Room overflow notice: polite announce with dedupeKey, resetKey on hide, suppressed on locale refresh
+  assert.match(
+    mainSrc,
+    /announcer\.announcePolite\(text,\s*\{\s*dedupeKey:\s*'room-overflow-notice'\s*\}\)/,
+  );
+  assert.match(mainSrc, /announcer\.resetKey\('room-overflow-notice'\)/);
+  assert.match(mainSrc, /renderRoomOccupancy\(\{\s*announce:\s*false\s*\}\)/);
+
+  // Photo countdown: assertive announce with forceRepeat, resetKey in hidePhotoCountdown
+  assert.match(
+    hudSrc,
+    /function hidePhotoCountdown\(\)\s*\{\s*announcer\.resetKey\('photo-countdown'\);/,
+  );
+  assert.match(
+    hudSrc,
+    /announcer\.announceAssertive\(text,\s*\{\s*dedupeKey:\s*'photo-countdown',\s*forceRepeat:\s*true,\s*\}\)/,
+  );
+
+  // Chat typing: polite announce with dedupeKey + throttleMs, resetKey when cleared, suppressed on locale refresh
+  assert.match(
+    hudSrc,
+    /announcer\.announcePolite\(text,\s*\{\s*dedupeKey:\s*'chat-typing',\s*throttleMs:\s*CHAT_TYPING_ANNOUNCE_THROTTLE_MS,\s*\}\)/,
+  );
+  assert.match(hudSrc, /announcer\.resetKey\('chat-typing'\)/);
+  assert.match(hudSrc, /renderChatTyping\(\{\s*announce:\s*false\s*\}\)/);
+});

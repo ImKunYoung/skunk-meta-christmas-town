@@ -23,6 +23,7 @@ export function createHudRoomSwitcherController({
   onFetchRoomOccupancy = null,
   onShowToast = null,
   onAnnounce = null,
+  announcer = null,
   getState,
 }) {
   const byIdEl = (id) => switcherEl?.querySelector(`#${id}`) ?? null;
@@ -55,12 +56,15 @@ export function createHudRoomSwitcherController({
     return null;
   }
 
-  function setError({ key = null, vars = null, rawMessage = null } = {}) {
+  function setError({ key = null, vars = null, rawMessage = null, announce = true } = {}) {
     errorState = key || rawMessage ? { key, vars, rawMessage } : null;
     setRoomSlugErrorState({
       input: inputEl,
       errorEl,
       message: resolveErrorMessage(errorState),
+      announcer,
+      dedupeKey: 'hud-room-error',
+      announce,
     });
   }
 
@@ -189,28 +193,35 @@ export function createHudRoomSwitcherController({
     onAnnounce?.(t('toast.roomSwitchedTitle', { room: roomTitle }), 'room-switch');
   }
 
-  function renderStatus() {
+  function renderStatus({ announce = true } = {}) {
     if (!statusEl) return;
     const state = getState();
     const pendingTargetRoomId = pendingSwitch?.targetRoomId ?? state.pendingTargetRoomId ?? null;
     const { roomSummary, roomFetchFailed } = state;
     const switching = Boolean(pendingTargetRoomId);
     if (applyEl) applyEl.disabled = switching;
+    let statusText = '';
     if (switching) {
-      statusEl.textContent = t('room.switchingTo', {
+      statusText = t('room.switchingTo', {
         room: formatRoomName(pendingTargetRoomId),
       });
-      statusEl.hidden = false;
     } else if (!roomSummary && switcherEl?.open) {
-      statusEl.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
+      statusText = roomFetchFailed ? t('room.unavailable') : t('room.checking');
+    }
+    if (statusText) {
+      statusEl.textContent = statusText;
       statusEl.hidden = false;
+      if (announce) {
+        announcer?.announcePolite(statusText, { dedupeKey: 'hud-room-status' });
+      }
     } else {
       statusEl.hidden = true;
       statusEl.textContent = '';
+      announcer?.resetKey('hud-room-status');
     }
   }
 
-  function render() {
+  function render({ announce = true } = {}) {
     const { activeRoomId, roomSummary, roomFetchFailed } = getState();
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
@@ -234,12 +245,15 @@ export function createHudRoomSwitcherController({
         dotEl.dataset.state = snapshot.dotState;
       }
     }
-    renderStatus();
+    renderStatus({ announce });
     if (errorState) {
       setRoomSlugErrorState({
         input: inputEl,
         errorEl,
         message: resolveErrorMessage(errorState),
+        announcer,
+        dedupeKey: 'hud-room-error',
+        announce: false,
       });
     }
     if (!listEl) return;
@@ -282,7 +296,7 @@ export function createHudRoomSwitcherController({
     }
   });
 
-  render();
+  render({ announce: false });
 
   return {
     render,

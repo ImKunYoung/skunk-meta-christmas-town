@@ -163,6 +163,7 @@
   display: block;
   --pin-scale: 1;
   --pin-hit-scale: 1;
+  --pin-hit-scale-desktop: 1;
 }
 .map-canvas-svg .walk-route,
 .legend-swatch .walk-route {
@@ -212,6 +213,7 @@
 }
 .pin-hit {
   fill: transparent;
+  transform: scale(var(--pin-hit-scale-desktop, 1));
 }
 .pin-label {
   font-size: 9px;

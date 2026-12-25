@@ -158,8 +158,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           </div>
           <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
           <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
-          <p id="hud-room-status" class="hud-room-status" role="status" aria-live="polite" hidden></p>
-          <p id="hud-room-error" class="room-slug-error" role="alert" hidden></p>
+          <p id="hud-room-status" class="hud-room-status" hidden></p>
+          <p id="hud-room-error" class="room-slug-error" hidden></p>
           <div class="hud-room-divider" aria-hidden="true"></div>
           <form id="hud-room-custom-form" class="room-custom-group" novalidate>
             <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
@@ -545,7 +545,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
         <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
       </div>
-      <p id="chat-typing" class="chat-typing" role="status" aria-live="polite" hidden></p>
+      <p id="chat-typing" class="chat-typing" hidden></p>
       <div id="chat-target" class="chat-target" hidden>
         <span id="chat-target-label" class="chat-target-label"></span>
         <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
@@ -652,45 +652,51 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
     <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
   </button>
-  <button id="photo-timer-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="3s timer, toggle 3-second photo countdown" data-i18n-aria-label="photo.timerAria">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-timer"/></svg>
-    <span id="photo-timer-label" data-i18n="photo.timer">3s timer</span>
-  </button>
-  <div class="photo-zoom-group">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
-    <label class="photo-zoom-label" for="photo-zoom" data-i18n="photo.zoom">Zoom</label>
-    <input id="photo-zoom" class="photo-zoom-slider" type="range" min="0.8" max="2.2" step="0.05" value="1.0" aria-valuetext="1.0x">
-    <output id="photo-zoom-value" class="photo-zoom-value" for="photo-zoom">1.0x</output>
+  <div id="photo-tools-drawer" class="photo-tools-drawer" data-open="false" role="group" aria-labelledby="photo-tools-label">
+    <button id="photo-timer-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="3s timer, toggle 3-second photo countdown" data-i18n-aria-label="photo.timerAria">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-timer"/></svg>
+      <span id="photo-timer-label" data-i18n="photo.timer">3s timer</span>
+    </button>
+    <div class="photo-zoom-group">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+      <label class="photo-zoom-label" for="photo-zoom" data-i18n="photo.zoom">Zoom</label>
+      <input id="photo-zoom" class="photo-zoom-slider" type="range" min="0.8" max="2.2" step="0.05" value="1.0" aria-valuetext="1.0x">
+      <output id="photo-zoom-value" class="photo-zoom-value" for="photo-zoom">1.0x</output>
+    </div>
+    <div id="photo-pose-group" class="photo-pose-group" role="group" aria-label="Photo mode poses" data-i18n-aria-label="photo.posesAria">
+      <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span aria-hidden="true">👋</span></button>
+      <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span aria-hidden="true">👏</span></button>
+      <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span aria-hidden="true">🎉</span></button>
+      <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span aria-hidden="true">❤️</span></button>
+      <button id="photo-raise-hand" type="button" class="photo-btn photo-emote-btn reflow-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg></button>
+    </div>
+    <button id="photo-copy" type="button" class="photo-btn reflow-btn" aria-label="Copy photo to clipboard" data-i18n-aria-label="photo.copyAria">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg>
+      <span id="photo-copy-label" data-i18n="photo.copy">Copy</span>
+    </button>
+    <button id="photo-view-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+      <span id="photo-view-label" data-i18n="photo.thirdPerson">3rd person</span>
+    </button>
+    <button id="photo-selfie-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orbit"/></svg>
+      <span id="photo-selfie-label" data-i18n="photo.selfieOrbit">Selfie Orbit</span>
+    </button>
   </div>
-  <div id="photo-pose-group" class="photo-pose-group" role="group" aria-label="Photo mode poses" data-i18n-aria-label="photo.posesAria">
-    <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span aria-hidden="true">👋</span></button>
-    <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="clap" aria-label="Clap 2" data-i18n-aria-label="emote.clapAria" aria-keyshortcuts="2" data-i18n-title="emote.clapAria" title="Clap 2"><span aria-hidden="true">👏</span></button>
-    <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="cheer" aria-label="Cheer 3" data-i18n-aria-label="emote.cheerAria" aria-keyshortcuts="3" data-i18n-title="emote.cheerAria" title="Cheer 3"><span aria-hidden="true">🎉</span></button>
-    <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span aria-hidden="true">❤️</span></button>
-    <button id="photo-raise-hand" type="button" class="photo-btn photo-emote-btn reflow-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg></button>
-  </div>
-  <button id="photo-copy" type="button" class="photo-btn reflow-btn" aria-label="Copy photo to clipboard" data-i18n-aria-label="photo.copyAria">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg>
-    <span id="photo-copy-label" data-i18n="photo.copy">Copy</span>
-  </button>
-  <button id="photo-view-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
-    <span id="photo-view-label" data-i18n="photo.thirdPerson">3rd person</span>
-  </button>
-  <button id="photo-selfie-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orbit"/></svg>
-    <span id="photo-selfie-label" data-i18n="photo.selfieOrbit">Selfie Orbit</span>
-  </button>
   <button id="photo-move-toggle" type="button" class="photo-btn photo-move-toggle reflow-btn" aria-pressed="false" aria-label="Move, toggle touch movement controls" data-i18n-aria-label="photo.moveToggleAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
     <span id="photo-move-label" data-i18n="photo.move">Move</span>
+  </button>
+  <button id="photo-tools-toggle" type="button" class="photo-btn photo-tools-toggle reflow-btn" aria-expanded="false" aria-controls="photo-tools-drawer" aria-label="Tools, toggle camera options drawer" data-i18n-aria-label="photo.toolsAria">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+    <span id="photo-tools-label" data-i18n="photo.tools">Tools</span>
   </button>
   <button id="photo-exit" type="button" class="photo-btn reflow-btn" aria-label="Exit photo mode (Esc)" data-i18n-aria-label="photo.exitAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
     <span id="photo-exit-label" data-i18n="photo.exit">Exit</span>
   </button>
 </div>
-<div id="photo-countdown" class="photo-countdown" role="status" aria-live="assertive" aria-atomic="true" hidden></div>
+<div id="photo-countdown" class="photo-countdown" hidden></div>
 <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>`;
 
 export function mountHudIcons(doc = document) {

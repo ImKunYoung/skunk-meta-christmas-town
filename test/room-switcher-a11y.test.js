@@ -407,7 +407,7 @@ test('.room-switcher-body caps height with internal vertical scroll so footer ba
   );
 });
 
-test('#join-form provides novalidate, nickname-autocompleted required #visitor-name, and hidden role="alert" #visitor-name-error', () => {
+test('#join-form provides novalidate, nickname-autocompleted required #visitor-name, and hidden #visitor-name-error without duplicate alert role', () => {
   const formMatch = indexHtml.match(/<form\b[^>]*id="join-form"[^>]*>[\s\S]*?<\/form>/);
   assert.ok(formMatch, 'expected #join-form in index.html');
   const formOpenTag = formMatch[0].match(/<form\b[^>]*>/)[0];
@@ -429,7 +429,16 @@ test('#join-form provides novalidate, nickname-autocompleted required #visitor-n
 
   const errorMatch = formMatch[0].match(/<p\b[^>]*id="visitor-name-error"[^>]*>/);
   assert.ok(errorMatch, 'expected #visitor-name-error inside #join-form');
-  assert.match(errorMatch[0], /\brole="alert"/, '#visitor-name-error must have role="alert"');
+  assert.doesNotMatch(
+    errorMatch[0],
+    /\brole="(alert|status)"/,
+    '#visitor-name-error must not duplicate live-region roles (announced via shared announcer)',
+  );
+  assert.doesNotMatch(
+    errorMatch[0],
+    /\baria-live=/,
+    '#visitor-name-error must not carry aria-live',
+  );
   assert.match(errorMatch[0], /\bhidden\b/, '#visitor-name-error must start hidden');
 
   assert.match(
@@ -511,4 +520,58 @@ test('setFieldErrorState toggles aria-invalid, aria-describedby, and hidden stat
   assert.equal(errorEl.textContent, '');
   assert.equal(input.getAttribute('aria-invalid'), null);
   assert.equal(input.getAttribute('aria-describedby'), null);
+});
+
+test('setFieldErrorState routes assertive announcements with forceRepeat, respects announce:false, and resets key on clear', () => {
+  const { makeEl } = createMockDom();
+  const input = makeEl('input', 'visitor-name');
+  const errorEl = makeEl('p', 'visitor-name-error');
+  errorEl.hidden = true;
+
+  const calls = [];
+  const resets = [];
+  const announcer = {
+    announceAssertive(message, options) {
+      calls.push({ message, options });
+      return true;
+    },
+    resetKey(key) {
+      resets.push(key);
+    },
+  };
+
+  setFieldErrorState({
+    input,
+    errorEl,
+    message: MESSAGES.en['arrival.nameRequired'],
+    announcer,
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    message: MESSAGES.en['arrival.nameRequired'],
+    options: { dedupeKey: 'visitor-name-error', forceRepeat: true },
+  });
+
+  // Repeated submission still announces via forceRepeat: true
+  setFieldErrorState({
+    input,
+    errorEl,
+    message: MESSAGES.en['arrival.nameRequired'],
+    announcer,
+  });
+  assert.equal(calls.length, 2);
+
+  // Locale refresh suppresses re-announcement
+  setFieldErrorState({
+    input,
+    errorEl,
+    message: MESSAGES.ko['arrival.nameRequired'],
+    announcer,
+    announce: false,
+  });
+  assert.equal(calls.length, 2);
+
+  // Clearing error resets the dedupe key
+  setFieldErrorState({ input, errorEl, message: null, announcer });
+  assert.deepEqual(resets, ['visitor-name-error']);
 });

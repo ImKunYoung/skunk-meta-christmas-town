@@ -141,8 +141,16 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
   assert.match(indexHtml, /id="hud-room-custom-form"/);
   assert.match(indexHtml, /id="hud-room-slug-input"/);
   assert.match(indexHtml, /id="hud-room-slug-apply"/);
-  assert.match(indexHtml, /id="hud-room-error"[^>]*role="alert"/);
-  assert.match(indexHtml, /id="hud-room-status"[^>]*role="status"/);
+  const hudErrorTag = indexHtml.match(/<p\b[^>]*id="hud-room-error"[^>]*>/);
+  assert.ok(hudErrorTag, 'expected #hud-room-error element');
+  assert.match(hudErrorTag[0], /\bhidden\b/);
+  assert.doesNotMatch(hudErrorTag[0], /\brole="(alert|status)"/);
+  assert.doesNotMatch(hudErrorTag[0], /\baria-live=/);
+  const hudStatusTag = indexHtml.match(/<p\b[^>]*id="hud-room-status"[^>]*>/);
+  assert.ok(hudStatusTag, 'expected #hud-room-status element');
+  assert.match(hudStatusTag[0], /\bhidden\b/);
+  assert.doesNotMatch(hudStatusTag[0], /\brole="(alert|status)"/);
+  assert.doesNotMatch(hudStatusTag[0], /\baria-live=/);
 });
 
 test('src/hud-session.js registers room-switcher overlay, src/main.js gates occupancy polling, and src/hud-session.js promotes switched room sockets', () => {
@@ -285,6 +293,133 @@ test('createHudRoomSwitcherController renders live rooms, validates custom slugs
     ctrl.render();
     assert.equal(labelEl.textContent, '보조 광장 #2');
     assert.equal(statusEl.textContent, '메인 광장(으)로 이동하는 중…');
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});
+
+test('createHudRoomSwitcherController announces status politely, errors assertively, and suppresses re-announcements on locale re-render', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const dotEl = createMockElement('span', 'hud-room-dot');
+    const labelEl = createMockElement('span', 'hud-room-label');
+    const titleEl = createMockElement('strong', 'hud-room-popover-title');
+    const totalMetaEl = createMockElement('span', 'hud-room-total-meta');
+    const listEl = createMockElement('div', 'hud-room-list');
+    const statusEl = createMockElement('p', 'hud-room-status');
+    const errorEl = createMockElement('p', 'hud-room-error');
+    const formEl = createMockElement('form', 'hud-room-custom-form');
+    const inputEl = createMockElement('input', 'hud-room-slug-input');
+    const applyEl = createMockElement('button', 'hud-room-slug-apply');
+    switcherEl.append(
+      summaryEl,
+      dotEl,
+      labelEl,
+      titleEl,
+      totalMetaEl,
+      listEl,
+      statusEl,
+      errorEl,
+      formEl,
+      inputEl,
+      applyEl,
+    );
+
+    const polite = [];
+    const assertive = [];
+    const resets = [];
+    const announcer = {
+      announcePolite(message, options) {
+        polite.push({ message, options });
+        return true;
+      },
+      announceAssertive(message, options) {
+        assertive.push({ message, options });
+        return true;
+      },
+      resetKey(key) {
+        resets.push(key);
+      },
+    };
+
+    const state = {
+      activeRoomId: 'main',
+      roomSummary: null,
+      roomFetchFailed: false,
+      pendingTargetRoomId: null,
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => (id === 'main' ? t('room.mainName') : id),
+      findNextOpenOverflowRoom: () => null,
+      onSwitchRoom: () => {},
+      announcer,
+      getState: () => state,
+    });
+
+    // Initial constructor render suppresses announcements
+    assert.equal(polite.length, 0);
+    assert.equal(assertive.length, 0);
+
+    // Opening/rendering while checking announces status politely
+    ctrl.render();
+    assert.deepEqual(polite.at(-1), {
+      message: t('room.checking'),
+      options: { dedupeKey: 'hud-room-status' },
+    });
+
+    // Switching status announces politely
+    state.pendingTargetRoomId = 'main';
+    ctrl.renderStatus();
+    assert.deepEqual(polite.at(-1), {
+      message: 'Switching to Main District…',
+      options: { dedupeKey: 'hud-room-status' },
+    });
+
+    // Invalid custom slug announces assertively with forceRepeat and sets aria-describedby
+    inputEl.value = 'Bad Room!!';
+    formEl.dispatch('submit');
+    assert.deepEqual(assertive.at(-1), {
+      message: t('room.customInvalid'),
+      options: { dedupeKey: 'hud-room-error', forceRepeat: true },
+    });
+    assert.equal(inputEl.getAttribute('aria-invalid'), 'true');
+    assert.equal(inputEl.getAttribute('aria-describedby'), 'hud-room-error');
+
+    // Locale re-render with announce: false updates text without re-announcing status or error
+    const politeBeforeLocale = polite.length;
+    const assertiveBeforeLocale = assertive.length;
+    setLocale('ko');
+    ctrl.render({ announce: false });
+    assert.equal(polite.length, politeBeforeLocale);
+    assert.equal(assertive.length, assertiveBeforeLocale);
+
+    // Clearing error and hiding status resets both dedupe keys
+    ctrl.clearError();
+    state.pendingTargetRoomId = null;
+    state.roomSummary = {
+      rooms: [{ id: 'main', players: 1, capacity: 24, isOverflow: false }],
+      totalPlayers: 1,
+      capacityPerRoom: 24,
+      maxRooms: 8,
+    };
+    ctrl.renderStatus();
+    assert.ok(resets.includes('hud-room-error'));
+    assert.ok(resets.includes('hud-room-status'));
   } finally {
     setLocale('en');
     globalThis.document = prevDocument;
