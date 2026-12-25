@@ -64,6 +64,76 @@ test('src/style.css allows text wrapping and flexible height on Photo Mode, Sett
   assert.match(journalFilterRowRule[1], /flex-wrap:\s*wrap/);
 });
 
+test('src/style.css and src/district-map-modal.css allow multi-line wrapping on wayfinding, minimap, and journal labels', () => {
+  const wayfindingPillRule = styleCss.match(/\.wayfinding-pill\s*\{([^}]*)\}/);
+  assert.ok(wayfindingPillRule, 'Expected .wayfinding-pill rule in src/style.css');
+  assert.match(wayfindingPillRule[1], /height:\s*auto/);
+  assert.doesNotMatch(wayfindingPillRule[1], /border-radius:\s*999px/);
+
+  const wayfindingTextRule = styleCss.match(/\.wayfinding-text\s*\{([^}]*)\}/);
+  assert.ok(wayfindingTextRule, 'Expected .wayfinding-text rule in src/style.css');
+  assert.match(wayfindingTextRule[1], /white-space:\s*normal/);
+  assert.match(wayfindingTextRule[1], /overflow-wrap:\s*break-word/);
+  assert.doesNotMatch(wayfindingTextRule[1], /white-space:\s*nowrap/);
+  assert.doesNotMatch(wayfindingTextRule[1], /text-overflow:\s*ellipsis/);
+
+  const wayfindingBtnRule = styleCss.match(/\.wayfinding-btn\s*\{([^}]*)\}/);
+  assert.ok(wayfindingBtnRule, 'Expected .wayfinding-btn rule in src/style.css');
+  assert.doesNotMatch(wayfindingBtnRule[1], /white-space:\s*nowrap/);
+
+  const routeNameRule = styleCss.match(/#route-name\s*\{([^}]*)\}/);
+  assert.ok(routeNameRule, 'Expected #route-name rule in src/style.css');
+  assert.match(routeNameRule[1], /white-space:\s*normal/);
+  assert.match(routeNameRule[1], /overflow-wrap:\s*break-word/);
+  assert.match(routeNameRule[1], /height:\s*auto/);
+  assert.match(routeNameRule[1], /line-height:\s*1\.25/);
+  assert.doesNotMatch(routeNameRule[1], /white-space:\s*nowrap/);
+  assert.doesNotMatch(routeNameRule[1], /text-overflow:\s*ellipsis/);
+
+  const routeWaypointRule = styleCss.match(/\.route-waypoint\s*\{([^}]*)\}/);
+  assert.ok(routeWaypointRule, 'Expected .route-waypoint rule in src/style.css');
+  assert.match(routeWaypointRule[1], /white-space:\s*normal/);
+  assert.match(routeWaypointRule[1], /overflow-wrap:\s*break-word/);
+  assert.match(routeWaypointRule[1], /height:\s*auto/);
+  assert.match(routeWaypointRule[1], /line-height:\s*1\.25/);
+  assert.doesNotMatch(routeWaypointRule[1], /white-space:\s*nowrap/);
+  assert.doesNotMatch(routeWaypointRule[1], /text-overflow:\s*ellipsis/);
+
+  const journalItemBtnRule = styleCss.match(
+    /\.journal-item-btn,\s*\.visitor-card-btn\s*\{([^}]*)\}/,
+  );
+  assert.ok(journalItemBtnRule, 'Expected .journal-item-btn rule in src/district-map-modal.css');
+  assert.match(journalItemBtnRule[1], /height:\s*auto/);
+  assert.match(journalItemBtnRule[1], /min-width:\s*0/);
+
+  const journalItemTitleRule = styleCss.match(/\.journal-item-title\s*\{([^}]*)\}/);
+  assert.ok(
+    journalItemTitleRule,
+    'Expected .journal-item-title rule in src/district-map-modal.css',
+  );
+  assert.match(journalItemTitleRule[1], /white-space:\s*normal/);
+  assert.match(journalItemTitleRule[1], /overflow-wrap:\s*break-word/);
+  assert.match(journalItemTitleRule[1], /line-height:\s*1\.3/);
+  assert.doesNotMatch(journalItemTitleRule[1], /white-space:\s*nowrap/);
+  assert.doesNotMatch(journalItemTitleRule[1], /text-overflow:\s*ellipsis/);
+
+  assert.match(
+    styleCss,
+    /html\[lang="ko"\]\s+\.wayfinding-text\s*\{[^}]*word-break:\s*keep-all/,
+    'Expected Korean word-break: keep-all on .wayfinding-text',
+  );
+  assert.match(
+    styleCss,
+    /html\[lang="ko"\]\s+#route-name,\s*html\[lang="ko"\]\s+\.route-waypoint\s*\{[^}]*word-break:\s*keep-all/,
+    'Expected Korean word-break: keep-all on #route-name and .route-waypoint',
+  );
+  assert.match(
+    styleCss,
+    /html\[lang="ko"\]\s+\.journal-item-title\s*\{[^}]*word-break:\s*keep-all/,
+    'Expected Korean word-break: keep-all on .journal-item-title',
+  );
+});
+
 test('index.html applies shared reflow classes while preserving all required element IDs', () => {
   for (const id of [
     'arrival-controls',
@@ -72,6 +142,12 @@ test('index.html applies shared reflow classes while preserving all required ele
     'photo-bar',
     'photo-view-toggle',
     'chat-unread',
+    'wayfinding-pill',
+    'wayfinding-text',
+    'wayfinding-jump',
+    'wayfinding-action',
+    'route-name',
+    'route-waypoint',
   ]) {
     assert.ok(html.includes(`id="${id}"`), `Expected index.html to preserve id="${id}"`);
   }
@@ -81,6 +157,9 @@ test('index.html applies shared reflow classes while preserving all required ele
   assert.match(html, /id="arrival-locale-toggle"[^>]*class="[^"]*\breflow-btn\b/);
   assert.match(html, /id="photo-view-toggle"[^>]*class="[^"]*\breflow-btn\b/);
   assert.match(html, /id="chat-unread"[^>]*class="[^"]*\breflow-pill\b/);
+  assert.match(html, /id="wayfinding-pill"[^>]*class="[^"]*\breflow-row\b/);
+  assert.match(html, /id="wayfinding-jump"[^>]*class="[^"]*\breflow-btn\b/);
+  assert.match(html, /id="wayfinding-action"[^>]*class="[^"]*\breflow-btn\b/);
   assert.match(html, /class="[^"]*\bmap-detail-actions\b[^"]*\breflow-row\b/);
   assert.match(html, /class="[^"]*\bjournal-filter-row\b[^"]*\breflow-row\b/);
 });
