@@ -691,3 +691,103 @@ test('loadPhotoModule-style retry cache resets on rejection and succeeds on subs
   assert.equal(attempts, 2);
   assert.equal(cached, mod);
 });
+
+test('mobile photo mode renders compact single-row shutter dock, collapsible #photo-tools-drawer, and touch-aware entry toast', async () => {
+  const [css, hudSrc, hudShellJs, enHud, koHud] = await Promise.all([
+    readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8'),
+  ]);
+
+  // 1. Markup: #photo-tools-drawer wraps secondary controls and #photo-tools-toggle exposes ARIA attributes
+  const drawerMatch = hudShellJs.match(
+    /<div id="photo-tools-drawer"[^>]*data-open="false"[^>]*>([\s\S]*?)<\/div>\s*<button id="photo-move-toggle"/,
+  );
+  assert.ok(drawerMatch, 'Expected #photo-tools-drawer before #photo-move-toggle in hud-shell.js');
+  for (const id of [
+    'photo-timer-toggle',
+    'photo-zoom',
+    'photo-pose-group',
+    'photo-copy',
+    'photo-view-toggle',
+    'photo-selfie-toggle',
+  ]) {
+    assert.ok(
+      drawerMatch[1].includes(`id="${id}"`),
+      `#photo-tools-drawer must contain secondary control #${id}`,
+    );
+  }
+  assert.match(
+    hudShellJs,
+    /<button id="photo-tools-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="photo-tools-drawer"[^>]*data-i18n-aria-label="photo\.toolsAria"/,
+    '#photo-tools-toggle must declare aria-expanded, aria-controls, and data-i18n-aria-label',
+  );
+
+  // 2. CSS: desktop display: contents, mobile compact flex dock, collapsible drawer, lowered touch offset
+  assert.match(
+    css,
+    /\.photo-tools-drawer\s*\{\s*display:\s*contents;\s*\}/,
+    'Desktop #photo-tools-drawer must use display: contents to preserve horizontal toolbar',
+  );
+  assert.match(
+    css,
+    /\.photo-tools-toggle\s*\{\s*display:\s*none;\s*\}/,
+    'Desktop #photo-tools-toggle must be hidden',
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.photo-bar\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;/,
+    'Mobile #photo-bar must render as a single-row flex dock at max-width: 520px',
+  );
+  assert.match(
+    css,
+    /\.photo-tools-drawer\[data-open="false"\]\s*\{\s*display:\s*none;\s*\}/,
+    'Mobile #photo-tools-drawer must hide when data-open="false"',
+  );
+  assert.doesNotMatch(
+    css,
+    /bottom:\s*calc\(324px/,
+    'Coarse-pointer mobile touch controls must no longer use the old 324px bottom offset',
+  );
+
+  // 3. Session state: coarsePointer toast branching and auto-collapse on Move & countdown
+  assert.match(
+    hudSrc,
+    /onAnnounce:\s*\(active\)\s*=>\s*\{[\s\S]*?coarsePointer\.matches\s*\?\s*'photo\.toastEnterDetailTouch'\s*:\s*'photo\.toastEnterDetail'/,
+    'onAnnounce must branch on coarsePointer.matches for touch-specific Photo Mode toast copy',
+  );
+  assert.match(
+    hudSrc,
+    /photoMoveToggle\?\.addEventListener\('click'[\s\S]*?if\s*\(photoMoveEnabled\)\s*\{\s*photoToolsOpen\s*=\s*false;/,
+    'Enabling Move must auto-collapse #photo-tools-drawer',
+  );
+  assert.match(
+    hudSrc,
+    /createPhotoCountdown[\s\S]*?photoToolsOpen\s*=\s*false;[\s\S]*?photoCountdownTimer\.start\(/,
+    'Starting 3s photo countdown must auto-collapse #photo-tools-drawer',
+  );
+
+  // 4. Localization: EN & KO keys present, touch toast has zero Space/Esc mentions, WCAG 2.5.3 prefix
+  for (const [label, src] of [
+    ['en', enHud],
+    ['ko', koHud],
+  ]) {
+    const toolsMatch = src.match(/'photo\.tools':\s*'([^']+)'/);
+    const toolsAriaMatch = src.match(/'photo\.toolsAria':\s*'([^']+)'/);
+    const touchToastMatch = src.match(/'photo\.toastEnterDetailTouch':\s*'([^']+)'/);
+    assert.ok(toolsMatch, `Missing photo.tools in ${label}`);
+    assert.ok(toolsAriaMatch, `Missing photo.toolsAria in ${label}`);
+    assert.ok(touchToastMatch, `Missing photo.toastEnterDetailTouch in ${label}`);
+    assert.ok(
+      toolsAriaMatch[1].startsWith(toolsMatch[1]),
+      `${label} photo.toolsAria must begin with visible photo.tools label`,
+    );
+    assert.doesNotMatch(
+      touchToastMatch[1],
+      /\b(Space|Esc)\b/i,
+      `${label} photo.toastEnterDetailTouch must not mention Space or Esc keys`,
+    );
+  }
+});
