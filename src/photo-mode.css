@@ -58,7 +58,7 @@ body.photo-mode .connection-banner {
 }
 .photo-zoom-group {
   display: inline-flex; align-items: center; gap: 8px;
-  min-height: 44px; padding: 6px 14px; border-radius: 999px;
+  min-height: 44px; padding: 0 14px; border-radius: 999px;
   border: 1px solid var(--edge); background: #26183ccc; color: var(--cream);
   font-size: 13px; font-weight: 650; line-height: 1.25;
 }
@@ -66,22 +66,31 @@ body.photo-mode .connection-banner {
 .photo-zoom-label { flex: 0 0 auto; white-space: nowrap; }
 .photo-zoom-slider {
   -webkit-appearance: none; appearance: none;
-  width: 84px; height: 6px; margin: 0; border-radius: 999px;
-  background: rgba(255, 246, 229, 0.22); accent-color: #edac70; cursor: pointer;
+  width: 84px; height: 44px; margin: 0; padding: 0;
+  background: transparent; accent-color: #edac70; cursor: pointer;
+  touch-action: none;
+}
+.photo-zoom-slider::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px;
+  background: rgba(255, 246, 229, 0.22);
 }
 .photo-zoom-slider::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
-  width: 14px; height: 14px; border-radius: 50%;
+  width: 20px; height: 20px; margin-top: -7px; border-radius: 50%;
   background: #edac70; border: 2px solid #221336;
   box-shadow: 0 0 6px rgba(237, 172, 112, 0.65); cursor: pointer;
 }
+.photo-zoom-slider::-moz-range-track {
+  height: 6px; border-radius: 999px;
+  background: rgba(255, 246, 229, 0.22);
+}
 .photo-zoom-slider::-moz-range-thumb {
-  width: 14px; height: 14px; border-radius: 50%;
+  width: 20px; height: 20px; border-radius: 50%;
   background: #edac70; border: 2px solid #221336;
   box-shadow: 0 0 6px rgba(237, 172, 112, 0.65); cursor: pointer;
 }
 .photo-zoom-value {
-  flex: 0 0 auto; min-width: 3.1ch; text-align: right;
+  flex: 0 0 auto; min-width: 4.5ch; text-align: right;
   font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 700; color: #ffda98;
 }
 .photo-countdown {
@@ -127,10 +136,15 @@ body.photo-mode .connection-banner {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
     width: min(320px, calc(100vw - 24px)); gap: 6px; padding: 8px; border-radius: 18px;
   }
-  .photo-btn { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 12px; gap: 5px; border-radius: 14px; }
+  .photo-btn {
+    width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px;
+    font-size: 12px; gap: 5px; border-radius: 14px; white-space: nowrap;
+  }
+  .photo-btn svg { flex: 0 0 auto; }
+  .photo-btn span { overflow: hidden; text-overflow: ellipsis; }
   .photo-zoom-group {
     grid-column: 1 / -1; width: 100%; min-width: 0; min-height: 44px;
-    padding: 6px 12px; border-radius: 14px; font-size: 12px;
+    padding: 0 12px; border-radius: 14px; font-size: 12px;
   }
   .photo-pose-group {
     grid-column: 1 / -1; width: 100%; display: grid;

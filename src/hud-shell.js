@@ -655,8 +655,8 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
   <div class="photo-zoom-group">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
     <label class="photo-zoom-label" for="photo-zoom" data-i18n="photo.zoom">Zoom</label>
-    <input id="photo-zoom" class="photo-zoom-slider" type="range" min="30" max="85" step="1" value="65" aria-valuetext="65°">
-    <output id="photo-zoom-value" class="photo-zoom-value" for="photo-zoom">65°</output>
+    <input id="photo-zoom" class="photo-zoom-slider" type="range" min="0.8" max="2.2" step="0.05" value="1.0" aria-valuetext="1.0x">
+    <output id="photo-zoom-value" class="photo-zoom-value" for="photo-zoom">1.0x</output>
   </div>
   <div id="photo-pose-group" class="photo-pose-group" role="group" aria-label="Photo mode poses" data-i18n-aria-label="photo.posesAria">
     <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="wave" aria-label="Wave 1" data-i18n-aria-label="emote.waveAria" aria-keyshortcuts="1" data-i18n-title="emote.waveAria" title="Wave 1"><span aria-hidden="true">👋</span></button>
@@ -671,7 +671,7 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
   </button>
   <button id="photo-view-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
-    <span id="photo-view-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
+    <span id="photo-view-label" data-i18n="photo.thirdPerson">3rd person</span>
   </button>
   <button id="photo-selfie-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="Toggle selfie orbit camera" data-i18n-aria-label="photo.selfieOrbitAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-orbit"/></svg>

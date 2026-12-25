@@ -351,6 +351,7 @@ export const MESSAGES_EN_HUD = {
   'photo.timer': '3s timer',
   'photo.timerAria': '3s timer, toggle 3-second photo countdown',
   'photo.zoom': 'Zoom',
+  'photo.thirdPerson': '3rd person',
   'photo.copy': 'Copy',
   'photo.copyAria': 'Copy photo to clipboard',
   'photo.selfieOrbit': 'Selfie Orbit',
