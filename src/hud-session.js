@@ -172,6 +172,78 @@ export function createPrivateZoneHudController({
   };
 }
 
+export function evaluateMeetingSlideFeedback({
+  self,
+  spot,
+  presenterId = null,
+  blockedPeers = null,
+  quietMode = false,
+}) {
+  const isNearby =
+    Boolean(self && spot) &&
+    Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
+    Math.abs(self.floor - spot.floor) <= 2.4;
+  const isPresenter = Boolean(self && presenterId && presenterId === self.id);
+  const isBlocked = Boolean(presenterId && blockedPeers?.has(presenterId));
+  const shouldPlayEffects = !isBlocked && isNearby && (isPresenter || !quietMode);
+  const shouldShowToast = !isBlocked && (isPresenter || (isNearby && !quietMode));
+  return {
+    isNearby,
+    isPresenter,
+    isBlocked,
+    shouldPlayEffects,
+    shouldShowToast,
+  };
+}
+
+export function applyMeetingSlidePacket(
+  packet,
+  {
+    spots: meetingSpots = spots,
+    self = null,
+    others = null,
+    blockedPeers = null,
+    quietMode = false,
+    world = null,
+    playBell = null,
+    showToast = null,
+    t: translate = t,
+  } = {},
+) {
+  if (!packet || !Number.isInteger(packet.slideIndex)) return false;
+  if (typeof packet.spotId !== 'string' || !packet.spotId) return false;
+  const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+  if (!spot) return false;
+  const slide = world?.setMeetingSlide?.(spot.id, packet.slideIndex);
+  const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
+    self,
+    spot,
+    presenterId: packet.presenterId,
+    blockedPeers,
+    quietMode,
+  });
+  if (shouldPlayEffects) {
+    playBell?.();
+    world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
+  }
+  if (shouldShowToast && slide) {
+    const presenter =
+      typeof packet.presenterName === 'string' && packet.presenterName.trim()
+        ? packet.presenterName.trim()
+        : others?.get?.(packet.presenterId)?.name || self?.name || '';
+    showToast?.(
+      translate('toast.meetingTitle'),
+      translate('toast.meetingSyncedDetail', {
+        presenter,
+        current: slide.index + 1,
+        total: slide.total,
+        title: slide.title,
+      }),
+    );
+  }
+  return true;
+}
+
 export function createHudSession(bridge) {
   const {
     get,
@@ -5413,37 +5485,19 @@ export function createHudSession(bridge) {
             world.triggerEmote(packet.id, packet.emote);
           }
           break;
-        case 'meeting_slide': {
-          if (!Number.isInteger(packet.slideIndex)) break;
-          if (typeof packet.spotId !== 'string' || !packet.spotId) break;
-          const spot = spots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
-          if (!spot) break;
-          const slide = world.setMeetingSlide?.(spot.id, packet.slideIndex);
-          const isNearby =
-            Boolean(self) &&
-            Math.hypot(self.x - spot.x, self.north - spot.north) <= spot.radius + 4 &&
-            Math.abs(self.floor - spot.floor) <= 2.4;
-          if (!isNearby) break;
-          playBell();
-          world.celebrate('meeting_slide', spot.x, spot.north, spot.floor);
-          if (packet.presenterId && blockedPeers.has(packet.presenterId)) break;
-          if (slide) {
-            const presenter =
-              typeof packet.presenterName === 'string' && packet.presenterName.trim()
-                ? packet.presenterName.trim()
-                : others.get(packet.presenterId)?.name || self?.name || '';
-            showToast(
-              t('toast.meetingTitle'),
-              t('toast.meetingSyncedDetail', {
-                presenter,
-                current: slide.index + 1,
-                total: slide.total,
-                title: slide.title,
-              }),
-            );
-          }
+        case 'meeting_slide':
+          applyMeetingSlidePacket(packet, {
+            spots,
+            self,
+            others,
+            blockedPeers,
+            quietMode,
+            world,
+            playBell,
+            showToast,
+            t,
+          });
           break;
-        }
         case 'chat_rate_limited':
           showChatStatus(t('chat.rateLimited'));
           break;
