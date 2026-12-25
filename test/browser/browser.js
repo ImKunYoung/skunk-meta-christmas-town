@@ -1873,6 +1873,89 @@ async function reflowAndTextSpacing() {
       await setWcagTextSpacing(page, false);
     }
 
+    // 2b. Verify #nav-pad stays inside the viewport and #nav-pad-close is unobstructed across short/zoomed and desktop viewports.
+    for (const [vpW, vpH] of [
+      [640, 360],
+      [844, 390],
+      [667, 320],
+      [320, 256],
+      [1280, 420],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width: vpW, height: vpH });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await page.evaluate(() => {
+        const details = document.getElementById('audio-settings');
+        if (details) details.open = true;
+        const toggle = document.getElementById('nav-pad-toggle');
+        toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+      });
+      await page.locator('#nav-pad').waitFor({ state: 'visible', timeout });
+      const navMetrics = await page.evaluate(() => {
+        const pad = document.getElementById('nav-pad');
+        const closeBtn = document.getElementById('nav-pad-close');
+        const padRect = pad.getBoundingClientRect();
+        const closeRect = closeBtn.getBoundingClientRect();
+        const style = getComputedStyle(pad);
+        const cx = closeRect.left + closeRect.width / 2;
+        const cy = closeRect.top + closeRect.height / 2;
+        const hitEl = document.elementFromPoint(cx, cy);
+        return {
+          padRect: padRect.toJSON(),
+          closeRect: closeRect.toJSON(),
+          position: style.position,
+          zIndex: style.zIndex,
+          scrollWidth: pad.scrollWidth,
+          clientWidth: pad.clientWidth,
+          scrollTop: pad.scrollTop,
+          activeId: document.activeElement?.id || '',
+          hitClose: Boolean(hitEl && (hitEl === closeBtn || closeBtn.contains(hitEl))),
+          hitTag: hitEl ? `${hitEl.tagName}#${hitEl.id}.${hitEl.className}` : 'null',
+        };
+      });
+      const label = `#nav-pad at ${vpW}x${vpH}`;
+      assert.ok(
+        navMetrics.padRect.top >= -0.5 &&
+          navMetrics.padRect.left >= -0.5 &&
+          navMetrics.padRect.bottom <= vpH + 0.5 &&
+          navMetrics.padRect.right <= vpW + 0.5,
+        `Expected ${label} inside viewport: ${JSON.stringify(navMetrics.padRect)}`,
+      );
+      assert.ok(
+        navMetrics.closeRect.top >= -0.5 &&
+          navMetrics.closeRect.left >= -0.5 &&
+          navMetrics.closeRect.bottom <= vpH + 0.5 &&
+          navMetrics.closeRect.right <= vpW + 0.5,
+        `Expected #nav-pad-close inside viewport at ${vpW}x${vpH}: ${JSON.stringify(navMetrics.closeRect)}`,
+      );
+      assert.ok(
+        navMetrics.scrollWidth <= navMetrics.clientWidth + 1,
+        `Expected no horizontal overflow in ${label}: scrollWidth=${navMetrics.scrollWidth} clientWidth=${navMetrics.clientWidth}`,
+      );
+      assert.equal(
+        navMetrics.hitClose,
+        true,
+        `Expected #nav-pad-close unobstructed at ${vpW}x${vpH}, got hit=${navMetrics.hitTag}`,
+      );
+      assert.equal(
+        navMetrics.activeId,
+        'nav-pad-close',
+        `Expected keyboard focus on #nav-pad-close at ${vpW}x${vpH}`,
+      );
+      assert.equal(navMetrics.scrollTop, 0, `Expected #nav-pad scrollTop=0 at ${vpW}x${vpH}`);
+      if (vpH <= 660) {
+        assert.equal(navMetrics.position, 'fixed', `Expected fixed position for ${label}`);
+        assert.equal(navMetrics.zIndex, '6', `Expected z-index 6 for ${label}`);
+      } else {
+        assert.equal(navMetrics.position, 'static', `Expected static grid position for ${label}`);
+      }
+      await page.locator('#nav-pad-close').dispatchEvent('click');
+      await page.locator('#nav-pad').waitFor({ state: 'hidden', timeout });
+    }
+    await page.setViewportSize({ width, height });
+
     // 3. Leave the world and verify #motion-toggle reattaches cleanly inside #arrival-controls.
     await page.locator('#leave').dispatchEvent('click');
     await page.locator('#arrival').waitFor({ state: 'visible', timeout });

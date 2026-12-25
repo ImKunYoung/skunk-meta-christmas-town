@@ -166,3 +166,53 @@ test('index.html applies shared reflow classes while preserving all required ele
   assert.match(html, /class="[^"]*\bmap-detail-actions\b[^"]*\breflow-row\b/);
   assert.match(html, /class="[^"]*\bjournal-filter-row\b[^"]*\breflow-row\b/);
 });
+
+test('src/hud-shell.css constrains .nav-pad to the viewport, floats it on short viewports, and preserves coarse-pointer docking', () => {
+  const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+
+  const baseNavPadRule = hudShellCss.match(/\n\.nav-pad\s*\{([^}]*)\}/);
+  assert.ok(baseNavPadRule, 'Expected base .nav-pad rule in src/hud-shell.css');
+  assert.match(baseNavPadRule[1], /box-sizing:\s*border-box/);
+  assert.match(baseNavPadRule[1], /max-height:\s*100%/);
+  assert.match(baseNavPadRule[1], /max-width:\s*calc\(100vw - 20px\)/);
+  assert.match(baseNavPadRule[1], /overflow-x:\s*hidden/);
+  assert.match(baseNavPadRule[1], /overflow-y:\s*auto/);
+  assert.match(baseNavPadRule[1], /overscroll-behavior:\s*contain/);
+  assert.match(baseNavPadRule[1], /scroll-padding-block:\s*8px/);
+  assert.match(baseNavPadRule[1], /touch-action:\s*pan-y/);
+
+  const navBtnRule = hudShellCss.match(/\n\.nav-btn\s*\{([^}]*)\}/);
+  assert.ok(navBtnRule, 'Expected .nav-btn rule in src/hud-shell.css');
+  assert.match(navBtnRule[1], /touch-action:\s*none/);
+
+  const shortHeightIdx = hudShellCss.indexOf('@media (max-height: 660px)');
+  const coarseIdx = hudShellCss.indexOf('@media (pointer: coarse)');
+  assert.ok(
+    shortHeightIdx !== -1,
+    'Expected @media (max-height: 660px) block in src/hud-shell.css',
+  );
+  assert.ok(coarseIdx !== -1, 'Expected @media (pointer: coarse) block in src/hud-shell.css');
+  assert.ok(
+    shortHeightIdx < coarseIdx,
+    '@media (max-height: 660px) must appear before @media (pointer: coarse)',
+  );
+
+  const shortHeightBlock = hudShellCss.slice(shortHeightIdx, coarseIdx);
+  const shortNavPadRule = shortHeightBlock.match(/\.nav-pad\s*\{([^}]*)\}/);
+  assert.ok(shortNavPadRule, 'Expected .nav-pad rule inside @media (max-height: 660px)');
+  assert.match(shortNavPadRule[1], /position:\s*fixed/);
+  assert.match(shortNavPadRule[1], /right:\s*max\(10px,\s*env\(safe-area-inset-right\)\)/);
+  assert.match(shortNavPadRule[1], /bottom:\s*max\(10px,\s*env\(safe-area-inset-bottom\)\)/);
+  assert.match(shortNavPadRule[1], /z-index:\s*6/);
+  assert.match(shortNavPadRule[1], /max-height:\s*calc\(100vh - 20px\)/);
+  assert.match(shortNavPadRule[1], /max-height:\s*calc\(100dvh - 20px\)/);
+  assert.match(shortNavPadRule[1], /max-width:\s*calc\(100vw - 20px\)/);
+
+  const coarseBlock = hudShellCss.slice(coarseIdx);
+  const coarseNavPadRule = coarseBlock.match(/\n {2}\.nav-pad\s*\{([^}]*)\}/);
+  assert.ok(coarseNavPadRule, 'Expected .nav-pad rule inside @media (pointer: coarse)');
+  assert.match(coarseNavPadRule[1], /position:\s*static/);
+  assert.match(coarseNavPadRule[1], /inset:\s*auto/);
+  assert.match(coarseNavPadRule[1], /grid-row:\s*5/);
+  assert.match(coarseNavPadRule[1], /z-index:\s*3/);
+});
