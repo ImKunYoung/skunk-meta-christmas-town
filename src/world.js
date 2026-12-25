@@ -694,17 +694,6 @@ function finalizeInstancingBuckets(root, ctx) {
   };
 }
 
-function collectInstancingBuckets(root, options = {}) {
-  const ctx = createInstancingBucketContext(root, options);
-  if (!ctx) return null;
-
-  const { meshes } = ctx;
-  for (let i = 0; i < meshes.length; i++) {
-    bucketStaticMesh(meshes[i], ctx);
-  }
-  return finalizeInstancingBuckets(root, ctx);
-}
-
 function buildMaterialBatch(bucket, root, state) {
   const {
     cellSize,
@@ -824,25 +813,8 @@ function detachReplacedMesh(mesh, root) {
  * vertex-attribute layout into THREE.BatchedMesh batches with tight box-derived
  * bounding spheres for zero-CPU-cost batch-level frustum culling, detaches
  * replaced meshes, and prunes empty ancestor container nodes from the static
- * city scene graph.
- */
-export function optimizeInstancing(root, options = {}) {
-  root.updateMatrixWorld(true);
-  const state = collectInstancingBuckets(root, options);
-  if (!state) return;
-
-  for (let i = 0; i < state.buckets.length; i++) {
-    buildMaterialBatch(state.buckets[i], root, state);
-  }
-
-  for (let i = 0; i < state.replaced.length; i++) {
-    detachReplacedMesh(state.replaced[i], root);
-  }
-}
-
-/**
- * Time-sliced async version of optimizeInstancing that yields between slices
- * whenever elapsed work reaches `frameBudgetMs` and reports bucket completion.
+ * city scene graph. Yields between slices whenever elapsed work reaches
+ * `frameBudgetMs` and reports bucket completion.
  */
 export async function optimizeInstancingAsync(
   root,
