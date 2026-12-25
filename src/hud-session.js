@@ -706,6 +706,7 @@ export function createHudSession(bridge) {
   let candlesLit = 0;
   let marketSamples = 0;
   let toastTimer;
+  let mutedSpeechToastActive = false;
   let sessionName = '';
   let resumeToken = null;
 
@@ -1911,6 +1912,14 @@ export function createHudSession(bridge) {
     await capturePhotoNow(mode);
   }
 
+  function dismissToast() {
+    clearTimeout(toastTimer);
+    toastTimer = undefined;
+    mutedSpeechToastActive = false;
+    eventToast.hidden = true;
+    eventToast.classList.remove('has-action');
+  }
+
   function showToast(
     title,
     detail,
@@ -1922,6 +1931,7 @@ export function createHudSession(bridge) {
       durationMs = 4800,
     } = {},
   ) {
+    mutedSpeechToastActive = false;
     eventToast.replaceChildren();
     const hasAction = Boolean(actionLabel && typeof onAction === 'function');
     eventToast.classList.toggle('has-action', hasAction);
@@ -1951,12 +1961,15 @@ export function createHudSession(bridge) {
       }
       actionBtn.addEventListener('click', (event) => {
         event.stopPropagation();
-        clearTimeout(toastTimer);
-        eventToast.hidden = true;
-        eventToast.classList.remove('has-action');
+        dismissToast();
         onAction();
       });
       eventToast.append(copy, actionBtn);
+    } else if (iconId) {
+      const copy = document.createElement('span');
+      copy.className = 'event-toast-copy';
+      copy.append(createVoiceIcon(iconId, 'event-toast-icon'), strong, ...detailNodes);
+      eventToast.append(copy);
     } else {
       eventToast.append(strong, ...detailNodes);
     }
@@ -1964,9 +1977,33 @@ export function createHudSession(bridge) {
     announcer.announcePolite(detail ? `${title} — ${detail}` : title);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      eventToast.hidden = true;
-      eventToast.classList.remove('has-action');
+      dismissToast();
     }, durationMs);
+  }
+
+  function showMutedSpeechWarning(mode) {
+    if (!self || quietMode) return;
+    if (mode === 'ptt') {
+      const detailKey = coarsePointer.matches
+        ? 'voice.mutedSpeakingPttTouchDetail'
+        : 'voice.mutedSpeakingPttDetail';
+      showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
+        iconId: 'icon-mic-muted',
+        durationMs: 5200,
+      });
+      mutedSpeechToastActive = true;
+      return;
+    }
+    showToast(t('voice.mutedSpeakingTitle'), t('voice.mutedSpeakingToggleDetail'), {
+      iconId: 'icon-mic-muted',
+      actionLabel: t('voice.mutedSpeakingUnmuteAction'),
+      actionAriaLabel: t('voice.mutedSpeakingUnmuteAria'),
+      durationMs: 6500,
+      onAction: () => {
+        requestMicToggle();
+      },
+    });
+    mutedSpeechToastActive = true;
   }
 
   function setTransitEta(text) {
@@ -4958,6 +4995,9 @@ export function createHudSession(bridge) {
     micState = state;
     micMessage = message;
     micMessageKey = messageKey;
+    if (state === 'on' && mutedSpeechToastActive) {
+      dismissToast();
+    }
     syncVoiceRangeHalo();
     renderMicStatus();
     syncToggleButton(micButton, {
@@ -5069,7 +5109,7 @@ export function createHudSession(bridge) {
     invalidateMentionNamesCache();
     resetSessionState();
     eventCooldowns.clear();
-    clearTimeout(toastTimer);
+    dismissToast();
     clearTimeout(rosterRefreshTimer);
     rosterRefreshTimer = null;
     lastRosterRefresh = 0;
@@ -5078,8 +5118,6 @@ export function createHudSession(bridge) {
     resetRosterFilterState(rosterFilterState);
     clearTimeout(selfEmoteTimer);
     activeSelfEmote = null;
-    eventToast.hidden = true;
-    eventToast.classList.remove('has-action');
     updateRaiseHandUI();
     soloBannerController.reset();
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
@@ -6988,6 +7026,7 @@ export function createHudSession(bridge) {
     releaseHudFocus,
     showMic,
     showToast,
+    showMutedSpeechWarning,
     renderMicStatus,
     updateVoiceButton,
     onVoiceSpeaking(speaking) {

@@ -996,12 +996,12 @@ async function refreshOutputDevices() {
   const defaultLabel = t('hud.defaultSpeaker');
   const activeId = activeVoice.outputDeviceId || savedSpeakerDeviceId;
   populateAudioDeviceSelect(arrivalSpeakerDeviceSelect, devices, defaultLabel, activeId);
-  hudSession?.populateHudOutputDevices?.(devices, defaultLabel, activeId);
+  hudSession?.populateHudOutputDevices(devices, defaultLabel, activeId);
   return { supported, devices };
 }
 
 function showNewAudioDeviceToast(candidate, supportsOutput) {
-  if (!candidate || !hudSession?.hasSelf?.()) return;
+  if (!candidate || !hudSession?.hasSelf()) return;
   const hasInput = Boolean(candidate.input);
   const hasOutput = Boolean(candidate.output && supportsOutput);
   if (!hasInput && !hasOutput) return;
@@ -1051,7 +1051,7 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
     outputs,
     activeOutputId,
     supportsOutput,
-    allowSwitchPrompt: Boolean(hudSession?.hasSelf?.()),
+    allowSwitchPrompt: Boolean(hudSession?.hasSelf()),
   });
 
   if (
@@ -1062,14 +1062,14 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
     savedMicDeviceId = '';
     writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
     if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-    hudSession?.setHudMicDeviceValue?.('');
+    hudSession?.setHudMicDeviceValue('');
   }
 
   if (outputDisconnected && supportsOutput) {
     await applyOutputDevice('');
     speakerStatusKey = 'hud.speakerFallback';
     renderSpeakerStatus();
-    if (hudSession?.hasSelf?.()) {
+    if (hudSession?.hasSelf()) {
       hudSession.showToast(t('toast.speakerFallbackTitle'), t('toast.speakerFallbackDetail'));
     }
   }
@@ -1084,14 +1084,14 @@ function applyMicModeSelection(value) {
   writeStorage(AUDIO_STORAGE_KEYS.micMode, savedMicMode);
   if (arrivalMicModeSelect) arrivalMicModeSelect.value = savedMicMode;
   voice?.setMode(savedMicMode);
-  hudSession?.onMicModeChanged?.(savedMicMode);
+  hudSession?.onMicModeChanged(savedMicMode);
 }
 
 function applyMicDeviceSelection(deviceId) {
   savedMicDeviceId = typeof deviceId === 'string' ? deviceId : '';
   writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, savedMicDeviceId);
   if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = savedMicDeviceId;
-  hudSession?.setHudMicDeviceValue?.(savedMicDeviceId);
+  hudSession?.setHudMicDeviceValue(savedMicDeviceId);
   void voice?.setInputDevice(savedMicDeviceId);
 }
 
@@ -1102,7 +1102,7 @@ function setSpeakerTestButtonsState(playing) {
     else delete arrivalSpeakerTestButton.dataset.state;
     arrivalSpeakerTestButton.textContent = label;
   }
-  hudSession?.setHudSpeakerTestButtonState?.(playing, label);
+  hudSession?.setHudSpeakerTestButtonState(playing, label);
 }
 
 async function runSpeakerTest() {
@@ -1169,7 +1169,7 @@ function requestMicToggle() {
 
 function initVoiceForConnection(connection, { prejoin = false } = {}) {
   if (voice) {
-    const activeSocket = hudSession?.getSocket?.();
+    const activeSocket = hudSession?.getSocket();
     if (activeSocket) voice.rebind(activeSocket);
     return Promise.resolve(voice);
   }
@@ -1184,84 +1184,81 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
     .then(([{ createVoice }]) => {
       if (voiceInitPromise !== initPromise) return null;
       if (voice) {
-        const activeSocket = hudSession?.getSocket?.();
+        const activeSocket = hudSession?.getSocket();
         if (activeSocket) voice.rebind(activeSocket);
         return voice;
       }
-      const activeSocket = hudSession?.getSocket?.() ?? connection;
-      const hasSelf = Boolean(hudSession?.hasSelf?.());
+      const activeSocket = hudSession?.getSocket() ?? connection;
+      const hasSelf = Boolean(hudSession?.hasSelf());
       if (!activeSocket && !hasSelf && !prejoin) {
         voiceInitPromise = null;
         pendingMicToggle = false;
         return null;
       }
-      voice = createVoice(
-        activeSocket,
-        (state, message = '', messageKey = null) => {
-          hudSession?.showMic?.(state, message, messageKey);
+      voice = createVoice(activeSocket, (...args) => hudSession?.showMic(...args), {
+        onPlaybackBlocked(blocked) {
+          voiceBlocked = blocked;
+          hudSession?.renderMicStatus();
         },
-        {
-          onPlaybackBlocked(blocked) {
-            voiceBlocked = blocked;
-            hudSession?.renderMicStatus?.();
-          },
-          onSpeaking(speaking) {
-            hudSession?.onVoiceSpeaking?.(speaking);
-          },
-          onInputLevel: renderMicLevel,
-          onTestStateChange(state, message = '', messageKey = null) {
-            micTestState = state;
-            micTestMessage = message;
-            micTestMessageKey = messageKey;
-            renderMicTestUI();
-            hudSession?.renderMicStatus?.();
-            if (state === 'on') {
-              if (voice && savedMicDeviceId && !voice.inputDeviceId) {
-                savedMicDeviceId = '';
-                writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-              }
-              void refreshAudioDevices();
+        onSpeaking(speaking) {
+          hudSession?.onVoiceSpeaking(speaking);
+        },
+        onMutedSpeech({ mode }) {
+          hudSession?.showMutedSpeechWarning(mode);
+        },
+        onInputLevel: renderMicLevel,
+        onTestStateChange(state, message = '', messageKey = null) {
+          micTestState = state;
+          micTestMessage = message;
+          micTestMessageKey = messageKey;
+          renderMicTestUI();
+          hudSession?.renderMicStatus();
+          if (state === 'on') {
+            if (voice && savedMicDeviceId && !voice.inputDeviceId) {
+              savedMicDeviceId = '';
+              writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
             }
-          },
-          onMicFallback() {
-            savedMicDeviceId = '';
-            writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
-            if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
-            hudSession?.setHudMicDeviceValue?.('');
             void refreshAudioDevices();
-            if (hudSession?.hasSelf?.()) {
-              hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'));
-            } else {
-              announcer.announcePolite(
-                `${t('toast.micFallbackTitle')} — ${t('toast.micFallbackDetail')}`,
-              );
-            }
-          },
-          onPermissionChange(state) {
-            if (state !== 'granted') return;
-            let cleared = Boolean(hudSession?.clearDeniedMicError?.());
-            if (micTestMessageKey === 'voice.denied') {
-              micTestMessage = '';
-              micTestMessageKey = null;
-              renderMicTestUI({ announce: false });
-              cleared = true;
-            }
-            if (cleared) {
-              hudSession?.renderMicStatus?.();
-              announcer.announcePolite(t('voice.permissionRestored'), {
-                dedupeKey: 'mic-permission',
-              });
-            }
-          },
+          }
         },
-      );
+        onMicFallback() {
+          savedMicDeviceId = '';
+          writeStorage(AUDIO_STORAGE_KEYS.micDeviceId, '');
+          if (arrivalMicDeviceSelect) arrivalMicDeviceSelect.value = '';
+          hudSession?.setHudMicDeviceValue('');
+          void refreshAudioDevices();
+          if (hudSession?.hasSelf()) {
+            hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'));
+          } else {
+            announcer.announcePolite(
+              `${t('toast.micFallbackTitle')} — ${t('toast.micFallbackDetail')}`,
+            );
+          }
+        },
+        onPermissionChange(state) {
+          if (state !== 'granted') return;
+          let cleared = Boolean(hudSession?.clearDeniedMicError());
+          if (micTestMessageKey === 'voice.denied') {
+            micTestMessage = '';
+            micTestMessageKey = null;
+            renderMicTestUI({ announce: false });
+            cleared = true;
+          }
+          if (cleared) {
+            hudSession?.renderMicStatus();
+            announcer.announcePolite(t('voice.permissionRestored'), {
+              dedupeKey: 'mic-permission',
+            });
+          }
+        },
+      });
       voice.setVolume(voiceVolume);
       voice.setMode(savedMicMode);
       void voice.setAudioProcessing(savedAudioProcessing);
-      voice.setQuietMode(Boolean(hudSession?.getQuietMode?.()));
-      const blockedPeers = hudSession?.getBlockedPeers?.();
+      voice.setQuietMode(Boolean(hudSession?.getQuietMode()));
+      const blockedPeers = hudSession?.getBlockedPeers();
       if (blockedPeers) voice.setBlockedPeers(blockedPeers);
-      hudSession?.syncVoiceSpatial?.(voice);
+      hudSession?.syncVoiceSpatial(voice);
       if (voiceMuted && !voice.muted) voice.toggleMute();
       if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
       if (savedSpeakerDeviceId) {
