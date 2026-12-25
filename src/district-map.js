@@ -316,6 +316,7 @@ export function createDistrictMap({
   let lastSidebarKey = '';
   let pendingSidebarRefresh = false;
   let visitorsEmptyEl = null;
+  let localeRevision = 0;
 
   function getActiveTabBtn() {
     return activeTab === 'journal' ? tabJournalBtn : tabVisitorsBtn;
@@ -969,13 +970,14 @@ export function createDistrictMap({
     for (const entry of visitorPins.values()) {
       if (!entry.modalGroup) continue;
       const player = others.get(entry.id);
-      const rawDistrict = player
-        ? districtOf(player.x, player.north, player.floor)
-        : entry.lastDistrict;
-      const pinVisible =
-        visitorsVisible &&
-        (!player ||
-          matchesVisitorSearch({ name: player.name, district: rawDistrict }, searchQuery));
+      let pinVisible = visitorsVisible;
+      if (visitorsVisible && searchQuery && player) {
+        const rawDistrict = districtOf(player.x, player.north, player.floor);
+        pinVisible = matchesVisitorSearch(
+          { name: player.name, district: rawDistrict },
+          searchQuery,
+        );
+      }
       syncModalVisitorPinState(entry, {
         selected: selectedPin?.kind === 'visitor' && selectedPin.id === entry.id,
         interactive: pinVisible,
@@ -1490,7 +1492,9 @@ export function createDistrictMap({
       lastModalName: '',
       lastAriaLabel: '',
       lastDistrict: '',
+      lastFloor: Number.NaN,
       lastElevation: '',
+      lastLocaleRevision: -1,
       lastSelected: false,
       lastInteractive: true,
       lastDimmed: false,
@@ -1521,25 +1525,31 @@ export function createDistrictMap({
     entry.lastName = player.name;
   }
 
-  function visitorPinVisible(player, visitorsVisible) {
+  function visitorPinVisible(player, visitorsVisible, district = null) {
     if (!visitorsVisible) return false;
-    const district = districtOf(player.x, player.north, player.floor);
-    return matchesVisitorSearch({ name: player.name, district }, searchQuery);
+    if (!searchQuery) return true;
+    const resolvedDistrict = district ?? districtOf(player.x, player.north, player.floor);
+    return matchesVisitorSearch({ name: player.name, district: resolvedDistrict }, searchQuery);
   }
 
-  function ensureModalVisitorPin(entry, player, pinVisible) {
-    const x = player.x.toFixed(2);
-    const modalY = (-player.north).toFixed(2);
-    const modalTransform = `translate(${x} ${modalY})`;
-    const district = districtOf(player.x, player.north, player.floor);
-    const ariaLabel = `${player.name}, ${localizedDistrict(district)}`;
-    const elevation = formatLocalizedElevation(player.floor);
+  function ensureModalVisitorPin(
+    entry,
+    player,
+    pinVisible,
+    { district = null, modalTransform = null } = {},
+  ) {
+    const resolvedDistrict = district ?? districtOf(player.x, player.north, player.floor);
+    const floor = Number.isFinite(player.floor) ? player.floor : 0;
 
     const isSelected = selectedPin?.kind === 'visitor' && selectedPin.id === player.id;
     const isDimmed = !pinVisible;
     const isSearchMatch = searchQuery.length > 0 && pinVisible;
 
     if (!entry.modalGroup) {
+      const resolvedTransform =
+        modalTransform ?? `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`;
+      const ariaLabel = `${player.name}, ${localizedDistrict(resolvedDistrict)}`;
+      const elevation = formatLocalizedElevation(floor);
       const modalDot = svgEl('use', {
         class: 'visitor-dot',
         href: '#map-pin-visitor',
@@ -1583,12 +1593,14 @@ export function createDistrictMap({
       entry.modalGroup = g;
       entry.modalDot = modalDot;
       entry.modalTagText = tagText;
-      entry.lastModalTransform = modalTransform;
+      entry.lastModalTransform = resolvedTransform;
       entry.lastModalColor = player.color;
       entry.lastModalName = player.name;
       entry.lastAriaLabel = ariaLabel;
-      entry.lastDistrict = district;
+      entry.lastDistrict = resolvedDistrict;
+      entry.lastFloor = floor;
       entry.lastElevation = elevation;
+      entry.lastLocaleRevision = localeRevision;
       entry.lastSelected = isSelected;
       entry.lastInteractive = pinVisible;
       entry.lastDimmed = isDimmed;
@@ -1597,13 +1609,23 @@ export function createDistrictMap({
     }
 
     let sidebarChanged = false;
-    if (entry.lastModalTransform !== modalTransform) {
-      entry.lastModalTransform = modalTransform;
-      entry.modalGroup.setAttribute('transform', modalTransform);
+    const resolvedTransform =
+      modalTransform ?? `translate(${player.x.toFixed(2)} ${(-player.north).toFixed(2)})`;
+    if (entry.lastModalTransform !== resolvedTransform) {
+      entry.lastModalTransform = resolvedTransform;
+      entry.modalGroup.setAttribute('transform', resolvedTransform);
     }
-    if (entry.lastAriaLabel !== ariaLabel) {
-      entry.lastAriaLabel = ariaLabel;
-      entry.modalGroup.setAttribute('aria-label', ariaLabel);
+    const localeChanged = entry.lastLocaleRevision !== localeRevision;
+    const districtChanged = entry.lastDistrict !== resolvedDistrict;
+    const nameChanged = entry.lastModalName !== player.name;
+    const floorChanged = entry.lastFloor !== floor;
+
+    if (localeChanged || districtChanged || nameChanged) {
+      const ariaLabel = `${player.name}, ${localizedDistrict(resolvedDistrict)}`;
+      if (entry.lastAriaLabel !== ariaLabel) {
+        entry.lastAriaLabel = ariaLabel;
+        entry.modalGroup.setAttribute('aria-label', ariaLabel);
+      }
     }
     if (entry.lastModalColor !== player.color) {
       entry.lastModalColor = player.color;
@@ -1611,7 +1633,7 @@ export function createDistrictMap({
       entry.modalTagText.setAttribute('fill', player.color);
       sidebarChanged = true;
     }
-    if (entry.lastModalName !== player.name) {
+    if (nameChanged) {
       entry.lastModalName = player.name;
       entry.modalTagText.textContent = player.name;
       sidebarChanged = true;
@@ -1622,10 +1644,20 @@ export function createDistrictMap({
       dimmed: isDimmed,
       searchMatch: isSearchMatch,
     });
-    if (entry.lastDistrict !== district || entry.lastElevation !== elevation) {
-      entry.lastDistrict = district;
-      entry.lastElevation = elevation;
+    if (districtChanged) {
+      entry.lastDistrict = resolvedDistrict;
       sidebarChanged = true;
+    }
+    if (localeChanged || floorChanged) {
+      entry.lastFloor = floor;
+      const elevation = formatLocalizedElevation(floor);
+      if (entry.lastElevation !== elevation) {
+        entry.lastElevation = elevation;
+        sidebarChanged = true;
+      }
+    }
+    if (localeChanged) {
+      entry.lastLocaleRevision = localeRevision;
     }
     return sidebarChanged;
   }
@@ -1648,9 +1680,11 @@ export function createDistrictMap({
     onWaypointChange?.(waypoint);
   }
 
-  function syncTrackedVisitorDetail(player) {
+  function syncTrackedVisitorDetail(player, precomputedDistrict = null) {
     if (modal.hidden || selectedPin?.kind !== 'visitor' || selectedPin.id !== player.id) return;
-    const nextDistrict = localizedDistrict(districtOf(player.x, player.north, player.floor));
+    const nextDistrict = localizedDistrict(
+      precomputedDistrict ?? districtOf(player.x, player.north, player.floor),
+    );
     const nextExtra = formatNearestTransit(player.x, player.north, player.floor, '');
     const availability = projectVisitorAvailability(player, { isBlocked });
     const presenceInfo = visitorPresenceInfo(player);
@@ -1689,7 +1723,9 @@ export function createDistrictMap({
       const entry = createVisitorEntry(player);
       if (!modal.hidden && districtInitialized) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
+        const district = districtOf(player.x, player.north, player.floor);
+        const pinVisible = visitorPinVisible(player, visitorsVisible, district);
+        if (ensureModalVisitorPin(entry, player, pinVisible, { district })) {
           pendingSidebarRefresh = true;
         }
       }
@@ -1708,14 +1744,22 @@ export function createDistrictMap({
     },
     onFlushPlayer: (player, entry) => {
       if (isBlocked(player.id)) return;
+      let district = null;
       if (!modal.hidden && districtInitialized && entry) {
         const visitorsVisible = activeFilter === 'all' || activeFilter === 'visitors';
-        if (ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible))) {
+        district = districtOf(player.x, player.north, player.floor);
+        const pinVisible = visitorPinVisible(player, visitorsVisible, district);
+        if (
+          ensureModalVisitorPin(entry, player, pinVisible, {
+            district,
+            modalTransform: entry.modalGroup ? entry.lastModalTransform : null,
+          })
+        ) {
           pendingSidebarRefresh = true;
         }
       }
       syncTrackedVisitorWaypoint(player);
-      syncTrackedVisitorDetail(player);
+      syncTrackedVisitorDetail(player, district);
     },
   });
 
@@ -1750,6 +1794,7 @@ export function createDistrictMap({
 
   function upsertVisitorPin(player, modalReady, visitorsVisible) {
     let entry = visitorPins.get(player.id);
+    let modalTransform = null;
     if (!entry) {
       entry = createVisitorEntry(player);
     } else {
@@ -1757,9 +1802,14 @@ export function createDistrictMap({
       const north = player.north.toFixed(2);
       entry.lastTransform = `translate(${x} ${north})`;
       updateVisitorMiniPin(entry, player, x, north);
+      if (modalReady) {
+        modalTransform = `translate(${x} ${(-player.north).toFixed(2)})`;
+      }
     }
     if (modalReady) {
-      ensureModalVisitorPin(entry, player, visitorPinVisible(player, visitorsVisible));
+      const district = districtOf(player.x, player.north, player.floor);
+      const pinVisible = visitorPinVisible(player, visitorsVisible, district);
+      ensureModalVisitorPin(entry, player, pinVisible, { district, modalTransform });
     }
   }
 
@@ -1771,7 +1821,7 @@ export function createDistrictMap({
     }
   }
 
-  function finalizeModalVisitorSync(previousPinIds, focusedPinId) {
+  function finalizeModalVisitorSync(previousPinIds, focusedPinId, { renderSidebar = true } = {}) {
     if (focusedPinId !== null && !visitorPins.has(focusedPinId)) {
       const adjacentPin =
         findAdjacentEntry(previousPinIds, focusedPinId, visitorPins)?.modalGroup ?? null;
@@ -1782,10 +1832,10 @@ export function createDistrictMap({
     // Update Visitors tab count and grouped list
     const counts = computeSearchCounts();
     updateSearchTabCounts(counts);
-    renderVisitorsSidebar(counts);
+    if (renderSidebar) renderVisitorsSidebar(counts);
   }
 
-  function syncVisitors() {
+  function syncVisitors({ renderSidebar = true } = {}) {
     const others = getOthers();
     const modalReady = districtInitialized && !modal.hidden;
 
@@ -1840,7 +1890,7 @@ export function createDistrictMap({
 
     if (!modalReady) return;
 
-    finalizeModalVisitorSync(previousPinIds, focusedPinId);
+    finalizeModalVisitorSync(previousPinIds, focusedPinId, { renderSidebar });
   }
 
   function syncVisitorBlock(id) {
@@ -2254,6 +2304,7 @@ export function createDistrictMap({
   }
 
   function refreshLocale() {
+    localeRevision += 1;
     if (!districtInitialized) {
       syncVisitors();
       return;
@@ -2332,17 +2383,17 @@ export function createDistrictMap({
     ensureDistrictInitialized();
     cachedSvgRect = null;
     populateDistrictOptions();
-    syncSelf();
-    syncVisitors();
-    syncProgress();
-    if (tab) setTab(tab);
-    else setTab(activeTab);
-
     const focusTarget =
       focusVisitorId && !isBlocked(focusVisitorId) ? getOthers().get(focusVisitorId) : null;
+    const targetTab = focusTarget ? 'visitors' : (tab ?? activeTab);
+    syncTabUI(targetTab);
+    syncSelf();
+    syncVisitors({ renderSidebar: !focusTarget });
+    syncProgress();
+
     if (focusTarget) {
       selectVisitor(focusTarget, { center: true });
-      setTab('visitors');
+      renderVisitorsSidebar();
     } else if (!selectedPin) {
       resetView();
       renderDetailCard();

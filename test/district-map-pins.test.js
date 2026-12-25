@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
-import '../src/i18n.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { applyVoiceStateUpdate } from '../src/hud-controls.js';
+import { setLocale } from '../src/i18n.js';
 
 const districtData = JSON.parse(
   fs.readFileSync(new URL('../shared/district.json', import.meta.url), 'utf8'),
@@ -894,4 +894,247 @@ test('tracked moving visitor with waypoint and open detail card triggers 0 repla
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('visitor pin localization is dirty-gated across moves and first arrival, and refreshLocale invalidates cached labels both open and closed', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  setLocale('en');
+
+  try {
+    const { self, others } = makeRoomPlayers(2);
+    const v1 = others.get('v1');
+    v1.x = 0;
+    v1.north = 74;
+    v1.floor = 0.9;
+    const v2 = others.get('v2');
+    v2.x = -2;
+    v2.north = 74;
+    v2.floor = 0.9;
+
+    const map = createDistrictMap({
+      geometry: buildMapGeometry(),
+      getSelf: () => self,
+      getOthers: () => others,
+      discoveredSpots: new Set(),
+      triggeredEvents: new Set(),
+    });
+
+    map.syncVisitors();
+    map.open({ tab: 'visitors' });
+
+    // First arrival while modal is open: pinCoalescer.flush calls onMissingPin then onFlushPlayer
+    // on the same frame; dirty-gating prevents duplicate aria-label/transform writes.
+    resetCounters();
+    others.set('v3', {
+      id: 'v3',
+      name: 'Visitor 3',
+      color: '#ff9944',
+      x: 2,
+      north: 74,
+      floor: 0.9,
+      angle: 0,
+    });
+    map.markVisitorDirty('v3');
+    map.flushVisitorMoves();
+
+    const modalLayer = byId.get('modal-map-visitors');
+    const v3Pin = modalLayer.children.find((el) => el.getAttribute('data-visitor-id') === 'v3');
+    assert.ok(v3Pin, 'first-arrival move must create modal pin for new visitor');
+    assert.equal(
+      counters.modalPinSetAttribute.get('aria-label') ?? 0,
+      1,
+      'first arrival must write aria-label once (not duplicated by onFlushPlayer)',
+    );
+    assert.equal(
+      counters.modalPinSetAttribute.get('transform') ?? 0,
+      1,
+      'first arrival must write transform once (not duplicated by onFlushPlayer)',
+    );
+    assert.equal(counters.sidebarReplaceChildren, 1, 'first arrival must rebuild sidebar once');
+
+    // Steady-state move within same district and floor skips aria-label and elevation work
+    resetCounters();
+    v1.x += 0.2;
+    v1.north += 0.2;
+    map.markVisitorDirty('v1');
+    map.flushVisitorMoves();
+
+    assert.equal(
+      counters.modalPinSetAttribute.get('aria-label') ?? 0,
+      0,
+      'same-district/floor move must not rewrite aria-label',
+    );
+    assert.equal(
+      counters.modalPinSetAttribute.get('transform') ?? 0,
+      1,
+      'move must write modal pin transform once (from applyTransform, not duplicated in ensureModalVisitorPin)',
+    );
+    assert.equal(counters.sidebarReplaceChildren, 0);
+
+    const v1Pin = modalLayer.children.find((el) => el.getAttribute('data-visitor-id') === 'v1');
+    const enAriaLabel = v1Pin.getAttribute('aria-label');
+    assert.match(enAriaLabel, /^Visitor 1, /);
+
+    // Switching locale while modal is open must invalidate cached aria-label even with unchanged coords
+    resetCounters();
+    setLocale('ko');
+    map.refreshLocale();
+    const koAriaLabel = v1Pin.getAttribute('aria-label');
+    assert.notEqual(
+      koAriaLabel,
+      enAriaLabel,
+      'refreshLocale must update cached visitor pin aria-label when coordinates are unchanged',
+    );
+    assert.match(
+      koAriaLabel,
+      /[가-힣]/,
+      'Korean locale refresh must localize district in aria-label',
+    );
+    assert.ok(
+      (counters.modalPinSetAttribute.get('aria-label') ?? 0) >= 3,
+      'refreshLocale must rewrite aria-label on existing modal visitor pins',
+    );
+
+    // Switching locale while modal is closed must invalidate cached aria-label on next open()
+    map.close({ restoreFocus: false });
+    setLocale('en');
+    map.refreshLocale();
+    resetCounters();
+    map.open({ tab: 'visitors' });
+    assert.equal(
+      v1Pin.getAttribute('aria-label'),
+      enAriaLabel,
+      'reopening modal after a closed-state refreshLocale must restore English aria-label',
+    );
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDoc;
+  }
+});
+
+test('districtMap.open rebuilds the visitor sidebar once across tab and focusVisitorId options', () => {
+  const { doc, byId, counters, resetCounters } = createMockDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    // 1. open({ tab: 'visitors' }) -> 1 sidebar rebuild
+    {
+      const { self, others } = makeRoomPlayers(4);
+      const map = createDistrictMap({
+        geometry: buildMapGeometry(),
+        getSelf: () => self,
+        getOthers: () => others,
+        discoveredSpots: new Set(),
+        triggeredEvents: new Set(),
+      });
+      map.syncVisitors();
+      resetCounters();
+      map.open({ tab: 'visitors' });
+      assert.equal(
+        counters.sidebarReplaceChildren,
+        1,
+        "open({ tab: 'visitors' }) must rebuild the visitor sidebar exactly once",
+      );
+      assert.equal(byId.get('map-tab-visitors').getAttribute('aria-selected'), 'true');
+      assert.equal(byId.get('map-panel-visitors').hidden, false);
+      map.close({ restoreFocus: false });
+    }
+
+    // 2. open({ focusVisitorId, tab: 'visitors' }) -> 1 sidebar rebuild, visitor selected
+    {
+      const {
+        doc: doc2,
+        byId: byId2,
+        counters: counters2,
+        resetCounters: reset2,
+      } = createMockDom();
+      globalThis.document = doc2;
+      const { self, others } = makeRoomPlayers(4);
+      const map = createDistrictMap({
+        geometry: buildMapGeometry(),
+        getSelf: () => self,
+        getOthers: () => others,
+        discoveredSpots: new Set(),
+        triggeredEvents: new Set(),
+      });
+      map.syncVisitors();
+      reset2();
+      map.open({ focusVisitorId: 'v2', tab: 'visitors' });
+      assert.equal(
+        counters2.sidebarReplaceChildren,
+        1,
+        "open({ focusVisitorId, tab: 'visitors' }) must rebuild the visitor sidebar exactly once",
+      );
+      assert.equal(byId2.get('map-tab-visitors').getAttribute('aria-selected'), 'true');
+      assert.equal(byId2.get('map-detail-card').hidden, false);
+      assert.equal(byId2.get('map-detail-title').textContent, 'Visitor 2');
+      assert.equal(doc2.activeElement, byId2.get('district-map-close'));
+    }
+
+    // 3. open({ focusVisitorId }) without explicit tab -> switches to visitors tab with 1 rebuild
+    {
+      const {
+        doc: doc3,
+        byId: byId3,
+        counters: counters3,
+        resetCounters: reset3,
+      } = createMockDom();
+      globalThis.document = doc3;
+      const { self, others } = makeRoomPlayers(4);
+      const map = createDistrictMap({
+        geometry: buildMapGeometry(),
+        getSelf: () => self,
+        getOthers: () => others,
+        discoveredSpots: new Set(),
+        triggeredEvents: new Set(),
+      });
+      map.syncVisitors();
+      reset3();
+      map.open({ focusVisitorId: 'v1' });
+      assert.equal(
+        counters3.sidebarReplaceChildren,
+        1,
+        'open({ focusVisitorId }) must rebuild the visitor sidebar exactly once',
+      );
+      assert.equal(byId3.get('map-tab-visitors').getAttribute('aria-selected'), 'true');
+      assert.equal(byId3.get('map-panel-visitors').hidden, false);
+      assert.equal(byId3.get('map-detail-title').textContent, 'Visitor 1');
+    }
+
+    // 4. Static check: open() uses syncTabUI and renderSidebar gating instead of redundant setTab()
+    const mapSource = fs.readFileSync(new URL('../src/district-map.js', import.meta.url), 'utf8');
+    const openFn = mapSource.match(/function open\([\s\S]*?\n {2}\}/)?.[0] ?? '';
+    assert.ok(openFn.length > 0, 'expected function open(...) in src/district-map.js');
+    assert.ok(openFn.includes('syncTabUI(targetTab)'), 'open() must call syncTabUI(targetTab)');
+    assert.ok(
+      openFn.includes('syncVisitors({ renderSidebar: !focusTarget })'),
+      'open() must skip the first sidebar render when focusTarget exists',
+    );
+    assert.equal(
+      openFn.includes('setTab('),
+      false,
+      'open() must not call setTab() to avoid duplicate sidebar renders',
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('src/hud-session.js arrive() syncs visitors once via updatePresence on room switch and reconnect', () => {
+  const hudSource = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const arriveFn = hudSource.match(/function arrive\([\s\S]*?\n {2}\}/)?.[0] ?? '';
+  assert.ok(arriveFn.length > 0, 'expected function arrive(...) in src/hud-session.js');
+  assert.ok(
+    arriveFn.includes('updatePresence({ refreshExisting: isReconnect })'),
+    'arrive() must call updatePresence({ refreshExisting: isReconnect })',
+  );
+  const directSyncMatches = arriveFn.match(/syncVisitors\s*\(/g) ?? [];
+  assert.equal(
+    directSyncMatches.length,
+    0,
+    `arrive() must not call districtMap.syncVisitors() directly (updatePresence already syncs visitors); found ${directSyncMatches.length}`,
+  );
 });
