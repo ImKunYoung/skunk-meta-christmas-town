@@ -1171,6 +1171,23 @@ export function createPresentationScreens(scene) {
     return ((n % length) + length) % length;
   }
 
+  function stripBulletPrefix(line) {
+    return String(line ?? '').replace(/^\s*•\s*/, '');
+  }
+
+  function formatSlidePayload(screen, slides, idx) {
+    const s = slides[idx];
+    return {
+      spotId: screen.spotId,
+      index: idx,
+      total: slides.length,
+      title: s.title,
+      subtitle: s.subtitle,
+      bullets: s.bullets.map(stripBulletPrefix),
+      footer: s.footer(idx, slides.length),
+    };
+  }
+
   function renderScreen(screen) {
     const slides = currentSlides();
     const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
@@ -1197,7 +1214,7 @@ export function createPresentationScreens(scene) {
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
     ctx.fillText(s.footer(idx, slides.length), 605, 348, 125);
     tex.needsUpdate = true;
-    return { spotId: screen.spotId, index: idx, total: slides.length, title: s.title };
+    return formatSlidePayload(screen, slides, idx);
   }
 
   for (const mount of MEETING_SCREEN_MOUNTS) {
@@ -1229,7 +1246,7 @@ export function createPresentationScreens(scene) {
       if (!screen) return null;
       const slides = currentSlides();
       const idx = normalizeSlideIndex(screen.slideIdx, slides.length);
-      return { spotId: screen.spotId, index: idx, total: slides.length, title: slides[idx].title };
+      return formatSlidePayload(screen, slides, idx);
     },
     getSlides() {
       const result = {};

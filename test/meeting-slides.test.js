@@ -206,12 +206,19 @@ function createMeetingSlideHarness({
 }
 
 let applyMeetingSlidePacket;
+let createPrivateZoneHudController;
 let evaluateMeetingSlideFeedback;
+let formatMeetingSlideAnnouncement;
+let MEETING_SLIDE_ANNOUNCE_KEY;
 
 test.before(async () => {
-  ({ applyMeetingSlidePacket, evaluateMeetingSlideFeedback } = await import(
-    '../src/hud-session.js'
-  ));
+  ({
+    applyMeetingSlidePacket,
+    createPrivateZoneHudController,
+    evaluateMeetingSlideFeedback,
+    formatMeetingSlideAnnouncement,
+    MEETING_SLIDE_ANNOUNCE_KEY,
+  } = await import('../src/hud-session.js'));
 });
 
 test('meeting_slide updates 3D board silently for distant visitors without toast, bell, celebration, or announcement', () => {
@@ -378,4 +385,452 @@ test('evaluateMeetingSlideFeedback handles missing self and invalid packets safe
   assert.equal(harness.run({ spotId: '', slideIndex: 1 }), false);
   assert.equal(harness.run({ spotId: 'unknown-spot', slideIndex: 1 }), false);
   assert.equal(harness.slideCalls.length, 0);
+});
+
+test('createPresentationScreens returns full localized slide text with stripped DOM bullets while drawing bulleted text on canvas', async () => {
+  const prevDoc = globalThis.document;
+  const canvases = [];
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const c = createFakeCanvas();
+      canvases.push(c);
+      return c;
+    },
+  };
+
+  try {
+    const { setLocale } = await import('../src/i18n.js');
+    const { createPresentationScreens } = await import('../src/world.js');
+    setLocale('en');
+    const scene = new THREE.Scene();
+    const screens = createPresentationScreens(scene);
+
+    const enSlide = screens.getSlide('meeting-consejo');
+    assert.equal(enSlide.spotId, 'meeting-consejo');
+    assert.equal(enSlide.index, 0);
+    assert.equal(enSlide.total, 4);
+    assert.match(enSlide.title, /CITY OVERVIEW/);
+    assert.match(enSlide.subtitle, /Casa del Consejo/);
+    assert.equal(enSlide.footer, 'SLIDE 1 / 4');
+    assert.equal(enSlide.bullets.length, 4);
+    for (const bullet of enSlide.bullets) {
+      assert.ok(bullet.length > 0, 'Expected non-empty bullet text');
+      assert.doesNotMatch(bullet, /^\s*•/, 'Expected decorative bullet prefix stripped for DOM');
+    }
+    assert.ok(
+      canvases[0].calls.some((text) => text.startsWith('• ')),
+      'Expected 3D canvas drawing to retain visual bullet prefix',
+    );
+
+    const stepped = screens.stepSlide('meeting-consejo', 1);
+    assert.equal(stepped.index, 1);
+    assert.equal(stepped.footer, 'SLIDE 2 / 4');
+    assert.match(stepped.subtitle, /Trolley/);
+    assert.equal(stepped.bullets.length, 4);
+
+    setLocale('ko');
+    screens.refreshLocale();
+    const koSlide = screens.getSlide('meeting-consejo');
+    assert.equal(koSlide.index, 1);
+    assert.equal(koSlide.footer, '슬라이드 2 / 4');
+    assert.match(koSlide.title, /트램/);
+    assert.match(koSlide.subtitle, /실시간/);
+    assert.equal(koSlide.bullets.length, 4);
+    for (const bullet of koSlide.bullets) {
+      assert.doesNotMatch(bullet, /^\s*•/);
+    }
+    setLocale('en');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+function createFakeSlideReaderDom() {
+  const attrs = new Map();
+  const listChildren = [];
+  const fakeDoc = {
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), textContent: '' };
+    },
+  };
+  return {
+    readerEl: { hidden: true, dataset: {} },
+    toggleEl: {
+      attrs,
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+    },
+    bodyEl: { hidden: true },
+    counterEl: { textContent: '' },
+    summaryTitleEl: { textContent: '' },
+    titleEl: { textContent: '' },
+    subtitleEl: { textContent: '', hidden: false },
+    bulletsEl: {
+      ownerDocument: fakeDoc,
+      children: listChildren,
+      replaceChildren(...nodes) {
+        listChildren.splice(0, listChildren.length, ...nodes);
+      },
+    },
+    footerEl: { textContent: '' },
+  };
+}
+
+test('createPrivateZoneHudController syncs #meeting-slide-reader across enter, toggle, room switch, slide sync, locale refresh, exit, and reset', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = spots.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  const slidesByLocale = {
+    en: {
+      'meeting-consejo': {
+        spotId: 'meeting-consejo',
+        index: 0,
+        total: 4,
+        title: 'CITY OVERVIEW',
+        subtitle: 'Land of the Dead Masterplan',
+        bullets: ['500m illuminated city', 'Winding alleys & benches'],
+        footer: 'SLIDE 1 / 4',
+      },
+      'meeting-mirador': {
+        spotId: 'meeting-mirador',
+        index: 2,
+        total: 4,
+        title: 'FESTIVAL & RESIDENTS',
+        subtitle: 'Interactive Street Events',
+        bullets: ['Animated skeleton NPCs', 'Live proximity voice'],
+        footer: 'SLIDE 3 / 4',
+      },
+    },
+    ko: {
+      'meeting-consejo': {
+        spotId: 'meeting-consejo',
+        index: 0,
+        total: 4,
+        title: '도시 안내',
+        subtitle: '죽은 자들의 땅 마스터플랜',
+        bullets: ['500m 야경 도시', '구불구불한 골목길'],
+        footer: '슬라이드 1 / 4',
+      },
+      'meeting-mirador': {
+        spotId: 'meeting-mirador',
+        index: 2,
+        total: 4,
+        title: '축제 & 주민',
+        subtitle: '인터랙티브 이벤트',
+        bullets: ['해골 NPC', '근접 음성 채팅'],
+        footer: '슬라이드 3 / 4',
+      },
+    },
+  };
+
+  let activeLocale = 'en';
+  const dom = createFakeSlideReaderDom();
+  const resetKeys = [];
+  const announcer = {
+    announcePolite() {},
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
+
+  setLocale('en');
+  const controller = createPrivateZoneHudController({
+    slideReaderEl: dom.readerEl,
+    slideToggleEl: dom.toggleEl,
+    slideBodyEl: dom.bodyEl,
+    slideCounterEl: dom.counterEl,
+    slideSummaryTitleEl: dom.summaryTitleEl,
+    slideTitleEl: dom.titleEl,
+    slideSubtitleEl: dom.subtitleEl,
+    slideBulletsEl: dom.bulletsEl,
+    slideFooterEl: dom.footerEl,
+    getSlide: (spotId) => slidesByLocale[activeLocale][spotId] ?? null,
+    announcer,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Starts hidden and collapsed.
+  assert.equal(dom.readerEl.hidden, true);
+  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.bodyEl.hidden, true);
+
+  // Entering meeting-consejo reveals and populates transcript while staying collapsed by default.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(dom.readerEl.hidden, false);
+  assert.equal(dom.readerEl.dataset.spotId, 'meeting-consejo');
+  assert.equal(dom.counterEl.textContent, 'SLIDE 1 / 4');
+  assert.equal(dom.summaryTitleEl.textContent, 'CITY OVERVIEW');
+  assert.equal(dom.titleEl.textContent, 'CITY OVERVIEW');
+  assert.equal(dom.subtitleEl.textContent, 'Land of the Dead Masterplan');
+  assert.deepEqual(
+    dom.bulletsEl.children.map((li) => li.textContent),
+    ['500m illuminated city', 'Winding alleys & benches'],
+  );
+  assert.equal(dom.footerEl.textContent, 'SLIDE 1 / 4');
+  assert.equal(dom.bodyEl.hidden, true);
+
+  // Expanding disclosure exposes body and updates aria-expanded.
+  assert.equal(controller.toggleSlideExpanded(), true);
+  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(dom.bodyEl.hidden, false);
+
+  // Updating another room's slide does not overwrite the active room's transcript.
+  assert.equal(controller.syncSlide('meeting-mirador', slidesByLocale.en['meeting-mirador']), null);
+  assert.equal(dom.titleEl.textContent, 'CITY OVERVIEW');
+
+  // Updating the active room's slide updates the transcript DOM.
+  controller.syncSlide('meeting-consejo', {
+    spotId: 'meeting-consejo',
+    index: 1,
+    total: 4,
+    title: 'TRANVÍA OPERATIONS',
+    subtitle: 'Live Trolley Routes',
+    bullets: ['Trolley Loop', 'Cable Car 1'],
+    footer: 'SLIDE 2 / 4',
+  });
+  assert.equal(dom.titleEl.textContent, 'TRANVÍA OPERATIONS');
+  assert.equal(dom.counterEl.textContent, 'SLIDE 2 / 4');
+  assert.deepEqual(
+    dom.bulletsEl.children.map((li) => li.textContent),
+    ['Trolley Loop', 'Cable Car 1'],
+  );
+
+  // Locale refresh updates transcript text to Korean.
+  activeLocale = 'ko';
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(dom.titleEl.textContent, '도시 안내');
+  assert.equal(dom.subtitleEl.textContent, '죽은 자들의 땅 마스터플랜');
+  assert.equal(dom.footerEl.textContent, '슬라이드 1 / 4');
+  assert.deepEqual(
+    dom.bulletsEl.children.map((li) => li.textContent),
+    ['500m 야경 도시', '구불구불한 골목길'],
+  );
+
+  // Switching to meeting-mirador loads mirador's slide.
+  controller.sync({ x: mirador.x, north: mirador.north, floor: mirador.floor });
+  assert.equal(dom.readerEl.dataset.spotId, 'meeting-mirador');
+  assert.equal(dom.titleEl.textContent, '축제 & 주민');
+  assert.equal(dom.footerEl.textContent, '슬라이드 3 / 4');
+
+  // Leaving meeting room hides, collapses, and clears the transcript.
+  controller.sync({ x: 0, north: 74, floor: 0.9 });
+  assert.equal(dom.readerEl.hidden, true);
+  assert.equal(dom.bodyEl.hidden, true);
+  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.titleEl.textContent, '');
+  assert.equal(dom.bulletsEl.children.length, 0);
+
+  // Re-entering and resetting clears state and resets meeting slide announcer key.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  controller.reset();
+  assert.equal(dom.readerEl.hidden, true);
+  assert.ok(resetKeys.includes(MEETING_SLIDE_ANNOUNCE_KEY));
+  setLocale('en');
+});
+
+test('applyMeetingSlidePacket updates transcript silently under quietMode and blocked presenters, and announces full slide politely when allowed', async () => {
+  const { createAnnouncer } = await import('../src/announcer.js');
+  const { setLocale, t } = await import('../src/i18n.js');
+  setLocale('en');
+
+  const spot = {
+    id: 'meeting-consejo',
+    kind: 'meeting',
+    x: 20,
+    north: -10,
+    floor: 0,
+    radius: 6,
+  };
+  const makeWorld = () => ({
+    setMeetingSlide(spotId, slideIndex) {
+      return {
+        spotId,
+        index: slideIndex,
+        total: 4,
+        title: `Slide ${slideIndex + 1} Title`,
+        subtitle: `Subtitle ${slideIndex + 1}`,
+        bullets: [`First bullet ${slideIndex + 1}`, `Second bullet ${slideIndex + 1}`],
+        footer: `SLIDE ${slideIndex + 1} / 4`,
+      };
+    },
+    celebrate() {},
+  });
+
+  // 1. Nearby non-quiet visitor gets visual toast (announce: false), full polite announcement, and transcript update.
+  const politeEl = { textContent: '' };
+  let scheduled = [];
+  const canceled = [];
+  let nextFrameId = 1;
+  const announcer = createAnnouncer({
+    politeEl,
+    scheduleFrame(fn) {
+      const id = nextFrameId++;
+      scheduled.push({ id, fn });
+      return id;
+    },
+    cancelFrame(id) {
+      canceled.push(id);
+      scheduled = scheduled.filter((item) => item.id !== id);
+    },
+  });
+
+  const syncedSlides = [];
+  const toastCalls = [];
+  const handled = applyMeetingSlidePacket(
+    {
+      spotId: 'meeting-consejo',
+      slideIndex: 1,
+      presenterId: 'presenter-1',
+      presenterName: 'Mateo',
+    },
+    {
+      spots: [spot],
+      self: { id: 'listener-1', name: 'Elena', x: 20, north: -10, floor: 0 },
+      quietMode: false,
+      world: makeWorld(),
+      showToast: (title, detail, opts) => toastCalls.push({ title, detail, opts }),
+      announcer,
+      onSlideUpdated: (slide) => syncedSlides.push(slide),
+      t,
+    },
+  );
+  assert.equal(handled, true);
+  assert.equal(syncedSlides.length, 1);
+  assert.equal(syncedSlides[0].title, 'Slide 2 Title');
+  assert.equal(toastCalls.length, 1);
+  assert.equal(toastCalls[0].opts?.announce, false);
+
+  // Rapid second slide cancels the first pending frame cleanly.
+  applyMeetingSlidePacket(
+    {
+      spotId: 'meeting-consejo',
+      slideIndex: 2,
+      presenterId: 'presenter-1',
+      presenterName: 'Mateo',
+    },
+    {
+      spots: [spot],
+      self: { id: 'listener-1', name: 'Elena', x: 20, north: -10, floor: 0 },
+      quietMode: false,
+      world: makeWorld(),
+      showToast: (title, detail, opts) => toastCalls.push({ title, detail, opts }),
+      announcer,
+      onSlideUpdated: (slide) => syncedSlides.push(slide),
+      t,
+    },
+  );
+  assert.equal(canceled.length, 1);
+  assert.equal(scheduled.length, 1);
+  scheduled[0].fn();
+  assert.match(politeEl.textContent, /Mateo/);
+  assert.match(politeEl.textContent, /Slide 3 Title/);
+  assert.match(politeEl.textContent, /Subtitle 3/);
+  assert.match(politeEl.textContent, /First bullet 3/);
+  assert.match(politeEl.textContent, /Second bullet 3/);
+
+  // 2. Quiet mode suppresses toast and polite live announcement, but still calls onSlideUpdated silently.
+  const quietSynced = [];
+  const quietToasts = [];
+  const quietAnnounces = [];
+  applyMeetingSlidePacket(
+    {
+      spotId: 'meeting-consejo',
+      slideIndex: 3,
+      presenterId: 'presenter-1',
+      presenterName: 'Mateo',
+    },
+    {
+      spots: [spot],
+      self: { id: 'listener-1', name: 'Elena', x: 20, north: -10, floor: 0 },
+      quietMode: true,
+      world: makeWorld(),
+      showToast: (...args) => quietToasts.push(args),
+      announcer: {
+        announcePolite(msg) {
+          quietAnnounces.push(msg);
+        },
+      },
+      onSlideUpdated: (slide) => quietSynced.push(slide),
+      t,
+    },
+  );
+  assert.equal(quietSynced.length, 1);
+  assert.equal(quietSynced[0].index, 3);
+  assert.equal(quietToasts.length, 0);
+  assert.equal(quietAnnounces.length, 0);
+
+  // 3. Blocked presenter suppresses toast and polite live announcement, but still calls onSlideUpdated silently.
+  const blockedSynced = [];
+  const blockedToasts = [];
+  const blockedAnnounces = [];
+  applyMeetingSlidePacket(
+    {
+      spotId: 'meeting-consejo',
+      slideIndex: 0,
+      presenterId: 'presenter-1',
+      presenterName: 'Mateo',
+    },
+    {
+      spots: [spot],
+      self: { id: 'listener-1', name: 'Elena', x: 20, north: -10, floor: 0 },
+      blockedPeers: new Set(['presenter-1']),
+      quietMode: false,
+      world: makeWorld(),
+      showToast: (...args) => blockedToasts.push(args),
+      announcer: {
+        announcePolite(msg) {
+          blockedAnnounces.push(msg);
+        },
+      },
+      onSlideUpdated: (slide) => blockedSynced.push(slide),
+      t,
+    },
+  );
+  assert.equal(blockedSynced.length, 1);
+  assert.equal(blockedSynced[0].index, 0);
+  assert.equal(blockedToasts.length, 0);
+  assert.equal(blockedAnnounces.length, 0);
+
+  // Direct formatting helper supports Korean locale without presenter.
+  setLocale('ko');
+  const koText = formatMeetingSlideAnnouncement(
+    {
+      index: 0,
+      total: 4,
+      title: '도시 안내',
+      subtitle: '마스터플랜',
+      bullets: ['항목 하나', '항목 둘'],
+    },
+    { t },
+  );
+  assert.match(koText, /슬라이드 1 \/ 4/);
+  assert.match(koText, /도시 안내/);
+  assert.match(koText, /마스터플랜/);
+  assert.match(koText, /항목 하나/);
+  setLocale('en');
+});
+
+test('hud-shell.js exposes #meeting-slide-reader region with disclosure and slide navigation controls', async () => {
+  const hudShell = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const readerTag = hudShell.match(/<div\b[^>]*id="meeting-slide-reader"[^>]*>/);
+  assert.ok(readerTag, 'Expected #meeting-slide-reader in src/hud-shell.js');
+  assert.match(readerTag[0], /\brole="region"/);
+  assert.match(readerTag[0], /\bclass="[^"]*\bplaque\b[^"]*"/);
+  assert.match(readerTag[0], /\bhidden\b/);
+  assert.match(hudShell, /id="meeting-slide-toggle"[^>]*aria-expanded="false"/);
+  assert.match(hudShell, /id="meeting-slide-body"[^>]*hidden/);
+  assert.match(hudShell, /id="meeting-slide-prev"/);
+  assert.match(hudShell, /id="meeting-slide-next"/);
+  assert.match(hudShell, /<ul id="meeting-slide-bullets"/);
 });

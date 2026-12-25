@@ -113,10 +113,43 @@ import {
   countVisitorsInVoiceRange,
 } from './voice-range.js';
 
+export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
+
+export function formatMeetingSlideAnnouncement(slide, { presenter = '', t: translate = t } = {}) {
+  if (!slide) return '';
+  const current = Number.isInteger(slide.index) ? slide.index + 1 : 1;
+  const total = Number.isInteger(slide.total) && slide.total > 0 ? slide.total : 1;
+  const title = typeof slide.title === 'string' ? slide.title.trim() : '';
+  const subtitle = typeof slide.subtitle === 'string' ? slide.subtitle.trim() : '';
+  const bullets = Array.isArray(slide.bullets)
+    ? slide.bullets.map((line) => String(line ?? '').trim()).filter(Boolean)
+    : [];
+  const details = [subtitle, ...bullets].filter(Boolean).join('. ');
+  const key = presenter ? 'meeting.slideSyncedAnnounce' : 'meeting.slideAnnounce';
+  const raw = translate(key, {
+    presenter,
+    current,
+    total,
+    title,
+    details,
+  });
+  return details ? raw : raw.replace(/\.\s*$/, '');
+}
+
 export function createPrivateZoneHudController({
   badgeEl = null,
   labelEl = null,
   voiceRangeHintEl = null,
+  slideReaderEl = null,
+  slideToggleEl = null,
+  slideBodyEl = null,
+  slideCounterEl = null,
+  slideSummaryTitleEl = null,
+  slideTitleEl = null,
+  slideSubtitleEl = null,
+  slideBulletsEl = null,
+  slideFooterEl = null,
+  getSlide = null,
   announcer = null,
   t: translate = t,
   localizeSpot: localize = localizeSpot,
@@ -124,6 +157,97 @@ export function createPrivateZoneHudController({
   onZoneChange = null,
 } = {}) {
   let activeZone = null;
+  let slideExpanded = false;
+
+  function setSlideExpanded(expanded) {
+    slideExpanded = Boolean(expanded);
+    if (slideToggleEl) {
+      slideToggleEl.setAttribute('aria-expanded', String(slideExpanded));
+    }
+    if (slideBodyEl) {
+      slideBodyEl.hidden = !slideExpanded;
+    }
+  }
+
+  function clearSlideBullets() {
+    if (!slideBulletsEl) return;
+    if (typeof slideBulletsEl.replaceChildren === 'function') {
+      slideBulletsEl.replaceChildren();
+    } else if (Array.isArray(slideBulletsEl.children)) {
+      slideBulletsEl.children.length = 0;
+    } else {
+      slideBulletsEl.textContent = '';
+    }
+  }
+
+  function renderSlideBullets(bullets) {
+    if (!slideBulletsEl) return;
+    const items = Array.isArray(bullets)
+      ? bullets.map((line) => String(line ?? '').trim()).filter(Boolean)
+      : [];
+    const doc = slideBulletsEl.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (doc && typeof doc.createElement === 'function') {
+      const nodes = items.map((line) => {
+        const li = doc.createElement('li');
+        li.textContent = line;
+        return li;
+      });
+      if (typeof slideBulletsEl.replaceChildren === 'function') {
+        slideBulletsEl.replaceChildren(...nodes);
+      } else {
+        clearSlideBullets();
+        for (const node of nodes) {
+          slideBulletsEl.appendChild?.(node);
+        }
+      }
+      return;
+    }
+    slideBulletsEl.textContent = items.join('\n');
+  }
+
+  function renderSlide(zone, slideOverride = null) {
+    if (!slideReaderEl) return null;
+    if (!zone) {
+      slideReaderEl.hidden = true;
+      if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      setSlideExpanded(false);
+      if (slideCounterEl) slideCounterEl.textContent = '';
+      if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = '';
+      if (slideTitleEl) slideTitleEl.textContent = '';
+      if (slideSubtitleEl) {
+        slideSubtitleEl.textContent = '';
+        slideSubtitleEl.hidden = true;
+      }
+      clearSlideBullets();
+      if (slideFooterEl) slideFooterEl.textContent = '';
+      return null;
+    }
+    const slide = slideOverride ?? getSlide?.(zone.id) ?? null;
+    if (!slide) {
+      slideReaderEl.hidden = true;
+      if (slideReaderEl.dataset) delete slideReaderEl.dataset.spotId;
+      return null;
+    }
+    slideReaderEl.hidden = false;
+    if (slideReaderEl.dataset) {
+      slideReaderEl.dataset.spotId = slide.spotId || zone.id;
+    }
+    const fallbackCounter =
+      Number.isInteger(slide.index) && Number.isInteger(slide.total)
+        ? `${slide.index + 1} / ${slide.total}`
+        : '';
+    const counterText = slide.footer || fallbackCounter;
+    if (slideCounterEl) slideCounterEl.textContent = counterText;
+    if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = slide.title || '';
+    if (slideTitleEl) slideTitleEl.textContent = slide.title || '';
+    if (slideSubtitleEl) {
+      slideSubtitleEl.textContent = slide.subtitle || '';
+      slideSubtitleEl.hidden = !slide.subtitle;
+    }
+    renderSlideBullets(slide.bullets);
+    if (slideFooterEl) slideFooterEl.textContent = counterText;
+    return slide;
+  }
 
   function render(zone) {
     const zoneName = zone ? localize(zone).name : '';
@@ -146,6 +270,7 @@ export function createPrivateZoneHudController({
             silent: SILENT_METRES,
           });
     }
+    renderSlide(zone);
   }
 
   function sync(position, { announce = true } = {}) {
@@ -176,6 +301,17 @@ export function createPrivateZoneHudController({
     return { zone: nextZone, changed };
   }
 
+  function syncSlide(spotId = activeZone?.id, slideOverride = null) {
+    if (!activeZone) return null;
+    if (spotId && spotId !== activeZone.id) return null;
+    return renderSlide(activeZone, slideOverride);
+  }
+
+  function toggleSlideExpanded() {
+    setSlideExpanded(!slideExpanded);
+    return slideExpanded;
+  }
+
   function refreshLocale() {
     render(activeZone);
   }
@@ -184,11 +320,20 @@ export function createPrivateZoneHudController({
     activeZone = null;
     render(null);
     announcer?.resetKey?.('private-zone');
+    if (slideReaderEl) {
+      announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
+    }
   }
+
+  setSlideExpanded(false);
 
   return {
     getActiveZone: () => activeZone,
+    isSlideExpanded: () => slideExpanded,
+    setSlideExpanded,
+    toggleSlideExpanded,
     sync,
+    syncSlide,
     refreshLocale,
     reset,
   };
@@ -229,6 +374,8 @@ export function applyMeetingSlidePacket(
     world = null,
     playBell = null,
     showToast = null,
+    announcer = null,
+    onSlideUpdated = null,
     t: translate = t,
   } = {},
 ) {
@@ -237,6 +384,9 @@ export function applyMeetingSlidePacket(
   const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
   if (!spot) return false;
   const slide = world?.setMeetingSlide?.(spot.id, packet.slideIndex);
+  if (slide) {
+    onSlideUpdated?.(slide, spot);
+  }
   const { shouldPlayEffects, shouldShowToast } = evaluateMeetingSlideFeedback({
     self,
     spot,
@@ -253,15 +403,22 @@ export function applyMeetingSlidePacket(
       typeof packet.presenterName === 'string' && packet.presenterName.trim()
         ? packet.presenterName.trim()
         : others?.get?.(packet.presenterId)?.name || self?.name || '';
-    showToast?.(
-      translate('toast.meetingTitle'),
-      translate('toast.meetingSyncedDetail', {
-        presenter,
-        current: slide.index + 1,
-        total: slide.total,
-        title: slide.title,
-      }),
-    );
+    const toastTitle = translate('toast.meetingTitle');
+    const toastDetail = translate('toast.meetingSyncedDetail', {
+      presenter,
+      current: slide.index + 1,
+      total: slide.total,
+      title: slide.title,
+    });
+    if (announcer) {
+      showToast?.(toastTitle, toastDetail, { announce: false });
+      announcer.announcePolite(formatMeetingSlideAnnouncement(slide, { presenter, t: translate }), {
+        dedupeKey: MEETING_SLIDE_ANNOUNCE_KEY,
+        forceRepeat: true,
+      });
+    } else {
+      showToast?.(toastTitle, toastDetail);
+    }
   }
   return true;
 }
@@ -470,6 +627,17 @@ export function createHudSession(bridge) {
   const voiceRangeHint = get('voice-range-hint');
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
+  const meetingSlideReader = get('meeting-slide-reader');
+  const meetingSlideToggle = get('meeting-slide-toggle');
+  const meetingSlideBody = get('meeting-slide-body');
+  const meetingSlideCounter = get('meeting-slide-counter');
+  const meetingSlideSummaryTitle = get('meeting-slide-summary-title');
+  const meetingSlideTitle = get('meeting-slide-title');
+  const meetingSlideSubtitle = get('meeting-slide-subtitle');
+  const meetingSlideBullets = get('meeting-slide-bullets');
+  const meetingSlideFooter = get('meeting-slide-footer');
+  const meetingSlidePrev = get('meeting-slide-prev');
+  const meetingSlideNext = get('meeting-slide-next');
   const settingsQuietButton = get('settings-quiet-toggle');
   const settingsQuietLabel = get('settings-quiet-label');
   const quietRosterHint = get('quiet-roster-hint');
@@ -535,6 +703,16 @@ export function createHudSession(bridge) {
     badgeEl: privateZoneBadge,
     labelEl: privateZoneLabel,
     voiceRangeHintEl: voiceRangeHint,
+    slideReaderEl: meetingSlideReader,
+    slideToggleEl: meetingSlideToggle,
+    slideBodyEl: meetingSlideBody,
+    slideCounterEl: meetingSlideCounter,
+    slideSummaryTitleEl: meetingSlideSummaryTitle,
+    slideTitleEl: meetingSlideTitle,
+    slideSubtitleEl: meetingSlideSubtitle,
+    slideBulletsEl: meetingSlideBullets,
+    slideFooterEl: meetingSlideFooter,
+    getSlide: (spotId) => world?.getMeetingSlide?.(spotId) ?? null,
     announcer,
     t,
     localizeSpot,
@@ -550,6 +728,17 @@ export function createHudSession(bridge) {
     },
   });
   privateZoneHud.refreshLocale();
+  meetingSlideToggle?.addEventListener('click', () => {
+    privateZoneHud.toggleSlideExpanded();
+  });
+  meetingSlidePrev?.addEventListener('click', () => {
+    const activeZone = privateZoneHud.getActiveZone();
+    if (activeZone) triggerMeetingSlideAction(activeZone.id, 'prev');
+  });
+  meetingSlideNext?.addEventListener('click', () => {
+    const activeZone = privateZoneHud.getActiveZone();
+    if (activeZone) triggerMeetingSlideAction(activeZone.id, 'next');
+  });
 
   const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
   const keys = new Set();
@@ -1946,6 +2135,7 @@ export function createHudSession(bridge) {
       actionAriaLabel = null,
       onAction = null,
       durationMs = 4800,
+      announce = true,
     } = {},
   ) {
     mutedSpeechToastActive = false;
@@ -1991,11 +2181,36 @@ export function createHudSession(bridge) {
       eventToast.append(strong, ...detailNodes);
     }
     eventToast.hidden = false;
-    announcer.announcePolite(detail ? `${title} — ${detail}` : title);
+    if (announce) {
+      announcer.announcePolite(detail ? `${title} — ${detail}` : title);
+    }
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       dismissToast();
     }, durationMs);
+  }
+
+  function triggerMeetingSlideAction(spotId, action) {
+    if (!spotId) return;
+    const normalizedAction = action === 'prev' ? 'prev' : 'next';
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'meeting_slide', action: normalizedAction, spotId }));
+      return;
+    }
+    const slide = world?.stepMeetingSlide?.(spotId, normalizedAction === 'prev' ? -1 : 1);
+    if (!slide) return;
+    privateZoneHud.syncSlide(spotId, slide);
+    playBell();
+    if (self) {
+      world?.celebrate?.('meeting_slide', self.x, self.north, self.floor);
+    }
+    showToast(t('toast.meetingTitle'), t('toast.meetingDetail', { title: slide.title }), {
+      announce: false,
+    });
+    announcer.announcePolite(formatMeetingSlideAnnouncement(slide, { t }), {
+      dedupeKey: MEETING_SLIDE_ANNOUNCE_KEY,
+      forceRepeat: true,
+    });
   }
 
   function showMutedSpeechWarning(mode) {
@@ -2617,15 +2832,7 @@ export function createHudSession(bridge) {
       }
       if (spot.kind === 'meeting') {
         const action = act.slideAction === 'prev' ? 'prev' : 'next';
-        if (socket?.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'meeting_slide', action, spotId: spot.id }));
-          return;
-        }
-        const slide = world.stepMeetingSlide?.(spot.id, action === 'prev' ? -1 : 1);
-        if (!slide) return;
-        playBell();
-        world.celebrate('meeting_slide', self.x, self.north, self.floor);
-        showToast(t('toast.meetingTitle'), t('toast.meetingDetail', { title: slide.title }));
+        triggerMeetingSlideAction(spot.id, action);
         return;
       }
       if (spot.kind === 'supermarket') {
@@ -4969,6 +5176,7 @@ export function createHudSession(bridge) {
     world.setMeetingSlides?.(
       packet.meetingSlides && typeof packet.meetingSlides === 'object' ? packet.meetingSlides : {},
     );
+    privateZoneHud.syncSlide();
     updateQuietModeUI();
     updateStatusPickerUI();
     updateRaiseHandUI();
@@ -5547,6 +5755,10 @@ export function createHudSession(bridge) {
             world,
             playBell,
             showToast,
+            announcer,
+            onSlideUpdated: (slide, spot) => {
+              privateZoneHud.syncSlide(spot.id, slide);
+            },
             t,
           });
           break;

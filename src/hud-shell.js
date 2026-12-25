@@ -465,6 +465,32 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <span class="private-zone-dot" aria-hidden="true"></span>
       <span id="private-zone-label" class="private-zone-label"></span>
     </div>
+    <div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
+      <div class="meeting-slide-head reflow-row">
+        <button id="meeting-slide-toggle" type="button" class="meeting-slide-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-slide-body">
+          <span class="meeting-slide-toggle-label" data-i18n="meeting.readerLabel">Slide transcript</span>
+          <span id="meeting-slide-counter" class="meeting-slide-counter"></span>
+          <span id="meeting-slide-summary-title" class="meeting-slide-summary-title"></span>
+          <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div class="meeting-slide-controls" role="group" aria-label="Presentation slide controls" data-i18n-aria-label="meeting.controlsAria">
+          <button id="meeting-slide-prev" type="button" class="meeting-slide-nav-btn target-min reflow-btn" aria-label="Previous presentation slide" data-i18n-aria-label="prompt.prevSlide" title="Previous presentation slide" data-i18n-title="prompt.prevSlide">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-left"/></svg>
+            <span class="meeting-slide-nav-label" data-i18n="meeting.prevShort">Previous</span>
+          </button>
+          <button id="meeting-slide-next" type="button" class="meeting-slide-nav-btn target-min reflow-btn" aria-label="Next presentation slide" data-i18n-aria-label="prompt.nextSlide" title="Next presentation slide" data-i18n-title="prompt.nextSlide">
+            <span class="meeting-slide-nav-label" data-i18n="meeting.nextShort">Next</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-right"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="meeting-slide-body" class="meeting-slide-body" hidden>
+        <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
+        <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
+        <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
+        <p id="meeting-slide-footer" class="meeting-slide-footer"></p>
+      </div>
+    </div>
     <div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
       <span class="wayfinding-dot" aria-hidden="true"></span>
       <span id="wayfinding-text" class="wayfinding-text"></span>
