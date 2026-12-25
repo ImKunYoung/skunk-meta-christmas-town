@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { fountains as fountainDefs } from '../shared/navigation.js';
 import { createNpcSystem } from '../src/npcs.js';
 import {
+  buildParticleVertexShader,
   createAdditivePoints,
   createFountainSparkles,
   createSkyLanterns,
@@ -148,17 +149,33 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
     const scene = new THREE.Scene();
     const npcSystem = createNpcSystem(scene, { append() {} });
     const systems = [
-      { name: 'lanterns', points: createSkyLanterns().points, expectedCount: 240 },
+      {
+        name: 'lanterns',
+        points: createSkyLanterns().points,
+        expectedCount: 240,
+        expectedAttribute: 'attribute vec4 aParams;',
+      },
       {
         name: 'fountainSparkles',
         points: createFountainSparkles().points,
         expectedCount: fountainDefs.length * 28,
+        expectedAttribute: 'attribute vec3 aParams;',
       },
-      { name: 'fireflies', points: createWonderlandFireflies().points, expectedCount: 640 },
-      { name: 'musicSparks', points: npcSystem.musicSparks, expectedCount: 100 },
+      {
+        name: 'fireflies',
+        points: createWonderlandFireflies().points,
+        expectedCount: 640,
+        expectedAttribute: 'attribute float aPhase;',
+      },
+      {
+        name: 'musicSparks',
+        points: npcSystem.musicSparks,
+        expectedCount: 100,
+        expectedAttribute: 'attribute vec2 aSpark;',
+      },
     ];
 
-    for (const { name, points, expectedCount } of systems) {
+    for (const { name, points, expectedCount, expectedAttribute } of systems) {
       assert.ok(points instanceof THREE.Points, `${name} must be a single THREE.Points draw call`);
       assert.equal(
         points.geometry.attributes.position.count,
@@ -179,6 +196,28 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       );
       assert.ok('fogColor' in mat.uniforms && 'fogDensity' in mat.uniforms);
       assert.ok(
+        mat.vertexShader.includes(expectedAttribute),
+        `${name} vertex shader needs ${expectedAttribute}`,
+      );
+      assert.match(
+        mat.vertexShader,
+        /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m,
+        `${name} vertex shader needs fog_pars_vertex on its own line`,
+      );
+      assert.match(
+        mat.vertexShader,
+        /^[ \t]*#include <fog_vertex>[ \t]*$/m,
+        `${name} vertex shader needs fog_vertex on its own line`,
+      );
+      assert.ok(
+        mat.vertexShader.includes('gl_Position = projectionMatrix * mvPosition;'),
+        `${name} vertex shader needs projection math`,
+      );
+      assert.ok(
+        mat.vertexShader.includes('gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));'),
+        `${name} vertex shader needs point size math`,
+      );
+      assert.ok(
         mat.fragmentShader.includes('#include <colorspace_fragment>'),
         `${name} fragment shader needs colorspace_fragment`,
       );
@@ -197,6 +236,42 @@ test('all four particle systems use ShaderMaterial with FogExp2, HDR colors > 1.
       );
     }
   });
+});
+
+test('buildParticleVertexShader emits shared uniforms, fog includes, projection math, and optional attributes', () => {
+  const withoutCustomAttrs = buildParticleVertexShader({
+    body: '  vec3 p = position;',
+  });
+
+  assert.ok(withoutCustomAttrs.includes('uniform float uTime;'));
+  assert.ok(withoutCustomAttrs.includes('uniform float uSize;'));
+  assert.ok(withoutCustomAttrs.includes('uniform float uScale;'));
+  assert.ok(withoutCustomAttrs.includes('attribute vec3 color;'));
+  assert.ok(withoutCustomAttrs.includes('varying vec3 vColor;'));
+  assert.match(withoutCustomAttrs, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
+  assert.match(withoutCustomAttrs, /^[ \t]*#include <fog_vertex>[ \t]*$/m);
+  assert.ok(withoutCustomAttrs.includes('vec3 p = position;'));
+  assert.ok(withoutCustomAttrs.includes('vColor = color;'));
+  assert.ok(withoutCustomAttrs.includes('vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);'));
+  assert.ok(withoutCustomAttrs.includes('gl_Position = projectionMatrix * mvPosition;'));
+  assert.ok(
+    withoutCustomAttrs.includes('gl_PointSize = uSize * (uScale / max(0.001, -mvPosition.z));'),
+  );
+  assert.ok(withoutCustomAttrs.includes('attribute vec3 color;\nvarying vec3 vColor;'));
+
+  const withCustomAttrs = buildParticleVertexShader({
+    attributes: 'attribute vec4 aParams;',
+    body: '  vec3 p = position + aParams.xyz;',
+  });
+
+  assert.ok(
+    withCustomAttrs.includes(
+      'attribute vec3 color;\nattribute vec4 aParams;\nvarying vec3 vColor;',
+    ),
+  );
+  assert.ok(withCustomAttrs.includes('vec3 p = position + aParams.xyz;'));
+  assert.match(withCustomAttrs, /^[ \t]*#include <fog_pars_vertex>[ \t]*$/m);
+  assert.match(withCustomAttrs, /^[ \t]*#include <fog_vertex>[ \t]*$/m);
 });
 
 test('closed-form firefly integral matches fine-step numerical integration', () => {
