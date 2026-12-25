@@ -1049,7 +1049,7 @@ export function createHudSession(bridge) {
     updateChatAlertButton();
     renderChatTarget();
     updateChatJumpLatest();
-    renderChatTyping();
+    renderChatTyping({ announce: false });
   }
 
   function ensureHudRoomSwitcher() {
@@ -1076,6 +1076,7 @@ export function createHudSession(bridge) {
           onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
           onShowToast: showToast,
           onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
+          announcer,
           getState: () => ({
             hasSelf: Boolean(self),
             sessionName,
@@ -1095,7 +1096,7 @@ export function createHudSession(bridge) {
 
   function updateHudRoomBadge() {
     if (hudRoomController) {
-      hudRoomController.render();
+      hudRoomController.render({ announce: false });
       return;
     }
     const label = formatRoomName(getActiveRoomId());
@@ -1802,6 +1803,7 @@ export function createHudSession(bridge) {
   }
 
   function hidePhotoCountdown() {
+    announcer.resetKey('photo-countdown');
     if (!photoCountdown) return;
     photoCountdown.hidden = true;
     photoCountdown.textContent = '';
@@ -1902,10 +1904,15 @@ export function createHudSession(bridge) {
       photoCountdownTimer ??= createPhotoCountdown();
       photoCountdownTimer.start({
         onTick: (remaining) => {
+          const text = String(remaining);
           if (photoCountdown) {
-            photoCountdown.textContent = String(remaining);
+            photoCountdown.textContent = text;
             photoCountdown.hidden = false;
           }
+          announcer.announceAssertive(text, {
+            dedupeKey: 'photo-countdown',
+            forceRepeat: true,
+          });
         },
         onComplete: () => {
           hidePhotoCountdown();
@@ -4419,17 +4426,28 @@ export function createHudSession(bridge) {
     }, CHAT_TYPING_IDLE_STOP_MS);
   }
 
-  function renderChatTyping() {
+  const CHAT_TYPING_ANNOUNCE_THROTTLE_MS = 3_000;
+
+  function renderChatTyping({ announce = true } = {}) {
     if (!chatTyping) return;
     const entries = [...remoteTypingPeers.values()];
     if (entries.length === 0) {
       chatTyping.hidden = true;
       chatTyping.textContent = '';
+      announcer.resetKey('chat-typing');
       return;
     }
     const text = formatTypingIndicator(entries, t);
     chatTyping.textContent = text;
     chatTyping.hidden = !text;
+    if (!text) {
+      announcer.resetKey('chat-typing');
+    } else if (announce) {
+      announcer.announcePolite(text, {
+        dedupeKey: 'chat-typing',
+        throttleMs: CHAT_TYPING_ANNOUNCE_THROTTLE_MS,
+      });
+    }
   }
 
   function clearRemotePeerTyping(id) {
@@ -5196,7 +5214,7 @@ export function createHudSession(bridge) {
     } else {
       startOccupancyPolling();
     }
-    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
+    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
     visitorName.focus({ preventScroll: true });
   }
 
@@ -7171,8 +7189,8 @@ export function createHudSession(bridge) {
     isHudRoomSwitcherOpen() {
       return Boolean(hudRoomSwitcher?.open);
     },
-    renderHudRoomSwitcher() {
-      hudRoomController?.render();
+    renderHudRoomSwitcher(options) {
+      hudRoomController?.render(options);
     },
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,

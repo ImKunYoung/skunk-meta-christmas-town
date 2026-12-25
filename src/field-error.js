@@ -1,4 +1,11 @@
-export function setFieldErrorState({ input, errorEl, message }) {
+export function setFieldErrorState({
+  input,
+  errorEl,
+  message,
+  announcer = null,
+  dedupeKey = errorEl?.id ?? null,
+  announce = true,
+}) {
   if (message) {
     if (errorEl) {
       errorEl.textContent = message;
@@ -10,6 +17,9 @@ export function setFieldErrorState({ input, errorEl, message }) {
         input.setAttribute('aria-describedby', errorEl.id);
       }
     }
+    if (announce && announcer) {
+      announcer.announceAssertive(message, { dedupeKey, forceRepeat: true });
+    }
     return;
   }
 
@@ -20,6 +30,9 @@ export function setFieldErrorState({ input, errorEl, message }) {
   if (input) {
     input.removeAttribute('aria-invalid');
     input.removeAttribute('aria-describedby');
+  }
+  if (announcer && dedupeKey) {
+    announcer.resetKey(dedupeKey);
   }
 }
 
