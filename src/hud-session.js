@@ -27,6 +27,23 @@ import {
   saveCameraSettings,
 } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
+import {
+  applyMentionSelection,
+  buildMentionNames,
+  CHAT_MAX_LENGTH,
+  CHAT_SCROLL_BOTTOM_THRESHOLD,
+  filterMentionCandidates,
+  findMentionQuery,
+  formatTypingIndicator,
+  insertEmojiAtCursor,
+  isChatNearBottom,
+  populateChatLine,
+  refreshChatLogLocale,
+  renderChatHistoryFragment,
+  renderMentionSuggestions,
+  shouldAutoScrollChat,
+  updateMentionActiveOption,
+} from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { setFieldErrorState } from './field-error.js';
 import { reconcileChildren, wireFocusTrap } from './focus.js';
@@ -576,10 +593,7 @@ export function createHudSession(bridge) {
   const EMOTE_COOLDOWN = 1000;
 
   let chatAlertsEnabled = parseSavedChatAlerts(readStorage(AUDIO_STORAGE_KEYS.chatAlerts));
-  let chatFormatMod = null;
-  let chatFormatPromise = null;
   let cachedMentionNames = null;
-  let chatHistoryEpoch = 0;
   let mentionCandidates = [];
   let mentionRange = null;
   let mentionActiveIndex = 0;
@@ -593,7 +607,6 @@ export function createHudSession(bridge) {
   let lastTypingSentAt = -Infinity;
   let localTypingStopTimer = null;
   const remoteTypingPeers = new Map();
-  const CHAT_SCROLL_BOTTOM_THRESHOLD = 24;
   const CHAT_TYPING_THROTTLE_MS = 2000;
   const CHAT_TYPING_IDLE_STOP_MS = 3000;
   const CHAT_TYPING_EXPIRE_MS = 4000;
@@ -602,28 +615,11 @@ export function createHudSession(bridge) {
     cachedMentionNames = null;
   }
 
-  function getMentionNames(mod = chatFormatMod) {
-    if (!mod?.buildMentionNames) return null;
+  function getMentionNames() {
     if (!cachedMentionNames) {
-      cachedMentionNames = mod.buildMentionNames(self?.name ?? '', others);
+      cachedMentionNames = buildMentionNames(self?.name ?? '', others);
     }
     return cachedMentionNames;
-  }
-
-  function ensureChatFormat() {
-    if (chatFormatMod) return Promise.resolve(chatFormatMod);
-    if (!chatFormatPromise) {
-      chatFormatPromise = import('./chat-format.js')
-        .then((mod) => {
-          chatFormatMod = mod;
-          return mod;
-        })
-        .catch(() => {
-          chatFormatPromise = null;
-          return null;
-        });
-    }
-    return chatFormatPromise;
   }
 
   let socket;
@@ -1038,11 +1034,7 @@ export function createHudSession(bridge) {
 
   function refreshChatLocale() {
     const opts = { t, formatChatTime, locale: getLocale() };
-    if (chatFormatMod) {
-      chatFormatMod.refreshChatLogLocale(chatLog, opts);
-    } else {
-      void ensureChatFormat().then((mod) => mod?.refreshChatLogLocale(chatLog, opts));
-    }
+    refreshChatLogLocale(chatLog, opts);
     updateChatAlertButton();
     renderChatTarget();
     updateChatJumpLatest();
@@ -2843,6 +2835,7 @@ export function createHudSession(bridge) {
       navPad.hidden = false;
       navPadToggle.setAttribute('aria-expanded', 'true');
       if (options?.reason === 'keyboard') {
+        navPad.scrollTop = 0;
         navPadClose.focus({ preventScroll: true });
       }
     },
@@ -4065,13 +4058,7 @@ export function createHudSession(bridge) {
   }
 
   function isChatLogNearBottom() {
-    if (chatFormatMod?.isChatNearBottom) {
-      return chatFormatMod.isChatNearBottom(chatLog, CHAT_SCROLL_BOTTOM_THRESHOLD);
-    }
-    return (
-      chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight <=
-      CHAT_SCROLL_BOTTOM_THRESHOLD
-    );
+    return isChatNearBottom(chatLog, CHAT_SCROLL_BOTTOM_THRESHOLD);
   }
 
   function updateChatJumpLatest() {
@@ -4175,14 +4162,14 @@ export function createHudSession(bridge) {
   }
 
   function renderMentionPopover() {
-    if (!chatMentionPopover || !chatFormatMod?.renderMentionSuggestions) return;
+    if (!chatMentionPopover) return;
     if (mentionCandidates.length === 0) {
       closeMentionPopover();
       return;
     }
     const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, mentionActiveIndex));
     mentionActiveIndex = clamped;
-    const activeId = chatFormatMod.renderMentionSuggestions(
+    const activeId = renderMentionSuggestions(
       chatMentionPopover,
       mentionCandidates,
       clamped,
@@ -4203,14 +4190,13 @@ export function createHudSession(bridge) {
     const clamped = Math.max(0, Math.min(mentionCandidates.length - 1, nextIndex));
     mentionActiveIndex = clamped;
     if (
-      !chatFormatMod?.updateMentionActiveOption ||
       chatMentionPopover.hidden ||
       chatMentionPopover.children.length !== mentionCandidates.length
     ) {
       renderMentionPopover();
       return;
     }
-    const activeId = chatFormatMod.updateMentionActiveOption(
+    const activeId = updateMentionActiveOption(
       chatMentionPopover,
       previousIndex,
       clamped,
@@ -4228,21 +4214,13 @@ export function createHudSession(bridge) {
       if (!chatInputComposing) closeMentionPopover();
       return;
     }
-    if (!chatFormatMod) {
-      void ensureChatFormat().then((mod) => {
-        if (mod && document.activeElement === chatInput && !chatInputComposing) {
-          updateMentionAutocomplete();
-        }
-      });
-      return;
-    }
     const cursor = chatInput.selectionStart ?? chatInput.value.length;
-    const range = chatFormatMod.findMentionQuery(chatInput.value, cursor);
+    const range = findMentionQuery(chatInput.value, cursor);
     if (!range) {
       closeMentionPopover();
       return;
     }
-    const candidates = chatFormatMod.filterMentionCandidates(others, range.query, {
+    const candidates = filterMentionCandidates(others, range.query, {
       blockedPeers,
       selfId: self.id,
     });
@@ -4273,7 +4251,7 @@ export function createHudSession(bridge) {
   }
 
   function selectMentionCandidate(index) {
-    if (!chatFormatMod?.applyMentionSelection || !mentionRange) {
+    if (!mentionRange) {
       closeMentionPopover();
       return;
     }
@@ -4282,13 +4260,8 @@ export function createHudSession(bridge) {
       closeMentionPopover();
       return;
     }
-    const maxLen = Number(chatInput.getAttribute('maxlength')) || 280;
-    const result = chatFormatMod.applyMentionSelection(
-      chatInput.value,
-      mentionRange,
-      candidate.name,
-      maxLen,
-    );
+    const maxLen = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+    const result = applyMentionSelection(chatInput.value, mentionRange, candidate.name, maxLen);
     closeMentionPopover();
     if (result.inserted) {
       chatInput.value = result.value;
@@ -4368,15 +4341,7 @@ export function createHudSession(bridge) {
       chatTyping.textContent = '';
       return;
     }
-    const text = chatFormatMod?.formatTypingIndicator
-      ? chatFormatMod.formatTypingIndicator(entries, t)
-      : entries.length === 1
-        ? entries[0].dm
-          ? t('chat.typingSingleDm', { name: entries[0].name })
-          : t('chat.typingSingle', { name: entries[0].name })
-        : entries.length === 2
-          ? t('chat.typingTwo', { first: entries[0].name, second: entries[1].name })
-          : t('chat.typingMany', { first: entries[0].name, count: entries.length - 1 });
+    const text = formatTypingIndicator(entries, t);
     chatTyping.textContent = text;
     chatTyping.hidden = !text;
   }
@@ -4610,12 +4575,12 @@ export function createHudSession(bridge) {
     }
   }
 
-  function makeChatCtx(mod) {
+  function makeChatCtx() {
     return {
       selfId: self?.id,
       selfName: self?.name ?? '',
       others,
-      mentionNames: getMentionNames(mod),
+      mentionNames: getMentionNames(),
       blockedPeers,
       t,
       formatChatTime,
@@ -4647,7 +4612,7 @@ export function createHudSession(bridge) {
       isRemoteLive,
     };
     const ctx = {
-      ...makeChatCtx(chatFormatMod),
+      ...makeChatCtx(),
       onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
       onFeedback(hasSelfMention) {
         if (!chatBody.hidden && (dm || hasSelfMention)) {
@@ -4661,30 +4626,18 @@ export function createHudSession(bridge) {
         }
       },
     };
-    if (chatFormatMod) {
-      chatFormatMod.populateChatLine(line, payload, ctx);
-    } else {
-      line.textContent = `${name ?? ''}: ${text}`;
-      void ensureChatFormat().then((mod) => {
-        if (mod && line.isConnected) {
-          ctx.mentionNames = getMentionNames(mod);
-          mod.populateChatLine(line, payload, ctx);
-        }
-      });
-    }
+    populateChatLine(line, payload, ctx);
 
     const wasNearBottom = isChatLogNearBottom();
     chatLog.append(line);
     if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
     chatEmpty.hidden = true;
     const isSelfMsg = Boolean(self && id === self.id);
-    const shouldScroll = chatFormatMod?.shouldAutoScrollChat
-      ? chatFormatMod.shouldAutoScrollChat({
-          isNearBottom: wasNearBottom,
-          isSelf: isSelfMsg,
-          fromHistory,
-        })
-      : Boolean(fromHistory || isSelfMsg || wasNearBottom);
+    const shouldScroll = shouldAutoScrollChat({
+      isNearBottom: wasNearBottom,
+      isSelf: isSelfMsg,
+      fromHistory,
+    });
     if (shouldScroll) {
       chatLog.scrollTop = chatLog.scrollHeight;
       if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
@@ -4722,32 +4675,12 @@ export function createHudSession(bridge) {
     }
     if (!pending.length) return;
 
-    const epoch = chatHistoryEpoch;
-    const tail = chatLog.lastElementChild;
-    const commit = (mod) => {
-      if (epoch !== chatHistoryEpoch) return;
-      let frag;
-      if (mod?.renderChatHistoryFragment) {
-        frag = mod.renderChatHistoryFragment(pending, makeChatCtx(mod));
-      } else {
-        frag = document.createDocumentFragment();
-        for (const p of pending) {
-          const line = document.createElement('li');
-          line.textContent = `${p.name ?? ''}: ${p.text}`;
-          frag.append(line);
-        }
-      }
-      const anchor = tail?.parentNode === chatLog ? tail.nextSibling : chatLog.firstChild;
-      if (anchor) chatLog.insertBefore(frag, anchor);
-      else chatLog.append(frag);
-      while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
-      chatEmpty.hidden = true;
-      chatLog.scrollTop = chatLog.scrollHeight;
-      if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
-    };
-
-    if (chatFormatMod) commit(chatFormatMod);
-    else void ensureChatFormat().then(commit);
+    const frag = renderChatHistoryFragment(pending, makeChatCtx());
+    chatLog.append(frag);
+    while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    chatEmpty.hidden = true;
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
   }
 
   function setChatEnabled(enabled) {
@@ -4829,7 +4762,6 @@ export function createHudSession(bridge) {
   }
 
   function arrive(packet, options = false) {
-    chatHistoryEpoch += 1;
     void ensureClickToMove();
     const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
     const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
@@ -4895,7 +4827,6 @@ export function createHudSession(bridge) {
       self.quietMode = preservedQuietMode;
       if (preservedMicActive) self.mic = true;
     }
-    void ensureChatFormat();
     if (Array.isArray(packet.blockedIds)) {
       for (const blockedId of packet.blockedIds) {
         if (typeof blockedId === 'string' && blockedId && blockedId !== self.id) {
@@ -5120,7 +5051,6 @@ export function createHudSession(bridge) {
     renderMicStatus();
     sessionName = '';
     self = undefined;
-    chatHistoryEpoch += 1;
     invalidateMentionNamesCache();
     resetSessionState();
     eventCooldowns.clear();
@@ -5808,16 +5738,8 @@ export function createHudSession(bridge) {
     const emoji = btn.dataset.emoji ?? btn.textContent ?? '';
     const start = chatInput.selectionStart ?? chatInput.value.length;
     const end = chatInput.selectionEnd ?? start;
-    const maxLen = Number(chatInput.getAttribute('maxlength')) || 280;
-    const result = chatFormatMod?.insertEmojiAtCursor
-      ? chatFormatMod.insertEmojiAtCursor(chatInput.value, emoji, start, end, maxLen)
-      : (() => {
-          const nextVal = chatInput.value.slice(0, start) + emoji + chatInput.value.slice(end);
-          if (nextVal.length > maxLen) {
-            return { value: chatInput.value, cursor: end, inserted: false };
-          }
-          return { value: nextVal, cursor: start + emoji.length, inserted: true };
-        })();
+    const maxLen = Number(chatInput.getAttribute('maxlength')) || CHAT_MAX_LENGTH;
+    const result = insertEmojiAtCursor(chatInput.value, emoji, start, end, maxLen);
     if (result.inserted) {
       chatInput.value = result.value;
       chatInput.focus();
@@ -6238,7 +6160,6 @@ export function createHudSession(bridge) {
   window.addEventListener('resize', releaseStick);
   chatInput.addEventListener('focus', () => {
     clearInput();
-    void ensureChatFormat();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) clearInput();

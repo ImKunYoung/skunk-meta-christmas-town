@@ -227,17 +227,17 @@ test('fails fast with exit status 2 on invalid KEEP_RELEASES without modifying h
   const harness = await createHarness();
   try {
     const sha = makeSha('e');
-    const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
 
     for (const invalid of ['0', '-1', 'abc', '1.5', '03', ' 2']) {
+      const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
       const res = await harness.run(sha, digest, { KEEP_RELEASES: invalid });
       assert.equal(res.code, 2, `expected exit 2 for KEEP_RELEASES=${JSON.stringify(invalid)}`);
-    }
 
-    // Host state under $HOME/coco must not have been created
-    const homeEntries = await readdir(harness.homeDir);
-    assert.equal(homeEntries.includes('coco'), false);
-    assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), true);
+      // Host state under $HOME/coco must not have been created and uploaded archive must be removed
+      const homeEntries = await readdir(harness.homeDir);
+      assert.equal(homeEntries.includes('coco'), false);
+      assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
+    }
   } finally {
     await harness.cleanup();
   }
@@ -329,25 +329,28 @@ test('fails fast on missing or invalid SHA-256 digest without modifying host', a
   const harness = await createHarness();
   try {
     const sha = makeSha('6');
-    await createReleaseArchive(harness.homeDir, sha);
 
     for (const missing of [undefined, '']) {
+      await createReleaseArchive(harness.homeDir, sha);
       const missingRes = await harness.run(sha, missing);
       assert.notEqual(
         missingRes.code,
         0,
         `expected non-zero exit for digest=${JSON.stringify(missing)}`,
       );
+      const homeEntries = await readdir(harness.homeDir);
+      assert.equal(homeEntries.includes('coco'), false);
+      assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
     }
 
     for (const invalid of ['deadbeef', 'A'.repeat(64), 'z'.repeat(64), `${'a'.repeat(63)} `]) {
+      await createReleaseArchive(harness.homeDir, sha);
       const res = await harness.run(sha, invalid);
       assert.equal(res.code, 2, `expected exit 2 for digest=${JSON.stringify(invalid)}`);
+      const homeEntries = await readdir(harness.homeDir);
+      assert.equal(homeEntries.includes('coco'), false);
+      assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
     }
-
-    const homeEntries = await readdir(harness.homeDir);
-    assert.equal(homeEntries.includes('coco'), false);
-    assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), true);
   } finally {
     await harness.cleanup();
   }
@@ -429,13 +432,16 @@ test('rejects stale release with lower order without changing current symlink or
     const shaOld = makeSha('a');
     const { sha256: digestOld } = await createReleaseArchive(harness.homeDir, shaOld);
     const stalePositional = await harness.run(shaOld, digestOld, {}, '199');
-    assert.notEqual(stalePositional.code, 0);
+    assert.equal(stalePositional.code, 3);
     assert.match(stalePositional.stderr, /Refusing stale release/);
+    assert.equal((await readdir(harness.homeDir)).includes(`.coco-${shaOld}.tgz`), false);
 
     // Reject via RELEASE_ORDER environment variable
-    const staleEnv = await harness.run(shaOld, digestOld, { RELEASE_ORDER: '150' });
-    assert.notEqual(staleEnv.code, 0);
+    const { sha256: digestOldEnv } = await createReleaseArchive(harness.homeDir, shaOld);
+    const staleEnv = await harness.run(shaOld, digestOldEnv, { RELEASE_ORDER: '150' });
+    assert.equal(staleEnv.code, 3);
     assert.match(staleEnv.stderr, /Refusing stale release/);
+    assert.equal((await readdir(harness.homeDir)).includes(`.coco-${shaOld}.tgz`), false);
 
     // Host state, active symlink, persisted order, and systemctl invocation count must be unchanged
     assert.equal(await readlink(harness.currentLink), activeTarget);
@@ -504,28 +510,32 @@ test('fails fast with exit status 2 on invalid release order or ALLOW_ROLLBACK w
   const harness = await createHarness();
   try {
     const sha = makeSha('9');
-    const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
 
     for (const invalidOrder of ['0', '-1', 'abc', '01', '1.2']) {
+      const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
       const res = await harness.run(sha, digest, {}, invalidOrder);
       assert.equal(
         res.code,
         2,
         `expected exit 2 for release_order=${JSON.stringify(invalidOrder)}`,
       );
+      const homeEntries = await readdir(harness.homeDir);
+      assert.equal(homeEntries.includes('coco'), false);
+      assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
     }
 
     for (const invalidRollback of ['true', 'yes', '2', '-1']) {
+      const { sha256: digest } = await createReleaseArchive(harness.homeDir, sha);
       const res = await harness.run(sha, digest, { ALLOW_ROLLBACK: invalidRollback }, '10');
       assert.equal(
         res.code,
         2,
         `expected exit 2 for ALLOW_ROLLBACK=${JSON.stringify(invalidRollback)}`,
       );
+      const homeEntries = await readdir(harness.homeDir);
+      assert.equal(homeEntries.includes('coco'), false);
+      assert.equal(homeEntries.includes(`.coco-${sha}.tgz`), false);
     }
-
-    const homeEntries = await readdir(harness.homeDir);
-    assert.equal(homeEntries.includes('coco'), false);
   } finally {
     await harness.cleanup();
   }

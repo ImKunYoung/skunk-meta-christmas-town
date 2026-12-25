@@ -13,6 +13,7 @@ repo=${REPO:-ImKunYoung/skunk-meta-christmas-town}
 branch=${BRANCH:-main}
 environment=${ENVIRONMENT:-oci-production}
 required_check=${REQUIRED_CHECK:-ci-gate}
+required_check_integration_id=${REQUIRED_CHECK_INTEGRATION_ID:-15368}
 ruleset_name=${RULESET_NAME:-protect-main}
 ruleset_id=${RULESET_ID:-}
 required_approvals=0
@@ -38,6 +39,8 @@ Options:
       --branch BRANCH              Protected/deployable branch (default: main)
       --environment ENV            GitHub Actions environment (default: oci-production)
       --required-check CHECK       Required status check context (default: ci-gate)
+      --required-check-integration-id ID
+                                   Required status check GitHub App integration ID (default: 15368)
       --ruleset-id ID              Explicit ruleset ID to update in place (auto-detected if omitted)
       --ruleset-name NAME          Ruleset name (default: protect-main)
       --required-approvals N       Opt-in approving review count on PRs (default: 0)
@@ -85,6 +88,11 @@ while (( $# > 0 )); do
     --required-check)
       require_value "$1" "${2:-}"
       required_check=$2
+      shift 2
+      ;;
+    --required-check-integration-id)
+      require_value "$1" "${2:-}"
+      required_check_integration_id=$2
       shift 2
       ;;
     --ruleset-id)
@@ -149,7 +157,7 @@ while (( $# > 0 )); do
   esac
 done
 
-validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check"
+validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check" "$required_check_integration_id"
 if [[ -z $ruleset_name ]]; then
   printf 'Invalid RULESET_NAME: must not be empty\n' >&2
   exit 2
@@ -214,6 +222,7 @@ build_ruleset_payload() {
     --arg name "$ruleset_name" \
     --arg ref "refs/heads/${branch}" \
     --arg check "$required_check" \
+    --argjson integration_id "$required_check_integration_id" \
     --argjson approvals "$required_approvals" \
     --argjson strict "$strict_status_checks" \
     --argjson bypass "$bypass_json" \
@@ -247,7 +256,7 @@ build_ruleset_payload() {
             strict_required_status_checks_policy: $strict,
             do_not_enforce_on_create: false,
             required_status_checks: [
-              { context: $check }
+              { context: $check, integration_id: $integration_id }
             ]
           }
         }
@@ -288,7 +297,13 @@ ruleset_matches_desired() {
         .type == "required_status_checks" and
         (.parameters.strict_required_status_checks_policy == $desired.rules[3].parameters.strict_required_status_checks_policy) and
         (.parameters.do_not_enforce_on_create == false) and
-        ([.parameters.required_status_checks[]? | .context] == [$desired.rules[3].parameters.required_status_checks[0].context])
+        (
+          [.parameters.required_status_checks[]? | {context, integration_id: (.integration_id // null)}] ==
+          [{
+            context: $desired.rules[3].parameters.required_status_checks[0].context,
+            integration_id: $desired.rules[3].parameters.required_status_checks[0].integration_id
+          }]
+        )
       )
       ' <<<"$existing_json"
   )
@@ -342,19 +357,39 @@ reconcile_ruleset() {
 }
 
 build_environment_payload() {
+  local existing_env_json=${1:-}
   local reviewers_json='[]'
   local uid tid
-  for uid in "${env_reviewer_user_ids[@]}"; do
-    reviewers_json=$(jq -nc --argjson arr "$reviewers_json" --argjson id "$uid" '$arr + [{type: "User", id: $id}]')
-  done
-  for tid in "${env_reviewer_team_ids[@]}"; do
-    reviewers_json=$(jq -nc --argjson arr "$reviewers_json" --argjson id "$tid" '$arr + [{type: "Team", id: $id}]')
-  done
+
+  if (( ${#env_reviewer_user_ids[@]} > 0 || ${#env_reviewer_team_ids[@]} > 0 )); then
+    for uid in "${env_reviewer_user_ids[@]}"; do
+      reviewers_json=$(jq -nc --argjson arr "$reviewers_json" --argjson id "$uid" '$arr + [{type: "User", id: $id}]')
+    done
+    for tid in "${env_reviewer_team_ids[@]}"; do
+      reviewers_json=$(jq -nc --argjson arr "$reviewers_json" --argjson id "$tid" '$arr + [{type: "Team", id: $id}]')
+    done
+  else
+    reviewers_json=$(env_required_reviewers_json "$existing_env_json")
+  fi
+
+  local desired_can_admins_bypass=""
+  if [[ $env_no_admin_bypass == true ]]; then
+    desired_can_admins_bypass="false"
+  else
+    desired_can_admins_bypass=$(env_can_admins_bypass "$existing_env_json")
+  fi
+
+  local desired_prevent_self_review=""
+  if [[ $env_prevent_self_review == true ]]; then
+    desired_prevent_self_review="true"
+  else
+    desired_prevent_self_review=$(env_prevent_self_review "$existing_env_json")
+  fi
 
   jq -n \
     --argjson reviewers "$reviewers_json" \
-    --argjson no_admin_bypass "$env_no_admin_bypass" \
-    --argjson prevent_self_review "$env_prevent_self_review" \
+    --arg can_admins_bypass "$desired_can_admins_bypass" \
+    --arg prevent_self_review "$desired_prevent_self_review" \
     '
     {
       deployment_branch_policy: {
@@ -363,8 +398,8 @@ build_environment_payload() {
       }
     }
     + (if ($reviewers | length) > 0 then {reviewers: $reviewers} else {} end)
-    + (if $no_admin_bypass then {can_admins_bypass: false} else {} end)
-    + (if $prevent_self_review then {prevent_self_review: true} else {} end)
+    + (if $can_admins_bypass == "true" then {can_admins_bypass: true} elif $can_admins_bypass == "false" then {can_admins_bypass: false} else {} end)
+    + (if $prevent_self_review == "true" then {prevent_self_review: true} elif $prevent_self_review == "false" then {prevent_self_review: false} else {} end)
     '
 }
 
@@ -395,7 +430,7 @@ reconcile_environment() {
   fi
 
   local env_payload
-  env_payload=$(build_environment_payload)
+  env_payload=$(build_environment_payload "$env_json")
   gh_write_json PUT "repos/${repo}/environments/${environment}" "$env_payload"
 }
 
@@ -444,7 +479,19 @@ fi
 
 if [[ $skip_verify == false ]]; then
   if [[ -x "${script_dir}/check-github-protection.sh" ]]; then
-    REPO="$repo" BRANCH="$branch" ENVIRONMENT="$environment" REQUIRED_CHECK="$required_check" \
+    verify_require_env_reviewers=false
+    if (( ${#env_reviewer_user_ids[@]} > 0 || ${#env_reviewer_team_ids[@]} > 0 )); then
+      verify_require_env_reviewers=true
+    fi
+    REPO="$repo" \
+    BRANCH="$branch" \
+    ENVIRONMENT="$environment" \
+    REQUIRED_CHECK="$required_check" \
+    REQUIRED_CHECK_INTEGRATION_ID="$required_check_integration_id" \
+    ALLOW_ADMIN_BYPASS_MODE="$admin_bypass_mode" \
+    REQUIRE_ENV_NO_ADMIN_BYPASS="$env_no_admin_bypass" \
+    REQUIRE_ENV_PREVENT_SELF_REVIEW="$env_prevent_self_review" \
+    REQUIRE_ENV_REVIEWERS="$verify_require_env_reviewers" \
       "${script_dir}/check-github-protection.sh"
   fi
 fi

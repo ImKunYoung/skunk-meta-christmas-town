@@ -2396,6 +2396,65 @@ test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape
   overlayManager.destroy();
 });
 
+test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard open', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const navPadRegMatch = hudSessionSrc.match(
+    /overlayManager\.register\('nav-pad',\s*\{([\s\S]*?)\n {2}\}\);/,
+  );
+  assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
+  assert.match(
+    navPadRegMatch[1],
+    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
+    'Expected navPad.scrollTop = 0 before navPadClose.focus({ preventScroll: true }) on keyboard open',
+  );
+
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  navPad.scrollTop = 96;
+  const navPadClose = navPad.addChild(
+    createMockElement('button', { id: 'nav-pad-close', interactive: true }),
+  );
+  const events = [];
+  const origFocus = navPadClose.focus.bind(navPadClose);
+  navPadClose.focus = (opts) => {
+    events.push({ event: 'focus', scrollTop: navPad.scrollTop, opts });
+    origFocus(opts);
+  };
+
+  const doc = createMockDoc([canvas, navPad]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  manager.register('nav-pad', {
+    element: navPad,
+    isOpen: () => !navPad.hidden,
+    open: (options) => {
+      navPad.hidden = false;
+      if (options?.reason === 'keyboard') {
+        navPad.scrollTop = 0;
+        navPadClose.focus({ preventScroll: true });
+      }
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  manager.open('nav-pad', { reason: 'keyboard' });
+  assert.equal(navPad.scrollTop, 0);
+  assert.deepEqual(events, [{ event: 'focus', scrollTop: 0, opts: { preventScroll: true } }]);
+
+  manager.close('nav-pad', { reason: 'keyboard' });
+  navPad.scrollTop = 64;
+  manager.open('nav-pad', { reason: 'pointer' });
+  assert.equal(navPad.scrollTop, 64);
+
+  manager.destroy();
+});
+
 test('Settings General includes #settings-respawn wired to spawn teleport and Controls Help documents recovery in both tabs', () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');

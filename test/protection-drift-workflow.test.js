@@ -34,6 +34,7 @@ function makeCompliantResponses() {
         name: 'protect-main',
         target: 'branch',
         enforcement: 'active',
+        bypass_actors: [],
         conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
         rules: [
           { type: 'deletion' },
@@ -41,7 +42,9 @@ function makeCompliantResponses() {
           { type: 'pull_request', parameters: { required_approving_review_count: 0 } },
           {
             type: 'required_status_checks',
-            parameters: { required_status_checks: [{ context: 'ci-gate' }] },
+            parameters: {
+              required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
+            },
           },
         ],
       },
