@@ -13,12 +13,17 @@ branch=${BRANCH:-main}
 environment=${ENVIRONMENT:-oci-production}
 required_check=${REQUIRED_CHECK:-ci-gate}
 required_check_integration_id=${REQUIRED_CHECK_INTEGRATION_ID:-15368}
+require_strict_status_checks=${REQUIRE_STRICT_STATUS_CHECKS:-true}
 allow_admin_bypass_mode=${ALLOW_ADMIN_BYPASS_MODE:-}
 require_env_no_admin_bypass=${REQUIRE_ENV_NO_ADMIN_BYPASS:-false}
 require_env_prevent_self_review=${REQUIRE_ENV_PREVENT_SELF_REVIEW:-false}
 require_env_reviewers=${REQUIRE_ENV_REVIEWERS:-false}
 
 validate_github_protection_inputs "$repo" "$branch" "$environment" "$required_check" "$required_check_integration_id"
+if [[ $require_strict_status_checks != "true" && $require_strict_status_checks != "false" ]]; then
+  printf 'Invalid REQUIRE_STRICT_STATUS_CHECKS: %s (expected true or false)\n' "$require_strict_status_checks" >&2
+  exit 2
+fi
 if [[ -n $allow_admin_bypass_mode && $allow_admin_bypass_mode != "always" && $allow_admin_bypass_mode != "pull_request" ]]; then
   printf 'Invalid ALLOW_ADMIN_BYPASS_MODE: %s (expected always or pull_request)\n' "$allow_admin_bypass_mode" >&2
   exit 2
@@ -72,8 +77,10 @@ check_rulesets() {
   local has_non_fast_forward=0
   local has_pull_request=0
   local has_required_check=0
+  local has_strict_status_checks=0
+  local -a unexpected_status_checks=()
   local -a unexpected_bypasses=()
-  local detail_json unexpected_bypass
+  local detail_json unexpected_bypass unexpected_checks
 
   for id in "${active_ids[@]}"; do
     if ! detail_json=$(gh_get "repos/${repo}/rulesets/${id}"); then
@@ -92,6 +99,11 @@ check_rulesets() {
       unexpected_bypasses+=("ruleset ${id} (${unexpected_bypass})")
     fi
 
+    unexpected_checks=$(ruleset_unexpected_status_checks_summary "$detail_json" "$required_check" "$required_check_integration_id")
+    if [[ -n $unexpected_checks ]]; then
+      unexpected_status_checks+=("ruleset ${id} (${unexpected_checks})")
+    fi
+
     if [[ $(jq -r 'any(.rules[]?; .type == "deletion")' <<<"$detail_json") == "true" ]]; then
       has_deletion=1
     fi
@@ -105,6 +117,11 @@ check_rulesets() {
       'any(.rules[]?; .type == "required_status_checks" and any(.parameters.required_status_checks[]?; .context == $check and .integration_id == $integration_id))' \
       <<<"$detail_json") == "true" ]]; then
       has_required_check=1
+    fi
+    if [[ $(jq -r --arg check "$required_check" --argjson integration_id "$required_check_integration_id" \
+      'any(.rules[]?; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == true and any(.parameters.required_status_checks[]?; .context == $check and .integration_id == $integration_id))' \
+      <<<"$detail_json") == "true" ]]; then
+      has_strict_status_checks=1
     fi
   done
 
@@ -137,6 +154,22 @@ check_rulesets() {
     pass "Required status check '${required_check}' is enforced on ${branch} (integration_id=${required_check_integration_id})"
   else
     fail "Missing required status check '${required_check}' on active ruleset targeting ${branch} (expected integration_id=${required_check_integration_id})"
+  fi
+
+  if (( ${#unexpected_status_checks[@]} == 0 )); then
+    pass "Active ruleset(s) targeting ${branch} require only '${required_check}' with no legacy or extra status checks"
+  else
+    local unexpected_status_checks_summary
+    unexpected_status_checks_summary=$(IFS='; '; printf '%s' "${unexpected_status_checks[*]}")
+    fail "Unexpected required status checks on active ruleset(s) targeting ${branch}: ${unexpected_status_checks_summary}"
+  fi
+
+  if [[ $require_strict_status_checks == "true" ]]; then
+    if (( has_strict_status_checks )); then
+      pass "Strict required status checks policy (up-to-date branch required) is enabled on ${branch}"
+    else
+      fail "Strict required status checks policy (strict_required_status_checks_policy=true) is not enabled for '${required_check}' on active ruleset targeting ${branch}"
+    fi
   fi
 
   if (( ${#unexpected_bypasses[@]} == 0 )); then

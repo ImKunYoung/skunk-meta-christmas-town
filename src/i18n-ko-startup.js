@@ -32,6 +32,12 @@ export const MESSAGES_KO_STARTUP = {
   'status.openingGate': '입국 관문을 여는 중…',
   'status.connectionLost': '연결이 끊겼습니다. 다시 다리를 건너 입장해 주세요.',
   'status.unreachable': '도시에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+  'status.invalidName': '이름은 1~24자 사이로 입력해 주세요.',
+  'status.ipConnectionLimit': '현재 네트워크에서 이미 너무 많은 방문자가 접속 중입니다.',
+  'status.joinRateLimited':
+    '현재 네트워크에서 입장 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+  'status.roomFull': '이 방이 가득 찼습니다. 잠시 후 다시 시도해 주세요.',
+  'status.districtFull': '도시가 가득 찼습니다. 잠시 후 다시 시도해 주세요.',
   'status.left': '도시를 떠났습니다. 언제든 다시 다리를 건너오세요.',
   'status.webglError': '도시를 렌더링할 수 없습니다. WebGL 2 지원 브라우저에서 새로고침해 주세요.',
   'hud.motionPause': '모션 일시정지',

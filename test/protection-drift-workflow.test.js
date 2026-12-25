@@ -43,6 +43,7 @@ function makeCompliantResponses() {
           {
             type: 'required_status_checks',
             parameters: {
+              strict_required_status_checks_policy: true,
               required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
             },
           },
@@ -195,6 +196,14 @@ test('workflow step exits 0 and writes pass summary without leaking token when p
   assert.match(res.summary, /- \[OK\] Required status check 'ci-gate' is enforced on main/);
   assert.match(
     res.summary,
+    /- \[OK\] Active ruleset\(s\) targeting main require only 'ci-gate' with no legacy or extra status checks/,
+  );
+  assert.match(
+    res.summary,
+    /- \[OK\] Strict required status checks policy \(up-to-date branch required\) is enabled on main/,
+  );
+  assert.match(
+    res.summary,
     /- \[OK\] Environment 'oci-production' deployment branch policy restricts deployments exclusively to 'main'/,
   );
   assert.doesNotMatch(res.summary, /### Remediation/);
@@ -232,6 +241,14 @@ test('workflow step exits 1 and writes drift summary with remediation commands w
     res.summary,
     /- \[FAIL\] Missing required status check 'ci-gate' on active ruleset targeting main/,
   );
+  assert.match(
+    res.summary,
+    /- \[FAIL\] Unexpected required status checks on active ruleset\(s\) targeting main: ruleset 30276954 \(verify \(22\)\)/,
+  );
+  assert.match(
+    res.summary,
+    /- \[FAIL\] Strict required status checks policy \(strict_required_status_checks_policy=true\) is not enabled/,
+  );
   assert.match(res.summary, /- \[FAIL\] Environment 'oci-production' must set/);
   assert.match(res.summary, /### Remediation/);
   assert.match(res.summary, /\.\/ops\/apply-github-protection\.sh --dry-run/);
@@ -246,6 +263,8 @@ test('workflow step exits 1 and writes drift summary with remediation commands w
 test('github protection runbook documents token rotation and post-apply workflow_dispatch verification', async () => {
   const runbook = await readFile(runbookPath, 'utf8');
 
+  assert.match(runbook, /strict_required_status_checks_policy.*true/);
+  assert.match(runbook, /--no-strict-status-checks/);
   assert.match(runbook, /workflow_dispatch/);
   assert.match(runbook, /gh workflow run protection-drift-check\.yml/);
   assert.match(runbook, /Rotating `PROTECTION_AUDIT_TOKEN`/i);

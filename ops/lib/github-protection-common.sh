@@ -90,6 +90,24 @@ ruleset_unexpected_bypass_actors_summary() {
   ' <<<"$ruleset_json"
 }
 
+ruleset_unexpected_status_checks_summary() {
+  local ruleset_json=$1
+  local required_check=$2
+  local required_check_integration_id=$3
+  jq -r \
+    --arg check "$required_check" \
+    --argjson integration_id "$required_check_integration_id" \
+    '
+    [
+      (.rules // [])[]
+      | select(.type == "required_status_checks")
+      | (.parameters.required_status_checks // [])[]
+      | select(.context != $check or (.integration_id // null) != $integration_id)
+      | if .integration_id != null then "\(.context) (integration_id=\(.integration_id))" else .context end
+    ] | join(", ")
+    ' <<<"$ruleset_json"
+}
+
 env_custom_branch_policies_enabled() {
   local env_json=$1
   if [[ -z $env_json ]]; then

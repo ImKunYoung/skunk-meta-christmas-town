@@ -413,15 +413,13 @@ let roomFetchPromise = null;
 const ROOM_POLL_INTERVAL_MS = 5_000;
 const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
-let entryStatusRaw = null;
 let hudSession = null;
 let hudSessionPromise = null;
 let joining = false;
 
-function setEntryStatus(key, rawMessage = null) {
+function setEntryStatus(key) {
   entryStatusKey = key;
-  entryStatusRaw = rawMessage;
-  entryStatus.textContent = rawMessage ?? t(key);
+  entryStatus.textContent = t(key);
 }
 
 function updateLocaleButtons() {
@@ -505,17 +503,19 @@ function applyLocale() {
   if (arrivalSpeakerTestButton) arrivalSpeakerTestButton.textContent = speakerTestText;
   syncMicModeOptionLabel();
   updateLocaleButtons();
-  entryStatus.textContent = entryStatusRaw ?? t(entryStatusKey);
+  entryStatus.textContent = t(entryStatusKey);
   updateMotionButton();
   hudSession?.applyLocale?.();
   world?.refreshLocale?.();
   updateInvitePreview();
-  renderRoomOccupancy();
+  renderRoomOccupancy({ announce: false });
   if (!roomSlugError.hidden) {
     setRoomSlugErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
+      announcer,
+      announce: false,
     });
   }
   if (visitorNameError && !visitorNameError.hidden) {
@@ -523,6 +523,8 @@ function applyLocale() {
       input: visitorName,
       errorEl: visitorNameError,
       message: t('arrival.nameRequired'),
+      announcer,
+      announce: false,
     });
   }
 }
@@ -595,26 +597,34 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (clearCustomInput && roomSlugInput) {
     roomSlugInput.value = '';
   }
-  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
+  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null, announcer });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
 }
 
-function renderRoomOccupancy() {
+function syncRoomOverflowNotice(text, isWarning, announce) {
+  if (text) {
+    roomOverflowNotice.textContent = text;
+    roomOverflowNotice.classList.toggle('is-warning', isWarning);
+    roomOverflowNotice.hidden = false;
+    if (announce) {
+      announcer.announcePolite(text, { dedupeKey: 'room-overflow-notice' });
+    }
+  } else {
+    roomOverflowNotice.hidden = true;
+    announcer.resetKey('room-overflow-notice');
+  }
+}
+
+function renderRoomOccupancy({ announce = true } = {}) {
   if (!roomCurrentLabel || !roomOccupancyCount) return;
   roomCurrentLabel.textContent = formatRoomName(activeRoomId);
   if (!roomSummary) {
     roomOccupancyCount.textContent = roomFetchFailed ? t('room.unavailable') : t('room.checking');
     roomStatusDot.dataset.state = roomFetchFailed ? 'offline' : 'checking';
-    if (invalidRoomUrlNotice) {
-      roomOverflowNotice.textContent = t('room.invalidUrlNotice');
-      roomOverflowNotice.classList.add('is-warning');
-      roomOverflowNotice.hidden = false;
-    } else {
-      roomOverflowNotice.hidden = true;
-    }
+    syncRoomOverflowNotice(invalidRoomUrlNotice ? t('room.invalidUrlNotice') : '', true, announce);
     roomTotalMeta.hidden = true;
-    hudSession?.renderHudRoomSwitcher?.();
+    hudSession?.renderHudRoomSwitcher?.({ announce });
     return;
   }
 
@@ -630,41 +640,37 @@ function renderRoomOccupancy() {
   });
   roomStatusDot.dataset.state = dotState;
 
+  let noticeText = '';
+  let noticeWarning = false;
   if (invalidRoomUrlNotice) {
-    roomOverflowNotice.textContent = t('room.invalidUrlNotice');
-    roomOverflowNotice.classList.add('is-warning');
-    roomOverflowNotice.hidden = false;
+    noticeText = t('room.invalidUrlNotice');
+    noticeWarning = true;
   } else if (isFull) {
     if (isAutoOverflowRoom(activeRoomId)) {
       if (nextOverflow) {
-        roomOverflowNotice.textContent = t('room.overflowAutoNotice', {
+        noticeText = t('room.overflowAutoNotice', {
           room: formatRoomName(activeRoomId),
           players: current.players,
           capacity: current.capacity,
           next: formatRoomName(nextOverflow.id),
           nextPlayers: nextOverflow.players,
         });
-        roomOverflowNotice.classList.remove('is-warning');
-        roomOverflowNotice.hidden = false;
       } else {
-        roomOverflowNotice.textContent = t('room.allFullNotice', {
+        noticeText = t('room.allFullNotice', {
           total: roomSummary.totalPlayers,
         });
-        roomOverflowNotice.classList.add('is-warning');
-        roomOverflowNotice.hidden = false;
+        noticeWarning = true;
       }
     } else {
-      roomOverflowNotice.textContent = t('room.customFullNotice', {
+      noticeText = t('room.customFullNotice', {
         room: formatRoomName(activeRoomId),
         players: current.players,
         capacity: current.capacity,
       });
-      roomOverflowNotice.classList.add('is-warning');
-      roomOverflowNotice.hidden = false;
+      noticeWarning = true;
     }
-  } else {
-    roomOverflowNotice.hidden = true;
   }
+  syncRoomOverflowNotice(noticeText, noticeWarning, announce);
 
   if (roomSummary.rooms.length > 1) {
     roomTotalMeta.textContent = t('room.totalOnline', {
@@ -677,7 +683,7 @@ function renderRoomOccupancy() {
   }
 
   if (roomChipReconciler) roomChipReconciler.render(chipRooms, activeRoomId);
-  hudSession?.renderHudRoomSwitcher?.();
+  hudSession?.renderHudRoomSwitcher?.({ announce });
 }
 
 function shouldPollRoomOccupancy() {
@@ -1506,11 +1512,12 @@ get('join-form').addEventListener('submit', async (event) => {
       input: visitorName,
       errorEl: visitorNameError,
       message: t('arrival.nameRequired'),
+      announcer,
     });
     visitorName.focus();
     return;
   }
-  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
+  setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
   if (roomSlugInput?.value.trim()) {
     if (!applyCustomRoomSlug()) {
       if (roomSwitcher) roomSwitcher.open = true;
@@ -1547,7 +1554,7 @@ get('join-form').addEventListener('submit', async (event) => {
 
 visitorName.addEventListener('input', () => {
   if ((visitorNameError && !visitorNameError.hidden) || visitorName.hasAttribute('aria-invalid')) {
-    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null });
+    setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
   }
 });
 
@@ -1790,6 +1797,7 @@ function applyCustomRoomSlug() {
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
+      announcer,
     });
     return false;
   }
@@ -1801,7 +1809,12 @@ function applyCustomRoomSlug() {
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
 roomSlugInput.addEventListener('input', () => {
   if (!roomSlugError.hidden || roomSlugInput.hasAttribute('aria-invalid')) {
-    setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null });
+    setRoomSlugErrorState({
+      input: roomSlugInput,
+      errorEl: roomSlugError,
+      message: null,
+      announcer,
+    });
   }
 });
 roomSlugInput.addEventListener('keydown', (event) => {

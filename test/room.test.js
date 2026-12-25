@@ -931,6 +931,7 @@ test('one IP cannot claim all 24 slots and rejected joins close the socket after
   // Invalid name returns error packet and closes with 1008.
   const badNameSocket = await openRaw(origin);
   const badNameError = await expectRejectedJoin(badNameSocket, '   ', 1008);
+  assert.equal(badNameError.code, 'invalid_name');
   assert.match(badNameError.message, /name/i);
 
   // One IP can claim at most 4 player slots; a 5th join receives error and closes with 1013.
@@ -938,6 +939,7 @@ test('one IP cannot claim all 24 slots and rejected joins close the socket after
   for (let i = 0; i < 4; i++) players.push(await connect(origin, `Visitor-${i + 1}`));
   const fifth = await openRaw(origin);
   const perIpError = await expectRejectedJoin(fifth, 'Visitor-5', 1013);
+  assert.equal(perIpError.code, 'ip_connection_limit');
   assert.match(perIpError.message, /too many/i);
 
   for (const p of players) p.wire.terminate();
@@ -965,7 +967,45 @@ test('room-full join delivers an error packet and closes the rejected socket whe
     headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.99' },
   });
   const fullError = await expectRejectedJoin(extra, 'Visitor-25', 1013);
+  assert.equal(fullError.code, 'district_full');
   assert.match(fullError.message, /full/i);
+
+  for (const p of joined) p.wire.terminate();
+});
+
+test('custom room at capacity rejects the 25th visitor with room_full code and closes with 1013', async (t) => {
+  const front = new URL('https://district.example:8443');
+  const { origin } = await start(t, 0, front, { maxRooms: 4 });
+  const joined = [];
+
+  for (let i = 0; i < 24; i++) {
+    const ip = `203.0.113.${10 + Math.floor(i / 4)}`;
+    joined.push(
+      await connect(
+        origin,
+        `Fiesta-${i + 1}`,
+        {
+          origin: front.origin,
+          headers: { Host: front.host, 'X-Forwarded-For': ip },
+        },
+        undefined,
+        undefined,
+        'fiesta',
+      ),
+    );
+  }
+
+  const extra = await openRaw(
+    origin,
+    {
+      origin: front.origin,
+      headers: { Host: front.host, 'X-Forwarded-For': '203.0.113.99' },
+    },
+    'fiesta',
+  );
+  const fullError = await expectRejectedJoin(extra, 'Fiesta-25', 1013);
+  assert.equal(fullError.code, 'room_full');
+  assert.match(fullError.message, /this room is full/i);
 
   for (const p of joined) p.wire.terminate();
 });
@@ -2349,6 +2389,7 @@ test('empty custom and overflow rooms are reclaimed after resumeSessions expire 
   // Attempting to create a 3rd room exceeds maxRooms=2 and rejects with 1013.
   const thirdSocket = await openRaw(origin, {}, 'third-room');
   const limitErr = await expectRejectedJoin(thirdSocket, 'BlockedGuest', 1013);
+  assert.equal(limitErr.code, 'district_full');
   assert.match(limitErr.message, /full/i);
 
   // Disconnect unexpectedly: room stays alive while resumeSession is active.
@@ -2641,6 +2682,7 @@ test('per-IP join rate limiter rejects rapid join bursts with 1013, recovers aft
   // 5th immediate join from the same IP is rate-limited with 1013 and an error packet.
   const throttled = await openRaw(origin, ipHeaders('203.0.113.50'));
   const rateErr = await expectRejectedJoin(throttled, 'Burst-5', 1013);
+  assert.equal(rateErr.code, 'join_rate_limited');
   assert.match(rateErr.message, /too many join/i);
 
   // Another IP is unaffected and can join immediately.
@@ -2762,7 +2804,7 @@ test('40 sequential connect-join-drop cycles from one IP are rate-limited and re
       await closed;
     } else {
       assert.equal(outcome.code, 1013);
-      assert.ok(inbox.some((m) => m.type === 'error'));
+      assert.ok(inbox.some((m) => m.type === 'error' && m.code === 'join_rate_limited'));
       rejectedCount += 1;
     }
   }

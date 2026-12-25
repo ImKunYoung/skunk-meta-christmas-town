@@ -92,7 +92,7 @@ function makeCompliantState() {
           {
             type: 'required_status_checks',
             parameters: {
-              strict_required_status_checks_policy: false,
+              strict_required_status_checks_policy: true,
               do_not_enforce_on_create: false,
               required_status_checks: [{ context: 'ci-gate', integration_id: 15368 }],
             },
@@ -324,6 +324,7 @@ test('dry-run previews updates for drifted ruleset 30276954 and null oci-product
       /\[DRY-RUN\] PUT repos\/ImKunYoung\/skunk-meta-christmas-town\/rulesets\/30276954/,
     );
     assert.match(res.stdout, /"context": "ci-gate"/);
+    assert.match(res.stdout, /"strict_required_status_checks_policy": true/);
     assert.match(
       res.stdout,
       /\[DRY-RUN\] PUT repos\/ImKunYoung\/skunk-meta-christmas-town\/environments\/oci-production/,
@@ -362,6 +363,7 @@ test('updates ruleset 30276954 in place, locks oci-production to main, and passe
     assert.equal(writes[0].endpoint, `repos/${REPO}/rulesets/30276954`);
     assert.deepEqual(writes[0].body.bypass_actors, []);
     assert.equal(writes[0].body.rules[2].parameters.required_approving_review_count, 0);
+    assert.equal(writes[0].body.rules[3].parameters.strict_required_status_checks_policy, true);
     assert.deepEqual(writes[0].body.rules[3].parameters.required_status_checks, [
       { context: 'ci-gate', integration_id: 15368 },
     ]);
@@ -461,6 +463,7 @@ test('creates a new ruleset via POST when no matching branch ruleset exists', as
     );
     assert.ok(postRuleset, 'Expected POST to create new ruleset');
     assert.equal(postRuleset.body.name, 'protect-main');
+    assert.equal(postRuleset.body.rules[3].parameters.strict_required_status_checks_policy, true);
     assert.deepEqual(postRuleset.body.rules[3].parameters.required_status_checks, [
       { context: 'ci-gate', integration_id: 15368 },
     ]);
@@ -493,6 +496,49 @@ test('supports opt-in admin bypass, required approvals, strict checks, and envir
     assert.match(res.stdout, /"id": 12345/);
     assert.match(res.stdout, /"can_admins_bypass": false/);
     assert.match(res.stdout, /"prevent_self_review": true/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('supports --no-strict-status-checks opt-out and forwards REQUIRE_STRICT_STATUS_CHECKS=false to verification', async () => {
+  const harness = await createHarness(makeDriftedState());
+  try {
+    const dryRun = await harness.run(['--dry-run', '--no-strict-status-checks']);
+    assert.equal(dryRun.code, 0, dryRun.stderr);
+    assert.match(dryRun.stdout, /"strict_required_status_checks_policy": false/);
+
+    const live = await harness.run(['--no-strict-status-checks']);
+    assert.equal(live.code, 0, live.stderr);
+    assert.match(live.stdout, /All GitHub protections verified/);
+
+    const finalState = await harness.getState();
+    assert.equal(
+      finalState.rulesets[0].rules[3].parameters.strict_required_status_checks_policy,
+      false,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('reconciles non-strict ruleset drift back to strict_required_status_checks_policy=true by default', async () => {
+  const state = makeCompliantState();
+  state.rulesets[0].rules[3].parameters.strict_required_status_checks_policy = false;
+
+  const harness = await createHarness(state);
+  try {
+    const res = await harness.run();
+    assert.equal(res.code, 0, res.stderr);
+    assert.match(res.stdout, /Strict required status checks policy/);
+    assert.match(res.stdout, /All GitHub protections verified/);
+
+    const calls = await harness.getCalls();
+    const putRuleset = calls.find(
+      (c) => c.method === 'PUT' && c.endpoint === `repos/${REPO}/rulesets/30276954`,
+    );
+    assert.ok(putRuleset, 'Expected PUT to enable strict_required_status_checks_policy');
+    assert.equal(putRuleset.body.rules[3].parameters.strict_required_status_checks_policy, true);
   } finally {
     await harness.cleanup();
   }
