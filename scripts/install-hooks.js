@@ -1,5 +1,6 @@
 import { execFileSync as defaultExecFileSync } from 'node:child_process';
 import { existsSync as defaultExistsSync } from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function isCiEnvironment(env) {
@@ -48,7 +49,14 @@ export function installHooks({
     return false;
   }
 
-  execFileSync('lefthook', ['install'], {
+  const localLefthook = path.join(
+    'node_modules',
+    '.bin',
+    platform === 'win32' ? 'lefthook.cmd' : 'lefthook',
+  );
+  const lefthookCommand = existsSync(localLefthook) ? localLefthook : 'lefthook';
+
+  execFileSync(lefthookCommand, ['install'], {
     stdio: 'inherit',
     shell: platform === 'win32',
   });
