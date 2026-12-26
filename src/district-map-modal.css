@@ -398,8 +398,9 @@
   bottom: 12px;
   max-width: calc(100% - 24px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 8px 14px;
   padding: 11px 14px;
   border-radius: 12px;
   background: #241c2cfa;
@@ -569,7 +570,7 @@
   flex: 0 1 auto;
   padding: 7px 13px;
   border-radius: 8px;
-  border: 1px solid #e9b28655;
+  border: 1px solid var(--control-border);
   background: #2f2737;
   color: #ffebd2;
   font-size: 12px;
@@ -583,6 +584,14 @@
   background: #3c3148;
   border-color: #ffcf87;
   color: #fff5e2;
+}
+.map-detail-copy-status {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #ffc174;
+  overflow-wrap: anywhere;
 }
 .map-waypoint-btn {
   flex: 0 1 auto;

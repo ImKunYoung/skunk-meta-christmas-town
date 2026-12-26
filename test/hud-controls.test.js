@@ -4531,3 +4531,108 @@ test('overlay manager supports triggerSelector exclusion, mutual exclusion, Esca
 
   manager.destroy();
 });
+
+test('copyTextToClipboard restores connected focus after fallback copy and skips detached elements', async () => {
+  const { copyTextToClipboard } = await import('../src/diagnostics.js');
+
+  const events = [];
+  const createProbeDoc = (activeElement, { execThrows = false } = {}) => {
+    const doc = {
+      activeElement,
+      body: {
+        append(node) {
+          events.push(`append:${node.tag}`);
+        },
+      },
+      createElement(tag) {
+        const node = {
+          tag,
+          value: '',
+          style: { cssText: '' },
+          setAttribute() {},
+          select() {
+            events.push('select');
+            doc.activeElement = node;
+          },
+          remove() {
+            events.push('remove');
+            if (doc.activeElement === node) doc.activeElement = doc.body;
+          },
+        };
+        return node;
+      },
+      execCommand(cmd) {
+        events.push(`exec:${cmd}`);
+        if (execThrows) throw new Error('execCommand blocked');
+        return true;
+      },
+    };
+    return doc;
+  };
+
+  // 1. Connected trigger regains focus with preventScroll after probe removal
+  const focusCalls = [];
+  const connectedBtn = {
+    isConnected: true,
+    focus(opts) {
+      events.push('restore-focus');
+      focusCalls.push(opts);
+    },
+  };
+  const doc1 = createProbeDoc(connectedBtn);
+  const copied1 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc1,
+    nav: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error('denied');
+        },
+      },
+    },
+  });
+  assert.equal(copied1, true);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove', 'restore-focus']);
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+
+  // 2. Focus is still restored even if execCommand throws
+  events.length = 0;
+  focusCalls.length = 0;
+  const doc2 = createProbeDoc(connectedBtn, { execThrows: true });
+  const copied2 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc2,
+    nav: null,
+  });
+  assert.equal(copied2, false);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove', 'restore-focus']);
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+
+  // 3. Detached trigger (isConnected === false) is not focused
+  events.length = 0;
+  let detachedFocused = false;
+  const detachedBtn = {
+    isConnected: false,
+    focus() {
+      detachedFocused = true;
+    },
+  };
+  const doc3 = createProbeDoc(detachedBtn);
+  const copied3 = await copyTextToClipboard('https://example.test/?landmark=plaza', {
+    doc: doc3,
+    nav: null,
+  });
+  assert.equal(copied3, true);
+  assert.equal(detachedFocused, false);
+  assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove']);
+
+  // 4. hud-session uses shared copyTextToClipboard and disables toast for inline modal copy
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSessionSrc,
+    /import \{ copyTextToClipboard, formatViewportString \} from '\.\/diagnostics\.js';/,
+  );
+  assert.doesNotMatch(hudSessionSrc, /async function copyTextToClipboard\(/);
+  assert.match(
+    hudSessionSrc,
+    /onCopyLandmarkLink:\s*\(target\)\s*=>\s*copyLandmarkLink\(target,\s*\{\s*showFeedbackToast:\s*false\s*\}\)/,
+  );
+});

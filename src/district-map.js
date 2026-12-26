@@ -213,6 +213,7 @@ export function createDistrictMap({
   const detailFollowBtn = get('map-detail-follow');
   const detailWarpBtn = get('map-detail-warp');
   const detailCopyLinkBtn = get('map-detail-copy-link');
+  const detailCopyStatus = get('map-detail-copy-status');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -1172,6 +1173,33 @@ export function createDistrictMap({
     syncDetailCardOffset({ forceMeasure: true });
   }
 
+  let copyStatusRequestId = 0;
+
+  function formatCopyStatusResult(result, pinTitle) {
+    if (!result || typeof result !== 'object') return '';
+    if (typeof result.statusText === 'string' && result.statusText.trim()) {
+      return result.statusText.trim();
+    }
+    if (result.copied) {
+      return `${t('toast.landmarkCopiedTitle')} — ${t('toast.landmarkCopiedDetail', { name: pinTitle })}`;
+    }
+    if (typeof result.url === 'string' && result.url.trim()) {
+      return `${t('toast.landmarkCopyFallbackTitle')}: ${result.url.trim()}`;
+    }
+    return t('toast.landmarkCopyFallbackTitle');
+  }
+
+  function clearDetailCopyStatus({ measure = false } = {}) {
+    copyStatusRequestId += 1;
+    if (!detailCopyStatus) return;
+    const wasVisible = !detailCopyStatus.hidden || detailCopyStatus.textContent !== '';
+    setTextIfChanged(detailCopyStatus, '');
+    detailCopyStatus.hidden = true;
+    if (measure && wasVisible) {
+      syncDetailCardOffset({ forceMeasure: true });
+    }
+  }
+
   function dismissDetailCard({ restoreFocus = true } = {}) {
     const active = document.activeElement;
     const shouldRestore =
@@ -1179,6 +1207,7 @@ export function createDistrictMap({
     const opener = detailReturnFocusTo;
     selectedPin = null;
     detailReturnFocusTo = null;
+    clearDetailCopyStatus();
     updatePinStates();
     renderDetailCard();
     for (const entry of journalItemEls.values()) {
@@ -1203,6 +1232,7 @@ export function createDistrictMap({
       }
     }
     selectedPin = pin;
+    clearDetailCopyStatus();
     if (center) focusCoordinates(pin.x, pin.north, Math.max(zoom, 2.3));
     updatePinStates();
     renderDetailCard();
@@ -2279,6 +2309,7 @@ export function createDistrictMap({
 
   function refreshLocale() {
     localeRevision += 1;
+    clearDetailCopyStatus({ measure: !modal.hidden && Boolean(selectedPin) });
     if (!districtInitialized) {
       syncVisitors();
       return;
@@ -2355,6 +2386,7 @@ export function createDistrictMap({
       focusVisitorId && !isBlocked(focusVisitorId) ? getOthers().get(focusVisitorId) : null;
     const targetTab = focusTarget ? 'visitors' : (tab ?? activeTab);
     syncTabUI(targetTab);
+    clearDetailCopyStatus();
     syncSelf();
     syncVisitors({ renderSidebar: !focusTarget });
     syncProgress();
@@ -2380,6 +2412,7 @@ export function createDistrictMap({
       mapSearchController.cancel();
     }
     cancelScheduledViewBox();
+    clearDetailCopyStatus();
     panDrag = null;
     cachedMapRect = null;
     cachedSvgRect = null;
@@ -2568,9 +2601,30 @@ export function createDistrictMap({
     }
   });
 
-  detailCopyLinkBtn?.addEventListener('click', () => {
+  detailCopyLinkBtn?.addEventListener('click', async () => {
     if (selectedPin?.kind !== 'spot') return;
-    onCopyLandmarkLink?.({ spotId: selectedPin.id, title: selectedPin.title });
+    const spotId = selectedPin.id;
+    const title = selectedPin.title;
+    const requestId = ++copyStatusRequestId;
+    let result;
+    try {
+      result = await onCopyLandmarkLink?.({ spotId, title });
+    } catch {
+      return;
+    }
+    if (
+      requestId !== copyStatusRequestId ||
+      modal.hidden ||
+      selectedPin?.kind !== 'spot' ||
+      selectedPin.id !== spotId
+    ) {
+      return;
+    }
+    const statusText = formatCopyStatusResult(result, title);
+    if (!detailCopyStatus || !statusText) return;
+    setTextIfChanged(detailCopyStatus, statusText);
+    detailCopyStatus.hidden = false;
+    syncDetailCardOffset({ forceMeasure: true });
   });
 
   detailWaypointBtn.addEventListener('click', () => {

@@ -100,6 +100,7 @@ export async function copyTextToClipboard(
   if (!doc?.createElement || !doc.body) {
     return false;
   }
+  const previousFocus = doc.activeElement ?? null;
   const probe = doc.createElement('textarea');
   probe.value = content;
   probe.setAttribute?.('readonly', '');
@@ -114,6 +115,19 @@ export async function copyTextToClipboard(
     return false;
   } finally {
     probe.remove?.();
+    if (
+      previousFocus &&
+      previousFocus !== probe &&
+      previousFocus !== doc.body &&
+      previousFocus.isConnected !== false &&
+      typeof previousFocus.focus === 'function'
+    ) {
+      try {
+        previousFocus.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus restoration errors on detached or non-focusable elements.
+      }
+    }
   }
 }
 
