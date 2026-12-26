@@ -11,18 +11,21 @@ export const GRAPHICS_PRESETS = Object.freeze({
     pixelRatioCap: 0.75,
     bloom: false,
     particleDensity: 0.25,
+    drawDistance: 550,
   }),
   medium: Object.freeze({
     preset: 'medium',
     pixelRatioCap: 1.0,
     bloom: true,
     particleDensity: 0.5,
+    drawDistance: 850,
   }),
   high: Object.freeze({
     preset: 'high',
     pixelRatioCap: 1.4,
     bloom: true,
     particleDensity: 1.0,
+    drawDistance: 1400,
   }),
 });
 
@@ -52,6 +55,7 @@ export function resolveGraphicsSettings({ preset, bloom } = {}) {
     preset: tier.preset,
     pixelRatioCap: tier.pixelRatioCap,
     particleDensity: tier.particleDensity,
+    drawDistance: tier.drawDistance,
     bloom: parseGraphicsBloom(bloom, tier.preset),
   };
 }

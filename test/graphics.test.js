@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fountains as fountainDefs } from '../shared/navigation.js';
 import {
@@ -19,7 +20,7 @@ import {
   createWonderlandFireflies,
 } from '../src/particles.js';
 
-test('graphics presets define expected DPR caps, default bloom flags, and particle density multipliers', () => {
+test('graphics presets define expected DPR caps, default bloom flags, particle density multipliers, and draw distances', () => {
   assert.equal(DEFAULT_GRAPHICS_PRESET, 'high');
   assert.deepEqual(GRAPHICS_STORAGE_KEYS, {
     preset: 'coco.graphicsPreset',
@@ -31,22 +32,28 @@ test('graphics presets define expected DPR caps, default bloom flags, and partic
     pixelRatioCap: 0.75,
     bloom: false,
     particleDensity: 0.25,
+    drawDistance: 550,
   });
   assert.deepEqual(getGraphicsPreset('medium'), {
     preset: 'medium',
     pixelRatioCap: 1.0,
     bloom: true,
     particleDensity: 0.5,
+    drawDistance: 850,
   });
   assert.deepEqual(getGraphicsPreset('high'), {
     preset: 'high',
     pixelRatioCap: 1.4,
     bloom: true,
     particleDensity: 1.0,
+    drawDistance: 1400,
   });
   assert.equal(GRAPHICS_PRESETS.low.pixelRatioCap, 0.75);
   assert.equal(GRAPHICS_PRESETS.medium.pixelRatioCap, 1.0);
   assert.equal(GRAPHICS_PRESETS.high.pixelRatioCap, 1.4);
+  assert.equal(GRAPHICS_PRESETS.low.drawDistance, 550);
+  assert.equal(GRAPHICS_PRESETS.medium.drawDistance, 850);
+  assert.equal(GRAPHICS_PRESETS.high.drawDistance, 1400);
 });
 
 test('parsers fall back to high and preset default bloom when values are missing or invalid', () => {
@@ -73,18 +80,21 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     preset: 'low',
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
+    drawDistance: 550,
     bloom: true,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'high', bloom: false }), {
     preset: 'high',
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
+    drawDistance: 1400,
     bloom: false,
   });
   assert.deepEqual(resolveGraphicsSettings({ preset: 'invalid', bloom: 'nope' }), {
     preset: 'high',
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
+    drawDistance: 1400,
     bloom: true,
   });
 
@@ -98,6 +108,7 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     preset: 'high',
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
+    drawDistance: 1400,
     bloom: true,
   });
 
@@ -108,6 +119,7 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     preset: 'medium',
     pixelRatioCap: 1.0,
     particleDensity: 0.5,
+    drawDistance: 850,
     bloom: false,
   });
 
@@ -115,12 +127,14 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     preset: 'high',
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
+    drawDistance: 1400,
     bloom: true,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, null), {
     preset: 'low',
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
+    drawDistance: 550,
     bloom: true,
   });
 
@@ -136,12 +150,14 @@ test('resolveGraphicsSettings, loadGraphicsSettings, and saveGraphicsSettings su
     preset: 'high',
     pixelRatioCap: 1.4,
     particleDensity: 1.0,
+    drawDistance: 1400,
     bloom: true,
   });
   assert.deepEqual(saveGraphicsSettings({ preset: 'low', bloom: true }, throwingStorage), {
     preset: 'low',
     pixelRatioCap: 0.75,
     particleDensity: 0.25,
+    drawDistance: 550,
     bloom: true,
   });
 });
@@ -243,5 +259,28 @@ test('fountainSparkles distributes active particles across all fountains on Low 
     activeFountains.size,
     fountainDefs.length,
     'every fountain should retain visible sparkles on Low preset',
+  );
+});
+
+test('createWorld initializes camera.far from graphics.drawDistance and updates it in setGraphicsQuality', () => {
+  const worldSource = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+  const createWorldStart = worldSource.indexOf('export function createWorld(');
+  assert.ok(createWorldStart !== -1, 'expected createWorld in src/world.js');
+  const createWorldBody = worldSource.slice(createWorldStart);
+
+  assert.match(
+    createWorldBody,
+    /const camera = new THREE\.PerspectiveCamera\(VISTA_FOV,\s*1,\s*0\.085,\s*graphics\.drawDistance\);/,
+    'createWorld must initialize PerspectiveCamera far plane from graphics.drawDistance',
+  );
+
+  const setQualityMatch = createWorldBody.match(
+    /setGraphicsQuality\(next = \{\}\)\s*\{[\s\S]*?\n {4}\},/,
+  );
+  assert.ok(setQualityMatch, 'expected setGraphicsQuality() in createWorld');
+  assert.match(
+    setQualityMatch[0],
+    /camera\.far\s*=\s*graphics\.drawDistance;[\s\S]*?camera\.updateProjectionMatrix\(\);/,
+    'setGraphicsQuality() must update camera.far and call camera.updateProjectionMatrix()',
   );
 });
