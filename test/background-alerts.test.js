@@ -278,6 +278,51 @@ test('desktop alerts never auto-request permission, request only on click, persi
   assert.equal(unsupRes.announceKey, 'hud.desktopAlertsUnsupported');
 });
 
+test('toggleDesktopAlerts treats rejected or throwing requestPermission() as dismissed and resets in-flight lock', async () => {
+  setLocale('en');
+  const h = createHarness({ permission: 'default', requestPermissionResult: 'granted' });
+  const originalRequestPermission = h.win.Notification.requestPermission;
+  let rejectedCalls = 0;
+
+  // Rejected promise falls back to dismissed state and resets permissionRequestInFlight
+  h.win.Notification.requestPermission = async () => {
+    rejectedCalls += 1;
+    throw new Error('permission prompt failed');
+  };
+  const rejectedRes = await h.controller.toggleDesktopAlerts();
+  assert.equal(rejectedCalls, 1);
+  assert.equal(rejectedRes.enabled, false);
+  assert.equal(rejectedRes.state, 'off');
+  assert.equal(rejectedRes.statusKey, 'hud.desktopAlertsDismissed');
+  assert.equal(rejectedRes.tone, 'warning');
+  assert.equal(rejectedRes.announceKey, 'hud.desktopAlertsDismissed');
+  assert.equal(h.storage.get('coco.desktopAlerts'), 'off');
+
+  // Synchronous throw also falls back to dismissed state and resets permissionRequestInFlight
+  let syncThrowCalls = 0;
+  h.win.Notification.requestPermission = () => {
+    syncThrowCalls += 1;
+    throw new Error('sync permission error');
+  };
+  const syncThrowRes = await h.controller.toggleDesktopAlerts();
+  assert.equal(syncThrowCalls, 1);
+  assert.equal(syncThrowRes.enabled, false);
+  assert.equal(syncThrowRes.state, 'off');
+  assert.equal(syncThrowRes.statusKey, 'hud.desktopAlertsDismissed');
+  assert.equal(syncThrowRes.tone, 'warning');
+  assert.equal(syncThrowRes.announceKey, 'hud.desktopAlertsDismissed');
+  assert.equal(h.storage.get('coco.desktopAlerts'), 'off');
+
+  // Subsequent toggle succeeds, confirming permissionRequestInFlight was cleared
+  h.win.Notification.requestPermission = originalRequestPermission;
+  const retryRes = await h.controller.toggleDesktopAlerts();
+  assert.equal(h.getPermissionRequests(), 1);
+  assert.equal(retryRes.enabled, true);
+  assert.equal(retryRes.state, 'on');
+  assert.equal(retryRes.announceKey, 'hud.desktopAlertsEnabledAnnounce');
+  assert.equal(h.storage.get('coco.desktopAlerts'), 'on');
+});
+
 test('desktop notifications emit tagged alerts when hidden+enabled+granted, respect quietMode/chatAlertsEnabled/blockedPeers, and focus+act on click', () => {
   setLocale('en');
   const h = createHarness({ permission: 'granted', initialSaved: 'on', hidden: true });

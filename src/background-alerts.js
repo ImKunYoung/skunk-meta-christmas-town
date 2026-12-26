@@ -270,18 +270,11 @@ export function createBackgroundAlertController({
     try {
       let result = 'default';
       if (typeof api.requestPermission === 'function') {
-        result = await new Promise((resolve) => {
-          try {
-            const maybePromise = api.requestPermission((legacyResult) => {
-              resolve(legacyResult);
-            });
-            if (maybePromise && typeof maybePromise.then === 'function') {
-              maybePromise.then(resolve, () => resolve('default'));
-            }
-          } catch {
-            resolve('default');
-          }
-        });
+        try {
+          result = await api.requestPermission();
+        } catch {
+          result = 'default';
+        }
       }
       if (result === 'granted') {
         lastStatusKind = null;
