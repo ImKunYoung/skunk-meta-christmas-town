@@ -308,6 +308,7 @@ export const MESSAGES_EN_HUD = {
   'camera.zoomDistance': 'Camera zoom {meters} m',
   'touch.ariaLabel': 'Touch navigation controls',
   'touch.modeTapPad': 'Tap pad',
+  'touch.modeJoystick': 'Joystick',
   'touch.pttHold': 'Hold to talk',
   'touch.pttLive': 'Talking',
   'touch.hintHtml': 'Push farther to run<br />Drag the scene to look',

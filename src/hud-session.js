@@ -3203,6 +3203,7 @@ export function createHudSession(bridge) {
   overlayManager.register('nav-pad', {
     element: navPad,
     trigger: navPadToggle,
+    triggers: [navPadToggle, touchModeToggle, chatToggle],
     fallbackTrigger: audioSettingsSummary,
     isOpen: () => !navPad.hidden,
     open: (options) => {
@@ -5359,6 +5360,10 @@ export function createHudSession(bridge) {
     chatToggle.setAttribute('aria-expanded', String(isOpen));
     chatToggle.setAttribute('aria-label', isOpen ? t('chat.hide') : t('chat.show'));
     if (isOpen) {
+      if (coarsePointer.matches || window.innerHeight < 920) {
+        releaseStick();
+        overlayManager.close('nav-pad', { reason: 'programmatic', restoreFocus: false });
+      }
       resetUnread();
       renderChatScope();
       if (scrolledUpUnreadCount === 0) {
@@ -5381,7 +5386,7 @@ export function createHudSession(bridge) {
     syncToggleButton(touchModeToggle, {
       pressed: usingPad,
       state: usingPad ? 'on' : 'off',
-      label: t('touch.modeTapPad'),
+      label: usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad'),
       ariaLabel: null,
     });
   }

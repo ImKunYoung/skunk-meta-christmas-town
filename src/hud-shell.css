@@ -4769,6 +4769,11 @@ html[lang="ko"] .route-waypoint {
     min-height: 0;
   }
 }
+@media (pointer: coarse) and (max-height: 680px) {
+  #hud[data-touch-mode="pad"] #route-card {
+    display: none;
+  }
+}
 @media (pointer: coarse) and (max-width: 520px) {
   #hud {
     --touch-inset: 10px;
