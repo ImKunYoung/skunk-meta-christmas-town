@@ -803,3 +803,164 @@ test('offline chat outbox queues up to 5 messages with live retry countdown and 
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('photo mode clears pre-existing interactive toast and keeps entry toast, capture toast, and connection banner visible', async (t) => {
+  let server = await startCityServer(0);
+  const browser = await launchBrowser({ noSandbox: true, fakeMediaDevice: true });
+  let peerWs = null;
+  t.after(async () => {
+    try {
+      peerWs?.close();
+    } catch {}
+    await browser.close();
+    await server?.stop().catch(() => {});
+  });
+
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 0.5,
+  });
+  const page = await context.newPage();
+  await throttleAnimationFrames(page);
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Clara',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
+
+  // Connect a peer who raises their hand to trigger a persistent interactive toast (#event-toast.has-action).
+  const peer = await connectWsVisitor(server.origin, 'Mateo');
+  peerWs = peer.ws;
+  peerWs.on('error', () => {});
+  peerWs.send(JSON.stringify({ type: 'raise_hand', raised: true }));
+
+  await page.waitForFunction(
+    () => {
+      const toast = document.querySelector('#event-toast');
+      return Boolean(
+        toast &&
+          !toast.hidden &&
+          toast.classList.contains('has-action') &&
+          toast.textContent?.includes('Mateo'),
+      );
+    },
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+
+  // Enter Photo Mode via keyboard activation on #settings-photo-toggle so focus lands on #photo-shutter.
+  await page.locator('#audio-settings > summary').dispatchEvent('click');
+  await page.locator('#settings-photo-toggle').waitFor({ state: 'visible', timeout: 10_000 });
+  await page.locator('#settings-photo-toggle').focus();
+  await page.keyboard.press('Enter');
+
+  await page.locator('#photo-bar').waitFor({ state: 'visible', timeout: 15_000 });
+
+  // Entry toast must be visible (not blocked by the pre-existing interactive toast),
+  // focus must remain on #photo-shutter, non-essential .hud-stack children must be hidden,
+  // and .hud-stack must have pointer-events: none.
+  const entryState = await page.waitForFunction(
+    () => {
+      const toast = document.querySelector('#event-toast');
+      const hudStack = document.querySelector('#hud-stack');
+      const loc = document.querySelector('#hud-stack .location');
+      if (!document.body.classList.contains('photo-mode')) return false;
+      if (!toast || toast.hidden || toast.classList.contains('has-action')) return false;
+      const toastStyle = getComputedStyle(toast);
+      if (toastStyle.display === 'none' || toastStyle.visibility === 'hidden') return false;
+      const toastRect = toast.getBoundingClientRect();
+      if (toastRect.width <= 0 || toastRect.height <= 0) return false;
+      return {
+        toastText: toast.textContent ?? '',
+        activeId: document.activeElement?.id ?? '',
+        hudStackPointerEvents: hudStack ? getComputedStyle(hudStack).pointerEvents : '',
+        locationDisplay: loc ? getComputedStyle(loc).display : '',
+      };
+    },
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+  const entryInfo = await entryState.jsonValue();
+  assert.match(entryInfo.toastText, /Photo Mode/i);
+  assert.equal(entryInfo.activeId, 'photo-shutter');
+  assert.equal(entryInfo.hudStackPointerEvents, 'none');
+  assert.equal(entryInfo.locationDisplay, 'none');
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/photo-mode-entry-toast.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Trigger photo capture and verify capture confirmation toast is visible in #event-toast.
+  await clickFast(page.locator('#photo-shutter'));
+  const captureState = await page.waitForFunction(
+    () => {
+      const toast = document.querySelector('#event-toast');
+      if (!toast || toast.hidden) return false;
+      const style = getComputedStyle(toast);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = toast.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const text = toast.textContent ?? '';
+      return /saved|photo/i.test(text) && !/Photo Mode\s*—/i.test(text) ? text : false;
+    },
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+  const captureText = await captureState.jsonValue();
+  assert.match(captureText, /saved|photo/i);
+
+  // Stop the server while in Photo Mode and verify #connection-banner is visible and interactive.
+  await server.stop();
+  server = null;
+
+  const disconnectHandle = await page.waitForFunction(
+    () => {
+      const banner = document.querySelector('#connection-banner');
+      const retry = document.querySelector('#retry-connect');
+      const ret = document.querySelector('#return-arrival');
+      const hudStack = document.querySelector('#hud-stack');
+      if (!banner || banner.hidden) return false;
+      const bannerStyle = getComputedStyle(banner);
+      if (bannerStyle.display === 'none' || bannerStyle.visibility === 'hidden') return false;
+      const bannerRect = banner.getBoundingClientRect();
+      if (bannerRect.width <= 0 || bannerRect.height <= 0) return false;
+      return {
+        bannerDisplay: bannerStyle.display,
+        bannerPointerEvents: bannerStyle.pointerEvents,
+        retryPointerEvents: retry ? getComputedStyle(retry).pointerEvents : '',
+        returnPointerEvents: ret ? getComputedStyle(ret).pointerEvents : '',
+        hudStackPointerEvents: hudStack ? getComputedStyle(hudStack).pointerEvents : '',
+      };
+    },
+    null,
+    { polling: 100, timeout: 20_000 },
+  );
+  const disconnectInfo = await disconnectHandle.jsonValue();
+  assert.notEqual(disconnectInfo.bannerDisplay, 'none');
+  assert.equal(disconnectInfo.bannerPointerEvents, 'auto');
+  assert.equal(disconnectInfo.retryPointerEvents, 'auto');
+  assert.equal(disconnectInfo.returnPointerEvents, 'auto');
+  assert.equal(disconnectInfo.hudStackPointerEvents, 'none');
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/photo-mode-disconnect-banner.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});

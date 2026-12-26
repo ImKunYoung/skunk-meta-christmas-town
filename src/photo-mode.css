@@ -1,7 +1,7 @@
 /* Photo Mode */
 body.photo-mode #names,
 body.photo-mode .top-bar,
-body.photo-mode .hud-stack,
+body.photo-mode .hud-stack > :not(#event-toast):not(#connection-banner),
 body.photo-mode .location,
 body.photo-mode .meeting-slide-reader,
 body.photo-mode .wayfinding-pill,
@@ -19,10 +19,12 @@ body.photo-mode .emote-self-badge,
 body.photo-mode:not(.photo-mode-move) .nav-pad,
 body.photo-mode:not(.photo-mode-move) .touch-controls,
 body.photo-mode .help-modal,
-body.photo-mode .solo-welcome-banner,
-body.photo-mode .connection-banner {
+body.photo-mode .solo-welcome-banner {
   /* biome-ignore lint/complexity/noImportantStyles: photo mode must hide all HUD overlays regardless of component display rules */
   display: none !important;
+}
+body.photo-mode .hud-stack {
+  pointer-events: none;
 }
 .photo-bar {
   position: fixed;
