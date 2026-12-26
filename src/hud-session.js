@@ -1835,7 +1835,6 @@ export function createHudSession(bridge) {
     const label = formatRoomName(getActiveRoomId());
     if (hudRoomLabel) hudRoomLabel.textContent = label;
     if (hudRoomPopoverTitle) hudRoomPopoverTitle.textContent = label;
-    hudRoomSummary?.setAttribute('aria-label', t('room.hudTriggerAria', { room: label }));
   }
 
   function loadCharacterShortcutsPref() {

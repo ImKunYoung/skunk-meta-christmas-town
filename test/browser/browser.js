@@ -992,10 +992,10 @@ async function responsiveHud(mode = 'all') {
       await page.locator('#settings-tab-general').click();
       await page.locator('#audio-settings summary').click();
 
-      const chevron = await page.locator('.presence .chevron').boundingBox();
+      const chevron = await page.locator('#hud-room-trigger .hud-room-chevron').boundingBox();
       assert.ok(
         chevron && chevron.width > 0 && chevron.height > 0,
-        'Expected visible .presence .chevron at 390x844',
+        'Expected visible #hud-room-trigger .hud-room-chevron at 390x844',
       );
       await assertNarrowSettingsMenuLabels(page, { touch: false });
 

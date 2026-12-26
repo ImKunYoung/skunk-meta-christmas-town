@@ -531,6 +531,7 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
 
   // Switch to a custom room via the HUD room switcher.
   await clickFast(page.locator('#hud-room-trigger'));
+  await clickFast(page.locator('#room-presence-tab-rooms'));
   await page.locator('#hud-room-slug-input').waitFor({ state: 'visible', timeout: 15_000 });
   await page.evaluate(() => {
     const slugInput = document.querySelector('#hud-room-slug-input');
