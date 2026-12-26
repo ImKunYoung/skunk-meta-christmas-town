@@ -66,3 +66,81 @@ export function closeRoomSocketGracefully(ws, sendLeave = false) {
     ws.close(1000);
   }
 }
+
+export function startEarlyRoomJoin({
+  roomId,
+  name,
+  invite = null,
+  baseHref = window.location.href,
+  WebSocketImpl = WebSocket,
+}) {
+  const connection = openRoomWebSocket(roomId, { baseHref, WebSocketImpl });
+  const openState = connection.OPEN ?? WebSocketImpl.OPEN ?? 1;
+  const payload = invite ? { type: 'join', name, invite } : { type: 'join', name };
+  const bufferedEvents = [];
+  let attached = false;
+  let disposed = false;
+  let joinSent = false;
+
+  const sendJoin = () => {
+    if (disposed || joinSent) return;
+    if (connection.readyState !== openState) return;
+    joinSent = true;
+    connection.send(JSON.stringify(payload));
+  };
+
+  const onOpen = () => {
+    if (disposed) {
+      closeRoomSocketGracefully(connection, false);
+      return;
+    }
+    sendJoin();
+  };
+
+  const onMessage = (event) => {
+    if (disposed || attached) return;
+    bufferedEvents.push({ type: 'message', data: event.data });
+  };
+
+  const onClose = (event) => {
+    if (disposed || attached) return;
+    bufferedEvents.push({ type: 'close', code: event?.code, reason: event?.reason });
+  };
+
+  const detachListeners = () => {
+    connection.removeEventListener?.('open', onOpen);
+    connection.removeEventListener?.('message', onMessage);
+    connection.removeEventListener?.('close', onClose);
+  };
+
+  connection.addEventListener('open', onOpen);
+  connection.addEventListener('message', onMessage);
+  connection.addEventListener('close', onClose);
+
+  if (connection.readyState === openState) {
+    sendJoin();
+  }
+
+  return {
+    connection,
+    attach() {
+      if (attached || disposed) {
+        return { connection, joinSent, bufferedEvents: [] };
+      }
+      attached = true;
+      detachListeners();
+      return {
+        connection,
+        joinSent,
+        bufferedEvents: bufferedEvents.splice(0, bufferedEvents.length),
+      };
+    },
+    dispose() {
+      if (attached || disposed) return;
+      disposed = true;
+      detachListeners();
+      bufferedEvents.length = 0;
+      closeRoomSocketGracefully(connection, false);
+    },
+  };
+}
