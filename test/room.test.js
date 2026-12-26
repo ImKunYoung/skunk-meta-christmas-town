@@ -4713,3 +4713,114 @@ test('pre-encoded room and nearby broadcasts arrive as UTF-8 text frames while v
     client.wire.terminate();
   }
 });
+
+test('spotlight stage podium delivers volume 255 voice room-wide, reverts to proximity off-podium, and respects Quiet Mode, block, and private meeting isolation', async (t) => {
+  const { origin } = await start(t, 0, undefined, {
+    teleportIntervalMs: 50,
+    maxPlayersPerIp: 6,
+    maxConnectionsPerIp: 8,
+  });
+  const speaker = await connect(origin, 'Host');
+  const listenerFar = await connect(origin, 'ListenerFar');
+  const listenerQuiet = await connect(origin, 'ListenerQuiet');
+  const listenerBlocked = await connect(origin, 'ListenerBlocked');
+  const listenerMeeting = await connect(origin, 'ListenerMeeting');
+
+  // Drain initial join messages.
+  await speaker.take('join');
+  await speaker.take('join');
+  await speaker.take('join');
+  await speaker.take('join');
+
+  // Configure listener safety controls and private meeting location.
+  listenerQuiet.send({ type: 'quiet_mode', enabled: true });
+  await speaker.take('quiet_mode');
+
+  listenerBlocked.send({ type: 'block_peer', targetId: speaker.welcome.self.id, blocked: true });
+  await listenerBlocked.take('block_peer');
+
+  listenerMeeting.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await listenerMeeting.take('teleport');
+  await speaker.take('move');
+  await listenerFar.take('move');
+
+  // Speaker teleports directly onto fiesta-concert spotlight podium (x: 118, north: 390, floor: 11.7).
+  speaker.send({ type: 'teleport', targetType: 'spot', spotId: 'fiesta-concert' });
+  const stageArrival = await speaker.take('teleport');
+  assert.equal(stageArrival.spotId, 'fiesta-concert');
+  await listenerFar.take('move');
+
+  // Confirm listenerFar is more than 12 m away and on another floor.
+  const farDist = Math.hypot(
+    stageArrival.x - listenerFar.welcome.self.x,
+    stageArrival.north - listenerFar.welcome.self.north,
+    stageArrival.floor - listenerFar.welcome.self.floor,
+  );
+  assert.ok(farDist > 12, `expected listenerFar > 12 m away, got ${farDist}`);
+  assert.ok(Math.abs(stageArrival.floor - listenerFar.welcome.self.floor) > 2.4);
+
+  // Turn on speaker mic and send a voice frame from the spotlight podium.
+  speaker.send({ type: 'mic', enabled: true });
+  await listenerFar.take('voice');
+  const frameOnStage = Buffer.alloc(VOICE_SAMPLES, 0x6b);
+  speaker.wire.send(frameOnStage);
+
+  // Barrier chat message ensures all eligible binary frames arrived before asserting.
+  speaker.send({ type: 'chat', text: 'spotlight-on-stage' });
+  await listenerFar.take('chat');
+  await listenerQuiet.take('chat');
+  await listenerMeeting.take('chat');
+  await delay(60);
+
+  assert.equal(listenerFar.voiceFrames.length, 1);
+  assert.equal(listenerFar.voiceFrames[0][VOICE_ID_BYTES], 255);
+  assert.equal(
+    listenerQuiet.voiceFrames.length,
+    0,
+    'Quiet Mode listener must receive zero spotlight frames',
+  );
+  assert.equal(
+    listenerBlocked.voiceFrames.length,
+    0,
+    'Blocked listener must receive zero spotlight frames',
+  );
+  assert.equal(
+    listenerMeeting.voiceFrames.length,
+    0,
+    'Private meeting listener must stay isolated from spotlight',
+  );
+
+  // Speaker walks off the 2.5 m podium (to x + 3.0 m, still inside the wider 8.5 m plaza) via valid speed steps.
+  let curX = stageArrival.x;
+  let curN = stageArrival.north;
+  for (let step = 1; step <= 6; step += 1) {
+    const nx = curX + 0.55;
+    await delay(110);
+    speaker.send({ type: 'move', x: nx, north: curN, angle: 0 });
+    const mv = await listenerFar.takeMove(speaker.welcome.self.id);
+    curX = mv.x;
+    curN = mv.north;
+  }
+  const distFromStageCenter = Math.hypot(curX - 118, curN - 390);
+  assert.ok(
+    distFromStageCenter > 2.5 && distFromStageCenter < 8.5,
+    `expected speaker off 2.5 m podium inside 8.5 m plaza, got ${distFromStageCenter}`,
+  );
+
+  // Send another voice frame after stepping off the podium -> far listener must receive 0 new frames.
+  await delay(VOICE_FRAME_MS + 15);
+  speaker.wire.send(Buffer.alloc(VOICE_SAMPLES, 0x7c));
+  await delay(440);
+  speaker.send({ type: 'chat', text: 'spotlight-off-stage' });
+  await listenerFar.take('chat');
+
+  assert.equal(
+    listenerFar.voiceFrames.length,
+    1,
+    'far listener must receive zero frames after speaker steps off spotlight podium',
+  );
+
+  for (const client of [speaker, listenerFar, listenerQuiet, listenerBlocked, listenerMeeting]) {
+    client.wire.terminate();
+  }
+});

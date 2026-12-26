@@ -1,5 +1,9 @@
-import { resolvePrivateVoiceZone } from '../shared/voice.js';
-import { computePeerVoiceRange, DEFAULT_PRIVATE_VOICE_ZONES } from './voice-range.js';
+import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
+import {
+  computePeerVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
+} from './voice-range.js';
 
 export const SPEAKER_HOLD_MS = 600;
 export const DESKTOP_MAX_SPEAKER_CHIPS = 2;
@@ -37,7 +41,9 @@ export function createActiveSpeakerHudController({
   onOpenRoster = () => {},
   t = (key) => key,
   getLocale = () => 'en',
+  localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
   zones = DEFAULT_PRIVATE_VOICE_ZONES,
+  spotlightZones = DEFAULT_SPOTLIGHT_VOICE_ZONES,
   holdMs = SPEAKER_HOLD_MS,
   now = () => Date.now(),
   setTimer = (fn, delay) => setTimeout(fn, delay),
@@ -76,15 +82,22 @@ export function createActiveSpeakerHudController({
   }
 
   function buildSpeakerChip(entry) {
-    const { peer } = entry;
+    const { peer, spotlightZone } = entry;
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'active-speaker-chip target-min reflow-btn';
     btn.dataset.peerId = peer.id;
     const displayName = String(peer.name ?? '');
-    const locateLabel = t('activeSpeakers.locateAria', { name: displayName });
+    const venueName = spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
+    const locateLabel = spotlightZone
+      ? t('activeSpeakers.locateSpotlightAria', { name: displayName, venue: venueName })
+      : t('activeSpeakers.locateAria', { name: displayName });
     btn.setAttribute('aria-label', locateLabel);
     btn.title = locateLabel;
+    if (spotlightZone) {
+      btn.dataset.spotlight = 'true';
+      btn.dataset.spotlightZoneId = spotlightZone.id;
+    }
 
     const dot = doc.createElement('span');
     dot.className = 'active-speaker-dot';
@@ -100,6 +113,12 @@ export function createActiveSpeakerHudController({
     nameEl.textContent = displayName;
 
     btn.append(dot, icon, nameEl);
+    if (spotlightZone) {
+      const stageEl = doc.createElement('span');
+      stageEl.className = 'active-speaker-spotlight';
+      stageEl.textContent = t('activeSpeakers.spotlightTag', { name: venueName });
+      btn.append(stageEl);
+    }
     btn.addEventListener('click', () => {
       onLocateVisitor(peer.id);
     });
@@ -134,7 +153,10 @@ export function createActiveSpeakerHudController({
 
     const locale = getLocale();
     const renderKey = `${locale}|${overflowCount}|${visible
-      .map((entry) => `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}`)
+      .map(
+        (entry) =>
+          `${entry.peer.id}:${entry.peer.name ?? ''}:${entry.peer.color ?? ''}:${entry.spotlightZone?.id ?? ''}`,
+      )
       .join(',')}`;
 
     pill.hidden = false;
@@ -178,6 +200,7 @@ export function createActiveSpeakerHudController({
     const voice = getVoice?.() ?? null;
     const currentNow = now();
     let selfZone;
+    let selfSpotlight;
     let rangeOpts;
 
     const getRange = (peer) => {
@@ -185,16 +208,18 @@ export function createActiveSpeakerHudController({
       if (cached) return cached;
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, zones);
-        rangeOpts = { zones, selfZone };
+        selfSpotlight = resolveSpotlightVoiceZone(self, spotlightZones);
+        rangeOpts = { zones, selfZone, spotlightZones, selfSpotlight };
       }
       return computePeerVoiceRange(self, peer, rangeOpts);
     };
 
-    const isEligibleAudioPeer = (peer) => {
-      if (!peer || peer.id === self.id) return false;
-      if (blockedPeers?.has?.(peer.id)) return false;
-      if (voice?.isPeerMuted?.(peer.id)) return false;
-      return Boolean(getRange(peer).inRange);
+    const getEligibleRange = (peer) => {
+      if (!peer || peer.id === self.id) return null;
+      if (blockedPeers?.has?.(peer.id)) return null;
+      if (voice?.isPeerMuted?.(peer.id)) return null;
+      const range = getRange(peer);
+      return range.inRange ? range : null;
     };
 
     // 1. Update or add actively speaking audible remote peers.
@@ -202,7 +227,7 @@ export function createActiveSpeakerHudController({
       if (!peer || peer.id === self.id) continue;
       const isActivelySpeaking = peer.mic === true && peer.speaking === true;
       if (!isActivelySpeaking) continue;
-      if (!isEligibleAudioPeer(peer)) {
+      if (!getEligibleRange(peer)) {
         tracked.delete(peer.id);
         continue;
       }
@@ -229,16 +254,18 @@ export function createActiveSpeakerHudController({
 
     for (const [id, state] of tracked) {
       const peer = others.get(id);
-      if (!peer || !isEligibleAudioPeer(peer)) {
+      const range = peer ? getEligibleRange(peer) : null;
+      if (!peer || !range) {
         tracked.delete(id);
         continue;
       }
+      const spotlightZone = range.isSpotlight ? range.peerSpotlightZone : null;
 
       const isActivelySpeaking = peer.mic === true && peer.speaking === true;
       if (isActivelySpeaking) {
         state.speaking = true;
         state.holdUntil = null;
-        activeEntries.push({ peer, state });
+        activeEntries.push({ peer, state, spotlightZone });
         continue;
       }
 
@@ -254,7 +281,7 @@ export function createActiveSpeakerHudController({
       if (state.holdUntil < nextExpiryAt) {
         nextExpiryAt = state.holdUntil;
       }
-      activeEntries.push({ peer, state });
+      activeEntries.push({ peer, state, spotlightZone });
     }
 
     scheduleExpiryTimer(nextExpiryAt, currentNow);

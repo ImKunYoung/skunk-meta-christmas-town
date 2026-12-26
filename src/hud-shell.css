@@ -187,6 +187,40 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.spotlight-zone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, 100%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #2b1c0e;
+  border: 1px solid #f7be4f99;
+  box-shadow:
+    0 6px 20px #0b061fb0,
+    0 0 12px #f59e0b38;
+  color: #fff3d1;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.spotlight-zone-badge[hidden] {
+  display: none;
+}
+.spotlight-zone-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #ffbe3d;
+  box-shadow: 0 0 8px #ffbe3dcc;
+}
+.spotlight-zone-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .active-speaker-pill {
   display: inline-flex;
   align-items: center;
@@ -259,6 +293,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.active-speaker-chip[data-spotlight="true"] {
+  background: #2b1c0e;
+  border-color: #f7be4f99;
+  color: #fff3d1;
+}
+.active-speaker-chip[data-spotlight="true"]:hover {
+  background: #3b2713;
+  border-color: #ffd166cc;
+  color: #fff9e8;
+}
+.active-speaker-chip[data-spotlight="true"] .active-speaker-icon {
+  color: #ffbe3d;
+}
+.active-speaker-spotlight {
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 6px;
+  border-left: 1px solid #f7be4f55;
+  color: #ffd98a;
+  font-size: 11px;
+  font-weight: 700;
 }
 .active-speaker-overflow {
   padding: 3px 9px;
@@ -1432,6 +1491,11 @@ html[lang="ko"] .hud-room-note {
   background: #122b24;
   border: 1px solid #45dfa488;
   color: #96f9d2;
+}
+.roster-range-badge[data-spotlight="true"] {
+  background: #2b1c0e;
+  border: 1px solid #f7be4f99;
+  color: #ffe29e;
 }
 .roster-range-badge[data-voice-range="fading"] {
   background: #17272b;

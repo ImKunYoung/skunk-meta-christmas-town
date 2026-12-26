@@ -35,6 +35,8 @@ export const MESSAGES_KO_HUD = {
   'hud.mic': '마이크',
   'activeSpeakers.regionAria': '현재 말하는 방문자',
   'activeSpeakers.locateAria': '{name} 말하는 중, 위치 찾기',
+  'activeSpeakers.locateSpotlightAria': '{name} {venue} 무대 스포트라이트에서 말하는 중, 위치 찾기',
+  'activeSpeakers.spotlightTag': '스포트라이트 · {name}',
   'activeSpeakers.overflowAria': '+{count}명 더 말하는 중 — 방문자 목록 열기',
   'hud.quietMode': '조용한 모드',
   'hud.quietBadge': '조용함',
@@ -329,6 +331,7 @@ export const MESSAGES_KO_HUD = {
   'voice.dismiss': '닫기',
   'voice.rangeHint': '음성 전달 범위 {full}–{silent} m',
   'voice.rangeHintPrivate': '비공개 구역 · {name} (구역 내 최대 음량)',
+  'voice.rangeHintSpotlight': '무대 스포트라이트 · {name} (방 전체 최대 음량)',
   'voice.privateZoneBadge': '비공개 구역 · {name}',
   'voice.privateZoneEntered':
     '{name} 비공개 구역에 들어왔습니다. 음성과 주변 채팅이 이 구역으로 제한됩니다.',
@@ -336,18 +339,30 @@ export const MESSAGES_KO_HUD = {
     '{name} 비공개 구역을 나왔습니다. 음성과 주변 채팅이 일반 근접 범위로 돌아갑니다.',
   'voice.privateZoneLeftGeneric':
     '비공개 구역을 나왔습니다. 음성과 주변 채팅이 일반 근접 범위로 돌아갑니다.',
+  'voice.spotlightZoneBadge': '스포트라이트 · {name}',
+  'voice.spotlightZoneEntered':
+    '{name} 무대 스포트라이트에 올라섰습니다. 목소리가 방 전체에 전달됩니다.',
+  'voice.spotlightZoneLeft':
+    '{name} 무대 스포트라이트에서 내려왔습니다. 음성이 일반 근접 범위로 돌아갑니다.',
+  'voice.spotlightZoneLeftGeneric':
+    '무대 스포트라이트에서 내려왔습니다. 음성이 일반 근접 범위로 돌아갑니다.',
   'voice.micOnRangeCount': '마이크 켜짐 · {count}명 범위 내 ({full}–{silent} m)',
   'voice.micOnPrivateCount': '마이크 켜짐 · {name} 비공개 구역 {count}명',
+  'voice.micOnSpotlightCount': '마이크 켜짐 · 스포트라이트 ({name}) · 방 내 청취자 {count}명',
   'voice.micPending': '마이크 연결 중…',
   'voice.pttStandbyCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · B 키를 눌러 말하기',
   'voice.pttStandbyPrivateCount':
     '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · B 키를 눌러 말하기',
+  'voice.pttStandbySpotlightCount':
+    '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · B 키를 눌러 말하기',
   'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchCount':
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchPrivateCount':
     '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
+  'voice.pttStandbyTouchSpotlightCount':
+    '누르고 말하기 대기 중 · 스포트라이트 ({name}) · 방 내 청취자 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
   'voice.speaking': '말하는 중',
   'voice.speakingOutOfRange': '말하는 중 (범위 밖)',
@@ -363,6 +378,8 @@ export const MESSAGES_KO_HUD = {
   'roster.inVoiceRangeHeading': '음성 범위 내 ({count})',
   'roster.outOfRangeHeading': '범위 밖 ({count})',
   'roster.inRangeFullBadge': '범위 내 · 최대 · {distance} m',
+  'roster.spotlightBadge': '스포트라이트 · 최대',
+  'roster.spotlightAria': '무대 스포트라이트, 방 전체 최대 음성 음량',
   'roster.inRangeFadingBadge': '범위 내 · 감소 · {distance} m',
   'roster.outOfRangeBadge': '범위 밖',
   'roster.inRangeFullAria': '음성 범위 내, 최대 음량, {distance}미터 거리',
