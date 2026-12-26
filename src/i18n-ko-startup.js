@@ -22,7 +22,6 @@ export const MESSAGES_KO_STARTUP = {
   'arrival.joinMutedBadge': '음소거 입장',
   'arrival.micOnBadge': '마이크 켜짐',
   'arrival.testMic': '마이크 테스트',
-  'arrival.stopTest': '테스트 중지',
   'locale.toggleAria': 'EN / KO, 언어 전환 (영어 / 한국어)',
   'status.loading': '도시에 불을 밝히는 중…',
   'status.downloading': '도시 데이터를 불러오는 중…',
