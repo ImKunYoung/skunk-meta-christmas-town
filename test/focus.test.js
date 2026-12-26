@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { projectNameplate } from '../src/calavera.js';
+import { createCharacterSystem } from '../src/character.js';
 import {
   findAdjacentEntry,
   isFocusableElement,
@@ -7,6 +11,13 @@ import {
   restoreFocusBeforeHide,
   wireFocusTrap,
 } from '../src/focus.js';
+import {
+  beginNameplateFrame,
+  flushNameplateFrame,
+  hideNameplate,
+  positionNameplate,
+} from '../src/nameplate.js';
+import { createLazyCharacterController } from '../src/world.js';
 
 function createFocusTrapHarness(elementIds = ['first', 'middle', 'last']) {
   const listeners = new Map();
@@ -653,4 +664,423 @@ test('restoreFocusBeforeHide guards contained focus, excludes <details> summary,
     true,
   );
   assert.equal(fallbackCalls, 1);
+});
+
+function createTypedDom() {
+  const { doc, makeEl } = createMockDom();
+  doc.contains = (node) => doc.body.contains(node);
+  const makeTyped = (tagName, id) => {
+    const el = makeEl(id);
+    el.tagName = tagName.toUpperCase();
+    el.isConnected = true;
+    el.hidden = false;
+    el.disabled = false;
+    el.inert = false;
+    el.open = true;
+    el.parentElement = null;
+    el.ownerDocument = doc;
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const result = origInsert(node, ref);
+      node.parentElement = el;
+      return result;
+    };
+    return el;
+  };
+  return { doc, makeTyped };
+}
+
+test('restoreFocusBeforeHide handles custom status clear, custom status input exit, and visitor card close/DM handoff', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const canvas = makeTyped('canvas', 'world');
+  const focusWorld = () => canvas.focus({ preventScroll: true });
+
+  // 1. Custom status clear button -> moves focus to #custom-status-input before hiding
+  const presenceMenu = makeTyped('details', 'presence-menu');
+  const presenceSummary = makeTyped('summary', 'presence-summary');
+  const customStatusEmoji = makeTyped('select', 'custom-status-emoji');
+  const customStatusInput = makeTyped('input', 'custom-status-input');
+  const customStatusClear = makeTyped('button', 'custom-status-clear');
+  presenceMenu.insertBefore(presenceSummary, null);
+  presenceMenu.insertBefore(customStatusEmoji, null);
+  presenceMenu.insertBefore(customStatusInput, null);
+  presenceMenu.insertBefore(customStatusClear, null);
+  doc.body.insertBefore(canvas, null);
+  doc.body.insertBefore(presenceMenu, null);
+
+  customStatusClear.focus();
+  assert.equal(
+    restoreFocusBeforeHide(customStatusClear, {
+      doc,
+      candidates: [customStatusInput],
+      fallback: focusWorld,
+    }),
+    true,
+  );
+  customStatusClear.hidden = true;
+  assert.equal(doc.activeElement, customStatusInput);
+  assert.deepEqual(customStatusInput.lastFocusOptions, { preventScroll: true });
+
+  // 2. Confirming/canceling #custom-status-input moves focus to a visible control inside #presence-menu
+  customStatusInput.focus();
+  assert.equal(
+    restoreFocusBeforeHide(customStatusInput, {
+      doc,
+      candidates: [presenceSummary, customStatusEmoji],
+      fallback: focusWorld,
+    }),
+    true,
+  );
+  assert.equal(doc.activeElement, presenceSummary);
+  assert.equal(presenceMenu.contains(doc.activeElement), true);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // 3. Visitor action card close restores focus to visible opener or falls back to canvas
+  const opener = makeTyped('button', 'visitor-nameplate');
+  const visitorCard = makeTyped('section', 'visitor-action-card');
+  const jumpBtn = makeTyped('button', 'visitor-jump');
+  const chatInput = makeTyped('input', 'chat-input');
+  visitorCard.insertBefore(jumpBtn, null);
+  doc.body.insertBefore(opener, null);
+  doc.body.insertBefore(visitorCard, null);
+  doc.body.insertBefore(chatInput, null);
+
+  // Opener visible -> moves focus to opener before hiding
+  jumpBtn.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    true,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, opener);
+
+  // Opener hidden (e.g., peer disconnected) -> falls back to canvas
+  visitorCard.hidden = false;
+  opener.hidden = true;
+  jumpBtn.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    true,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, canvas);
+
+  // DM handoff: chatInput focused before closing card -> restoreFocusBeforeHide is a no-op
+  visitorCard.hidden = false;
+  canvas.focusCount = 0;
+  chatInput.focus();
+  assert.equal(
+    restoreFocusBeforeHide(visitorCard, { doc, candidates: [opener], fallback: focusWorld }),
+    false,
+  );
+  visitorCard.hidden = true;
+  assert.equal(doc.activeElement, chatInput);
+  assert.equal(canvas.focusCount, 0);
+});
+
+test('nameplate hideNameplate, positionNameplate, and projectNameplate restore focus before hiding in both unbatched and batched modes', () => {
+  const { doc, makeTyped } = createTypedDom();
+  const canvas = makeTyped('canvas', 'world');
+  doc.body.insertBefore(canvas, null);
+
+  const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+  camera.position.set(0, 1.64, 0);
+  camera.lookAt(0, 1.64, -10);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  const scratch = new Vector3();
+
+  function makeLabel(id) {
+    const events = [];
+    const el = makeTyped('button', id);
+    el.style = { transform: '' };
+    let hidden = false;
+    Object.defineProperty(el, 'hidden', {
+      get: () => hidden,
+      set: (value) => {
+        events.push(`hidden=${Boolean(value)}`);
+        hidden = Boolean(value);
+      },
+      configurable: true,
+    });
+    doc.body.insertBefore(el, null);
+    const onFocusFallback = () => {
+      events.push('fallback');
+      canvas.focus({ preventScroll: true });
+    };
+    return { el, events, onFocusFallback };
+  }
+
+  // 1. Unbatched hideNameplate restores focus before setting hidden = true
+  const unbatched = makeLabel('lbl-unbatched');
+  unbatched.el.focus();
+  hideNameplate(unbatched.el, unbatched.onFocusFallback);
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(unbatched.el.hidden, true);
+  assert.deepEqual(unbatched.events, ['fallback', 'hidden=true']);
+
+  // 2. Unbatched positionNameplate offscreen restores focus before setting hidden = true
+  const offscreen = makeLabel('lbl-offscreen');
+  offscreen.el.focus();
+  positionNameplate(
+    offscreen.el,
+    { x: 2, y: 0, z: 0 },
+    1280,
+    720,
+    undefined,
+    offscreen.onFocusFallback,
+  );
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(offscreen.el.hidden, true);
+  assert.deepEqual(offscreen.events, ['fallback', 'hidden=true']);
+
+  // 3. Unbatched projectNameplate distance culling restores focus before setting hidden = true
+  const tooFar = makeLabel('lbl-too-far');
+  tooFar.el.focus();
+  projectNameplate(
+    tooFar.el,
+    0,
+    1.64,
+    -50,
+    camera,
+    1280,
+    720,
+    15 ** 2,
+    scratch,
+    tooFar.onFocusFallback,
+  );
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(tooFar.el.hidden, true);
+  assert.deepEqual(tooFar.events, ['fallback', 'hidden=true']);
+
+  // 4. Batched flushNameplateFrame restores focus before setting hidden = true
+  const batched = makeLabel('lbl-batched');
+  batched.el.focus();
+  beginNameplateFrame();
+  projectNameplate(
+    batched.el,
+    0,
+    1.64,
+    5,
+    camera,
+    1280,
+    720,
+    30 ** 2,
+    scratch,
+    batched.onFocusFallback,
+  );
+  assert.equal(batched.el.hidden, false);
+  flushNameplateFrame();
+  assert.equal(doc.activeElement, canvas);
+  assert.equal(batched.el.hidden, true);
+  assert.deepEqual(batched.events, ['fallback', 'hidden=true']);
+
+  // 5. Unfocused label hiding never invokes onFocusFallback
+  const idle = makeLabel('lbl-idle');
+  canvas.focus();
+  hideNameplate(idle.el, idle.onFocusFallback);
+  assert.equal(idle.el.hidden, true);
+  assert.deepEqual(idle.events, ['hidden=true']);
+});
+
+test('createCharacterSystem restores focus before removing or culling focused visitor nameplates', () => {
+  const events = [];
+  const doc = {
+    activeElement: null,
+    body: null,
+    createElement(tag) {
+      let hidden = false;
+      const attrs = new Map();
+      const children = [];
+      const el = {
+        tagName: String(tag).toUpperCase(),
+        className: '',
+        textContent: '',
+        type: '',
+        dataset: {},
+        style: {
+          transform: '',
+          setProperty(k, v) {
+            this[k] = v;
+          },
+        },
+        children,
+        ownerDocument: doc,
+        get hidden() {
+          return hidden;
+        },
+        set hidden(v) {
+          if (el.tagName === 'BUTTON') events.push(`hidden=${Boolean(v)}`);
+          hidden = Boolean(v);
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        removeAttribute(k) {
+          attrs.delete(k);
+        },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (n && typeof n === 'object') {
+              n.parentNode = el;
+              children.push(n);
+            }
+          }
+        },
+        appendChild(node) {
+          node.parentNode = el;
+          children.push(node);
+          return node;
+        },
+        contains(target) {
+          if (target === el) return true;
+          return children.some((child) => child.contains?.(target));
+        },
+        focus() {
+          doc.activeElement = el;
+        },
+        remove() {
+          if (el.tagName === 'BUTTON') events.push('remove');
+          if (doc.activeElement && el.contains(doc.activeElement)) {
+            doc.activeElement = doc.body;
+          }
+        },
+      };
+      return el;
+    },
+    createElementNS(_ns, tag) {
+      return doc.createElement(tag);
+    },
+  };
+  doc.body = doc.createElement('body');
+  const canvas = doc.createElement('canvas');
+  doc.activeElement = doc.body;
+
+  const hadOwnDocument = Object.hasOwn(globalThis, 'document');
+  const prevDocument = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const names = doc.createElement('div');
+    const scene = new Scene();
+    const onFocusFallback = () => {
+      events.push('fallback');
+      canvas.focus({ preventScroll: true });
+    };
+    const sys = createCharacterSystem(scene, names, { initialCapacity: 4, onFocusFallback });
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 1.64, 0);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    // 1. remove(id) while nameplate is focused -> fallback runs before remove()
+    const a1 = sys.add({
+      id: 'p1',
+      name: 'Alice',
+      color: '#ff66aa',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    a1.label.focus();
+    events.length = 0;
+    sys.remove('p1');
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'remove']);
+
+    // 2. clear() while nameplate is focused -> fallback runs before remove()
+    const a2 = sys.add({
+      id: 'p2',
+      name: 'Bob',
+      color: '#44ccff',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    a2.label.focus();
+    events.length = 0;
+    sys.clear();
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'remove']);
+
+    // 3. Frustum culling in animate() while nameplate is focused -> fallback runs before hidden = true
+    const a3 = sys.add({
+      id: 'p3',
+      name: 'Cara',
+      color: '#ffaa33',
+      x: 0,
+      north: 5,
+      floor: 0,
+      angle: 0,
+    });
+    sys.animate(camera, 1280, 720, 0.016);
+    assert.equal(a3.label.hidden, false);
+    a3.label.focus();
+    events.length = 0;
+    // Move actor behind camera beyond frustum
+    a3.x = 0;
+    a3.z = 50;
+    sys.animate(camera, 1280, 720, 0.016);
+    assert.equal(a3.label.hidden, true);
+    assert.equal(doc.activeElement, canvas);
+    assert.deepEqual(events, ['fallback', 'hidden=true']);
+
+    sys.dispose();
+  } finally {
+    if (hadOwnDocument) globalThis.document = prevDocument;
+    else delete globalThis.document;
+  }
+});
+
+test('createLazyCharacterController forwards focusFallback to createCharacterSystem', async () => {
+  let receivedOptions = null;
+  const fallback = () => {};
+  const controller = createLazyCharacterController(null, null, {
+    focusFallback: fallback,
+    loadModule: async () => ({
+      createCharacterSystem(_scene, _names, options) {
+        receivedOptions = options;
+        return {
+          add() {},
+          remove() {},
+          clear() {},
+          animate() {},
+          dispose() {},
+          setPresence() {},
+          setQuietMode() {},
+          setHandRaised() {},
+          setVoice() {},
+          triggerEmote() {},
+          showBubble() {},
+          setNameplateExpanded() {},
+          refreshLocale() {},
+        };
+      },
+      createCharacter() {
+        return { setVisible() {}, dispose() {} };
+      },
+    }),
+  });
+
+  controller.add({ id: 'peer-1', name: 'Peer', color: '#fff', x: 0, north: 0, floor: 0, angle: 0 });
+  await controller.whenPendingLoad();
+  assert.equal(receivedOptions?.focusFallback, fallback);
+});
+
+test('src/hud-session.js wires restoreFocusBeforeHide across custom status and visitor card hide paths', () => {
+  const source = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /customStatusInput\.blur\s*\(/);
+  assert.match(source, /restoreFocusBeforeHide\(customStatusClear,/);
+  assert.match(source, /restoreFocusBeforeHide\(customStatusInput,/);
+  assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
+  assert.match(
+    source,
+    /visitorCard\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);/,
+  );
 });

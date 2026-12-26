@@ -35,6 +35,8 @@ export const MESSAGES_EN_HUD = {
   'hud.mic': 'Mic',
   'activeSpeakers.regionAria': 'Active speakers',
   'activeSpeakers.locateAria': 'Locate {name}, speaking',
+  'activeSpeakers.locateSpotlightAria': 'Locate {name}, speaking on stage spotlight at {venue}',
+  'activeSpeakers.spotlightTag': 'Spotlight · {name}',
   'activeSpeakers.overflowAria': '+{count} more speaking — open visitor list',
   'hud.quietMode': 'Quiet mode',
   'hud.quietBadge': 'Quiet',
@@ -342,6 +344,7 @@ export const MESSAGES_EN_HUD = {
   'voice.dismiss': 'Dismiss',
   'voice.rangeHint': 'Voice carries {full}–{silent} m',
   'voice.rangeHintPrivate': 'Private zone · {name} (full volume inside)',
+  'voice.rangeHintSpotlight': 'Stage spotlight · {name} (room-wide full volume)',
   'voice.privateZoneBadge': 'Private zone · {name}',
   'voice.privateZoneEntered':
     'Entered private zone: {name}. Voice and nearby chat are private here.',
@@ -349,18 +352,30 @@ export const MESSAGES_EN_HUD = {
     'Left private zone: {name}. Voice and nearby chat returned to open proximity.',
   'voice.privateZoneLeftGeneric':
     'Left private zone. Voice and nearby chat returned to open proximity.',
+  'voice.spotlightZoneBadge': 'Spotlight · {name}',
+  'voice.spotlightZoneEntered':
+    'Stepped onto stage spotlight: {name}. Your voice carries across the entire room.',
+  'voice.spotlightZoneLeft':
+    'Stepped off stage spotlight: {name}. Voice returned to open proximity.',
+  'voice.spotlightZoneLeftGeneric':
+    'Stepped off stage spotlight. Voice returned to open proximity.',
   'voice.micOnRangeCount': 'Mic on · {count} in range ({full}–{silent} m)',
   'voice.micOnPrivateCount': 'Mic on · {count} in private zone ({name})',
+  'voice.micOnSpotlightCount': 'Mic on · Spotlight ({name}) · {count} listeners in room',
   'voice.micPending': 'Connecting microphone…',
   'voice.pttStandbyCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold B to speak',
   'voice.pttStandbyPrivateCount':
     'Push-to-talk ready · {count} in private zone ({name}) · Hold B to speak',
+  'voice.pttStandbySpotlightCount':
+    'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold B to speak',
   'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchCount':
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchPrivateCount':
     'Push-to-talk ready · {count} in private zone ({name}) · Hold the Hold to talk button to speak',
+  'voice.pttStandbyTouchSpotlightCount':
+    'Push-to-talk ready · Spotlight ({name}) · {count} listeners in room · Hold the Hold to talk button to speak',
   'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
   'voice.speaking': 'Speaking',
   'voice.speakingOutOfRange': 'Speaking (out of range)',
@@ -376,6 +391,8 @@ export const MESSAGES_EN_HUD = {
   'roster.inVoiceRangeHeading': 'In voice range ({count})',
   'roster.outOfRangeHeading': 'Out of range ({count})',
   'roster.inRangeFullBadge': 'In range · Full · {distance} m',
+  'roster.spotlightBadge': 'Spotlight · Full',
+  'roster.spotlightAria': 'On stage spotlight, full voice volume room-wide',
   'roster.inRangeFadingBadge': 'In range · Fading · {distance} m',
   'roster.outOfRangeBadge': 'Out of range',
   'roster.inRangeFullAria': 'In voice range, full volume, {distance} metres away',

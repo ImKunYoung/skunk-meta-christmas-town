@@ -1835,3 +1835,34 @@ test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with cl
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
   }
 });
+
+test('spotlight stage zone HUD keys have complete EN/KO parity and matching placeholders', () => {
+  const spotlightKeys = [
+    'voice.rangeHintSpotlight',
+    'voice.spotlightZoneBadge',
+    'voice.spotlightZoneEntered',
+    'voice.spotlightZoneLeft',
+    'voice.spotlightZoneLeftGeneric',
+    'voice.micOnSpotlightCount',
+    'voice.pttStandbySpotlightCount',
+    'voice.pttStandbyTouchSpotlightCount',
+    'roster.spotlightBadge',
+    'roster.spotlightAria',
+    'activeSpeakers.spotlightTag',
+    'activeSpeakers.locateSpotlightAria',
+  ];
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+
+  for (const key of spotlightKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN spotlight key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO spotlight key: ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN spotlight key: ${key}`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO spotlight key: ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(MESSAGES.en[key]),
+      extractPlaceholders(MESSAGES.ko[key]),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});

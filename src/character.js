@@ -20,6 +20,7 @@ import {
   makePieceMatrix,
   projectNameplate,
 } from './calavera.js';
+import { restoreFocusBeforeHide } from './focus.js';
 import { t } from './i18n-core.js';
 import {
   beginNameplateFrame,
@@ -513,10 +514,28 @@ export function computeAvatarPose(state, emoteScratch, outPose) {
 }
 
 export function createCharacterSystem(scene, names, options = {}) {
+  const onFocusFallback =
+    typeof options.focusFallback === 'function'
+      ? options.focusFallback
+      : typeof options.onFocusFallback === 'function'
+        ? options.onFocusFallback
+        : null;
   const actors = new Map();
   const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });
   const avatarPieces = buildVisitorPieces((geo, mat) => batcher.registerBucket(geo, mat));
   batcher.allocate(Math.max(1, options.initialCapacity ?? DEFAULT_MAX_VISITORS));
+
+  function restoreLabelFocus(label) {
+    if (!onFocusFallback || !label) return;
+    const doc = label.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    const active = doc?.activeElement ?? null;
+    if (!active) return;
+    if (active !== label && !(typeof label.contains === 'function' && label.contains(active))) {
+      return;
+    }
+    restoreFocusBeforeHide(label, { doc, fallback: onFocusFallback });
+  }
+  const nameplateFocusHandler = onFocusFallback ? restoreLabelFocus : null;
 
   // Reusable scratch objects (zero per-frame heap allocations inside animate)
   const projected = new Vector3();
@@ -682,6 +701,7 @@ export function createCharacterSystem(scene, names, options = {}) {
   function remove(id) {
     const actor = actors.get(id);
     if (!actor) return;
+    restoreLabelFocus(actor.label);
     actor.label.remove();
     actor.bubble?.remove();
     actors.delete(id);
@@ -689,6 +709,7 @@ export function createCharacterSystem(scene, names, options = {}) {
 
   function clear() {
     for (const actor of actors.values()) {
+      restoreLabelFocus(actor.label);
       actor.label.remove();
       actor.bubble?.remove();
     }
@@ -731,7 +752,7 @@ export function createCharacterSystem(scene, names, options = {}) {
         // Squared-distance (180m) + frustum culling
         if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
           actor.packedIndex = -1;
-          hideNameplate(actor.label);
+          hideNameplate(actor.label, nameplateFocusHandler);
           updateBubbleState(actor, false, now, frameWidth, frameHeight, projected);
           continue;
         }
@@ -819,6 +840,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           frameHeight,
           LABEL_DIST_SQ,
           projected,
+          nameplateFocusHandler,
         );
         updateBubbleState(actor, labelVisible, now, frameWidth, frameHeight, projected);
       }
