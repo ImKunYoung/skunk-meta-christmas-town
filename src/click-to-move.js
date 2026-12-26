@@ -243,10 +243,6 @@ export function createClickToMoveController({
     return waypoints.slice(waypointIndex).map((wp) => ({ ...wp }));
   }
 
-  function clearPathCache() {
-    activePathfinder?.clearCache?.();
-  }
-
   function advanceIntermediateWaypoints(x, north) {
     while (waypointIndex < waypoints.length - 1) {
       const wp = waypoints[waypointIndex];
@@ -370,7 +366,6 @@ export function createClickToMoveController({
     isActive,
     getTarget,
     getWaypoints,
-    clearPathCache,
     step,
   };
 }
