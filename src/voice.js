@@ -25,6 +25,9 @@ const MAX_TEST_DURATION_MS = 10_000;
 const MIN_PEER_VOLUME = 0;
 const MAX_PEER_VOLUME = 2;
 const DEFAULT_PEER_VOLUME = 1;
+const BACKPRESSURE_WINDOW_MS = 2_000;
+const BACKPRESSURE_DROP_THRESHOLD = 3;
+const BACKPRESSURE_RECOVERY_MS = 3_000;
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
@@ -167,6 +170,11 @@ export function createVoice(
     onTestStateChange,
     onPermissionChange,
     onMicFallback,
+    onBackpressure,
+    backpressureWindowMs = BACKPRESSURE_WINDOW_MS,
+    backpressureThreshold = BACKPRESSURE_DROP_THRESHOLD,
+    backpressureRecoveryMs = BACKPRESSURE_RECOVERY_MS,
+    now = () => performance.now(),
   } = {},
 ) {
   let connection = initialConnection;
@@ -198,6 +206,10 @@ export function createVoice(
   let lastSpeakingSentAt = -Infinity;
   let speakingTimer;
   let mutedSpeechFrames = 0;
+  const dropTimestamps = [];
+  let backpressureActive = false;
+  let backpressureRecoveryTimer = null;
+  let totalDropped = 0;
   let lastMutedSpeechAt = -Infinity;
   let lastInputLevel = null;
   let quietMode = false;
@@ -513,12 +525,76 @@ export function createVoice(
     }
   }
 
+  function clearBackpressureRecoveryTimer() {
+    if (backpressureRecoveryTimer !== null) {
+      clearTimeout(backpressureRecoveryTimer);
+      backpressureRecoveryTimer = null;
+    }
+  }
+
+  function resetBackpressure({ notify = false } = {}) {
+    clearBackpressureRecoveryTimer();
+    dropTimestamps.length = 0;
+    if (backpressureActive) {
+      backpressureActive = false;
+      if (notify) {
+        onBackpressure?.({ degraded: false, droppedInWindow: 0, totalDropped });
+      }
+    }
+  }
+
+  function scheduleBackpressureRecovery() {
+    clearBackpressureRecoveryTimer();
+    backpressureRecoveryTimer = setTimeout(() => {
+      backpressureRecoveryTimer = null;
+      if (!backpressureActive) return;
+      backpressureActive = false;
+      dropTimestamps.length = 0;
+      onBackpressure?.({ degraded: false, droppedInWindow: 0, totalDropped });
+    }, backpressureRecoveryMs);
+  }
+
+  function recordBackpressureDrop(kind) {
+    const ts = now();
+    while (dropTimestamps.length > 0 && ts - dropTimestamps[0] > backpressureWindowMs) {
+      dropTimestamps.shift();
+    }
+    dropTimestamps.push(ts);
+    totalDropped += 1;
+    if (backpressureActive) {
+      scheduleBackpressureRecovery();
+      return;
+    }
+    if (dropTimestamps.length >= backpressureThreshold) {
+      backpressureActive = true;
+      onBackpressure?.({
+        degraded: true,
+        droppedInWindow: dropTimestamps.length,
+        totalDropped,
+        kind,
+      });
+      scheduleBackpressureRecovery();
+    }
+  }
+
+  function checkBackpressureRecovery() {
+    if (!backpressureActive || dropTimestamps.length === 0) return;
+    if (now() - dropTimestamps[dropTimestamps.length - 1] >= backpressureRecoveryMs) {
+      resetBackpressure({ notify: true });
+    }
+  }
+
   function sendSpeakingNow(next) {
     clearTimeout(speakingTimer);
     speakingTimer = undefined;
     lastSpeakingSentAt = performance.now();
-    if (connection?.readyState === WebSocket.OPEN && connection.bufferedAmount < VOICE_BACKLOG) {
-      connection.send(JSON.stringify({ type: 'speaking', speaking: next }));
+    if (connection?.readyState === WebSocket.OPEN) {
+      if (connection.bufferedAmount < VOICE_BACKLOG) {
+        connection.send(JSON.stringify({ type: 'speaking', speaking: next }));
+        checkBackpressureRecovery();
+      } else {
+        recordBackpressureDrop('speaking');
+      }
     }
   }
 
@@ -610,6 +686,7 @@ export function createVoice(
     const wasTransmitting = transmitting;
     transmitting = false;
     resetMutedSpeech();
+    resetBackpressure({ notify: true });
     teardownCaptureAttempt(attempt);
     if (wasTransmitting) sendMic(false);
     showMic('off', message, messageKey);
@@ -868,12 +945,13 @@ export function createVoice(
             emitInputLevel(data.level);
           }
           const frame = data?.frame;
-          if (
-            frame &&
-            connection?.readyState === WebSocket.OPEN &&
-            connection.bufferedAmount < VOICE_BACKLOG
-          ) {
-            connection.send(frame);
+          if (frame && connection?.readyState === WebSocket.OPEN) {
+            if (connection.bufferedAmount < VOICE_BACKLOG) {
+              connection.send(frame);
+              checkBackpressureRecovery();
+            } else {
+              recordBackpressureDrop('frame');
+            }
           }
           if (typeof data?.speaking === 'boolean') updateSpeaking(data.speaking);
         },
@@ -898,6 +976,7 @@ export function createVoice(
   function disconnect(message = '', messageKey = null) {
     const wasCapturing = Boolean(capture);
     connection = null;
+    resetBackpressure({ notify: false });
     scheduled.clear();
     clearPeerPanners();
     if (wasCapturing) stop(message, messageKey);
@@ -905,6 +984,7 @@ export function createVoice(
 
   function rebind(nextConnection) {
     connection = nextConnection;
+    resetBackpressure({ notify: false });
     scheduled.clear();
     clearPeerPanners();
   }
@@ -1099,6 +1179,7 @@ export function createVoice(
         permissionStatus = null;
       }
       connection = null;
+      resetBackpressure({ notify: false });
       stopTest();
       stop();
       lastMutedSpeechAt = -Infinity;

@@ -54,6 +54,7 @@ import {
   updateMentionActiveOption,
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
+import { createRttProbe } from './connection-quality.js';
 import { setFieldErrorState } from './field-error.js';
 import { getFocusableWithin, reconcileChildren, wireFocusTrap } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
@@ -727,6 +728,9 @@ export function createHudSession(bridge) {
   const connectionActions = get('connection-actions');
   const retryConnectButton = get('retry-connect');
   const returnArrivalButton = get('return-arrival');
+  const connectionQuality = get('connection-quality');
+  const connectionQualityTier = get('connection-quality-tier');
+  const connectionQualityRtt = get('connection-quality-rtt');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
 
@@ -5290,7 +5294,7 @@ export function createHudSession(bridge) {
   function showConnectionBanner(
     state,
     { key = null, vars = null } = {},
-    { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
+    { showActions = state !== 'degraded', retryDisabled = false, autoDismissMs = 0 } = {},
   ) {
     const payload = { state, key, vars };
     const message = resolveConnectionBannerMessage(payload);
@@ -5300,6 +5304,52 @@ export function createHudSession(bridge) {
       autoDismissMs,
       payload,
     });
+  }
+
+  const SIGNAL_TIER_KEYS = {
+    good: 'connection.signalGood',
+    fair: 'connection.signalFair',
+    poor: 'connection.signalPoor',
+  };
+
+  let latestRttSample = { rttMs: null, quality: null };
+
+  function renderConnectionQuality() {
+    if (!connectionQuality) return;
+    const { rttMs, quality } = latestRttSample;
+    if (rttMs === null || !quality || !self) {
+      connectionQuality.hidden = true;
+      return;
+    }
+    const tierLabel = t(SIGNAL_TIER_KEYS[quality] ?? SIGNAL_TIER_KEYS.good);
+    const badgeAria = t('connection.signalBadgeAria', { tier: tierLabel, rtt: rttMs });
+    connectionQuality.dataset.quality = quality;
+    connectionQuality.setAttribute('aria-label', badgeAria);
+    connectionQuality.title = badgeAria;
+    if (connectionQualityTier) connectionQualityTier.textContent = tierLabel;
+    if (connectionQualityRtt) connectionQualityRtt.textContent = `${rttMs} ms`;
+    connectionQuality.hidden = false;
+  }
+
+  const rttProbe = createRttProbe({
+    sendPing(ts) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'ping', ts }));
+      }
+    },
+    onSample({ rttMs, quality }) {
+      latestRttSample = { rttMs, quality };
+      renderConnectionQuality();
+    },
+  });
+
+  function handleVoiceBackpressure({ degraded } = {}) {
+    if (degraded) {
+      if (!self || socket?.readyState !== WebSocket.OPEN) return;
+      showConnectionBanner('degraded', { key: 'connection.voiceDegraded' }, { showActions: false });
+    } else {
+      connectionBannerController.hideIfState('degraded');
+    }
   }
 
   function resetSessionState({ preserveCameraMode = false } = {}) {
@@ -5528,6 +5578,7 @@ export function createHudSession(bridge) {
         { showActions: false, autoDismissMs: 4500 },
       );
     }
+    rttProbe.start({ reset: true });
   }
 
   function showMic(state, message = '', messageKey = null) {
@@ -5563,6 +5614,7 @@ export function createHudSession(bridge) {
 
   function disconnectSocket(sendLeave = false) {
     hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
+    rttProbe.stop({ reset: true });
     const current = socket;
     socket = undefined;
     closeRoomSocketGracefully(current, sendLeave);
@@ -5574,6 +5626,7 @@ export function createHudSession(bridge) {
       connectRoom(sessionName, { isReconnect: true });
     },
     onStateChange({ state, attempt, maxAttempts, errorKey }) {
+      if (state !== 'idle') rttProbe.stop({ reset: true });
       setChatEnabled(state === 'idle');
       setRespawnEnabled(state === 'idle');
       if (state === 'waiting') {
@@ -5614,6 +5667,7 @@ export function createHudSession(bridge) {
     afkTracker.stop();
     districtMap?.clearWaypoint();
     reconnect.cancel();
+    rttProbe.stop({ reset: true });
     hideConnectionBanner();
     clearInput();
     releaseLook();
@@ -5770,6 +5824,7 @@ export function createHudSession(bridge) {
     connection.addEventListener('close', () => {
       if (connection !== socket) return;
       socket = undefined;
+      rttProbe.stop({ reset: true });
       if (!self) {
         returnToLanding('status.unreachable');
         return;
@@ -5786,6 +5841,9 @@ export function createHudSession(bridge) {
       }
       const packet = JSON.parse(event.data);
       switch (packet.type) {
+        case 'pong':
+          rttProbe.handlePong(packet.ts);
+          break;
         case 'welcome': {
           const reconnecting = isReconnect || Boolean(self);
           reconnect.markConnected();
@@ -7636,6 +7694,7 @@ export function createHudSession(bridge) {
     refreshChatLocale();
     syncEmoteSelfBadge();
     renderConnectionBanner();
+    renderConnectionQuality();
     wayfinding?.refreshLocale?.();
     lastPromptKey = '';
     lastEtaText = '';
@@ -7815,6 +7874,7 @@ export function createHudSession(bridge) {
     },
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,
+    onVoiceDrop: handleVoiceBackpressure,
     tickFrame(dt, time) {
       executeTickStep({
         dt,
