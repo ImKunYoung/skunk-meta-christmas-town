@@ -257,3 +257,121 @@ export function createBackgroundInertController(
     getTargets: () => inertElements.slice(),
   };
 }
+
+export function resolveTablistNavigationIndex(event, currentIndex, count) {
+  if (
+    !event ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    count <= 0 ||
+    currentIndex < 0 ||
+    currentIndex >= count
+  ) {
+    return -1;
+  }
+  switch (event.key) {
+    case 'ArrowRight':
+      return (currentIndex + 1) % count;
+    case 'ArrowLeft':
+      return (currentIndex - 1 + count) % count;
+    case 'Home':
+      return 0;
+    case 'End':
+      return count - 1;
+    default:
+      return -1;
+  }
+}
+
+export function syncTabElementState(
+  button,
+  selected,
+  { panel = null, toggleActiveClass = true } = {},
+) {
+  if (!button) return;
+  if (toggleActiveClass) {
+    button.classList?.toggle('is-active', selected);
+  }
+  button.setAttribute?.('aria-selected', String(selected));
+  button.setAttribute?.('tabindex', selected ? '0' : '-1');
+  button.tabIndex = selected ? 0 : -1;
+  if (panel) {
+    panel.hidden = !selected;
+  }
+}
+
+export function createTablistController({
+  tabs = [],
+  initialTab = null,
+  fallbackTab = null,
+  onSelect = null,
+  stopPropagation = false,
+  requirePanel = false,
+} = {}) {
+  const entries = tabs.filter(
+    (entry) => entry?.id && entry?.button && (!requirePanel || entry?.panel),
+  );
+  const cleanupFns = [];
+  let activeId =
+    entries.find((entry) => entry.id === initialTab)?.id ??
+    entries.find((entry) => entry.id === fallbackTab)?.id ??
+    entries[0]?.id ??
+    fallbackTab ??
+    null;
+
+  function applyState(nextId, { focus = false, notify = true, viaKeyboard = false } = {}) {
+    if (!entries.some((entry) => entry.id === nextId)) return activeId;
+    const previousTab = activeId;
+    activeId = nextId;
+    for (const entry of entries) {
+      const selected = entry.id === activeId;
+      syncTabElementState(entry.button, selected, { panel: entry.panel ?? null });
+      if (selected && focus) {
+        entry.button.focus?.({ preventScroll: true });
+      }
+    }
+    if (notify) {
+      onSelect?.(activeId, { previousTab, viaKeyboard });
+    }
+    return activeId;
+  }
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const onClick = (event) => {
+      applyState(entry.id, { focus: false, notify: true, viaKeyboard: event?.detail === 0 });
+    };
+    const onKeyDown = (event) => {
+      const targetIndex = resolveTablistNavigationIndex(event, index, entries.length);
+      if (targetIndex === -1) return;
+      event.preventDefault?.();
+      if (stopPropagation) {
+        event.stopPropagation?.();
+      }
+      applyState(entries[targetIndex].id, { focus: true, notify: true, viaKeyboard: true });
+    };
+    entry.button.addEventListener?.('click', onClick);
+    entry.button.addEventListener?.('keydown', onKeyDown);
+    cleanupFns.push(() => {
+      entry.button.removeEventListener?.('click', onClick);
+      entry.button.removeEventListener?.('keydown', onKeyDown);
+    });
+  }
+
+  if (activeId !== null) {
+    applyState(activeId, { focus: false, notify: false });
+  }
+
+  return {
+    getActiveTab() {
+      return activeId;
+    },
+    setActiveTab(id, options) {
+      return applyState(id, options);
+    },
+    destroy() {
+      for (const fn of cleanupFns.splice(0)) fn();
+    },
+  };
+}

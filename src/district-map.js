@@ -9,6 +9,8 @@ import {
   getFocusableWithin,
   isLiveRegionElement,
   reconcileChildren,
+  resolveTablistNavigationIndex,
+  syncTabElementState,
   wireFocusTrap,
 } from './focus.js';
 import {
@@ -134,26 +136,17 @@ export function wireTablist(tablistEl, { tabs = null, onSelect = null } = {}) {
 
   function sync(activeTab) {
     for (const tab of tabList) {
-      const selected = tab === activeTab;
-      tab.setAttribute('aria-selected', String(selected));
-      tab.setAttribute('tabindex', selected ? '0' : '-1');
+      syncTabElementState(tab, tab === activeTab, { toggleActiveClass: false });
     }
   }
 
   function onKeyDown(e) {
-    if (e.altKey || e.ctrlKey || e.metaKey || tabList.length === 0) return;
     const target = e.target;
     const currentTab =
       target?.closest?.('[role="tab"]') ?? (tabList.includes(target) ? target : null);
     const idx = tabList.indexOf(currentTab);
-    if (idx === -1) return;
-
-    let nextIdx = -1;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabList.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabList.length) % tabList.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = tabList.length - 1;
-    else return;
+    const nextIdx = resolveTablistNavigationIndex(e, idx, tabList.length);
+    if (nextIdx === -1) return;
 
     e.preventDefault();
     const nextTab = tabList[nextIdx];
@@ -2355,14 +2348,8 @@ export function createDistrictMap({
   function syncTabUI(tab) {
     activeTab = tab;
     const isJournal = tab === 'journal';
-    tabJournalBtn.classList.toggle('is-active', isJournal);
-    tabJournalBtn.setAttribute('aria-selected', String(isJournal));
-    tabJournalBtn.setAttribute('tabindex', isJournal ? '0' : '-1');
-    tabVisitorsBtn.classList.toggle('is-active', !isJournal);
-    tabVisitorsBtn.setAttribute('aria-selected', String(!isJournal));
-    tabVisitorsBtn.setAttribute('tabindex', isJournal ? '-1' : '0');
-    panelJournal.hidden = !isJournal;
-    panelVisitors.hidden = isJournal;
+    syncTabElementState(tabJournalBtn, isJournal, { panel: panelJournal });
+    syncTabElementState(tabVisitorsBtn, !isJournal, { panel: panelVisitors });
   }
 
   function setTab(tab) {
