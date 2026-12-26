@@ -169,7 +169,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
         if (!mod) return null;
         characterModule = mod;
         if (!actors) {
-          actors = mod.createCharacterSystem(scene, names);
+          actors = mod.createCharacterSystem(scene, names, options);
         }
         replayBufferedState();
         return mod;
@@ -2071,6 +2071,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let postProcessing = null;
   const characters = createLazyCharacterController(scene, names, {
     getCameraMode: () => cameraMode,
+    focusFallback: () => canvas.focus({ preventScroll: true }),
   });
   let width = 1;
   let height = 1;

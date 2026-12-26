@@ -73,6 +73,7 @@ import { formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   getFocusableWithin,
+  isFocusableElement,
   reconcileChildren,
   restoreFocusBeforeHide,
   wireFocusTrap,
@@ -4076,6 +4077,13 @@ export function createHudSession(bridge) {
       const hasDraft = Boolean(
         statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
       );
+      if (!hasDraft && !customStatusClear.hidden) {
+        restoreFocusBeforeHide(customStatusClear, {
+          doc: document,
+          candidates: [customStatusInput],
+          fallback: focusWorld,
+        });
+      }
       customStatusClear.hidden = !hasDraft;
     }
     for (const btn of customStatusPresetButtons) {
@@ -4406,18 +4414,18 @@ export function createHudSession(bridge) {
     activeVisitorCardId = null;
     activeVisitorCardAnchor = null;
     activeVisitorCardOpener = null;
+    const restoredContainedFocus = restoreFocusBeforeHide(visitorCard.item, {
+      doc: document,
+      candidates: [opener],
+      fallback: focusWorld,
+    });
     visitorCard.item.hidden = true;
     world?.setVisitorNameplateExpanded?.(null);
     if (announce) {
       announcer.announcePolite(t('visitorCard.closedAnnounce'));
     }
-    if (restoreFocus) {
-      if (
-        opener instanceof HTMLElement &&
-        opener.isConnected &&
-        !opener.hidden &&
-        !opener.closest?.('[hidden]')
-      ) {
+    if (restoreFocus && !restoredContainedFocus) {
+      if (isFocusableElement(opener, document)) {
         opener.focus({ preventScroll: true });
       } else {
         focusWorld();
@@ -4473,8 +4481,8 @@ export function createHudSession(bridge) {
   visitorCard.messageBtn.addEventListener('click', () => {
     const id = activeVisitorCardId;
     if (!id) return;
-    closeVisitorCard({ restoreFocus: false, announce: false });
     startDirectMessage(id);
+    closeVisitorCard({ restoreFocus: false, announce: false });
   });
   visitorCard.ringBtn.addEventListener('click', () => {
     if (activeVisitorCardId) requestRing(activeVisitorCardId);
@@ -7996,6 +8004,13 @@ export function createHudSession(bridge) {
         normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
           normalizeCustomStatusText(customStatusInput.value),
       );
+      if (!hasDraft && !customStatusClear.hidden) {
+        restoreFocusBeforeHide(customStatusClear, {
+          doc: document,
+          candidates: [customStatusInput],
+          fallback: focusWorld,
+        });
+      }
       customStatusClear.hidden = !hasDraft;
     }
     clearCustomStatusDebounce();
@@ -8019,11 +8034,19 @@ export function createHudSession(bridge) {
       if (self) {
         sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
       }
-      customStatusInput.blur();
+      restoreFocusBeforeHide(customStatusInput, {
+        doc: document,
+        candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
+        fallback: focusWorld,
+      });
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      customStatusInput.blur();
+      restoreFocusBeforeHide(customStatusInput, {
+        doc: document,
+        candidates: [presenceSummary, customStatusEmoji, ...statusPickerButtons],
+        fallback: focusWorld,
+      });
     }
   });
 
