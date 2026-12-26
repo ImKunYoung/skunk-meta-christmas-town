@@ -1541,3 +1541,8 @@ html[data-motion="paused"] .avatar-name[data-speaking="true"]::after {
     opacity: 0.6;
   }
 }
+
+[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.78;
+}

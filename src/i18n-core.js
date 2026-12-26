@@ -277,11 +277,16 @@ export const MESSAGES_EN_STARTUP = {
   'toast.audioSwitchedSpeakerDetail': 'Speaker switched to {device}.',
   'toast.switchAudioAction': 'Switch',
   'toast.switchAudioActionAria': 'Switch to {device}',
+  'toast.retryAction': 'Retry',
   'voice.unsupported': 'Microphone needs a supported browser on HTTPS or loopback.',
   'voice.disconnected': 'Microphone disconnected.',
   'voice.denied': 'Microphone permission denied.',
   'voice.noDevice': 'No microphone found.',
   'voice.failed': 'Could not start the microphone.',
+  'voice.loadError': 'Could not load voice controls. Check your connection and try again.',
+  'voice.errorLoadTitle': 'Could not load voice',
+  'voice.errorLoadDetail': 'Voice controls failed to load. Try again in a moment.',
+  'voice.retryLoadAria': 'Retry loading voice controls',
   'voice.deniedGuide':
     'Click the lock or site-settings icon in your browser address bar, set Microphone to Allow, then retry.',
   'voice.noDeviceGuide':

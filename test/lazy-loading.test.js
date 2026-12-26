@@ -541,7 +541,7 @@ test('arrive() defers wayfinding, district-map, and hud-room-switcher chunks to 
     'drawMap() must cache buildMapGeometry() into mapGeometry',
   );
   const loadDistrictMapMatch = hudJs.match(
-    /const loadDistrictMap = createSingleFlightLoader\([\s\S]*?\n {2}\);/,
+    /const loadDistrictMap = create(?:SingleFlight|Deferred)Loader\([\s\S]*?\n {2}\);/,
   );
   assert.ok(
     loadDistrictMapMatch,

@@ -623,14 +623,14 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   // 3. loadPhotoModule resets cache on rejection, callers catch & show localized toasts, and prewarm catches.
   assert.match(
     hudSrc,
-    /const\s+loadPhotoModule\s*=\s*createSingleFlightLoader\(\(\)\s*=>\s*import\('\.\/photo\.js'\),\s*\{\s*rethrow:\s*true,?\s*\}\);/,
-    'loadPhotoModule must use createSingleFlightLoader with rethrow: true so import failures evict cache and rethrow',
+    /const\s+loadPhotoModule\s*=\s*createDeferredLoader\(\(\)\s*=>\s*import\('\.\/photo\.js'\),\s*\{[\s\S]*?rethrow:\s*true,/,
+    'loadPhotoModule must use createDeferredLoader with rethrow: true so import failures evict cache and rethrow',
   );
   const setPhotoBlock = hudSrc.match(/function\s+setPhotoMode\([\s\S]*?\n {2}\}/);
   assert.ok(setPhotoBlock, 'Expected setPhotoMode in hud-session.js');
   assert.match(
     setPhotoBlock[0],
-    /\.catch\(\(error\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showToast\(t\('photo\.errorLoadTitle'\),\s*t\('photo\.errorLoadDetail'\)\)/,
+    /\.catch\(\([^)]*\)\s*=>\s*\{[\s\S]*?pendingPhotoOpen\s*=\s*null;[\s\S]*?showDeferredLoadError\(\{[\s\S]*?showToast,[\s\S]*?title:\s*t\('photo\.errorLoadTitle'\),[\s\S]*?detail:\s*t\('photo\.errorLoadDetail'\),/,
     'setPhotoMode must clear pendingPhotoOpen and show localized error toast on import failure',
   );
   const captureBlock = hudSrc.match(/async\s+function\s+capturePhotoNow\([\s\S]*?\n {2}\}/);
