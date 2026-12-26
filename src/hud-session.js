@@ -75,7 +75,7 @@ import {
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
 import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
-import { formatViewportString } from './diagnostics.js';
+import { copyTextToClipboard, formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
@@ -5548,33 +5548,6 @@ export function createHudSession(bridge) {
   }
 
   const validSpotIds = new Set(spots.map((spot) => spot.id));
-
-  async function copyTextToClipboard(text) {
-    let copied = false;
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied) {
-      const probe = document.createElement('textarea');
-      probe.value = text;
-      probe.setAttribute('readonly', '');
-      probe.style.cssText = 'position:fixed;inset:0 auto auto -9999px;opacity:0;';
-      document.body.append(probe);
-      probe.select();
-      try {
-        copied = document.execCommand('copy');
-      } catch {
-        copied = false;
-      }
-      probe.remove();
-    }
-    return copied;
-  }
 
   async function copyInviteLink() {
     const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;

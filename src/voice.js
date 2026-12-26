@@ -7,6 +7,7 @@ import {
   VOICE_RATE,
   VOICE_SAMPLES,
 } from '../shared/voice.js';
+import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 import { t } from './i18n-core.js';
 import captureUrl from './voice-capture.js?worker&url';
@@ -31,15 +32,6 @@ const BACKPRESSURE_RECOVERY_MS = 3_000;
 
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
-}
-
-function safeDisconnect(node) {
-  if (!node || typeof node.disconnect !== 'function') return;
-  try {
-    node.disconnect();
-  } catch {
-    // Ignore already-disconnected errors in strict or mocked AudioContexts.
-  }
 }
 
 function resolveCaptureErrorKey(error, isFallback) {

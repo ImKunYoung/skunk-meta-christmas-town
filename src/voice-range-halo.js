@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createGroundLayer } from './ground-layer.js';
 import {
   VOICE_HALO_FLOOR_OFFSET,
   VOICE_HALO_INNER_RADIUS,
@@ -51,24 +52,6 @@ function buildDashedRingGeometry(
   return geometry;
 }
 
-function createHaloLayer({ geometry, name, color, opacity, polygonOffset, renderOrder }) {
-  const material = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: polygonOffset,
-    polygonOffsetUnits: polygonOffset,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = name;
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.renderOrder = renderOrder;
-  return { geometry, material, mesh };
-}
-
 function isValidPrivateZone(zone) {
   return Boolean(
     zone &&
@@ -84,7 +67,7 @@ export function createVoiceRangeHalo() {
   group.name = 'voice-range-halo';
   group.visible = false;
 
-  const innerFillLayer = createHaloLayer({
+  const innerFillLayer = createGroundLayer({
     geometry: new THREE.CircleGeometry(VOICE_HALO_INNER_RADIUS, 72),
     name: 'voice-range-inner-fill',
     color: 0x45dfa4,
@@ -93,7 +76,7 @@ export function createVoiceRangeHalo() {
     renderOrder: 2,
   });
 
-  const innerRingLayer = createHaloLayer({
+  const innerRingLayer = createGroundLayer({
     geometry: new THREE.RingGeometry(
       VOICE_HALO_INNER_RADIUS - INNER_RING_HALF_WIDTH,
       VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
@@ -106,7 +89,7 @@ export function createVoiceRangeHalo() {
     renderOrder: 3,
   });
 
-  const fadeZoneLayer = createHaloLayer({
+  const fadeZoneLayer = createGroundLayer({
     geometry: new THREE.RingGeometry(
       VOICE_HALO_INNER_RADIUS + INNER_RING_HALF_WIDTH,
       VOICE_HALO_OUTER_RADIUS - OUTER_RING_HALF_WIDTH,
@@ -119,7 +102,7 @@ export function createVoiceRangeHalo() {
     renderOrder: 1,
   });
 
-  const outerRingLayer = createHaloLayer({
+  const outerRingLayer = createGroundLayer({
     geometry: buildDashedRingGeometry(VOICE_HALO_OUTER_RADIUS, OUTER_RING_HALF_WIDTH),
     name: 'voice-range-outer-ring',
     color: 0xffc58a,

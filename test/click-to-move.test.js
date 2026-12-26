@@ -387,9 +387,20 @@ test('world.pickGround uses cached canvas bounds instead of calling getBoundingC
   assert.ok(resizeMatch, 'Expected resize() in src/world.js');
   assert.match(resizeMatch[0], /canvasBounds\.refresh\(\)/);
 
+  const preparePointerRayMatch = worldSrc.match(
+    /function preparePointerRay\([^)]*\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(preparePointerRayMatch, 'Expected preparePointerRay() in src/world.js');
+  assert.match(preparePointerRayMatch[0], /canvasBounds\.get\(\)/);
+  assert.doesNotMatch(
+    preparePointerRayMatch[0],
+    /getBoundingClientRect/,
+    'preparePointerRay() must not call getBoundingClientRect() directly',
+  );
+
   const pickGroundMatch = worldSrc.match(/pickGround\(clientX,\s*clientY\)\s*\{[\s\S]*?\n {4}\},/);
   assert.ok(pickGroundMatch, 'Expected pickGround(clientX, clientY) in src/world.js');
-  assert.match(pickGroundMatch[0], /canvasBounds\.get\(\)/);
+  assert.match(pickGroundMatch[0], /preparePointerRay\(/);
   assert.doesNotMatch(
     pickGroundMatch[0],
     /getBoundingClientRect/,
