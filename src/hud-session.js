@@ -165,7 +165,13 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
-import { computeVisitorCardPosition, createVisitorCardElement } from './visitor-card.js';
+import {
+  computeVisitorCardPosition,
+  createVisitorActionRows,
+  createVisitorBadges,
+  createVisitorCardElement,
+  createVisitorVolumeRow,
+} from './visitor-card.js';
 import { createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 import {
   classifyRosterVoiceGroups,
@@ -1438,6 +1444,101 @@ export function shouldIgnoreWorldWheelTarget(
     }
   }
   return false;
+}
+
+export function bindVisitorControlHandlers(
+  controls,
+  {
+    getPeerId,
+    others,
+    blockedPeers,
+    getVoice,
+    isFollowing,
+    locateVisitor,
+    toggleFollowVisitor,
+    requestTeleport,
+    startDirectMessage,
+    requestRing,
+    syncVisitorMute,
+    setPeerBlocked,
+    syncVisitorVolume,
+    onBeforeJump,
+    onAfterMessage,
+  },
+) {
+  controls.locateBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) locateVisitor(id);
+  });
+  controls.followBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (
+      !isFollowing?.(id) &&
+      (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
+    ) {
+      return;
+    }
+    toggleFollowVisitor(id);
+  });
+  controls.jumpBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const live = others.get(id);
+    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
+    onBeforeJump?.(id);
+    requestTeleport({ targetType: 'player', playerId: id });
+  });
+  controls.messageBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    startDirectMessage(id);
+    onAfterMessage?.(id);
+  });
+  controls.ringBtn.addEventListener('click', () => {
+    const id = getPeerId();
+    if (id) requestRing(id);
+  });
+  controls.muteButton.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    getVoice()?.togglePeerMuted?.(id);
+    syncVisitorMute(id);
+  });
+  controls.blockButton.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    setPeerBlocked(id, !blockedPeers.has(id));
+  });
+  controls.volumeSlider.addEventListener('input', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const percent = Math.max(
+      0,
+      Math.min(200, Math.round(Number(controls.volumeSlider.value) || 0)),
+    );
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, percent / 100);
+    if (percent > 0 && activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      syncVisitorVolume(id);
+    }
+  });
+  controls.volumeReset.addEventListener('click', () => {
+    const id = getPeerId();
+    if (!id) return;
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, 1);
+    if (activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      syncVisitorVolume(id);
+    }
+  });
 }
 
 export function createHudSession(bridge) {
@@ -5837,89 +5938,46 @@ export function createHudSession(bridge) {
     });
   }
 
+  function bindSessionVisitorControls(
+    controls,
+    { getPeerId, onBeforeJump, onAfterMessage, row = null, fallbackPeer = null },
+  ) {
+    bindVisitorControlHandlers(controls, {
+      getPeerId,
+      others,
+      blockedPeers,
+      getVoice,
+      isFollowing: (id) => Boolean(wayfinding?.isFollowing(id)),
+      locateVisitor,
+      toggleFollowVisitor,
+      requestTeleport,
+      startDirectMessage,
+      requestRing,
+      syncVisitorMute,
+      setPeerBlocked,
+      syncVisitorVolume: (id) => {
+        const peer = others.get(id) ?? fallbackPeer;
+        if (!peer) return;
+        const targetRow = row ?? rosterRows.get(id);
+        if (targetRow) updateRosterRowVoice(targetRow, peer);
+        syncOpenVisitorCard(id);
+      },
+      onBeforeJump,
+      onAfterMessage,
+    });
+  }
+
   visitorCard.closeBtn.addEventListener('click', () => {
     closeVisitorCard({ restoreFocus: true, announce: true });
   });
-  visitorCard.locateBtn.addEventListener('click', () => {
-    if (activeVisitorCardId) locateVisitor(activeVisitorCardId);
-  });
-  visitorCard.followBtn.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    const live = others.get(id);
-    if (
-      !wayfinding?.isFollowing(id) &&
-      (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
-    ) {
-      return;
-    }
-    toggleFollowVisitor(id);
-  });
-  visitorCard.jumpBtn.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    const live = others.get(id);
-    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
-    closeVisitorCard({ restoreFocus: false, announce: false });
-    requestTeleport({ targetType: 'player', playerId: id });
-  });
-  visitorCard.messageBtn.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    startDirectMessage(id);
-    closeVisitorCard({ restoreFocus: false, announce: false });
-  });
-  visitorCard.ringBtn.addEventListener('click', () => {
-    if (activeVisitorCardId) requestRing(activeVisitorCardId);
-  });
-  visitorCard.muteButton.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    getVoice()?.togglePeerMuted?.(id);
-    syncVisitorMute(id);
-  });
-  visitorCard.blockButton.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    setPeerBlocked(id, !blockedPeers.has(id));
-  });
-  visitorCard.volumeSlider.addEventListener('input', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    const percent = Math.max(
-      0,
-      Math.min(200, Math.round(Number(visitorCard.volumeSlider.value) || 0)),
-    );
-    const activeVoice = getVoice();
-    activeVoice?.setPeerVolume?.(id, percent / 100);
-    if (percent > 0 && activeVoice?.isPeerMuted?.(id)) {
-      activeVoice.setPeerMuted(id, false);
-      syncVisitorMute(id);
-    } else {
-      const peer = others.get(id);
-      if (peer) {
-        const row = rosterRows.get(id);
-        if (row) updateRosterRowVoice(row, peer);
-        syncOpenVisitorCard(id);
-      }
-    }
-  });
-  visitorCard.volumeReset.addEventListener('click', () => {
-    const id = activeVisitorCardId;
-    if (!id) return;
-    const activeVoice = getVoice();
-    activeVoice?.setPeerVolume?.(id, 1);
-    if (activeVoice?.isPeerMuted?.(id)) {
-      activeVoice.setPeerMuted(id, false);
-      syncVisitorMute(id);
-    } else {
-      const peer = others.get(id);
-      if (peer) {
-        const row = rosterRows.get(id);
-        if (row) updateRosterRowVoice(row, peer);
-        syncOpenVisitorCard(id);
-      }
-    }
+  bindSessionVisitorControls(visitorCard, {
+    getPeerId: () => activeVisitorCardId,
+    onBeforeJump: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
+    onAfterMessage: () => {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+    },
   });
 
   const namesOverlay = document.getElementById('names');
@@ -6006,30 +6064,14 @@ export function createHudSession(bridge) {
       });
     });
 
-    const handBadge = document.createElement('span');
-    handBadge.className = 'roster-hand-badge';
-    handBadge.hidden = !player.handRaised;
-    const handBadgeText = document.createElement('span');
-    handBadgeText.textContent = t('roster.handRaisedBadge');
-    handBadge.append(createVoiceIcon('icon-hand', 'roster-hand-icon'), handBadgeText);
-
-    const quietBadge = document.createElement('span');
-    quietBadge.className = 'roster-quiet-badge';
-    quietBadge.hidden = true;
-    const quietBadgeText = document.createElement('span');
-    quietBadgeText.textContent = t('hud.quietBadge');
-    quietBadge.append(createVoiceIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
-
-    let rangeBadge = null;
-    if (!own) {
-      rangeBadge = document.createElement('span');
-      rangeBadge.className = 'roster-range-badge';
-      rangeBadge.hidden = true;
-    }
-
-    const voiceBadge = document.createElement('span');
-    voiceBadge.className = 'roster-voice';
-    voiceBadge.append(...createVoiceIconGroup());
+    const { handBadge, handBadgeText, quietBadge, quietBadgeText, rangeBadge, voiceBadge } =
+      createVisitorBadges(document, {
+        t,
+        createVoiceIcon,
+        createVoiceIconGroup,
+        includeRange: !own,
+        handRaised: Boolean(player.handRaised),
+      });
 
     if (rangeBadge) {
       mainRow.append(btn, handBadge, quietBadge, rangeBadge, voiceBadge);
@@ -6055,131 +6097,32 @@ export function createHudSession(bridge) {
     let volumeValue = null;
     let volumeReset = null;
     if (!own) {
-      const actions = document.createElement('div');
-      actions.className = 'roster-actions';
-
-      socialActionsRow = document.createElement('div');
-      socialActionsRow.className = 'roster-actions-social';
-
-      locateBtn = document.createElement('button');
-      locateBtn.type = 'button';
-      locateBtn.className = 'roster-action roster-locate';
-      locateBtn.textContent = t('hud.locate');
-      locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: player.name }));
-      locateBtn.addEventListener('click', () => locateVisitor(player.id));
-
-      followBtn = document.createElement('button');
-      followBtn.type = 'button';
-      followBtn.className = 'roster-action roster-follow';
-      followBtn.setAttribute('aria-pressed', 'false');
-      followBtn.textContent = t('follow.action');
-      followBtn.setAttribute('aria-label', t('follow.actionAria', { name: player.name }));
-      followBtn.addEventListener('click', () => {
-        const live = others.get(player.id);
-        if (
-          !wayfinding?.isFollowing(player.id) &&
-          (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
-        ) {
-          return;
-        }
-        toggleFollowVisitor(player.id);
+      const actionControls = createVisitorActionRows(document, {
+        t,
+        createVoiceIcon,
+        playerName: player.name,
       });
+      ({
+        socialActionsRow,
+        quietNote,
+        safetyActionsRow,
+        muteButton,
+        muteLabel,
+        blockButton,
+        locateBtn,
+        followBtn,
+        jumpBtn,
+        messageBtn,
+        ringBtn,
+        ringLabel,
+      } = actionControls);
+      item.append(actionControls.actions);
 
-      jumpBtn = document.createElement('button');
-      jumpBtn.type = 'button';
-      jumpBtn.className = 'roster-action roster-jump';
-      jumpBtn.textContent = t('teleport.jumpTo');
-      jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: player.name }));
-      jumpBtn.addEventListener('click', () => {
-        const live = others.get(player.id);
-        if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
-        if (roster.closest('details')) roster.closest('details').open = false;
-        requestTeleport({ targetType: 'player', playerId: player.id });
-      });
-
-      messageBtn = document.createElement('button');
-      messageBtn.type = 'button';
-      messageBtn.className = 'roster-action roster-message';
-      messageBtn.textContent = t('roster.message');
-      messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: player.name }));
-      messageBtn.addEventListener('click', () => startDirectMessage(player.id));
-
-      ringBtn = document.createElement('button');
-      ringBtn.type = 'button';
-      ringBtn.className = 'roster-action roster-ring';
-      const ringIcon = createVoiceIcon('icon-bell', 'roster-ring-icon');
-      ringLabel = document.createElement('span');
-      ringLabel.className = 'roster-ring-label';
-      ringLabel.textContent = t('roster.ring');
-      ringBtn.append(ringIcon, ringLabel);
-      ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: player.name }));
-      ringBtn.addEventListener('click', () => requestRing(player.id));
-
-      socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
-
-      quietNote = document.createElement('p');
-      quietNote.className = 'roster-quiet-note';
-      quietNote.hidden = true;
-
-      safetyActionsRow = document.createElement('div');
-      safetyActionsRow.className = 'roster-actions-safety';
-
-      muteButton = document.createElement('button');
-      muteButton.type = 'button';
-      muteButton.className = 'roster-action roster-mute';
-      const muteIcon = createVoiceIcon('icon-mic-muted', 'roster-mute-icon');
-      muteLabel = document.createElement('span');
-      muteLabel.className = 'roster-mute-label';
-      muteButton.append(muteIcon, muteLabel);
-      muteButton.addEventListener('click', () => {
-        getVoice()?.togglePeerMuted?.(player.id);
-        syncVisitorMute(player.id);
-      });
-
-      blockButton = document.createElement('button');
-      blockButton.type = 'button';
-      blockButton.className = 'roster-action roster-block';
-      blockButton.addEventListener('click', () => {
-        setPeerBlocked(player.id, !blockedPeers.has(player.id));
-      });
-
-      safetyActionsRow.append(muteButton, blockButton);
-      actions.append(socialActionsRow, quietNote, safetyActionsRow);
-      item.append(actions);
-
-      volumeRow = document.createElement('div');
-      volumeRow.className = 'roster-volume';
-
-      const volumeIcon = createVoiceIcon('icon-voice', 'roster-volume-icon');
-
-      const volumeTrack = document.createElement('div');
-      volumeTrack.className = 'roster-volume-track';
-      const volumeTick = document.createElement('span');
-      volumeTick.className = 'roster-volume-tick';
-      volumeTick.setAttribute('aria-hidden', 'true');
-
-      volumeSlider = document.createElement('input');
-      volumeSlider.type = 'range';
-      volumeSlider.className = 'roster-volume-slider';
-      volumeSlider.min = '0';
-      volumeSlider.max = '200';
-      volumeSlider.step = '5';
-      volumeSlider.value = '100';
-      volumeSlider.setAttribute('aria-label', t('roster.volumeAria', { name: player.name }));
-      volumeSlider.setAttribute('aria-valuetext', '100%');
-      volumeTrack.append(volumeTick, volumeSlider);
-
-      volumeValue = document.createElement('output');
-      volumeValue.className = 'roster-volume-value';
-      volumeValue.textContent = '100%';
-
-      volumeReset = document.createElement('button');
-      volumeReset.type = 'button';
-      volumeReset.className = 'roster-volume-reset target-min';
-      volumeReset.textContent = t('roster.volumeReset');
-      volumeReset.setAttribute('aria-label', t('roster.volumeResetAria', { name: player.name }));
-
-      volumeRow.append(volumeIcon, volumeTrack, volumeValue, volumeReset);
+      ({ volumeRow, volumeSlider, volumeValue, volumeReset } = createVisitorVolumeRow(document, {
+        t,
+        createVoiceIcon,
+        playerName: player.name,
+      }));
       item.append(volumeRow);
     }
     const row = {
@@ -6213,29 +6156,14 @@ export function createHudSession(bridge) {
       volumeValue,
       volumeReset,
     };
-    if (volumeSlider && volumeReset) {
-      volumeSlider.addEventListener('input', () => {
-        const percent = Math.max(0, Math.min(200, Math.round(Number(volumeSlider.value) || 0)));
-        const activeVoice = getVoice();
-        activeVoice?.setPeerVolume?.(player.id, percent / 100);
-        if (percent > 0 && activeVoice?.isPeerMuted?.(player.id)) {
-          activeVoice.setPeerMuted(player.id, false);
-          syncVisitorMute(player.id);
-        } else {
-          updateRosterRowVoice(row, others.get(player.id) ?? player);
-          syncOpenVisitorCard(player.id);
-        }
-      });
-      volumeReset.addEventListener('click', () => {
-        const activeVoice = getVoice();
-        activeVoice?.setPeerVolume?.(player.id, 1);
-        if (activeVoice?.isPeerMuted?.(player.id)) {
-          activeVoice.setPeerMuted(player.id, false);
-          syncVisitorMute(player.id);
-        } else {
-          updateRosterRowVoice(row, others.get(player.id) ?? player);
-          syncOpenVisitorCard(player.id);
-        }
+    if (!own) {
+      bindSessionVisitorControls(row, {
+        getPeerId: () => player.id,
+        row,
+        fallbackPeer: player,
+        onBeforeJump: () => {
+          if (roster.closest('details')) roster.closest('details').open = false;
+        },
       });
     }
     updateRosterRowVoice(row, player);
