@@ -3961,7 +3961,8 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   manager.destroy();
 });
 
-test('overlay manager auto-dismisses non-modal details popovers on focusout without pulling focus back', async () => {
+test('overlay manager auto-dismisses non-modal details popovers only on external focus targets without pulling focus back', async () => {
+  const body = createMockElement('body');
   const canvas = createMockElement('canvas', { id: 'world' });
   const presenceMenu = createMockElement('details', { id: 'presence-menu' });
   const presenceSummary = presenceMenu.addChild(
@@ -3975,6 +3976,9 @@ test('overlay manager auto-dismisses non-modal details popovers on focusout with
   );
   const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
   const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const roomSlugInput = roomSwitcher.addChild(
+    createMockElement('input', { id: 'hud-room-slug-input', interactive: true }),
+  );
   const roomChip = roomSwitcher.addChild(createMockElement('button', { interactive: true }));
   const audioSettings = createMockElement('details', { id: 'audio-settings' });
   const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
@@ -3985,12 +3989,13 @@ test('overlay manager auto-dismisses non-modal details popovers on focusout with
   });
 
   const doc = {
+    body,
     get activeElement() {
       return docState.activeElement;
     },
     contains(target) {
-      return [canvas, presenceMenu, roomSwitcher, audioSettings, wayfindingAction].some((root) =>
-        root.contains(target),
+      return [body, canvas, presenceMenu, roomSwitcher, audioSettings, wayfindingAction].some(
+        (root) => root.contains(target),
       );
     },
   };
@@ -4033,61 +4038,113 @@ test('overlay manager auto-dismisses non-modal details popovers on focusout with
   assert.equal(presenceMenu.open, true);
   assert.deepEqual(closeReasons, []);
 
-  // 2. Focus moving to #wayfinding-action closes #presence-menu with restoreFocus: false
-  wayfindingAction.focus();
-  const prevSummaryFocus = presenceSummary.focusCalls;
-  presenceMenu.dispatchEvent('focusout', { target: rosterBtn, relatedTarget: wayfindingAction });
-  assert.equal(presenceMenu.open, false);
-  assert.equal(docState.activeElement, wayfindingAction);
-  assert.equal(presenceSummary.focusCalls, prevSummaryFocus);
-  assert.equal(focusWorldCount, 0);
-  assert.deepEqual(closeReasons, ['presence:focusout']);
+  // 2. Null or non-DOM-node relatedTarget keeps all three popovers open even when activeElement falls back to body or null
+  for (const { el, target } of [
+    { el: roomSwitcher, target: roomSlugInput },
+    { el: presenceMenu, target: rosterSearch },
+    { el: audioSettings, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    closeReasons.length = 0;
+    target.focus();
 
-  // 3. Null relatedTarget defers a microtask: stays open if activeElement remains inside popover
-  roomSwitcher.open = true;
-  roomSwitcher.dispatchEvent('toggle');
-  roomChip.focus();
-  roomSwitcher.dispatchEvent('focusout', { target: roomSummary, relatedTarget: null });
-  assert.equal(roomSwitcher.open, true);
-  await Promise.resolve();
-  assert.equal(roomSwitcher.open, true);
+    // activeElement falls back to document.body (e.g. clicking static label/button on Safari/Firefox)
+    docState.activeElement = body;
+    el.dispatchEvent('focusout', { target, relatedTarget: null });
+    await Promise.resolve();
+    assert.equal(el.open, true);
 
-  // 4. Null relatedTarget closes after microtask if activeElement moved outside (or to body/null)
-  docState.activeElement = null;
-  roomSwitcher.dispatchEvent('focusout', { target: roomChip, relatedTarget: null });
-  assert.equal(roomSwitcher.open, true);
-  await Promise.resolve();
-  assert.equal(roomSwitcher.open, false);
-  assert.equal(roomSummary.focusCalls, 0);
-  assert.equal(focusWorldCount, 0);
-  assert.deepEqual(closeReasons, ['presence:focusout', 'room:focusout']);
+    // activeElement falls back to null
+    docState.activeElement = null;
+    el.dispatchEvent('focusout', { target, relatedTarget: null });
+    await Promise.resolve();
+    assert.equal(el.open, true);
 
-  // 5. #audio-settings dismisses on external focusout without pulling focus back to summary
-  audioSettings.open = true;
-  audioSettings.dispatchEvent('toggle');
-  wayfindingAction.focus();
-  audioSettings.dispatchEvent('focusout', { target: audioSlider, relatedTarget: wayfindingAction });
-  assert.equal(audioSettings.open, false);
-  assert.equal(docState.activeElement, wayfindingAction);
-  assert.equal(audioSummary.focusCalls, 0);
+    // non-DOM-node relatedTarget is also ignored
+    el.dispatchEvent('focusout', { target, relatedTarget: {} });
+    await Promise.resolve();
+    assert.equal(el.open, true);
+    assert.deepEqual(closeReasons, []);
+  }
+
+  // 3. Tabbing out to an external focusable control closes all three popovers with reason focusout and restoreFocus: false
+  manager.closeAll();
+  closeReasons.length = 0;
+  for (const { el, summary, target, expectedReason } of [
+    {
+      el: presenceMenu,
+      summary: presenceSummary,
+      target: rosterBtn,
+      expectedReason: 'presence:focusout',
+    },
+    {
+      el: roomSwitcher,
+      summary: roomSummary,
+      target: roomChip,
+      expectedReason: 'room:focusout',
+    },
+    {
+      el: audioSettings,
+      summary: audioSummary,
+      target: audioSlider,
+      expectedReason: 'audio:focusout',
+    },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    const prevSummaryFocus = summary.focusCalls;
+    wayfindingAction.focus();
+    el.dispatchEvent('focusout', { target, relatedTarget: wayfindingAction });
+    assert.equal(el.open, false);
+    assert.equal(docState.activeElement, wayfindingAction);
+    assert.equal(summary.focusCalls, prevSummaryFocus);
+    assert.equal(focusWorldCount, 0);
+    assert.equal(closeReasons.at(-1), expectedReason);
+  }
   assert.deepEqual(closeReasons, ['presence:focusout', 'room:focusout', 'audio:focusout']);
 
-  // 6. Pressing Escape still closes an open popover and restores focus to its <summary>
-  presenceMenu.open = true;
-  presenceMenu.dispatchEvent('toggle');
-  rosterBtn.focus();
-  assert.equal(manager.handleEscape(), true);
-  assert.equal(presenceMenu.open, false);
-  assert.equal(docState.activeElement, presenceSummary);
+  // 4. Outside pointerdown events still dismiss all three popovers with existing focus restoration behavior
+  for (const { el, target } of [
+    { el: roomSwitcher, target: roomSlugInput },
+    { el: presenceMenu, target: rosterSearch },
+    { el: audioSettings, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    target.focus();
+    const prevFocusWorld = focusWorldCount;
+    assert.equal(manager.handlePointerDown({ target: canvas }), true);
+    assert.equal(el.open, false);
+    assert.equal(focusWorldCount, prevFocusWorld + 1);
+    assert.equal(docState.activeElement, canvas);
 
-  // 7. Destroying manager cancels pending null-relatedTarget microtask dismissal safely
-  audioSettings.open = true;
-  audioSettings.dispatchEvent('toggle');
-  docState.activeElement = null;
-  audioSettings.dispatchEvent('focusout', { target: audioSlider, relatedTarget: null });
+    // Outside pointerdown on an interactive control closes without pulling focus to canvas
+    el.open = true;
+    el.dispatchEvent('toggle');
+    wayfindingAction.focus();
+    const prevFocusWorldInteractive = focusWorldCount;
+    assert.equal(manager.handlePointerDown({ target: wayfindingAction }), true);
+    assert.equal(el.open, false);
+    assert.equal(focusWorldCount, prevFocusWorldInteractive);
+    assert.equal(docState.activeElement, wayfindingAction);
+  }
+
+  // 5. Pressing Escape still closes all three popovers and restores focus to their <summary>
+  for (const { el, summary, target } of [
+    { el: roomSwitcher, summary: roomSummary, target: roomChip },
+    { el: presenceMenu, summary: presenceSummary, target: rosterBtn },
+    { el: audioSettings, summary: audioSummary, target: audioSlider },
+  ]) {
+    el.open = true;
+    el.dispatchEvent('toggle');
+    target.focus();
+    assert.equal(manager.handleEscape(), true);
+    assert.equal(el.open, false);
+    assert.equal(docState.activeElement, summary);
+  }
+
   manager.destroy();
-  await Promise.resolve();
-  assert.equal(audioSettings.open, true);
 });
 
 test('overlay manager keeps details popover open when a pointer click inside releases focus to the world canvas', async () => {
