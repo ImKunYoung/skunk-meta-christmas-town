@@ -4,7 +4,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SPOT_ID_RE = /^[a-z0-9-]{1,64}$/;
 const MAX_COORD = 2000;
 const MAX_FLOOR = 500;
-const INVITE_QUERY_KEYS = ['host', 'spot', 'x', 'z', 'floor', 'yaw'];
+const INVITE_QUERY_KEYS = ['host', 'spot', 'landmark', 'x', 'z', 'floor', 'yaw'];
 
 function roundCoord(value) {
   return Math.round(value * 100) / 100;
@@ -88,12 +88,27 @@ export function buildInviteUrl({
   return url.href;
 }
 
+export function buildLandmarkUrl({ origin, pathname = '/', roomId, landmarkId, spotId }) {
+  const url = new URL(pathname || '/', origin);
+  const params = new URLSearchParams();
+  if (isValidRoomId(roomId)) {
+    params.set('room', roomId);
+  }
+  const validLandmark = parseSpotId(landmarkId ?? spotId);
+  if (validLandmark) {
+    params.set('landmark', validLandmark);
+  }
+  const query = params.toString();
+  url.search = query ? `?${query}` : '';
+  return url.href;
+}
+
 export function parseInviteSearch(search) {
   if (typeof search !== 'string' || !search) return null;
   const params = new URLSearchParams(search);
   return sanitizeInvitePayload({
     hostId: params.get('host'),
-    spotId: params.get('spot'),
+    spotId: parseSpotId(params.get('landmark')) ?? params.get('spot'),
     x: params.get('x'),
     north: params.get('z'),
     floor: params.get('floor'),
@@ -104,7 +119,7 @@ export function parseInviteSearch(search) {
 export function sanitizeInvitePayload(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const hostId = parseUuid(raw.hostId);
-  const spotId = parseSpotId(raw.spotId);
+  const spotId = parseSpotId(raw.spotId) ?? parseSpotId(raw.landmarkId);
   const x = parseFiniteNumber(raw.x, MAX_COORD);
   const north = parseFiniteNumber(raw.north, MAX_COORD);
   const floor = parseFiniteNumber(raw.floor, MAX_FLOOR);

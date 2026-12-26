@@ -606,6 +606,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
         handRaised: Boolean(peer.player.handRaised),
+        handRaisedAt:
+          peer.player.handRaised && Number.isFinite(peer.player.handRaisedAt)
+            ? peer.player.handRaisedAt
+            : null,
         blockedIds: [...peer.blockedIds],
         timer,
       });
@@ -744,6 +748,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let statusEmoji = '';
       let quietMode = false;
       let handRaised = false;
+      let handRaisedAt = null;
       const blockedIds = new Set();
       if (record) {
         clearResumeSession(resumeToken);
@@ -756,6 +761,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
         quietMode = Boolean(record.quietMode);
         handRaised = Boolean(record.handRaised);
+        handRaisedAt =
+          handRaised && Number.isFinite(record.handRaisedAt) ? record.handRaisedAt : null;
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
             if (typeof blockedId === 'string' && blockedId && blockedId !== playerId) {
@@ -787,6 +794,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         statusEmoji,
         quietMode,
         handRaised,
+        handRaisedAt,
       };
       const idBytes = Buffer.from(player.id, 'ascii');
       const nextResumeToken = randomUUID();
@@ -1466,10 +1474,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         const nextRaised = message.raised;
         if (peer.player.handRaised !== nextRaised && consumeToken(peer.rateLimits.raiseHand)) {
           peer.player.handRaised = nextRaised;
+          peer.player.handRaisedAt = nextRaised ? Date.now() : null;
           broadcast({
             type: 'raise_hand',
             id: peer.player.id,
             raised: peer.player.handRaised,
+            handRaisedAt: peer.player.handRaisedAt,
           });
         }
       }

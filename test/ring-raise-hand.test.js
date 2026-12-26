@@ -41,30 +41,44 @@ async function connect(origin, name, resumeToken) {
   return { wire, inbox, send, take, welcome: await take('welcome') };
 }
 
-test('raise_hand broadcasts to peers, includes handRaised in welcome/join, restores on resume, and clears on explicit leave', async (t) => {
+test('raise_hand broadcasts to peers, includes handRaised and handRaisedAt in welcome/join, restores on resume, and clears on lower or explicit leave', async (t) => {
   const { origin } = await start(t);
   const a = await connect(origin, 'Marisol');
   assert.equal(a.welcome.self.handRaised, false);
+  assert.equal(a.welcome.self.handRaisedAt, null);
 
   const b = await connect(origin, 'Mateo');
   assert.equal(b.welcome.players[0].handRaised, false);
+  assert.equal(b.welcome.players[0].handRaisedAt, null);
   const joinForA = await a.take('join');
   assert.equal(joinForA.player.handRaised, false);
+  assert.equal(joinForA.player.handRaisedAt, null);
 
   // Marisol raises hand
+  const beforeRaise = Date.now();
   a.send({ type: 'raise_hand', raised: true });
   const aEvt = await a.take('raise_hand');
   const bEvt = await b.take('raise_hand');
-  assert.deepEqual(aEvt, { type: 'raise_hand', id: a.welcome.self.id, raised: true });
-  assert.deepEqual(bEvt, { type: 'raise_hand', id: a.welcome.self.id, raised: true });
+  const afterRaise = Date.now();
+  assert.equal(aEvt.type, 'raise_hand');
+  assert.equal(aEvt.id, a.welcome.self.id);
+  assert.equal(aEvt.raised, true);
+  assert.equal(typeof aEvt.handRaisedAt, 'number');
+  assert.ok(
+    aEvt.handRaisedAt >= beforeRaise && aEvt.handRaisedAt <= afterRaise,
+    `expected handRaisedAt within [${beforeRaise}, ${afterRaise}], got ${aEvt.handRaisedAt}`,
+  );
+  assert.deepEqual(bEvt, aEvt);
+  const originalRaisedAt = aEvt.handRaisedAt;
 
-  // Newly joining visitor sees handRaised: true in welcome.players
+  // Newly joining visitor sees handRaised: true and matching handRaisedAt in welcome.players
   const c = await connect(origin, 'Elena');
   const marisolInC = c.welcome.players.find((p) => p.id === a.welcome.self.id);
   assert.equal(marisolInC?.handRaised, true);
+  assert.equal(marisolInC?.handRaisedAt, originalRaisedAt);
   await b.take('join');
 
-  // Unexpected disconnect + resume restores handRaised: true
+  // Unexpected disconnect + resume restores handRaised: true and original handRaisedAt
   const resumeToken = a.welcome.resumeToken;
   a.wire.terminate();
   await b.take('leave');
@@ -72,10 +86,27 @@ test('raise_hand broadcasts to peers, includes handRaised in welcome/join, resto
   const aResumed = await connect(origin, 'Marisol', resumeToken);
   assert.equal(aResumed.welcome.resumed, true);
   assert.equal(aResumed.welcome.self.handRaised, true);
+  assert.equal(aResumed.welcome.self.handRaisedAt, originalRaisedAt);
   const resumeJoinForB = await b.take('join');
   assert.equal(resumeJoinForB.player.handRaised, true);
+  assert.equal(resumeJoinForB.player.handRaisedAt, originalRaisedAt);
 
-  // Explicit leave clears resume session so next join starts with handRaised: false
+  // Lowering hand clears handRaisedAt to null
+  aResumed.send({ type: 'raise_hand', raised: false });
+  const lowerA = await aResumed.take('raise_hand');
+  const lowerB = await b.take('raise_hand');
+  assert.deepEqual(lowerA, {
+    type: 'raise_hand',
+    id: aResumed.welcome.self.id,
+    raised: false,
+    handRaisedAt: null,
+  });
+  assert.deepEqual(lowerB, lowerA);
+
+  // Raise again, then explicit leave clears resume session so next join starts with handRaised: false, handRaisedAt: null
+  aResumed.send({ type: 'raise_hand', raised: true });
+  await aResumed.take('raise_hand');
+  await b.take('raise_hand');
   const nextToken = aResumed.welcome.resumeToken;
   aResumed.send({ type: 'leave' });
   await once(aResumed.wire, 'close');
@@ -84,6 +115,7 @@ test('raise_hand broadcasts to peers, includes handRaised in welcome/join, resto
   const aFresh = await connect(origin, 'Marisol', nextToken);
   assert.equal(aFresh.welcome.resumed, false);
   assert.equal(aFresh.welcome.self.handRaised, false);
+  assert.equal(aFresh.welcome.self.handRaisedAt, null);
 
   aFresh.wire.close();
   b.wire.close();
