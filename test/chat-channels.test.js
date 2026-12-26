@@ -10,6 +10,7 @@ import {
   resolveMessageChannel,
 } from '../src/chat-channels.js';
 import { populateChatLine } from '../src/chat-format.js';
+import { createChatLogLiveRegionController } from '../src/hud-session.js';
 import { MESSAGES } from '../src/i18n.js';
 
 const hudShellJs = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
@@ -268,10 +269,20 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
   const roomBadge = { textContent: '0', hidden: true };
   const nearbyBadge = { textContent: '0', hidden: true };
   const dmBadge = { textContent: '0', hidden: true };
+  const panelAttrs = new Map();
+  const panel = {
+    setAttribute(name, value) {
+      panelAttrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return panelAttrs.get(name) ?? null;
+    },
+  };
   const selectedLog = [];
 
   const controller = createChatTabsController({
     initialTab: 'all',
+    panel,
     tabs: [
       { id: 'all', button: allBtn, badge: null },
       { id: 'room', button: roomBtn, badge: roomBadge },
@@ -282,6 +293,7 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
   });
 
   assert.equal(controller.getActiveTab(), 'all');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-all');
   assert.equal(allBtn.getAttribute('aria-selected'), 'true');
   assert.equal(allBtn.tabIndex, 0);
   assert.equal(roomBtn.getAttribute('aria-selected'), 'false');
@@ -302,6 +314,7 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
   assert.equal(prevented, true);
   assert.equal(stopped, true);
   assert.equal(controller.getActiveTab(), 'room');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-room');
   assert.equal(roomBtn.focused, true);
   assert.equal(roomBtn.getAttribute('aria-selected'), 'true');
   assert.equal(roomBtn.tabIndex, 0);
@@ -311,6 +324,7 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
   // End jumps to DMs; ArrowRight wraps DMs -> All; ArrowLeft wraps All -> DMs; Home jumps to All
   roomBtn.dispatch('keydown', { key: 'End', preventDefault: () => {}, stopPropagation: () => {} });
   assert.equal(controller.getActiveTab(), 'dm');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-dm');
   assert.equal(dmBtn.focused, true);
 
   dmBtn.dispatch('keydown', {
@@ -319,6 +333,7 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
     stopPropagation: () => {},
   });
   assert.equal(controller.getActiveTab(), 'all');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-all');
 
   allBtn.dispatch('keydown', {
     key: 'ArrowLeft',
@@ -326,12 +341,20 @@ test('createChatTabsController supports click, ArrowLeft/ArrowRight/Home/End nav
     stopPropagation: () => {},
   });
   assert.equal(controller.getActiveTab(), 'dm');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-dm');
 
   dmBtn.dispatch('keydown', { key: 'Home', preventDefault: () => {}, stopPropagation: () => {} });
   assert.equal(controller.getActiveTab(), 'all');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-all');
 
-  // Badge syncing shows counts on inactive tabs and hides on active tab
+  // Click updates aria-labelledby to the clicked tab button ID
+  nearbyBtn.dispatch('click', { detail: 1 });
+  assert.equal(controller.getActiveTab(), 'nearby');
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-nearby');
+
+  // Badge syncing shows counts on inactive tabs and hides on active tab; programmatic setActiveTab keeps aria-labelledby synced
   controller.setActiveTab('room', { notify: false });
+  assert.equal(panel.getAttribute('aria-labelledby'), 'chat-tab-room');
   controller.syncBadges(
     { room: 3, nearby: 2, dm: 12 },
     {
@@ -385,12 +408,95 @@ test('populateChatLine carries full audience metadata including `to` on outgoing
   assert.equal(line.dataset.channel, 'dm');
 });
 
+test('createChatLogLiveRegionController pauses aria-live during bulk renders, cancels stale frames on rapid switches, and restores immediately before live appends', () => {
+  const attrs = new Map([['aria-live', 'polite']]);
+  const chatLogEl = {
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+  };
+
+  let nextFrameId = 1;
+  const scheduled = new Map();
+  const cancelled = [];
+  const controller = createChatLogLiveRegionController(chatLogEl, {
+    scheduleFrame(fn) {
+      const id = nextFrameId++;
+      scheduled.set(id, fn);
+      return id;
+    },
+    cancelFrame(id) {
+      cancelled.push(id);
+      scheduled.delete(id);
+    },
+  });
+
+  // 1. Bulk update sets aria-live="off" and aria-busy="true" during mutation, then restores on frame
+  let attrsDuringMutate = null;
+  controller.runSilentUpdate(() => {
+    attrsDuringMutate = {
+      live: chatLogEl.getAttribute('aria-live'),
+      busy: chatLogEl.getAttribute('aria-busy'),
+    };
+  });
+  assert.deepEqual(attrsDuringMutate, { live: 'off', busy: 'true' });
+  assert.equal(chatLogEl.getAttribute('aria-live'), 'off');
+  assert.equal(chatLogEl.getAttribute('aria-busy'), 'true');
+  assert.equal(scheduled.size, 1);
+
+  const [firstId, firstFn] = [...scheduled.entries()][0];
+  scheduled.delete(firstId);
+  firstFn();
+  assert.equal(chatLogEl.getAttribute('aria-live'), 'polite');
+  assert.equal(chatLogEl.getAttribute('aria-busy'), null);
+
+  // 2. Rapid switches cancel the pending restore frame so #chat-log stays muted until switching stops
+  controller.runSilentUpdate(() => {});
+  const rapidFirstId = [...scheduled.keys()][0];
+  controller.runSilentUpdate(() => {});
+  assert.deepEqual(cancelled, [rapidFirstId]);
+  assert.equal(scheduled.size, 1);
+  assert.equal(chatLogEl.getAttribute('aria-live'), 'off');
+  assert.equal(chatLogEl.getAttribute('aria-busy'), 'true');
+
+  // 3. restoreNow() cancels any pending frame and restores aria-live="polite" immediately before a live append
+  const rapidSecondId = [...scheduled.keys()][0];
+  controller.restoreNow();
+  assert.deepEqual(cancelled, [rapidFirstId, rapidSecondId]);
+  assert.equal(scheduled.size, 0);
+  assert.equal(chatLogEl.getAttribute('aria-live'), 'polite');
+  assert.equal(chatLogEl.getAttribute('aria-busy'), null);
+
+  // 4. Exceptions inside mutate still schedule restoration, and destroy() cancels pending timers cleanly
+  assert.throws(() => {
+    controller.runSilentUpdate(() => {
+      throw new Error('render failure');
+    });
+  }, /render failure/);
+  assert.equal(scheduled.size, 1);
+  const errorFrameId = [...scheduled.keys()][0];
+  controller.destroy();
+  assert.equal(cancelled.at(-1), errorFrameId);
+  assert.equal(scheduled.size, 0);
+  assert.equal(chatLogEl.getAttribute('aria-live'), 'polite');
+  assert.equal(chatLogEl.getAttribute('aria-busy'), null);
+});
+
 test('Plaza chat markup, CSS constraints, and EN/KO i18n keys satisfy channel tab requirements', () => {
-  // Tablist sits inside #chat-body above .chat-log-wrap
+  // Tablist sits inside #chat-body above .chat-log-wrap tabpanel
   const chatBodyMatch = hudShellJs.match(
-    /<div id="chat-body">([\s\S]*?)<div class="chat-log-wrap">/,
+    /<div id="chat-body">([\s\S]*?)<div id="chat-tabpanel" class="chat-log-wrap" role="tabpanel" aria-labelledby="chat-tab-all">/,
   );
-  assert.ok(chatBodyMatch, 'Expected #chat-body followed by .chat-log-wrap in src/hud-shell.js');
+  assert.ok(
+    chatBodyMatch,
+    'Expected #chat-body followed by #chat-tabpanel.chat-log-wrap[role="tabpanel"][aria-labelledby="chat-tab-all"] in src/hud-shell.js',
+  );
   assert.match(chatBodyMatch[1], /id="chat-tabs"[^>]*role="tablist"/);
   for (const [id, tab] of [
     ['chat-tab-all', 'all'],
@@ -400,8 +506,10 @@ test('Plaza chat markup, CSS constraints, and EN/KO i18n keys satisfy channel ta
   ]) {
     assert.match(
       chatBodyMatch[1],
-      new RegExp(`<button[^>]*id="${id}"[^>]*role="tab"[^>]*data-chat-tab="${tab}"`),
-      `Expected tab button #${id}`,
+      new RegExp(
+        `<button[^>]*id="${id}"[^>]*role="tab"[^>]*aria-controls="chat-tabpanel"[^>]*data-chat-tab="${tab}"`,
+      ),
+      `Expected tab button #${id} with aria-controls="chat-tabpanel"`,
     );
   }
   assert.match(hudShellJs, /id="chat-dm-prompt"[^>]*data-i18n="chat\.dmPrompt"/);

@@ -1404,7 +1404,7 @@ test('hud-session.js wires hudStackScrollObserver cached scrollability and pageh
     hudSession,
     /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
   );
-  assert.match(hudSession, /dispose\(\)\s*\{\s*cleanupHudStackScrollObserver\(\);\s*\}/);
+  assert.match(hudSession, /dispose\(\)\s*\{[^}]*cleanupHudStackScrollObserver\(\);[^}]*\}/);
   assert.doesNotMatch(
     hudSession,
     /function observeScrollableFocusability[\s\S]*?MutationObserver/,

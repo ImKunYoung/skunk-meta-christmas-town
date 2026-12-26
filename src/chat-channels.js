@@ -228,15 +228,37 @@ export function formatUnreadBadgeCount(count) {
   return n > 9 ? '9+' : String(Math.floor(n));
 }
 
-export function createChatTabsController({ tabs = [], initialTab = 'all', onSelect = null } = {}) {
+export function createChatTabsController({
+  tabs = [],
+  panel = null,
+  initialTab = 'all',
+  onSelect = null,
+} = {}) {
   const entries = tabs.filter((entry) => entry?.id && entry?.button);
+  function syncPanelLabel(activeId) {
+    if (!panel) return;
+    const activeEntry = entries.find((entry) => entry.id === activeId);
+    if (activeEntry?.button?.id) {
+      panel.setAttribute?.('aria-labelledby', activeEntry.button.id);
+    }
+  }
   const controller = createTablistController({
     tabs: entries,
     initialTab,
     fallbackTab: 'all',
-    onSelect,
+    onSelect: (tab, meta) => {
+      syncPanelLabel(tab);
+      onSelect?.(tab, meta);
+    },
     stopPropagation: true,
   });
+  syncPanelLabel(controller.getActiveTab());
+
+  function setActiveTab(id, options) {
+    const next = controller.setActiveTab(id, options);
+    syncPanelLabel(next);
+    return next;
+  }
 
   function syncBadges(unreadCounts = {}, { getTabLabel = null, formatUnreadAria = null } = {}) {
     const activeId = controller.getActiveTab();
@@ -266,7 +288,7 @@ export function createChatTabsController({ tabs = [], initialTab = 'all', onSele
 
   return {
     getActiveTab: controller.getActiveTab,
-    setActiveTab: controller.setActiveTab,
+    setActiveTab,
     syncBadges,
     destroy: controller.destroy,
   };
