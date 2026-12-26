@@ -2026,6 +2026,22 @@ export function createWorld(canvas, names, initialGraphics) {
   const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+  function preparePointerRay(clientX, clientY, pickerFn) {
+    if (contextLost) return null;
+    if (!pickerFn) {
+      ensureGroundRing();
+      return null;
+    }
+    const rect = canvasBounds.get();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    camera.updateMatrixWorld();
+    raycaster.setFromCamera(pointerNdc, camera);
+    return raycaster.ray;
+  }
   let groundRing = null;
   let pickGroundPointFn = null;
   let pickVisitorFromRayFn = null;
@@ -2308,24 +2324,13 @@ export function createWorld(canvas, names, initialGraphics) {
       return getVoiceRangeHaloState();
     },
     pickVisitor(clientX, clientY) {
-      if (contextLost) return null;
-      if (!pickVisitorFromRayFn) {
-        ensureGroundRing();
-        return null;
-      }
-      const rect = canvasBounds.get();
-      if (!rect.width || !rect.height) return null;
-      pointerNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      camera.updateMatrixWorld();
-      raycaster.setFromCamera(pointerNdc, camera);
+      const ray = preparePointerRay(clientX, clientY, pickVisitorFromRayFn);
+      if (!ray) return null;
       const actorMap = characters.getActors();
       if (!actorMap) return null;
       return pickVisitorFromRayFn({
-        origin: raycaster.ray.origin,
-        direction: raycaster.ray.direction,
+        origin: ray.origin,
+        direction: ray.direction,
         actors: actorMap,
         clipCameraSegment,
       });
@@ -2334,22 +2339,11 @@ export function createWorld(canvas, names, initialGraphics) {
       characters.setNameplateExpanded(activeId);
     },
     pickGround(clientX, clientY) {
-      if (contextLost) return null;
-      if (!pickGroundPointFn) {
-        ensureGroundRing();
-        return null;
-      }
-      const rect = canvasBounds.get();
-      if (!rect.width || !rect.height) return null;
-      pointerNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      camera.updateMatrixWorld();
-      raycaster.setFromCamera(pointerNdc, camera);
+      const ray = preparePointerRay(clientX, clientY, pickGroundPointFn);
+      if (!ray) return null;
       return pickGroundPointFn({
-        origin: raycaster.ray.origin,
-        direction: raycaster.ray.direction,
+        origin: ray.origin,
+        direction: ray.direction,
         floorAt,
         canStand,
         clipCameraSegment,
