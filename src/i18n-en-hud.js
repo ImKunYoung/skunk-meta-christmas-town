@@ -35,7 +35,7 @@ export const MESSAGES_EN_HUD = {
   'hud.mic': 'Mic',
   'activeSpeakers.regionAria': 'Active speakers',
   'activeSpeakers.locateAria': 'Locate {name}, speaking',
-  'activeSpeakers.locateSpotlightAria': 'Locate {name}, speaking on stage spotlight at {venue}',
+  'activeSpeakers.locateSpotlightAria': '{name} {tag}, locate speaking',
   'activeSpeakers.spotlightTag': 'Spotlight · {name}',
   'activeSpeakers.overflowAria': '+{count} more speaking — open visitor list',
   'hud.quietMode': 'Quiet mode',

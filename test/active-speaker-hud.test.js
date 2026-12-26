@@ -10,16 +10,20 @@ import {
 import { HUD_SHELL_HTML } from '../src/hud-shell.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
-function createFakeElement(tagName, ns = null) {
+function createFakeElement(tagName, ns = null, ownerDoc = null) {
   const attributes = new Map();
   const listeners = new Map();
   const styleProps = new Map();
   const el = {
     tagName: String(tagName).toUpperCase(),
     namespaceURI: ns,
+    ownerDocument: ownerDoc,
     type: '',
     className: '',
     hidden: false,
+    disabled: false,
+    inert: false,
+    isConnected: true,
     textContent: '',
     title: '',
     dataset: {},
@@ -65,6 +69,19 @@ function createFakeElement(tagName, ns = null) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(fn);
     },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      const evt = { target: el, ...event };
+      for (const fn of [...(listeners.get(evt.type) ?? [])]) {
+        fn(evt);
+      }
+      return evt;
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
     click() {
       let stopped = false;
       const event = {
@@ -82,21 +99,25 @@ function createFakeElement(tagName, ns = null) {
     },
     focus() {
       el.focusCalls += 1;
+      if (ownerDoc) {
+        ownerDoc.activeElement = el;
+      }
     },
   };
   return el;
 }
 
 function createFakeDoc() {
-  return {
+  const doc = {
     activeElement: null,
     createElement(tag) {
-      return createFakeElement(tag);
+      return createFakeElement(tag, null, doc);
     },
     createElementNS(ns, tag) {
-      return createFakeElement(tag, ns);
+      return createFakeElement(tag, ns, doc);
     },
   };
+  return doc;
 }
 
 function createFakeClock(startMs = 1000) {
@@ -557,15 +578,28 @@ test('active speaker HUD displays stage spotlight venue indicator for remote pod
     assert.equal(stageTag.textContent, 'Spotlight · Plaza de la Música');
     assert.equal(
       chip.getAttribute('aria-label'),
-      'Locate Carmen, speaking on stage spotlight at Plaza de la Música',
+      'Carmen Spotlight · Plaza de la Música, locate speaking',
+    );
+    assert.ok(
+      chip.getAttribute('aria-label').startsWith(`Carmen ${stageTag.textContent}`),
+      'EN spotlight aria-label must start with visible "{name} {tag}" label',
     );
 
-    // Korean locale refresh updates spotlight tag.
+    // Korean locale refresh updates spotlight tag and aria-label with visible tag text.
     locale = 'ko';
     setLocale('ko');
     controller.refreshLocale();
-    const koTag = pill.children[0].children.find((c) => c.className === 'active-speaker-spotlight');
+    const koChip = pill.children[0];
+    const koTag = koChip.children.find((c) => c.className === 'active-speaker-spotlight');
     assert.equal(koTag.textContent, '스포트라이트 · Plaza de la Música');
+    assert.equal(
+      koChip.getAttribute('aria-label'),
+      'Carmen 스포트라이트 · Plaza de la Música, 말하는 중, 위치 찾기',
+    );
+    assert.ok(
+      koChip.getAttribute('aria-label').startsWith(`Carmen ${koTag.textContent}`),
+      'KO spotlight aria-label must start with visible "{name} {tag}" label',
+    );
 
     // Quiet Mode hides spotlight speaker immediately.
     quiet = true;
@@ -587,4 +621,235 @@ test('active speaker HUD displays stage spotlight venue indicator for remote pod
     controller.destroy();
     setLocale('en');
   }
+});
+
+test('restores focus to fallbackTargets or onRestoreFocus when pill hides, resets, or is destroyed while focused', () => {
+  setLocale('en');
+  const doc = createFakeDoc();
+  const pill = doc.createElement('div');
+  pill.hidden = true;
+  const fallbackBtn = doc.createElement('button');
+  const clock = createFakeClock(1000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const p1 = makePeer('p1', 'Mateo');
+  const others = new Map([[p1.id, p1]]);
+  let quietMode = false;
+  let restoreCalls = 0;
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    isQuietMode: () => quietMode,
+    fallbackTargets: [fallbackBtn],
+    onRestoreFocus: () => {
+      restoreCalls += 1;
+    },
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  // 1. Quiet Mode hides pill while focused -> moves focus to fallbackTargets[0].
+  controller.sync();
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+  assert.equal(doc.activeElement, pill.children[0]);
+
+  quietMode = true;
+  controller.sync();
+  assert.equal(pill.hidden, true);
+  assert.equal(doc.activeElement, fallbackBtn);
+  assert.equal(fallbackBtn.focusCalls, 1);
+  assert.equal(restoreCalls, 0);
+
+  // 2. When fallbackTargets[0] is disabled, falls back to onRestoreFocus on disconnect.
+  quietMode = false;
+  fallbackBtn.disabled = true;
+  controller.sync();
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+  others.delete('p1');
+  controller.handlePeerLeft('p1');
+  assert.equal(pill.hidden, true);
+  assert.equal(restoreCalls, 1);
+
+  // 3. reset() restores focus while keeping focus listeners attached for reuse.
+  others.set('p1', p1);
+  controller.sync();
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+  controller.reset();
+  assert.equal(pill.hidden, true);
+  assert.equal(restoreCalls, 2);
+  assert.equal(pill.listenerCount('focusin'), 1);
+  assert.equal(pill.listenerCount('focusout'), 1);
+
+  // 4. destroy() restores focus before clearing children and removes focus listeners.
+  controller.sync();
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+  controller.destroy();
+  assert.equal(pill.hidden, true);
+  assert.equal(pill.children.length, 0);
+  assert.equal(restoreCalls, 3);
+  assert.equal(pill.listenerCount('focusin'), 0);
+  assert.equal(pill.listenerCount('focusout'), 0);
+});
+
+test('refocuses adjacent remaining button when focused chip or +N overflow button vanishes, or falls back if none remain', () => {
+  setLocale('en');
+  const doc = createFakeDoc();
+  const pill = doc.createElement('div');
+  pill.hidden = true;
+  const clock = createFakeClock(2000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  let restoreCalls = 0;
+
+  const p1 = makePeer('p1', 'Alice', { speaking: true });
+  const p2 = makePeer('p2', 'Bruno', { speaking: false });
+  const p3 = makePeer('p3', 'Camila', { speaking: false });
+  const others = new Map([
+    [p1.id, p1],
+    [p2.id, p2],
+    [p3.id, p3],
+  ]);
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    onRestoreFocus: () => {
+      restoreCalls += 1;
+    },
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  // Order: p3, p2, +1 overflow (p1 in overflow).
+  controller.sync();
+  clock.advance(100);
+  p2.speaking = true;
+  controller.sync();
+  clock.advance(100);
+  p3.speaking = true;
+  controller.sync();
+  assert.equal(pill.children.length, 3);
+
+  // 1. Focus p3 (index 0), then p3 disconnects -> focus moves to adjacent next button (p2).
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+  others.delete('p3');
+  controller.handlePeerLeft('p3');
+  assert.equal(pill.children.length, 2);
+  assert.equal(pill.children[0].dataset.peerId, 'p2');
+  assert.equal(doc.activeElement, pill.children[0]);
+  assert.equal(restoreCalls, 0);
+
+  // 2. Re-add p3 so we have [p3, p2, +1]; focus +1 overflow button, then p1 leaves -> +1 vanishes, focus moves to previous button (p2).
+  clock.advance(100);
+  others.set('p3', makePeer('p3', 'Camila', { speaking: true }));
+  controller.sync();
+  assert.equal(pill.children.length, 3);
+  pill.children[2].focus();
+  assert.equal(pill.children[2].classList.contains('active-speaker-overflow'), true);
+  others.delete('p1');
+  controller.handlePeerLeft('p1');
+  assert.equal(pill.children.length, 2);
+  assert.equal(doc.activeElement, pill.children[1]);
+  assert.equal(doc.activeElement.dataset.peerId, 'p2');
+  assert.equal(restoreCalls, 0);
+
+  // 3. Focus p2 (last chip), then both p2 and p3 vanish while a brand-new peer p4 starts speaking -> no previous key remains -> calls onRestoreFocus.
+  pill.children[1].focus();
+  others.delete('p2');
+  others.delete('p3');
+  others.set('p4', makePeer('p4', 'Diego', { speaking: true }));
+  controller.sync();
+  assert.equal(pill.children.length, 1);
+  assert.equal(pill.children[0].dataset.peerId, 'p4');
+  assert.equal(restoreCalls, 1);
+
+  controller.destroy();
+});
+
+test('pauses 600 ms hold expiry on focusin, resumes on focusout, and still removes ineligible peers immediately', () => {
+  setLocale('en');
+  const doc = createFakeDoc();
+  const pill = doc.createElement('div');
+  pill.hidden = true;
+  const clock = createFakeClock(5000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const blockedPeers = new Set();
+  const mutedPeers = new Set();
+  const p1 = makePeer('p1', 'Elena');
+  const p2 = makePeer('p2', 'Mateo');
+  const others = new Map([
+    [p1.id, p1],
+    [p2.id, p2],
+  ]);
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    getVoice: () => ({ isPeerMuted: (id) => mutedPeers.has(id) }),
+    blockedPeers,
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  controller.sync();
+  assert.equal(pill.children.length, 2);
+
+  // Focus first chip -> focusin pauses hold timer.
+  pill.children[0].focus();
+  pill.dispatchEvent({ type: 'focusin' });
+
+  // p1 stops speaking while focused -> stays visible well beyond 600 ms and no expiry timer runs.
+  p1.speaking = false;
+  controller.sync();
+  assert.equal(clock.pendingCount(), 0);
+  clock.advance(2000);
+  controller.sync();
+  assert.equal(pill.children.length, 2);
+  assert.equal(pill.hidden, false);
+
+  // Moving focus between chips inside pill (relatedTarget inside pill) keeps hold paused.
+  pill.dispatchEvent({ type: 'focusout', relatedTarget: pill.children[1] });
+  clock.advance(2000);
+  controller.sync();
+  assert.equal(pill.children.length, 2);
+  assert.equal(clock.pendingCount(), 0);
+
+  // Muting p2 removes p2 immediately even while pill is focused.
+  mutedPeers.add('p2');
+  controller.sync();
+  assert.equal(pill.children.length, 1);
+  assert.equal(pill.children[0].dataset.peerId, 'p1');
+
+  // Focus leaves pill -> resets holdUntil to now() + 600 ms and schedules expiry.
+  const outsideBtn = doc.createElement('button');
+  pill.dispatchEvent({ type: 'focusout', relatedTarget: outsideBtn });
+  assert.equal(pill.hidden, false);
+  assert.equal(clock.pendingCount(), 1);
+
+  clock.advance(599);
+  assert.equal(pill.hidden, false);
+  clock.advance(1);
+  assert.equal(pill.hidden, true);
+  assert.equal(clock.pendingCount(), 0);
+
+  controller.destroy();
 });

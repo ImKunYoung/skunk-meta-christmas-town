@@ -1,4 +1,5 @@
 import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
+import { findAdjacentEntry, restoreFocusBeforeHide } from './focus.js';
 import {
   computePeerVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
@@ -10,6 +11,14 @@ export const DESKTOP_MAX_SPEAKER_CHIPS = 2;
 export const NARROW_MAX_SPEAKER_CHIPS = 1;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const OVERFLOW_BUTTON_KEY = '__overflow__';
+
+function getButtonKey(node) {
+  if (!node) return null;
+  if (node.dataset?.peerId) return `peer:${node.dataset.peerId}`;
+  if (node.classList?.contains?.('active-speaker-overflow')) return OVERFLOW_BUTTON_KEY;
+  return null;
+}
 
 function createSpeakingWaveIcon(doc) {
   const svg = doc.createElementNS(SVG_NS, 'svg');
@@ -39,6 +48,8 @@ export function createActiveSpeakerHudController({
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onOpenRoster = () => {},
+  fallbackTargets = [],
+  onRestoreFocus = null,
   t = (key) => key,
   getLocale = () => 'en',
   localizeSpot = (spot) => ({ name: spot?.name ?? '' }),
@@ -54,6 +65,8 @@ export function createActiveSpeakerHudController({
   const tracked = new Map();
   let expiryTimer = null;
   let lastRenderKey = '';
+  let focused = false;
+  let restoringFocus = false;
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
@@ -64,7 +77,7 @@ export function createActiveSpeakerHudController({
 
   function scheduleExpiryTimer(nextExpiryAt, currentNow) {
     cancelExpiryTimer();
-    if (!Number.isFinite(nextExpiryAt)) return;
+    if (focused || !Number.isFinite(nextExpiryAt)) return;
     const delay = Math.max(0, Math.ceil(nextExpiryAt - currentNow));
     expiryTimer = setTimer(() => {
       expiryTimer = null;
@@ -72,8 +85,24 @@ export function createActiveSpeakerHudController({
     }, delay);
   }
 
+  function restoreFocus() {
+    if (!pill) return false;
+    restoringFocus = true;
+    try {
+      return restoreFocusBeforeHide(pill, {
+        doc,
+        candidates: fallbackTargets,
+        fallback: onRestoreFocus,
+      });
+    } finally {
+      restoringFocus = false;
+    }
+  }
+
   function clearRender() {
     if (!pill) return;
+    restoreFocus();
+    focused = false;
     pill.hidden = true;
     if (lastRenderKey !== '') {
       pill.replaceChildren();
@@ -89,8 +118,9 @@ export function createActiveSpeakerHudController({
     btn.dataset.peerId = peer.id;
     const displayName = String(peer.name ?? '');
     const venueName = spotlightZone ? String(localizeSpot(spotlightZone)?.name ?? '') : '';
+    const spotlightTag = spotlightZone ? t('activeSpeakers.spotlightTag', { name: venueName }) : '';
     const locateLabel = spotlightZone
-      ? t('activeSpeakers.locateSpotlightAria', { name: displayName, venue: venueName })
+      ? t('activeSpeakers.locateSpotlightAria', { name: displayName, tag: spotlightTag })
       : t('activeSpeakers.locateAria', { name: displayName });
     btn.setAttribute('aria-label', locateLabel);
     btn.title = locateLabel;
@@ -116,7 +146,7 @@ export function createActiveSpeakerHudController({
     if (spotlightZone) {
       const stageEl = doc.createElement('span');
       stageEl.className = 'active-speaker-spotlight';
-      stageEl.textContent = t('activeSpeakers.spotlightTag', { name: venueName });
+      stageEl.textContent = spotlightTag;
       btn.append(stageEl);
     }
     btn.addEventListener('click', () => {
@@ -165,26 +195,38 @@ export function createActiveSpeakerHudController({
 
     const activeEl = doc.activeElement;
     const hadFocusInPill = Boolean(activeEl && pill.contains?.(activeEl));
-    const focusedPeerId = hadFocusInPill ? (activeEl.dataset?.peerId ?? null) : null;
-    const focusedOverflow = Boolean(
-      hadFocusInPill && activeEl.classList?.contains?.('active-speaker-overflow'),
-    );
+    const focusedKey = hadFocusInPill ? getButtonKey(activeEl) : null;
+    const previousKeys = hadFocusInPill
+      ? Array.from(pill.children ?? [], getButtonKey).filter(Boolean)
+      : [];
 
-    const nodes = visible.map(buildSpeakerChip);
-    let overflowNode = null;
-    if (overflowCount > 0) {
-      overflowNode = buildOverflowButton(overflowCount);
-      nodes.push(overflowNode);
+    const nodes = [];
+    const nextButtonMap = new Map();
+    for (const entry of visible) {
+      const chip = buildSpeakerChip(entry);
+      nodes.push(chip);
+      nextButtonMap.set(`peer:${entry.peer.id}`, chip);
     }
+    if (overflowCount > 0) {
+      const overflowNode = buildOverflowButton(overflowCount);
+      nodes.push(overflowNode);
+      nextButtonMap.set(OVERFLOW_BUTTON_KEY, overflowNode);
+    }
+
+    let refocusTarget = null;
+    if (hadFocusInPill && focusedKey) {
+      refocusTarget =
+        nextButtonMap.get(focusedKey) ?? findAdjacentEntry(previousKeys, focusedKey, nextButtonMap);
+      if (!refocusTarget) {
+        restoreFocus();
+        focused = false;
+      }
+    }
+
     pill.replaceChildren(...nodes);
 
-    if (hadFocusInPill) {
-      if (focusedPeerId) {
-        const match = nodes.find((node) => node.dataset?.peerId === focusedPeerId);
-        match?.focus?.({ preventScroll: true });
-      } else if (focusedOverflow && overflowNode) {
-        overflowNode.focus?.({ preventScroll: true });
-      }
+    if (refocusTarget) {
+      refocusTarget.focus?.({ preventScroll: true });
     }
   }
 
@@ -274,12 +316,14 @@ export function createActiveSpeakerHudController({
         state.speaking = false;
         state.holdUntil = currentNow + holdMs;
       }
-      if (currentNow >= state.holdUntil) {
-        tracked.delete(id);
-        continue;
-      }
-      if (state.holdUntil < nextExpiryAt) {
-        nextExpiryAt = state.holdUntil;
+      if (!focused) {
+        if (currentNow >= state.holdUntil) {
+          tracked.delete(id);
+          continue;
+        }
+        if (state.holdUntil < nextExpiryAt) {
+          nextExpiryAt = state.holdUntil;
+        }
       }
       activeEntries.push({ peer, state, spotlightZone });
     }
@@ -323,10 +367,41 @@ export function createActiveSpeakerHudController({
     sync();
   }
 
+  const onFocusIn = () => {
+    focused = true;
+    cancelExpiryTimer();
+  };
+
+  const onFocusOut = (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (nextTarget && typeof pill?.contains === 'function' && pill.contains(nextTarget)) {
+      return;
+    }
+    focused = false;
+    if (restoringFocus) return;
+    const currentNow = now();
+    for (const state of tracked.values()) {
+      if (!state.speaking) {
+        state.holdUntil = currentNow + holdMs;
+      }
+    }
+    sync();
+  };
+
+  pill?.addEventListener?.('focusin', onFocusIn);
+  pill?.addEventListener?.('focusout', onFocusOut);
+
   function reset() {
+    focused = false;
     tracked.clear();
     cancelExpiryTimer();
     clearRender();
+  }
+
+  function destroy() {
+    reset();
+    pill?.removeEventListener?.('focusin', onFocusIn);
+    pill?.removeEventListener?.('focusout', onFocusOut);
   }
 
   return {
@@ -335,6 +410,6 @@ export function createActiveSpeakerHudController({
     needsRangeSync,
     refreshLocale,
     reset,
-    destroy: reset,
+    destroy,
   };
 }
