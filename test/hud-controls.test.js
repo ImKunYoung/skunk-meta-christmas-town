@@ -4124,6 +4124,12 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
   assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('join'/);
   assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('leave'/);
   assert.match(hudSessionSrc, /cocoAudio\.playPresenceAlert\(/);
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(
+    mainSrc,
+    /playPresenceAlert\(kind\) \{\s*return engine \? engine\.playPresenceAlert\(kind\) : false;/,
+    'expected the lazy cocoAudio facade in src/main.js to forward playPresenceAlert',
+  );
   assert.match(hudSessionSrc, /durationMs:\s*3600/);
   assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
   const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];
