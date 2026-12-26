@@ -63,6 +63,7 @@ import {
   createSettingsTabsController,
   createShortcutDispatcher,
   createSoloBannerController,
+  syncNavZoomButtons,
 } from './hud-controls.js';
 import {
   getLocale,
@@ -87,7 +88,13 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
-import { formatPhotoZoom, fovToPhotoZoom, photoZoomToFov } from './photo-zoom.js';
+import {
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
+  PHOTO_ZOOM_STEP,
+  photoZoomToFov,
+} from './photo-zoom.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -1874,12 +1881,14 @@ export function createHudSession(bridge) {
     const zoomDistance = world?.cameraZoomDistance ?? 0;
     const atMinZoom = !isThird;
     const atMaxZoom = isThird && zoomDistance >= MAX_CAMERA_ZOOM_DISTANCE - 1e-6;
-    if (navZoomIn) {
-      navZoomIn.disabled = atMinZoom;
-    }
-    if (navZoomOut) {
-      navZoomOut.disabled = atMaxZoom;
-    }
+    syncNavZoomButtons({
+      navZoomIn,
+      navZoomOut,
+      fallbackTarget: navRunToggle,
+      atMinZoom,
+      atMaxZoom,
+      doc: document,
+    });
   }
 
   function stepWorldZoom(direction) {
@@ -1907,6 +1916,19 @@ export function createHudSession(bridge) {
     if (photoZoomValue) {
       photoZoomValue.textContent = label;
     }
+  }
+
+  function stepPhotoZoom(direction) {
+    if (!self || !photoMode || (direction !== -1 && direction !== 1)) return null;
+    const nextZoom = clampPhotoZoom(
+      Math.round((fovToPhotoZoom(photoZoomFov) + direction * PHOTO_ZOOM_STEP) * 100) / 100,
+    );
+    const targetFov = photoZoomToFov(nextZoom);
+    const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
+    syncPhotoZoomUI(nextFov);
+    const label = formatPhotoZoom(fovToPhotoZoom(nextFov));
+    announcer.announcePolite(`${t('photo.zoom')} ${label}`, { dedupeKey: 'photo-zoom' });
+    return nextFov;
   }
 
   function updatePhotoUI() {
@@ -6537,6 +6559,9 @@ export function createHudSession(bridge) {
     },
     onZoomCamera: (direction) => {
       stepWorldZoom(direction);
+    },
+    onZoomPhoto: (direction) => {
+      stepPhotoZoom(direction);
     },
     characterWalkKeys,
     navigationKeys,
