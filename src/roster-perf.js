@@ -3,9 +3,10 @@ import {
   normalizeCustomStatusText,
   normalizePresenceStatus,
 } from '../shared/presence.js';
+import { resolvePrivateVoiceZone } from '../shared/voice.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { applyVoiceDataset, syncVoiceBadgeA11y } from './voice-badge.js';
-import { computePeerVoiceRange } from './voice-range.js';
+import { computePeerVoiceRange, DEFAULT_PRIVATE_VOICE_ZONES } from './voice-range.js';
 
 export function createRosterFilterState() {
   return {
@@ -413,11 +414,20 @@ export function countVoiceRangePeers(
   let nearbyChatCount = 0;
   if (!self || !others) return { inRangeCount, nearbyChatCount };
   const iterable = typeof others.values === 'function' ? others.values() : others;
-  const rangeOpts = zones !== undefined ? { zones } : undefined;
+  const activeZones = zones !== undefined ? zones : DEFAULT_PRIVATE_VOICE_ZONES;
+  let selfZone;
+  let rangeOpts;
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
     if (blockedPeers?.has?.(peer.id)) continue;
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, rangeOpts);
+    let range = rangeByPeer?.get?.(peer.id);
+    if (!range) {
+      if (selfZone === undefined) {
+        selfZone = resolvePrivateVoiceZone(self, activeZones);
+        rangeOpts = { zones: activeZones, selfZone };
+      }
+      range = computePeerVoiceRange(self, peer, rangeOpts);
+    }
     if (range.inRange) {
       inRangeCount += 1;
       if (!peer.quietMode) {

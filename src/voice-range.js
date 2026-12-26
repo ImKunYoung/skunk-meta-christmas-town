@@ -1,5 +1,7 @@
 import { spots } from '../shared/navigation.js';
-import { resolvePrivateVoiceZone, voiceVolume } from '../shared/voice.js';
+import { getPrivateVoiceZones, resolvePrivateVoiceZone, voiceVolume } from '../shared/voice.js';
+
+export const DEFAULT_PRIVATE_VOICE_ZONES = getPrivateVoiceZones(spots);
 
 export {
   shouldShowVoiceRangeHalo,
@@ -8,7 +10,11 @@ export {
   VOICE_HALO_OUTER_RADIUS,
 } from './voice-halo-config.js';
 
-export function computePeerVoiceRange(self, peer, { zones = spots } = {}) {
+export function computePeerVoiceRange(
+  self,
+  peer,
+  { zones = DEFAULT_PRIVATE_VOICE_ZONES, selfZone = undefined } = {},
+) {
   if (
     !self ||
     !peer ||
@@ -28,10 +34,15 @@ export function computePeerVoiceRange(self, peer, { zones = spots } = {}) {
     };
   }
   const heightDiff = (peer.floor ?? 0) - (self.floor ?? 0);
-  const selfZone = resolvePrivateVoiceZone(self, zones);
+  const resolvedSelfZone = selfZone !== undefined ? selfZone : resolvePrivateVoiceZone(self, zones);
   const peerZone = resolvePrivateVoiceZone(peer, zones);
-  const samePrivateZone = Boolean(selfZone && peerZone && selfZone.id === peerZone.id);
-  const volume = voiceVolume(self, peer, heightDiff, zones);
+  const samePrivateZone = Boolean(
+    resolvedSelfZone && peerZone && resolvedSelfZone.id === peerZone.id,
+  );
+  const volume = voiceVolume(self, peer, heightDiff, zones, {
+    zoneA: resolvedSelfZone,
+    zoneB: peerZone,
+  });
   const distance = Math.hypot(self.x - peer.x, self.north - peer.north, heightDiff);
   const inRange = volume > 0;
   const tier = !inRange ? 'out' : volume === 255 ? 'full' : 'fading';
@@ -41,7 +52,7 @@ export function computePeerVoiceRange(self, peer, { zones = spots } = {}) {
     roundedMetres: Math.max(0, Math.round(distance)),
     inRange,
     tier,
-    privateZoneId: selfZone?.id ?? null,
+    privateZoneId: resolvedSelfZone?.id ?? null,
     samePrivateZone,
   };
 }
@@ -49,16 +60,30 @@ export function computePeerVoiceRange(self, peer, { zones = spots } = {}) {
 export function countVisitorsInVoiceRange(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null, excludeQuiet = false, zones = spots } = {},
+  {
+    blockedPeers = null,
+    rangeByPeer = null,
+    excludeQuiet = false,
+    zones = DEFAULT_PRIVATE_VOICE_ZONES,
+  } = {},
 ) {
   if (!self || !others) return 0;
   const iterable = typeof others.values === 'function' ? others.values() : others;
   let count = 0;
+  let selfZone;
+  let rangeOpts;
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
     if (blockedPeers?.has?.(peer.id)) continue;
     if (excludeQuiet && peer.quietMode) continue;
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, { zones });
+    let range = rangeByPeer?.get?.(peer.id);
+    if (!range) {
+      if (selfZone === undefined) {
+        selfZone = resolvePrivateVoiceZone(self, zones);
+        rangeOpts = { zones, selfZone };
+      }
+      range = computePeerVoiceRange(self, peer, rangeOpts);
+    }
     if (range.inRange) {
       count += 1;
     }
@@ -69,17 +94,31 @@ export function countVisitorsInVoiceRange(
 export function classifyRosterVoiceGroups(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null, quantizeMetres = false, zones = spots } = {},
+  {
+    blockedPeers = null,
+    rangeByPeer = null,
+    quantizeMetres = false,
+    zones = DEFAULT_PRIVATE_VOICE_ZONES,
+  } = {},
 ) {
   const raisedHands = [];
   const inRange = [];
   const outOfRange = [];
   if (!others) return { raisedHands, inRange, outOfRange };
   const iterable = typeof others.values === 'function' ? others.values() : others;
+  let selfZone;
+  let rangeOpts;
   for (const peer of iterable) {
     if (!peer || (self && peer.id === self.id)) continue;
     const blocked = Boolean(blockedPeers?.has?.(peer.id));
-    const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, { zones });
+    let range = rangeByPeer?.get?.(peer.id);
+    if (!range) {
+      if (selfZone === undefined) {
+        selfZone = resolvePrivateVoiceZone(self, zones);
+        rangeOpts = { zones, selfZone };
+      }
+      range = computePeerVoiceRange(self, peer, rangeOpts);
+    }
     if (!blocked && peer.handRaised === true) {
       raisedHands.push({ player: peer, range, blocked });
     } else if (!blocked && range.inRange) {

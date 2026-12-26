@@ -3,13 +3,19 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { spots } from '../shared/navigation.js';
-import { FULL_VOLUME_METRES, SILENT_METRES, voiceVolume } from '../shared/voice.js';
+import {
+  FULL_VOLUME_METRES,
+  getPrivateVoiceZones,
+  SILENT_METRES,
+  voiceVolume,
+} from '../shared/voice.js';
 import { createPrivateZoneHudController } from '../src/hud-session.js';
 import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
 import {
   classifyRosterVoiceGroups,
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
   shouldShowVoiceRangeHalo,
   VOICE_HALO_FLOOR_OFFSET,
   VOICE_HALO_INNER_RADIUS,
@@ -885,4 +891,84 @@ test('createVoiceRangeHalo anchors to meeting room boundary at 6.2 m, hides oute
   );
 
   halo.dispose();
+});
+
+test('DEFAULT_PRIVATE_VOICE_ZONES pre-filters meeting spots and batch helpers bound spot checks to 1 self + N peer scans', () => {
+  const meetingZones = getPrivateVoiceZones(spots);
+  assert.deepEqual(DEFAULT_PRIVATE_VOICE_ZONES, meetingZones);
+  assert.ok(DEFAULT_PRIVATE_VOICE_ZONES.length < spots.length);
+
+  let spotChecks = 0;
+  const trackedZones = meetingZones.map((spot) => ({
+    ...spot,
+    get kind() {
+      spotChecks += 1;
+      return spot.kind;
+    },
+  }));
+
+  const consejo = meetingZones.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const selfOutside = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map();
+  for (let i = 0; i < 24; i++) {
+    others.set(`p${i}`, {
+      id: `p${i}`,
+      name: `Peer ${i}`,
+      x: i < 8 ? i : i * 2,
+      north: 0,
+      floor: 0,
+    });
+  }
+
+  // Single computePeerVoiceRange with pre-resolved null selfZone scans only peer once (2 checks).
+  spotChecks = 0;
+  const direct = computePeerVoiceRange(selfOutside, others.get('p3'), {
+    zones: trackedZones,
+    selfZone: null,
+  });
+  assert.deepEqual(direct, computePeerVoiceRange(selfOutside, others.get('p3')));
+  assert.equal(spotChecks, meetingZones.length);
+
+  // Without pre-resolved selfZone, computePeerVoiceRange scans self once and peer once (4 checks),
+  // never rescanning inside voiceVolume.
+  spotChecks = 0;
+  const unhoisted = computePeerVoiceRange(selfOutside, others.get('p3'), { zones: trackedZones });
+  assert.deepEqual(unhoisted, direct);
+  assert.equal(spotChecks, meetingZones.length * 2);
+
+  // 24-peer batch helpers hoist selfZone once: (1 + 24) * 2 = 50 spot checks.
+  const expectedBatchChecks = (1 + others.size) * meetingZones.length;
+
+  spotChecks = 0;
+  const count = countVisitorsInVoiceRange(selfOutside, others, { zones: trackedZones });
+  assert.equal(count, countVisitorsInVoiceRange(selfOutside, others));
+  assert.equal(spotChecks, expectedBatchChecks);
+
+  spotChecks = 0;
+  const groups = classifyRosterVoiceGroups(selfOutside, others, { zones: trackedZones });
+  const baselineGroups = classifyRosterVoiceGroups(selfOutside, others);
+  assert.deepEqual(
+    groups.inRange.map((e) => e.player.id),
+    baselineGroups.inRange.map((e) => e.player.id),
+  );
+  assert.deepEqual(
+    groups.outOfRange.map((e) => e.player.id),
+    baselineGroups.outOfRange.map((e) => e.player.id),
+  );
+  assert.equal(spotChecks, expectedBatchChecks);
+
+  // Full rangeByPeer cache skips selfZone resolution and performs 0 spot checks.
+  const rangeByPeer = new Map();
+  for (const peer of others.values()) {
+    rangeByPeer.set(peer.id, computePeerVoiceRange(selfOutside, peer));
+  }
+  spotChecks = 0;
+  assert.equal(
+    countVisitorsInVoiceRange(selfOutside, others, { rangeByPeer, zones: trackedZones }),
+    count,
+  );
+  classifyRosterVoiceGroups(selfOutside, others, { rangeByPeer, zones: trackedZones });
+  assert.equal(spotChecks, 0, 'cached rangeByPeer must perform 0 zone spot checks');
 });
