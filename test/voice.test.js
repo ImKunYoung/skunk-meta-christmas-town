@@ -4,6 +4,8 @@ import { register } from 'node:module';
 import { test } from 'node:test';
 import { spots } from '../shared/navigation.js';
 import {
+  decodeSample,
+  encodeSample,
   getPrivateVoiceZones,
   getSpotlightVoiceZones,
   PRIVATE_ZONE_FLOOR_TOLERANCE,
@@ -324,25 +326,31 @@ test('voice-capture processor emits normalized RMS level alongside speaking flag
     assert.ok(RegisteredCtor, 'expected voice-capture processor to register');
     const proc = new RegisteredCtor();
 
-    // Silent frame -> level === 0, speaking === false.
+    // Silent frame -> level === 0, speaking === false, frame === null.
     const silence = new Float32Array(VOICE_SAMPLES);
     proc.process([[silence]]);
     assert.equal(proc.posted.length, 1);
+    assert.equal(proc.posted[0].frame, null);
     assert.equal(proc.posted[0].level, 0);
     assert.equal(proc.posted[0].speaking, false);
 
     // Speech frame (0.0625 amplitude -> rms 0.0625 -> perceptual level sqrt(0.0625 / 0.25) = 0.5).
+    // Onset emits the buffered 40 ms pre-roll frame immediately before the speech frame.
     const speech = new Float32Array(VOICE_SAMPLES).fill(0.0625);
     proc.process([[speech]]);
-    assert.equal(proc.posted.length, 2);
-    assert.ok(Math.abs(proc.posted[1].level - 0.5) < 1e-6);
+    assert.equal(proc.posted.length, 3);
+    assert.ok(proc.posted[1].frame instanceof ArrayBuffer);
     assert.equal(proc.posted[1].speaking, true);
+    assert.ok(proc.posted[2].frame instanceof ArrayBuffer);
+    assert.ok(Math.abs(proc.posted[2].level - 0.5) < 1e-6);
+    assert.equal(proc.posted[2].speaking, true);
 
     // Loud frame (0.9 amplitude -> clamped to 1.0).
     const loud = new Float32Array(VOICE_SAMPLES).fill(0.9);
     proc.process([[loud]]);
-    assert.equal(proc.posted[2].level, 1);
-    assert.equal(proc.posted[2].speaking, true);
+    assert.equal(proc.posted.length, 4);
+    assert.equal(proc.posted[3].level, 1);
+    assert.equal(proc.posted[3].speaking, true);
   } finally {
     globalThis.AudioWorkletProcessor = prevProcessor;
     globalThis.registerProcessor = prevRegister;
@@ -2070,21 +2078,22 @@ test('createVoice invokes onBackpressure during sustained VOICE_BACKLOG drops an
     const frame = new Uint8Array(VOICE_SAMPLES);
 
     // 1. Isolated drops below threshold (< 3 in 2 s) must not trigger degraded warning.
+    // First active frame under backlog drops 1 binary frame + 1 speaking update = 2 drops (< 3).
     mockSocket.bufferedAmount = VOICE_BACKLOG;
-    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
-    fakeNow += 100;
-    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.2 } });
     assert.equal(backpressureEvents.length, 0, '2 drops must not trigger degraded state');
 
     // Waiting past the 2 s rolling window expires earlier drops.
     fakeNow += 2_500;
-    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.2 } });
     assert.equal(backpressureEvents.length, 0, 'expired window drops must not accumulate');
 
     // 2. Sustained drops across frame + speaking updates (>= 3 in 2 s) enter degraded state.
     fakeNow += 100;
     worklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
-    // That emitted 1 frame drop + 1 speaking drop -> total 3 in window (1 from earlier + 2 here)
+    fakeNow += 100;
+    worklet.port.onmessage({ data: { frame: null, speaking: false, level: 0.1 } });
+    // That emitted 1 earlier frame drop + 1 frame drop + 1 speaking:false drop -> total 3 in window.
     assert.equal(backpressureEvents.length, 1);
     assert.equal(backpressureEvents[0].degraded, true);
     assert.ok(backpressureEvents[0].droppedInWindow >= 3);
@@ -2102,7 +2111,7 @@ test('createVoice invokes onBackpressure during sustained VOICE_BACKLOG drops an
 
     // 4. Clean frames after 3 s without drops emit recovery (degraded: false).
     fakeNow += 1_600;
-    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.1 } });
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.4 } });
     assert.equal(backpressureEvents.length, 2);
     assert.equal(backpressureEvents[1].degraded, false);
     assert.equal(backpressureEvents[1].droppedInWindow, 0);
@@ -2272,4 +2281,236 @@ test('shared/voice.js spotlight podium zones broadcast room-wide inside 2.5 m po
     }),
     0,
   );
+});
+
+test('voice-capture gates silent frames without allocating outgoing buffers, emits onset pre-roll, and applies 10 ms tail fade-out', async () => {
+  const prevProcessor = globalThis.AudioWorkletProcessor;
+  const prevRegister = globalThis.registerProcessor;
+  const prevSampleRate = globalThis.sampleRate;
+  let RegisteredCtor = null;
+  globalThis.AudioWorkletProcessor = class {
+    constructor() {
+      this.posted = [];
+      this.transfers = [];
+      this.port = {
+        postMessage: (msg, transfer) => {
+          this.posted.push(msg);
+          this.transfers.push(transfer ?? null);
+        },
+      };
+    }
+  };
+  globalThis.registerProcessor = (_name, ctor) => {
+    RegisteredCtor = ctor;
+  };
+  globalThis.sampleRate = VOICE_RATE;
+
+  try {
+    await import(`../src/voice-capture.js?dtx=${Date.now()}`);
+    assert.ok(RegisteredCtor, 'expected voice-capture processor to register');
+    const proc = new RegisteredCtor();
+
+    // 1. Repeated silent frames reuse internal buffers and allocate zero outgoing ArrayBuffers.
+    const initialFrameBuf = proc.frame.buffer;
+    const initialPreRollBuf = proc.preRoll.buffer;
+    const quietConsonant = new Float32Array(VOICE_SAMPLES).fill(0.01); // Below SPEECH_THRESHOLD (0.015).
+    for (let i = 0; i < 6; i++) {
+      proc.process([[quietConsonant]]);
+    }
+    assert.equal(proc.posted.length, 6);
+    for (let i = 0; i < 6; i++) {
+      assert.equal(proc.posted[i].frame, null);
+      assert.equal(proc.posted[i].speaking, false);
+      assert.ok(proc.posted[i].level > 0, 'quiet sub-threshold audio still drives mic meter');
+      assert.equal(proc.transfers[i], null, 'silent ticks must not transfer ArrayBuffers');
+    }
+    assert.ok(
+      (proc.frame.buffer === initialFrameBuf && proc.preRoll.buffer === initialPreRollBuf) ||
+        (proc.frame.buffer === initialPreRollBuf && proc.preRoll.buffer === initialFrameBuf),
+      'silent ticks must reuse the same two Uint8Array buffers without reallocating',
+    );
+
+    // 2. Speech onset flushes the 1-frame pre-roll immediately before the current speech frame.
+    const speech = new Float32Array(VOICE_SAMPLES).fill(0.1);
+    proc.posted.length = 0;
+    proc.transfers.length = 0;
+    proc.process([[speech]]);
+    assert.equal(proc.posted.length, 2, 'onset must emit pre-roll frame followed by speech frame');
+    assert.equal(proc.posted[0].speaking, true);
+    assert.equal(proc.posted[1].speaking, true);
+    assert.ok(proc.posted[0].frame instanceof ArrayBuffer);
+    assert.ok(proc.posted[1].frame instanceof ArrayBuffer);
+    assert.equal(proc.posted[0].frame.byteLength, VOICE_SAMPLES);
+    assert.equal(proc.posted[1].frame.byteLength, VOICE_SAMPLES);
+    assert.deepEqual(proc.transfers[0], [proc.posted[0].frame]);
+    assert.deepEqual(proc.transfers[1], [proc.posted[1].frame]);
+
+    const preRollBytes = new Uint8Array(proc.posted[0].frame);
+    const speechBytes = new Uint8Array(proc.posted[1].frame);
+    assert.equal(
+      preRollBytes[0],
+      encodeSample(0.01),
+      'pre-roll frame must preserve the preceding 40 ms sub-threshold audio',
+    );
+    assert.equal(
+      speechBytes[0],
+      encodeSample(0.1),
+      'second onset frame must be the current speech',
+    );
+
+    // 3. Release holdover streams 7 frames (silentFrames 1..7), fading the last 80 samples of frame 7,
+    //    and transitions to speaking:false with frame:null on the 8th silent frame.
+    const releaseTail = new Float32Array(VOICE_SAMPLES).fill(0.012); // Below SPEECH_THRESHOLD, audible.
+    proc.posted.length = 0;
+    proc.transfers.length = 0;
+    for (let i = 0; i < 8; i++) {
+      proc.process([[releaseTail]]);
+    }
+    assert.equal(proc.posted.length, 8);
+    for (let i = 0; i < 7; i++) {
+      assert.equal(proc.posted[i].speaking, true, `release frame ${i + 1} stays speaking`);
+      assert.ok(proc.posted[i].frame instanceof ArrayBuffer);
+    }
+
+    // Frame 6 (silentFrames === 6) has no fade-out applied yet.
+    const penultimateRelease = new Uint8Array(proc.posted[5].frame);
+    assert.equal(penultimateRelease[VOICE_SAMPLES - 1], encodeSample(0.012));
+
+    // Frame 7 (silentFrames === RELEASE_FRAMES - 1 === 7) keeps samples 0..239 intact and
+    // linearly fades samples 240..319 down to exact silence (0).
+    const finalRelease = new Uint8Array(proc.posted[6].frame);
+    const fadeStart = VOICE_SAMPLES - 80;
+    assert.equal(finalRelease[fadeStart - 1], encodeSample(0.012));
+    assert.equal(finalRelease[fadeStart], encodeSample(0.012));
+    const midDecoded = Math.abs(decodeSample(finalRelease[fadeStart + 40]));
+    const startDecoded = Math.abs(decodeSample(finalRelease[fadeStart]));
+    const endDecoded = Math.abs(decodeSample(finalRelease[VOICE_SAMPLES - 1]));
+    assert.ok(
+      midDecoded > 0 && midDecoded < startDecoded,
+      `mid-fade sample (${midDecoded}) should be attenuated below start (${startDecoded})`,
+    );
+    assert.equal(endDecoded, 0, 'final sample of release frame must fade to exact silence');
+    assert.equal(finalRelease[VOICE_SAMPLES - 1], encodeSample(0));
+
+    // 8th silent frame clears speaking state and emits frame: null without transferring a buffer.
+    assert.equal(proc.posted[7].speaking, false);
+    assert.equal(proc.posted[7].frame, null);
+    assert.equal(proc.transfers[7], null);
+
+    // 4. Fresh processor starting directly with speech emits only the current frame (no bogus pre-roll).
+    const fresh = new RegisteredCtor();
+    fresh.process([[speech]]);
+    assert.equal(fresh.posted.length, 1);
+    assert.equal(fresh.posted[0].speaking, true);
+    assert.equal(new Uint8Array(fresh.posted[0].frame)[0], encodeSample(0.1));
+  } finally {
+    globalThis.AudioWorkletProcessor = prevProcessor;
+    globalThis.registerProcessor = prevRegister;
+    globalThis.sampleRate = prevSampleRate;
+  }
+});
+
+test('createVoice suppresses silent binary frames while transmitting and still updates input level and speaking state', async () => {
+  const env = createVoiceTestEnv();
+  const sentBinary = [];
+  const sentText = [];
+  const levels = [];
+  const speakingEvents = [];
+  const mockSocket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(payload) {
+      if (typeof payload === 'string') sentText.push(JSON.parse(payload));
+      else sentBinary.push(payload);
+    },
+  };
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(mockSocket, () => {}, {
+      onInputLevel: (level) => levels.push(level),
+      onSpeaking: (active) => speakingEvents.push(active),
+    });
+
+    await voice.toggle();
+    const worklet = env.workletNodes.at(-1);
+    const frame = new Uint8Array(VOICE_SAMPLES).buffer;
+    sentText.length = 0;
+
+    // Silent worklet messages (both frame: null and even a non-null frame with speaking: false)
+    // must send zero binary WebSocket frames while still updating the local input meter.
+    worklet.port.onmessage({ data: { frame: null, speaking: false, level: 0.12 } });
+    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.18 } });
+    assert.equal(sentBinary.length, 0, 'silent frames must never be sent over WebSocket');
+    assert.deepEqual(levels, [0.12, 0.18]);
+    assert.deepEqual(speakingEvents, []);
+
+    // Active speech sends binary frames and emits speaking: true.
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.65 } });
+    assert.equal(sentBinary.length, 1);
+    assert.equal(sentBinary[0], frame);
+    assert.deepEqual(speakingEvents, [true]);
+    assert.ok(sentText.some((msg) => msg.type === 'speaking' && msg.speaking === true));
+
+    // Returning to silence suppresses binary sends while updating level and clearing speaking.
+    worklet.port.onmessage({ data: { frame: null, speaking: false, level: 0.04 } });
+    assert.equal(sentBinary.length, 1, 'returning to silence must not send binary frames');
+    assert.equal(levels.at(-1), 0.04);
+    assert.deepEqual(speakingEvents, [true, false]);
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('createVoice reclaims idle HRTF panners when silent open-mic peers stop transmitting', async () => {
+  const env = createVoiceTestEnv({ pannerMode: 'hrtf' });
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const voice = createVoice(null, () => {});
+    const peerFrames = Array.from({ length: 16 }, (_, i) =>
+      makeVoiceFrame(`peer-dtx-${String(i).padStart(2, '0')}-0000-0000-000000000000`),
+    );
+    const peers = new Map(
+      peerFrames.map((peer, i) => [
+        peer.id,
+        { x: (i % 4) * 2 - 3, north: Math.floor(i / 4) * 2, floor: 0 },
+      ]),
+    );
+
+    // Initial burst: all 16 open-mic peers speak briefly, creating 16 HRTF panners.
+    env.ctx.currentTime = 1.0;
+    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    for (const peer of peerFrames) {
+      voice.receive(peer.buffer);
+    }
+    assert.equal(voice.activePannerCount, 16);
+
+    // Steady state with client-side DTX: only 2 peers stay active while 14 open-mic peers go silent
+    // and send zero frames for 2 seconds (50 ticks at 25 Hz).
+    const sourcesBeforeSteadyState = env.createdSources.length;
+    for (let tick = 1; tick <= 50; tick++) {
+      env.ctx.currentTime = 1.0 + tick * 0.04;
+      voice.receive(peerFrames[0].buffer);
+      voice.receive(peerFrames[1].buffer);
+      voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
+    }
+
+    const steadySources = env.createdSources.length - sourcesBeforeSteadyState;
+    assert.equal(
+      steadySources,
+      100,
+      'only 2 active speakers allocate AudioBufferSourceNodes (2 * 50)',
+    );
+    assert.equal(
+      voice.activePannerCount,
+      2,
+      '14 of 16 idle HRTF panners must be reclaimed within 2 s',
+    );
+
+    voice.close();
+  } finally {
+    env.restore();
+  }
 });
