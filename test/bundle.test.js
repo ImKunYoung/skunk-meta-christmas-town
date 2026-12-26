@@ -68,6 +68,7 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     for (const chunkPrefix of [
       'audio',
+      'character',
       'voice',
       'district-map',
       'i18n-en-hud',
@@ -125,8 +126,11 @@ test('production build emits a pruned district JSON asset and excludes district.
       `index.html must not preload deferred ${districtKoAssetName}`,
     );
 
-    // Dynamic locale chunks must never be preloaded in index.html or merged into index-*.js.
+    // Dynamic locale, HUD shell, and character chunks must never be preloaded in index.html or merged into index-*.js.
     for (const prefix of [
+      'character-',
+      'presence-',
+      'voice-badge-',
       'i18n-en-hud-',
       'i18n-ko-startup-',
       'i18n-ko-hud-',
@@ -138,7 +142,20 @@ test('production build emits a pruned district JSON asset and excludes district.
       assert.equal(
         indexHtml.includes(prefix),
         false,
-        `index.html must not preload dynamic locale chunk ${prefix}*.js`,
+        `index.html must not preload dynamic chunk ${prefix}*.js`,
+      );
+    }
+    for (const characterInternal of [
+      'visitorCard.openNameplateAria',
+      'visitor-name-quiet',
+      'visitor-hand-raised',
+      'status-busy',
+      'status-dnd',
+    ]) {
+      assert.equal(
+        indexJs.includes(characterInternal),
+        false,
+        `index bundle must exclude character/presence/voice-badge code (${characterInternal})`,
       );
     }
     assert.equal(
