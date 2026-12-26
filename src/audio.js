@@ -1,4 +1,5 @@
 import { speakers as speakerDefs } from '../shared/navigation.js';
+import { safeDisconnect } from './audio-node.js';
 import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-output.js';
 
 /**
@@ -722,15 +723,6 @@ export function createCocoAudio() {
   const freePools = new Map();
   const activeLeases = new Set();
   const destLeases = new WeakMap();
-
-  function safeDisconnect(node) {
-    if (!node || typeof node.disconnect !== 'function') return;
-    try {
-      node.disconnect();
-    } catch {
-      // Ignore already-disconnected errors in strict/mocked AudioContexts
-    }
-  }
 
   function releaseLease(lease) {
     if (!lease || !activeLeases.has(lease)) return;

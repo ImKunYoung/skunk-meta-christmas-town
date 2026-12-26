@@ -1117,7 +1117,7 @@ async function responsiveHud(mode = 'all') {
         assert.equal(
           boxesOverlap(metrics.brand, summary),
           false,
-          `.brand and #hud-room-trigger must not overlap at ${width}px`,
+          `.brand and #hud-room-trigger must not overlap at ${width}px (brand=${JSON.stringify(metrics.brand)}, summary=${JSON.stringify(summary)})`,
         );
         assert.ok(
           summary.x - metrics.brand.right >= 4 - 0.5,

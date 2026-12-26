@@ -40,9 +40,10 @@ export function getSpotlightVoiceZones(spots, { podiumRadius = SPOTLIGHT_PODIUM_
   return zones;
 }
 
-export function resolvePrivateVoiceZone(
+function resolveClosestVoiceZone(
   position,
   zones,
+  getZoneRadius,
   { floorTolerance = PRIVATE_ZONE_FLOOR_TOLERANCE } = {},
 ) {
   if (
@@ -58,51 +59,9 @@ export function resolvePrivateVoiceZone(
   let closest = null;
   let closestDistSq = Infinity;
   for (const spot of zones) {
-    if (spot?.kind !== 'meeting') continue;
-    if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north) || !Number.isFinite(spot.radius)) {
-      continue;
-    }
-    const spotFloor = Number.isFinite(spot.floor) ? spot.floor : 0;
-    if (Math.abs(floor - spotFloor) > floorTolerance) continue;
-    const dx = position.x - spot.x;
-    const dn = position.north - spot.north;
-    const distSq = dx * dx + dn * dn;
-    if (distSq <= spot.radius * spot.radius && distSq < closestDistSq) {
-      closestDistSq = distSq;
-      closest = spot;
-    }
-  }
-  return closest;
-}
-
-export function resolveSpotlightVoiceZone(
-  position,
-  zones,
-  { floorTolerance = PRIVATE_ZONE_FLOOR_TOLERANCE } = {},
-) {
-  if (
-    !position ||
-    !Array.isArray(zones) ||
-    zones.length === 0 ||
-    !Number.isFinite(position.x) ||
-    !Number.isFinite(position.north)
-  ) {
-    return null;
-  }
-  const floor = Number.isFinite(position.floor) ? position.floor : 0;
-  let closest = null;
-  let closestDistSq = Infinity;
-  for (const spot of zones) {
-    if (!spot || (!spot.spotlight && !SPOTLIGHT_SPOT_IDS.has(spot.id))) continue;
+    const radius = getZoneRadius(spot);
+    if (!Number.isFinite(radius)) continue;
     if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north)) continue;
-    const radius = Number.isFinite(spot.podiumRadius)
-      ? spot.podiumRadius
-      : spot.spotlight === true && Number.isFinite(spot.radius)
-        ? spot.radius
-        : Number.isFinite(spot.radius)
-          ? Math.min(spot.radius, SPOTLIGHT_PODIUM_RADIUS)
-          : SPOTLIGHT_PODIUM_RADIUS;
-    if (!Number.isFinite(radius) || radius <= 0) continue;
     const spotFloor = Number.isFinite(spot.floor) ? spot.floor : 0;
     if (Math.abs(floor - spotFloor) > floorTolerance) continue;
     const dx = position.x - spot.x;
@@ -114,6 +73,31 @@ export function resolveSpotlightVoiceZone(
     }
   }
   return closest;
+}
+
+function getPrivateZoneRadius(spot) {
+  if (spot?.kind !== 'meeting') return null;
+  return Number.isFinite(spot.radius) ? spot.radius : null;
+}
+
+function getSpotlightZoneRadius(spot) {
+  if (!spot || (!spot.spotlight && !SPOTLIGHT_SPOT_IDS.has(spot.id))) return null;
+  const radius = Number.isFinite(spot.podiumRadius)
+    ? spot.podiumRadius
+    : spot.spotlight === true && Number.isFinite(spot.radius)
+      ? spot.radius
+      : Number.isFinite(spot.radius)
+        ? Math.min(spot.radius, SPOTLIGHT_PODIUM_RADIUS)
+        : SPOTLIGHT_PODIUM_RADIUS;
+  return Number.isFinite(radius) && radius > 0 ? radius : null;
+}
+
+export function resolvePrivateVoiceZone(position, zones, options) {
+  return resolveClosestVoiceZone(position, zones, getPrivateZoneRadius, options);
+}
+
+export function resolveSpotlightVoiceZone(position, zones, options) {
+  return resolveClosestVoiceZone(position, zones, getSpotlightZoneRadius, options);
 }
 
 function computeDirectionalVolume(
