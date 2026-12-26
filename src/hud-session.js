@@ -1656,6 +1656,7 @@ export function createHudSession(bridge) {
   const chatTabAll = get('chat-tab-all');
   const chatTabRoom = get('chat-tab-room');
   const chatTabNearby = get('chat-tab-nearby');
+  const chatTabNearbyLabel = get('chat-tab-nearby-label');
   const chatTabDm = get('chat-tab-dm');
   const chatTabRoomBadge = get('chat-tab-room-badge');
   const chatTabNearbyBadge = get('chat-tab-nearby-badge');
@@ -1664,6 +1665,8 @@ export function createHudSession(bridge) {
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
   const chatScopeBar = get('chat-scope');
+  const chatScopePills = get('chat-scope-pills');
+  const chatScopeStatus = get('chat-scope-status');
   const chatScopeRoomBtn = get('chat-scope-room');
   const chatScopeNearbyBtn = get('chat-scope-nearby');
   const chatForm = get('chat-form');
@@ -2612,6 +2615,10 @@ export function createHudSession(bridge) {
     });
   }
 
+  function isChatComposerBlocked() {
+    return !chatTarget && chatChannels.getActiveTab() === 'dm';
+  }
+
   function applyChatTabSelection(nextTab, { announce = false } = {}) {
     const { changed, activeTab } = chatChannels.setActiveTab(nextTab, {
       chatOpen: !chatBody.hidden,
@@ -2623,6 +2630,9 @@ export function createHudSession(bridge) {
       if (chatTarget) clearChatTarget({ announce: false });
       setChatScope('nearby', { announce: false });
     } else {
+      if (isChatComposerBlocked()) {
+        stopLocalTyping({ send: true });
+      }
       renderChatTarget();
     }
     if (chatBody.hidden) {
@@ -2658,9 +2668,13 @@ export function createHudSession(bridge) {
       state: chatScopeRenderState,
       chatBodyHidden: Boolean(chatBody?.hidden),
       chatScopeBar,
+      chatScopePills,
+      chatScopeStatus,
       chatScopeRoomBtn,
       chatScopeNearbyBtn,
-      dmActive: Boolean(chatTarget) || chatChannels.getActiveTab() !== 'all',
+      chatTabNearbyLabel,
+      activeTab: chatChannels.getActiveTab(),
+      dmActive: Boolean(chatTarget),
       isNearby: chatScope === 'nearby',
       nearbyCount: nearbyCount !== undefined ? nearbyCount : getNearbyChatCount(),
       privateZone: getActivePrivateZone(),
@@ -2771,7 +2785,12 @@ export function createHudSession(bridge) {
     chatTarget = null;
     renderChatTarget();
     if (announce && hadTarget) {
-      if (chatScope === 'nearby') {
+      if (isChatComposerBlocked()) {
+        announcer.announcePolite(t('chat.dmCleared'), {
+          dedupeKey: 'chat-target',
+          forceRepeat: true,
+        });
+      } else if (chatScope === 'nearby') {
         const privateZone = getActivePrivateZone();
         announcer.announcePolite(
           privateZone
@@ -7260,6 +7279,10 @@ export function createHudSession(bridge) {
   }
 
   function handleLocalChatInput() {
+    if (isChatComposerBlocked()) {
+      stopLocalTyping({ send: true });
+      return;
+    }
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     const hasText = chatInput.value.trim().length > 0;
     const targetId = chatTarget?.id ?? null;
@@ -9368,7 +9391,8 @@ export function createHudSession(bridge) {
     if (chatInputComposing) return;
     const text = chatInput.value.trim();
     if (!text) return;
-    if (!chatTarget && chatChannels.getActiveTab() === 'dm') {
+    if (isChatComposerBlocked()) {
+      stopLocalTyping({ send: true });
       const prompt = t('chat.dmPrompt');
       showChatStatus(prompt);
       announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });

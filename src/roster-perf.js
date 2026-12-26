@@ -344,6 +344,7 @@ export function applySinglePeerQuietUpdate({
 export function createChatScopeRenderState() {
   return {
     dmActive: null,
+    statusOnly: null,
     isNearby: null,
     nearbyCount: null,
     privateZoneId: undefined,
@@ -355,8 +356,12 @@ export function syncChatScopeControls({
   state,
   chatBodyHidden = false,
   chatScopeBar,
+  chatScopePills = null,
+  chatScopeStatus = null,
   chatScopeRoomBtn = null,
   chatScopeNearbyBtn = null,
+  chatTabNearbyLabel = null,
+  activeTab = 'all',
   dmActive,
   isNearby,
   nearbyCount,
@@ -368,6 +373,9 @@ export function syncChatScopeControls({
 }) {
   if (!chatScopeBar || chatBodyHidden) return false;
   const nextDmActive = Boolean(dmActive);
+  const nextActiveTab = activeTab ?? 'all';
+  const nextBarHidden = nextDmActive || (nextActiveTab !== 'all' && nextActiveTab !== 'nearby');
+  const nextStatusOnly = !nextDmActive && nextActiveTab === 'nearby';
   const nextIsNearby = Boolean(isNearby);
   const nextNearbyCount =
     typeof nearbyCount === 'function' ? nearbyCount() : Number(nearbyCount ?? 0);
@@ -376,10 +384,22 @@ export function syncChatScopeControls({
 
   let wrote = false;
 
-  if (state.dmActive !== nextDmActive) {
-    chatScopeBar.hidden = nextDmActive;
-    state.dmActive = nextDmActive;
+  if (state.dmActive !== nextBarHidden) {
+    chatScopeBar.hidden = nextBarHidden;
+    state.dmActive = nextBarHidden;
     wrote = true;
+  }
+
+  if (state.statusOnly !== nextStatusOnly) {
+    if (chatScopePills) {
+      chatScopePills.hidden = nextStatusOnly;
+      wrote = true;
+    }
+    if (chatScopeStatus) {
+      chatScopeStatus.hidden = !nextStatusOnly;
+      wrote = true;
+    }
+    state.statusOnly = nextStatusOnly;
   }
 
   const scopeChanged = state.isNearby !== nextIsNearby;
@@ -400,28 +420,49 @@ export function syncChatScopeControls({
     }
   }
 
+  let nearbyShortText = null;
+  let nearbyAriaText = null;
+  let privateZoneName = '';
+  if (nearbyLabelChanged && (chatScopeNearbyBtn || chatScopeStatus || chatTabNearbyLabel)) {
+    if (privateZone) {
+      privateZoneName = localizeSpot ? localizeSpot(privateZone).name : (privateZone.name ?? '');
+      nearbyShortText = t('chat.scopePrivate', { count: nextNearbyCount });
+      nearbyAriaText = t('chat.scopePrivateAria', {
+        count: nextNearbyCount,
+        name: privateZoneName,
+      });
+    } else {
+      nearbyShortText = t('chat.scopeNearby', { count: nextNearbyCount });
+      nearbyAriaText = t('chat.scopeNearbyAria', {
+        count: nextNearbyCount,
+        metres: silentMetres,
+      });
+    }
+  }
+
   if (chatScopeNearbyBtn) {
     if (scopeChanged) {
       chatScopeNearbyBtn.setAttribute('aria-pressed', String(nextIsNearby));
       wrote = true;
     }
     if (nearbyLabelChanged) {
-      if (privateZone) {
-        const zoneName = localizeSpot ? localizeSpot(privateZone).name : (privateZone.name ?? '');
-        chatScopeNearbyBtn.textContent = t('chat.scopePrivate', { count: nextNearbyCount });
-        chatScopeNearbyBtn.setAttribute(
-          'aria-label',
-          t('chat.scopePrivateAria', { count: nextNearbyCount, name: zoneName }),
-        );
-      } else {
-        chatScopeNearbyBtn.textContent = t('chat.scopeNearby', { count: nextNearbyCount });
-        chatScopeNearbyBtn.setAttribute(
-          'aria-label',
-          t('chat.scopeNearbyAria', { count: nextNearbyCount, metres: silentMetres }),
-        );
-      }
+      chatScopeNearbyBtn.textContent = nearbyShortText;
+      chatScopeNearbyBtn.setAttribute('aria-label', nearbyAriaText);
       wrote = true;
     }
+  }
+
+  if (chatScopeStatus && nearbyLabelChanged) {
+    chatScopeStatus.textContent = privateZone
+      ? t('chat.scopePrivateStatus', { name: privateZoneName, count: nextNearbyCount })
+      : nearbyShortText;
+    chatScopeStatus.setAttribute('aria-label', nearbyAriaText);
+    wrote = true;
+  }
+
+  if (chatTabNearbyLabel && nearbyLabelChanged) {
+    chatTabNearbyLabel.textContent = nearbyShortText;
+    wrote = true;
   }
 
   state.isNearby = nextIsNearby;

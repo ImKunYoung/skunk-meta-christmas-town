@@ -883,7 +883,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
         <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="nearby">
-          <span class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
+          <span id="chat-tab-nearby-label" class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
           <span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
         </button>
         <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="dm">
@@ -903,8 +903,12 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
       </div>
       <div id="chat-scope" class="chat-scope reflow-row" role="group" aria-label="Chat audience" data-i18n-aria-label="chat.scopeAria">
-        <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
-        <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
+        <span id="chat-scope-label" class="chat-scope-label" data-i18n="chat.scopeLabel">Send to</span>
+        <div id="chat-scope-pills" class="chat-scope-pills">
+          <button type="button" id="chat-scope-room" class="chat-scope-btn reflow-btn" data-chat-scope="room" aria-pressed="true" data-i18n="chat.scopeRoom">Room</button>
+          <button type="button" id="chat-scope-nearby" class="chat-scope-btn reflow-btn" data-chat-scope="nearby" aria-pressed="false">Nearby (0)</button>
+        </div>
+        <span id="chat-scope-status" class="chat-scope-status" hidden></span>
       </div>
       <form id="chat-form" autocomplete="off">
         <div id="chat-mention-popover" class="chat-mention-popover" role="listbox" aria-label="Mention a visitor" data-i18n-aria-label="chat.mentionSuggestionsAria" hidden></div>
