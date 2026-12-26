@@ -92,7 +92,10 @@ test('countVisitorsInVoiceRange and classifyRosterVoiceGroups partition, sort, a
 
   assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers }), 2);
 
-  const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, { blockedPeers });
+  const { raisedHands, inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
+    blockedPeers,
+  });
+  assert.deepEqual(raisedHands, []);
   assert.deepEqual(
     inRange.map((entry) => entry.player.id),
     ['elena', 'mateo'],
@@ -103,6 +106,119 @@ test('countVisitorsInVoiceRange and classifyRosterVoiceGroups partition, sort, a
     outOfRange.map((entry) => entry.player.id),
     ['sofia', 'blocked-near', 'above'],
   );
+});
+
+test('classifyRosterVoiceGroups hoists non-blocked raised hands in FIFO order with deterministic tie-breaking', () => {
+  const self = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map([
+    [
+      'second',
+      { id: 'second', name: 'Zoe', x: 2, north: 0, floor: 0, handRaised: true, handRaisedAt: 2000 },
+    ],
+    [
+      'first',
+      {
+        id: 'first',
+        name: 'Sofia',
+        x: 20,
+        north: 0,
+        floor: 0,
+        handRaised: true,
+        handRaisedAt: 1000,
+      },
+    ],
+    [
+      'tie-b',
+      {
+        id: 'tie-b',
+        name: 'Elena',
+        x: 3,
+        north: 0,
+        floor: 0,
+        handRaised: true,
+        handRaisedAt: 2000,
+      },
+    ],
+    [
+      'tie-a',
+      {
+        id: 'tie-a',
+        name: 'Elena',
+        x: 4,
+        north: 0,
+        floor: 0,
+        handRaised: true,
+        handRaisedAt: 2000,
+      },
+    ],
+    ['legacy-b', { id: 'legacy-b', name: 'Mateo', x: 18, north: 0, floor: 0, handRaised: true }],
+    [
+      'legacy-a',
+      {
+        id: 'legacy-a',
+        name: 'Ana',
+        x: 25,
+        north: 0,
+        floor: 0,
+        handRaised: true,
+        handRaisedAt: null,
+      },
+    ],
+    [
+      'blocked-raised',
+      {
+        id: 'blocked-raised',
+        name: 'Diego',
+        x: 1,
+        north: 0,
+        floor: 0,
+        handRaised: true,
+        handRaisedAt: 500,
+      },
+    ],
+    ['normal-near', { id: 'normal-near', name: 'Lucia', x: 2, north: 0, floor: 0 }],
+    ['normal-far', { id: 'normal-far', name: 'Carlos', x: 30, north: 0, floor: 0 }],
+  ]);
+  const blockedPeers = new Set(['blocked-raised']);
+
+  // Voice range count still counts all non-blocked in-range peers regardless of raised hand.
+  assert.equal(countVisitorsInVoiceRange(self, others, { blockedPeers }), 4);
+
+  const { raisedHands, inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
+    blockedPeers,
+  });
+  assert.deepEqual(
+    raisedHands.map((entry) => entry.player.id),
+    ['first', 'tie-a', 'tie-b', 'second', 'legacy-a', 'legacy-b'],
+  );
+  assert.deepEqual(
+    inRange.map((entry) => entry.player.id),
+    ['normal-near'],
+  );
+  assert.deepEqual(
+    outOfRange.map((entry) => entry.player.id),
+    ['blocked-raised', 'normal-far'],
+  );
+
+  // Verify EN and KO localization strings exist for raised-hand alerts, badge, and queue heading.
+  const handKeys = [
+    'roster.raisedHandsHeading',
+    'presence.handsRaisedSingular',
+    'presence.handsRaisedPlural',
+    'handRaise.toastTitle',
+    'handRaise.toastDetail',
+    'handRaise.announce',
+    'handRaise.announceWithArea',
+  ];
+  for (const key of handKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO key: ${key}`);
+  }
+  setLocale('en');
+  assert.equal(t('roster.raisedHandsHeading', { count: 3 }), 'Raised hands (3)');
+  setLocale('ko');
+  assert.equal(t('roster.raisedHandsHeading', { count: 3 }), '손 든 방문자 (3)');
+  setLocale('en');
 });
 
 test('countVisitorsInVoiceRange counts quietMode peers by default and excludes them when excludeQuiet is true', () => {

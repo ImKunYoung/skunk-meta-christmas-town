@@ -13,6 +13,7 @@ npm ci
 Run every command enforced by the `verify` job in `.github/workflows/coco.yml` before opening a pull request or finishing a task:
 
 ```sh
+npm audit --omit=dev --audit-level=high
 npm run check
 shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh ops/lib/ci-release-common.sh
 actionlint
@@ -20,6 +21,7 @@ npm run build
 npm test
 ```
 
+- `npm audit --omit=dev --audit-level=high`: Audits production dependencies for high or critical vulnerabilities.
 - `npm run check`: Runs Biome linting, formatting, and assist checks in strict mode (`biome check --error-on-warnings`) across JavaScript, JSON, and CSS files in `src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`. Use `npm run check:fix` to apply safe fixes.
 - `shellcheck ops/deploy-oci.sh ops/check-github-protection.sh ops/apply-github-protection.sh ops/lib/github-protection-common.sh ops/lib/ci-release-common.sh`: Runs ShellCheck static analysis on the OCI deployment and GitHub protection scripts.
 - `actionlint`: Validates GitHub Actions workflows and embedded shell scripts.
@@ -57,7 +59,7 @@ In CI, the `verify` job uploads `dist` as `coco-dist-<sha>` (Node 24 leg), the `
 ## Additional Local Checks
 
 - `npm run check:fix`: Applies safe Biome linting, formatting, and assist fixes (`biome check --write`).
-- `npm run format`: Auto-formats JavaScript, JSON, and CSS files in `src/` with Biome.
+- `npm run format`: Auto-formats JavaScript, JSON, and CSS files across all paths configured in `biome.json` (`src/`, `server/`, `shared/`, `scripts/`, `test/`, `vite.config.js`, `package.json`, and `biome.json`) with Biome (`biome format --write`).
 
 ## Pre-commit Hooks
 

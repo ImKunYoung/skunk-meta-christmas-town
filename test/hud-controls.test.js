@@ -3381,6 +3381,246 @@ test('createSoloBannerController restores focus to #world before hiding on dismi
   ctrl.destroy();
 });
 
+test('controls-help-modal supports 3-tab keyboard navigation, non-PII diagnostics snapshot, clipboard fallback, and reload', async () => {
+  const { createControlsHelpModal } = await import('../src/controls-help-modal.js');
+  const { copyTextToClipboard, formatDiagnosticsSnapshot, readWebglRendererInfo } = await import(
+    '../src/diagnostics.js'
+  );
+
+  // Build minimal mock DOM for controls-help-modal
+  const byId = new Map();
+  let focusedEl = null;
+  function makeMockNode(id, { hidden = false, tabIndex = 0 } = {}) {
+    const listeners = new Map();
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      id,
+      hidden,
+      tabIndex,
+      textContent: '',
+      value: '',
+      style: {},
+      classList: {
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains: (name) => classes.has(name),
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn(event);
+        }
+      },
+      focus() {
+        focusedEl = node;
+      },
+      select() {},
+      remove() {
+        node.removed = true;
+      },
+    };
+    if (id) byId.set(id, node);
+    return node;
+  }
+
+  const modal = makeMockNode('controls-help-modal', { hidden: true });
+  makeMockNode('controls-help-backdrop');
+  makeMockNode('controls-help-close');
+  const tabKeyboard = makeMockNode('controls-tab-keyboard', { tabIndex: 0 });
+  const tabTouch = makeMockNode('controls-tab-touch', { tabIndex: -1 });
+  const tabDiagnostics = makeMockNode('controls-tab-diagnostics', { tabIndex: -1 });
+  const panelKeyboard = makeMockNode('controls-panel-keyboard', { hidden: false });
+  const panelTouch = makeMockNode('controls-panel-touch', { hidden: true });
+  const panelDiagnostics = makeMockNode('controls-panel-diagnostics', { hidden: true });
+  const copyBtn = makeMockNode('diagnostics-copy');
+  const copyStatus = makeMockNode('diagnostics-copy-status', { hidden: true });
+  const reloadBtn = makeMockNode('diagnostics-reload');
+  for (const id of [
+    'diagnostics-room',
+    'diagnostics-connection',
+    'diagnostics-voice',
+    'diagnostics-mic-permission',
+    'diagnostics-graphics',
+    'diagnostics-renderer',
+    'diagnostics-viewport',
+    'diagnostics-locale',
+  ]) {
+    makeMockNode(id);
+  }
+
+  let execCopyCalls = 0;
+  let lastTextareaValue = '';
+  let lastTextareaNode = null;
+  const mockDoc = {
+    getElementById: (id) => byId.get(id) ?? null,
+    createElement(tag) {
+      const node = makeMockNode('');
+      node.tagName = tag.toUpperCase();
+      lastTextareaNode = node;
+      return node;
+    },
+    body: {
+      append(node) {
+        lastTextareaValue = node.value;
+      },
+    },
+    execCommand(cmd) {
+      if (cmd === 'copy') {
+        execCopyCalls += 1;
+        return true;
+      }
+      return false;
+    },
+  };
+
+  let reloadCount = 0;
+  const controller = createControlsHelpModal({
+    container: { append() {} },
+    doc: mockDoc,
+    isOpen: () => !modal.hidden,
+    onClose: () => {},
+    reload: () => {
+      reloadCount += 1;
+    },
+    t: (key) => key,
+    getDiagnostics: () => ({
+      roomId: 'main',
+      connectionState: 'connected',
+      voiceStatus: 'standby',
+      micPermission: 'granted',
+      graphicsTier: 'high',
+      bloom: true,
+      webgl2: true,
+      renderer: 'ANGLE (Mock GPU)',
+      viewport: '1280x720 @2x',
+      locale: 'en',
+      // PII fields that MUST be stripped:
+      visitorName: 'SecretVisitor',
+      chatMessage: 'private hello',
+      ip: '192.168.1.99',
+      inviteToken: 'tok_secret_123',
+      resumeToken: 'resume_secret_456',
+    }),
+  });
+
+  // 1. 3-tab ArrowRight / ArrowLeft navigation
+  controller.open('keyboard');
+  assert.equal(controller.getActiveTab(), 'keyboard');
+  assert.equal(panelKeyboard.hidden, false);
+  assert.equal(panelTouch.hidden, true);
+  assert.equal(panelDiagnostics.hidden, true);
+
+  let prevented = false;
+  await tabKeyboard.trigger('keydown', {
+    key: 'ArrowRight',
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(controller.getActiveTab(), 'touch');
+  assert.equal(focusedEl, tabTouch);
+  assert.equal(tabTouch.tabIndex, 0);
+  assert.equal(tabKeyboard.tabIndex, -1);
+
+  await tabTouch.trigger('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(controller.getActiveTab(), 'diagnostics');
+  assert.equal(focusedEl, tabDiagnostics);
+  assert.equal(panelDiagnostics.hidden, false);
+  assert.equal(panelTouch.hidden, true);
+  assert.equal(byId.get('diagnostics-room').textContent, 'main');
+  assert.equal(byId.get('diagnostics-connection').textContent, 'connected');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, 'granted');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'ANGLE (Mock GPU) (WebGL 2)');
+
+  // Wrap around from diagnostics -> keyboard
+  await tabDiagnostics.trigger('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(controller.getActiveTab(), 'keyboard');
+  assert.equal(focusedEl, tabKeyboard);
+
+  // Reverse wrap from keyboard -> diagnostics
+  await tabKeyboard.trigger('keydown', { key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(controller.getActiveTab(), 'diagnostics');
+  assert.equal(focusedEl, tabDiagnostics);
+
+  // 2. Non-PII formatting excludes visitor names, chat, IPs, invite tokens, and resumeToken
+  const formatted = formatDiagnosticsSnapshot({
+    roomId: 'team-fiesta',
+    connectionState: 'reconnecting',
+    voiceStatus: 'off',
+    micPermission: 'unknown',
+    graphicsTier: 'medium',
+    bloom: false,
+    webgl2: true,
+    renderer: 'unknown',
+    viewport: '800x600 @1x',
+    locale: 'ko',
+    visitorName: 'Marisol',
+    chatMessage: 'secret chat',
+    ip: '10.0.0.5',
+    inviteToken: 'inv-abc',
+    resumeToken: 'res-xyz',
+  });
+  assert.match(formatted, /Room: team-fiesta/);
+  assert.match(formatted, /Connection: reconnecting/);
+  assert.match(formatted, /Mic permission: unknown/);
+  assert.doesNotMatch(formatted, /Marisol|secret chat|10\.0\.0\.5|inv-abc|res-xyz/);
+
+  // 3. Copy diagnostics falls back to temporary textarea when navigator.clipboard rejects
+  const copiedFallback = await copyTextToClipboard(formatted, {
+    doc: mockDoc,
+    nav: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error('denied');
+        },
+      },
+    },
+  });
+  assert.equal(copiedFallback, true);
+  assert.equal(execCopyCalls, 1);
+  assert.equal(lastTextareaValue, formatted);
+  assert.equal(lastTextareaNode.removed, true);
+
+  // 4. Clicking #diagnostics-copy updates #diagnostics-copy-status and strips PII
+  await copyBtn.trigger('click');
+  assert.equal(copyStatus.hidden, false);
+  assert.equal(copyStatus.textContent, 'help.diagnosticsCopied');
+  assert.doesNotMatch(
+    lastTextareaValue,
+    /SecretVisitor|private hello|192\.168\.1\.99|tok_secret_123|resume_secret_456/,
+  );
+
+  // 5. Clicking #diagnostics-reload invokes reload hook
+  await reloadBtn.trigger('click');
+  assert.equal(reloadCount, 1);
+
+  // 6. readWebglRendererInfo falls back safely when WebGL context or debug extension is unavailable
+  assert.deepEqual(readWebglRendererInfo(null), { webgl2: false, renderer: 'unknown' });
+  const mockGlNoExt = {
+    MAX_3D_TEXTURE_SIZE: 2048,
+    RENDERER: 0x1f01,
+    getExtension: () => null,
+    getParameter: (param) => (param === 0x1f01 ? 'WebKit WebGL' : null),
+  };
+  assert.deepEqual(readWebglRendererInfo(mockGlNoExt), {
+    webgl2: true,
+    renderer: 'WebKit WebGL',
+  });
+});
+
 test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdown does not dismiss before click', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(

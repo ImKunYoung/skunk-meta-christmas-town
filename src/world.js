@@ -25,6 +25,7 @@ import {
   stepCameraZoom,
 } from './camera-settings.js';
 import { createCharacter, createCharacterSystem } from './character.js';
+import { readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
@@ -1813,6 +1814,9 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     getGraphicsQuality() {
       return { ...graphics };
+    },
+    getRendererInfo() {
+      return readWebglRendererInfo(renderer.getContext?.());
     },
     setGraphicsQuality(next = {}) {
       const nextPreset = next.preset !== undefined ? next.preset : graphics.preset;

@@ -565,6 +565,25 @@
   border-color: #e9b28633;
   color: #b8a6c8;
 }
+.map-copy-link-btn {
+  flex: 0 1 auto;
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid #e9b28655;
+  background: #2f2737;
+  color: #ffebd2;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: normal;
+  overflow-wrap: break-word;
+  height: auto;
+  max-width: 100%;
+}
+.map-copy-link-btn:hover {
+  background: #3c3148;
+  border-color: #ffcf87;
+  color: #fff5e2;
+}
 .map-waypoint-btn {
   flex: 0 1 auto;
   padding: 7px 13px;
@@ -1122,6 +1141,7 @@ html[lang="ko"] .journal-item-title {
   }
   .map-follow-btn,
   .map-warp-btn,
+  .map-copy-link-btn,
   .map-waypoint-btn {
     min-width: var(--touch-min);
     min-height: var(--touch-min);

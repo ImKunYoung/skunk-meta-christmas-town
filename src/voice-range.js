@@ -71,20 +71,35 @@ export function classifyRosterVoiceGroups(
   others,
   { blockedPeers = null, rangeByPeer = null, quantizeMetres = false, zones = spots } = {},
 ) {
+  const raisedHands = [];
   const inRange = [];
   const outOfRange = [];
-  if (!others) return { inRange, outOfRange };
+  if (!others) return { raisedHands, inRange, outOfRange };
   const iterable = typeof others.values === 'function' ? others.values() : others;
   for (const peer of iterable) {
     if (!peer || (self && peer.id === self.id)) continue;
     const blocked = Boolean(blockedPeers?.has?.(peer.id));
     const range = rangeByPeer?.get?.(peer.id) ?? computePeerVoiceRange(self, peer, { zones });
-    if (!blocked && range.inRange) {
+    if (!blocked && peer.handRaised === true) {
+      raisedHands.push({ player: peer, range, blocked });
+    } else if (!blocked && range.inRange) {
       inRange.push({ player: peer, range, blocked });
     } else {
       outOfRange.push({ player: peer, range, blocked });
     }
   }
+  raisedHands.sort((a, b) => {
+    const raisedAtA = Number.isFinite(a.player.handRaisedAt)
+      ? a.player.handRaisedAt
+      : Number.POSITIVE_INFINITY;
+    const raisedAtB = Number.isFinite(b.player.handRaisedAt)
+      ? b.player.handRaisedAt
+      : Number.POSITIVE_INFINITY;
+    if (raisedAtA !== raisedAtB) return raisedAtA - raisedAtB;
+    const nameDiff = String(a.player.name ?? '').localeCompare(String(b.player.name ?? ''));
+    if (nameDiff !== 0) return nameDiff;
+    return String(a.player.id ?? '').localeCompare(String(b.player.id ?? ''));
+  });
   const bucket =
     quantizeMetres === true
       ? 1
@@ -107,5 +122,5 @@ export function classifyRosterVoiceGroups(
     if (distA !== distB) return distA - distB;
     return String(a.player.name ?? '').localeCompare(String(b.player.name ?? ''));
   });
-  return { inRange, outOfRange };
+  return { raisedHands, inRange, outOfRange };
 }

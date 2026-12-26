@@ -181,6 +181,7 @@ function setupDistrictMapHarness({
   discoveredSpots = new Set(),
   triggeredEvents = new Set(),
   onTeleport = null,
+  onCopyLandmarkLink = null,
 } = {}) {
   const byId = new Map();
   const register = (tag, id, ns = null) => {
@@ -223,6 +224,8 @@ function setupDistrictMapHarness({
   register('div', 'map-detail-meta');
   register('p', 'map-detail-extra');
   register('button', 'map-detail-warp');
+  const detailCopyLink = register('button', 'map-detail-copy-link');
+  detailCopyLink.hidden = true;
   register('button', 'map-detail-waypoint');
   register('button', 'map-detail-close');
 
@@ -281,6 +284,7 @@ function setupDistrictMapHarness({
     discoveredSpots,
     triggeredEvents,
     onTeleport,
+    onCopyLandmarkLink,
   });
 
   return {
@@ -996,6 +1000,70 @@ test('--pin-hit-scale and --pin-hit-scale-desktop scale inversely with zoom and 
     globalThis.window = prevWindow;
     globalThis.requestAnimationFrame = prevRaf;
     globalThis.cancelAnimationFrame = prevCancelRaf;
+    harness.cleanup();
+  }
+});
+
+test('detail card shows Copy link only for spot pins and invokes onCopyLandmarkLink on click', () => {
+  const copiedTargets = [];
+  const others = new Map([
+    ['v-1', { id: 'v-1', name: 'Hector', color: '#ff9f1c', x: 10, north: 20, floor: 0.9 }],
+  ]);
+  const harness = setupDistrictMapHarness({
+    others,
+    onCopyLandmarkLink: (target) => copiedTargets.push(target),
+  });
+  const { map, byId } = harness;
+
+  try {
+    map.open();
+    map.syncVisitors();
+
+    const copyBtn = byId.get('map-detail-copy-link');
+    const landmarkPins = byId.get('modal-map-landmarks').children;
+    const visitorPins = byId.get('modal-map-visitors').children;
+    const transitPins = byId.get('modal-map-transit').children;
+
+    assert.ok(landmarkPins.length > 0, 'expected landmark pins');
+    assert.ok(visitorPins.length > 0, 'expected visitor pins');
+    assert.ok(transitPins.length > 0, 'expected transit pins');
+
+    // Selecting a landmark pin shows Copy link with localized Label-in-Name aria-label
+    landmarkPins[0].dispatchEvent({ type: 'click' });
+    assert.equal(copyBtn.hidden, false, 'Copy link must be visible for spot pins');
+    assert.equal(copyBtn.textContent, t('map.copyLink'));
+    assert.ok(
+      copyBtn.getAttribute('aria-label').startsWith(copyBtn.textContent),
+      'Copy link aria-label must start with its visible label in EN',
+    );
+
+    copyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(copiedTargets.length, 1);
+    assert.equal(copiedTargets[0].spotId, landmarkPins[0].dataset.pinId);
+    assert.ok(copiedTargets[0].title.length > 0);
+
+    // Korean locale updates label and maintains Label-in-Name
+    setLocale('ko');
+    map.refreshLocale();
+    assert.equal(copyBtn.textContent, t('map.copyLink'));
+    assert.ok(
+      copyBtn.getAttribute('aria-label').startsWith(copyBtn.textContent),
+      'Copy link aria-label must start with its visible label in KO',
+    );
+    setLocale('en');
+    map.refreshLocale();
+
+    // Selecting a visitor pin hides Copy link and ignores clicks
+    visitorPins[0].dispatchEvent({ type: 'click' });
+    assert.equal(copyBtn.hidden, true, 'Copy link must be hidden for visitor pins');
+    copyBtn.dispatchEvent({ type: 'click' });
+    assert.equal(copiedTargets.length, 1, 'clicking hidden Copy link on visitor must not fire');
+
+    // Selecting a transit pin also hides Copy link
+    transitPins[0].dispatchEvent({ type: 'click' });
+    assert.equal(copyBtn.hidden, true, 'Copy link must be hidden for transit pins');
+  } finally {
+    setLocale('en');
     harness.cleanup();
   }
 });

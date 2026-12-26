@@ -1538,3 +1538,39 @@ test('marimba NPC ambience schedules dual-partial waveforms, 3.98 harmonic ratio
     );
   });
 });
+
+test('playHandRaiseAlert plays a two-note celesta chime on alertBus when running and returns false when locked or suspended', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+
+    // Before unlock, AudioContext and alertBus do not exist -> returns false.
+    assert.equal(audio.playHandRaiseAlert(), false);
+
+    audio.unlock();
+    audio.setMuted(true);
+    const oscCountBefore = env.ctx.oscillatorStarts;
+    assert.equal(
+      audio.playHandRaiseAlert(),
+      true,
+      'hand-raise chime should play on alertBus even when park music is muted',
+    );
+    assert.ok(
+      env.ctx.oscillatorStarts > oscCountBefore,
+      'expected celesta oscillators scheduled for two-note hand-raise chime',
+    );
+
+    const oscs = env.nodes.filter((n) => n.kind === 'OscillatorNode');
+    const freqs = oscs.map(
+      (n) => n.frequency.events.find((e) => e.method === 'setValueAtTime')?.value,
+    );
+    assert.ok(freqs.includes(523.25), 'expected first celesta note (523.25 Hz)');
+    assert.ok(freqs.includes(659.25), 'expected second celesta note (659.25 Hz)');
+
+    // When AudioContext is suspended, playHandRaiseAlert returns false without scheduling.
+    audio.suspend();
+    const oscCountWhileSuspended = env.ctx.oscillatorStarts;
+    assert.equal(audio.playHandRaiseAlert(), false);
+    assert.equal(env.ctx.oscillatorStarts, oscCountWhileSuspended);
+  });
+});

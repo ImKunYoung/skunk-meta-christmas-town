@@ -8,6 +8,8 @@ const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const cocoWorkflowPath = path.join(rootDir, '.github', 'workflows', 'coco.yml');
 const dependabotPath = path.join(rootDir, '.github', 'dependabot.yml');
 const packageJsonPath = path.join(rootDir, 'package.json');
+const agentsPath = path.join(rootDir, 'AGENTS.md');
+const readmePath = path.join(rootDir, 'README.md');
 
 function extractJobBlock(workflow, jobName) {
   const startMarker = `\n  ${jobName}:\n`;
@@ -196,4 +198,70 @@ test('package.json test script uses double quotes for Windows cmd.exe compatibil
 
   assert.equal(testScript, 'node --test "test/*.test.js"');
   assert.ok(!testScript.includes("'"), 'Expected scripts.test to avoid single quotes');
+});
+
+test('AGENTS.md and README.md stay in parity with coco.yml verify commands and browser-tests matrix', async () => {
+  const [workflow, agentsDoc, readmeDoc] = await Promise.all([
+    readFile(cocoWorkflowPath, 'utf8'),
+    readFile(agentsPath, 'utf8'),
+    readFile(readmePath, 'utf8'),
+  ]);
+
+  const verifyJob = extractJobBlock(workflow, 'verify');
+  const verifySteps = extractStepBlocks(verifyJob);
+  const verifyCommands = [];
+
+  for (const step of verifySteps) {
+    const runMatch = step.match(/^\s*(?:- )?run:\s+(.+)$/m);
+    if (runMatch && runMatch[1].trim() !== '|') {
+      verifyCommands.push(runMatch[1].trim());
+    } else if (/- name: Run actionlint\b/.test(step)) {
+      verifyCommands.push('actionlint');
+    }
+  }
+
+  assert.ok(verifyCommands.length > 0, 'Expected verify job to define run commands');
+  for (const command of verifyCommands) {
+    assert.ok(
+      agentsDoc.includes(command),
+      `Expected AGENTS.md to document verify command: ${command}`,
+    );
+  }
+
+  const browserTestsJob = extractJobBlock(workflow, 'browser-tests');
+  const stepsIndex = browserTestsJob.indexOf('\n    steps:\n');
+  assert.notEqual(stepsIndex, -1, 'Expected steps section in browser-tests job');
+  const matrixSection = browserTestsJob.slice(0, stepsIndex);
+  const matrixLegs = Array.from(
+    matrixSection.matchAll(/^\s+- name:\s+([a-z0-9-]+)$/gm),
+    (match) => match[1],
+  );
+
+  assert.equal(matrixLegs.length, 7, 'Expected 7 browser-tests matrix legs in coco.yml');
+  for (const leg of matrixLegs) {
+    assert.match(
+      agentsDoc,
+      new RegExp(`(?<![\\w-])${leg}(?![\\w-])`),
+      `Expected AGENTS.md to document browser-tests matrix leg: ${leg}`,
+    );
+  }
+
+  const formatLine = agentsDoc.split('\n').find((line) => line.includes('`npm run format`'));
+  assert.ok(formatLine, 'Expected AGENTS.md to document npm run format');
+  assert.doesNotMatch(
+    formatLine,
+    /\bin `src\/`/i,
+    'Expected AGENTS.md not to restrict npm run format to src/',
+  );
+
+  for (const requiredEntry of [
+    'npm run test:reconnect',
+    'npm run check',
+    'shellcheck',
+    'actionlint',
+    'npm audit --omit=dev --audit-level=high',
+    'AGENTS.md',
+  ]) {
+    assert.ok(readmeDoc.includes(requiredEntry), `Expected README.md to document ${requiredEntry}`);
+  }
 });
