@@ -1,6 +1,7 @@
 export const MESSAGES_KO_HUD = {
   'hud.brandTitle': '죽은 자들의 땅',
   'hud.exploringDistrict': '도시 탐험 중',
+  'hud.stackAria': '상태 알림',
   'hud.rosterAria': '도시의 방문자 목록',
   'hud.visitorSingular': '명 접속',
   'hud.visitorPlural': '명 접속',

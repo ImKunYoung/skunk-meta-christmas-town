@@ -1039,3 +1039,224 @@ test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> 
     ['Trolley Loop', 'Cable Car 1'],
   );
 });
+
+test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack keyboard-focusable scrollable regions', async () => {
+  const [hudShell, hudCss] = await Promise.all([
+    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-shell.css', import.meta.url), 'utf8'),
+  ]);
+
+  const slideBodyTag = hudShell.match(/<div\b[^>]*id="meeting-slide-body"[^>]*>/);
+  assert.ok(slideBodyTag, 'Expected #meeting-slide-body in src/hud-shell.js');
+  assert.match(slideBodyTag[0], /\btabindex="0"/);
+  assert.match(slideBodyTag[0], /\brole="region"/);
+  assert.match(slideBodyTag[0], /\baria-label="Slide transcript"/);
+  assert.match(slideBodyTag[0], /\bdata-i18n-aria-label="meeting\.readerLabel"/);
+
+  const hudStackTag = hudShell.match(/<div\b[^>]*id="hud-stack"[^>]*>/);
+  assert.ok(hudStackTag, 'Expected #hud-stack in src/hud-shell.js');
+  assert.match(hudStackTag[0], /\bclass="[^"]*\bhud-stack\b[^"]*"/);
+  assert.match(hudStackTag[0], /\brole="region"/);
+  assert.match(hudStackTag[0], /\baria-label="Status notices"/);
+  assert.match(hudStackTag[0], /\bdata-i18n-aria-label="hud\.stackAria"/);
+  assert.doesNotMatch(
+    hudStackTag[0],
+    /\btabindex=/,
+    '#hud-stack tabindex should be managed conditionally when overflowing',
+  );
+
+  assert.match(
+    hudCss,
+    /#meeting-slide-body:focus-visible,\s*#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected shared :focus-visible outline rule for #chat-log, #meeting-slide-body, and #hud-stack',
+  );
+
+  const { setLocale, t } = await import('../src/i18n.js');
+  setLocale('en');
+  assert.equal(t('hud.stackAria'), 'Status notices');
+  setLocale('ko');
+  assert.equal(t('hud.stackAria'), '상태 알림');
+  setLocale('en');
+});
+
+test('shouldIgnoreWorldWheelTarget excludes #meeting-slide-body and overflowing #hud-stack from world wheel zoom', async () => {
+  const { shouldIgnoreWorldWheelTarget } = await import('../src/hud-session.js');
+
+  const slideChild = { id: 'slide-child' };
+  const stackChild = { id: 'stack-child' };
+  const chatChild = { id: 'chat-child' };
+  const outsideNode = { id: 'canvas' };
+
+  const chatLog = { contains: (node) => node === chatLog || node === chatChild };
+  const chatMentionPopover = { contains: () => false };
+  const meetingSlideBody = {
+    hidden: false,
+    contains: (node) => node === meetingSlideBody || node === slideChild,
+  };
+  const hudStack = {
+    scrollHeight: 160,
+    clientHeight: 160,
+    contains: (node) =>
+      node === hudStack || node === stackChild || node === meetingSlideBody || node === slideChild,
+  };
+
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(slideChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+    'Wheel inside visible #meeting-slide-body must not trigger world zoom',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    false,
+    'Wheel inside non-overflowing #hud-stack should still allow world zoom',
+  );
+
+  hudStack.scrollHeight = 240;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+    'Wheel inside overflowing #hud-stack must not trigger world zoom',
+  );
+
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(chatChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    false,
+  );
+});
+
+test('observeScrollableFocusability toggles tabindex on overflow and preserves focus until blur (WCAG F55)', async () => {
+  const { observeScrollableFocusability } = await import('../src/hud-session.js');
+
+  const attrs = new Map();
+  const listeners = new Map();
+  const fakeDoc = { activeElement: null };
+  const fakeStack = {
+    scrollHeight: 120,
+    clientHeight: 120,
+    ownerDocument: fakeDoc,
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    hasAttribute(name) {
+      return attrs.has(name);
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+
+  let resizeCb = null;
+  let resizeDisconnected = false;
+  class FakeResizeObserver {
+    constructor(cb) {
+      resizeCb = cb;
+    }
+    observe() {}
+    disconnect() {
+      resizeDisconnected = true;
+    }
+  }
+
+  let mutationCb = null;
+  let mutationOpts = null;
+  let mutationDisconnected = false;
+  class FakeMutationObserver {
+    constructor(cb) {
+      mutationCb = cb;
+    }
+    observe(_target, opts) {
+      mutationOpts = opts;
+    }
+    disconnect() {
+      mutationDisconnected = true;
+    }
+  }
+
+  const observer = observeScrollableFocusability(fakeStack, {
+    doc: fakeDoc,
+    ResizeObserverCtor: FakeResizeObserver,
+    MutationObserverCtor: FakeMutationObserver,
+  });
+
+  // Initial non-overflowing state has no tabindex.
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.ok(Array.isArray(mutationOpts?.attributeFilter));
+  assert.equal(
+    mutationOpts.attributeFilter.includes('tabindex'),
+    false,
+    'MutationObserver must not watch tabindex to avoid feedback loops',
+  );
+
+  // Overflow via resize adds tabindex="0".
+  fakeStack.scrollHeight = 220;
+  fakeStack.clientHeight = 140;
+  resizeCb();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+
+  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur.
+  fakeDoc.activeElement = fakeStack;
+  fakeStack.scrollHeight = 140;
+  mutationCb();
+  assert.equal(
+    fakeStack.getAttribute('tabindex'),
+    '0',
+    'Must not strip tabindex while #hud-stack holds focus',
+  );
+
+  // Once focus leaves (#hud-stack blurs), tabindex is removed.
+  fakeDoc.activeElement = null;
+  listeners.get('blur')();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+
+  // Overflow again via DOM mutation re-adds tabindex="0", then shrinking unfocused removes it immediately.
+  fakeStack.scrollHeight = 260;
+  mutationCb();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+
+  fakeStack.scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  resizeCb();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+
+  observer.disconnect();
+  assert.equal(resizeDisconnected, true);
+  assert.equal(mutationDisconnected, true);
+  assert.equal(listeners.has('blur'), false);
+});

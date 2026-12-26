@@ -463,6 +463,99 @@ export function applyMeetingSlidePacket(
   return true;
 }
 
+export function isElementVerticallyScrollable(el) {
+  return Boolean(el && el.scrollHeight > el.clientHeight + 1);
+}
+
+export function syncScrollableFocusability(
+  el,
+  doc = el?.ownerDocument ?? (typeof document !== 'undefined' ? document : null),
+  { assumeBlurred = false } = {},
+) {
+  if (!el) return false;
+  const overflowing = isElementVerticallyScrollable(el);
+  if (overflowing) {
+    if (el.getAttribute?.('tabindex') !== '0') {
+      el.setAttribute?.('tabindex', '0');
+    }
+    return true;
+  }
+  if (!assumeBlurred && doc?.activeElement === el) {
+    return false;
+  }
+  if (el.hasAttribute?.('tabindex')) {
+    el.removeAttribute?.('tabindex');
+  }
+  return false;
+}
+
+export function observeScrollableFocusability(
+  el,
+  { doc, ResizeObserverCtor, MutationObserverCtor } = {},
+) {
+  if (!el) {
+    return { sync: () => false, disconnect: () => {} };
+  }
+  const targetDoc = doc ?? el.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const sync = () => syncScrollableFocusability(el, targetDoc);
+  const onBlur = () => syncScrollableFocusability(el, targetDoc, { assumeBlurred: true });
+  el.addEventListener?.('blur', onBlur);
+
+  const RO =
+    ResizeObserverCtor !== undefined
+      ? ResizeObserverCtor
+      : typeof ResizeObserver === 'function'
+        ? ResizeObserver
+        : null;
+  const resizeObserver = RO ? new RO(() => sync()) : null;
+  resizeObserver?.observe?.(el);
+
+  const MO =
+    MutationObserverCtor !== undefined
+      ? MutationObserverCtor
+      : typeof MutationObserver === 'function'
+        ? MutationObserver
+        : null;
+  const mutationObserver = MO ? new MO(() => sync()) : null;
+  mutationObserver?.observe?.(el, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['hidden', 'style', 'class', 'data-state'],
+    characterData: true,
+  });
+
+  sync();
+
+  return {
+    sync,
+    disconnect() {
+      el.removeEventListener?.('blur', onBlur);
+      resizeObserver?.disconnect?.();
+      mutationObserver?.disconnect?.();
+    },
+  };
+}
+
+export function shouldIgnoreWorldWheelTarget(
+  target,
+  { chatLog = null, chatMentionPopover = null, meetingSlideBody = null, hudStack = null } = {},
+) {
+  if (!target || (typeof Node !== 'undefined' && !(target instanceof Node))) {
+    return false;
+  }
+  if (chatLog?.contains?.(target) || chatMentionPopover?.contains?.(target)) {
+    return true;
+  }
+  if (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) {
+    return true;
+  }
+  if (hudStack?.contains?.(target) && isElementVerticallyScrollable(hudStack)) {
+    return true;
+  }
+  return false;
+}
+
 export function createHudSession(bridge) {
   const {
     get,
@@ -626,6 +719,8 @@ export function createHudSession(bridge) {
   const customStatusPresetById = new Map(
     CUSTOM_STATUS_PRESETS.map((preset) => [preset.id, preset]),
   );
+  const hudStack = get('hud-stack');
+  observeScrollableFocusability(hudStack);
   const locationLabel = get('location');
   const mapToggle = get('map-toggle');
   let districtMapModal = null;
@@ -7552,7 +7647,12 @@ export function createHudSession(bridge) {
         return;
       if (
         event.target instanceof Node &&
-        (chatLog.contains(event.target) || chatMentionPopover?.contains(event.target))
+        (chatLog.contains(event.target) ||
+          chatMentionPopover?.contains(event.target) ||
+          shouldIgnoreWorldWheelTarget(event.target, {
+            meetingSlideBody,
+            hudStack,
+          }))
       )
         return;
       if (!photoMode && actionCandidates.length >= 2) {

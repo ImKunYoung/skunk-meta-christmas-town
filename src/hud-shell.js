@@ -557,7 +557,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
     </div>
   </header>
 
-  <div class="hud-stack">
+  <div id="hud-stack" class="hud-stack" role="region" aria-label="Status notices" data-i18n-aria-label="hud.stackAria">
     <div class="location plaque"><svg aria-hidden="true"><use href="#icon-spark"/></svg><span id="location">Marigold Bridge</span></div>
     <div id="private-zone-badge" class="private-zone-badge plaque" hidden>
       <span class="private-zone-dot" aria-hidden="true"></span>
@@ -583,7 +583,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           </button>
         </div>
       </div>
-      <div id="meeting-slide-body" class="meeting-slide-body" hidden>
+      <div id="meeting-slide-body" class="meeting-slide-body" role="region" aria-label="Slide transcript" data-i18n-aria-label="meeting.readerLabel" tabindex="0" hidden>
         <h2 id="meeting-slide-title" class="meeting-slide-title"></h2>
         <p id="meeting-slide-subtitle" class="meeting-slide-subtitle"></p>
         <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
