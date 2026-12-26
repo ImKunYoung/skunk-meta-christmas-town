@@ -841,6 +841,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
 </div>
 
 <div id="hud-toast-slot" class="hud-toast-slot">
+  <div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden></div>
   <div id="event-toast" class="event-toast plaque" hidden></div>
 </div>
 

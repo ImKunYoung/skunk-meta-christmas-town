@@ -107,6 +107,7 @@ import {
   releaseHudFocusOnClick,
   syncNavZoomButtons,
 } from './hud-controls.js';
+import { createHudToastController } from './hud-toasts.js';
 import {
   getLocale,
   hasLocaleData,
@@ -1815,6 +1816,7 @@ export function createHudSession(bridge) {
   const invertYInput = get('invert-y');
   const graphicsPresetSelect = get('graphics-preset');
   const graphicsBloomInput = get('graphics-bloom');
+  const interactiveToast = get('interactive-toast');
   const eventToast = get('event-toast');
   const promptStatus = get('prompt-status');
   const promptBar = get('prompt-bar');
@@ -2395,12 +2397,8 @@ export function createHudSession(bridge) {
   let gymReps = 0;
   let candlesLit = 0;
   let marketSamples = 0;
-  let toastTimer;
   let mutedSpeechToastActive = false;
   let presenceToastActive = false;
-  let interactiveToastActive = false;
-  let toastReturnFocus = null;
-  let toastTitleText = '';
   let sessionName = '';
   let resumeToken = null;
 
@@ -3938,166 +3936,57 @@ export function createHudSession(bridge) {
       el instanceof HTMLElement &&
       el !== document.body &&
       el !== document.documentElement &&
+      el !== interactiveToast &&
+      !interactiveToast.contains(el) &&
       el !== eventToast &&
       !eventToast.contains(el)
     );
   }
 
-  eventToast.addEventListener('focusin', (event) => {
-    if (isTrackableToastReturnFocus(event.relatedTarget)) {
-      toastReturnFocus = event.relatedTarget;
-    }
+  const toastController = createHudToastController({
+    statusToast: eventToast,
+    interactiveToast,
+    doc: document,
+    announcer,
+    t,
+    buildLangNodes,
+    segmentText,
+    createVoiceIcon,
+    restoreFocusBeforeHide,
+    isTrackableToastReturnFocus,
+    focusWorld,
+    onStatusCleared: () => {
+      mutedSpeechToastActive = false;
+      presenceToastActive = false;
+    },
   });
 
   function hasActiveInteractiveToast() {
-    return interactiveToastActive && !eventToast.hidden;
-  }
-
-  function restoreToastFocus({ returnToWorld = false } = {}) {
-    return restoreFocusBeforeHide(eventToast, {
-      doc: document,
-      candidates: returnToWorld ? [] : [toastReturnFocus],
-      fallback: focusWorld,
-    });
+    return toastController.hasActiveInteractive();
   }
 
   function refreshInteractiveToastLocale() {
-    if (!hasActiveInteractiveToast()) return;
-    eventToast.setAttribute('aria-label', t('toast.regionAria'));
-    const dismissBtn = eventToast.querySelector('.event-toast-dismiss');
-    if (dismissBtn) {
-      dismissBtn.textContent = t('toast.dismiss');
-      dismissBtn.setAttribute('aria-label', t('toast.dismissAria', { title: toastTitleText }));
-    }
+    toastController.refreshInteractiveLocale();
   }
 
-  function dismissToast({ restoreFocus = true, returnToWorld = false } = {}) {
-    clearTimeout(toastTimer);
-    toastTimer = undefined;
-    if (restoreFocus && !eventToast.hidden) {
-      restoreToastFocus({ returnToWorld });
-    }
-    mutedSpeechToastActive = false;
-    presenceToastActive = false;
-    interactiveToastActive = false;
-    toastReturnFocus = null;
-    toastTitleText = '';
-    eventToast.hidden = true;
-    eventToast.classList.remove('has-action');
-    eventToast.removeAttribute('role');
-    eventToast.removeAttribute('aria-label');
-    eventToast.replaceChildren();
+  function dismissToast(options) {
+    toastController.dismissToast(options);
   }
 
-  function showToast(
-    title,
-    detail,
-    {
-      iconId = null,
-      actionLabel = null,
-      actionAriaLabel = null,
-      onAction = null,
-      durationMs = 4800,
-      announce = true,
-    } = {},
-  ) {
-    const hasAction = Boolean(actionLabel && typeof onAction === 'function');
-    if (!hasAction && hasActiveInteractiveToast()) {
-      if (announce) {
-        announcer.announcePolite(formatToastAnnouncement({ title, detail }));
-      }
-      return false;
-    }
-    if (!eventToast.hidden && eventToast.contains(document.activeElement)) {
-      restoreToastFocus();
-    }
-    clearTimeout(toastTimer);
-    toastTimer = undefined;
-    mutedSpeechToastActive = false;
-    presenceToastActive = false;
-    interactiveToastActive = hasAction;
-    toastTitleText = hasAction ? String(title ?? '') : '';
-    eventToast.replaceChildren();
-    eventToast.classList.toggle('has-action', hasAction);
-    const strong = document.createElement('strong');
-    if (iconId) {
-      strong.append(...buildLangNodes(segmentText(title)));
-    } else {
-      strong.append('✦ ', ...buildLangNodes(segmentText(title)));
-    }
-    const detailNodes = [];
-    if (detail) {
-      detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
-    }
-    if (hasAction) {
-      eventToast.setAttribute('role', 'region');
-      eventToast.setAttribute('aria-label', t('toast.regionAria'));
-      if (!toastReturnFocus && isTrackableToastReturnFocus(document.activeElement)) {
-        toastReturnFocus = document.activeElement;
-      }
-      const copy = document.createElement('span');
-      copy.className = 'event-toast-copy';
-      if (iconId) {
-        copy.append(createVoiceIcon(iconId, 'event-toast-icon'));
-      }
-      copy.append(strong, ...detailNodes);
-      const actions = document.createElement('div');
-      actions.className = 'event-toast-actions';
-      const actionBtn = document.createElement('button');
-      actionBtn.type = 'button';
-      actionBtn.className = 'event-toast-action';
-      actionBtn.textContent = actionLabel;
-      if (actionAriaLabel) {
-        actionBtn.setAttribute('aria-label', actionAriaLabel);
-      }
-      actionBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        dismissToast({ returnToWorld: true });
-        onAction();
-      });
-      const dismissBtn = document.createElement('button');
-      dismissBtn.type = 'button';
-      dismissBtn.className = 'event-toast-dismiss';
-      dismissBtn.textContent = t('toast.dismiss');
-      dismissBtn.setAttribute('aria-label', t('toast.dismissAria', { title: toastTitleText }));
-      dismissBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        dismissToast();
-      });
-      actions.append(actionBtn, dismissBtn);
-      eventToast.append(copy, actions);
-    } else {
-      eventToast.removeAttribute('role');
-      eventToast.removeAttribute('aria-label');
-      toastReturnFocus = null;
-      if (iconId) {
-        const copy = document.createElement('span');
-        copy.className = 'event-toast-copy';
-        copy.append(createVoiceIcon(iconId, 'event-toast-icon'), strong, ...detailNodes);
-        eventToast.append(copy);
-      } else {
-        eventToast.append(strong, ...detailNodes);
-      }
-    }
-    eventToast.hidden = false;
-    if (announce) {
-      announcer.announcePolite(
-        formatToastAnnouncement({
-          title,
-          detail,
-          actionLabel: hasAction ? actionLabel : null,
-          actionAriaLabel: hasAction ? actionAriaLabel : null,
-          dismissLabel: hasAction ? t('toast.dismiss') : null,
-          t,
-        }),
-      );
-    }
-    if (!hasAction) {
-      toastTimer = setTimeout(() => {
-        dismissToast();
-      }, durationMs);
-    }
-    return true;
+  function dismissStatusToast() {
+    toastController.dismissStatus();
+  }
+
+  function dismissToastsByScope(scope, options) {
+    toastController.dismissByScope(scope, options);
+  }
+
+  function dismissAllToasts(options) {
+    toastController.dismissAll(options);
+  }
+
+  function showToast(title, detail, options) {
+    return toastController.showToast(title, detail, options);
   }
 
   function triggerMeetingSlideAction(spotId, action) {
@@ -7531,6 +7420,8 @@ export function createHudSession(bridge) {
         actionAriaLabel: t('hud.locateAria', { name: peer.name }),
         onAction: () => locateVisitor(id),
         durationMs: 6000,
+        key: `hand-raise:${id}`,
+        scope: 'room',
       });
       if (!shown) {
         announcer.announcePolite(
@@ -7564,6 +7455,8 @@ export function createHudSession(bridge) {
         actionAriaLabel: fromId ? t('ring.locateAria', { name: fromName }) : null,
         onAction: fromId ? () => locateVisitor(fromId) : null,
         durationMs: 7000,
+        key: fromId ? `ring:${fromId}` : null,
+        scope: 'room',
       },
     );
   }
@@ -8133,6 +8026,7 @@ export function createHudSession(bridge) {
       stopLocalTyping({ send: false });
       clearAllRemoteTyping();
       districtMap?.clearWaypoint();
+      dismissToastsByScope('room', { restoreFocus: false });
     }
     self = {
       ...packet.self,
@@ -8333,7 +8227,7 @@ export function createHudSession(bridge) {
       onboardingChecklist.completeStep('communicate');
     }
     if (state === 'on' && mutedSpeechToastActive) {
-      dismissToast();
+      dismissStatusToast();
     }
     syncVoiceRangeHalo();
     renderMicStatus();
@@ -8459,7 +8353,7 @@ export function createHudSession(bridge) {
     resetSessionState();
     eventCooldowns.clear();
     presenceAlertQueue.reset();
-    dismissToast({ restoreFocus: false });
+    dismissAllToasts({ restoreFocus: false });
     clearTimeout(rosterRefreshTimer);
     rosterRefreshTimer = null;
     lastRosterRefresh = 0;
