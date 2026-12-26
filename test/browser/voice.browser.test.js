@@ -1486,7 +1486,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   });
 
   await page.addInitScript(() => {
-    window.touchPttProbe = { tracks: [] };
+    window.touchPttProbe = { tracks: [], politeAnnouncements: [] };
     const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async (constraints) => {
       const stream = await origGetUserMedia(constraints);
@@ -1510,10 +1510,24 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
     () =>
       document.getElementById('hud') &&
       !document.getElementById('hud').hidden &&
-      Boolean(document.getElementById('mic-toggle')),
+      Boolean(document.getElementById('mic-toggle')) &&
+      Boolean(document.getElementById('hud-live-polite')),
     null,
     { timeout: 25_000 },
   );
+  await page.evaluate(() => {
+    const politeEl = document.getElementById('hud-live-polite');
+    const record = () => {
+      const text = politeEl.textContent?.trim();
+      if (text) window.touchPttProbe.politeAnnouncements.push(text);
+    };
+    record();
+    new MutationObserver(record).observe(politeEl, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
 
   // In default toggle mode on a touch viewport, #touch-ptt must stay hidden.
   assert.equal(await touchPtt.isVisible(), false);
@@ -1541,7 +1555,8 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
 
   // Press and hold #touch-ptt -> transitions to live and transmits audio frames.
   const sentBeforeHold = traffic.sent;
-  await page.evaluate(() => {
+  const liveCountBeforeHold = await page.evaluate(() => {
+    const count = window.touchPttProbe.politeAnnouncements.length;
     const btn = document.getElementById('touch-ptt');
     const rect = btn.getBoundingClientRect();
     btn.dispatchEvent(
@@ -1555,6 +1570,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
         cancelable: true,
       }),
     );
+    return count;
   });
   await page.waitForFunction(
     () => document.getElementById('touch-ptt')?.getAttribute('aria-pressed') === 'true',
@@ -1564,8 +1580,8 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   assert.equal(await touchPtt.getAttribute('data-state'), 'on');
   assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
   await page.waitForFunction(
-    () => document.getElementById('hud-live-polite')?.textContent === 'Talking',
-    null,
+    (start) => window.touchPttProbe.politeAnnouncements.slice(start).includes('Talking'),
+    liveCountBeforeHold,
     { timeout: 10_000, polling: 100 },
   );
   await until(() => traffic.sent >= sentBeforeHold + 3);
@@ -1626,7 +1642,8 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   );
 
   // Releasing #touch-ptt returns to standby, suppresses any trailing click, gates audio frames, and announces standby copy.
-  await page.evaluate(() => {
+  const liveCountBeforeRelease = await page.evaluate(() => {
+    const count = window.touchPttProbe.politeAnnouncements.length;
     const btn = document.getElementById('touch-ptt');
     btn.dispatchEvent(
       new PointerEvent('pointerup', {
@@ -1638,6 +1655,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
       }),
     );
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    return count;
   });
   await page.waitForFunction(
     () => document.getElementById('touch-ptt')?.dataset.state === 'standby',
@@ -1647,11 +1665,11 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   assert.equal(await touchPtt.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
   await page.waitForFunction(
-    () =>
-      /Hold the Hold to talk button to speak/i.test(
-        document.getElementById('hud-live-polite')?.textContent ?? '',
-      ),
-    null,
+    (start) =>
+      window.touchPttProbe.politeAnnouncements
+        .slice(start)
+        .some((text) => /Hold the Hold to talk button to speak/i.test(text)),
+    liveCountBeforeRelease,
     { timeout: 10_000, polling: 100 },
   );
   assert.equal(traffic.micPackets.at(-1), false);
