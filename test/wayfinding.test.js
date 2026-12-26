@@ -1337,3 +1337,109 @@ test('3D waypoint beacon configures additive materials for beam, core, and ring 
   assert.equal(diamond.material.side, THREE.FrontSide);
   assert.equal(diamond.material.depthWrite, true);
 });
+
+test('syncWayfindingPill moves focus to #world before hiding #wayfinding-pill, moves focus to #wayfinding-action before hiding #wayfinding-jump, and preserves outside focus', () => {
+  const self = { id: 'self', name: 'You', x: 0, north: 0, floor: 0, angle: 0 };
+  const mateo = { id: 'p2', name: 'Mateo', x: 20, north: 0, floor: 0, angle: 0, quietMode: false };
+  const others = new Map([[mateo.id, mateo]]);
+
+  const byId = new Map();
+  const reg = (tag, id, hidden = false) => {
+    const el = createFakeElement(tag, id);
+    el.hidden = hidden;
+    byId.set(id, el);
+    return el;
+  };
+  const canvas = reg('canvas', 'world');
+  const outsideBtn = reg('button', 'mic-toggle');
+  const pill = reg('div', 'wayfinding-pill', true);
+  const textEl = reg('span', 'wayfinding-text');
+  const jumpBtn = reg('button', 'wayfinding-jump', true);
+  const actionBtn = reg('button', 'wayfinding-action');
+  const edgeArrow = reg('div', 'waypoint-edge-arrow', true);
+  const chevron = createFakeElement('span');
+  chevron.classList.add('waypoint-edge-chevron');
+  edgeArrow.append(chevron);
+  reg('span', 'waypoint-edge-distance');
+  reg('span', 'route-waypoint', true);
+  pill.append(textEl, jumpBtn, actionBtn);
+
+  const fakeDoc = {
+    activeElement: null,
+    getElementById: (id) => byId.get(id) ?? null,
+    contains: (node) => [canvas, outsideBtn, pill, edgeArrow].some((root) => root.contains(node)),
+  };
+  const focusOrder = [];
+  for (const el of [canvas, outsideBtn, jumpBtn, actionBtn]) {
+    el.focus = () => {
+      focusOrder.push(`focus:${el.id}:pillHidden=${pill.hidden}:jumpHidden=${jumpBtn.hidden}`);
+      fakeDoc.activeElement = el;
+    };
+  }
+
+  const controller = createWayfindingController({
+    doc: fakeDoc,
+    getSelf: () => self,
+    getOthers: () => others,
+    blockedPeers: new Set(),
+    getWorld: () => ({ yaw: 0, faceToward: () => 0, getBeaconHost: () => null }),
+    getDistrictMap: () => null,
+    ensureDistrictMap: () => Promise.resolve(null),
+    isPhotoMode: () => false,
+    isRiding: () => false,
+    isSitting: () => false,
+    clearSitting: () => {},
+    areaFor: () => 'Plaza de la Cruz',
+    showToast: () => {},
+    announcer: { announcePolite: () => {} },
+    requestTeleport: () => {},
+    onFollowUIUpdate: () => {},
+    onAngleChanged: () => {},
+    onPlaceUpdate: () => {},
+    focusWorld: () => canvas.focus(),
+  });
+
+  // 1. Activating #wayfinding-action while focused moves focus to #world BEFORE pill.hidden = true
+  controller.locateVisitor(mateo.id);
+  assert.equal(pill.hidden, false);
+  actionBtn.focus();
+  focusOrder.length = 0;
+  actionBtn.click();
+  assert.equal(pill.hidden, true);
+  assert.equal(fakeDoc.activeElement, canvas);
+  assert.deepEqual(focusOrder, ['focus:world:pillHidden=false:jumpHidden=true']);
+
+  // 2. Clearing waypoint while focus is outside #wayfinding-pill does NOT steal focus
+  controller.locateVisitor(mateo.id);
+  assert.equal(pill.hidden, false);
+  outsideBtn.focus();
+  focusOrder.length = 0;
+  controller.handleWaypointChange(null);
+  assert.equal(pill.hidden, true);
+  assert.equal(fakeDoc.activeElement, outsideBtn);
+  assert.deepEqual(focusOrder, []);
+
+  // 3. Hiding #wayfinding-jump while focused moves focus to #wayfinding-action BEFORE jump.hidden = true
+  controller.startFollowing(mateo.id);
+  controller.stepFollow({
+    dt: 0.1,
+    time: 1000,
+    moveFloor: () => undefined,
+    resolveSlidingStep,
+    canStand: () => false,
+    walkSpeed: WALK_SPEED,
+    runSpeed: RUN_SPEED,
+    onStepMoved: () => {},
+  });
+  assert.equal(pill.dataset.paused, 'true');
+  assert.equal(jumpBtn.hidden, false);
+
+  jumpBtn.focus();
+  focusOrder.length = 0;
+  mateo.quietMode = true;
+  controller.syncFrame();
+  assert.equal(jumpBtn.hidden, true);
+  assert.equal(pill.hidden, false);
+  assert.equal(fakeDoc.activeElement, actionBtn);
+  assert.deepEqual(focusOrder, ['focus:wayfinding-action:pillHidden=false:jumpHidden=false']);
+});

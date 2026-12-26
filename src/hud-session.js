@@ -1284,8 +1284,7 @@ export function createHudSession(bridge) {
               reconnect.handleDisconnect();
             }
           },
-          onClosePopover: () =>
-            overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+          onClosePopover: () => overlayManager.close('room-switcher', { reason: 'programmatic' }),
           onPromoteSocket: promoteRoomSocket,
           onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
           onShowToast: showToast,
@@ -3151,6 +3150,8 @@ export function createHudSession(bridge) {
 
   const soloBannerController = createSoloBannerController({
     element: soloWelcomeBanner,
+    doc: document,
+    onRestoreFocus: focusWorld,
   });
 
   overlayManager.register('presence', {
@@ -3395,6 +3396,7 @@ export function createHudSession(bridge) {
             }
           },
           onPlaceUpdate: updatePlace,
+          focusWorld,
         });
         return wayfinding;
       }),
@@ -5534,7 +5536,7 @@ export function createHudSession(bridge) {
     if (isRoomSwitch) {
       world.setYaw(self.angle);
       hideConnectionBanner();
-      overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
+      overlayManager.close('room-switcher', { reason: 'programmatic' });
       hudRoomController?.handleRoomSwitched({ roomId: getActiveRoomId(), autoOverflowed });
     } else if (!isReconnect) {
       updateHudRoomBadge();
