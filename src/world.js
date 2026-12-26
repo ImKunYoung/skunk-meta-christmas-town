@@ -1899,7 +1899,6 @@ export function createWorld(canvas, names, initialGraphics) {
       localAvatar?.dispose();
       localAvatar = player ? createCharacter(scene, names, player) : null;
       localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
-      if (player) ensureGroundRing();
     },
     triggerLocalEmote(emote) {
       localAvatar?.triggerEmote(emote);
@@ -2001,6 +2000,10 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     getGroundRingState() {
       return groundRing ? groundRing.getState() : emptyGroundRingState();
+    },
+    ensureGroundRing,
+    isGroundRingReady() {
+      return Boolean(groundRing && pickGroundPointFn && pickVisitorFromRayFn);
     },
     captureFrame() {
       if (contextLost) return Promise.resolve(null);

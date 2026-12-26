@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -574,6 +574,142 @@ test('arrive() defers wayfinding, district-map, and hud-room-switcher chunks to 
   assert.ok(
     badgeMatch[0].includes('const label = formatRoomName(getActiveRoomId());'),
     'updateHudRoomBadge() must preserve fallback room badge rendering before hud-room-switcher loads',
+  );
+});
+
+test('navigation helpers are isolated and click-to-move / ground-ring are deferred past room Join', async () => {
+  const [navHelpersJs, districtMapJs, wayfindingJs, clickToMoveJs, hudJs, worldJs] =
+    await Promise.all([
+      readFile(path.join(rootDir, 'src/navigation-helpers.js'), 'utf8'),
+      readFile(path.join(rootDir, 'src/district-map.js'), 'utf8'),
+      readFile(path.join(rootDir, 'src/wayfinding.js'), 'utf8'),
+      readFile(path.join(rootDir, 'src/click-to-move.js'), 'utf8'),
+      readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8'),
+      readFile(path.join(rootDir, 'src/world.js'), 'utf8'),
+    ]);
+
+  // 1. Leaf helper module must remain dependency-free
+  assert.equal(
+    /^\s*import\s/m.test(navHelpersJs),
+    false,
+    'src/navigation-helpers.js must stay dependency-free with no imports',
+  );
+
+  // 2. No static import leak from district-map -> wayfinding/click-to-move or wayfinding -> click-to-move/pathfinding
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/wayfinding\.js['"]/.test(districtMapJs),
+    false,
+    'src/district-map.js must not statically import ./wayfinding.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/click-to-move\.js['"]/.test(districtMapJs),
+    false,
+    'src/district-map.js must not statically import ./click-to-move.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/click-to-move\.js['"]/.test(wayfindingJs),
+    false,
+    'src/wayfinding.js must not statically import ./click-to-move.js',
+  );
+  assert.equal(
+    /import\s+[\s\S]*?from\s+['"]\.\/pathfinding\.js['"]/.test(wayfindingJs),
+    false,
+    'src/wayfinding.js must not statically import ./pathfinding.js',
+  );
+  assert.match(
+    districtMapJs,
+    /import\s*\{\s*formatMinimapWaypointLabel\s*\}\s*from\s*['"]\.\/navigation-helpers\.js['"]/,
+    'src/district-map.js must import formatMinimapWaypointLabel from ./navigation-helpers.js',
+  );
+  assert.match(
+    wayfindingJs,
+    /import\s*\{\s*formatMinimapWaypointLabel,\s*lerpAngle\s*\}\s*from\s*['"]\.\/navigation-helpers\.js['"]/,
+    'src/wayfinding.js must import formatMinimapWaypointLabel and lerpAngle from ./navigation-helpers.js',
+  );
+  assert.match(
+    clickToMoveJs,
+    /import\s*\{\s*lerpAngle\s*\}\s*from\s*['"]\.\/navigation-helpers\.js['"]/,
+    'src/click-to-move.js must import lerpAngle from ./navigation-helpers.js',
+  );
+
+  // 3. arrive() and setLocalPlayer() must not eagerly load click-to-move or ground-ring
+  const arriveMatch = hudJs.match(/function arrive\([^)]*\)\s*\{[\s\S]*?\n {2}\}/);
+  assert.ok(arriveMatch, 'expected arrive() in src/hud-session.js');
+  assert.equal(
+    arriveMatch[0].includes('ensureClickToMove('),
+    false,
+    'arrive() must not eagerly call ensureClickToMove()',
+  );
+
+  const setLocalPlayerMatch = worldJs.match(/setLocalPlayer\(player\)\s*\{[\s\S]*?\n {4}\},/);
+  assert.ok(setLocalPlayerMatch, 'expected setLocalPlayer(player) in src/world.js');
+  assert.equal(
+    setLocalPlayerMatch[0].includes('ensureGroundRing('),
+    false,
+    'setLocalPlayer() must not eagerly call ensureGroundRing()',
+  );
+
+  // 4. Canvas pointerdown warms click-to-move & ground-ring for both touch and mouse, and pointerup awaits & replays first click
+  const pointerDownMatch = hudJs.match(
+    /canvas\.addEventListener\('pointerdown',\s*\(event\)\s*=>\s*\{[\s\S]*?\n {2}\}\);/,
+  );
+  assert.ok(pointerDownMatch, 'expected canvas pointerdown listener in src/hud-session.js');
+  const warmCalls = pointerDownMatch[0].match(/ensureClickToMove\(\)/g) ?? [];
+  assert.ok(
+    warmCalls.length >= 2,
+    'canvas pointerdown must warm ensureClickToMove() for both touch and mouse inputs',
+  );
+
+  const pointerUpMatch = hudJs.match(
+    /canvas\.addEventListener\('pointerup',\s*\(event\)\s*=>\s*\{[\s\S]*?\n {2}\}\);/,
+  );
+  assert.ok(pointerUpMatch, 'expected canvas pointerup listener in src/hud-session.js');
+  assert.ok(
+    pointerUpMatch[0].includes(
+      'Promise.all([ensureClickToMove(), world?.ensureGroundRing?.()]).then(',
+    ),
+    'canvas pointerup must await ensureClickToMove() and world.ensureGroundRing() before replaying a cold-cache click',
+  );
+  assert.ok(
+    pointerUpMatch[0].includes('handleCanvasGroundClick(capturedGesture)'),
+    'canvas pointerup must replay capturedGesture via handleCanvasGroundClick',
+  );
+
+  // 5. Verify production build output when dist/assets exists
+  const assetsDir = path.join(rootDir, 'dist/assets');
+  let assetFiles = [];
+  try {
+    assetFiles = await readdir(assetsDir);
+  } catch {
+    if (process.env.CI) {
+      assert.fail('dist/assets must exist in CI to verify production chunk import edges');
+    }
+    return;
+  }
+
+  const districtMapChunk = assetFiles.find((f) => /^district-map-[^.]+\.js$/.test(f));
+  const wayfindingChunk = assetFiles.find((f) => /^wayfinding-[^.]+\.js$/.test(f));
+  assert.ok(districtMapChunk, 'expected built district-map chunk in dist/assets');
+  assert.ok(wayfindingChunk, 'expected built wayfinding chunk in dist/assets');
+
+  const [districtMapBuilt, wayfindingBuilt] = await Promise.all([
+    readFile(path.join(assetsDir, districtMapChunk), 'utf8'),
+    readFile(path.join(assetsDir, wayfindingChunk), 'utf8'),
+  ]);
+  assert.equal(
+    /from\s*["']\.\/wayfinding-[^"']+["']/.test(districtMapBuilt),
+    false,
+    `built ${districtMapChunk} must not statically import wayfinding chunk`,
+  );
+  assert.equal(
+    /from\s*["']\.\/click-to-move-[^"']+["']/.test(districtMapBuilt),
+    false,
+    `built ${districtMapChunk} must not statically import click-to-move chunk`,
+  );
+  assert.equal(
+    /from\s*["']\.\/click-to-move-[^"']+["']/.test(wayfindingBuilt),
+    false,
+    `built ${wayfindingChunk} must not statically import click-to-move chunk`,
   );
 });
 
