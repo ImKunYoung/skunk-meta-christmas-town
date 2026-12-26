@@ -534,6 +534,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 </div>
                 <input id="music-volume" type="range" min="0" max="100" step="1" value="100" />
               </div>
+              <label class="settings-checkbox" for="music-ducking">
+                <input id="music-ducking" name="music-ducking" type="checkbox" checked />
+                <span data-i18n="hud.musicDucking">Duck music during voice</span>
+              </label>
               <div class="audio-field">
                 <div class="audio-field-head">
                   <label for="sfx-volume" data-i18n="hud.sfxVolume">Sound effects</label>

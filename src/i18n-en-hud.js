@@ -97,6 +97,7 @@ export const MESSAGES_EN_HUD = {
   'hud.autoGainControl': 'Auto gain control',
   'hud.voiceProcessingHint': 'Recommended on for laptop speakers.',
   'hud.musicVolume': 'Park music',
+  'hud.musicDucking': 'Duck music during voice',
   'hud.sfxVolume': 'Sound effects',
   'hud.voiceVolume': 'Voice chat',
   'hud.graphics': 'Graphics',

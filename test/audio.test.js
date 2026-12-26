@@ -9,6 +9,9 @@ import {
   NPC_AUDIO_REF_DIST,
   npcAttenuation,
   speakerAttenuation,
+  VOICE_DUCK_ATTACK_SEC,
+  VOICE_DUCK_GAIN,
+  VOICE_DUCK_RELEASE_SEC,
 } from '../src/audio.js';
 
 test('all spatial speakers use very narrow radii on standable locations', () => {
@@ -1985,4 +1988,103 @@ test('600 stationary update() frames with activeLeases and 57 NPCs allocate near
     heapDelta < 256 * 1024,
     `expected near-zero steady-state heap churn over 600 stationary frames (< 256 KB), got ${heapDelta} B`,
   );
+});
+
+test('setVoiceDucking ramps only BGM dry and reverb buses with fast attack and gentle release', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ gainNodes }) => {
+    const audio = createCocoAudio();
+    assert.equal(audio.voiceDucking, false);
+    audio.unlock();
+
+    const master = gainNodes[0];
+    const bgmBus = gainNodes[1];
+    const npcBus = gainNodes[2];
+    const sfxBus = gainNodes[3];
+    const alertBus = gainNodes[4];
+    const bgmReverbSend = gainNodes[5];
+    const sfxReverbSend = gainNodes[6];
+
+    // Engage ducking -> fast 0.08 s attack to 0.34 * 1 * VOICE_DUCK_GAIN
+    assert.equal(audio.setVoiceDucking(true), true);
+    assert.equal(audio.voiceDucking, true);
+    assert.equal(bgmBus.gain.targets.length, 1);
+    assert.equal(bgmReverbSend.gain.targets.length, 1);
+    assert.ok(Math.abs(bgmBus.gain.targets[0].target - 0.34 * VOICE_DUCK_GAIN) < 1e-6);
+    assert.equal(bgmBus.gain.targets[0].constant, VOICE_DUCK_ATTACK_SEC);
+    assert.ok(Math.abs(bgmReverbSend.gain.targets[0].target - 0.34 * VOICE_DUCK_GAIN) < 1e-6);
+    assert.equal(bgmReverbSend.gain.targets[0].constant, VOICE_DUCK_ATTACK_SEC);
+
+    // Calling setVoiceDucking(true) again is a no-op
+    assert.equal(audio.setVoiceDucking(true), true);
+    assert.equal(bgmBus.gain.targets.length, 1);
+
+    // Non-BGM buses remain untouched
+    assert.equal(master.gain.targets.length, 0);
+    assert.equal(npcBus.gain.targets.length, 0);
+    assert.equal(sfxBus.gain.targets.length, 0);
+    assert.equal(alertBus.gain.targets.length, 0);
+    assert.equal(sfxReverbSend.gain.targets.length, 0);
+
+    // Release ducking -> gentle 0.35 s release back to full 0.34
+    assert.equal(audio.setVoiceDucking(false), false);
+    assert.equal(audio.voiceDucking, false);
+    assert.equal(bgmBus.gain.targets.length, 2);
+    assert.equal(bgmReverbSend.gain.targets.length, 2);
+    assert.ok(Math.abs(bgmBus.gain.targets[1].target - 0.34) < 1e-6);
+    assert.equal(bgmBus.gain.targets[1].constant, VOICE_DUCK_RELEASE_SEC);
+    assert.ok(Math.abs(bgmReverbSend.gain.targets[1].target - 0.34) < 1e-6);
+    assert.equal(bgmReverbSend.gain.targets[1].constant, VOICE_DUCK_RELEASE_SEC);
+  });
+});
+
+test('setVoiceDucking respects setMuted, setMusicVolume, zero volume, and pre-unlock state', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow(({ gainNodes }) => {
+    // Ducking enabled before unlock initializes BGM buses directly at ducked gain
+    const audio = createCocoAudio();
+    audio.setMusicVolume(0.5);
+    assert.equal(audio.setVoiceDucking(true), true);
+    audio.unlock();
+
+    const bgmBus = gainNodes[1];
+    const bgmReverbSend = gainNodes[5];
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.5 * VOICE_DUCK_GAIN) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.5 * VOICE_DUCK_GAIN) < 1e-6);
+
+    // Adjusting music volume while ducked keeps ducking multiplier applied
+    audio.setMusicVolume(0.8);
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.8 * VOICE_DUCK_GAIN) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.8 * VOICE_DUCK_GAIN) < 1e-6);
+
+    // Muting while ducked drops BGM to 0; releasing ducking while muted must NOT unmute
+    audio.setMuted(true);
+    assert.equal(bgmBus.gain.value, 0);
+    assert.equal(bgmReverbSend.gain.value, 0);
+    const targetsWhileMuted = bgmBus.gain.targets.length;
+    audio.setVoiceDucking(false);
+    assert.equal(audio.voiceDucking, false);
+    assert.equal(bgmBus.gain.value, 0);
+    assert.equal(bgmReverbSend.gain.value, 0);
+    assert.equal(bgmBus.gain.targets.length, targetsWhileMuted);
+
+    // Unmuting restores full unducked volume
+    audio.setMuted(false);
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.8) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.8) < 1e-6);
+
+    // Re-engaging ducking while muted then unmuting restores ducked volume
+    audio.setMuted(true);
+    audio.setVoiceDucking(true);
+    audio.setMuted(false);
+    assert.ok(Math.abs(bgmBus.gain.value - 0.34 * 0.8 * VOICE_DUCK_GAIN) < 1e-6);
+    assert.ok(Math.abs(bgmReverbSend.gain.value - 0.34 * 0.8 * VOICE_DUCK_GAIN) < 1e-6);
+
+    // With musicVolume === 0, releasing ducking keeps BGM at 0.0
+    audio.setMusicVolume(0);
+    assert.equal(bgmBus.gain.value, 0);
+    audio.setVoiceDucking(false);
+    assert.equal(bgmBus.gain.value, 0);
+    assert.equal(bgmReverbSend.gain.value, 0);
+  });
 });
