@@ -62,7 +62,6 @@
   touch-action: pan-y;
   scrollbar-width: thin;
   scrollbar-color: #44e2cd66 transparent;
-  -webkit-overflow-scrolling: touch;
 }
 .hud-stack > * {
   flex-shrink: 0;
@@ -2024,7 +2023,6 @@ html[lang="ko"] .hud-room-note {
   height: var(--target-min);
   margin: 0;
   border-radius: 0;
-  -webkit-appearance: none;
   appearance: none;
   accent-color: var(--gold);
   cursor: pointer;
@@ -2054,7 +2052,6 @@ html[lang="ko"] .hud-room-note {
   outline-offset: 3px;
 }
 .roster-volume-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
   appearance: none;
   width: 13px;
   height: 13px;
