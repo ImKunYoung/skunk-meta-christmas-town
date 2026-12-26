@@ -560,6 +560,9 @@ export function createHudSession(bridge) {
   const presenceLabel = get('presence-label');
   const presenceDot = get('presence-dot');
   const presenceStatusPill = get('presence-status-pill');
+  const presenceHandBadge = get('presence-hand-badge');
+  const presenceHandCount = get('presence-hand-count');
+  const presenceHandSr = get('presence-hand-sr');
   const presenceStatusSr = get('presence-status-sr');
   const statusPicker = get('status-picker');
   const statusPickerButtons = statusPicker
@@ -1731,6 +1734,7 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
     }
     if (self) {
+      updatePresenceHandBadge();
       if (presenceCard?.open) syncRosterGroups();
       else rosterAreasDirty = true;
       const needChatScope = Boolean(chatScopeBar && !chatBody.hidden);
@@ -4274,6 +4278,21 @@ export function createHudSession(bridge) {
   rosterSelfList.className = 'roster-list roster-self-list';
   rosterSelfList.hidden = true;
 
+  const rosterRaisedGroup = document.createElement('div');
+  rosterRaisedGroup.className = 'roster-group';
+  rosterRaisedGroup.dataset.rosterGroup = 'raised-hands';
+  rosterRaisedGroup.hidden = true;
+
+  const rosterRaisedHeading = document.createElement('h2');
+  rosterRaisedHeading.id = 'roster-group-raised-hands';
+  rosterRaisedHeading.className = 'roster-group-header';
+  rosterRaisedHeading.dataset.rosterGroup = 'raised-hands';
+
+  const rosterRaisedList = document.createElement('ul');
+  rosterRaisedList.className = 'roster-list';
+  rosterRaisedList.setAttribute('aria-labelledby', rosterRaisedHeading.id);
+  rosterRaisedGroup.append(rosterRaisedHeading, rosterRaisedList);
+
   const rosterInRangeGroup = document.createElement('div');
   rosterInRangeGroup.className = 'roster-group';
   rosterInRangeGroup.dataset.rosterGroup = 'in-range';
@@ -4306,12 +4325,15 @@ export function createHudSession(bridge) {
 
   function clearRosterContainers() {
     rosterSelfList.replaceChildren();
+    rosterRaisedList.replaceChildren();
     rosterInRangeList.replaceChildren();
     rosterOutOfRangeList.replaceChildren();
     rosterSelfList.hidden = true;
+    rosterRaisedGroup.hidden = true;
     rosterInRangeGroup.hidden = true;
     rosterOutOfRangeGroup.hidden = true;
     roster.replaceChildren();
+    updatePresenceHandBadge();
   }
 
   function syncRosterGroups({ rangeByPeer = null } = {}) {
@@ -4319,13 +4341,22 @@ export function createHudSession(bridge) {
     const hadFocusInRoster = Boolean(activeEl && roster.contains(activeEl));
 
     const selfRow = self ? rosterRows.get(self.id) : null;
-    const { inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
+    const { raisedHands, inRange, outOfRange } = classifyRosterVoiceGroups(self, others, {
       blockedPeers,
       rangeByPeer,
       quantizeMetres: true,
     });
 
     const selfItems = selfRow ? [selfRow.item] : [];
+    const raisedItems = [];
+    let visibleRaised = 0;
+    for (const entry of raisedHands) {
+      const row = rosterRows.get(entry.player.id);
+      if (row) {
+        raisedItems.push(row.item);
+        if (!row.item.hidden) visibleRaised += 1;
+      }
+    }
     const inRangeItems = [];
     let visibleInRange = 0;
     for (const entry of inRange) {
@@ -4350,6 +4381,15 @@ export function createHudSession(bridge) {
       rosterSelfList.hidden = selfHidden;
     }
 
+    const raisedHidden = visibleRaised === 0;
+    if (rosterRaisedGroup.hidden !== raisedHidden) {
+      rosterRaisedGroup.hidden = raisedHidden;
+    }
+    const raisedText = t('roster.raisedHandsHeading', { count: visibleRaised });
+    if (rosterRaisedHeading.textContent !== raisedText) {
+      rosterRaisedHeading.textContent = raisedText;
+    }
+
     const inRangeHidden = visibleInRange === 0;
     if (rosterInRangeGroup.hidden !== inRangeHidden) {
       rosterInRangeGroup.hidden = inRangeHidden;
@@ -4368,11 +4408,13 @@ export function createHudSession(bridge) {
     }
 
     reconcileChildren(rosterSelfList, selfItems, document);
+    reconcileChildren(rosterRaisedList, raisedItems, document);
     reconcileChildren(rosterInRangeList, inRangeItems, document);
     reconcileChildren(rosterOutOfRangeList, outOfRangeItems, document);
 
     const desired = [];
     if (selfItems.length > 0) desired.push(rosterSelfList);
+    if (raisedItems.length > 0) desired.push(rosterRaisedGroup);
     if (inRangeItems.length > 0) desired.push(rosterInRangeGroup);
     if (outOfRangeItems.length > 0) desired.push(rosterOutOfRangeGroup);
 
@@ -4529,6 +4571,7 @@ export function createHudSession(bridge) {
     presence.textContent = String(1 + others.size);
     presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
     updateStatusPickerUI();
+    updatePresenceHandBadge();
 
     const activeIds = new Set([self.id, ...others.keys()]);
     for (const [id, row] of rosterRows) {
@@ -5266,19 +5309,64 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'emote', emote }));
   }
 
+  function normalizeHandRaisedAt(raised, raisedAt) {
+    return raised && Number.isFinite(raisedAt) ? raisedAt : null;
+  }
+
+  function updatePresenceHandBadge() {
+    if (!presenceHandBadge) return;
+    let count = self?.handRaised ? 1 : 0;
+    for (const peer of others.values()) {
+      if (peer?.handRaised === true && !blockedPeers.has(peer.id)) {
+        count += 1;
+      }
+    }
+    const hidden = count === 0;
+    if (presenceHandBadge.hidden !== hidden) {
+      presenceHandBadge.hidden = hidden;
+    }
+    if (hidden) {
+      if (presenceHandCount && presenceHandCount.textContent !== '0') {
+        presenceHandCount.textContent = '0';
+      }
+      if (presenceHandSr && presenceHandSr.textContent !== '') {
+        presenceHandSr.textContent = '';
+      }
+      if (presenceHandBadge.hasAttribute('title')) {
+        presenceHandBadge.removeAttribute('title');
+      }
+      return;
+    }
+    const countText = String(count);
+    if (presenceHandCount && presenceHandCount.textContent !== countText) {
+      presenceHandCount.textContent = countText;
+    }
+    const label =
+      count === 1 ? t('presence.handsRaisedSingular') : t('presence.handsRaisedPlural', { count });
+    if (presenceHandSr && presenceHandSr.textContent !== label) {
+      presenceHandSr.textContent = label;
+    }
+    if (presenceHandBadge.title !== label) {
+      presenceHandBadge.title = label;
+    }
+  }
+
   function toggleRaiseHand() {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'raise_hand', raised: !self.handRaised }));
   }
 
-  function applyHandRaisedState(id, raised) {
+  function applyHandRaisedState(id, raised, handRaisedAt = null) {
     const nextRaised = Boolean(raised);
+    const nextRaisedAt = normalizeHandRaisedAt(nextRaised, handRaisedAt);
     if (self && self.id === id) {
       const changed = Boolean(self.handRaised) !== nextRaised;
       self.handRaised = nextRaised;
+      self.handRaisedAt = nextRaisedAt;
       world.setLocalHandRaised?.(nextRaised);
       updateRaiseHandUI();
+      updatePresenceHandBadge();
       const selfRow = rosterRows.get(self.id);
       if (selfRow) updateRosterRowVoice(selfRow, self);
       if (changed) {
@@ -5290,11 +5378,37 @@ export function createHudSession(bridge) {
     }
     const peer = others.get(id);
     if (!peer) return;
+    const wasRaised = Boolean(peer.handRaised);
     peer.handRaised = nextRaised;
+    peer.handRaisedAt = nextRaisedAt;
     world.setHandRaised?.(id, nextRaised);
     const row = rosterRows.get(id);
     if (row) updateRosterRowVoice(row, peer);
+    updatePresenceHandBadge();
+    if (presenceCard?.open) syncRosterGroups();
+    else rosterAreasDirty = true;
     syncOpenVisitorCard(id);
+    if (!wasRaised && nextRaised && !quietMode && !blockedPeers.has(id)) {
+      const rawArea = districtOf(peer.x, peer.north, peer.floor);
+      const area = rawArea ? localizeRegion(rawArea).location : '';
+      const title = t('handRaise.toastTitle', { name: peer.name });
+      const detail = area ? t('handRaise.toastDetail', { area }) : '';
+      showToast(title, detail, {
+        iconId: 'icon-hand',
+        actionLabel: t('hud.locate'),
+        actionAriaLabel: t('hud.locateAria', { name: peer.name }),
+        onAction: () => locateVisitor(id),
+        durationMs: 6000,
+      });
+      announcer.announcePolite(
+        area
+          ? t('handRaise.announceWithArea', { name: peer.name, area })
+          : t('handRaise.announce', { name: peer.name }),
+      );
+      if (chatAlertsEnabled) {
+        cocoAudio.playHandRaiseAlert();
+      }
+    }
   }
 
   function requestRing(targetId) {
@@ -5746,6 +5860,7 @@ export function createHudSession(bridge) {
         : normalizeCustomStatusEmoji(packet.self?.statusEmoji),
       sitting: Boolean(packet.self?.sitting),
       handRaised: Boolean(packet.self?.handRaised),
+      handRaisedAt: normalizeHandRaisedAt(packet.self?.handRaised, packet.self?.handRaisedAt),
     };
     invalidateMentionNamesCache();
     sitting = self.sitting;
@@ -5808,6 +5923,7 @@ export function createHudSession(bridge) {
         statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
         sitting: Boolean(player.sitting),
         handRaised: Boolean(player.handRaised),
+        handRaisedAt: normalizeHandRaisedAt(player.handRaised, player.handRaisedAt),
       };
       others.set(normalizedPlayer.id, normalizedPlayer);
       world.add(normalizedPlayer);
@@ -6169,6 +6285,10 @@ export function createHudSession(bridge) {
             statusEmoji: normalizeCustomStatusEmoji(packet.player.statusEmoji),
             sitting: Boolean(packet.player.sitting),
             handRaised: Boolean(packet.player.handRaised),
+            handRaisedAt: normalizeHandRaisedAt(
+              packet.player.handRaised,
+              packet.player.handRaisedAt,
+            ),
           };
           others.set(joinedPlayer.id, joinedPlayer);
           invalidateMentionNamesCache();
@@ -6238,7 +6358,7 @@ export function createHudSession(bridge) {
           applyQuietState(packet.id, packet.enabled);
           break;
         case 'raise_hand':
-          applyHandRaisedState(packet.id, packet.raised);
+          applyHandRaisedState(packet.id, packet.raised, packet.handRaisedAt);
           break;
         case 'ring':
           handleIncomingRing(packet);

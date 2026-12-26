@@ -277,6 +277,9 @@ function createLazyCocoAudio() {
     playRingAlert() {
       return engine ? engine.playRingAlert() : false;
     },
+    playHandRaiseAlert() {
+      return engine ? engine.playHandRaiseAlert() : false;
+    },
     async playTestTone() {
       const loaded = await ensureEngine();
       if (!loaded) return false;
