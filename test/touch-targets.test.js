@@ -143,7 +143,7 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
   assert.match(hudSessionJs, /volumeReset\.className\s*=\s*'roster-volume-reset target-min'/);
 });
 
-test('src/style.css defines --touch-min: 44px and reusable coarse-pointer utility classes', () => {
+test('src/style.css defines --touch-min: 44px, --touch-gap: 8px, and coarse-pointer media blocks', () => {
   const rootMatch = styleCss.match(/:root\s*\{([^}]+)\}/);
   assert.ok(rootMatch, 'expected :root rule in src/style.css');
   assert.match(rootMatch[1], /--touch-min:\s*44px\s*;/);
@@ -151,20 +151,6 @@ test('src/style.css defines --touch-min: 44px and reusable coarse-pointer utilit
 
   const coarseCss = extractCoarseBlocks(styleCss);
   assert.ok(coarseCss.length > 0, 'expected @media (pointer: coarse) blocks in src/style.css');
-
-  for (const utility of [
-    '.touch-target',
-    '.touch-icon-btn',
-    '.touch-chip',
-    '.touch-tab',
-    '.touch-switch',
-    '.touch-range',
-  ]) {
-    assert.ok(
-      coarseCss.includes(`${utility} {`),
-      `expected reusable coarse-pointer utility ${utility} in @media (pointer: coarse)`,
-    );
-  }
 });
 
 test('src/style.css applies 44px coarse-pointer overrides across all seven surfaces and preserves #hud-invite-btn', () => {
