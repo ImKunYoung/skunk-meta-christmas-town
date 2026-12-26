@@ -1663,7 +1663,7 @@ async function reflowAndTextSpacing() {
           document.querySelector('#audio-settings').open = true;
         });
         await page.locator('#settings-actions').waitFor({ state: 'visible', timeout });
-        await assertReflowControls(page, '.settings-tab', {
+        await assertReflowControls(page, '#audio-settings .settings-tab', {
           label: `Settings tabs 320px (${suffix})`,
           viewportWidth: width,
         });
