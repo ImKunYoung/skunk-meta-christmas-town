@@ -5995,20 +5995,22 @@ export function createHudSession(bridge) {
 
   function updateRaiseHandUI() {
     const raised = Boolean(self?.handRaised);
-    const aria = t(raised ? 'emote.lowerHandAria' : 'emote.raiseHandAria');
+    const aria = t('emote.raiseHandAria');
     if (raiseHandBtn) {
       syncToggleButton(raiseHandBtn, {
         pressed: raised,
-        label: t(raised ? 'emote.lowerHand' : 'emote.raiseHand'),
+        label: t('emote.raiseHand'),
         labelEl: raiseHandLabel,
         ariaLabel: aria,
         title: aria,
       });
     }
     if (photoRaiseHand) {
-      photoRaiseHand.setAttribute('aria-pressed', String(raised));
-      photoRaiseHand.setAttribute('aria-label', aria);
-      photoRaiseHand.title = aria;
+      syncToggleButton(photoRaiseHand, {
+        pressed: raised,
+        ariaLabel: aria,
+        title: aria,
+      });
     }
     syncEmoteSelfBadge();
   }

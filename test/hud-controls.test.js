@@ -2240,6 +2240,116 @@ test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label
   }
 });
 
+test('updateRaiseHandUI routes #raise-hand-btn and #photo-raise-hand through syncToggleButton with static EN and KO names', () => {
+  const html =
+    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  const raiseBtnMatch = html.match(/<button\b[^>]*id="raise-hand-btn"[^>]*>/);
+  assert.ok(raiseBtnMatch, 'Expected #raise-hand-btn in HUD markup');
+  assert.match(raiseBtnMatch[0], /\baria-label="Raise hand 5"/);
+  assert.match(raiseBtnMatch[0], /\bdata-i18n-aria-label="emote\.raiseHandAria"/);
+
+  const photoRaiseBtnMatch = html.match(/<button\b[^>]*id="photo-raise-hand"[^>]*>/);
+  assert.ok(photoRaiseBtnMatch, 'Expected #photo-raise-hand in HUD markup');
+  assert.match(photoRaiseBtnMatch[0], /\baria-label="Raise hand 5"/);
+  assert.match(photoRaiseBtnMatch[0], /\bdata-i18n-aria-label="emote\.raiseHandAria"/);
+
+  const fnMatch = hudSrc.match(/function updateRaiseHandUI\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(fnMatch, 'Expected updateRaiseHandUI in src/hud-session.js');
+  const body = fnMatch[1];
+
+  assert.match(body, /const aria = t\('emote\.raiseHandAria'\);/);
+  assert.match(body, /syncToggleButton\(\s*raiseHandBtn,/);
+  assert.match(body, /label:\s*t\('emote\.raiseHand'\)/);
+  assert.match(body, /syncToggleButton\(\s*photoRaiseHand,/);
+  assert.doesNotMatch(
+    body,
+    /emote\.lowerHand|emote\.lowerHandAria/,
+    'updateRaiseHandUI must not flip labels or aria-label to lowerHand strings while toggling aria-pressed',
+  );
+  assert.doesNotMatch(
+    body,
+    /photoRaiseHand\.setAttribute/,
+    'photoRaiseHand must be updated via syncToggleButton instead of raw setAttribute calls',
+  );
+
+  const photoCallMatch = body.match(/syncToggleButton\(\s*photoRaiseHand,\s*\{([\s\S]*?)\}\s*\)/);
+  assert.ok(photoCallMatch, 'Expected syncToggleButton(photoRaiseHand, {...}) call');
+  assert.doesNotMatch(
+    photoCallMatch[1],
+    /\blabel\s*:/,
+    'Must omit label on photoRaiseHand so inline SVG hand icon markup stays intact',
+  );
+
+  for (const locale of ['en', 'ko']) {
+    const expectedLabel = t('emote.raiseHand', null, locale);
+    const expectedAria = t('emote.raiseHandAria', null, locale);
+    assert.ok(
+      expectedAria.startsWith(expectedLabel),
+      `Expected ${locale} aria-label "${expectedAria}" to begin with visible label "${expectedLabel}" (SC 2.5.3)`,
+    );
+
+    const raiseAttrs = new Map();
+    const raiseLabelEl = { textContent: '' };
+    const raiseBtn = {
+      dataset: {},
+      title: '',
+      setAttribute(name, value) {
+        raiseAttrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return raiseAttrs.has(name) ? raiseAttrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        raiseAttrs.delete(name);
+      },
+    };
+
+    const photoAttrs = new Map();
+    const svgPlaceholder = '<svg><use href="#icon-hand"/></svg>';
+    const photoBtn = {
+      dataset: {},
+      title: '',
+      textContent: svgPlaceholder,
+      setAttribute(name, value) {
+        photoAttrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return photoAttrs.has(name) ? photoAttrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        photoAttrs.delete(name);
+      },
+    };
+
+    for (const raised of [false, true]) {
+      syncToggleButton(raiseBtn, {
+        pressed: raised,
+        label: expectedLabel,
+        labelEl: raiseLabelEl,
+        ariaLabel: expectedAria,
+        title: expectedAria,
+      });
+      assert.equal(raiseBtn.getAttribute('aria-pressed'), String(raised));
+      assert.equal(raiseLabelEl.textContent, expectedLabel);
+      assert.equal(raiseBtn.getAttribute('aria-label'), expectedAria);
+      assert.equal(raiseBtn.title, expectedAria);
+
+      syncToggleButton(photoBtn, {
+        pressed: raised,
+        ariaLabel: expectedAria,
+        title: expectedAria,
+      });
+      assert.equal(photoBtn.getAttribute('aria-pressed'), String(raised));
+      assert.equal(photoBtn.getAttribute('aria-label'), expectedAria);
+      assert.equal(photoBtn.title, expectedAria);
+      assert.equal(photoBtn.textContent, svgPlaceholder);
+    }
+  }
+});
+
 test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape with null and active photoCountdownTimer in overlay -> cancel -> exit order', () => {
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const fnMatch = hudSrc.match(/function handleExtraShortcutKeyDown\(event\)\s*\{[\s\S]*?\n {2}\}/);
