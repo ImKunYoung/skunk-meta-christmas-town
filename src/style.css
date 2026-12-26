@@ -1409,6 +1409,7 @@ body.in-world .webgl-notice {
   #room-switcher > summary,
   #room-slug-input,
   #room-slug-apply,
+  #room-passcode-input,
   #webgl-reload {
     min-width: var(--touch-min);
     min-height: var(--touch-min);

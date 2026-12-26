@@ -4714,9 +4714,22 @@ html[lang="ko"] .route-waypoint {
     padding: 6px 11px;
   }
   #hud-room-slug-input,
-  #hud-room-slug-apply {
+  #hud-room-slug-apply,
+  #hud-room-custom-passcode,
+  #hud-room-passcode-prompt-input,
+  #hud-room-passcode-prompt-submit,
+  #hud-room-passcode-prompt-cancel,
+  #hud-room-host-passcode-input,
+  #hud-room-host-passcode-save,
+  #hud-room-host-passcode-clear,
+  .hud-room-toggle-btn,
+  .room-custom-checkbox {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
+  }
+  .hud-room-toggle-btn,
+  .hud-room-secondary-btn {
+    padding: 10px 12px;
   }
   .hud-room-popover .room-chip {
     min-width: var(--touch-min);
