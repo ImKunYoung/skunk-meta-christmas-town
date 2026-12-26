@@ -202,3 +202,58 @@ export function findAdjacentEntry(previousKeys, focusedKey, nextMap) {
   }
   return null;
 }
+
+export function isLiveRegionElement(el) {
+  if (!el) return false;
+  const ariaLive = el.getAttribute?.('aria-live');
+  if (ariaLive && ariaLive !== 'off') return true;
+  const role = el.getAttribute?.('role');
+  return role === 'status' || role === 'alert';
+}
+
+export function createBackgroundInertController(
+  overlay,
+  { levels = 2, exclude = null, initialTargets = [] } = {},
+) {
+  let inertElements = Array.isArray(initialTargets) ? initialTargets.filter(Boolean) : [];
+
+  function shouldExclude(el) {
+    if (!el || el.inert || isLiveRegionElement(el)) return true;
+    if (typeof exclude === 'function') return Boolean(exclude(el));
+    if (Array.isArray(exclude)) return exclude.includes(el);
+    return false;
+  }
+
+  function setActive(active) {
+    if (active) {
+      if (!overlay || inertElements.length > 0) return;
+      const targets = [];
+      let current = overlay;
+      for (let depth = 0; depth < levels; depth++) {
+        const parent = getParentNode(current);
+        if (!parent?.children) break;
+        for (const sibling of parent.children) {
+          if (sibling !== current && !shouldExclude(sibling)) {
+            targets.push(sibling);
+          }
+        }
+        current = parent;
+      }
+      for (const el of targets) {
+        el.inert = true;
+      }
+      inertElements = targets;
+      return;
+    }
+    for (const el of inertElements) {
+      el.inert = false;
+    }
+    inertElements = [];
+  }
+
+  return {
+    setActive,
+    isActive: () => inertElements.length > 0,
+    getTargets: () => inertElements.slice(),
+  };
+}

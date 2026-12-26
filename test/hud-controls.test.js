@@ -54,8 +54,8 @@ function createMockElement(tagName = 'div', { id = '', interactive = false } = {
     removeEventListener(type, fn) {
       listeners.get(type)?.delete(fn);
     },
-    dispatchEvent(type) {
-      for (const fn of listeners.get(type) ?? []) fn({ type, target: el });
+    dispatchEvent(type, extra = {}) {
+      for (const fn of listeners.get(type) ?? []) fn({ type, target: el, ...extra });
     },
   };
   return el;
@@ -3687,4 +3687,160 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   assert.equal(navPad.hidden, true);
 
   manager.destroy();
+});
+
+test('overlay manager auto-dismisses non-modal details popovers on focusout without pulling focus back', async () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const presenceMenu = createMockElement('details', { id: 'presence-menu' });
+  const presenceSummary = presenceMenu.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const rosterSearch = presenceMenu.addChild(
+    createMockElement('input', { id: 'roster-search', interactive: true }),
+  );
+  const rosterBtn = presenceMenu.addChild(
+    createMockElement('button', { id: 'roster-locate', interactive: true }),
+  );
+  const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
+  const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const roomChip = roomSwitcher.addChild(createMockElement('button', { interactive: true }));
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const audioSlider = audioSettings.addChild(createMockElement('input', { interactive: true }));
+  const wayfindingAction = createMockElement('button', {
+    id: 'wayfinding-action',
+    interactive: true,
+  });
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, presenceMenu, roomSwitcher, audioSettings, wayfindingAction].some((root) =>
+        root.contains(target),
+      );
+    },
+  };
+
+  let focusWorldCount = 0;
+  const closeReasons = [];
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('presence', {
+    element: presenceMenu,
+    trigger: presenceSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`presence:${reason}`),
+  });
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`room:${reason}`),
+  });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`audio:${reason}`),
+  });
+
+  // 1. Focus moving inside #presence-menu keeps it open
+  presenceMenu.open = true;
+  presenceMenu.dispatchEvent('toggle');
+  rosterSearch.focus();
+  presenceMenu.dispatchEvent('focusout', { target: rosterSearch, relatedTarget: rosterBtn });
+  assert.equal(presenceMenu.open, true);
+  assert.deepEqual(closeReasons, []);
+
+  // 2. Focus moving to #wayfinding-action closes #presence-menu with restoreFocus: false
+  wayfindingAction.focus();
+  const prevSummaryFocus = presenceSummary.focusCalls;
+  presenceMenu.dispatchEvent('focusout', { target: rosterBtn, relatedTarget: wayfindingAction });
+  assert.equal(presenceMenu.open, false);
+  assert.equal(docState.activeElement, wayfindingAction);
+  assert.equal(presenceSummary.focusCalls, prevSummaryFocus);
+  assert.equal(focusWorldCount, 0);
+  assert.deepEqual(closeReasons, ['presence:focusout']);
+
+  // 3. Null relatedTarget defers a microtask: stays open if activeElement remains inside popover
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  roomSwitcher.dispatchEvent('focusout', { target: roomSummary, relatedTarget: null });
+  assert.equal(roomSwitcher.open, true);
+  await Promise.resolve();
+  assert.equal(roomSwitcher.open, true);
+
+  // 4. Null relatedTarget closes after microtask if activeElement moved outside (or to body/null)
+  docState.activeElement = null;
+  roomSwitcher.dispatchEvent('focusout', { target: roomChip, relatedTarget: null });
+  assert.equal(roomSwitcher.open, true);
+  await Promise.resolve();
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(roomSummary.focusCalls, 0);
+  assert.equal(focusWorldCount, 0);
+  assert.deepEqual(closeReasons, ['presence:focusout', 'room:focusout']);
+
+  // 5. #audio-settings dismisses on external focusout without pulling focus back to summary
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  wayfindingAction.focus();
+  audioSettings.dispatchEvent('focusout', { target: audioSlider, relatedTarget: wayfindingAction });
+  assert.equal(audioSettings.open, false);
+  assert.equal(docState.activeElement, wayfindingAction);
+  assert.equal(audioSummary.focusCalls, 0);
+  assert.deepEqual(closeReasons, ['presence:focusout', 'room:focusout', 'audio:focusout']);
+
+  // 6. Pressing Escape still closes an open popover and restores focus to its <summary>
+  presenceMenu.open = true;
+  presenceMenu.dispatchEvent('toggle');
+  rosterBtn.focus();
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(presenceMenu.open, false);
+  assert.equal(docState.activeElement, presenceSummary);
+
+  // 7. Destroying manager cancels pending null-relatedTarget microtask dismissal safely
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  docState.activeElement = null;
+  audioSettings.dispatchEvent('focusout', { target: audioSlider, relatedTarget: null });
+  manager.destroy();
+  await Promise.resolve();
+  assert.equal(audioSettings.open, true);
+});
+
+test('arrival marks #world inert on initial load and toggles arrival background inert across world entry and returnToLanding', () => {
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const controlsHelpSrc = readFileSync(
+    new URL('../src/controls-help-modal.js', import.meta.url),
+    'utf8',
+  );
+
+  const worldTag = indexHtml.match(/<canvas\b[^>]*id="world"[^>]*>/);
+  assert.ok(worldTag, 'expected <canvas id="world"> in index.html');
+  assert.match(worldTag[0], /\binert\b/, '<canvas id="world"> must start inert behind #arrival');
+
+  assert.match(
+    hudSessionSrc,
+    /const arrivalBackgroundInert = createBackgroundInertController\(arrival,/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /arrival\.hidden = true;\s*arrivalBackgroundInert\.setActive\(false\);/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /arrival\.hidden = false;\s*arrivalBackgroundInert\.setActive\(true\);/,
+  );
+  assert.match(controlsHelpSrc, /createBackgroundInertController\(modal/);
 });
