@@ -258,10 +258,22 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
 
   // Verify live action hooks in hud-session.js
   assert.match(hudSessionJs, /(?:onboardingChecklist\??|ctrl)\.showOnArrival\(/);
-  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('move'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('map'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('communicate'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('emote'\)/);
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('move'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('map'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('communicate'\)/,
+  );
+  assert.match(
+    hudSessionJs,
+    /(?:onboardingChecklist\??\.completeStep|completeOnboardingStep)\('emote'\)/,
+  );
   assert.match(hudSessionJs, /onboardingChecklist\??\.setInputMode\(coarsePointer\.matches\)/);
   assert.match(hudSessionJs, /onboardingChecklist\??\.refreshLocale\(\)/);
   assert.match(hudSessionJs, /onboardingChecklist\??\.replay\(\)/);
