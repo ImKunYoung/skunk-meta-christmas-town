@@ -1316,40 +1316,6 @@ body.in-world .webgl-notice {
   }
 }
 @media (pointer: coarse) {
-  /* Reusable coarse-pointer touch-target primitives (WCAG 2.5.5 / 44x44px minimum) */
-  .touch-target {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-  }
-  .touch-icon-btn {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .touch-chip {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .touch-tab {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .touch-switch {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-  }
-  .touch-range {
-    min-height: var(--touch-min);
-  }
-
   /* Arrival & Room Switcher coarse-pointer targets */
   #motion-toggle,
   #arrival-locale-toggle,
