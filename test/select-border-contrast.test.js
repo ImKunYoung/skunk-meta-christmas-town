@@ -440,9 +440,15 @@ test('roster volume slider track, tick, and muted states meet WCAG 2.2 SC 1.4.11
   assert.ok(mutedValueRule, 'expected muted .roster-volume-value rule in src/style.css');
   assert.match(mutedValueRule[1], /color:\s*var\(--dim\)/);
 
-  const sliderFocusRule = styleCss.match(/\.roster-volume-slider:focus-visible\s*\{([^}]+)\}/);
-  assert.ok(sliderFocusRule, 'expected .roster-volume-slider:focus-visible rule in src/style.css');
-  assert.match(sliderFocusRule[1], /outline:\s*2px solid #ffcf87/);
+  const globalFocusRule = styleCss.match(/(?:^|\n):focus-visible\s*\{([^}]+)\}/);
+  assert.ok(globalFocusRule, 'expected global :focus-visible rule in src/style.css');
+  assert.match(globalFocusRule[1], /outline:\s*2px solid #ffcf87/);
+  assert.match(globalFocusRule[1], /outline-offset:\s*3px/);
+  assert.doesNotMatch(
+    styleCss,
+    /\.roster-volume-slider:focus(?:-visible)?\s*\{[^}]*outline\s*:/,
+    'expected .roster-volume-slider to inherit global :focus-visible outline without overriding it',
+  );
 
   // Contrast checks >= 3:1 against both #1c132b and #2c192f
   const surfaces = [
