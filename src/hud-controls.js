@@ -93,13 +93,27 @@ export function createHudOverlayManager({
   const cleanupFns = [];
   let destroyed = false;
 
-  function isContainedInOverlay(entry, target) {
+  function matchesTrigger(entry, target) {
     if (!target) return false;
-    if (containsTarget(entry.element, target)) return true;
     for (const trigger of entry.triggers) {
       if (containsTarget(trigger, target)) return true;
     }
+    if (entry.triggerSelector) {
+      const selectorTarget = typeof target.closest === 'function' ? target : getParentNode(target);
+      if (
+        typeof selectorTarget?.closest === 'function' &&
+        selectorTarget.closest(entry.triggerSelector)
+      ) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  function isContainedInOverlay(entry, target) {
+    if (!target) return false;
+    if (containsTarget(entry.element, target)) return true;
+    return matchesTrigger(entry, target);
   }
 
   function isOverlayOpen(entry) {
@@ -230,6 +244,7 @@ export function createHudOverlayManager({
       trigger: triggers[0] ?? null,
       fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
+      triggerSelector: config.triggerSelector ?? null,
       isDetails: Boolean(config.isDetails),
       closeOnFocusOut: config.closeOnFocusOut ?? Boolean(config.isDetails),
       pausesWorldRender: Boolean(config.pausesWorldRender),
@@ -306,10 +321,7 @@ export function createHudOverlayManager({
     const active = getOpenEntry();
     if (!active) return false;
     const target = event?.target ?? null;
-    if (containsTarget(active.element, target)) return false;
-    for (const trigger of active.triggers) {
-      if (containsTarget(trigger, target)) return false;
-    }
+    if (isContainedInOverlay(active, target)) return false;
     const interactiveOutside = isInteractiveOutsideTarget(target, canvas);
     close(active.id, {
       reason: 'pointer',
