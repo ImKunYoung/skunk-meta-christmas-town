@@ -2095,7 +2095,7 @@ export function createHudSession(bridge) {
       }
       if (token !== photoCaptureToken || !self || !world || world.contextLost || !photoMode) return;
       const { createPhotoCountdown } = photoMod;
-      photoToolsOpen = false;
+      overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
       photoCountdownTimer ??= createPhotoCountdown();
       photoCountdownTimer.start({
         onTick: (remaining) => {
@@ -3014,6 +3014,7 @@ export function createHudSession(bridge) {
     focusWorld,
     releaseLook,
     onStateChange: (active) => {
+      overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
       photoMode = active;
       photoToolsOpen = false;
       if (!photoMode) {
@@ -3142,6 +3143,25 @@ export function createHudSession(bridge) {
     },
     close: () => {
       applyEmojiPopoverState(false);
+    },
+  });
+
+  overlayManager.register('photo-tools', {
+    element: photoToolsDrawer,
+    trigger: photoToolsToggle,
+    isOpen: () => Boolean(photoMode && photoToolsOpen),
+    open: () => {
+      if (!photoMode) return;
+      photoToolsOpen = true;
+      if (photoMoveEnabled) {
+        photoMoveEnabled = false;
+        document.body.classList.toggle('photo-mode-move', false);
+      }
+      updatePhotoUI();
+    },
+    close: () => {
+      photoToolsOpen = false;
+      updatePhotoUI();
     },
   });
 
@@ -5375,6 +5395,7 @@ export function createHudSession(bridge) {
 
   function returnToLanding(statusKey) {
     photoMoveEnabled = false;
+    overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
     setPhotoMode(false, { reason: 'programmatic', announce: false });
@@ -6283,15 +6304,16 @@ export function createHudSession(bridge) {
   photoMoveToggle?.addEventListener('click', (event) => {
     photoMoveEnabled = !photoMoveEnabled;
     if (photoMoveEnabled) {
-      photoToolsOpen = false;
+      overlayManager.close('photo-tools', { reason: 'mutual-exclusion', restoreFocus: false });
     }
     document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
     updatePhotoUI();
     releaseHudFocus(event);
   });
   photoToolsToggle?.addEventListener('click', (event) => {
-    photoToolsOpen = !photoToolsOpen;
-    updatePhotoUI();
+    if (!photoMode) return;
+    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+    overlayManager.toggle('photo-tools', { reason, opener: photoToolsToggle });
     releaseHudFocus(event);
   });
   photoExit.addEventListener('click', (event) => {

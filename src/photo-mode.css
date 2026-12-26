@@ -1,7 +1,9 @@
 /* Photo Mode */
 body.photo-mode #names,
 body.photo-mode .top-bar,
+body.photo-mode .hud-stack,
 body.photo-mode .location,
+body.photo-mode .meeting-slide-reader,
 body.photo-mode .wayfinding-pill,
 body.photo-mode .waypoint-edge-arrow,
 body.photo-mode .private-zone-badge,
