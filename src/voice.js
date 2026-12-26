@@ -943,7 +943,7 @@ export function createVoice(
             emitInputLevel(data.level);
           }
           const frame = data?.frame;
-          if (frame && connection?.readyState === WebSocket.OPEN) {
+          if (frame && data?.speaking === true && connection?.readyState === WebSocket.OPEN) {
             if (connection.bufferedAmount < VOICE_BACKLOG) {
               connection.send(frame);
               checkBackpressureRecovery();
