@@ -84,7 +84,6 @@ test('arrival audio check EN and KO i18n keys exist and match expectations', () 
     'arrival.joinMutedBadge',
     'arrival.micOnBadge',
     'arrival.testMic',
-    'arrival.stopTest',
   ];
   for (const key of keys) {
     assert.ok(MESSAGES.en[key], `missing EN key ${key}`);

@@ -218,7 +218,6 @@ export const MESSAGES_EN_STARTUP = {
   'arrival.joinMutedBadge': 'Join muted',
   'arrival.micOnBadge': 'Mic on',
   'arrival.testMic': 'Test mic',
-  'arrival.stopTest': 'Stop test',
   'locale.toggleAria': 'EN / KO, switch language between English and Korean',
   'status.loading': 'Lighting the city…',
   'status.downloading': 'Downloading city…',
