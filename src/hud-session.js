@@ -6622,7 +6622,7 @@ export function createHudSession(bridge) {
     syncToggleButton(touchModeToggle, {
       pressed: usingPad,
       state: usingPad ? 'on' : 'off',
-      label: usingPad ? t('touch.modeJoystick') : t('touch.modeTapPad'),
+      label: t('touch.modeTapPad'),
       ariaLabel: null,
     });
   }
