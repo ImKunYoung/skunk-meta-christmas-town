@@ -69,6 +69,7 @@ function createChecklistFixture({
   storage = new Map(),
   throwingStorage = false,
   coarse = false,
+  compact = null,
   reducedMotion = false,
   autoDismissMs = 2600,
   reducedMotionAutoDismissMs = 3600,
@@ -81,11 +82,19 @@ function createChecklistFixture({
   element._doc = doc;
   element.hidden = true;
 
-  const titleEl = element.addChild(createMockElement('h2', { id: 'onboarding-checklist-title' }));
-  const progressEl = element.addChild(
+  const toggleButton = element.addChild(
+    createMockElement('button', { id: 'onboarding-toggle-btn', interactive: true }),
+  );
+  toggleButton._doc = doc;
+  const titleEl = toggleButton.addChild(
+    createMockElement('span', { id: 'onboarding-checklist-title' }),
+  );
+  const progressEl = toggleButton.addChild(
     createMockElement('span', { id: 'onboarding-checklist-progress' }),
   );
-  const completeEl = element.addChild(createMockElement('p', { id: 'onboarding-complete-msg' }));
+  const bodyEl = element.addChild(createMockElement('div', { id: 'onboarding-checklist-body' }));
+  bodyEl._doc = doc;
+  const completeEl = bodyEl.addChild(createMockElement('p', { id: 'onboarding-complete-msg' }));
   completeEl.hidden = true;
 
   const helpButton = element.addChild(
@@ -99,7 +108,7 @@ function createChecklistFixture({
 
   const stepElements = {};
   for (const stepId of ONBOARDING_STEPS) {
-    const item = element.addChild(createMockElement('li', { id: `onboarding-step-${stepId}` }));
+    const item = bodyEl.addChild(createMockElement('li', { id: `onboarding-step-${stepId}` }));
     const title = item.addChild(
       createMockElement('span', { id: `onboarding-step-${stepId}-title` }),
     );
@@ -137,6 +146,7 @@ function createChecklistFixture({
   };
 
   let isCoarse = coarse;
+  let isCompact = compact == null ? coarse : compact;
   let isReduced = reducedMotion;
   let focusRestoredCount = 0;
 
@@ -154,6 +164,8 @@ function createChecklistFixture({
     titleEl,
     progressEl,
     completeEl,
+    toggleButton,
+    bodyEl,
     stepElements,
     helpButton,
     dismissButton,
@@ -162,6 +174,7 @@ function createChecklistFixture({
     t,
     announcer,
     isCoarsePointer: () => isCoarse,
+    isCompactLayout: () => isCompact,
     isReducedMotion: () => isReduced,
     doc,
     onRestoreFocus: () => {
@@ -180,6 +193,8 @@ function createChecklistFixture({
     titleEl,
     progressEl,
     completeEl,
+    toggleButton,
+    bodyEl,
     helpButton,
     dismissButton,
     stepElements,
@@ -191,6 +206,9 @@ function createChecklistFixture({
     worldFallback,
     setCoarse(next) {
       isCoarse = next;
+    },
+    setCompact(next) {
+      isCompact = next;
     },
     setReduced(next) {
       isReduced = next;
@@ -502,4 +520,73 @@ test('EN and KO onboarding i18n keys have full parity, matching placeholders, an
     const koPlaceholders = [...ko.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
     assert.deepEqual(koPlaceholders, enPlaceholders, `placeholder mismatch for ${key}`);
   }
+});
+
+test('compact and touch viewports default to collapsed onboarding pill, toggle aria-expanded cleanly, and restore focus on collapse', () => {
+  setLocale('en');
+  const fx = createChecklistFixture({ coarse: true, compact: true });
+
+  assert.equal(fx.controller.showOnArrival(), true);
+  assert.equal(fx.controller.isCollapsed(), true);
+  assert.equal(fx.controller.isCompact(), true);
+  assert.equal(fx.element.dataset.collapsed, 'true');
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(fx.bodyEl.hidden, true);
+
+  // Live step progress still updates while collapsed
+  assert.equal(fx.controller.completeStep('move'), true);
+  assert.equal(fx.progressEl.textContent, '1 / 4');
+  assert.equal(fx.controller.isCollapsed(), true);
+
+  // Expanding reveals the body and updates aria-expanded
+  assert.equal(fx.controller.toggleCollapsed(), true);
+  assert.equal(fx.controller.isCollapsed(), false);
+  assert.equal(fx.element.dataset.collapsed, 'false');
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(fx.bodyEl.hidden, false);
+
+  // Collapsing while focus is on helpButton restores focus to toggleButton
+  fx.helpButton.focus();
+  assert.equal(fx.doc.activeElement, fx.helpButton);
+  assert.equal(fx.controller.toggleCollapsed(), false);
+  assert.equal(fx.controller.isCollapsed(), true);
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(fx.bodyEl.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.toggleButton);
+
+  // Switching to desktop viewport restores expanded 2x2 card layout
+  fx.setCompact(false);
+  fx.controller.setCompactLayout(false);
+  assert.equal(fx.controller.isCollapsed(), false);
+  assert.equal(fx.toggleButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(fx.bodyEl.hidden, false);
+
+  fx.controller.destroy();
+});
+
+test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #hud-stack', () => {
+  const hudStackSection = hudShellJs.match(
+    /<div id="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*\n\s*<div id="hud-toast-slot"/,
+  );
+  assert.ok(hudStackSection, 'expected #hud-toast-slot immediately after .hud-top in hud-shell.js');
+  assert.doesNotMatch(
+    hudStackSection[1],
+    /id="event-toast"/,
+    '#event-toast must not remain inside scrollable #hud-stack',
+  );
+  assert.match(
+    hudShellJs,
+    /<div id="hud-toast-slot" class="hud-toast-slot">\s*<div id="event-toast" class="event-toast plaque" hidden><\/div>\s*<\/div>/,
+    'expected #event-toast inside #hud-toast-slot',
+  );
+  assert.match(
+    hudShellCss,
+    /\.hud-toast-slot\s*\{[\s\S]*?flex-shrink:\s*0;[\s\S]*?pointer-events:\s*none;/,
+    'expected .hud-toast-slot to set flex-shrink: 0 and pointer-events: none',
+  );
+  assert.match(
+    hudShellJs,
+    /<button id="onboarding-toggle-btn"[^>]*aria-expanded="true"[^>]*aria-controls="onboarding-checklist-body"/,
+    'expected #onboarding-toggle-btn with aria-expanded and aria-controls',
+  );
 });

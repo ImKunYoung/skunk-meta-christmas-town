@@ -652,17 +652,21 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       </div>
       <button id="solo-welcome-dismiss" type="button" class="solo-welcome-dismiss target-min" data-i18n="solo.dismiss">Dismiss</button>
     </div>
-    <section id="onboarding-checklist" class="onboarding-checklist plaque" aria-labelledby="onboarding-checklist-title" data-state="active" data-input-mode="desktop" hidden>
+    <section id="onboarding-checklist" class="onboarding-checklist plaque" aria-labelledby="onboarding-checklist-title" data-state="active" data-input-mode="desktop" data-collapsed="false" data-compact="false" hidden>
       <div class="onboarding-head reflow-row">
-        <div class="onboarding-title-group">
-          <h2 id="onboarding-checklist-title" class="onboarding-title" data-i18n="onboarding.title">Quick-start checklist</h2>
-          <span id="onboarding-checklist-progress" class="onboarding-progress">0 / 4</span>
-        </div>
+        <h2 class="onboarding-heading">
+          <button id="onboarding-toggle-btn" type="button" class="onboarding-toggle-btn target-min reflow-btn" aria-expanded="true" aria-controls="onboarding-checklist-body">
+            <span id="onboarding-checklist-title" class="onboarding-title" data-i18n="onboarding.title">Quick-start checklist</span>
+            <span id="onboarding-checklist-progress" class="onboarding-progress">0 / 4</span>
+            <span class="onboarding-chevron" aria-hidden="true">⌄</span>
+          </button>
+        </h2>
         <div class="onboarding-head-actions">
           <button id="onboarding-help-btn" type="button" class="onboarding-help-btn target-min reflow-btn" aria-haspopup="dialog" aria-controls="controls-help-modal" data-i18n="onboarding.controlsHelp">Controls &amp; help</button>
           <button id="onboarding-dismiss-btn" type="button" class="onboarding-dismiss-btn target-min reflow-btn" data-i18n="onboarding.dismiss">Dismiss</button>
         </div>
       </div>
+      <div id="onboarding-checklist-body" class="onboarding-body">
       <ol class="onboarding-steps">
         <li id="onboarding-step-move" class="onboarding-step" data-step="move" data-done="false">
           <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-move-icon" href="#icon-circle"/></svg>
@@ -698,6 +702,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         </li>
       </ol>
       <p id="onboarding-complete-msg" class="onboarding-complete-msg" hidden></p>
+      </div>
     </section>
     <p id="mic-status" class="plaque"></p>
     <div id="mic-recovery" class="mic-recovery plaque" role="region" aria-label="Microphone recovery" data-i18n-aria-label="voice.recoveryRegionAria" hidden>
@@ -710,7 +715,6 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <button id="mic-retry" type="button" class="mic-retry" data-i18n="voice.retry">Retry microphone</button>
       </div>
     </div>
-    <div id="event-toast" class="event-toast plaque" hidden></div>
     <div id="connection-banner" class="connection-banner plaque" role="region" aria-label="Connection status" data-i18n-aria-label="connection.regionAria" hidden>
       <span id="connection-message" class="connection-message"></span>
       <div id="connection-actions" class="connection-actions">
@@ -719,6 +723,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       </div>
     </div>
   </div>
+</div>
+
+<div id="hud-toast-slot" class="hud-toast-slot">
+  <div id="event-toast" class="event-toast plaque" hidden></div>
 </div>
 
 <div class="hud-bottom-center">
