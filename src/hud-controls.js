@@ -59,6 +59,7 @@ export function releaseHudFocusOnClick(
 }
 
 function isNode(value) {
+  if (typeof Node !== 'undefined') return value instanceof Node;
   return Boolean(value && typeof value.contains === 'function');
 }
 
@@ -277,19 +278,10 @@ export function createHudOverlayManager({
       const handleFocusOut = (event) => {
         if (destroyed || !isOverlayOpen(entry)) return;
         const nextTarget = event?.relatedTarget ?? null;
-        if (nextTarget) {
-          if (isContainedInOverlay(entry, nextTarget)) return;
-          if (isPointerWorldRelease(nextTarget)) return;
-          close(id, { reason: 'focusout', restoreFocus: false });
-          return;
-        }
-        queueMicrotask(() => {
-          if (destroyed || !isOverlayOpen(entry)) return;
-          const activeTarget = doc?.activeElement ?? null;
-          if (isContainedInOverlay(entry, activeTarget)) return;
-          if (isPointerWorldRelease(activeTarget)) return;
-          close(id, { reason: 'focusout', restoreFocus: false });
-        });
+        if (!isNode(nextTarget)) return;
+        if (isContainedInOverlay(entry, nextTarget)) return;
+        if (isPointerWorldRelease(nextTarget)) return;
+        close(id, { reason: 'focusout', restoreFocus: false });
       };
       entry.element.addEventListener('click', handleClickCapture, true);
       entry.element.addEventListener('focusout', handleFocusOut);
