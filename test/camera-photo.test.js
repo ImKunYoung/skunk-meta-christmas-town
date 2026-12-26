@@ -4,6 +4,7 @@ import test from 'node:test';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
 import { createCharacter } from '../src/character.js';
+import { createHudOverlayManager } from '../src/hud-controls.js';
 import {
   clampPhotoFov,
   clampPhotoZoom,
@@ -760,13 +761,13 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   );
   assert.match(
     hudSrc,
-    /photoMoveToggle\?\.addEventListener\('click'[\s\S]*?if\s*\(photoMoveEnabled\)\s*\{\s*photoToolsOpen\s*=\s*false;/,
-    'Enabling Move must auto-collapse #photo-tools-drawer',
+    /photoMoveToggle\?\.addEventListener\('click'[\s\S]*?if\s*\(photoMoveEnabled\)\s*\{\s*overlayManager\.close\('photo-tools'/,
+    'Enabling Move must close #photo-tools-drawer via overlayManager',
   );
   assert.match(
     hudSrc,
-    /createPhotoCountdown[\s\S]*?photoToolsOpen\s*=\s*false;[\s\S]*?photoCountdownTimer\.start\(/,
-    'Starting 3s photo countdown must auto-collapse #photo-tools-drawer',
+    /createPhotoCountdown[\s\S]*?overlayManager\.close\('photo-tools'[\s\S]*?photoCountdownTimer\.start\(/,
+    'Starting 3s photo countdown must close #photo-tools-drawer via overlayManager',
   );
 
   // 4. Localization: EN & KO keys present, touch toast has zero Space/Esc mentions, WCAG 2.5.3 prefix
@@ -790,4 +791,170 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
       `${label} photo.toastEnterDetailTouch must not mention Space or Esc keys`,
     );
   }
+});
+
+test('photo mode hides .hud-stack and .meeting-slide-reader and coordinates #photo-tools-drawer through overlayManager', async () => {
+  const [css, hudSrc] = await Promise.all([
+    readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
+  ]);
+
+  const photoHideBlock = css.match(
+    /\/\* Photo Mode \*\/[\s\S]*?display:\s*none\s*!important;\s*\}/,
+  );
+  assert.ok(photoHideBlock, 'Expected Photo Mode display: none !important block in photo-mode.css');
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode\s+\.hud-stack\b/,
+    'body.photo-mode must hide .hud-stack with display: none !important',
+  );
+  assert.match(
+    photoHideBlock[0],
+    /body\.photo-mode\s+\.meeting-slide-reader\b/,
+    'body.photo-mode must hide .meeting-slide-reader with display: none !important',
+  );
+
+  const registerBlock = hudSrc.match(
+    /overlayManager\.register\('photo-tools',\s*\{[\s\S]*?\n {2}\}\);/,
+  );
+  assert.ok(
+    registerBlock,
+    'Expected overlayManager.register("photo-tools", ...) in hud-session.js',
+  );
+  assert.match(registerBlock[0], /element:\s*photoToolsDrawer\b/);
+  assert.match(registerBlock[0], /trigger:\s*photoToolsToggle\b/);
+  assert.match(registerBlock[0], /photoMoveEnabled\s*=\s*false/);
+  assert.match(registerBlock[0], /classList\.toggle\('photo-mode-move',\s*false\)/);
+
+  assert.match(
+    hudSrc,
+    /photoToolsToggle\?\.addEventListener\('click'[\s\S]*?overlayManager\.toggle\('photo-tools'/,
+    '#photo-tools-toggle click handler must toggle photo-tools via overlayManager',
+  );
+  assert.match(
+    hudSrc,
+    /onStateChange:\s*\(active\)\s*=>\s*\{\s*overlayManager\.close\('photo-tools'/,
+    'photoModeController onStateChange must close photo-tools via overlayManager before updating photoMode',
+  );
+  assert.match(
+    hudSrc,
+    /function\s+returnToLanding\([\s\S]*?overlayManager\.close\('photo-tools'/,
+    'returnToLanding must close photo-tools via overlayManager',
+  );
+});
+
+test('overlayManager photo-tools lifecycle enforces Move mutual exclusion, outside-tap dismissal, and Escape focus restoration', () => {
+  let activeEl = null;
+  const makeEl = (id, { interactive = false } = {}) => {
+    const children = new Set();
+    const el = {
+      id,
+      tagName: interactive ? 'BUTTON' : 'DIV',
+      hidden: false,
+      disabled: false,
+      inert: false,
+      parent: null,
+      addChild(child) {
+        child.parent = el;
+        children.add(child);
+        return child;
+      },
+      contains(target) {
+        if (!target) return false;
+        if (target === el) return true;
+        for (const child of children) {
+          if (child.contains(target)) return true;
+        }
+        return false;
+      },
+      closest(selector) {
+        if (interactive && selector.includes('button')) return el;
+        return el.parent ? el.parent.closest(selector) : null;
+      },
+      focus() {
+        activeEl = el;
+      },
+    };
+    return el;
+  };
+
+  const canvas = makeEl('world');
+  const drawer = makeEl('photo-tools-drawer');
+  const zoomSlider = drawer.addChild(makeEl('photo-zoom', { interactive: true }));
+  const toolsToggle = makeEl('photo-tools-toggle', { interactive: true });
+  const moveToggle = makeEl('photo-move-toggle', { interactive: true });
+  const roots = [canvas, drawer, toolsToggle, moveToggle];
+  const doc = {
+    contains: (target) => roots.some((root) => root.contains(target)),
+  };
+
+  let photoMode = true;
+  let photoMoveEnabled = true;
+  let photoToolsOpen = false;
+  let focusWorldCalls = 0;
+
+  const overlayManager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCalls += 1;
+      canvas.focus();
+    },
+  });
+
+  overlayManager.register('photo-tools', {
+    element: drawer,
+    trigger: toolsToggle,
+    isOpen: () => Boolean(photoMode && photoToolsOpen),
+    open: () => {
+      if (!photoMode) return;
+      photoToolsOpen = true;
+      photoMoveEnabled = false;
+    },
+    close: () => {
+      photoToolsOpen = false;
+    },
+  });
+
+  // Opening photo-tools disables Move
+  overlayManager.toggle('photo-tools', { reason: 'pointer', opener: toolsToggle });
+  assert.equal(photoToolsOpen, true);
+  assert.equal(photoMoveEnabled, false);
+  assert.equal(overlayManager.getOpenId(), 'photo-tools');
+
+  // Inside-drawer pointerdown keeps drawer open
+  assert.equal(overlayManager.handlePointerDown({ target: zoomSlider }), false);
+  assert.equal(photoToolsOpen, true);
+
+  // Trigger pointerdown keeps drawer open (click handler toggles it)
+  assert.equal(overlayManager.handlePointerDown({ target: toolsToggle }), false);
+  assert.equal(photoToolsOpen, true);
+
+  // Outside canvas pointerdown closes drawer and focuses #world while keeping Photo Mode active
+  assert.equal(overlayManager.handlePointerDown({ target: canvas }), true);
+  assert.equal(photoToolsOpen, false);
+  assert.equal(photoMode, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(activeEl, canvas);
+
+  // Re-open with keyboard, then Escape closes only drawer and restores focus to #photo-tools-toggle
+  overlayManager.toggle('photo-tools', { reason: 'keyboard', opener: toolsToggle });
+  assert.equal(photoToolsOpen, true);
+  assert.equal(overlayManager.handleEscape(), true);
+  assert.equal(photoToolsOpen, false);
+  assert.equal(photoMode, true);
+  assert.equal(activeEl, toolsToggle);
+
+  // Second Escape sees no open overlay (so caller can exit Photo Mode)
+  assert.equal(overlayManager.handleEscape(), false);
+
+  // Opening drawer then closing programmatically on Photo Mode exit clears overlay state
+  overlayManager.open('photo-tools', { opener: toolsToggle });
+  assert.equal(photoToolsOpen, true);
+  overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
+  photoMode = false;
+  assert.equal(photoToolsOpen, false);
+  assert.equal(overlayManager.hasOpenOverlay(), false);
+
+  overlayManager.destroy();
 });
