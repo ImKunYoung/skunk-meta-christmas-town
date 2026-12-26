@@ -972,3 +972,173 @@ test('DEFAULT_PRIVATE_VOICE_ZONES pre-filters meeting spots and batch helpers bo
   classifyRosterVoiceGroups(selfOutside, others, { rangeByPeer, zones: trackedZones });
   assert.equal(spotChecks, 0, 'cached rangeByPeer must perform 0 zone spot checks');
 });
+
+test('createPrivateZoneHudController gates redundant DOM writes during steady-state sync and uses prefiltered meeting zones', () => {
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = spots.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+  assert.equal(DEFAULT_PRIVATE_VOICE_ZONES.length, 2);
+
+  let domWrites = 0;
+  function createTrackedDom() {
+    let badgeHidden = true;
+    const datasetBacking = {};
+    const dataset = new Proxy(datasetBacking, {
+      set(target, prop, value) {
+        domWrites += 1;
+        target[prop] = value;
+        return true;
+      },
+      deleteProperty(target, prop) {
+        domWrites += 1;
+        return delete target[prop];
+      },
+    });
+    let labelText = '';
+    let rangeHintText = '';
+    return {
+      badgeEl: {
+        get hidden() {
+          return badgeHidden;
+        },
+        set hidden(value) {
+          domWrites += 1;
+          badgeHidden = value;
+        },
+        dataset,
+      },
+      labelEl: {
+        get textContent() {
+          return labelText;
+        },
+        set textContent(value) {
+          domWrites += 1;
+          labelText = value;
+        },
+      },
+      voiceRangeHintEl: {
+        get textContent() {
+          return rangeHintText;
+        },
+        set textContent(value) {
+          domWrites += 1;
+          rangeHintText = value;
+        },
+      },
+    };
+  }
+
+  let spotChecks = 0;
+  const trackedZones = DEFAULT_PRIVATE_VOICE_ZONES.map(
+    (zone) =>
+      new Proxy(zone, {
+        get(target, prop, receiver) {
+          if (prop === 'kind') spotChecks += 1;
+          return Reflect.get(target, prop, receiver);
+        },
+      }),
+  );
+
+  setLocale('en');
+  const dom = createTrackedDom();
+  const controller = createPrivateZoneHudController({
+    ...dom,
+    t,
+    localizeSpot,
+    getZones: () => trackedZones,
+  });
+
+  // First open-area sync before refreshLocale() still renders once because hasRendered starts false.
+  const openPos = { x: 0, north: 74, floor: 0.9 };
+  const initialSync = controller.sync(openPos, { announce: true });
+  assert.equal(initialSync.changed, false);
+  assert.ok(domWrites > 0, 'first sync before refreshLocale must perform initial render');
+  assert.equal(dom.voiceRangeHintEl.textContent, 'Voice carries 3–12 m');
+
+  // 180 steady-state open-area walking ticks perform 0 DOM writes and only 2 spot checks per tick.
+  domWrites = 0;
+  spotChecks = 0;
+  for (let i = 0; i < 180; i += 1) {
+    const res = controller.sync(
+      { x: openPos.x + (i % 5) * 0.1, north: openPos.north, floor: openPos.floor },
+      { announce: true },
+    );
+    assert.equal(res.changed, false);
+  }
+  assert.equal(domWrites, 0, 'steady-state open-area sync must perform 0 DOM writes');
+  assert.equal(
+    spotChecks,
+    180 * DEFAULT_PRIVATE_VOICE_ZONES.length,
+    'steady-state sync must scan only the 2 prefiltered private meeting zones',
+  );
+
+  // Entering meeting-consejo renders once; 180 steady-state ticks inside perform 0 DOM writes.
+  domWrites = 0;
+  const entered = controller.sync(
+    { x: consejo.x, north: consejo.north, floor: consejo.floor },
+    { announce: true },
+  );
+  assert.equal(entered.changed, true);
+  assert.ok(domWrites > 0, 'entering a private zone must render');
+  assert.equal(dom.badgeEl.hidden, false);
+  assert.equal(dom.badgeEl.dataset.zoneId, 'meeting-consejo');
+
+  domWrites = 0;
+  spotChecks = 0;
+  for (let i = 0; i < 180; i += 1) {
+    const res = controller.sync(
+      { x: consejo.x + ((i % 7) - 3) * 0.25, north: consejo.north, floor: consejo.floor },
+      { announce: true },
+    );
+    assert.equal(res.changed, false);
+  }
+  assert.equal(domWrites, 0, 'steady-state sync inside meeting-consejo must perform 0 DOM writes');
+  assert.equal(spotChecks, 180 * DEFAULT_PRIVATE_VOICE_ZONES.length);
+
+  // Explicit refreshLocale still re-renders even without a zone transition.
+  domWrites = 0;
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.ok(domWrites > 0, 'refreshLocale must re-render');
+  assert.match(dom.labelEl.textContent, /비공개 구역/);
+
+  // Switching directly to meeting-mirador and leaving back to open area both render.
+  domWrites = 0;
+  const switched = controller.sync({ x: mirador.x, north: mirador.north, floor: mirador.floor });
+  assert.equal(switched.changed, true);
+  assert.ok(domWrites > 0);
+  assert.equal(dom.badgeEl.dataset.zoneId, 'meeting-mirador');
+
+  domWrites = 0;
+  const left = controller.sync(openPos);
+  assert.equal(left.changed, true);
+  assert.ok(domWrites > 0);
+  assert.equal(dom.badgeEl.hidden, true);
+
+  // Production path: refreshLocale() before first sync sets hasRendered so first open-area sync does 0 DOM writes.
+  setLocale('en');
+  domWrites = 0;
+  const prodDom = createTrackedDom();
+  const prodController = createPrivateZoneHudController({
+    ...prodDom,
+    t,
+    localizeSpot,
+  });
+  prodController.refreshLocale();
+  assert.ok(domWrites > 0);
+  domWrites = 0;
+  const firstOpen = prodController.sync(openPos);
+  assert.equal(firstOpen.changed, false);
+  assert.equal(domWrites, 0, 'first open-area sync after refreshLocale must perform 0 DOM writes');
+  assert.equal(
+    prodController.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor }).zone?.id,
+    'meeting-consejo',
+  );
+
+  // Verify src/hud-session.js uses DEFAULT_PRIVATE_VOICE_ZONES instead of scanning all 27 spots.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSrc, /getZones\s*=\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
+  assert.match(hudSrc, /getZones:\s*\(\)\s*=>\s*DEFAULT_PRIVATE_VOICE_ZONES/);
+  assert.match(hudSrc, /resolvePrivateVoiceZone\(self,\s*DEFAULT_PRIVATE_VOICE_ZONES\)/);
+  assert.doesNotMatch(hudSrc, /resolvePrivateVoiceZone\([^)]*,\s*spots\)/);
+});

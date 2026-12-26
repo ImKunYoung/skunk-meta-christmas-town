@@ -187,11 +187,12 @@ export function createPrivateZoneHudController({
   announcer = null,
   t: translate = t,
   localizeSpot: localize = localizeSpot,
-  getZones = () => spots,
+  getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
   onZoneChange = null,
 } = {}) {
   let activeZone = null;
   let slideExpanded = false;
+  let hasRendered = false;
 
   function setSlideExpanded(expanded) {
     slideExpanded = Boolean(expanded);
@@ -284,6 +285,7 @@ export function createPrivateZoneHudController({
   }
 
   function render(zone) {
+    hasRendered = true;
     const zoneName = zone ? localize(zone).name : '';
     if (badgeEl) {
       badgeEl.hidden = !zone;
@@ -312,7 +314,9 @@ export function createPrivateZoneHudController({
     const prevZone = activeZone;
     const changed = (nextZone?.id ?? null) !== (prevZone?.id ?? null);
     activeZone = nextZone;
-    render(nextZone);
+    if (changed || !hasRendered) {
+      render(nextZone);
+    }
     if (changed) {
       if (announce && announcer) {
         if (nextZone) {
@@ -803,7 +807,7 @@ export function createHudSession(bridge) {
     announcer,
     t,
     localizeSpot,
-    getZones: () => spots,
+    getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     onZoneChange: () => {
       renderChatTarget();
       if (micState === 'on' || micState === 'standby') {
@@ -1116,7 +1120,10 @@ export function createHudSession(bridge) {
   }
 
   function getActivePrivateZone() {
-    return privateZoneHud.getActiveZone() ?? (self ? resolvePrivateVoiceZone(self, spots) : null);
+    return (
+      privateZoneHud.getActiveZone() ??
+      (self ? resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES) : null)
+    );
   }
 
   function getNearbyChatCount() {
