@@ -749,24 +749,28 @@ export function createHudSession(bridge) {
       title: get('onboarding-step-move-title'),
       hint: get('onboarding-step-move-hint'),
       iconUse: get('onboarding-step-move-icon'),
+      status: get('onboarding-step-move-status'),
     },
     map: {
       item: get('onboarding-step-map'),
       title: get('onboarding-step-map-title'),
       hint: get('onboarding-step-map-hint'),
       iconUse: get('onboarding-step-map-icon'),
+      status: get('onboarding-step-map-status'),
     },
     communicate: {
       item: get('onboarding-step-communicate'),
       title: get('onboarding-step-communicate-title'),
       hint: get('onboarding-step-communicate-hint'),
       iconUse: get('onboarding-step-communicate-icon'),
+      status: get('onboarding-step-communicate-status'),
     },
     emote: {
       item: get('onboarding-step-emote'),
       title: get('onboarding-step-emote-title'),
       hint: get('onboarding-step-emote-hint'),
       iconUse: get('onboarding-step-emote-icon'),
+      status: get('onboarding-step-emote-status'),
     },
   };
   const presence = get('presence-count');

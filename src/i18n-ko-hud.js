@@ -766,6 +766,8 @@ export const MESSAGES_KO_HUD = {
   'onboarding.stepEmoteTitle': '감정표현 보내기',
   'onboarding.stepEmoteDesktop': '1–5 키 또는 아래 감정표현 버튼 클릭',
   'onboarding.stepEmoteTouch': '아래 감정표현 또는 손 들기 탭',
+  'onboarding.stepStatusCompleted': '완료',
+  'onboarding.stepStatusRemaining': '미완료',
   'onboarding.stepDoneAnnounce': '완료: {step} ({total}개 중 {done}개)',
   'onboarding.completeMessage': '준비 완료! 도시를 자유롭게 탐험해 보세요.',
   'onboarding.completeAnnounce':
