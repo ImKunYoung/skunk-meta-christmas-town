@@ -533,11 +533,11 @@ export function applyMeetingSlidePacket(
   return true;
 }
 
-export function isElementVerticallyScrollable(el) {
+function isElementVerticallyScrollable(el) {
   return Boolean(el && el.scrollHeight > el.clientHeight + 1);
 }
 
-export function syncScrollableFocusability(
+function syncScrollableFocusability(
   el,
   doc = el?.ownerDocument ?? (typeof document !== 'undefined' ? document : null),
   { assumeBlurred = false } = {},
