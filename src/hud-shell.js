@@ -562,6 +562,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <span class="private-zone-dot" aria-hidden="true"></span>
       <span id="private-zone-label" class="private-zone-label"></span>
     </div>
+    <div id="active-speaker-pill" class="active-speaker-pill plaque reflow-row" role="region" aria-label="Active speakers" data-i18n-aria-label="activeSpeakers.regionAria" hidden></div>
     <div id="meeting-slide-reader" class="meeting-slide-reader plaque" role="region" aria-label="Meeting presentation slide" data-i18n-aria-label="meeting.readerRegionAria" hidden>
       <div class="meeting-slide-head reflow-row">
         <button id="meeting-slide-toggle" type="button" class="meeting-slide-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-slide-body">

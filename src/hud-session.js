@@ -29,6 +29,7 @@ import {
 } from '../shared/presence.js';
 import { isOverflowRoomId } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, resolvePrivateVoiceZone, SILENT_METRES } from '../shared/voice.js';
+import { createActiveSpeakerHudController } from './active-speaker-hud.js';
 import { formatToastAnnouncement } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { createBackgroundAlertController } from './background-alerts.js';
@@ -707,6 +708,7 @@ export function createHudSession(bridge) {
   const voiceRangeHint = get('voice-range-hint');
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
+  const activeSpeakerPill = get('active-speaker-pill');
   const meetingSlideReader = get('meeting-slide-reader');
   const meetingSlideToggle = get('meeting-slide-toggle');
   const meetingSlideBody = get('meeting-slide-body');
@@ -812,6 +814,8 @@ export function createHudSession(bridge) {
       syncVoiceRangeHalo();
       if (presenceCard?.open) {
         refreshRosterAreas();
+      } else if (self && activeSpeakerHud.needsRangeSync()) {
+        activeSpeakerHud.sync();
       }
     },
   });
@@ -834,6 +838,30 @@ export function createHudSession(bridge) {
   const rosterRows = new Map();
   const blockedPeers = new Set();
   let quietMode = false;
+  const narrowActiveSpeakerQuery = window.matchMedia?.('(max-width: 650px)') ?? null;
+  const activeSpeakerHud = createActiveSpeakerHudController({
+    pill: activeSpeakerPill,
+    getSelf: () => self,
+    others,
+    getVoice: () => getVoice(),
+    blockedPeers,
+    isQuietMode: () => quietMode,
+    isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
+    onLocateVisitor: (id) => locateVisitor(id),
+    onOpenRoster: (opener) => {
+      overlayManager.open('presence', { opener });
+      if (roster) {
+        if (!roster.hasAttribute?.('tabindex')) roster.tabIndex = -1;
+        roster.focus?.({ preventScroll: true });
+      }
+    },
+    t,
+    getLocale,
+    doc: document,
+  });
+  narrowActiveSpeakerQuery?.addEventListener?.('change', () => {
+    activeSpeakerHud.sync();
+  });
   const discoveredSpots = new Set();
   const triggeredEvents = new Set();
   const eventCooldowns = new Map();
@@ -1718,6 +1746,7 @@ export function createHudSession(bridge) {
     getVoice()?.setQuietMode?.(enabled);
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
+    activeSpeakerHud.sync();
     if (self) {
       const row = rosterRows.get(self.id);
       if (row) updateRosterRowVoice(row, self);
@@ -1775,6 +1804,7 @@ export function createHudSession(bridge) {
       }
     }
     if (peer) syncVisitorMute(id);
+    else activeSpeakerHud.sync();
     if (syncServer && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
     }
@@ -3955,6 +3985,7 @@ export function createHudSession(bridge) {
     const row = rosterRows.get(id);
     if (row) updateRosterRowVoice(row, peer);
     syncOpenVisitorCard(id);
+    activeSpeakerHud.sync();
   }
 
   const visitorCard = createVisitorCardElement(document, {
@@ -4712,6 +4743,7 @@ export function createHudSession(bridge) {
     if (micState === 'on' || micState === 'standby') {
       renderMicStatus({ announce: false, inRangeCount });
     }
+    activeSpeakerHud.sync({ rangeByPeer });
   }
 
   function refreshRosterAreas() {
@@ -4730,6 +4762,9 @@ export function createHudSession(bridge) {
         });
         if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
         if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
+      }
+      if (self && activeSpeakerHud.needsRangeSync()) {
+        activeSpeakerHud.sync();
       }
       return;
     }
@@ -4753,7 +4788,8 @@ export function createHudSession(bridge) {
       !isVisitorCardOpen() &&
       micState !== 'on' &&
       micState !== 'standby' &&
-      chatBody.hidden
+      chatBody.hidden &&
+      !activeSpeakerHud.needsRangeSync()
     ) {
       rosterAreasDirty = true;
       return;
@@ -4999,7 +5035,7 @@ export function createHudSession(bridge) {
   }
 
   function applyVoiceState(id, mic, speaking) {
-    applyVoiceStateUpdate({
+    const changed = applyVoiceStateUpdate({
       id,
       mic,
       speaking,
@@ -5012,6 +5048,9 @@ export function createHudSession(bridge) {
       updateRosterRowVoice: updateRosterRowVoiceState,
     });
     syncOpenVisitorCard(id);
+    if (changed && (!self || id !== self.id)) {
+      activeSpeakerHud.sync();
+    }
   }
 
   function updatePlace() {
@@ -6003,6 +6042,7 @@ export function createHudSession(bridge) {
     place = undefined;
     setPrompt(null);
     privateZoneHud.reset();
+    activeSpeakerHud.reset();
     setTransitEta('');
     setPadRun(false);
     setTouchMode('joystick');
@@ -6622,6 +6662,7 @@ export function createHudSession(bridge) {
           }
           world.remove(packet.id);
           wayfinding?.handlePeerLeft(packet.id);
+          activeSpeakerHud.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
           if (chatTarget && chatTarget.id === packet.id) {
             const departedName = departed?.name ?? chatTarget.name;
@@ -8389,6 +8430,7 @@ export function createHudSession(bridge) {
     updatePhotoUI();
     updateTouchModeButton();
     privateZoneHud.refreshLocale();
+    activeSpeakerHud.refreshLocale();
     showMic(micState, micMessage, micMessageKey);
     syncHudMicModeOptionLabel();
     updateMicHint();

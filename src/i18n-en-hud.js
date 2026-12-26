@@ -32,6 +32,9 @@ export const MESSAGES_EN_HUD = {
   'hud.music': 'Music',
   'hud.voice': 'Voice',
   'hud.mic': 'Mic',
+  'activeSpeakers.regionAria': 'Active speakers',
+  'activeSpeakers.locateAria': 'Locate {name}, speaking',
+  'activeSpeakers.overflowAria': '+{count} more speaking — open visitor list',
   'hud.quietMode': 'Quiet mode',
   'hud.quietBadge': 'Quiet',
   'hud.quietRosterHint':
