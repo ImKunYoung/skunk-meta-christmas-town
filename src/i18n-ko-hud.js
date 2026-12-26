@@ -32,6 +32,9 @@ export const MESSAGES_KO_HUD = {
   'hud.music': '음악',
   'hud.voice': '음성',
   'hud.mic': '마이크',
+  'activeSpeakers.regionAria': '현재 말하는 방문자',
+  'activeSpeakers.locateAria': '{name} 말하는 중, 위치 찾기',
+  'activeSpeakers.overflowAria': '+{count}명 더 말하는 중 — 방문자 목록 열기',
   'hud.quietMode': '조용한 모드',
   'hud.quietBadge': '조용함',
   'hud.quietRosterHint':
