@@ -66,34 +66,41 @@ function createMockTabButton(id) {
   };
 }
 
-test('Settings popover defines three ARIA tabs (General, Audio, Display) with always-visible view toggles and narrow-viewport overflow actions', () => {
-  for (const removedId of ['camera-toggle', 'photo-toggle', 'quiet-toggle']) {
+test('Settings popover defines three ARIA tabs (General, Audio, Display) with grouped General sections and redistributed Audio/Display controls', () => {
+  for (const removedId of [
+    'camera-toggle',
+    'photo-toggle',
+    'quiet-toggle',
+    'audio-toggle',
+    'settings-room-toggle',
+    'invite-copy',
+  ]) {
     assert.doesNotMatch(
       indexHtml,
       new RegExp(`<button[^>]*id="${removedId}"`),
-      `Top-bar #${removedId} must be removed from index.html`,
+      `#${removedId} must be removed from HUD shell`,
     );
   }
   for (const alwaysVisibleId of [
+    'settings-audio-toggle',
     'settings-quiet-toggle',
+    'settings-desktop-alerts-toggle',
     'settings-camera-toggle',
     'settings-photo-toggle',
   ]) {
     const match = indexHtml.match(new RegExp(`<button id="${alwaysVisibleId}"[^>]*>`));
-    assert.ok(match, `Expected #${alwaysVisibleId} inside Settings -> General`);
+    assert.ok(match, `Expected #${alwaysVisibleId} inside Settings`);
     assert.doesNotMatch(
       match[0],
       /settings-phone-action|settings-narrow-action/,
-      `#${alwaysVisibleId} must remain always visible in Settings -> General`,
+      `#${alwaysVisibleId} must remain always visible in Settings`,
     );
   }
-  for (const narrowId of ['settings-room-toggle', 'settings-audio-toggle', 'invite-copy']) {
-    assert.match(
-      indexHtml,
-      new RegExp(`<button id="${narrowId}"[^>]*settings-narrow-action[^>]*>`),
-      `#${narrowId} must be gated with settings-narrow-action for narrow viewports`,
-    );
-  }
+  assert.doesNotMatch(
+    indexHtml,
+    /settings-narrow-action/,
+    'settings-narrow-action duplicate controls must be removed',
+  );
 
   // Tablist and three tab buttons
   assert.match(
@@ -111,21 +118,44 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with al
     assert.match(indexHtml, re, `Expected tab button #${id} wired to #${panelId}`);
   }
 
-  // Tabpanels place actions in General, mixer in Audio, camera + graphics in Display
+  // Tabpanels place 6 grouped actions in General, audio/alerts + mixer in Audio, camera toggles + sensitivity + graphics in Display
   const generalPanel = indexHtml.match(
     /<div id="settings-panel-general"[^>]*role="tabpanel"[^>]*aria-labelledby="settings-tab-general"[^>]*>([\s\S]*?)<\/div>\s*<div id="settings-panel-audio"/,
   );
   assert.ok(generalPanel, 'Expected #settings-panel-general tabpanel');
   assert.match(generalPanel[1], /id="settings-actions"/);
-  assert.match(generalPanel[1], /id="hud-locale-toggle"/);
-  assert.match(generalPanel[1], /id="invite-copy"/);
-  assert.match(generalPanel[1], /id="shortcuts-toggle"/);
-  assert.match(generalPanel[1], /id="nav-pad-toggle"/);
+  assert.match(generalPanel[1], /data-i18n="hud\.settingsSectionWorkspace"/);
+  assert.match(generalPanel[1], /class="settings-divider"/);
+  assert.match(generalPanel[1], /data-i18n="hud\.settingsSectionHelpRecovery"/);
+  const generalButtons = generalPanel[1].match(/<button\b/g) ?? [];
+  assert.equal(
+    generalButtons.length,
+    6,
+    'Expected exactly 6 action buttons in #settings-panel-general',
+  );
+  for (const id of [
+    'hud-locale-toggle',
+    'shortcuts-toggle',
+    'nav-pad-toggle',
+    'settings-respawn',
+    'controls-help-toggle',
+    'onboarding-replay-toggle',
+  ]) {
+    assert.match(
+      generalPanel[1],
+      new RegExp(`id="${id}"`),
+      `Expected #${id} in #settings-panel-general`,
+    );
+  }
 
   const audioPanel = indexHtml.match(
     /<div id="settings-panel-audio"[^>]*role="tabpanel"[^>]*aria-labelledby="settings-tab-audio"[^>]*hidden[^>]*>([\s\S]*?)<\/div>\s*<div id="settings-panel-display"/,
   );
   assert.ok(audioPanel, 'Expected hidden #settings-panel-audio tabpanel');
+  assert.match(audioPanel[1], /id="settings-audio-toggle"/);
+  assert.match(audioPanel[1], /id="settings-quiet-toggle"/);
+  assert.match(audioPanel[1], /id="settings-desktop-alerts-toggle"/);
+  assert.match(audioPanel[1], /id="settings-desktop-alerts-status"/);
   assert.match(audioPanel[1], /class="settings-mixer"/);
   assert.match(audioPanel[1], /id="mic-mode"/);
   assert.match(audioPanel[1], /id="mic-device"/);
@@ -157,6 +187,8 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with al
   );
   assert.ok(displayPanel, 'Expected hidden #settings-panel-display tabpanel');
   assert.match(displayPanel[1], /class="settings-camera"/);
+  assert.match(displayPanel[1], /id="settings-camera-toggle"/);
+  assert.match(displayPanel[1], /id="settings-photo-toggle"/);
   assert.match(displayPanel[1], /class="settings-graphics"/);
   assert.match(displayPanel[1], /<label class="settings-checkbox" for="invert-y">/);
   assert.match(displayPanel[1], /<label class="settings-checkbox" for="graphics-bloom">/);
@@ -179,6 +211,11 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with al
     'hud.settingsTabGeneral',
     'hud.settingsTabAudio',
     'hud.settingsTabDisplay',
+    'hud.settingsSectionWorkspace',
+    'hud.settingsSectionHelpRecovery',
+    'hud.roomPresenceTabsAria',
+    'hud.roomPresenceTabVisitors',
+    'hud.roomPresenceTabRooms',
     'hud.musicDucking',
     'hud.sfxVolume',
     'hud.voiceProcessing',

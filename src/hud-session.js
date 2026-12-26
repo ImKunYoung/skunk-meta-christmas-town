@@ -720,6 +720,10 @@ export function createHudSession(bridge) {
   const hudRoomPopoverTitle = get('hud-room-popover-title');
   const hudRoomCustomForm = get('hud-room-custom-form');
   const hudRoomSlugInput = get('hud-room-slug-input');
+  const roomPresenceTabVisitors = get('room-presence-tab-visitors');
+  const roomPresenceTabRooms = get('room-presence-tab-rooms');
+  const roomPresencePanelVisitors = get('room-presence-panel-visitors');
+  const roomPresencePanelRooms = get('room-presence-panel-rooms');
 
   const roster = get('roster');
   const rosterSearchInput = get('roster-search');
@@ -805,8 +809,6 @@ export function createHudSession(bridge) {
   const routeCard = get('route-card');
   const lookHint = get('look-hint');
   const routeName = get('route-name');
-  const inviteCopy = get('invite-copy');
-  const settingsRoomToggle = get('settings-room-toggle');
   const settingsCameraButton = get('settings-camera-toggle');
   const settingsCameraLabel = get('settings-camera-label');
   const settingsPhotoButton = get('settings-photo-toggle');
@@ -973,6 +975,7 @@ export function createHudSession(bridge) {
   const connectionQuality = get('connection-quality');
   const connectionQualityTier = get('connection-quality-tier');
   const connectionQualityRtt = get('connection-quality-rtt');
+  const connectionPoorBadge = get('connection-poor-badge');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
 
@@ -1065,7 +1068,8 @@ export function createHudSession(bridge) {
     isNarrowViewport: () => Boolean(narrowActiveSpeakerQuery?.matches),
     onLocateVisitor: (id) => locateVisitor(id),
     onOpenRoster: (opener) => {
-      overlayManager.open('presence', { opener });
+      roomPresenceTabs?.selectTab?.('visitors');
+      overlayManager.open('room-switcher', { opener });
       if (roster) {
         if (!roster.hasAttribute?.('tabindex')) roster.tabIndex = -1;
         roster.focus?.({ preventScroll: true });
@@ -1908,13 +1912,15 @@ export function createHudSession(bridge) {
     const on = cocoAudio.active;
     const state = on ? 'on' : 'off';
     const label = t('hud.music');
-    syncToggleButton(audioButton, {
-      pressed: on,
-      state,
-      label,
-      labelEl: audioLabel,
-      ariaLabel: null,
-    });
+    if (audioButton) {
+      syncToggleButton(audioButton, {
+        pressed: on,
+        state,
+        label,
+        labelEl: audioLabel,
+        ariaLabel: null,
+      });
+    }
     syncToggleButton(settingsAudioButton, {
       pressed: on,
       state,
@@ -3838,6 +3844,14 @@ export function createHudSession(bridge) {
     },
   });
 
+  const roomPresenceTabs = createSettingsTabsController({
+    initialTab: 'visitors',
+    tabs: [
+      { id: 'visitors', button: roomPresenceTabVisitors, panel: roomPresencePanelVisitors },
+      { id: 'rooms', button: roomPresenceTabRooms, panel: roomPresencePanelRooms },
+    ],
+  });
+
   overlayManager.register('room-switcher', {
     element: hudRoomSwitcher,
     trigger: hudRoomSummary,
@@ -3849,10 +3863,28 @@ export function createHudSession(bridge) {
         ctrl?.render();
       });
       startOccupancyPolling({ immediate: true });
+      if (rosterPresenceDirty) {
+        if (rosterRefreshTimer) {
+          clearTimeout(rosterRefreshTimer);
+          rosterRefreshTimer = null;
+        }
+        const refreshExisting = rosterRefreshExistingDirty || rosterAreasDirty;
+        rosterPresenceDirty = false;
+        rosterAreasDirty = false;
+        rosterRefreshExistingDirty = false;
+        updatePresence({ syncMap: false, refreshExisting });
+      } else if (rosterAreasDirty) {
+        if (rosterRefreshTimer) {
+          clearTimeout(rosterRefreshTimer);
+          rosterRefreshTimer = null;
+        }
+        refreshRosterAreas();
+      }
     },
     onClose: () => {
       stopOccupancyPolling();
       if (!hudRoomController?.isSwitching()) hudRoomController?.clearError();
+      clearRosterSearch();
     },
   });
 
@@ -3931,34 +3963,6 @@ export function createHudSession(bridge) {
       Boolean(motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
     doc: document,
     onRestoreFocus: focusWorld,
-  });
-
-  overlayManager.register('presence', {
-    element: presenceCard,
-    trigger: presenceSummary,
-    isDetails: true,
-    onOpen: () => {
-      if (rosterPresenceDirty) {
-        if (rosterRefreshTimer) {
-          clearTimeout(rosterRefreshTimer);
-          rosterRefreshTimer = null;
-        }
-        const refreshExisting = rosterRefreshExistingDirty || rosterAreasDirty;
-        rosterPresenceDirty = false;
-        rosterAreasDirty = false;
-        rosterRefreshExistingDirty = false;
-        updatePresence({ syncMap: false, refreshExisting });
-      } else if (rosterAreasDirty) {
-        if (rosterRefreshTimer) {
-          clearTimeout(rosterRefreshTimer);
-          rosterRefreshTimer = null;
-        }
-        refreshRosterAreas();
-      }
-    },
-    onClose: () => {
-      clearRosterSearch();
-    },
   });
 
   overlayManager.register('audio-settings', {
@@ -6800,6 +6804,7 @@ export function createHudSession(bridge) {
     const { rttMs, quality } = latestRttSample;
     if (rttMs === null || !quality || !self) {
       connectionQuality.hidden = true;
+      if (connectionPoorBadge) connectionPoorBadge.hidden = true;
       return;
     }
     const tierLabel = t(SIGNAL_TIER_KEYS[quality] ?? SIGNAL_TIER_KEYS.good);
@@ -6810,6 +6815,10 @@ export function createHudSession(bridge) {
     if (connectionQualityTier) connectionQualityTier.textContent = tierLabel;
     if (connectionQualityRtt) connectionQualityRtt.textContent = `${rttMs} ms`;
     connectionQuality.hidden = false;
+    if (connectionPoorBadge) {
+      connectionPoorBadge.hidden = quality !== 'poor';
+      connectionPoorBadge.title = quality === 'poor' ? badgeAria : '';
+    }
   }
 
   const rttProbe = createRttProbe({
@@ -7069,7 +7078,7 @@ export function createHudSession(bridge) {
         );
       }
       setChatOpen(!coarsePointer.matches);
-      inviteCopy.before(motionButton);
+      settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
       arrival.hidden = true;
       arrivalBackgroundInert.setActive(false);
       hud.hidden = false;
@@ -7835,7 +7844,7 @@ export function createHudSession(bridge) {
     updateAudioButton();
     releaseHudFocus(event);
   };
-  audioButton.addEventListener('click', handleAudioToggleClick);
+  audioButton?.addEventListener('click', handleAudioToggleClick);
   settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
   voiceButton.addEventListener('click', (event) => {
     const activeVoice = getVoice();
@@ -7860,20 +7869,6 @@ export function createHudSession(bridge) {
       }
     });
     releaseHudFocus(event);
-  });
-  settingsRoomToggle?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-    overlayManager.open('room-switcher', {
-      opener: audioSettingsSummary,
-      reason,
-    });
-    if (reason === 'keyboard') {
-      const firstFocusable = hudRoomSwitcher?.querySelector(
-        '.hud-room-popover button, .hud-room-popover input',
-      );
-      firstFocusable?.focus({ preventScroll: true });
-    }
   });
   updateQuietModeUI();
   shortcutsButton.addEventListener('click', (event) => {
@@ -8280,13 +8275,11 @@ export function createHudSession(bridge) {
     void copyInviteLink();
     releaseHudFocus(event);
   };
-  inviteCopy.addEventListener('click', handleInviteClick);
   hudInviteButton?.addEventListener('click', handleInviteClick);
   rosterSoloInvite?.addEventListener('click', handleInviteClick);
   soloWelcomeInvite?.addEventListener('click', handleInviteClick);
   rosterSoloMap?.addEventListener('click', (event) => {
     event.stopPropagation();
-    overlayManager.close('presence', { reason: 'programmatic', restoreFocus: false });
     overlayManager.open('district-map', { opener: presenceSummary ?? mapToggle });
   });
   soloWelcomeMap?.addEventListener('click', (event) => {

@@ -174,7 +174,7 @@ test('index.html collapsed presence summary marks decorative icons hidden and ex
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const summaryMatch = html.match(
-    /<details[^>]*class="plaque presence-card"[^>]*>\s*<summary>([\s\S]*?)<\/summary>/,
+    /<details[^>]*class="plaque hud-room-switcher presence-card"[^>]*>\s*<summary id="hud-room-trigger">([\s\S]*?)<\/summary>/,
   );
   assert.ok(summaryMatch, 'collapsed .presence-card > summary should exist in index.html');
   const summaryHtml = summaryMatch[1];
@@ -196,8 +196,8 @@ test('index.html collapsed presence summary marks decorative icons hidden and ex
   );
   assert.match(
     summaryHtml,
-    /<span class="chevron" aria-hidden="true">⌄<\/span>/,
-    '.chevron should have aria-hidden="true"',
+    /<svg class="hud-room-chevron"[^>]*aria-hidden="true">/,
+    '.hud-room-chevron should have aria-hidden="true"',
   );
 });
 
