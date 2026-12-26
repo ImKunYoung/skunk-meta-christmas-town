@@ -6,11 +6,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
-  benches as benchDefs,
+  benchCount,
   canStand,
   clipCameraSegment,
   doorwayCount,
-  events as eventDefs,
+  eventCount,
   floorAt,
   npcs as npcDefs,
   spots as spotDefs,
@@ -1411,8 +1411,6 @@ export function createSoaringAlebrijes(scene) {
  */
 function buildPresentationSlides(locale = getLocale()) {
   const npcCount = npcDefs.length;
-  const eventCount = eventDefs.length;
-  const benchCount = benchDefs.length;
   const cafeCount = spotDefs.filter((s) => s.kind === 'cafe').length;
   const entranceCount = doorwayCount;
 

@@ -325,8 +325,14 @@ test('3D presentation slides use live district.json counts and contain zero Hang
   assert.ok(!worldSrc.includes('108개 휴식'), 'Stale hardcoded 108 bench count must be removed');
   assert.ok(!worldSrc.includes('5개 테마 카페'), 'Stale hardcoded 5 cafe count must be removed');
   assert.ok(worldSrc.includes('npcDefs.length'), 'NPC count must be derived dynamically');
-  assert.ok(worldSrc.includes('eventDefs.length'), 'Event count must be derived dynamically');
-  assert.ok(worldSrc.includes('benchDefs.length'), 'Bench count must be derived dynamically');
+  assert.ok(
+    worldSrc.includes('eventCount'),
+    'Event count must be derived dynamically via eventCount',
+  );
+  assert.ok(
+    worldSrc.includes('benchCount'),
+    'Bench count must be derived dynamically via benchCount',
+  );
   assert.ok(
     worldSrc.includes('doorwayCount'),
     'Entrance count must be derived dynamically via doorwayCount',

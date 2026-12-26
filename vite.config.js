@@ -9,9 +9,12 @@ const districtJsonPath = path.resolve(rootDir, 'shared/district.json');
 const navigationNodePath = path.resolve(rootDir, 'shared/navigation.js');
 const navigationClientPath = path.resolve(rootDir, 'shared/navigation-client.js');
 
-const VIRTUAL_DISTRICT_URL_ID = 'virtual:district-client-url';
-const RESOLVED_VIRTUAL_DISTRICT_URL_ID = '\0virtual:district-client-url';
-const DEV_DISTRICT_PATH = '/assets/district-client.json';
+const VIRTUAL_DISTRICT_ARRIVAL_URL_ID = 'virtual:district-arrival-url';
+const RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID = '\0virtual:district-arrival-url';
+const DEV_DISTRICT_ARRIVAL_PATH = '/assets/district-arrival.json';
+const VIRTUAL_DISTRICT_NAV_URL_ID = 'virtual:district-nav-url';
+const RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID = '\0virtual:district-nav-url';
+const DEV_DISTRICT_NAV_PATH = '/assets/district-nav.json';
 const VIRTUAL_DISTRICT_KO_URL_ID = 'virtual:district-ko-url';
 const RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID = '\0virtual:district-ko-url';
 const DEV_DISTRICT_KO_PATH = '/assets/district-ko.json';
@@ -164,18 +167,41 @@ function buildPrunedDistrictAsset() {
     data.transit = roundNumbersDeep(data.transit, 2);
   }
 
-  const source = JSON.stringify(data);
-  const hash = createHash('sha256').update(source).digest('hex').slice(0, 8);
-  const fileName = `assets/district-client-${hash}.json`;
+  const arrivalData = {
+    spots: data.spots ?? [],
+    npcs: data.npcs ?? [],
+    fountains: data.fountains ?? [],
+    transit: data.transit ?? { trolley: null, cablecars: [] },
+    doorwayCount,
+    benchCount: Array.isArray(data.benches) ? data.benches.length : 0,
+    eventCount: Array.isArray(data.events) ? data.events.length : 0,
+  };
+  const arrivalSource = JSON.stringify(arrivalData);
+  const arrivalHash = createHash('sha256').update(arrivalSource).digest('hex').slice(0, 8);
+  const arrivalFileName = `assets/district-arrival-${arrivalHash}.json`;
+
+  const navData = {
+    walks: data.walks ?? [],
+    quads: data.quads ?? [],
+    boxes: data.boxes ?? [],
+    obbs: data.obbs ?? [],
+    circles: data.circles ?? [],
+    benches: data.benches ?? [],
+    events: data.events ?? [],
+    speakers: data.speakers ?? [],
+    regions: data.regions ?? [],
+  };
+  const navSource = JSON.stringify(navData);
+  const navHash = createHash('sha256').update(navSource).digest('hex').slice(0, 8);
+  const navFileName = `assets/district-nav-${navHash}.json`;
 
   const koSource = JSON.stringify({ npcs: koNpcs, events: koEvents });
   const koHash = createHash('sha256').update(koSource).digest('hex').slice(0, 8);
   const koFileName = `assets/district-ko-${koHash}.json`;
 
   return {
-    source,
-    hash,
-    fileName,
+    arrival: { source: arrivalSource, hash: arrivalHash, fileName: arrivalFileName },
+    nav: { source: navSource, hash: navHash, fileName: navFileName },
     ko: { source: koSource, hash: koHash, fileName: koFileName },
   };
 }
@@ -241,8 +267,13 @@ function districtClientPlugin() {
         emittedAsset = buildPrunedDistrictAsset();
         this.emitFile({
           type: 'asset',
-          fileName: emittedAsset.fileName,
-          source: emittedAsset.source,
+          fileName: emittedAsset.arrival.fileName,
+          source: emittedAsset.arrival.source,
+        });
+        this.emitFile({
+          type: 'asset',
+          fileName: emittedAsset.nav.fileName,
+          source: emittedAsset.nav.source,
         });
         this.emitFile({
           type: 'asset',
@@ -252,8 +283,11 @@ function districtClientPlugin() {
       }
     },
     resolveId(source, importer) {
-      if (source === VIRTUAL_DISTRICT_URL_ID) {
-        return RESOLVED_VIRTUAL_DISTRICT_URL_ID;
+      if (source === VIRTUAL_DISTRICT_ARRIVAL_URL_ID) {
+        return RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID;
+      }
+      if (source === VIRTUAL_DISTRICT_NAV_URL_ID) {
+        return RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID;
       }
       if (source === VIRTUAL_DISTRICT_KO_URL_ID) {
         return RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID;
@@ -267,11 +301,18 @@ function districtClientPlugin() {
       return null;
     },
     load(id) {
-      if (id === RESOLVED_VIRTUAL_DISTRICT_URL_ID) {
+      if (id === RESOLVED_VIRTUAL_DISTRICT_ARRIVAL_URL_ID) {
         const url =
           command === 'build' && emittedAsset
-            ? `${base}${emittedAsset.fileName}`
-            : DEV_DISTRICT_PATH;
+            ? `${base}${emittedAsset.arrival.fileName}`
+            : DEV_DISTRICT_ARRIVAL_PATH;
+        return `export default ${JSON.stringify(url)};`;
+      }
+      if (id === RESOLVED_VIRTUAL_DISTRICT_NAV_URL_ID) {
+        const url =
+          command === 'build' && emittedAsset
+            ? `${base}${emittedAsset.nav.fileName}`
+            : DEV_DISTRICT_NAV_PATH;
         return `export default ${JSON.stringify(url)};`;
       }
       if (id === RESOLVED_VIRTUAL_DISTRICT_KO_URL_ID) {
@@ -284,12 +325,19 @@ function districtClientPlugin() {
       return null;
     },
     configureServer(server) {
-      server.middlewares.use(DEV_DISTRICT_PATH, (_req, res) => {
-        const { source } = buildPrunedDistrictAsset();
+      server.middlewares.use(DEV_DISTRICT_ARRIVAL_PATH, (_req, res) => {
+        const { arrival } = buildPrunedDistrictAsset();
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
-        res.end(source);
+        res.end(arrival.source);
+      });
+      server.middlewares.use(DEV_DISTRICT_NAV_PATH, (_req, res) => {
+        const { nav } = buildPrunedDistrictAsset();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(nav.source);
       });
       server.middlewares.use(DEV_DISTRICT_KO_PATH, (_req, res) => {
         const { ko } = buildPrunedDistrictAsset();
@@ -306,7 +354,7 @@ function districtClientPlugin() {
           return html;
         }
         const preloadFileNames = [
-          emittedAsset?.fileName,
+          emittedAsset?.arrival?.fileName,
           ...findGltfDracoAssetFileNames(ctx.bundle),
         ].filter(Boolean);
         const headLinks = preloadFileNames.map(
