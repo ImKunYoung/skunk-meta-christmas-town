@@ -741,6 +741,8 @@ export function createHudSession(bridge) {
   const onboardingTitleEl = get('onboarding-checklist-title');
   const onboardingProgressEl = get('onboarding-checklist-progress');
   const onboardingCompleteMsg = get('onboarding-complete-msg');
+  const onboardingToggleBtn = get('onboarding-toggle-btn');
+  const onboardingBodyEl = get('onboarding-checklist-body');
   const onboardingHelpBtn = get('onboarding-help-btn');
   const onboardingDismissBtn = get('onboarding-dismiss-btn');
   const onboardingStepElements = {
@@ -3043,12 +3045,21 @@ export function createHudSession(bridge) {
     if (pttOption) pttOption.textContent = label;
   }
 
+  const compactOnboardingMedia =
+    window.matchMedia?.('(pointer: coarse), (max-width: 650px)') ?? null;
+  const isCompactOnboardingViewport = () =>
+    Boolean(coarsePointer.matches || compactOnboardingMedia?.matches);
+
   coarsePointer.addEventListener?.('change', () => {
     syncHudMicModeOptionLabel();
     syncTouchPttUI();
     renderMicStatus();
     onboardingChecklist.setInputMode(coarsePointer.matches);
+    onboardingChecklist.setCompactLayout(isCompactOnboardingViewport());
     if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
+  });
+  compactOnboardingMedia?.addEventListener?.('change', () => {
+    onboardingChecklist.setCompactLayout(isCompactOnboardingViewport());
   });
 
   function checkInteractions() {
@@ -3873,6 +3884,8 @@ export function createHudSession(bridge) {
     titleEl: onboardingTitleEl,
     progressEl: onboardingProgressEl,
     completeEl: onboardingCompleteMsg,
+    toggleButton: onboardingToggleBtn,
+    bodyEl: onboardingBodyEl,
     stepElements: onboardingStepElements,
     helpButton: onboardingHelpBtn,
     dismissButton: onboardingDismissBtn,
@@ -3881,6 +3894,7 @@ export function createHudSession(bridge) {
     t,
     announcer,
     isCoarsePointer: () => coarsePointer.matches,
+    isCompactLayout: isCompactOnboardingViewport,
     isReducedMotion: () =>
       Boolean(motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
     doc: document,
@@ -4139,6 +4153,10 @@ export function createHudSession(bridge) {
   controlsHelpToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('controls-help', { opener: audioSettingsSummary });
+  });
+  onboardingToggleBtn?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onboardingChecklist.toggleCollapsed();
   });
   onboardingHelpBtn?.addEventListener('click', (event) => {
     event.stopPropagation();

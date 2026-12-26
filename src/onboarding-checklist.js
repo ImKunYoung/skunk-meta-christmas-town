@@ -60,6 +60,8 @@ export function createOnboardingChecklistController({
   titleEl = null,
   progressEl = null,
   completeEl = null,
+  toggleButton = null,
+  bodyEl = null,
   stepElements = {},
   helpButton = null,
   dismissButton = null,
@@ -68,6 +70,7 @@ export function createOnboardingChecklistController({
   t = (key) => key,
   announcer = null,
   isCoarsePointer = () => false,
+  isCompactLayout = null,
   isReducedMotion = () => false,
   doc = typeof document !== 'undefined' ? document : null,
   onRestoreFocus = null,
@@ -77,10 +80,19 @@ export function createOnboardingChecklistController({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 } = {}) {
+  const readCoarseMode = () =>
+    Boolean(typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer);
+  const readCompactMode = () => {
+    if (typeof isCompactLayout === 'function') return Boolean(isCompactLayout());
+    if (isCompactLayout != null) return Boolean(isCompactLayout);
+    return readCoarseMode();
+  };
+
   let persistedDone = safeReadStorage(readStorage, ONBOARDING_STORAGE_KEY) === '1';
-  let coarseMode = Boolean(
-    typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-  );
+  let coarseMode = readCoarseMode();
+  let compactMode = readCompactMode();
+  let collapsed = compactMode;
+  let userToggledCollapsed = false;
   const completed = new Set();
   let completedAll = false;
 
@@ -108,10 +120,23 @@ export function createOnboardingChecklistController({
   function render() {
     const doneCount = completed.size;
     const total = ONBOARDING_STEPS.length;
+    const isCollapsed = Boolean(collapsed);
 
-    if (element?.dataset) {
-      element.dataset.state = completedAll ? 'complete' : 'active';
-      element.dataset.inputMode = coarseMode ? 'touch' : 'desktop';
+    if (element) {
+      if (element.dataset) {
+        element.dataset.state = completedAll ? 'complete' : 'active';
+        element.dataset.inputMode = coarseMode ? 'touch' : 'desktop';
+        element.dataset.compact = compactMode ? 'true' : 'false';
+        element.dataset.collapsed = isCollapsed ? 'true' : 'false';
+      }
+      element.setAttribute?.('data-compact', compactMode ? 'true' : 'false');
+      element.setAttribute?.('data-collapsed', isCollapsed ? 'true' : 'false');
+    }
+    if (toggleButton) {
+      toggleButton.setAttribute?.('aria-expanded', isCollapsed ? 'false' : 'true');
+    }
+    if (bodyEl) {
+      bodyEl.hidden = isCollapsed;
     }
     if (titleEl) {
       titleEl.textContent = t('onboarding.title');
@@ -164,14 +189,39 @@ export function createOnboardingChecklistController({
     }
   }
 
+  function restoreFocusOnCollapse() {
+    const active = doc?.activeElement ?? null;
+    if (!active || !toggleButton) return;
+    const focusInBody = Boolean(bodyEl?.contains?.(active));
+    const focusOnHiddenHelp = Boolean(compactMode && helpButton && active === helpButton);
+    if (focusInBody || focusOnHiddenHelp) {
+      toggleButton.focus?.();
+    }
+  }
+
+  function setCollapsedState(nextCollapsed, { fromUser = false } = {}) {
+    const target = Boolean(nextCollapsed);
+    if (fromUser) {
+      userToggledCollapsed = true;
+    }
+    if (target === collapsed) return !collapsed;
+    if (target) {
+      restoreFocusOnCollapse();
+    }
+    collapsed = target;
+    render();
+    return !collapsed;
+  }
+
   function resetAndReveal() {
     completed.clear();
     completedAll = false;
     autoDismiss.resetInteraction();
     autoDismiss.cancelTimer();
-    coarseMode = Boolean(
-      typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-    );
+    coarseMode = readCoarseMode();
+    compactMode = readCompactMode();
+    collapsed = compactMode;
+    userToggledCollapsed = false;
     render();
     element.hidden = false;
   }
@@ -252,6 +302,28 @@ export function createOnboardingChecklistController({
       render();
     },
 
+    setCompactLayout(isCompact) {
+      const nextCompact = Boolean(isCompact);
+      if (nextCompact === compactMode) return;
+      compactMode = nextCompact;
+      if (!compactMode) {
+        collapsed = false;
+        userToggledCollapsed = false;
+      } else if (!userToggledCollapsed) {
+        restoreFocusOnCollapse();
+        collapsed = true;
+      }
+      render();
+    },
+
+    setCollapsed(nextCollapsed) {
+      return setCollapsedState(nextCollapsed, { fromUser: true });
+    },
+
+    toggleCollapsed() {
+      return setCollapsedState(!collapsed, { fromUser: true });
+    },
+
     refreshLocale() {
       render();
     },
@@ -266,6 +338,14 @@ export function createOnboardingChecklistController({
 
     isComplete() {
       return completedAll;
+    },
+
+    isCollapsed() {
+      return Boolean(collapsed);
+    },
+
+    isCompact() {
+      return Boolean(compactMode);
     },
 
     getCompletedSteps() {
