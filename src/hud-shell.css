@@ -4681,6 +4681,9 @@ html[lang="ko"] .route-waypoint {
   .chat {
     width: min(264px, 100%);
   }
+  .chat-scope {
+    flex-wrap: wrap;
+  }
   .route {
     width: min(120px, 42vw);
     padding: 7px 6px;
