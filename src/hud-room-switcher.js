@@ -332,9 +332,6 @@ export function createHudRoomSwitcherController({
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
     if (titleEl) titleEl.textContent = label;
-    if (summaryEl) {
-      summaryEl.setAttribute('aria-label', t('room.hudTriggerAria', { room: label }));
-    }
     renderHostControls(activeRoomId, roomSettings);
     if (promptTargetRoomId && passcodePromptLabelEl) {
       passcodePromptLabelEl.textContent = t('room.passcodePromptTitle', {

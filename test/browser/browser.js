@@ -537,17 +537,13 @@ async function labelInNameAccessibility() {
         });
       }
 
-      // 1. Active HUD & Settings -> General view/quiet toggles (both 1st-person and 3rd-person)
+      // 1. Active HUD & Settings -> Display view toggle (both 1st-person and 3rd-person)
       await assertLabelContentNameMismatch(page, `HUD 1st-person (${locale})`);
       await page.evaluate(() => {
         document.querySelector('#audio-settings').open = true;
       });
+      await page.locator('#settings-tab-display').click();
       await page.locator('#settings-camera-toggle').waitFor({ state: 'visible', timeout });
-      assert.equal(
-        await page.locator('#invite-copy').isHidden(),
-        true,
-        `Narrow-only #invite-copy must stay hidden in Settings at desktop width (${locale})`,
-      );
       await page.locator('#settings-camera-toggle').click();
       await page.waitForFunction(
         () => document.querySelector('#settings-camera-toggle')?.dataset.mode === 'third-person',
@@ -562,7 +558,8 @@ async function labelInNameAccessibility() {
         { timeout },
       );
 
-      // 2. Settings -> General Quiet mode (off and on) and Settings menu tabs
+      // 2. Settings -> Audio Quiet mode (off and on) and Settings menu tabs
+      await page.locator('#settings-tab-audio').click();
       await page.locator('#settings-quiet-toggle').waitFor({ state: 'visible', timeout });
       assert.equal(
         await page.locator('#settings-quiet-toggle').getAttribute('aria-label'),
@@ -660,13 +657,14 @@ async function labelInNameAccessibility() {
         document.querySelector('.presence-card').open = false;
       });
 
-      // 4. Photo Mode (entered via Settings -> General, then Escape exit, shutter/view toggle, #photo-exit, and 3s timer Escape cancel/exit)
+      // 4. Photo Mode (entered via Settings -> Display, then Escape exit, shutter/view toggle, #photo-exit, and 3s timer Escape cancel/exit)
       if (locale === 'en') {
         // Fresh-session Escape exit before any timed capture initializes photoCountdownTimer
         const errorsBeforeFreshEscape = errors.length;
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = true;
         });
+        await page.locator('#settings-tab-display').click();
         await page.locator('#settings-photo-toggle').click();
         await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
         await page.keyboard.press('Escape');
@@ -680,6 +678,7 @@ async function labelInNameAccessibility() {
       await page.evaluate(() => {
         document.querySelector('#audio-settings').open = true;
       });
+      await page.locator('#settings-tab-display').click();
       await page.locator('#settings-photo-toggle').click();
       await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
       await assertLabelContentNameMismatch(page, `Photo Mode 1st-person (${locale})`);
@@ -706,6 +705,7 @@ async function labelInNameAccessibility() {
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = true;
         });
+        await page.locator('#settings-tab-display').click();
         await page.locator('#settings-photo-toggle').click();
         await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
         await page.locator('#photo-timer-toggle').click();
@@ -762,40 +762,37 @@ async function assertNarrowSettingsMenuLabels(page, { touch }) {
     timeout,
   });
   try {
-    const visibleLabels = touch
-      ? [
-          '#settings-quiet-label',
-          '#settings-camera-label',
-          '#settings-photo-label',
-          '#motion-label',
-        ]
-      : [
-          '#settings-quiet-label',
-          '#settings-camera-label',
-          '#settings-photo-label',
-          '#motion-label',
-          '#shortcuts-label',
-          '#nav-pad-label',
-        ];
-    for (const selector of visibleLabels) {
-      const metrics = await page.locator(selector).evaluate((el) => {
-        const rect = el.getBoundingClientRect();
-        const style = getComputedStyle(el);
-        return {
-          text: el.textContent?.trim() ?? '',
-          width: rect.width,
-          height: rect.height,
-          clipPath: style.clipPath,
-        };
-      });
-      assert.ok(
-        metrics.text.length > 0 &&
-          metrics.width > 4 &&
-          metrics.height > 8 &&
-          metrics.clipPath === 'none',
-        `Expected visible Settings label ${selector} at 390x844 (touch=${touch}), got ${JSON.stringify(metrics)}`,
-      );
+    const tabLabels = [
+      ['#settings-tab-general', touch ? [] : ['#shortcuts-label', '#nav-pad-label']],
+      ['#settings-tab-audio', ['#settings-audio-label', '#settings-quiet-label']],
+      [
+        '#settings-tab-display',
+        ['#settings-camera-label', '#settings-photo-label', '#motion-label'],
+      ],
+    ];
+    for (const [tabSelector, visibleLabels] of tabLabels) {
+      await page.locator(tabSelector).click();
+      for (const selector of visibleLabels) {
+        const metrics = await page.locator(selector).evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return {
+            text: el.textContent?.trim() ?? '',
+            width: rect.width,
+            height: rect.height,
+            clipPath: style.clipPath,
+          };
+        });
+        assert.ok(
+          metrics.text.length > 0 &&
+            metrics.width > 4 &&
+            metrics.height > 8 &&
+            metrics.clipPath === 'none',
+          `Expected visible Settings label ${selector} at 390x844 (touch=${touch}), got ${JSON.stringify(metrics)}`,
+        );
+      }
     }
+    await page.locator('#settings-tab-general').click();
 
     if (touch) {
       for (const selector of ['#shortcuts-toggle', '#nav-pad-toggle']) {
@@ -809,7 +806,6 @@ async function assertNarrowSettingsMenuLabels(page, { touch }) {
 
     for (const selector of [
       '#hud-invite-label',
-      '#audio-label',
       '#voice-label',
       '#mic-label',
       '.audio-settings-label',
@@ -980,19 +976,26 @@ async function responsiveHud(mode = 'all') {
 
       await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
 
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
       assert.equal(await page.locator('#mic-toggle').getAttribute('title'), 'Mic');
-      await page.locator('#audio-toggle').click();
-      assert.equal(await page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
-      await page.locator('#audio-toggle').click();
-      assert.equal(await page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('#audio-toggle').getAttribute('title'), 'Music');
+      await page.locator('#audio-settings summary').click();
+      await page.locator('#settings-tab-audio').click();
+      await page.locator('#settings-audio-toggle').click();
+      assert.equal(
+        await page.locator('#settings-audio-toggle').getAttribute('aria-pressed'),
+        'false',
+      );
+      await page.locator('#settings-audio-toggle').click();
+      assert.equal(
+        await page.locator('#settings-audio-toggle').getAttribute('aria-pressed'),
+        'true',
+      );
+      await page.locator('#settings-tab-general').click();
+      await page.locator('#audio-settings summary').click();
 
-      const chevron = await page.locator('.presence .chevron').boundingBox();
+      const chevron = await page.locator('#hud-room-trigger .hud-room-chevron').boundingBox();
       assert.ok(
         chevron && chevron.width > 0 && chevron.height > 0,
-        'Expected visible .presence .chevron at 390x844',
+        'Expected visible #hud-room-trigger .hud-room-chevron at 390x844',
       );
       await assertNarrowSettingsMenuLabels(page, { touch: false });
 
@@ -1092,9 +1095,7 @@ async function responsiveHud(mode = 'all') {
           };
           const selectors = [
             '#hud-room-trigger',
-            '.presence-card summary',
             '#hud-invite-btn',
-            '#audio-toggle',
             '#voice-toggle',
             '#mic-toggle',
             '#audio-settings summary',
@@ -1111,19 +1112,19 @@ async function responsiveHud(mode = 'all') {
           expectedCount,
           `Expected ${expectedCount} visible top-bar controls at ${width}px, got ${visible.length}`,
         );
-        const summary = metrics.controls['.presence-card summary'];
-        assert.ok(summary, `Expected visible .presence-card summary at ${width}px`);
+        const summary = metrics.controls['#hud-room-trigger'];
+        assert.ok(summary, `Expected visible #hud-room-trigger at ${width}px`);
         assert.equal(
           boxesOverlap(metrics.brand, summary),
           false,
-          `.brand and .presence-card summary must not overlap at ${width}px`,
+          `.brand and #hud-room-trigger must not overlap at ${width}px`,
         );
         assert.ok(
           summary.x - metrics.brand.right >= 4 - 0.5,
-          `Expected >= 4px gap between .brand and .presence-card summary at ${width}px, got ${summary.x - metrics.brand.right}`,
+          `Expected >= 4px gap between .brand and #hud-room-trigger at ${width}px, got ${summary.x - metrics.brand.right}`,
         );
         const rowCenterY = summary.centerY;
-        const singleRowExpected = width <= 360 || width >= 768;
+        const singleRowExpected = width >= 390;
         for (const [sel, r] of visible) {
           assert.ok(
             r.width >= 43.9 && r.height >= 43.9,
@@ -1142,24 +1143,21 @@ async function responsiveHud(mode = 'all') {
         }
       };
 
-      // 390x844 phone: 8 top-bar controls (all >= 44x44px), door icon in #hud-room-trigger, view toggles in Settings
-      await assertCoarseTopBarRow(390, 8);
+      // 390x844 phone: 6 top-bar controls on one row (all >= 44x44px), door icon in #hud-room-trigger
+      await assertCoarseTopBarRow(390, 6);
       const roomIconBox = await page.locator('#hud-room-trigger .hud-room-icon').boundingBox();
       assert.ok(
         roomIconBox && roomIconBox.width >= 14 && roomIconBox.height >= 14,
         `Expected recognizable room icon inside #hud-room-trigger at 390px, got ${JSON.stringify(roomIconBox)}`,
       );
       await page.locator('#audio-settings summary').click();
-      for (const sel of [
-        '#settings-quiet-toggle',
-        '#settings-camera-toggle',
-        '#settings-photo-toggle',
-      ]) {
+      await page.locator('#settings-tab-audio').click();
+      for (const sel of ['#settings-audio-toggle', '#settings-quiet-toggle']) {
         await page.locator(sel).waitFor({ state: 'visible', timeout });
         const box = await page.locator(sel).boundingBox();
         assert.ok(
           box && box.width >= 43.9 && box.height >= 43.9,
-          `Expected ${sel} >= 44x44px inside #settings-actions, got ${JSON.stringify(box)}`,
+          `Expected ${sel} >= 44x44px inside Audio tab, got ${JSON.stringify(box)}`,
         );
         const labelBox = await page.locator(`${sel} span`).first().boundingBox();
         assert.ok(
@@ -1167,11 +1165,20 @@ async function responsiveHud(mode = 'all') {
           `Expected visible text label inside ${sel}, got ${JSON.stringify(labelBox)}`,
         );
       }
-      assert.equal(
-        await page.locator('#invite-copy').isHidden(),
-        true,
-        'Expected #invite-copy to remain hidden in Settings at 390px when #hud-invite-btn is in top bar',
-      );
+      await page.locator('#settings-tab-display').click();
+      for (const sel of ['#settings-camera-toggle', '#settings-photo-toggle']) {
+        await page.locator(sel).waitFor({ state: 'visible', timeout });
+        const box = await page.locator(sel).boundingBox();
+        assert.ok(
+          box && box.width >= 43.9 && box.height >= 43.9,
+          `Expected ${sel} >= 44x44px inside Display tab, got ${JSON.stringify(box)}`,
+        );
+        const labelBox = await page.locator(`${sel} span`).first().boundingBox();
+        assert.ok(
+          labelBox && labelBox.width > 15 && labelBox.height > 8,
+          `Expected visible text label inside ${sel}, got ${JSON.stringify(labelBox)}`,
+        );
+      }
       await page.locator('#settings-camera-toggle').click();
       await page.waitForFunction(
         () => document.querySelector('#settings-camera-toggle')?.dataset.mode === 'third-person',
@@ -1188,34 +1195,26 @@ async function responsiveHud(mode = 'all') {
       await page.locator('#photo-exit').click();
       await page.locator('#photo-bar').waitFor({ state: 'hidden', timeout });
 
-      // 360x800 narrow phone: 5 top-bar controls on one row, Room/Invite/Music folded into Settings
+      // 360x800 narrow phone: all 6 top-bar controls stay visible
       await page.setViewportSize({ width: 360, height: 800 });
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
-      await assertCoarseTopBarRow(360, 5);
+      await assertCoarseTopBarRow(360, 6);
 
-      // 320x568 very narrow phone: 5 top-bar controls at >= 44x44px, reachable room switcher, no minimap clipping
+      // 320x568 very narrow phone: 6 top-bar controls at >= 44x44px, reachable room switcher, no minimap clipping
       await page.setViewportSize({ width: 320, height: 568 });
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
-      await assertCoarseTopBarRow(320, 5);
+      await assertCoarseTopBarRow(320, 6);
       const narrowRouteBox = await page.locator('#route-card').boundingBox();
       assert.ok(
         narrowRouteBox && narrowRouteBox.y + narrowRouteBox.height <= 568 + 0.5,
         `Expected .route minimap not clipped at 320x568, got ${JSON.stringify(narrowRouteBox)}`,
       );
-      await page.locator('#audio-settings summary').click();
-      for (const sel of ['#settings-room-toggle', '#settings-audio-toggle', '#invite-copy']) {
-        await page.locator(sel).waitFor({ state: 'visible', timeout });
-        const box = await page.locator(sel).boundingBox();
-        assert.ok(
-          box && box.width >= 43.9 && box.height >= 43.9,
-          `Expected narrow overflow ${sel} >= 44x44px at 320px, got ${JSON.stringify(box)}`,
-        );
-      }
-      await page.locator('#settings-room-toggle').click();
+      await page.locator('#hud-room-trigger').click();
+      await page.locator('#room-presence-tab-rooms').click();
       await page.locator('#hud-room-list').waitFor({ state: 'visible', timeout });
       await page.locator('#hud-room-custom-form').waitFor({ state: 'visible', timeout });
       await page.keyboard.press('Escape');
@@ -1223,12 +1222,12 @@ async function responsiveHud(mode = 'all') {
         timeout,
       });
 
-      // 768x1024 coarse-pointer tablet: all 8 controls stay on one vertically centered row
+      // 768x1024 coarse-pointer tablet: all 6 controls stay on one vertically centered row
       await page.setViewportSize({ width: 768, height: 1024 });
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
-      await assertCoarseTopBarRow(768, 8);
+      await assertCoarseTopBarRow(768, 6);
     } finally {
       await touchCtx.context.close();
     }
@@ -1350,7 +1349,7 @@ async function coarseTouchTargets() {
     // Wait for Mateo to appear in roster and send a DM to Elena so .chat-reply-btn is rendered
     // (closed-drawer roster rows flush lazily when the presence drawer opens).
     await page.evaluate(() => {
-      document.querySelector('#presence-menu').open = true;
+      document.querySelector('#hud-room-switcher').open = true;
     });
     await page.waitForFunction(
       () =>
@@ -1360,7 +1359,7 @@ async function coarseTouchTargets() {
       { timeout, polling: 150 },
     );
     await page.evaluate(() => {
-      document.querySelector('#presence-menu').open = false;
+      document.querySelector('#hud-room-switcher').open = false;
     });
     if (localId && peerId) {
       peer.send(JSON.stringify({ type: 'dm', to: localId, text: 'Hola from Mateo!' }));
@@ -1383,55 +1382,30 @@ async function coarseTouchTargets() {
       // 2. Top bar (including #hud-invite-btn) and Emote bar
       await auditCoarseTargetsInRoot(page, '.top-bar', `Top bar (${width}x${height})`);
       const inviteBox = await page.locator('#hud-invite-btn').boundingBox();
-      if (width <= 360) {
-        // Narrow phones fold Room/Invite/Music into Settings -> General (#260), so the top-bar
-        // invite button is intentionally hidden here; check the Settings overflow action instead.
-        assert.equal(
-          await page.locator('#hud-invite-btn').isHidden(),
-          true,
-          `Expected #hud-invite-btn folded into Settings at ${width}x${height}`,
-        );
-        await page.locator('#audio-settings summary').click();
-        const settingsInviteBox = await page.locator('#invite-copy').boundingBox();
-        assert.ok(
-          settingsInviteBox && settingsInviteBox.width >= 43.5 && settingsInviteBox.height >= 43.5,
-          `Expected Settings #invite-copy >= 44x44px at ${width}x${height}, got ${JSON.stringify(settingsInviteBox)}`,
-        );
-        await page.locator('#audio-settings summary').click();
-      } else {
-        assert.ok(
-          inviteBox && inviteBox.width >= 43.5 && inviteBox.height >= 43.5,
-          `Expected #hud-invite-btn >= 44x44px at ${width}x${height}, got ${JSON.stringify(inviteBox)}`,
-        );
-      }
+      assert.ok(
+        inviteBox && inviteBox.width >= 43.5 && inviteBox.height >= 43.5,
+        `Expected #hud-invite-btn >= 44x44px at ${width}x${height}, got ${JSON.stringify(inviteBox)}`,
+      );
       await auditCoarseTargetsInRoot(page, '#emote-bar', `Emotes (${width}x${height})`);
 
-      // 3. HUD Room Switcher popover (when visible, i.e. > 340px)
-      if (width > 340) {
-        await page.evaluate(() => {
-          document.querySelector('#hud-room-switcher').open = true;
-        });
-        await auditCoarseTargetsInRoot(
-          page,
-          '#hud-room-switcher .hud-room-popover',
-          `HUD Room Switcher (${width}x${height})`,
-        );
-        await page.evaluate(() => {
-          document.querySelector('#hud-room-switcher').open = false;
-        });
-      }
-
-      // 4. Roster popover (status pills, visitor row, volume slider, volume reset, actions)
+      // 3. Unified Room & Visitors popover (Visitors tab and Rooms tab)
       await page.evaluate(() => {
-        document.querySelector('#presence-menu').open = true;
+        document.querySelector('#hud-room-switcher').open = true;
       });
       await auditCoarseTargetsInRoot(
         page,
-        '#presence-menu .roster-popover',
-        `Roster (${width}x${height})`,
+        '#hud-room-switcher .hud-room-popover',
+        `Room & Visitors - Visitors (${width}x${height})`,
       );
+      await page.locator('#room-presence-tab-rooms').click();
+      await auditCoarseTargetsInRoot(
+        page,
+        '#hud-room-switcher .hud-room-popover',
+        `Room & Visitors - Rooms (${width}x${height})`,
+      );
+      await page.locator('#room-presence-tab-visitors').click();
       await page.evaluate(() => {
-        document.querySelector('#presence-menu').open = false;
+        document.querySelector('#hud-room-switcher').open = false;
       });
 
       // 5. Chat (open body, DM reply button, DM target clear button, scope buttons, emoji picker)
@@ -1732,6 +1706,7 @@ async function reflowAndTextSpacing() {
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = true;
         });
+        await page.locator('#settings-tab-display').dispatchEvent('click');
         await page.locator('#settings-photo-toggle').dispatchEvent('click');
         await page.locator('#photo-bar').waitFor({ state: 'visible', timeout });
         await setWcagTextSpacing(page, spacing);
@@ -2202,9 +2177,12 @@ async function districtTour({ includeExtras = true } = {}) {
     `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`,
   );
   assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
-  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
-  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'false');
-  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music');
+  assert.equal(await a.page.locator('#settings-audio-toggle').getAttribute('data-state'), 'off');
+  assert.equal(
+    await a.page.locator('#settings-audio-toggle').getAttribute('aria-pressed'),
+    'false',
+  );
+  assert.equal(await a.page.locator('#settings-audio-label').textContent(), 'Music');
   await shot(a.page, '01-arrival-vista');
   const arrivalRender = await a.page.evaluate(() =>
     document.querySelector('#world')?.__renderInfo?.(),
@@ -2230,9 +2208,9 @@ async function districtTour({ includeExtras = true } = {}) {
     `Arrival vista WebGL draw calls: ${arrivalRender.calls} (${arrivalRender.cityBatches} static city batches, ${arrivalRender.cityNodes} static nodes, ${arrivalRender.triangles} triangles).`,
   );
   assert.equal(
-    await a.page.locator('#audio-toggle').isVisible(),
+    await a.page.locator('#voice-toggle').isVisible(),
     false,
-    'Audio toggle stays hidden on arrival',
+    'Voice toggle stays hidden on arrival',
   );
   const nameBox = await a.page.getByLabel('Your visitor name').boundingBox();
   await a.page.mouse.click(nameBox.x + nameBox.width / 2, nameBox.y + nameBox.height / 2);
@@ -2274,9 +2252,9 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(bridgeRoute.ko, undefined);
   assert.equal(bridgeRoute.worldLabelLang, 'es');
   assert.equal(
-    await a.page.locator('#audio-toggle').isVisible(),
+    await a.page.locator('#voice-toggle').isVisible(),
     true,
-    'Audio toggle is visible after join',
+    'Voice toggle is visible after join',
   );
   await a.page.waitForFunction(
     () => window.__audioContexts.length > 0 && window.__audioContexts[0].state === 'running',
@@ -2292,19 +2270,19 @@ async function districtTour({ includeExtras = true } = {}) {
     'joining should focus #hud-title',
   );
   await a.page.waitForFunction(
-    () => document.querySelector('#audio-toggle').dataset.state === 'on',
+    () => document.querySelector('#settings-audio-toggle').dataset.state === 'on',
     null,
     { timeout },
   );
-  assert.equal(await a.page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
-  assert.equal(await a.page.locator('#audio-label').textContent(), 'Music');
+  assert.equal(await a.page.locator('#settings-audio-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await a.page.locator('#settings-audio-label').textContent(), 'Music');
 
   // Clicking HUD buttons should return focus to #world so Enter reliably opens chat.
-  await a.page.locator('#audio-toggle').click();
-  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'off');
+  await a.page.locator('#voice-toggle').click();
+  assert.equal(await a.page.locator('#voice-toggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
-  await a.page.locator('#audio-toggle').click();
-  assert.equal(await a.page.locator('#audio-toggle').getAttribute('data-state'), 'on');
+  await a.page.locator('#voice-toggle').click();
+  assert.equal(await a.page.locator('#voice-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   await a.page.locator('#chat-toggle').click();
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
@@ -2318,8 +2296,8 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
 
   // Escape returns focus from HUD controls to #world so Enter opens chat.
-  await a.page.locator('#audio-toggle').focus();
-  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'audio-toggle');
+  await a.page.locator('#voice-toggle').focus();
+  assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'voice-toggle');
   await a.page.keyboard.press('Escape');
   assert.equal(await a.page.evaluate(() => document.activeElement?.id), 'world');
   await a.page.keyboard.press('Enter');

@@ -222,7 +222,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   );
   // Closed-drawer roster rows flush lazily when the presence drawer opens after reconnect.
   await pageA.evaluate(() => {
-    document.querySelector('#presence-menu').open = true;
+    document.querySelector('#hud-room-switcher').open = true;
   });
   await pageA.waitForFunction(
     () => {
@@ -237,7 +237,7 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
   assert.match(rosterText, /Mateo/);
   assert.doesNotMatch(rosterText, /Luna/);
   await pageA.evaluate(() => {
-    document.querySelector('#presence-menu').open = false;
+    document.querySelector('#hud-room-switcher').open = false;
   });
 
   // Banner auto-dismisses
@@ -483,7 +483,7 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
 
   // Wait for Mateo to appear in the roster (open the drawer so closed-drawer rows flush).
   await page.evaluate(() => {
-    document.querySelector('#presence-menu').open = true;
+    document.querySelector('#hud-room-switcher').open = true;
   });
   await page.waitForFunction(
     () => Boolean(document.querySelector('#roster')?.textContent?.includes('Mateo')),
@@ -491,7 +491,7 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
     { polling: 100, timeout: 15_000 },
   );
   await page.evaluate(() => {
-    document.querySelector('#presence-menu').open = false;
+    document.querySelector('#hud-room-switcher').open = false;
   });
 
   // Enable microphone and confirm the 3D voice-range halo is visible.
@@ -531,6 +531,7 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
 
   // Switch to a custom room via the HUD room switcher.
   await clickFast(page.locator('#hud-room-trigger'));
+  await clickFast(page.locator('#room-presence-tab-rooms'));
   await page.locator('#hud-room-slug-input').waitFor({ state: 'visible', timeout: 15_000 });
   await page.evaluate(() => {
     const slugInput = document.querySelector('#hud-room-slug-input');
@@ -597,6 +598,7 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
 
   // Enter Photo Mode, set a custom zoom magnification (1.85x -> 40° FOV), and verify halo hides in Photo Mode.
   await clickFast(page.locator('#audio-settings > summary'));
+  await clickFast(page.locator('#settings-tab-display'));
   await clickFast(page.locator('#settings-photo-toggle'));
   await page.locator('#photo-bar').waitFor({ state: 'visible', timeout: 20_000 });
   await page.evaluate(() => {
@@ -857,6 +859,7 @@ test('photo mode clears pre-existing interactive toast and keeps entry toast, ca
 
   // Enter Photo Mode via keyboard activation on #settings-photo-toggle so focus lands on #photo-shutter.
   await page.locator('#audio-settings > summary').dispatchEvent('click');
+  await page.locator('#settings-tab-display').dispatchEvent('click');
   await page.locator('#settings-photo-toggle').waitFor({ state: 'visible', timeout: 10_000 });
   await page.locator('#settings-photo-toggle').focus();
   await page.keyboard.press('Enter');

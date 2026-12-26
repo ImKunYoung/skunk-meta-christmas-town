@@ -638,9 +638,9 @@ test('src/hud-session.js gates refreshRosterAreas on presenceCard.open, flushes 
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
   const presenceOverlay = hudSrc.match(
-    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n {2}\}\);/,
+    /overlayManager\.register\('room-switcher',\s*\{([\s\S]*?)\n {2}\}\);/,
   );
-  assert.ok(presenceOverlay, 'expected presence overlay registration in src/hud-session.js');
+  assert.ok(presenceOverlay, 'expected room-switcher overlay registration in src/hud-session.js');
   assert.match(presenceOverlay[1], /onOpen:\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(rosterAreasDirty\)/);
   assert.match(presenceOverlay[1], /refreshRosterAreas\(\)/);
 
@@ -1507,9 +1507,9 @@ test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenc
   );
 
   const presenceOverlay = hudSrc.match(
-    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n {2}\}\);/,
+    /overlayManager\.register\('room-switcher',\s*\{([\s\S]*?)\n {2}\}\);/,
   );
-  assert.ok(presenceOverlay, 'expected presence overlay registration in src/hud-session.js');
+  assert.ok(presenceOverlay, 'expected room-switcher overlay registration in src/hud-session.js');
   const onOpenBody = presenceOverlay[1];
   const presenceDirtyIdx = onOpenBody.indexOf('if (rosterPresenceDirty)');
   const areasDirtyIdx = onOpenBody.indexOf('else if (rosterAreasDirty)');
@@ -1568,10 +1568,10 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
     /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{[\s\S]*?\n {2}\}/,
   );
   const onOpenMatch = hudSrc.match(
-    /overlayManager\.register\('presence',\s*\{[\s\S]*?onOpen:\s*(\(\)\s*=>\s*\{[\s\S]*?\n {4}\}),/,
+    /overlayManager\.register\('room-switcher',\s*\{[\s\S]*?onOpen:\s*(\(\)\s*=>\s*\{[\s\S]*?\n {4}\}),/,
   );
   assert.ok(updatePresenceMatch, 'expected updatePresence source');
-  assert.ok(onOpenMatch, 'expected presence onOpen source');
+  assert.ok(onOpenMatch, 'expected room-switcher onOpen source');
 
   const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, color: '#ffffff' };
   const p1 = {
@@ -1671,6 +1671,8 @@ test('updatePresence closed-drawer fast path skips hidden DOM work and flushes m
       const updateRosterRowPresence = (_row, player) => calls.rowPresence.push(player.id);
       const updateRosterRowRange = (_row, player, range) => calls.rowRange.push([player.id, range.inRange]);
       const refreshRosterAreas = () => { calls.refreshAreas += 1; };
+      const ensureHudRoomSwitcher = () => Promise.resolve(null);
+      const startOccupancyPolling = () => {};
       const syncRosterVoiceRangeSnapshot = ({ onPeer, afterPeers, afterGroups, afterChatScope } = {}) => {
         calls.snapshot += 1;
         for (const player of others.values()) {
