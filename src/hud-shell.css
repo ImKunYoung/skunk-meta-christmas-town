@@ -5637,21 +5637,24 @@ html[lang="ko"] .route-waypoint {
 }
 @media (pointer: coarse) and (max-width: 420px) {
   /* Keep >= 4px breathing room between the brand mark and the merged room/presence
-     pill while six 44px top-bar controls share one row at 360-420px. The room pill is
-     the only shrinkable item, so let it compress instead of spilling over the brand. */
+     pill while six 44px top-bar controls share one row at 360-420px. The details
+     wrapper is the flex item, so let it shrink and clip the pill contents instead
+     of spilling over the brand when the connection badge widens the pill. */
   .brand {
-    padding: 2px;
+    padding: 1px;
   }
   .presence {
-    gap: 5px;
+    gap: 4px;
+  }
+  .hud-room-switcher {
+    min-width: 0;
   }
   .hud-room-switcher summary {
-    min-width: 0;
     overflow: hidden;
   }
   .presence-card summary {
-    padding: 0 5px;
-    gap: 4px;
+    padding: 0 4px;
+    gap: 3px;
   }
   .emote-bar {
     grid-row: 3;
@@ -5860,18 +5863,18 @@ html[lang="ko"] .route-waypoint {
     padding: 4px 6px;
   }
   .brand {
-    padding: 2px;
+    padding: 1px;
   }
   .brand-icon {
     padding: 2px;
   }
   .presence {
-    gap: 5px;
+    gap: 4px;
     flex-wrap: nowrap;
   }
   .presence-card summary {
-    padding: 0 5px;
-    gap: 4px;
+    padding: 0 4px;
+    gap: 3px;
   }
   #hud-invite-btn {
     min-width: var(--touch-min);
