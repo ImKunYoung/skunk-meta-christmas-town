@@ -2907,9 +2907,13 @@ export function createHudSession(bridge) {
   }
 
   function requestTeleport(payload) {
-    if (!self || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || socket?.readyState !== WebSocket.OPEN) {
+      showToast(t('teleport.rejectedTitle'), t('teleport.offlineDetail'));
+      return false;
+    }
     cancelClickToMove({ clearHover: true });
     socket.send(JSON.stringify({ type: 'teleport', ...payload }));
+    return true;
   }
 
   const loadDistrictMap = createSingleFlightLoader(
@@ -5137,6 +5141,10 @@ export function createHudSession(bridge) {
     chatSubmit.disabled = !enabled;
   }
 
+  function setRespawnEnabled(enabled) {
+    if (settingsRespawnButton) settingsRespawnButton.disabled = !enabled;
+  }
+
   const connectionBannerController = createConnectionBannerController({
     bannerEl: connectionBanner,
     messageEl: connectionMessage,
@@ -5241,6 +5249,7 @@ export function createHudSession(bridge) {
     setActiveRoomId(assignedRoomId);
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
+    setRespawnEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on';
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -5469,6 +5478,7 @@ export function createHudSession(bridge) {
     },
     onStateChange({ state, attempt, maxAttempts, errorKey }) {
       setChatEnabled(state === 'idle');
+      setRespawnEnabled(state === 'idle');
       if (state === 'waiting') {
         showConnectionBanner(
           'reconnecting',
@@ -5517,6 +5527,7 @@ export function createHudSession(bridge) {
     setTouchMode('joystick');
     resumeToken = null;
     setChatEnabled(true);
+    setRespawnEnabled(true);
     cocoAudio.suspend();
     clearVoice();
     clearSpeakerTest();
@@ -6332,8 +6343,9 @@ export function createHudSession(bridge) {
   });
   settingsRespawnButton?.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    overlayManager.close('audio-settings', { reason });
-    requestTeleport({ targetType: 'spawn' });
+    if (requestTeleport({ targetType: 'spawn' })) {
+      overlayManager.close('audio-settings', { reason });
+    }
   });
   navPadClose.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';

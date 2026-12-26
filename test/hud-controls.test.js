@@ -2463,18 +2463,25 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
     'utf8',
   );
 
-  // Settings -> General -> #settings-actions includes #settings-respawn button
+  // HUD SVG symbols define a distinct #icon-respawn glyph
+  assert.match(
+    hudShellSrc,
+    /<symbol id="icon-respawn" viewBox="0 0 24 24">[\s\S]*?<\/symbol>/,
+    'Expected HUD_SVG_SYMBOLS_HTML to define a distinct #icon-respawn symbol',
+  );
+
+  // Settings -> General -> #settings-actions includes #settings-respawn button with #icon-respawn
   const generalPanel = hudShellSrc.match(
     /<div id="settings-panel-general"[\s\S]*?<div id="settings-actions" class="settings-actions">([\s\S]*?)<\/div>\s*<\/div>\s*<div id="settings-panel-audio"/,
   );
   assert.ok(generalPanel, 'Expected #settings-actions inside #settings-panel-general');
   assert.match(
     generalPanel[1],
-    /<button id="settings-respawn"[^>]*class="button-quiet settings-item reflow-btn"[^>]*data-i18n-title="hud\.respawnTitle"[^>]*>[\s\S]*?<use href="#icon-compass"\/>[\s\S]*?data-i18n="hud\.respawn"/,
-    'Expected #settings-respawn button inside #settings-actions with compass icon and i18n hooks',
+    /<button id="settings-respawn"[^>]*class="button-quiet settings-item reflow-btn"[^>]*data-i18n-title="hud\.respawnTitle"[^>]*>[\s\S]*?<use href="#icon-respawn"\/>[\s\S]*?data-i18n="hud\.respawn"/,
+    'Expected #settings-respawn button inside #settings-actions with #icon-respawn icon and i18n hooks',
   );
 
-  // hud-session.js wires #settings-respawn to close audio-settings and request spawn teleport
+  // hud-session.js wires #settings-respawn to disabled reconnect/offline state and guarded spawn teleport
   assert.match(
     hudSessionSrc,
     /const settingsRespawnButton = get\('settings-respawn'\);/,
@@ -2482,8 +2489,33 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
   );
   assert.match(
     hudSessionSrc,
-    /settingsRespawnButton\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?overlayManager\.close\('audio-settings',\s*\{\s*reason\s*\}\);[\s\S]*?requestTeleport\(\{\s*targetType:\s*'spawn'\s*\}\);[\s\S]*?\}\);/,
-    'Expected #settings-respawn click handler to close audio-settings and request spawn teleport',
+    /function setRespawnEnabled\(enabled\)\s*\{\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !enabled;\s*\}/,
+    'Expected setRespawnEnabled helper toggling settingsRespawnButton.disabled',
+  );
+  assert.match(
+    hudSessionSrc,
+    /setChatEnabled\(state === 'idle'\);\s*setRespawnEnabled\(state === 'idle'\);/,
+    'Expected reconnect state changes to disable #settings-respawn while disconnected',
+  );
+  assert.match(
+    hudSessionSrc,
+    /syncRoomUrl\(assignedRoomId\);\s*setChatEnabled\(true\);\s*setRespawnEnabled\(true\);/,
+    'Expected welcome handler to re-enable #settings-respawn after connecting',
+  );
+  assert.match(
+    hudSessionSrc,
+    /resumeToken = null;\s*setChatEnabled\(true\);\s*setRespawnEnabled\(true\);/,
+    'Expected returnToLanding to re-enable #settings-respawn',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function requestTeleport\(payload\)\s*\{\s*if \(!self \|\| socket\?\.readyState !== WebSocket\.OPEN\)\s*\{\s*showToast\(t\('teleport\.rejectedTitle'\),\s*t\('teleport\.offlineDetail'\)\);\s*return false;\s*\}[\s\S]*?return true;\s*\}/,
+    'Expected requestTeleport to show an offline toast and return a boolean',
+  );
+  assert.match(
+    hudSessionSrc,
+    /settingsRespawnButton\?\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if \(requestTeleport\(\{\s*targetType:\s*'spawn'\s*\}\)\)\s*\{\s*overlayManager\.close\('audio-settings',\s*\{\s*reason\s*\}\);\s*\}[\s\S]*?\}\);/,
+    'Expected #settings-respawn click handler to close audio-settings only when requestTeleport sends the packet',
   );
   assert.match(
     hudSessionSrc,
