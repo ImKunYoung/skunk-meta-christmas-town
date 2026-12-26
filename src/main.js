@@ -1019,6 +1019,8 @@ function showNewAudioDeviceToast(
     actionLabel: t('toast.switchAudioAction'),
     actionAriaLabel: t('toast.switchAudioActionAria', { device: deviceLabel }),
     durationMs: 8000,
+    scope: 'session',
+    key: `audio-device:${candidate.input?.deviceId || ''}:${candidate.output?.deviceId || ''}`,
     onAction: async () => {
       const updates = [];
       if (hasInput) {
@@ -1036,7 +1038,9 @@ function showNewAudioDeviceToast(
       await refreshAudioDevices();
       if (!hudSession?.hasSelf()) return;
       if (hasOutput && outputResult?.fellBack) {
-        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'));
+        hudSession.showToast(t('toast.speakerFallbackTitle'), t('hud.speakerFallback'), {
+          scope: 'session',
+        });
         return;
       }
       const appliedInput = Boolean(hasInput && savedMicDeviceId === candidate.input.deviceId);
@@ -1051,6 +1055,7 @@ function showNewAudioDeviceToast(
       hudSession.showToast(
         t('toast.audioSwitchedTitle'),
         t(confirmDetailKey, { device: deviceLabel }),
+        { scope: 'session' },
       );
     },
   });
@@ -1112,7 +1117,7 @@ async function refreshAudioDevices({ fromDeviceChange = false } = {}) {
       detailKey: toastPlan.detailKey,
     });
   } else {
-    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey));
+    hudSession.showToast(t(toastPlan.titleKey), t(toastPlan.detailKey), { scope: 'session' });
   }
 }
 
@@ -1302,7 +1307,9 @@ function initVoiceForConnection(
           hudSession?.setHudMicDeviceValue('');
           void refreshAudioDevices();
           if (hudSession?.hasSelf()) {
-            hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'));
+            hudSession.showToast(t('toast.micFallbackTitle'), t('toast.micFallbackDetail'), {
+              scope: 'session',
+            });
           } else {
             announcer.announcePolite(
               `${t('toast.micFallbackTitle')} — ${t('toast.micFallbackDetail')}`,

@@ -591,13 +591,13 @@ test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #h
   assert.ok(hudStackSection, 'expected #hud-toast-slot immediately after .hud-top in hud-shell.js');
   assert.doesNotMatch(
     hudStackSection[1],
-    /id="event-toast"/,
-    '#event-toast must not remain inside scrollable #hud-stack',
+    /id="(event|interactive)-toast"/,
+    '#event-toast and #interactive-toast must not remain inside scrollable #hud-stack',
   );
   assert.match(
     hudShellJs,
-    /<div id="hud-toast-slot" class="hud-toast-slot">\s*<div id="event-toast" class="event-toast plaque" hidden><\/div>\s*<\/div>/,
-    'expected #event-toast inside #hud-toast-slot',
+    /<div id="hud-toast-slot" class="hud-toast-slot">\s*<div id="interactive-toast" class="event-toast event-toast-interactive plaque" hidden><\/div>\s*<div id="event-toast" class="event-toast plaque" hidden><\/div>\s*<\/div>/,
+    'expected #interactive-toast and #event-toast inside #hud-toast-slot',
   );
   assert.match(
     hudShellCss,
