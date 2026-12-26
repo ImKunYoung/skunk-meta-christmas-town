@@ -92,6 +92,7 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
+import { createOnboardingChecklistController } from './onboarding-checklist.js';
 import {
   clampPhotoZoom,
   formatPhotoZoom,
@@ -550,6 +551,38 @@ export function createHudSession(bridge) {
   const soloWelcomeInvite = get('solo-welcome-invite');
   const soloWelcomeMap = get('solo-welcome-map');
   const soloWelcomeDismiss = get('solo-welcome-dismiss');
+  const onboardingChecklistEl = get('onboarding-checklist');
+  const onboardingTitleEl = get('onboarding-checklist-title');
+  const onboardingProgressEl = get('onboarding-checklist-progress');
+  const onboardingCompleteMsg = get('onboarding-complete-msg');
+  const onboardingHelpBtn = get('onboarding-help-btn');
+  const onboardingDismissBtn = get('onboarding-dismiss-btn');
+  const onboardingStepElements = {
+    move: {
+      item: get('onboarding-step-move'),
+      title: get('onboarding-step-move-title'),
+      hint: get('onboarding-step-move-hint'),
+      iconUse: get('onboarding-step-move-icon'),
+    },
+    map: {
+      item: get('onboarding-step-map'),
+      title: get('onboarding-step-map-title'),
+      hint: get('onboarding-step-map-hint'),
+      iconUse: get('onboarding-step-map-icon'),
+    },
+    communicate: {
+      item: get('onboarding-step-communicate'),
+      title: get('onboarding-step-communicate-title'),
+      hint: get('onboarding-step-communicate-hint'),
+      iconUse: get('onboarding-step-communicate-icon'),
+    },
+    emote: {
+      item: get('onboarding-step-emote'),
+      title: get('onboarding-step-emote-title'),
+      hint: get('onboarding-step-emote-hint'),
+      iconUse: get('onboarding-step-emote-icon'),
+    },
+  };
   const presence = get('presence-count');
   const presenceLabel = get('presence-label');
   const presenceDot = get('presence-dot');
@@ -693,6 +726,7 @@ export function createHudSession(bridge) {
   const settingsPanelDisplay = get('settings-panel-display');
   const settingsRespawnButton = get('settings-respawn');
   const controlsHelpToggle = get('controls-help-toggle');
+  const onboardingReplayToggle = get('onboarding-replay-toggle');
   const micModeSelect = get('mic-mode');
   const micDeviceSelect = get('mic-device');
   const micTestToggle = get('mic-test-toggle');
@@ -2424,6 +2458,7 @@ export function createHudSession(bridge) {
     syncHudMicModeOptionLabel();
     syncTouchPttUI();
     renderMicStatus();
+    onboardingChecklist.setInputMode(coarsePointer.matches);
     if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
   });
 
@@ -3158,6 +3193,25 @@ export function createHudSession(bridge) {
     onRestoreFocus: focusWorld,
   });
 
+  const onboardingChecklist = createOnboardingChecklistController({
+    element: onboardingChecklistEl,
+    titleEl: onboardingTitleEl,
+    progressEl: onboardingProgressEl,
+    completeEl: onboardingCompleteMsg,
+    stepElements: onboardingStepElements,
+    helpButton: onboardingHelpBtn,
+    dismissButton: onboardingDismissBtn,
+    readStorage,
+    writeStorage,
+    t,
+    announcer,
+    isCoarsePointer: () => coarsePointer.matches,
+    isReducedMotion: () =>
+      Boolean(motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
+    doc: document,
+    onRestoreFocus: focusWorld,
+  });
+
   overlayManager.register('presence', {
     element: presenceCard,
     trigger: presenceSummary,
@@ -3260,6 +3314,7 @@ export function createHudSession(bridge) {
     pausesWorldRender: true,
     isOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
     open: (options) => {
+      onboardingChecklist.completeStep('map');
       if (districtMap) {
         districtMap.open(options);
       } else if (self) {
@@ -3322,7 +3377,7 @@ export function createHudSession(bridge) {
   const controlsHelpOverlay = overlayManager.register('controls-help', {
     element: null,
     trigger: audioSettingsSummary,
-    triggers: [audioSettingsSummary, controlsHelpToggle],
+    triggers: [audioSettingsSummary, controlsHelpToggle, onboardingHelpBtn].filter(Boolean),
     pausesWorldRender: true,
     isOpen: isControlsHelpOpen,
     open: ({ tab } = {}) => {
@@ -3347,6 +3402,23 @@ export function createHudSession(bridge) {
   controlsHelpToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('controls-help', { opener: audioSettingsSummary });
+  });
+  onboardingHelpBtn?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    overlayManager.open('controls-help', { opener: onboardingHelpBtn });
+  });
+  onboardingDismissBtn?.addEventListener('click', (event) => {
+    onboardingChecklist.dismiss();
+    releaseHudFocus(event);
+  });
+  onboardingReplayToggle?.addEventListener('click', (event) => {
+    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+    overlayManager.close('audio-settings', { reason });
+    soloBannerController.dismiss();
+    onboardingChecklist.replay();
+    if (reason === 'pointer') {
+      releaseHudFocus(event);
+    }
   });
   document.addEventListener('pointerdown', (event) => {
     if (!self) return;
@@ -5230,12 +5302,14 @@ export function createHudSession(bridge) {
     lastEmote = now;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'emote', emote }));
+    onboardingChecklist.completeStep('emote');
   }
 
   function toggleRaiseHand() {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'raise_hand', raised: !self.handRaised }));
+    onboardingChecklist.completeStep('emote');
   }
 
   function applyHandRaisedState(id, raised) {
@@ -5827,7 +5901,15 @@ export function createHudSession(bridge) {
       window.scrollTo(0, 0);
       updateAudioButton();
       hideConnectionBanner();
-      soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
+      const shownOnboarding = onboardingChecklist.showOnArrival({
+        isReconnect: false,
+        isRoomSwitch: false,
+      });
+      if (shownOnboarding) {
+        soloBannerController.reset();
+      } else {
+        soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
+      }
       hudTitle.focus({ preventScroll: true });
       const savedJoinMuted = getSavedJoinMuted();
       if (!savedJoinMuted) {
@@ -5845,9 +5927,13 @@ export function createHudSession(bridge) {
   }
 
   function showMic(state, message = '', messageKey = null) {
+    const prevState = micState;
     micState = state;
     micMessage = message;
     micMessageKey = messageKey;
+    if ((state === 'on' || state === 'standby') && prevState !== state && self) {
+      onboardingChecklist.completeStep('communicate');
+    }
     if (state === 'on' && mutedSpeechToastActive) {
       dismissToast();
     }
@@ -5980,6 +6066,7 @@ export function createHudSession(bridge) {
     activeSelfEmote = null;
     updateRaiseHandUI();
     soloBannerController.reset();
+    onboardingChecklist.hide();
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
     lastMessage = -Infinity;
     lastEmote = -Infinity;
@@ -6732,6 +6819,7 @@ export function createHudSession(bridge) {
       ? { type: 'chat', text, to: chatTarget.id }
       : { type: 'chat', text, scope: chatScope };
     socket.send(JSON.stringify(payload));
+    onboardingChecklist.completeStep('communicate');
     if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
       const privateZone = getActivePrivateZone();
       showChatStatus(
@@ -7744,6 +7832,9 @@ export function createHudSession(bridge) {
     markLocalActivity({ throttle: true });
     positionDirty = true;
     cocoAudio.stepMovement(moved, place, running);
+    if (moved > 0) {
+      onboardingChecklist.completeStep('move');
+    }
   }
 
   function walk(dt, time) {
@@ -7879,6 +7970,9 @@ export function createHudSession(bridge) {
         markLocalActivity({ throttle: true });
         positionDirty = true;
         cocoAudio.stepMovement(step.moved, place, isRunning);
+        if (step.moved > 0) {
+          onboardingChecklist.completeStep('move');
+        }
         if (!hasManualMove && navInput.pendingWalk) {
           navInput.pendingWalk.remaining -= distance;
           if (navInput.pendingWalk.remaining <= 1e-4) navInput.pendingWalk = null;
@@ -7995,6 +8089,7 @@ export function createHudSession(bridge) {
     refreshHudLocationLocale();
     districtMap?.refreshLocale?.();
     updateHudRoomBadge();
+    onboardingChecklist.refreshLocale();
   }
 
   function refreshHudDistrictLocale() {
