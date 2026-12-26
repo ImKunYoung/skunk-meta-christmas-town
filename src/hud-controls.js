@@ -1,4 +1,9 @@
-import { createTablistController, isFocusableElement, restoreFocusBeforeHide } from './focus.js';
+import {
+  createHoverFocusAutoDismiss,
+  createTablistController,
+  isFocusableElement,
+  restoreFocusBeforeHide,
+} from './focus.js';
 
 const INTERACTIVE_SELECTOR =
   'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
@@ -796,93 +801,44 @@ export function createSoloBannerController({
   clearTimer = clearTimeout,
 } = {}) {
   let dismissed = false;
-  let hovered = false;
-  let focused = false;
-  let timer = null;
-
-  function cancelTimer() {
-    if (timer !== null) {
-      clearTimer(timer);
-      timer = null;
-    }
-  }
-
-  function scheduleAutoDismiss() {
-    cancelTimer();
-    if (!element || element.hidden || dismissed || hovered || focused) return;
-    if (!(autoDismissMs > 0)) return;
-    timer = setTimer(() => {
-      timer = null;
-      if (hovered || focused) return;
+  const autoDismiss = createHoverFocusAutoDismiss({
+    element,
+    doc,
+    fallbackTargets,
+    onRestoreFocus,
+    canSchedule: () => !dismissed,
+    getDelayMs: () => autoDismissMs,
+    onAutoDismiss: () => {
       dismissed = true;
-      hideNow();
-    }, autoDismissMs);
-  }
-
-  function hideNow() {
-    cancelTimer();
-    if (element && !element.hidden) {
-      restoreFocusBeforeHide(element, {
-        doc,
-        candidates: fallbackTargets,
-        fallback: onRestoreFocus,
-      });
-    }
-    if (element) element.hidden = true;
-  }
-
-  const onMouseEnter = () => {
-    hovered = true;
-    cancelTimer();
-  };
-  const onMouseLeave = () => {
-    hovered = false;
-    scheduleAutoDismiss();
-  };
-  const onFocusIn = () => {
-    focused = true;
-    cancelTimer();
-  };
-  const onFocusOut = (event) => {
-    const nextTarget = event?.relatedTarget ?? null;
-    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
-      return;
-    }
-    focused = false;
-    scheduleAutoDismiss();
-  };
-
-  element?.addEventListener?.('mouseenter', onMouseEnter);
-  element?.addEventListener?.('mouseleave', onMouseLeave);
-  element?.addEventListener?.('focusin', onFocusIn);
-  element?.addEventListener?.('focusout', onFocusOut);
+    },
+    setTimer,
+    clearTimer,
+  });
 
   return {
     show({ hasOthers = false, isReconnect = false } = {}) {
       if (!element || isReconnect || hasOthers || dismissed) {
-        hideNow();
+        autoDismiss.hideNow();
         return false;
       }
       element.hidden = false;
-      scheduleAutoDismiss();
+      autoDismiss.schedule();
       return true;
     },
     dismiss() {
       dismissed = true;
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
     syncPresence(otherCount = 0) {
       if (otherCount > 0) {
-        hideNow();
+        autoDismiss.hideNow();
       }
     },
     reset() {
       dismissed = false;
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
     isDismissed() {
       return dismissed;
@@ -891,11 +847,7 @@ export function createSoloBannerController({
       return Boolean(element && !element.hidden);
     },
     destroy() {
-      cancelTimer();
-      element?.removeEventListener?.('mouseenter', onMouseEnter);
-      element?.removeEventListener?.('mouseleave', onMouseLeave);
-      element?.removeEventListener?.('focusin', onFocusIn);
-      element?.removeEventListener?.('focusout', onFocusOut);
+      autoDismiss.destroy();
     },
   };
 }
