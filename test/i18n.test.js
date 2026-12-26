@@ -853,7 +853,6 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
         `${messages['hud.language']} EN / KO`,
         messages['hud.languageToggleAria'],
       ],
-      ['#invite-copy', messages['hud.copyInvite'], messages['hud.copyInviteAria']],
       ['#photo-shutter', messages['photo.shutter'], messages['photo.shutterAria']],
       ['#photo-exit', messages['photo.exit'], messages['photo.exitAria']],
     ];

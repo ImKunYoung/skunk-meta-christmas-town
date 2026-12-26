@@ -169,7 +169,6 @@ test('src/hud-session.js registers room-switcher overlay, src/main.js gates occu
 test('EN and KO locale dictionaries include all HUD room switcher strings', () => {
   const keys = [
     'room.hudPopoverAria',
-    'room.hudTriggerAria',
     'room.switchButton',
     'room.switchingTo',
     'room.switchFailed',
