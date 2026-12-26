@@ -1,3 +1,4 @@
+import { normalizeReactionsMap } from '../shared/chat-reactions.js';
 import { createTablistController } from './focus.js';
 
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
@@ -27,6 +28,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     nearby: 0,
     dm: 0,
   };
+  const entriesById = new Map();
   let activeTab = 'all';
   let seq = 0;
 
@@ -45,8 +47,12 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
       : Number.isFinite(entry.ts)
         ? entry.ts
         : Date.now();
+    const messageId =
+      typeof entry.messageId === 'string' && entry.messageId ? entry.messageId : undefined;
     const stored = {
       ...entry,
+      ...(messageId ? { messageId } : {}),
+      reactions: normalizeReactionsMap(entry.reactions),
       timestamp,
       dm: channel === 'dm',
       scope: channel === 'nearby' ? 'nearby' : 'room',
@@ -55,12 +61,42 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     };
     const bucket = buffers[channel];
     bucket.push(stored);
+    if (messageId) {
+      entriesById.set(messageId, stored);
+    }
     let evicted = false;
     while (bucket.length > maxItems) {
-      bucket.shift();
+      const removed = bucket.shift();
+      if (removed?.messageId && entriesById.get(removed.messageId) === removed) {
+        entriesById.delete(removed.messageId);
+      }
       evicted = true;
     }
     return { channel, entry: stored, evicted };
+  }
+
+  function applyReaction(messageId, reactions) {
+    const entry = typeof messageId === 'string' && messageId ? entriesById.get(messageId) : null;
+    if (!entry) {
+      return {
+        updated: false,
+        entry: null,
+        channel: null,
+        isVisibleInActiveTab: false,
+      };
+    }
+    entry.reactions = normalizeReactionsMap(reactions);
+    return {
+      updated: true,
+      entry,
+      channel: entry.channel,
+      isVisibleInActiveTab: isChannelVisible(entry.channel),
+    };
+  }
+
+  function getMessageById(messageId) {
+    if (typeof messageId !== 'string' || !messageId) return null;
+    return entriesById.get(messageId) ?? null;
   }
 
   function addMessage(entry, { isRemoteLive = false, chatOpen = true } = {}) {
@@ -162,6 +198,7 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
     unread.room = 0;
     unread.nearby = 0;
     unread.dm = 0;
+    entriesById.clear();
     activeTab = 'all';
     seq = 0;
   }
@@ -169,6 +206,8 @@ export function createChatChannelStore({ limit = CHAT_CHANNEL_BUFFER_LIMIT } = {
   return {
     addMessage,
     addHistoryBatch,
+    applyReaction,
+    getMessageById,
     getMessages,
     getActiveTab() {
       return activeTab;
