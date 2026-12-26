@@ -103,50 +103,31 @@ function applyPannerCoords(entry, peer, listenerPose) {
   const peerNorth = hasCoords ? peer.north : listenerPose.north;
   const peerFloor = hasCoords ? peer.floor : listenerPose.floor;
 
-  if (entry.kind === 'hrtf') {
-    const px = peerX;
-    const py = peerFloor;
-    const pz = -peerNorth;
-    if (entry.node.positionX && entry.node.positionY && entry.node.positionZ) {
-      if (!entry.synced) {
-        entry.node.positionX.value = px;
-        entry.node.positionY.value = py;
-        entry.node.positionZ.value = pz;
-        entry.x = px;
-        entry.y = py;
-        entry.z = pz;
-        entry.synced = true;
-      } else {
-        if (px !== entry.x) {
-          entry.node.positionX.value = px;
-          entry.x = px;
-        }
-        if (py !== entry.y) {
-          entry.node.positionY.value = py;
-          entry.y = py;
-        }
-        if (pz !== entry.z) {
-          entry.node.positionZ.value = pz;
-          entry.z = pz;
-        }
-      }
-    }
-    return;
-  }
-  if (entry.kind === 'stereo' && entry.node.pan) {
-    const dx = peerX - listenerPose.x;
-    const dn = peerNorth - listenerPose.north;
-    const horiz = Math.hypot(dx, dn);
-    let pan = 0;
-    if (horiz > 1e-4) {
-      const rightX = Math.cos(listenerPose.yaw);
-      const rightN = -Math.sin(listenerPose.yaw);
-      pan = Math.max(-1, Math.min(1, (dx * rightX + dn * rightN) / horiz));
-    }
-    if (!entry.synced || pan !== entry.pan) {
-      entry.node.pan.value = pan;
-      entry.pan = pan;
+  const px = peerX;
+  const py = peerFloor;
+  const pz = -peerNorth;
+  if (entry.node.positionX && entry.node.positionY && entry.node.positionZ) {
+    if (!entry.synced) {
+      entry.node.positionX.value = px;
+      entry.node.positionY.value = py;
+      entry.node.positionZ.value = pz;
+      entry.x = px;
+      entry.y = py;
+      entry.z = pz;
       entry.synced = true;
+    } else {
+      if (px !== entry.x) {
+        entry.node.positionX.value = px;
+        entry.x = px;
+      }
+      if (py !== entry.y) {
+        entry.node.positionY.value = py;
+        entry.y = py;
+      }
+      if (pz !== entry.z) {
+        entry.node.positionZ.value = pz;
+        entry.z = pz;
+      }
     }
   }
 }
@@ -391,14 +372,7 @@ export function createVoice(
       node.panningModel = 'HRTF';
       node.rolloffFactor = 0;
       node.connect(dest);
-      const entry = { kind: 'hrtf', node, synced: false, x: 0, y: 0, z: 0 };
-      peerPanners.set(id, entry);
-      return entry;
-    }
-    if (typeof context.createStereoPanner === 'function') {
-      const node = context.createStereoPanner();
-      node.connect(dest);
-      const entry = { kind: 'stereo', node, synced: false, pan: 0 };
+      const entry = { node, synced: false, x: 0, y: 0, z: 0 };
       peerPanners.set(id, entry);
       return entry;
     }
