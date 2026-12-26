@@ -28,7 +28,12 @@ import {
   SIT_BODY_DROP,
   SIT_LEG_PITCH,
 } from '../src/character.js';
-import { invalidateNameplateSize, positionNameplate } from '../src/nameplate.js';
+import {
+  beginNameplateFrame,
+  flushNameplateFrame,
+  invalidateNameplateSize,
+  positionNameplate,
+} from '../src/nameplate.js';
 import { createNpcSystem } from '../src/npcs.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
@@ -1210,7 +1215,11 @@ test('cached nameplate dimensions eliminate steady-state layout reads and forced
     assert.equal(visibleNpcLabels, 4, 'expected 4 visible NPC nameplates');
     assert.equal(visibleVisitorLabels, 12, 'expected 12 visible visitor nameplates');
     assert.equal(dom.getLayoutReads(), 32, 'Frame 1 should measure 16 visible labels (32 reads)');
-    assert.equal(dom.getForcedReflows(), 16, 'Frame 1 should trigger 16 initial forced reflows');
+    assert.equal(
+      dom.getForcedReflows(),
+      2,
+      'Frame 1 should trigger 2 batched forced reflows (1 for NPCs, 1 for visitors)',
+    );
 
     // Frames 2..10: camera moves every frame so transforms are actively rewritten,
     // yet cached dimensions must produce 0 layout reads and 0 forced reflows.
@@ -1959,5 +1968,202 @@ test('createCharacterSystem settles idle visitors, skips rig recomputation on st
     );
 
     system.dispose();
+  });
+});
+
+test('batched nameplate projection executes 57 uncached NPCs in 1 forced reflow with strict 3-phase ordering and batches locale re-measures', () => {
+  withMockDom({ offsetWidth: 140, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const npcSys = createNpcSystem(scene, dom.namesContainer);
+    const agents = npcSys.getAgents();
+    assert.equal(agents.length, 57, 'expected 57 NPC agents');
+
+    // Place all 57 NPCs stationary within 15m in front of camera
+    for (let i = 0; i < agents.length; i++) {
+      agents[i].def = { ...agents[i].def, speed: 0 };
+      agents[i].x = (i % 10) * 0.4 - 2;
+      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].floor = 0;
+    }
+
+    // Instrument operation order across all 57 NPC labels to verify strict 3-phase execution
+    const phases = [];
+    for (const a of agents) {
+      const lbl = a.label;
+      const hiddenDesc = Object.getOwnPropertyDescriptor(lbl, 'hidden');
+      const wDesc = Object.getOwnPropertyDescriptor(lbl, 'offsetWidth');
+      const hDesc = Object.getOwnPropertyDescriptor(lbl, 'offsetHeight');
+      const tDesc = Object.getOwnPropertyDescriptor(lbl.style, 'transform');
+
+      Object.defineProperty(lbl, 'hidden', {
+        get: hiddenDesc.get,
+        set(v) {
+          phases.push('hidden');
+          hiddenDesc.set.call(this, v);
+        },
+        configurable: true,
+      });
+      Object.defineProperty(lbl, 'offsetWidth', {
+        get() {
+          phases.push('read');
+          return wDesc.get.call(this);
+        },
+        set: wDesc.set,
+        configurable: true,
+      });
+      Object.defineProperty(lbl, 'offsetHeight', {
+        get() {
+          phases.push('read');
+          return hDesc.get.call(this);
+        },
+        set: hDesc.set,
+        configurable: true,
+      });
+      Object.defineProperty(lbl.style, 'transform', {
+        get: tDesc.get,
+        set(v) {
+          phases.push('transform');
+          tDesc.set.call(this, v);
+        },
+        configurable: true,
+      });
+    }
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 5);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    dom.resetLayoutMetrics();
+    npcSys.update(0.1, 0.016, camera, 1280, 720);
+
+    assert.equal(
+      agents.filter((a) => !a.label.hidden).length,
+      57,
+      'all 57 NPC labels should be visible',
+    );
+    assert.equal(dom.getLayoutReads(), 114, '57 uncached NPCs should perform 114 offset reads');
+    assert.equal(
+      dom.getForcedReflows(),
+      1,
+      '57 uncached NPCs must trigger at most 1 forced synchronous layout',
+    );
+
+    // Verify strict phase ordering: all hidden writes < all reads < all transform writes
+    const lastHidden = phases.lastIndexOf('hidden');
+    const firstRead = phases.indexOf('read');
+    const lastRead = phases.lastIndexOf('read');
+    const firstTransform = phases.indexOf('transform');
+    assert.ok(lastHidden >= 0 && firstRead > lastHidden, 'all hidden writes must precede reads');
+    assert.ok(
+      lastRead >= firstRead && firstTransform > lastRead,
+      'all offset reads must precede transform writes',
+    );
+
+    // Locale switch invalidates all 57 NPC labels -> re-measures in 1 batched forced layout
+    dom.resetLayoutMetrics();
+    npcSys.refreshLocale();
+    for (const a of agents) {
+      a.label.offsetWidth = 170;
+    }
+    npcSys.update(0.2, 0.016, camera, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 114, 'refreshLocale must re-measure all 57 visible NPCs');
+    assert.equal(
+      dom.getForcedReflows(),
+      1,
+      'refreshLocale re-measurement must execute in 1 batched forced layout',
+    );
+  });
+});
+
+test('beginNameplateFrame shares a single batched read pass across 24 remote players, local avatar, and NPCs with synchronized bubbles', () => {
+  withMockDom({ offsetWidth: 130, offsetHeight: 24 }, (dom) => {
+    const scene = new Scene();
+    const npcSys = createNpcSystem(scene, dom.namesContainer);
+    const charSys = createCharacterSystem(scene, dom.namesContainer);
+    const localAvatar = createCharacter(scene, dom.namesContainer, {
+      id: 'local-player',
+      name: 'LocalHero',
+      color: '#22b8cf',
+      x: 0,
+      north: 4,
+      floor: 0,
+      angle: 0,
+    });
+
+    const agents = npcSys.getAgents();
+    for (let i = 0; i < agents.length; i++) {
+      agents[i].def = { ...agents[i].def, speed: 0 };
+      agents[i].x = (i % 10) * 0.4 - 2;
+      agents[i].north = 5 + Math.floor(i / 10) * 0.4;
+      agents[i].floor = 0;
+    }
+
+    for (let i = 0; i < 24; i++) {
+      charSys.add({
+        id: `remote-${i}`,
+        name: `Player ${i}`,
+        color: '#e64980',
+        x: (i % 6) * 0.5 - 1.5,
+        north: 5 + Math.floor(i / 6) * 0.5,
+        floor: 0,
+        angle: 0,
+      });
+    }
+    charSys.showBubble('remote-0', 'Hola!', 'chat');
+    localAvatar.showBubble('Hello!', 'chat');
+
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 1400);
+    camera.position.set(0, 1.64, 5);
+    camera.lookAt(0, 1.64, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    dom.resetLayoutMetrics();
+    beginNameplateFrame();
+    try {
+      npcSys.update(0.1, 0.016, camera, 1280, 720);
+      localAvatar.animate(camera, 1280, 720, 0.016);
+      charSys.animate(camera, 1280, 720, 0.016);
+    } finally {
+      flushNameplateFrame();
+    }
+
+    const totalVisible = 57 + 24 + 1;
+    assert.equal(
+      dom.getLayoutReads(),
+      totalVisible * 2,
+      `expected ${totalVisible * 2} offset reads across NPCs, remote players, and local avatar`,
+    );
+    assert.equal(
+      dom.getForcedReflows(),
+      1,
+      'all 57 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
+    );
+
+    // Chat bubble visibility and transform stay synchronized on the same frame
+    const remote0 = charSys.getActors().get('remote-0');
+    assert.equal(remote0.label.hidden, false);
+    assert.equal(remote0.bubble.hidden, false);
+    assert.ok(remote0.bubble.style.transform.startsWith('translate3d('));
+
+    // Steady-state next frame with camera pan performs 0 layout reads and 0 forced reflows
+    camera.position.set(0.3, 1.64, 5);
+    camera.updateMatrixWorld();
+    dom.resetLayoutMetrics();
+    beginNameplateFrame();
+    try {
+      npcSys.update(0.2, 0.016, camera, 1280, 720);
+      localAvatar.animate(camera, 1280, 720, 0.016);
+      charSys.animate(camera, 1280, 720, 0.016);
+    } finally {
+      flushNameplateFrame();
+    }
+    assert.equal(dom.getLayoutReads(), 0);
+    assert.equal(dom.getForcedReflows(), 0);
+
+    localAvatar.dispose();
+    charSys.dispose();
   });
 });

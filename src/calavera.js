@@ -14,7 +14,7 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three';
-import { positionNameplate } from './nameplate.js';
+import { hideNameplate, positionNameplate } from './nameplate.js';
 
 const DEFAULT_CULL_DIST_SQ = 180 * 180;
 const DEFAULT_BOUND_RADIUS = 2.2;
@@ -445,7 +445,7 @@ export function buildCalaveraRig(coatMaterial, options = {}) {
 export function projectNameplate(label, x, y, z, camera, frameW, frameH, maxDistSq, scratchVec) {
   scratchVec.set(x, y, z);
   if (scratchVec.distanceToSquared(camera.position) >= maxDistSq) {
-    if (!label.hidden) label.hidden = true;
+    hideNameplate(label);
     return false;
   }
   scratchVec.project(camera);
