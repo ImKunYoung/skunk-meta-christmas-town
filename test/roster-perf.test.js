@@ -1322,3 +1322,109 @@ test('src/hud-session.js dirty-checks renderChatScope and reuses single-pass voi
   );
   assert.doesNotMatch(blockFn[1], /renderChatScope\(\)/);
 });
+
+test('applySinglePeerPresenceUpdate updates, preserves on partial packets, and clears custom status fields', () => {
+  const self = {
+    id: 'self',
+    name: 'Miguel',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+  };
+  const peer = {
+    id: 'p1',
+    name: 'Mateo',
+    status: 'active',
+    afk: false,
+    statusText: '',
+    statusEmoji: '',
+  };
+  const others = new Map([[peer.id, peer]]);
+  const rosterRows = new Map([
+    [self.id, { id: self.id }],
+    [peer.id, { id: peer.id }],
+  ]);
+  const worldCalls = [];
+  const world = {
+    setLocalPresence: (p) =>
+      worldCalls.push(['local', p.status, p.afk, p.statusEmoji, p.statusText]),
+    setPresence: (id, s) =>
+      worldCalls.push(['peer', id, s.status, s.afk, s.statusEmoji, s.statusText]),
+  };
+  const patched = [];
+  let pickerCalls = 0;
+
+  assert.equal(
+    applySinglePeerPresenceUpdate({
+      id: 'p1',
+      status: 'busy',
+      afk: false,
+      statusEmoji: '📅',
+      statusText: 'In a meeting',
+      self,
+      others,
+      world,
+      rosterRows,
+      updateStatusPickerUI: () => {
+        pickerCalls += 1;
+      },
+      updateRosterRowPresence: (row, player) =>
+        patched.push([row.id, player.status, player.statusEmoji, player.statusText]),
+    }),
+    true,
+  );
+  assert.equal(peer.statusEmoji, '📅');
+  assert.equal(peer.statusText, 'In a meeting');
+  assert.equal(pickerCalls, 0);
+  assert.deepEqual(worldCalls[0], ['peer', 'p1', 'busy', false, '📅', 'In a meeting']);
+
+  // Omitting statusText/statusEmoji keeps existing custom status intact
+  assert.equal(
+    applySinglePeerPresenceUpdate({
+      id: 'p1',
+      status: 'away',
+      afk: false,
+      self,
+      others,
+      world,
+      rosterRows,
+      updateStatusPickerUI: () => {
+        pickerCalls += 1;
+      },
+      updateRosterRowPresence: (row, player) =>
+        patched.push([row.id, player.status, player.statusEmoji, player.statusText]),
+    }),
+    true,
+  );
+  assert.equal(peer.statusEmoji, '📅');
+  assert.equal(peer.statusText, 'In a meeting');
+
+  // Explicit empty strings clear custom status cleanly
+  assert.equal(
+    applySinglePeerPresenceUpdate({
+      id: 'p1',
+      status: 'away',
+      afk: false,
+      statusEmoji: '',
+      statusText: '',
+      self,
+      others,
+      world,
+      rosterRows,
+      updateStatusPickerUI: () => {
+        pickerCalls += 1;
+      },
+      updateRosterRowPresence: (row, player) =>
+        patched.push([row.id, player.status, player.statusEmoji, player.statusText]),
+    }),
+    true,
+  );
+  assert.equal(peer.statusEmoji, '');
+  assert.equal(peer.statusText, '');
+  assert.deepEqual(patched, [
+    ['p1', 'busy', '📅', 'In a meeting'],
+    ['p1', 'away', '📅', 'In a meeting'],
+    ['p1', 'away', '', ''],
+  ]);
+});

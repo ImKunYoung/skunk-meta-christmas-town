@@ -1,5 +1,11 @@
 import { Color, Euler, Matrix4, MeshStandardMaterial, RingGeometry, Vector3 } from 'three';
-import { normalizePresenceStatus, resolveEffectivePresence } from '../shared/presence.js';
+import {
+  formatCustomStatus,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
+  normalizePresenceStatus,
+  resolveEffectivePresence,
+} from '../shared/presence.js';
 import {
   addPiece,
   boneMat,
@@ -132,12 +138,32 @@ function presenceTagText(effective) {
   return '';
 }
 
-function applyPresenceDataset(label, { status = 'active', afk = false } = {}) {
+function syncLabelSpan(el, text, setTitle = false) {
+  if (!el) return false;
+  let changed = false;
+  if (el.textContent !== text) {
+    el.textContent = text;
+    changed = true;
+  }
+  if (setTitle && el.title !== text) el.title = text;
+  const hidden = !text;
+  if (el.hidden !== hidden) {
+    el.hidden = hidden;
+    changed = true;
+  }
+  return changed;
+}
+
+export function applyPresenceDataset(
+  label,
+  { status = 'active', afk = false, statusText = '', statusEmoji = '' } = {},
+) {
   if (!label.dataset) return;
   const nextStatus = normalizePresenceStatus(status);
   const nextAfk = Boolean(afk);
   const nextEffective = resolveEffectivePresence(nextStatus, nextAfk);
   const nextTagText = presenceTagText(nextEffective);
+  const nextCustomText = formatCustomStatus(statusEmoji, statusText);
   let changed = false;
   if (label.dataset.status !== nextStatus) {
     label.dataset.status = nextStatus;
@@ -151,17 +177,16 @@ function applyPresenceDataset(label, { status = 'active', afk = false } = {}) {
     label.dataset.presence = nextEffective;
     changed = true;
   }
-  const tagEl = label.querySelector?.('.avatar-presence-tag');
-  if (tagEl) {
-    if (tagEl.textContent !== nextTagText) {
-      tagEl.textContent = nextTagText;
-      changed = true;
-    }
-    const nextHidden = !nextTagText;
-    if (tagEl.hidden !== nextHidden) {
-      tagEl.hidden = nextHidden;
-      changed = true;
-    }
+  if ((label.dataset.customStatus ?? '') !== nextCustomText) {
+    if (nextCustomText) label.dataset.customStatus = nextCustomText;
+    else delete label.dataset.customStatus;
+    changed = true;
+  }
+  if (syncLabelSpan(label.querySelector?.('.avatar-presence-tag'), nextTagText)) {
+    changed = true;
+  }
+  if (syncLabelSpan(label.querySelector?.('.avatar-custom-status'), nextCustomText, true)) {
+    changed = true;
   }
   if (changed) invalidateNameplateSize(label);
 }
@@ -226,6 +251,9 @@ function createNameplateLabel(names, player) {
     const presenceTag = document.createElement('span');
     presenceTag.className = 'avatar-presence-tag';
     presenceTag.hidden = true;
+    const customStatus = document.createElement('span');
+    customStatus.className = 'avatar-custom-status';
+    customStatus.hidden = true;
     const quietBadge = document.createElement('span');
     quietBadge.className = 'avatar-quiet-badge';
     quietBadge.hidden = !player.quietMode;
@@ -242,6 +270,7 @@ function createNameplateLabel(names, player) {
       presenceDot,
       nameText,
       presenceTag,
+      customStatus,
       quietBadge,
       handBadge,
       ...createVoiceIconGroup(),
@@ -520,6 +549,8 @@ export function createCharacterSystem(scene, names, options = {}) {
       pace: 0,
       status: normalizePresenceStatus(player.status),
       afk: Boolean(player.afk),
+      statusText: normalizeCustomStatusText(player.statusText),
+      statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
       handRaised: Boolean(player.handRaised),
       activeEmote: null,
       emoteStartAt: 0,
@@ -561,6 +592,12 @@ export function createCharacterSystem(scene, names, options = {}) {
     if (!actor) return;
     actor.status = normalizePresenceStatus(state?.status ?? actor.status);
     actor.afk = Boolean(state?.afk ?? actor.afk);
+    if (state?.statusText !== undefined) {
+      actor.statusText = normalizeCustomStatusText(state.statusText);
+    }
+    if (state?.statusEmoji !== undefined) {
+      actor.statusEmoji = normalizeCustomStatusEmoji(state.statusEmoji);
+    }
     applyPresenceDataset(actor.label, actor);
   }
 
@@ -815,6 +852,8 @@ export function createCharacter(scene, names, player) {
   const presenceState = {
     status: normalizePresenceStatus(player.status),
     afk: Boolean(player.afk),
+    statusText: normalizeCustomStatusText(player.statusText),
+    statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
   };
   function setVoice(state) {
     applyVoiceDataset(label, state);
@@ -822,6 +861,12 @@ export function createCharacter(scene, names, player) {
   function setPresence(state) {
     presenceState.status = normalizePresenceStatus(state?.status ?? presenceState.status);
     presenceState.afk = Boolean(state?.afk ?? presenceState.afk);
+    if (state?.statusText !== undefined) {
+      presenceState.statusText = normalizeCustomStatusText(state.statusText);
+    }
+    if (state?.statusEmoji !== undefined) {
+      presenceState.statusEmoji = normalizeCustomStatusEmoji(state.statusEmoji);
+    }
     applyPresenceDataset(label, presenceState);
   }
   function setQuietMode(enabled) {

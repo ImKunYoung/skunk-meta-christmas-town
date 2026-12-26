@@ -2867,6 +2867,8 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     id: a.welcome.self.id,
     status: 'busy',
     afk: false,
+    statusText: '',
+    statusEmoji: '',
   });
   assert.deepEqual(busyForA, busyForB);
 
@@ -2878,6 +2880,8 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
     id: a.welcome.self.id,
     status: 'busy',
     afk: true,
+    statusText: '',
+    statusEmoji: '',
   });
 
   // New joiners receive the latest status and afk in welcome.players.
@@ -2885,6 +2889,8 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
   const marisolInC = c.welcome.players.find((p) => p.id === a.welcome.self.id);
   assert.equal(marisolInC.status, 'busy');
   assert.equal(marisolInC.afk, true);
+  assert.equal(marisolInC.statusText, '');
+  assert.equal(marisolInC.statusEmoji, '');
 
   // Rate limiting drops rapid status spam beyond the burst allowance.
   const states = ['active', 'away', 'busy', 'active', 'away', 'busy', 'active', 'away'];
@@ -2895,6 +2901,81 @@ test('presence status and AFK sync across room, validate inputs, and rate-limit 
   const received = b.inbox.filter((m) => m.type === 'status' && m.id === c.welcome.self.id);
   assert.ok(received.length >= 1, 'initial status updates should broadcast');
   assert.ok(received.length <= 4, `expected rate limit to cap burst <= 4, got ${received.length}`);
+});
+
+test('custom status text and emoji sanitize, reject invalid emojis, preserve on partial updates, rate-limit, and persist across resume', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  assert.equal(a.welcome.self.statusText, '');
+  assert.equal(a.welcome.self.statusEmoji, '');
+
+  // Unsupported emoji and non-string custom fields are ignored.
+  a.send({ type: 'status', statusEmoji: '🤖', statusText: 'Bot mode' });
+  a.send({ type: 'status', statusText: 12345 });
+  a.send({ type: 'status', statusEmoji: 12345 });
+
+  // Control characters are stripped and length is bounded to 60 characters.
+  const rawText = `  In\u0000\n\ta meeting ${'x'.repeat(70)}`;
+  a.send({ type: 'status', status: 'busy', statusEmoji: '📅', statusText: rawText });
+  const customForB = await b.take('status');
+  const customForA = await a.take('status');
+  assert.equal(customForB.id, a.welcome.self.id);
+  assert.equal(customForB.status, 'busy');
+  assert.equal(customForB.afk, false);
+  assert.equal(customForB.statusEmoji, '📅');
+  assert.equal(customForB.statusText.length, 60);
+  assert.ok(customForB.statusText.startsWith('In a meeting xxx'));
+  assert.deepEqual(customForA, customForB);
+
+  // Clients sending only { status, afk } preserve their existing custom status.
+  a.send({ type: 'status', status: 'away', afk: false });
+  const partialForB = await b.take('status');
+  await a.take('status');
+  assert.equal(partialForB.status, 'away');
+  assert.equal(partialForB.statusEmoji, '📅');
+  assert.equal(partialForB.statusText, customForB.statusText);
+
+  // Reconnecting with a valid resumeToken preserves custom statusText and statusEmoji.
+  const token = a.welcome.resumeToken;
+  const closed = once(a.wire, 'close');
+  a.wire.terminate();
+  await closed;
+  await b.take('leave');
+
+  const resumed = await connect(origin, 'Marisol', undefined, token);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.equal(resumed.welcome.self.status, 'away');
+  assert.equal(resumed.welcome.self.statusEmoji, '📅');
+  assert.equal(resumed.welcome.self.statusText, customForB.statusText);
+
+  const rejoinForB = await b.take('join');
+  assert.equal(rejoinForB.player.statusEmoji, '📅');
+  assert.equal(rejoinForB.player.statusText, customForB.statusText);
+
+  // Sending empty statusText and statusEmoji clears custom status cleanly.
+  resumed.send({ type: 'status', statusText: '', statusEmoji: '' });
+  const clearedForB = await b.take('status');
+  assert.equal(clearedForB.statusText, '');
+  assert.equal(clearedForB.statusEmoji, '');
+  assert.equal(clearedForB.status, 'away');
+
+  // Rapid custom status updates share the status rate limit burst cap (<= 4).
+  const spammer = await connect(origin, 'Elena');
+  for (let i = 0; i < 8; i++) {
+    spammer.send({ type: 'status', statusEmoji: '☕', statusText: `Coffee #${i}` });
+  }
+  await delay(80);
+  const spamReceived = b.inbox.filter(
+    (m) => m.type === 'status' && m.id === spammer.welcome.self.id,
+  );
+  assert.ok(spamReceived.length >= 1, 'initial custom status updates should broadcast');
+  assert.ok(
+    spamReceived.length <= 4,
+    `expected status rate limit to cap custom status burst <= 4, got ${spamReceived.length}`,
+  );
 });
 
 test('reconnecting with a valid resumeToken preserves manual status and resets afk to false', async (t) => {

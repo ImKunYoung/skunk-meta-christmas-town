@@ -2,14 +2,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
+  CUSTOM_STATUS_EMOJIS,
+  CUSTOM_STATUS_PRESETS,
+  CUSTOM_STATUS_TEXT_MAX,
+  formatCustomStatus,
   HIDDEN_AFK_MS,
   IDLE_AFK_MS,
+  isValidCustomStatusEmoji,
   isValidPresenceStatus,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
   normalizePresenceStatus,
   PRESENCE_STATUSES,
   resolveEffectivePresence,
 } from '../shared/presence.js';
 import { createAnnouncer } from '../src/announcer.js';
+import { applyPresenceDataset } from '../src/character.js';
 import { t } from '../src/i18n.js';
 import {
   createAfkTracker,
@@ -439,4 +447,104 @@ test('syncPresenceBadge renders aria-hidden visual text and .sr-only status with
     assert.equal(badge.textContent, '');
     assert.equal(badge.childNodes.length, 0);
   }
+});
+
+test('shared/presence normalizes custom status text, strips control chars, bounds length, and validates emojis/presets', () => {
+  assert.equal(CUSTOM_STATUS_TEXT_MAX, 60);
+  assert.ok(CUSTOM_STATUS_EMOJIS.includes('📅'));
+  assert.ok(CUSTOM_STATUS_EMOJIS.includes('🎯'));
+  assert.ok(CUSTOM_STATUS_EMOJIS.includes('☕'));
+  assert.ok(CUSTOM_STATUS_PRESETS.length >= 3);
+
+  for (const preset of CUSTOM_STATUS_PRESETS) {
+    assert.equal(isValidCustomStatusEmoji(preset.emoji), true);
+    assert.equal(isValidPresenceStatus(preset.status), true);
+    assert.ok(t(preset.labelKey, null, 'en').length > 0);
+    assert.ok(t(preset.labelKey, null, 'ko').length > 0);
+  }
+
+  assert.equal(normalizeCustomStatusText('  In a meeting  '), 'In a meeting');
+  assert.equal(normalizeCustomStatusText('Hello\u0000\u0007\n\tworld\u200B!'), 'Hello world !');
+  assert.equal(normalizeCustomStatusText('   \n\r\t  '), '');
+  assert.equal(normalizeCustomStatusText(null), '');
+  assert.equal(normalizeCustomStatusText(42), '');
+
+  const longText = 'x'.repeat(85);
+  assert.equal(normalizeCustomStatusText(longText).length, CUSTOM_STATUS_TEXT_MAX);
+
+  // Surrogate pair right at the 60-code-unit boundary must not produce a lone high surrogate
+  const boundaryEmoji = `${'a'.repeat(59)}🎉`;
+  const normalizedBoundary = normalizeCustomStatusText(boundaryEmoji);
+  assert.equal(normalizedBoundary, 'a'.repeat(59));
+
+  assert.equal(isValidCustomStatusEmoji('☕'), true);
+  assert.equal(isValidCustomStatusEmoji(' ☕ '), true);
+  assert.equal(isValidCustomStatusEmoji('🤖'), false);
+  assert.equal(isValidCustomStatusEmoji(''), false);
+  assert.equal(isValidCustomStatusEmoji(null), false);
+
+  assert.equal(normalizeCustomStatusEmoji('☕'), '☕');
+  assert.equal(normalizeCustomStatusEmoji('🤖'), '');
+  assert.equal(normalizeCustomStatusEmoji(123), '');
+
+  assert.equal(formatCustomStatus('☕', 'Coffee break'), '☕ Coffee break');
+  assert.equal(formatCustomStatus('☕', ''), '☕');
+  assert.equal(formatCustomStatus('', 'Focusing'), 'Focusing');
+  assert.equal(formatCustomStatus('🤖', '  Deep work  '), 'Deep work');
+  assert.equal(formatCustomStatus('', ''), '');
+});
+
+test('hud-shell renders custom status emoji selector, 60-char input, clear button, and quick presets', () => {
+  const html = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  assert.match(html, /id="custom-status-emoji"/);
+  assert.match(html, /id="custom-status-input"[^>]*maxlength="60"/);
+  assert.match(html, /id="custom-status-clear"/);
+  assert.match(html, /id="custom-status-presets"/);
+  for (const preset of CUSTOM_STATUS_PRESETS) {
+    assert.match(
+      html,
+      new RegExp(`data-preset-id="${preset.id}"`),
+      `expected preset button for ${preset.id}`,
+    );
+  }
+});
+
+test('applyPresenceDataset updates .avatar-custom-status on 3D avatar nameplates and clears cleanly', () => {
+  const tagEl = { textContent: '', hidden: true };
+  const customEl = { textContent: '', title: '', hidden: true };
+  const label = {
+    dataset: {},
+    querySelector(selector) {
+      if (selector === '.avatar-presence-tag') return tagEl;
+      if (selector === '.avatar-custom-status') return customEl;
+      return null;
+    },
+  };
+
+  applyPresenceDataset(label, {
+    status: 'busy',
+    afk: false,
+    statusEmoji: '📅',
+    statusText: '  In a\tmeeting  ',
+  });
+  assert.equal(label.dataset.presence, 'busy');
+  assert.equal(label.dataset.customStatus, '📅 In a meeting');
+  assert.equal(tagEl.hidden, false);
+  assert.equal(customEl.hidden, false);
+  assert.equal(customEl.textContent, '📅 In a meeting');
+  assert.equal(customEl.title, '📅 In a meeting');
+
+  // Clearing custom status hides .avatar-custom-status and removes dataset.customStatus
+  applyPresenceDataset(label, {
+    status: 'active',
+    afk: false,
+    statusEmoji: '',
+    statusText: '',
+  });
+  assert.equal(label.dataset.presence, 'active');
+  assert.equal(label.dataset.customStatus, undefined);
+  assert.equal(tagEl.hidden, true);
+  assert.equal(customEl.hidden, true);
+  assert.equal(customEl.textContent, '');
+  assert.equal(customEl.title, '');
 });

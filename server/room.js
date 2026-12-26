@@ -12,7 +12,14 @@ import {
   spawns,
   spots,
 } from '../shared/navigation.js';
-import { isValidPresenceStatus, normalizePresenceStatus } from '../shared/presence.js';
+import {
+  CUSTOM_STATUS_TEXT_MAX,
+  isValidCustomStatusEmoji,
+  isValidPresenceStatus,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
+  normalizePresenceStatus,
+} from '../shared/presence.js';
 import {
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -589,6 +596,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         angle: peer.player.angle,
         sitting: Boolean(peer.player.sitting),
         status: normalizePresenceStatus(peer.player.status),
+        statusText: normalizeCustomStatusText(peer.player.statusText),
+        statusEmoji: normalizeCustomStatusEmoji(peer.player.statusEmoji),
         ridingVehicleId: peer.riding?.vehicle?.id ?? null,
         quietMode: Boolean(peer.player.quietMode),
         handRaised: Boolean(peer.player.handRaised),
@@ -726,6 +735,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let playerId;
       let color;
       let status = 'active';
+      let statusText = '';
+      let statusEmoji = '';
       let quietMode = false;
       let handRaised = false;
       const blockedIds = new Set();
@@ -736,6 +747,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         playerId = existing.every((p) => p.id !== record.id) ? record.id : randomUUID();
         color = record.color || pickVisitorColor(existing);
         status = normalizePresenceStatus(record.status);
+        statusText = normalizeCustomStatusText(record.statusText);
+        statusEmoji = normalizeCustomStatusEmoji(record.statusEmoji);
         quietMode = Boolean(record.quietMode);
         handRaised = Boolean(record.handRaised);
         if (Array.isArray(record.blockedIds)) {
@@ -765,6 +778,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
         speaking: false,
         status,
         afk: false,
+        statusText,
+        statusEmoji,
         quietMode,
         handRaised,
       };
@@ -1520,20 +1535,47 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (message.type === 'status') {
         const hasStatus = Object.hasOwn(message, 'status') && message.status !== undefined;
         const hasAfk = Object.hasOwn(message, 'afk') && message.afk !== undefined;
-        if (!hasStatus && !hasAfk) return;
+        const hasStatusText =
+          Object.hasOwn(message, 'statusText') && message.statusText !== undefined;
+        const hasStatusEmoji =
+          Object.hasOwn(message, 'statusEmoji') && message.statusEmoji !== undefined;
+        if (!hasStatus && !hasAfk && !hasStatusText && !hasStatusEmoji) return;
         if (hasStatus && !isValidPresenceStatus(message.status)) return;
         if (hasAfk && typeof message.afk !== 'boolean') return;
+        if (hasStatusText && typeof message.statusText !== 'string') return;
+        if (hasStatusEmoji) {
+          if (typeof message.statusEmoji !== 'string') return;
+          const trimmedEmoji = message.statusEmoji.trim();
+          if (trimmedEmoji !== '' && !isValidCustomStatusEmoji(trimmedEmoji)) return;
+        }
         const nextStatus = hasStatus ? message.status : peer.player.status;
         const nextAfk = hasAfk ? message.afk : peer.player.afk;
-        if (peer.player.status === nextStatus && peer.player.afk === nextAfk) return;
+        const nextStatusText = hasStatusText
+          ? text(normalizeCustomStatusText(message.statusText), CUSTOM_STATUS_TEXT_MAX)
+          : peer.player.statusText;
+        const nextStatusEmoji = hasStatusEmoji
+          ? normalizeCustomStatusEmoji(message.statusEmoji)
+          : peer.player.statusEmoji;
+        if (
+          peer.player.status === nextStatus &&
+          peer.player.afk === nextAfk &&
+          peer.player.statusText === nextStatusText &&
+          peer.player.statusEmoji === nextStatusEmoji
+        ) {
+          return;
+        }
         if (!consumeToken(peer.rateLimits.status)) return;
         peer.player.status = nextStatus;
         peer.player.afk = nextAfk;
+        peer.player.statusText = nextStatusText;
+        peer.player.statusEmoji = nextStatusEmoji;
         broadcast({
           type: 'status',
           id: peer.player.id,
           status: peer.player.status,
           afk: peer.player.afk,
+          statusText: peer.player.statusText,
+          statusEmoji: peer.player.statusEmoji,
         });
       }
     }

@@ -13,7 +13,11 @@ import {
   walks,
 } from '../shared/navigation.js';
 import {
+  CUSTOM_STATUS_PRESETS,
+  formatCustomStatus,
   isValidPresenceStatus,
+  normalizeCustomStatusEmoji,
+  normalizeCustomStatusText,
   normalizePresenceStatus,
   projectVisitorAvailability,
   resolveEffectivePresence,
@@ -544,6 +548,16 @@ export function createHudSession(bridge) {
   const statusPickerButtons = statusPicker
     ? Array.from(statusPicker.querySelectorAll('[data-status]'))
     : [];
+  const customStatusEmoji = get('custom-status-emoji');
+  const customStatusInput = get('custom-status-input');
+  const customStatusClear = get('custom-status-clear');
+  const customStatusPresets = get('custom-status-presets');
+  const customStatusPresetButtons = customStatusPresets
+    ? Array.from(customStatusPresets.querySelectorAll('[data-preset-id]'))
+    : [];
+  const customStatusPresetById = new Map(
+    CUSTOM_STATUS_PRESETS.map((preset) => [preset.id, preset]),
+  );
   const locationLabel = get('location');
   const mapToggle = get('map-toggle');
   let districtMapModal = null;
@@ -3327,6 +3341,8 @@ export function createHudSession(bridge) {
   function updateStatusPickerUI() {
     const status = normalizePresenceStatus(self?.status);
     const afk = Boolean(self?.afk);
+    const statusText = normalizeCustomStatusText(self?.statusText);
+    const statusEmoji = normalizeCustomStatusEmoji(self?.statusEmoji);
     const effective = resolveEffectivePresence(status, afk);
     const label = presenceLabelFor(effective);
     syncPresenceSummary(
@@ -3342,12 +3358,45 @@ export function createHudSession(bridge) {
       btn.setAttribute('aria-pressed', String(active));
       btn.classList.toggle('is-active', active);
     }
+    if (customStatusEmoji && customStatusEmoji.value !== statusEmoji) {
+      customStatusEmoji.value = statusEmoji;
+    }
+    if (
+      customStatusInput &&
+      document.activeElement !== customStatusInput &&
+      customStatusInput.value !== statusText
+    ) {
+      customStatusInput.value = statusText;
+    }
+    if (customStatusClear) {
+      const hasDraft = Boolean(
+        statusEmoji || statusText || normalizeCustomStatusText(customStatusInput?.value ?? ''),
+      );
+      customStatusClear.hidden = !hasDraft;
+    }
+    for (const btn of customStatusPresetButtons) {
+      const preset = customStatusPresetById.get(btn.dataset.presetId);
+      const presetText = preset ? t(preset.labelKey) : '';
+      const active = Boolean(preset && statusEmoji === preset.emoji && statusText === presetText);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('is-active', active);
+    }
   }
 
   function updateRosterRowPresence(row, player) {
     const effective = resolveEffectivePresence(player.status, player.afk);
     row.item.dataset.presence = effective;
     if (row.dot) row.dot.dataset.presence = effective;
+    if (row.customStatusEl) {
+      const customText = formatCustomStatus(player.statusEmoji, player.statusText);
+      row.customStatusEl.hidden = !customText;
+      if (row.customStatusEl.textContent !== customText) {
+        row.customStatusEl.textContent = customText;
+      }
+      if (row.customStatusEl.title !== customText) {
+        row.customStatusEl.title = customText;
+      }
+    }
     if (!row.presenceBadge) return;
     const label = effective === 'active' ? '' : presenceLabelFor(effective);
     syncPresenceBadge(
@@ -3614,10 +3663,13 @@ export function createHudSession(bridge) {
       blockedBadge.hidden = true;
       nameRow.append(blockedBadge);
     }
+    const customStatusEl = document.createElement('span');
+    customStatusEl.className = 'roster-custom-status';
+    customStatusEl.hidden = true;
     const areaEl = document.createElement('span');
     areaEl.className = 'roster-district';
     areaEl.textContent = areaFor(player, own);
-    info.append(nameRow, areaEl);
+    info.append(nameRow, customStatusEl, areaEl);
     btn.append(dot, info);
     btn.addEventListener('click', () => {
       overlayManager.open('district-map', {
@@ -3808,6 +3860,7 @@ export function createHudSession(bridge) {
       dot,
       nameEl,
       presenceBadge,
+      customStatusEl,
       areaEl,
       voiceBadge,
       rangeBadge,
@@ -4216,11 +4269,13 @@ export function createHudSession(bridge) {
     }
   }
 
-  function applyPresenceState(id, status, afk) {
+  function applyPresenceState(id, status, afk, statusText, statusEmoji) {
     applySinglePeerPresenceUpdate({
       id,
       status,
       afk,
+      statusText,
+      statusEmoji,
       self,
       others,
       world,
@@ -4231,20 +4286,49 @@ export function createHudSession(bridge) {
     });
   }
 
-  function sendPresenceStatus(nextStatus, nextAfk) {
+  let customStatusDebounceTimer = null;
+
+  function clearCustomStatusDebounce() {
+    if (customStatusDebounceTimer !== null) {
+      clearTimeout(customStatusDebounceTimer);
+      customStatusDebounceTimer = null;
+    }
+  }
+
+  function sendPresenceStatus(nextStatus, nextAfk, { statusText, statusEmoji } = {}) {
     if (!self) return;
     const status = normalizePresenceStatus(nextStatus);
     const afk = Boolean(nextAfk);
-    const changed = self.status !== status || Boolean(self.afk) !== afk;
+    const prevStatusText = normalizeCustomStatusText(self.statusText);
+    const prevStatusEmoji = normalizeCustomStatusEmoji(self.statusEmoji);
+    const nextStatusText =
+      statusText !== undefined ? normalizeCustomStatusText(statusText) : prevStatusText;
+    const nextStatusEmoji =
+      statusEmoji !== undefined ? normalizeCustomStatusEmoji(statusEmoji) : prevStatusEmoji;
+    const changed =
+      self.status !== status ||
+      Boolean(self.afk) !== afk ||
+      prevStatusText !== nextStatusText ||
+      prevStatusEmoji !== nextStatusEmoji;
     self.status = status;
     self.afk = afk;
+    self.statusText = nextStatusText;
+    self.statusEmoji = nextStatusEmoji;
     world.setLocalPresence(self);
     updateStatusPickerUI();
     const row = rosterRows.get(self.id);
     if (row) updateRosterRowPresence(row, self);
     if (districtMap?.isOpen()) districtMap.syncVisitors();
     if (changed && socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'status', status, afk }));
+      socket.send(
+        JSON.stringify({
+          type: 'status',
+          status,
+          afk,
+          statusText: nextStatusText,
+          statusEmoji: nextStatusEmoji,
+        }),
+      );
     }
   }
 
@@ -5094,6 +5178,7 @@ export function createHudSession(bridge) {
   }
 
   function resetSessionState({ preserveCameraMode = false } = {}) {
+    clearCustomStatusDebounce();
     others.clear();
     invalidateMentionNamesCache();
     cancelClickToMove({ clearHover: true });
@@ -5139,6 +5224,8 @@ export function createHudSession(bridge) {
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on';
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
+    const preservedStatusText = isRoomSwitch ? normalizeCustomStatusText(self?.statusText) : '';
+    const preservedStatusEmoji = isRoomSwitch ? normalizeCustomStatusEmoji(self?.statusEmoji) : '';
     if (isReconnect || isRoomSwitch) {
       resetSessionState({ preserveCameraMode: true });
       if (
@@ -5174,6 +5261,12 @@ export function createHudSession(bridge) {
       ...packet.self,
       status: isRoomSwitch ? preservedStatus : normalizePresenceStatus(packet.self?.status),
       afk: isRoomSwitch ? false : Boolean(packet.self?.afk),
+      statusText: isRoomSwitch
+        ? preservedStatusText
+        : normalizeCustomStatusText(packet.self?.statusText),
+      statusEmoji: isRoomSwitch
+        ? preservedStatusEmoji
+        : normalizeCustomStatusEmoji(packet.self?.statusEmoji),
       sitting: Boolean(packet.self?.sitting),
       handRaised: Boolean(packet.self?.handRaised),
     };
@@ -5200,6 +5293,15 @@ export function createHudSession(bridge) {
       if (preservedStatus !== 'active') {
         socket.send(JSON.stringify({ type: 'status', status: preservedStatus, afk: false }));
       }
+      if (preservedStatusText || preservedStatusEmoji) {
+        socket.send(
+          JSON.stringify({
+            type: 'status',
+            statusText: preservedStatusText,
+            statusEmoji: preservedStatusEmoji,
+          }),
+        );
+      }
     }
     getVoice()?.setQuietMode?.(quietMode);
     getVoice()?.setBlockedPeers?.(blockedPeers);
@@ -5225,6 +5327,8 @@ export function createHudSession(bridge) {
     for (const player of packet.players) {
       const normalizedPlayer = {
         ...player,
+        statusText: normalizeCustomStatusText(player.statusText),
+        statusEmoji: normalizeCustomStatusEmoji(player.statusEmoji),
         sitting: Boolean(player.sitting),
         handRaised: Boolean(player.handRaised),
       };
@@ -5571,6 +5675,8 @@ export function createHudSession(bridge) {
         case 'join': {
           const joinedPlayer = {
             ...packet.player,
+            statusText: normalizeCustomStatusText(packet.player.statusText),
+            statusEmoji: normalizeCustomStatusEmoji(packet.player.statusEmoji),
             sitting: Boolean(packet.player.sitting),
             handRaised: Boolean(packet.player.handRaised),
           };
@@ -5630,7 +5736,13 @@ export function createHudSession(bridge) {
           applyVoiceState(packet.id, packet.mic, packet.speaking);
           break;
         case 'status':
-          applyPresenceState(packet.id, packet.status, packet.afk);
+          applyPresenceState(
+            packet.id,
+            packet.status,
+            packet.afk,
+            packet.statusText,
+            packet.statusEmoji,
+          );
           break;
         case 'quiet_mode':
           applyQuietState(packet.id, packet.enabled);
@@ -6497,6 +6609,89 @@ export function createHudSession(bridge) {
     markLocalActivity();
     sendPresenceStatus(nextStatus, false);
     announcePresenceStatus(nextStatus);
+  });
+
+  customStatusEmoji?.addEventListener('change', () => {
+    if (!self) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    sendPresenceStatus(self.status, false, {
+      statusEmoji: customStatusEmoji.value,
+      statusText: customStatusInput ? customStatusInput.value : self.statusText,
+    });
+  });
+
+  customStatusInput?.addEventListener('focus', () => {
+    clearInput();
+  });
+
+  customStatusInput?.addEventListener('input', () => {
+    if (!self) return;
+    markLocalActivity();
+    if (customStatusClear) {
+      const hasDraft = Boolean(
+        normalizeCustomStatusEmoji(customStatusEmoji?.value ?? self.statusEmoji) ||
+          normalizeCustomStatusText(customStatusInput.value),
+      );
+      customStatusClear.hidden = !hasDraft;
+    }
+    clearCustomStatusDebounce();
+    customStatusDebounceTimer = setTimeout(() => {
+      customStatusDebounceTimer = null;
+      if (!self) return;
+      sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+    }, 350);
+  });
+
+  customStatusInput?.addEventListener('blur', () => {
+    if (!self) return;
+    clearCustomStatusDebounce();
+    sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+  });
+
+  customStatusInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      clearCustomStatusDebounce();
+      if (self) {
+        sendPresenceStatus(self.status, false, { statusText: customStatusInput.value });
+      }
+      customStatusInput.blur();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      customStatusInput.blur();
+    }
+  });
+
+  customStatusClear?.addEventListener('click', () => {
+    if (!self) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    if (customStatusInput) customStatusInput.value = '';
+    if (customStatusEmoji) customStatusEmoji.value = '';
+    sendPresenceStatus(self.status, false, { statusText: '', statusEmoji: '' });
+  });
+
+  customStatusPresets?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-preset-id]');
+    if (!btn || !self) return;
+    const preset = customStatusPresetById.get(btn.dataset.presetId);
+    if (!preset) return;
+    markLocalActivity();
+    clearCustomStatusDebounce();
+    const presetText = t(preset.labelKey);
+    if (customStatusInput) customStatusInput.value = presetText;
+    if (customStatusEmoji) customStatusEmoji.value = preset.emoji;
+    const prevEffective = resolveEffectivePresence(self.status, self.afk);
+    sendPresenceStatus(preset.status, false, {
+      statusText: presetText,
+      statusEmoji: preset.emoji,
+    });
+    const nextEffective = resolveEffectivePresence(self.status, self.afk);
+    if (nextEffective !== prevEffective) {
+      announcePresenceStatus(nextEffective);
+    }
   });
 
   window.addEventListener('pointerdown', () => markLocalActivity(), { passive: true });
