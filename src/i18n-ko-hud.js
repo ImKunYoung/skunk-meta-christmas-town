@@ -665,6 +665,31 @@ export const MESSAGES_KO_HUD = {
   'visitorCard.openNameplateAria': '{name} 방문자 작업 열기',
   'visitorCard.openedAnnounce': '{name} 방문자 작업을 열었습니다',
   'visitorCard.closedAnnounce': '방문자 작업을 닫았습니다',
+  'hud.onboardingReplay': '빠른 시작 가이드',
+  'onboarding.regionAria': '빠른 시작 체크리스트',
+  'onboarding.title': '빠른 시작 체크리스트',
+  'onboarding.progress': '{done} / {total} 완료',
+  'onboarding.controlsHelp': '조작 및 단축키',
+  'onboarding.dismiss': '닫기',
+  'onboarding.stepMoveTitle': '주변 둘러보기',
+  'onboarding.stepMoveDesktop': 'WASD 키 또는 바닥 클릭으로 이동',
+  'onboarding.stepMoveTouch': '조이스틱 드래그 또는 바닥 탭으로 이동',
+  'onboarding.stepMapTitle': '도시 지도 열기',
+  'onboarding.stepMapDesktop': 'M 키 또는 지도 버튼 클릭',
+  'onboarding.stepMapTouch': '지도 카드 또는 확대 버튼 탭',
+  'onboarding.stepCommunicateTitle': '채팅 또는 음성 사용',
+  'onboarding.stepCommunicateDesktop': '광장 채팅을 보내거나 V 키로 마이크 켜기',
+  'onboarding.stepCommunicateTouch': '채팅을 열어 인사하거나 마이크 탭',
+  'onboarding.stepEmoteTitle': '감정표현 보내기',
+  'onboarding.stepEmoteDesktop': '1–5 키 또는 아래 감정표현 버튼 클릭',
+  'onboarding.stepEmoteTouch': '아래 감정표현 또는 손 들기 탭',
+  'onboarding.stepDoneAnnounce': '완료: {step} ({total}개 중 {done}개)',
+  'onboarding.completeMessage': '준비 완료! 도시를 자유롭게 탐험해 보세요.',
+  'onboarding.completeAnnounce':
+    '빠른 시작 체크리스트를 모두 완료했습니다. 도시를 자유롭게 탐험해 보세요.',
+  'onboarding.dismissedAnnounce':
+    '빠른 시작 체크리스트를 닫았습니다. 설정에서 언제든 다시 열 수 있습니다.',
+  'onboarding.replayedAnnounce': '빠른 시작 체크리스트를 처음부터 다시 열었습니다.',
 };
 
 export default MESSAGES_KO_HUD;
