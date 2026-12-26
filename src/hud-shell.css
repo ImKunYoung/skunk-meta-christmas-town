@@ -3606,6 +3606,14 @@ html[lang="ko"] .route-waypoint {
     padding: 8px 8px;
     gap: 4px;
   }
+  .connection-quality {
+    padding: 7px 6px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+  .connection-quality-tier {
+    display: none;
+  }
   #hud-invite-label,
   #audio-label,
   #voice-label,
@@ -3852,14 +3860,6 @@ html[lang="ko"] .route-waypoint {
   .presence-card summary {
     padding-inline: 6px;
     gap: 3px;
-  }
-  .connection-quality {
-    padding: 7px 6px;
-    gap: 4px;
-    font-size: 10.5px;
-  }
-  .connection-quality-tier {
-    display: none;
   }
   .connection-quality-rtt {
     display: none;
@@ -4870,6 +4870,7 @@ html[lang="ko"] .route-waypoint {
   .presence {
     flex-wrap: nowrap;
   }
+  #connection-quality,
   #hud-invite-btn,
   #audio-toggle,
   #hud-room-switcher:not([open]) {
