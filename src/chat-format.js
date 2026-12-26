@@ -1,3 +1,8 @@
+import {
+  getChatReactionLabelKey,
+  QUICK_REACTION_EMOJIS,
+  summarizeVisibleReactions,
+} from '../shared/chat-reactions.js';
 import { parseInviteSearch } from '../shared/invite.js';
 import { parseRoomSearch } from '../shared/rooms.js';
 
@@ -206,8 +211,111 @@ export function resolveChatLandmarkWarp(
   return { spotId: invite.spotId };
 }
 
+function resolveEmojiLabel(emoji, t) {
+  const labelKey = getChatReactionLabelKey(emoji);
+  if (!labelKey || typeof t !== 'function') return emoji;
+  const localized = t(labelKey);
+  return localized && localized !== labelKey ? localized : emoji;
+}
+
+function findDirectChildByClass(parent, className) {
+  if (!parent?.children) return null;
+  for (let i = 0; i < parent.children.length; i += 1) {
+    const child = parent.children[i];
+    const classes = (child?.className || '').split(/\s+/).filter(Boolean);
+    if (classes.includes(className)) return child;
+  }
+  return null;
+}
+
+function isPressedAttr(el) {
+  if (typeof el?.getAttribute === 'function') {
+    return el.getAttribute('aria-pressed') === 'true';
+  }
+  return el?.attributes?.['aria-pressed'] === 'true';
+}
+
+export function syncChatLineReactions(line, reactions, ctx = {}) {
+  const messageId = line?.dataset?.messageId ?? '';
+  if (!messageId) return;
+  const { selfId = '', blockedPeers = null, t, onReact, doc = document } = ctx;
+  const summary = summarizeVisibleReactions(reactions, { selfId, blockedPeers });
+  const selfReactedSet = new Set();
+  for (const item of summary) {
+    if (item.selfReacted) selfReactedSet.add(item.emoji);
+  }
+
+  const reactBar = findDirectChildByClass(line, 'chat-react-bar');
+  if (reactBar?.children) {
+    for (const btn of reactBar.children) {
+      const emoji = btn.dataset?.reactEmoji ?? '';
+      if (!emoji) continue;
+      const active = selfReactedSet.has(emoji);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.className = active ? 'chat-react-btn target-min is-self' : 'chat-react-btn target-min';
+      const emojiLabel = resolveEmojiLabel(emoji, t);
+      btn.setAttribute(
+        'aria-label',
+        typeof t === 'function'
+          ? t(active ? 'chat.reactRemoveAria' : 'chat.reactAddAria', { emoji: emojiLabel })
+          : emoji,
+      );
+    }
+  }
+
+  let pillsEl = findDirectChildByClass(line, 'chat-reactions');
+  if (!pillsEl) {
+    pillsEl = doc.createElement('div');
+    pillsEl.className = 'chat-reactions';
+    line.append(pillsEl);
+  }
+  pillsEl.replaceChildren();
+  if (summary.length === 0) {
+    pillsEl.hidden = true;
+    return;
+  }
+  pillsEl.hidden = false;
+  for (const { emoji, count, selfReacted } of summary) {
+    const pill = doc.createElement('button');
+    pill.type = 'button';
+    pill.className = selfReacted
+      ? 'chat-reaction-pill target-min is-self'
+      : 'chat-reaction-pill target-min';
+    pill.dataset.reactEmoji = emoji;
+    pill.dataset.reactCount = String(count);
+    pill.setAttribute('aria-pressed', String(selfReacted));
+    const emojiLabel = resolveEmojiLabel(emoji, t);
+    pill.setAttribute(
+      'aria-label',
+      typeof t === 'function'
+        ? t(selfReacted ? 'chat.reactPillActiveAria' : 'chat.reactPillAria', {
+            emoji: emojiLabel,
+            count,
+          })
+        : `${emoji} ${count}`,
+    );
+
+    const emojiSpan = doc.createElement('span');
+    emojiSpan.className = 'chat-reaction-emoji';
+    emojiSpan.setAttribute('aria-hidden', 'true');
+    emojiSpan.append(doc.createTextNode(emoji));
+
+    const countSpan = doc.createElement('span');
+    countSpan.className = 'chat-reaction-count';
+    countSpan.append(doc.createTextNode(String(count)));
+
+    pill.append(emojiSpan, countSpan);
+    pill.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      onReact?.(messageId, emoji);
+    });
+    pillsEl.append(pill);
+  }
+}
+
 export function populateChatLine(line, payload, ctx) {
   const {
+    messageId,
     id,
     name,
     color,
@@ -217,6 +325,7 @@ export function populateChatLine(line, payload, ctx) {
     to,
     toName,
     scope = 'room',
+    reactions = null,
     isRemoteLive = false,
   } = payload;
   const {
@@ -230,6 +339,7 @@ export function populateChatLine(line, payload, ctx) {
     onReply,
     onReplyUnavailable,
     onFeedback,
+    onReact,
     doc = document,
   } = ctx;
 
@@ -238,6 +348,11 @@ export function populateChatLine(line, payload, ctx) {
   delete line.dataset.dm;
   delete line.dataset.to;
   delete line.dataset.scope;
+  if (typeof messageId === 'string' && messageId) {
+    line.dataset.messageId = messageId;
+  } else {
+    delete line.dataset.messageId;
+  }
   line.dataset.channel = dm ? 'dm' : scope === 'nearby' ? 'nearby' : 'room';
 
   const timeEl = doc.createElement('time');
@@ -326,6 +441,35 @@ export function populateChatLine(line, payload, ctx) {
     line.append(contentContainer, replyBtn);
   }
 
+  if (typeof messageId === 'string' && messageId) {
+    const reactBar = doc.createElement('div');
+    reactBar.className = 'chat-react-bar';
+    reactBar.setAttribute('role', 'group');
+    reactBar.setAttribute(
+      'aria-label',
+      typeof t === 'function' ? t('chat.reactBarAria') : 'Quick reactions',
+    );
+    for (const emoji of QUICK_REACTION_EMOJIS) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chat-react-btn target-min';
+      btn.dataset.reactEmoji = emoji;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.append(doc.createTextNode(emoji));
+      btn.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        if (event?.detail > 0) btn.blur?.();
+        onReact?.(messageId, emoji);
+      });
+      reactBar.append(btn);
+    }
+    const pillsEl = doc.createElement('div');
+    pillsEl.className = 'chat-reactions';
+    pillsEl.hidden = true;
+    line.append(reactBar, pillsEl);
+    syncChatLineReactions(line, reactions, ctx);
+  }
+
   if (isRemoteLive) onFeedback?.(formatted.hasSelfMention);
   return formatted;
 }
@@ -367,6 +511,31 @@ export function refreshChatLogLocale(chatLog, { t, formatChatTime, locale }) {
   for (const authorBtn of chatLog.querySelectorAll('.chat-author-btn')) {
     const peerName = authorBtn.dataset.dmSenderName ?? '';
     authorBtn.setAttribute('aria-label', t('chat.replyAria', { name: peerName }));
+  }
+  for (const reactBar of chatLog.querySelectorAll('.chat-react-bar')) {
+    reactBar.setAttribute('aria-label', t('chat.reactBarAria'));
+  }
+  for (const reactBtn of chatLog.querySelectorAll('.chat-react-btn')) {
+    const emoji = reactBtn.dataset.reactEmoji ?? '';
+    const emojiLabel = resolveEmojiLabel(emoji, t);
+    const active = isPressedAttr(reactBtn);
+    reactBtn.setAttribute(
+      'aria-label',
+      t(active ? 'chat.reactRemoveAria' : 'chat.reactAddAria', { emoji: emojiLabel }),
+    );
+  }
+  for (const pill of chatLog.querySelectorAll('.chat-reaction-pill')) {
+    const emoji = pill.dataset.reactEmoji ?? '';
+    const count = Number(pill.dataset.reactCount ?? 0);
+    const emojiLabel = resolveEmojiLabel(emoji, t);
+    const active = isPressedAttr(pill);
+    pill.setAttribute(
+      'aria-label',
+      t(active ? 'chat.reactPillActiveAria' : 'chat.reactPillAria', {
+        emoji: emojiLabel,
+        count,
+      }),
+    );
   }
 }
 
