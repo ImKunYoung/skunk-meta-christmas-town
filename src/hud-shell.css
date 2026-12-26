@@ -187,6 +187,106 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.active-speaker-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(560px, 100%);
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #170f27eb;
+  border: 1px solid #45dfa466;
+  box-shadow:
+    0 6px 20px #0b061fb0,
+    0 0 12px #45dfa42b;
+  color: var(--cream);
+  pointer-events: auto;
+}
+.active-speaker-pill[hidden] {
+  display: none;
+}
+.active-speaker-chip,
+.active-speaker-overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #45dfa455;
+  background: #221638;
+  color: #f4ecff;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    transform 0.12s;
+}
+.active-speaker-chip:hover,
+.active-speaker-overflow:hover {
+  background: #30204d;
+  border-color: #45dfa4cc;
+  color: #fff6e5;
+}
+.active-speaker-chip:active,
+.active-speaker-overflow:active {
+  transform: scale(0.97);
+}
+.active-speaker-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--avatar-color, #f6ba70);
+  box-shadow: 0 0 6px var(--avatar-color, #f6ba70);
+}
+.active-speaker-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #45dfa4;
+  animation: active-speaker-wave 1.15s ease-in-out infinite;
+}
+.active-speaker-name {
+  min-width: 0;
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.active-speaker-overflow {
+  padding: 3px 9px;
+  border-color: var(--edge);
+  background: #271a40;
+  color: #ffda98;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@keyframes active-speaker-wave {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scaleY(0.84);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .active-speaker-icon {
+    animation: none;
+  }
+}
+#roster:focus:not(:focus-visible) {
+  outline: none;
+}
 .meeting-slide-reader {
   display: flex;
   flex-direction: column;
@@ -2883,6 +2983,8 @@ html[lang="ko"] .onboarding-checklist {
   list-style: none;
   scrollbar-width: thin;
 }
+#meeting-slide-body:focus-visible,
+#hud-stack:focus-visible,
 #chat-log:focus-visible {
   outline: 2px solid #ffcf87;
   outline-offset: -2px;
@@ -3498,9 +3600,21 @@ html[lang="ko"] .onboarding-checklist {
   flex: none;
   color: #ffc32d;
 }
-.event-toast-action {
+.event-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   flex: none;
-  padding: 5px 12px;
+}
+.event-toast-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 6px 12px;
   border-radius: 8px;
   background: #f59e0b;
   border: 1px solid #ffd57a;
@@ -3517,6 +3631,34 @@ html[lang="ko"] .onboarding-checklist {
   background: #ffbe42;
 }
 .event-toast-action:active {
+  transform: scale(0.96);
+}
+.event-toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #140e20cc;
+  border: 1px solid #f6ba7088;
+  color: var(--cream);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.12s;
+}
+.event-toast-dismiss:hover {
+  background: #2c1b42;
+  border-color: #ffd57a;
+}
+.event-toast-dismiss:active {
   transform: scale(0.96);
 }
 .prompt-stack {
@@ -3957,9 +4099,7 @@ html[lang="ko"] .route-waypoint {
     gap: 4px;
     font-size: 10.5px;
   }
-  .connection-quality-tier {
-    display: none;
-  }
+  .connection-quality-tier,
   #hud-invite-label,
   #audio-label,
   #voice-label,
@@ -4007,6 +4147,20 @@ html[lang="ko"] .route-waypoint {
     gap: 6px;
     font-size: 11px;
     max-width: 100%;
+  }
+  .active-speaker-pill {
+    padding: 3px 5px;
+    gap: 4px;
+    max-width: 100%;
+  }
+  .active-speaker-chip,
+  .active-speaker-overflow {
+    font-size: 11.5px;
+    padding: 3px 8px 3px 7px;
+    gap: 5px;
+  }
+  .active-speaker-name {
+    max-width: 120px;
   }
   .meeting-slide-reader {
     width: min(342px, calc(100vw - 24px));
@@ -4200,7 +4354,8 @@ html[lang="ko"] .route-waypoint {
   }
   .brand-icon + div,
   #presence-label,
-  #hud-invite-label {
+  #hud-invite-label,
+  .connection-quality-rtt {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -4237,9 +4392,6 @@ html[lang="ko"] .route-waypoint {
   .presence-card summary {
     padding-inline: 6px;
     gap: 3px;
-  }
-  .connection-quality-rtt {
-    display: none;
   }
   #hud-invite-btn {
     padding: 8px 7px;
@@ -4319,6 +4471,15 @@ html[lang="ko"] .route-waypoint {
   }
 }
 @media (pointer: coarse) {
+  .active-speaker-chip,
+  .active-speaker-overflow {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 6px 12px 6px 10px;
+  }
+  .active-speaker-overflow {
+    padding: 6px 11px;
+  }
   #hud-room-slug-input,
   #hud-room-slug-apply {
     min-width: var(--touch-min);
@@ -4431,6 +4592,8 @@ html[lang="ko"] .route-waypoint {
   .wayfinding-btn,
   .mic-retry,
   .mic-dismiss,
+  .event-toast-action,
+  .event-toast-dismiss,
   .connection-retry,
   .connection-return,
   #spot-action,
@@ -4438,10 +4601,16 @@ html[lang="ko"] .route-waypoint {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
   }
+  .event-toast-action,
+  .event-toast-dismiss {
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
   .meeting-slide-controls,
   .roster-solo-actions,
   .solo-welcome-actions,
   .mic-recovery-actions,
+  .event-toast-actions,
   .connection-actions {
     gap: var(--touch-gap);
   }

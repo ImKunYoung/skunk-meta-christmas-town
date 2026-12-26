@@ -21,7 +21,12 @@ import {
   projectNameplate,
 } from './calavera.js';
 import { t } from './i18n-core.js';
-import { invalidateNameplateSize } from './nameplate.js';
+import {
+  beginNameplateFrame,
+  flushNameplateFrame,
+  hideNameplate,
+  invalidateNameplateSize,
+} from './nameplate.js';
 import { applyVoiceDataset, createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 
 const ring = new RingGeometry(0.31, 0.343, 32);
@@ -243,6 +248,8 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
     label.setAttribute?.('aria-haspopup', 'dialog');
     label.setAttribute?.('aria-expanded', 'false');
     label.setAttribute?.('aria-label', t('visitorCard.openNameplateAria', { name: player.name }));
+  } else {
+    label.setAttribute?.('aria-hidden', 'true');
   }
   label.className = 'avatar-name';
   if (label.dataset) {
@@ -348,6 +355,7 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
   if (!state.bubble) {
     const el = document.createElement('div');
     el.className = 'avatar-bubble';
+    el.setAttribute?.('aria-hidden', 'true');
     el.style.setProperty('--avatar-color', color);
     el.hidden = true;
     names.append(el);
@@ -695,124 +703,127 @@ export function createCharacterSystem(scene, names, options = {}) {
     }
 
     batcher.beginFrame(camera);
+    beginNameplateFrame();
 
-    const now = performance.now();
-    const follow = 1 - Math.exp(-dt * 17);
-    const turnFollow = 1 - Math.exp(-dt * 16);
-    const paceFollow = 1 - Math.exp(-dt * 13);
-    const sitFollow = 1 - Math.exp(-dt * 10);
-    const generation = batcher.generation;
-    let visibleIndex = 0;
+    try {
+      const now = performance.now();
+      const follow = 1 - Math.exp(-dt * 17);
+      const turnFollow = 1 - Math.exp(-dt * 16);
+      const paceFollow = 1 - Math.exp(-dt * 13);
+      const sitFollow = 1 - Math.exp(-dt * 10);
+      const generation = batcher.generation;
+      let visibleIndex = 0;
 
-    for (const actor of actors.values()) {
-      // Always interpolate position, heading, pace, stride, sitting blend, and emote decay even when culled
-      stepAvatarMotion(
-        actor,
-        dt,
-        now,
-        follow,
-        turnFollow,
-        paceFollow,
-        sitFollow,
-        reducedMotion,
-        emoteScratch,
-      );
+      for (const actor of actors.values()) {
+        // Always interpolate position, heading, pace, stride, sitting blend, and emote decay even when culled
+        stepAvatarMotion(
+          actor,
+          dt,
+          now,
+          follow,
+          turnFollow,
+          paceFollow,
+          sitFollow,
+          reducedMotion,
+          emoteScratch,
+        );
 
-      // Squared-distance (180m) + frustum culling
-      if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
-        actor.packedIndex = -1;
-        if (!actor.label.hidden) {
-          actor.label.hidden = true;
-        }
-        updateBubbleState(actor, false, now, frameWidth, frameHeight, projected);
-        continue;
-      }
-
-      const canSkipPack =
-        actor.packedIndex === visibleIndex &&
-        actor.packedGeneration === generation &&
-        actor.pace === 0 &&
-        actor.packedPace === 0 &&
-        actor.activeEmote === null &&
-        actor.packedEmote === null &&
-        actor.x === actor.packedX &&
-        actor.y === actor.packedY &&
-        actor.z === actor.packedZ &&
-        actor.rotY === actor.packedRotY &&
-        actor.sitBlend === actor.packedSitBlend &&
-        actor.handRaised === actor.packedHandRaised;
-
-      if (canSkipPack) {
-        batcher.advanceUnit();
-      } else {
-        computeAvatarPose(actor, emoteScratch, poseScratch);
-
-        // SLOT_ROOT: floor root matrix (position + yaw)
-        const rootMat = slotMats[SLOT_ROOT];
-        rootMat.makeRotationY(actor.rotY);
-        rootMat.setPosition(actor.x, actor.y, actor.z);
-
-        // SLOT_BODY: root * translate(0, bodyY, 0) * rotateZ(bodyTilt)
-        tmpLocalMat.makeRotationZ(poseScratch.bodyTilt);
-        tmpLocalMat.setPosition(0, poseScratch.bodyY, 0);
-        const bodyMat = slotMats[SLOT_BODY];
-        bodyMat.multiplyMatrices(rootMat, tmpLocalMat);
-
-        // Compose 4 limb world matrices (side = -1 left, +1 right)
-        for (let li = 0; li < 2; li++) {
-          const side = li === 0 ? -1 : 1;
-
-          // Leg world matrix
-          tmpLocalMat.makeRotationX(poseScratch.legX[li]);
-          tmpLocalMat.setPosition(
-            side * CALAVERA_LEG_PIVOT.x,
-            CALAVERA_LEG_PIVOT.y,
-            CALAVERA_LEG_PIVOT.z,
-          );
-          slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
-
-          // Arm world matrix
-          tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
-          tmpLocalMat.makeRotationFromEuler(tmpEuler);
-          tmpLocalMat.setPosition(
-            side * CALAVERA_ARM_PIVOT.x,
-            CALAVERA_ARM_PIVOT.y,
-            CALAVERA_ARM_PIVOT.z,
-          );
-          slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+        // Squared-distance (180m) + frustum culling
+        if (!batcher.isVisible(actor.x, actor.y, actor.z)) {
+          actor.packedIndex = -1;
+          hideNameplate(actor.label);
+          updateBubbleState(actor, false, now, frameWidth, frameHeight, projected);
+          continue;
         }
 
-        // Pack active pieces contiguously into each InstancedMesh bucket
-        batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
+        const canSkipPack =
+          actor.packedIndex === visibleIndex &&
+          actor.packedGeneration === generation &&
+          actor.pace === 0 &&
+          actor.packedPace === 0 &&
+          actor.activeEmote === null &&
+          actor.packedEmote === null &&
+          actor.x === actor.packedX &&
+          actor.y === actor.packedY &&
+          actor.z === actor.packedZ &&
+          actor.rotY === actor.packedRotY &&
+          actor.sitBlend === actor.packedSitBlend &&
+          actor.handRaised === actor.packedHandRaised;
 
-        actor.packedIndex = visibleIndex;
-        actor.packedGeneration = generation;
-        actor.packedX = actor.x;
-        actor.packedY = actor.y;
-        actor.packedZ = actor.z;
-        actor.packedRotY = actor.rotY;
-        actor.packedSitBlend = actor.sitBlend;
-        actor.packedHandRaised = actor.handRaised;
-        actor.packedPace = actor.pace;
-        actor.packedEmote = actor.activeEmote;
+        if (canSkipPack) {
+          batcher.advanceUnit();
+        } else {
+          computeAvatarPose(actor, emoteScratch, poseScratch);
+
+          // SLOT_ROOT: floor root matrix (position + yaw)
+          const rootMat = slotMats[SLOT_ROOT];
+          rootMat.makeRotationY(actor.rotY);
+          rootMat.setPosition(actor.x, actor.y, actor.z);
+
+          // SLOT_BODY: root * translate(0, bodyY, 0) * rotateZ(bodyTilt)
+          tmpLocalMat.makeRotationZ(poseScratch.bodyTilt);
+          tmpLocalMat.setPosition(0, poseScratch.bodyY, 0);
+          const bodyMat = slotMats[SLOT_BODY];
+          bodyMat.multiplyMatrices(rootMat, tmpLocalMat);
+
+          // Compose 4 limb world matrices (side = -1 left, +1 right)
+          for (let li = 0; li < 2; li++) {
+            const side = li === 0 ? -1 : 1;
+
+            // Leg world matrix
+            tmpLocalMat.makeRotationX(poseScratch.legX[li]);
+            tmpLocalMat.setPosition(
+              side * CALAVERA_LEG_PIVOT.x,
+              CALAVERA_LEG_PIVOT.y,
+              CALAVERA_LEG_PIVOT.z,
+            );
+            slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
+
+            // Arm world matrix
+            tmpEuler.set(poseScratch.armX[li], 0, poseScratch.armZ[li], 'XYZ');
+            tmpLocalMat.makeRotationFromEuler(tmpEuler);
+            tmpLocalMat.setPosition(
+              side * CALAVERA_ARM_PIVOT.x,
+              CALAVERA_ARM_PIVOT.y,
+              CALAVERA_ARM_PIVOT.z,
+            );
+            slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+          }
+
+          // Pack active pieces contiguously into each InstancedMesh bucket
+          batcher.packPieces(avatarPieces, slotMats, actor.coatColor);
+
+          actor.packedIndex = visibleIndex;
+          actor.packedGeneration = generation;
+          actor.packedX = actor.x;
+          actor.packedY = actor.y;
+          actor.packedZ = actor.z;
+          actor.packedRotY = actor.rotY;
+          actor.packedSitBlend = actor.sitBlend;
+          actor.packedHandRaised = actor.handRaised;
+          actor.packedPace = actor.pace;
+          actor.packedEmote = actor.activeEmote;
+        }
+
+        visibleIndex += 1;
+
+        // Dirty-checked nameplate and chat/emote bubble projection
+        const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend;
+        const labelVisible = projectNameplate(
+          actor.label,
+          actor.x,
+          labelY,
+          actor.z,
+          camera,
+          frameWidth,
+          frameHeight,
+          LABEL_DIST_SQ,
+          projected,
+        );
+        updateBubbleState(actor, labelVisible, now, frameWidth, frameHeight, projected);
       }
-
-      visibleIndex += 1;
-
-      // Dirty-checked nameplate and chat/emote bubble projection
-      const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend;
-      const labelVisible = projectNameplate(
-        actor.label,
-        actor.x,
-        labelY,
-        actor.z,
-        camera,
-        frameWidth,
-        frameHeight,
-        LABEL_DIST_SQ,
-        projected,
-      );
-      updateBubbleState(actor, labelVisible, now, frameWidth, frameHeight, projected);
+    } finally {
+      flushNameplateFrame();
     }
 
     // Finalize bucket counts and GPU dirty flags
@@ -945,7 +956,7 @@ export function createCharacter(scene, names, player) {
     nameplateEnabled = Boolean(showNameplate);
     root.visible = meshVisible;
     if (!meshVisible || !nameplateEnabled) {
-      if (!label.hidden) label.hidden = true;
+      hideNameplate(label);
     }
     if (!meshVisible && bubbleState.bubble && !bubbleState.bubbleHidden) {
       bubbleState.bubbleHidden = true;
@@ -1015,7 +1026,7 @@ export function createCharacter(scene, names, player) {
       }
 
       if (!meshVisible) {
-        if (!label.hidden) label.hidden = true;
+        hideNameplate(label);
         updateBubbleState(bubbleState, false, now, frameWidth, frameHeight, projected);
         return;
       }
@@ -1035,7 +1046,7 @@ export function createCharacter(scene, names, player) {
           projected,
         );
       } else {
-        if (!label.hidden) label.hidden = true;
+        hideNameplate(label);
         const cdx = root.position.x - camera.position.x;
         const cdy = labelY - camera.position.y;
         const cdz = root.position.z - camera.position.z;

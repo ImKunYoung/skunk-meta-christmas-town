@@ -321,3 +321,14 @@ test('createCityServer starts cleanly even if dist directory does not exist yet'
   const res = await request(server.http.address().port, '/');
   assert.equal(res.status, 404);
 });
+
+test('index.html exposes #names container without aria-hidden="true"', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const match = html.match(/<div\b[^>]*\bid=["']names["'][^>]*>/i);
+  assert.ok(match, 'expected <div id="names"> in index.html');
+  assert.doesNotMatch(
+    match[0],
+    /\baria-hidden=["']true["']/i,
+    '#names must not set aria-hidden="true" so remote visitor nameplate buttons stay accessible',
+  );
+});

@@ -26,23 +26,21 @@ export function applyVoiceDataset(element, { mic = false, speaking = false, mute
   const nextMuted = Boolean(muted);
   const nextSpeaking = Boolean(nextMic && speaking && !nextMuted);
   if (element?.dataset) {
+    const prevHasIconSlot = element.dataset.mic === 'true' || element.dataset.muted === 'true';
+    const nextHasIconSlot = nextMic || nextMuted;
     const micStr = String(nextMic);
     const mutedStr = String(nextMuted);
     const speakingStr = String(nextSpeaking);
-    let changed = false;
     if (element.dataset.mic !== micStr) {
       element.dataset.mic = micStr;
-      changed = true;
     }
     if (element.dataset.muted !== mutedStr) {
       element.dataset.muted = mutedStr;
-      changed = true;
     }
     if (element.dataset.speaking !== speakingStr) {
       element.dataset.speaking = speakingStr;
-      changed = true;
     }
-    if (changed) invalidateNameplateSize(element);
+    if (prevHasIconSlot !== nextHasIconSlot) invalidateNameplateSize(element);
   }
   return { mic: nextMic, speaking: nextSpeaking, muted: nextMuted };
 }

@@ -23,6 +23,7 @@ import {
 import { districtOf, groupByDistrict, nearestTransitPlatform, spotCategory } from './journal.js';
 import { buildMapGeometry, getTransitLabelLayout, renderBaseMapPaths } from './map-geometry.js';
 import { createRemotePinCoalescer } from './minimap.js';
+import { formatMinimapWaypointLabel } from './navigation-helpers.js';
 import { syncPresenceBadge } from './presence.js';
 import {
   matchesEventSearch,
@@ -33,7 +34,6 @@ import {
   resolveJournalEmptyKey,
 } from './search.js';
 import { createSearchFieldController } from './search-field.js';
-import { formatMinimapWaypointLabel } from './wayfinding.js';
 
 export function isLiveRegionElement(el) {
   if (!el) return false;

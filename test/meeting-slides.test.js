@@ -834,3 +834,429 @@ test('hud-shell.js exposes #meeting-slide-reader region with disclosure and slid
   assert.match(hudShell, /id="meeting-slide-next"/);
   assert.match(hudShell, /<ul id="meeting-slide-bullets"/);
 });
+
+test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> node identity on steady-state sync', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  let domWrites = 0;
+  let createElementCalls = 0;
+  let replaceChildrenCalls = 0;
+
+  function createTrackedTextEl() {
+    let text = '';
+    let isHidden = false;
+    return {
+      get textContent() {
+        return text;
+      },
+      set textContent(value) {
+        domWrites += 1;
+        text = value;
+      },
+      get hidden() {
+        return isHidden;
+      },
+      set hidden(value) {
+        domWrites += 1;
+        isHidden = value;
+      },
+    };
+  }
+
+  const attrs = new Map();
+  const listChildren = [];
+  let readerHidden = true;
+  const datasetBacking = {};
+  const readerDataset = new Proxy(datasetBacking, {
+    set(target, prop, value) {
+      domWrites += 1;
+      target[prop] = value;
+      return true;
+    },
+    deleteProperty(target, prop) {
+      domWrites += 1;
+      return delete target[prop];
+    },
+  });
+  let bodyHidden = true;
+  let bulletsText = '';
+
+  const dom = {
+    readerEl: {
+      get hidden() {
+        return readerHidden;
+      },
+      set hidden(value) {
+        domWrites += 1;
+        readerHidden = value;
+      },
+      dataset: readerDataset,
+    },
+    toggleEl: {
+      setAttribute(name, value) {
+        domWrites += 1;
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+    },
+    bodyEl: {
+      get hidden() {
+        return bodyHidden;
+      },
+      set hidden(value) {
+        domWrites += 1;
+        bodyHidden = value;
+      },
+    },
+    counterEl: createTrackedTextEl(),
+    summaryTitleEl: createTrackedTextEl(),
+    titleEl: createTrackedTextEl(),
+    subtitleEl: createTrackedTextEl(),
+    bulletsEl: {
+      ownerDocument: {
+        createElement(tag) {
+          createElementCalls += 1;
+          return { tagName: tag.toUpperCase(), textContent: '' };
+        },
+      },
+      children: listChildren,
+      get textContent() {
+        return bulletsText;
+      },
+      set textContent(value) {
+        domWrites += 1;
+        bulletsText = value;
+      },
+      replaceChildren(...nodes) {
+        replaceChildrenCalls += 1;
+        domWrites += 1;
+        listChildren.splice(0, listChildren.length, ...nodes);
+      },
+    },
+    footerEl: createTrackedTextEl(),
+  };
+
+  let activeSlide = {
+    spotId: 'meeting-consejo',
+    index: 0,
+    total: 4,
+    title: 'CITY OVERVIEW',
+    subtitle: 'Land of the Dead Masterplan',
+    bullets: ['500m illuminated city', 'Winding alleys & benches', 'Plaza central', 'Vista norte'],
+    footer: 'SLIDE 1 / 4',
+  };
+
+  setLocale('en');
+  const controller = createPrivateZoneHudController({
+    slideReaderEl: dom.readerEl,
+    slideToggleEl: dom.toggleEl,
+    slideBodyEl: dom.bodyEl,
+    slideCounterEl: dom.counterEl,
+    slideSummaryTitleEl: dom.summaryTitleEl,
+    slideTitleEl: dom.titleEl,
+    slideSubtitleEl: dom.subtitleEl,
+    slideBulletsEl: dom.bulletsEl,
+    slideFooterEl: dom.footerEl,
+    getSlide: (spotId) => (spotId === 'meeting-consejo' ? activeSlide : null),
+    t,
+    localizeSpot,
+  });
+
+  // Initial open-area sync renders once; subsequent 180 steady-state open-area ticks perform 0 mutations.
+  const openPos = { x: 0, north: 74, floor: 0.9 };
+  controller.sync(openPos);
+  domWrites = 0;
+  createElementCalls = 0;
+  replaceChildrenCalls = 0;
+  for (let i = 0; i < 180; i += 1) {
+    const res = controller.sync({ x: openPos.x + (i % 4) * 0.1, north: openPos.north, floor: 0.9 });
+    assert.equal(res.changed, false);
+  }
+  assert.equal(domWrites, 0);
+  assert.equal(createElementCalls, 0);
+  assert.equal(replaceChildrenCalls, 0);
+
+  // Entering meeting-consejo renders the slide once and creates the 4 bullet <li> nodes.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(dom.bulletsEl.children.length, 4);
+  assert.equal(createElementCalls, 4);
+  assert.equal(replaceChildrenCalls, 1);
+  const initialBulletNodes = [...dom.bulletsEl.children];
+
+  // 180 steady-state movement ticks inside meeting-consejo perform 0 mutations and keep the exact <li> nodes.
+  domWrites = 0;
+  createElementCalls = 0;
+  replaceChildrenCalls = 0;
+  for (let i = 0; i < 180; i += 1) {
+    const res = controller.sync({
+      x: consejo.x + ((i % 7) - 3) * 0.25,
+      north: consejo.north,
+      floor: consejo.floor,
+    });
+    assert.equal(res.changed, false);
+  }
+  assert.equal(domWrites, 0, 'steady-state sync inside meeting-consejo must perform 0 DOM writes');
+  assert.equal(
+    createElementCalls,
+    0,
+    'steady-state sync inside meeting-consejo must allocate 0 <li> nodes',
+  );
+  assert.equal(
+    replaceChildrenCalls,
+    0,
+    'steady-state sync inside meeting-consejo must perform 0 replaceChildren calls',
+  );
+  assert.equal(dom.bulletsEl.children.length, initialBulletNodes.length);
+  for (let i = 0; i < initialBulletNodes.length; i += 1) {
+    assert.strictEqual(
+      dom.bulletsEl.children[i],
+      initialBulletNodes[i],
+      'existing <li> node reference must be preserved across unchanged sync ticks',
+    );
+  }
+
+  // Explicit syncSlide still updates slide content and replaces <li> nodes when slide changes.
+  activeSlide = {
+    spotId: 'meeting-consejo',
+    index: 1,
+    total: 4,
+    title: 'TRANVÍA OPERATIONS',
+    subtitle: 'Live Trolley Routes',
+    bullets: ['Trolley Loop', 'Cable Car 1'],
+    footer: 'SLIDE 2 / 4',
+  };
+  controller.syncSlide('meeting-consejo', activeSlide);
+  assert.equal(dom.titleEl.textContent, 'TRANVÍA OPERATIONS');
+  assert.equal(createElementCalls, 2);
+  assert.equal(replaceChildrenCalls, 1);
+  assert.deepEqual(
+    dom.bulletsEl.children.map((li) => li.textContent),
+    ['Trolley Loop', 'Cable Car 1'],
+  );
+});
+
+test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack keyboard-focusable scrollable regions', async () => {
+  const [hudShell, hudCss] = await Promise.all([
+    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-shell.css', import.meta.url), 'utf8'),
+  ]);
+
+  const slideBodyTag = hudShell.match(/<div\b[^>]*id="meeting-slide-body"[^>]*>/);
+  assert.ok(slideBodyTag, 'Expected #meeting-slide-body in src/hud-shell.js');
+  assert.match(slideBodyTag[0], /\btabindex="0"/);
+  assert.match(slideBodyTag[0], /\brole="region"/);
+  assert.match(slideBodyTag[0], /\baria-label="Slide transcript"/);
+  assert.match(slideBodyTag[0], /\bdata-i18n-aria-label="meeting\.readerLabel"/);
+
+  const hudStackTag = hudShell.match(/<div\b[^>]*id="hud-stack"[^>]*>/);
+  assert.ok(hudStackTag, 'Expected #hud-stack in src/hud-shell.js');
+  assert.match(hudStackTag[0], /\bclass="[^"]*\bhud-stack\b[^"]*"/);
+  assert.match(hudStackTag[0], /\brole="region"/);
+  assert.match(hudStackTag[0], /\baria-label="Status notices"/);
+  assert.match(hudStackTag[0], /\bdata-i18n-aria-label="hud\.stackAria"/);
+  assert.doesNotMatch(
+    hudStackTag[0],
+    /\btabindex=/,
+    '#hud-stack tabindex should be managed conditionally when overflowing',
+  );
+
+  assert.match(
+    hudCss,
+    /#meeting-slide-body:focus-visible,\s*#hud-stack:focus-visible,\s*#chat-log:focus-visible\s*\{[^}]*outline:\s*2px solid #ffcf87;[^}]*outline-offset:\s*-2px;/,
+    'Expected shared :focus-visible outline rule for #chat-log, #meeting-slide-body, and #hud-stack',
+  );
+
+  const { setLocale, t } = await import('../src/i18n.js');
+  setLocale('en');
+  assert.equal(t('hud.stackAria'), 'Status notices');
+  setLocale('ko');
+  assert.equal(t('hud.stackAria'), '상태 알림');
+  setLocale('en');
+});
+
+test('shouldIgnoreWorldWheelTarget excludes #meeting-slide-body and overflowing #hud-stack from world wheel zoom', async () => {
+  const { shouldIgnoreWorldWheelTarget } = await import('../src/hud-session.js');
+
+  const slideChild = { id: 'slide-child' };
+  const stackChild = { id: 'stack-child' };
+  const chatChild = { id: 'chat-child' };
+  const outsideNode = { id: 'canvas' };
+
+  const chatLog = { contains: (node) => node === chatLog || node === chatChild };
+  const chatMentionPopover = { contains: () => false };
+  const meetingSlideBody = {
+    hidden: false,
+    contains: (node) => node === meetingSlideBody || node === slideChild,
+  };
+  const hudStack = {
+    scrollHeight: 160,
+    clientHeight: 160,
+    contains: (node) =>
+      node === hudStack || node === stackChild || node === meetingSlideBody || node === slideChild,
+  };
+
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(slideChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+    'Wheel inside visible #meeting-slide-body must not trigger world zoom',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    false,
+    'Wheel inside non-overflowing #hud-stack should still allow world zoom',
+  );
+
+  hudStack.scrollHeight = 240;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+    'Wheel inside overflowing #hud-stack must not trigger world zoom',
+  );
+
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(chatChild, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, {
+      chatLog,
+      chatMentionPopover,
+      meetingSlideBody,
+      hudStack,
+    }),
+    false,
+  );
+});
+
+test('observeScrollableFocusability toggles tabindex on overflow and preserves focus until blur (WCAG F55)', async () => {
+  const { observeScrollableFocusability } = await import('../src/hud-session.js');
+
+  const attrs = new Map();
+  const listeners = new Map();
+  const fakeDoc = { activeElement: null };
+  const fakeStack = {
+    scrollHeight: 120,
+    clientHeight: 120,
+    ownerDocument: fakeDoc,
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    hasAttribute(name) {
+      return attrs.has(name);
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+
+  let resizeCb = null;
+  let resizeDisconnected = false;
+  class FakeResizeObserver {
+    constructor(cb) {
+      resizeCb = cb;
+    }
+    observe() {}
+    disconnect() {
+      resizeDisconnected = true;
+    }
+  }
+
+  let mutationCb = null;
+  let mutationOpts = null;
+  let mutationDisconnected = false;
+  class FakeMutationObserver {
+    constructor(cb) {
+      mutationCb = cb;
+    }
+    observe(_target, opts) {
+      mutationOpts = opts;
+    }
+    disconnect() {
+      mutationDisconnected = true;
+    }
+  }
+
+  const observer = observeScrollableFocusability(fakeStack, {
+    doc: fakeDoc,
+    ResizeObserverCtor: FakeResizeObserver,
+    MutationObserverCtor: FakeMutationObserver,
+  });
+
+  // Initial non-overflowing state has no tabindex.
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.ok(Array.isArray(mutationOpts?.attributeFilter));
+  assert.equal(
+    mutationOpts.attributeFilter.includes('tabindex'),
+    false,
+    'MutationObserver must not watch tabindex to avoid feedback loops',
+  );
+
+  // Overflow via resize adds tabindex="0".
+  fakeStack.scrollHeight = 220;
+  fakeStack.clientHeight = 140;
+  resizeCb();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+
+  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur.
+  fakeDoc.activeElement = fakeStack;
+  fakeStack.scrollHeight = 140;
+  mutationCb();
+  assert.equal(
+    fakeStack.getAttribute('tabindex'),
+    '0',
+    'Must not strip tabindex while #hud-stack holds focus',
+  );
+
+  // Once focus leaves (#hud-stack blurs), tabindex is removed.
+  fakeDoc.activeElement = null;
+  listeners.get('blur')();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+
+  // Overflow again via DOM mutation re-adds tabindex="0", then shrinking unfocused removes it immediately.
+  fakeStack.scrollHeight = 260;
+  mutationCb();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+
+  fakeStack.scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  resizeCb();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+
+  observer.disconnect();
+  assert.equal(resizeDisconnected, true);
+  assert.equal(mutationDisconnected, true);
+  assert.equal(listeners.has('blur'), false);
+});

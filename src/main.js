@@ -14,6 +14,7 @@ import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from '.
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
+import { createDeferredLoader } from './deferred-loader.js';
 import {
   classifyStartupError,
   copyTextToClipboard,
@@ -42,7 +43,7 @@ import {
 import { renderTextWithLang } from './lang.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import { deriveRoomOccupancySnapshot } from './room-occupancy.js';
+import { deriveRoomOccupancySnapshot, startEarlyRoomJoin } from './room-occupancy.js';
 import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
@@ -386,7 +387,12 @@ let savedAudioProcessing = {
   autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
 };
 let voiceMuted = false;
-const loadVoiceModule = createSingleFlightLoader(() => import('./voice.js'), { rethrow: true });
+let activeVoiceTriggers = [];
+const loadVoiceModule = createDeferredLoader(() => import('./voice.js'), {
+  rethrow: true,
+  triggers: () => activeVoiceTriggers,
+  logLabel: 'voice module',
+});
 let voiceInitPromise = null;
 let pendingMicToggle = false;
 const savedCameraSettings = loadCameraSettings(getLocalStorage());
@@ -482,7 +488,11 @@ function refreshDistrictLocale() {
 function applyLocale() {
   const locale = getLocale();
   const arrivalStaticLocaleKey = hasLocaleMessages(locale, 'startup') ? locale : 'en';
-  const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud') ? locale : 'en';
+  const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud')
+    ? locale
+    : hasLocaleMessages('en', 'hud')
+      ? 'en'
+      : appliedHudStaticLocale;
   document.title = t('doc.title');
   if (arrivalStaticLocaleKey !== appliedArrivalStaticLocale) {
     applyStaticLocale(arrival);
@@ -1209,13 +1219,37 @@ function updateMotionButton() {
 const motion = createMotionController({ onChange: updateMotionButton });
 updateMotionButton();
 
-function requestMicToggle() {
+function collectVoiceTriggers(trigger, triggers) {
+  const list = [];
+  if (trigger) list.push(trigger);
+  if (Array.isArray(triggers)) {
+    for (const el of triggers) {
+      if (el) list.push(el);
+    }
+  } else if (triggers) {
+    list.push(triggers);
+  }
+  return list;
+}
+
+function requestMicToggle({ trigger = null } = {}) {
   if (voice) {
     void voice.toggle();
     return;
   }
+  const activeTrigger = trigger ?? hudSession?.getMicTrigger?.() ?? null;
   if (voiceInitPromise) {
     pendingMicToggle = !pendingMicToggle;
+    if (activeTrigger) loadVoiceModule.markBusy(activeTrigger);
+    return;
+  }
+  const activeSocket = hudSession?.getSocket?.();
+  if (activeSocket || hudSession?.hasSelf?.()) {
+    pendingMicToggle = true;
+    void initVoiceForConnection(activeSocket, {
+      trigger: activeTrigger,
+      onRetry: () => requestMicToggle({ trigger: activeTrigger }),
+    });
   }
 }
 
@@ -1225,12 +1259,24 @@ function rebindExistingVoice() {
   return voice;
 }
 
-function initVoiceForConnection(connection, { prejoin = false } = {}) {
+function initVoiceForConnection(
+  connection,
+  { prejoin = false, trigger = null, triggers = null, onRetry = null } = {},
+) {
   if (voice) return Promise.resolve(rebindExistingVoice());
+  const nextTriggers = collectVoiceTriggers(trigger, triggers);
+  if (voiceInitPromise && nextTriggers.length > 0) loadVoiceModule.markBusy(nextTriggers);
   if (voiceInitPromise) return voiceInitPromise;
+  if (prejoin && micTestMessageKey === 'voice.loadError') {
+    micTestMessage = '';
+    micTestMessageKey = null;
+    renderMicTestUI({ announce: false });
+  }
+  activeVoiceTriggers = nextTriggers;
   const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
     .then(([{ createVoice }]) => {
       if (voiceInitPromise !== initPromise) return null;
+      activeVoiceTriggers = [];
       if (voice) return rebindExistingVoice();
       const activeSocket = hudSession?.getSocket() ?? connection;
       const hasSelf = Boolean(hudSession?.hasSelf());
@@ -1238,6 +1284,12 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
         voiceInitPromise = null;
         pendingMicToggle = false;
         return null;
+      }
+      hudSession?.clearVoiceLoadError?.();
+      if (micTestMessageKey === 'voice.loadError') {
+        micTestMessage = '';
+        micTestMessageKey = null;
+        renderMicTestUI({ announce: false });
       }
       voice = createVoice(activeSocket, (...args) => hudSession?.showMic(...args), {
         onPlaybackBlocked(blocked) {
@@ -1323,12 +1375,30 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
       hudSession?.updateVoiceButton?.();
       return voice;
     })
-    .catch((error) => {
+    .catch(() => {
       if (voiceInitPromise === initPromise) {
         voiceInitPromise = null;
       }
+      activeVoiceTriggers = [];
+      const hadPendingToggle = pendingMicToggle;
       pendingMicToggle = false;
-      console.error('Could not load voice module:', error);
+      if (prejoin && !hudSession?.hasSelf?.()) {
+        micTestState = 'off';
+        micTestMessage = '';
+        micTestMessageKey = 'voice.loadError';
+        renderMicTestUI();
+      } else if (hudSession) {
+        const retryCallback =
+          typeof onRetry === 'function'
+            ? onRetry
+            : hadPendingToggle
+              ? () => requestMicToggle({ trigger })
+              : () =>
+                  void initVoiceForConnection(hudSession?.getSocket?.() ?? connection, {
+                    trigger: trigger ?? hudSession?.getMicTrigger?.(),
+                  });
+        hudSession.notifyVoiceLoadError?.(retryCallback);
+      }
       return null;
     });
   voiceInitPromise = initPromise;
@@ -1336,21 +1406,19 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
 }
 
 function ensurePrejoinVoice() {
-  return initVoiceForConnection(null, { prejoin: true });
+  const summary = arrivalAudioCheck?.querySelector?.('summary') ?? null;
+  const triggers = [arrivalMicTestToggle, summary].filter(Boolean);
+  return initVoiceForConnection(null, { prejoin: true, triggers });
 }
 
 const ensureHudSession = createSingleFlightLoader(
   () => {
     const activeLocale = getLocale();
-    const messageLoads = [loadLocaleMessages('en', 'hud')];
-    if (activeLocale === 'ko') {
-      messageLoads.push(loadLocaleMessages('ko', 'hud'));
-    }
     return Promise.all([
       import('./hud-session.js'),
       import('./hud-shell.js'),
       import('./hud-shell.css'),
-      ...messageLoads,
+      loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       if (!hudSession) {
         const { hudRoot, photoRoot } = mountHudShell();
@@ -1365,7 +1433,6 @@ const ensureHudSession = createSingleFlightLoader(
         }
         hudSession = createHudSession({
           get,
-          applyLocale,
           applyStaticLocale,
           canvas,
           arrival,
@@ -1539,10 +1606,26 @@ get('join-form').addEventListener('submit', async (event) => {
   entryStatus.classList.remove('is-error');
   setEntryStatus('status.openingGate');
   hudPrewarmer.onSubmit();
+  let earlyJoin = null;
   try {
+    earlyJoin = startEarlyRoomJoin({
+      roomId: activeRoomId,
+      name,
+      invite: pendingInvite,
+    });
+    if (!hasLocaleData(getLocale())) {
+      void loadLocaleData(getLocale()).catch(() => {});
+    }
+    if (!voice && !voiceInitPromise) {
+      void loadVoiceModule().catch(() => {});
+    }
+    if (!audioDeviceMonitor) {
+      void ensureAudioDeviceMonitor();
+    }
     const session = await ensureHudSession();
-    session.join(name);
+    session.join(name, { earlyJoin });
   } catch {
+    earlyJoin?.dispose();
     entryStatus.classList.add('is-error');
     setEntryStatus('status.networkError');
     entryButton.disabled = !worldLoaded;

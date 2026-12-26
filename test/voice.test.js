@@ -2110,3 +2110,76 @@ test('createVoice invokes onBackpressure during sustained VOICE_BACKLOG drops an
     env.restore();
   }
 });
+
+test('voiceVolume reuses pre-resolved zoneA and zoneB options (including null) without rescanning zones', () => {
+  const meetingZones = getPrivateVoiceZones(spots);
+  const consejo = meetingZones.find((spot) => spot.id === 'meeting-consejo');
+  const mirador = meetingZones.find((spot) => spot.id === 'meeting-mirador');
+  assert.ok(consejo && mirador);
+
+  let spotChecks = 0;
+  const trackedZones = meetingZones.map((spot) => ({
+    ...spot,
+    get kind() {
+      spotChecks += 1;
+      return spot.kind;
+    },
+  }));
+
+  const insideWest = { x: consejo.x - 5, north: consejo.north, floor: consejo.floor };
+  const insideEast = { x: consejo.x + 5, north: consejo.north, floor: consejo.floor };
+  const outsideA = {
+    x: consejo.x + consejo.radius + 1,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const outsideB = {
+    x: consejo.x + consejo.radius + 6,
+    north: consejo.north,
+    floor: consejo.floor,
+  };
+  const inMirador = { x: mirador.x, north: mirador.north, floor: mirador.floor };
+
+  // Both zones pre-resolved (same zone, different zones, inside/outside, both null): 0 spot checks.
+  spotChecks = 0;
+  assert.equal(
+    voiceVolume(insideWest, insideEast, 0, trackedZones, { zoneA: consejo, zoneB: consejo }),
+    voiceVolume(insideWest, insideEast, 0, meetingZones),
+  );
+  assert.equal(
+    voiceVolume(insideWest, inMirador, mirador.floor - consejo.floor, trackedZones, {
+      zoneA: consejo,
+      zoneB: mirador,
+    }),
+    voiceVolume(insideWest, inMirador, mirador.floor - consejo.floor, meetingZones),
+  );
+  assert.equal(
+    voiceVolume(insideEast, outsideA, 0, trackedZones, { zoneA: consejo, zoneB: null }),
+    voiceVolume(insideEast, outsideA, 0, meetingZones),
+  );
+  assert.equal(
+    voiceVolume(outsideA, outsideB, 0, trackedZones, { zoneA: null, zoneB: null }),
+    voiceVolume(outsideA, outsideB, 0, meetingZones),
+  );
+  assert.equal(spotChecks, 0, 'pre-resolved zoneA and zoneB (including null) must skip zone scans');
+
+  // Single pre-resolved zoneA (as in server/room.js): resolves only zoneB once.
+  spotChecks = 0;
+  assert.equal(
+    voiceVolume(outsideA, outsideB, 0, trackedZones, { zoneA: null }),
+    voiceVolume(outsideA, outsideB, 0, meetingZones),
+  );
+  assert.equal(
+    spotChecks,
+    meetingZones.length,
+    'pre-resolved null zoneA must scan zones only once for zoneB',
+  );
+
+  spotChecks = 0;
+  assert.equal(voiceVolume(insideWest, insideEast, 0, trackedZones, { zoneA: consejo }), 255);
+  assert.equal(
+    spotChecks,
+    meetingZones.length,
+    'pre-resolved meeting zoneA must scan zones only once for zoneB',
+  );
+});

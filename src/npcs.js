@@ -13,7 +13,12 @@ import {
   torsoGeo,
 } from './calavera.js';
 import { localizeNpc } from './i18n-core.js';
-import { invalidateNameplateSize } from './nameplate.js';
+import {
+  beginNameplateFrame,
+  flushNameplateFrame,
+  hideNameplate,
+  invalidateNameplateSize,
+} from './nameplate.js';
 import { buildParticleVertexShader, createParticleShaderMaterial } from './particles.js';
 
 // Shared low-poly NPC accessory geometries & materials so 55+ animated skeleton NPCs stay ultra-fast!
@@ -191,6 +196,7 @@ export function createNpcSystem(scene, namesContainer) {
 
     const label = document.createElement('span');
     label.className = 'npc-tag';
+    label.setAttribute?.('aria-hidden', 'true');
     const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
     const loc = localizeNpc(def);
     label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;
@@ -307,139 +313,142 @@ export function createNpcSystem(scene, namesContainer) {
 
   function update(time, dt, camera, frameW, frameH) {
     batcher.beginFrame(camera);
+    beginNameplateFrame();
     let movingMusicalMoved = false;
 
-    for (let i = 0; i < agents.length; i++) {
-      const a = agents[i];
-      const path = a.def.path;
-      let moving = 0;
+    try {
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        const path = a.def.path;
+        let moving = 0;
 
-      // Always advance moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
-      if (path.length >= 2 && a.def.speed > 0.05) {
-        const prevX = a.x;
-        const prevNorth = a.north;
-        const prevFloor = a.floor;
-        const p0 = path[a.seg % path.length];
-        const p1 = path[(a.seg + 1) % path.length];
-        const dist = Math.max(0.01, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
-        a.segT += (a.def.speed * dt) / dist;
-        if (a.segT >= 1) {
-          a.seg = (a.seg + 1) % path.length;
-          a.segT -= 1;
-        }
-        const q0 = path[a.seg % path.length];
-        const q1 = path[(a.seg + 1) % path.length];
-        a.x = q0[0] + (q1[0] - q0[0]) * a.segT;
-        a.north = q0[1] + (q1[1] - q0[1]) * a.segT;
-        a.floor = q0[2] + (q1[2] - q0[2]) * a.segT;
-        if (a.isMusical && (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)) {
-          movingMusicalMoved = true;
-        }
-        const goalYaw = -Math.atan2(q1[0] - q0[0], q1[1] - q0[1]);
-        const da = goalYaw - a.yaw;
-        a.yaw += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
-        moving = 1;
-      }
-
-      if (a.waveTimer > 0) a.waveTimer = Math.max(0, a.waveTimer - dt);
-
-      // Squared-distance (180m) + frustum culling
-      if (!batcher.isVisible(a.x, a.floor, -a.north)) {
-        if (!a.label.hidden) {
-          a.label.hidden = true;
-        }
-        continue;
-      }
-
-      if (!moving) {
-        // Stationary lively musician / barista / host sways warmly to the music!
-        a.yaw = Math.sin(time * 0.9 + a.stride) * 0.24;
-      }
-
-      a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
-      const bodyY = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012);
-
-      // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
-      const bodyMat = slotMats[SLOT_BODY];
-      bodyMat.makeRotationY(a.yaw);
-      bodyMat.setPosition(a.x, a.floor + bodyY, -a.north);
-
-      // Optional accordion transform
-      if (a.hasAccordion) {
-        const accScaleX = 1.0 + Math.sin(time * 5.6 + a.stride) * 0.24;
-        tmpLocalMat.makeScale(accScaleX, 1, 1);
-        tmpLocalMat.setPosition(0, 1.04, -0.26);
-        slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
-      }
-
-      // Compose 4 limb world matrices (side = -1 left, +1 right)
-      const prop = a.def.prop;
-      for (let li = 0; li < 2; li++) {
-        const side = li === 0 ? -1 : 1;
-        let legRx = 0;
-        let armRx = 0;
-        let armRz = side * 0.12;
-
-        if (moving) {
-          const sw = Math.sin(a.stride) * side;
-          legRx = sw * 0.55;
-          if (prop === 'maracas') {
-            armRx = -1.15 + Math.sin(time * 12 + side) * 0.35;
-          } else if (prop === 'trumpet') {
-            armRx = -1.45;
-          } else if (prop === 'violin' && side > 0) {
-            armRx = -1.2 + Math.sin(time * 8 + a.stride) * 0.32;
-          } else {
-            armRx = -sw * 0.42;
+        // Always advance moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
+        if (path.length >= 2 && a.def.speed > 0.05) {
+          const prevX = a.x;
+          const prevNorth = a.north;
+          const prevFloor = a.floor;
+          const p0 = path[a.seg % path.length];
+          const p1 = path[(a.seg + 1) % path.length];
+          const dist = Math.max(0.01, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
+          a.segT += (a.def.speed * dt) / dist;
+          if (a.segT >= 1) {
+            a.seg = (a.seg + 1) % path.length;
+            a.segT -= 1;
           }
-        } else {
-          legRx = 0;
-          if (prop === 'guitar' && side > 0) {
-            armRx = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
-          } else if (prop === 'violin') {
-            armRx = side > 0 ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36 : -1.15;
-          } else if (prop === 'trumpet') {
-            armRx = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
-          } else if (prop === 'accordion') {
-            armRx = -0.82;
-            armRz = side * (0.2 + Math.sin(time * 5.6 + a.stride) * 0.12);
-          } else if (prop === 'maracas') {
-            armRx = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
-          } else {
-            armRx = Math.sin(time * 2.2 + a.stride) * 0.08;
+          const q0 = path[a.seg % path.length];
+          const q1 = path[(a.seg + 1) % path.length];
+          a.x = q0[0] + (q1[0] - q0[0]) * a.segT;
+          a.north = q0[1] + (q1[1] - q0[1]) * a.segT;
+          a.floor = q0[2] + (q1[2] - q0[2]) * a.segT;
+          if (a.isMusical && (a.x !== prevX || a.north !== prevNorth || a.floor !== prevFloor)) {
+            movingMusicalMoved = true;
           }
-        }
-        if (a.waveTimer > 0 && side > 0) {
-          armRx = -2.35 + Math.sin(time * 14) * 0.35;
+          const goalYaw = -Math.atan2(q1[0] - q0[0], q1[1] - q0[1]);
+          const da = goalYaw - a.yaw;
+          a.yaw += Math.atan2(Math.sin(da), Math.cos(da)) * Math.min(1, dt * 8);
+          moving = 1;
         }
 
-        // Leg world matrix
-        tmpLocalMat.makeRotationX(legRx);
-        tmpLocalMat.setPosition(side * 0.105, 0.74, 0);
-        slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
+        if (a.waveTimer > 0) a.waveTimer = Math.max(0, a.waveTimer - dt);
 
-        // Arm world matrix
-        tmpEuler.set(armRx, 0, armRz, 'XYZ');
-        tmpLocalMat.makeRotationFromEuler(tmpEuler);
-        tmpLocalMat.setPosition(side * 0.23, 1.22, 0);
-        slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+        // Squared-distance (180m) + frustum culling
+        if (!batcher.isVisible(a.x, a.floor, -a.north)) {
+          hideNameplate(a.label);
+          continue;
+        }
+
+        if (!moving) {
+          // Stationary lively musician / barista / host sways warmly to the music!
+          a.yaw = Math.sin(time * 0.9 + a.stride) * 0.24;
+        }
+
+        a.stride += dt * (moving ? 7.5 : a.isMusical ? 4.8 : 3.2);
+        const bodyY = Math.abs(Math.sin(a.stride)) * (moving ? 0.032 : a.isMusical ? 0.02 : 0.012);
+
+        // Compose body world matrix = root(pos, yaw) * translate(0, bodyY, 0)
+        const bodyMat = slotMats[SLOT_BODY];
+        bodyMat.makeRotationY(a.yaw);
+        bodyMat.setPosition(a.x, a.floor + bodyY, -a.north);
+
+        // Optional accordion transform
+        if (a.hasAccordion) {
+          const accScaleX = 1.0 + Math.sin(time * 5.6 + a.stride) * 0.24;
+          tmpLocalMat.makeScale(accScaleX, 1, 1);
+          tmpLocalMat.setPosition(0, 1.04, -0.26);
+          slotMats[SLOT_ACCORDION].multiplyMatrices(bodyMat, tmpLocalMat);
+        }
+
+        // Compose 4 limb world matrices (side = -1 left, +1 right)
+        const prop = a.def.prop;
+        for (let li = 0; li < 2; li++) {
+          const side = li === 0 ? -1 : 1;
+          let legRx = 0;
+          let armRx = 0;
+          let armRz = side * 0.12;
+
+          if (moving) {
+            const sw = Math.sin(a.stride) * side;
+            legRx = sw * 0.55;
+            if (prop === 'maracas') {
+              armRx = -1.15 + Math.sin(time * 12 + side) * 0.35;
+            } else if (prop === 'trumpet') {
+              armRx = -1.45;
+            } else if (prop === 'violin' && side > 0) {
+              armRx = -1.2 + Math.sin(time * 8 + a.stride) * 0.32;
+            } else {
+              armRx = -sw * 0.42;
+            }
+          } else {
+            legRx = 0;
+            if (prop === 'guitar' && side > 0) {
+              armRx = -0.75 + Math.sin(time * 9 + a.stride) * 0.22;
+            } else if (prop === 'violin') {
+              armRx = side > 0 ? -1.25 + Math.sin(time * 7.8 + a.stride) * 0.36 : -1.15;
+            } else if (prop === 'trumpet') {
+              armRx = -1.52 + Math.sin(time * 3.5 + a.stride) * 0.08;
+            } else if (prop === 'accordion') {
+              armRx = -0.82;
+              armRz = side * (0.2 + Math.sin(time * 5.6 + a.stride) * 0.12);
+            } else if (prop === 'maracas') {
+              armRx = -1.15 + Math.sin(time * 12 + side * 1.4) * 0.42;
+            } else {
+              armRx = Math.sin(time * 2.2 + a.stride) * 0.08;
+            }
+          }
+          if (a.waveTimer > 0 && side > 0) {
+            armRx = -2.35 + Math.sin(time * 14) * 0.35;
+          }
+
+          // Leg world matrix
+          tmpLocalMat.makeRotationX(legRx);
+          tmpLocalMat.setPosition(side * 0.105, 0.74, 0);
+          slotMats[li === 0 ? SLOT_LEG_L : SLOT_LEG_R].multiplyMatrices(bodyMat, tmpLocalMat);
+
+          // Arm world matrix
+          tmpEuler.set(armRx, 0, armRz, 'XYZ');
+          tmpLocalMat.makeRotationFromEuler(tmpEuler);
+          tmpLocalMat.setPosition(side * 0.23, 1.22, 0);
+          slotMats[li === 0 ? SLOT_ARM_L : SLOT_ARM_R].multiplyMatrices(bodyMat, tmpLocalMat);
+        }
+
+        // Pack active pieces contiguously into each bucket
+        batcher.packPieces(a.pieces, slotMats, a.coatColor);
+
+        // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
+        projectNameplate(
+          a.label,
+          a.x,
+          a.floor + 1.98,
+          -a.north,
+          camera,
+          frameW,
+          frameH,
+          LABEL_DIST_SQ,
+          projected,
+        );
       }
-
-      // Pack active pieces contiguously into each bucket
-      batcher.packPieces(a.pieces, slotMats, a.coatColor);
-
-      // Project floating NPC nameplate when player is within 15 metres (dirty-checked)
-      projectNameplate(
-        a.label,
-        a.x,
-        a.floor + 1.98,
-        -a.north,
-        camera,
-        frameW,
-        frameH,
-        LABEL_DIST_SQ,
-        projected,
-      );
+    } finally {
+      flushNameplateFrame();
     }
 
     // Finalize bucket counts and GPU dirty flags

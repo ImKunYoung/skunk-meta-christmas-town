@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
+import { getPrivateVoiceZones } from '../shared/voice.js';
 import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
 import { localizeRegion as realLocalizeRegion, t as realT, setLocale } from '../src/i18n.js';
 import {
@@ -1427,4 +1428,65 @@ test('applySinglePeerPresenceUpdate updates, preserves on partial packets, and c
     ['p1', 'away', '📅', 'In a meeting'],
     ['p1', 'away', '', ''],
   ]);
+});
+
+test('countVoiceRangePeers hoists selfZone once per batch and skips zone scans on rangeByPeer hits', () => {
+  const meetingZones = getPrivateVoiceZones(spots);
+  let spotChecks = 0;
+  const trackedZones = meetingZones.map((spot) => ({
+    ...spot,
+    get kind() {
+      spotChecks += 1;
+      return spot.kind;
+    },
+  }));
+
+  const selfOutside = { id: 'self', x: 0, north: 0, floor: 0 };
+  const others = new Map();
+  for (let i = 0; i < 24; i++) {
+    others.set(`p${i}`, {
+      id: `p${i}`,
+      name: `Peer ${i}`,
+      x: i < 6 ? i + 1 : 30 + i,
+      north: 0,
+      floor: 0,
+      quietMode: i % 2 === 0,
+    });
+  }
+
+  spotChecks = 0;
+  const counts = countVoiceRangePeers(selfOutside, others, { zones: trackedZones });
+  assert.deepEqual(counts, countVoiceRangePeers(selfOutside, others));
+  assert.equal(counts.inRangeCount, 6);
+  assert.equal(counts.nearbyChatCount, 3);
+  assert.equal(
+    spotChecks,
+    (1 + others.size) * meetingZones.length,
+    'expected 1 self scan + 24 peer scans = 50 spot checks',
+  );
+
+  // Full rangeByPeer cache skips zone resolution entirely.
+  const rangeByPeer = new Map();
+  for (const peer of others.values()) {
+    rangeByPeer.set(peer.id, { inRange: peer.x < 10 });
+  }
+  spotChecks = 0;
+  const cachedCounts = countVoiceRangePeers(selfOutside, others, {
+    rangeByPeer,
+    zones: trackedZones,
+  });
+  assert.deepEqual(cachedCounts, { inRangeCount: 6, nearbyChatCount: 3 });
+  assert.equal(spotChecks, 0);
+
+  // Verify syncRosterVoiceRangeSnapshot hoists selfZone before iterating peers.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8').replace(
+    /^ {2}/gm,
+    '',
+  );
+  const syncSnapshotFn = hudSrc.match(
+    /function syncRosterVoiceRangeSnapshot\([^)]*\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(syncSnapshotFn);
+  assert.match(syncSnapshotFn[1], /resolvePrivateVoiceZone\(self,\s*DEFAULT_PRIVATE_VOICE_ZONES\)/);
+  assert.match(syncSnapshotFn[1], /computePeerVoiceRange\(self,\s*player,\s*rangeOpts\)/);
 });

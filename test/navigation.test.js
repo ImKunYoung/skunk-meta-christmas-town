@@ -1091,12 +1091,12 @@ function createReferenceNavigation(data) {
     const t = axis === 'x' ? (x - x0) / (x1 - x0) : (n - n0) / (n1 - n0);
     return h0 + t * (h1 - h0);
   };
-  const blocked = (x, n, yLow, yHigh) => {
+  const blocked = (x, n, yLow, yHigh, radius = PR, rSq = PR_SQ) => {
     for (const b of boxes) {
       if (b[5] <= yLow || b[4] >= yHigh) continue;
       const dx = x < b[0] ? b[0] - x : x > b[1] ? x - b[1] : 0;
       const dn = n < b[2] ? b[2] - n : n > b[3] ? n - b[3] : 0;
-      if (dx * dx + dn * dn < PR_SQ) return true;
+      if (dx * dx + dn * dn < rSq) return true;
     }
     for (const o of obbs) {
       if (o[7] <= yLow || o[6] >= yHigh) continue;
@@ -1106,13 +1106,13 @@ function createReferenceNavigation(data) {
       const ln = -rx * o[5] + rn * o[4];
       const cx = Math.max(Math.abs(lx) - o[2], 0);
       const cn = Math.max(Math.abs(ln) - o[3], 0);
-      if (cx * cx + cn * cn < PR_SQ) return true;
+      if (cx * cx + cn * cn < rSq) return true;
     }
     for (const c of circles) {
       if (c[4] <= yLow || c[3] >= yHigh) continue;
       const dx = x - c[0];
       const dn = n - c[1];
-      const r = c[2] + PR;
+      const r = c[2] + radius;
       if (dx * dx + dn * dn < r * r) return true;
     }
     return false;
@@ -1210,11 +1210,33 @@ function createReferenceNavigation(data) {
     }
     return null;
   };
+  const refClipCameraSegment = (x0, n0, y0, x1, n1, y1, radius = 0.24) => {
+    const dx = x1 - x0;
+    const dn = n1 - n0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dn, dy);
+    if (dist < 1e-4) return 1;
+    const rSq = radius * radius;
+    const steps = Math.max(1, Math.ceil(dist / 0.12));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const x = x0 + dx * t;
+      const n = n0 + dn * t;
+      const y = y0 + dy * t;
+      if (blocked(x, n, y - radius, y + radius, radius, rSq)) {
+        return Math.max(0, (i - 1) / steps);
+      }
+    }
+    return 1;
+  };
   return {
     regionAt: (x, n, nearFloor = 0) => nearest(x, n, nearFloor),
     floorAt: refFloorAt,
     canStand: refCanStand,
     moveFloor: refMoveFloor,
+    resolveSlidingStep: (x, n, floor, angle, distance) =>
+      resolveSlidingStep(x, n, floor, angle, distance, refMoveFloor),
+    clipCameraSegment: refClipCameraSegment,
     findStandableOffset: refFindOffset,
   };
 }
@@ -1541,4 +1563,196 @@ test('resolveSlidingStep handles unobstructed steps, X-before-N diagonal fallbac
     assert.equal(res.floor, 0);
     assert.ok(Math.abs(res.moved - (res.x - 5)) < 1e-9);
   }
+});
+
+test('CSR spatial index matches brute-force reference for floor, footing, sliding, and camera clipping across district.json', () => {
+  const nav = createNavigation(district);
+  const ref = createReferenceNavigation(district);
+
+  assert.equal(nav.isIndexed(), false, 'fresh navigation instance must stay unindexed');
+
+  const probes = [];
+  for (const [x, n] of spawns) probes.push([x, n, 0]);
+  for (const spot of spots) probes.push([spot.x, spot.north, spot.floor]);
+  for (let i = 0; i < district.walks.length; i += 20) {
+    const w = district.walks[i];
+    const h = (w[5] + (w[6] ?? w[5])) * 0.5;
+    probes.push([(w[1] + w[2]) * 0.5, (w[3] + w[4]) * 0.5, h]);
+    probes.push([w[1] + 0.15, (w[3] + w[4]) * 0.5, h]);
+  }
+  for (let q = 0; q < district.quads.length; q += 40) {
+    const quad = district.quads[q];
+    const cx = (quad[1] + quad[3] + quad[5] + quad[7]) * 0.25;
+    const cn = (quad[2] + quad[4] + quad[6] + quad[8]) * 0.25;
+    const h = (quad[9] + (quad[10] ?? quad[9])) * 0.5;
+    probes.push([cx, cn, h]);
+  }
+  // Stacked-level east switchback and out-of-bounds probes
+  probes.push(
+    [51.15, 41.8, -3.6],
+    [51.15, 41.8, 1.8],
+    [53.69, 46.3, 0.45],
+    [-1e5, -1e5, 0],
+    [1e5, 1e5, 0],
+  );
+
+  for (const [x, n, hint] of probes) {
+    const actualRegion = nav.regionAt(x, n, hint);
+    const expectedRegion = ref.regionAt(x, n, hint);
+    assert.equal(
+      actualRegion?.[0],
+      expectedRegion?.[0],
+      `regionAt mismatch at (${x}, ${n}, ${hint})`,
+    );
+
+    const actualFloor = nav.floorAt(x, n, hint);
+    const expectedFloor = ref.floorAt(x, n, hint);
+    if (expectedFloor === undefined) {
+      assert.equal(actualFloor, undefined, `floorAt mismatch at (${x}, ${n}, ${hint})`);
+    } else {
+      assert.ok(
+        Math.abs(actualFloor - expectedFloor) < 1e-9,
+        `floorAt mismatch at (${x}, ${n}, ${hint}): ${actualFloor} vs ${expectedFloor}`,
+      );
+    }
+
+    assert.equal(
+      nav.canStand(x, n),
+      ref.canStand(x, n),
+      `canStand(implicit) mismatch at (${x}, ${n})`,
+    );
+    assert.equal(
+      nav.canStand(x, n, hint),
+      ref.canStand(x, n, hint),
+      `canStand(explicit) mismatch at (${x}, ${n}, ${hint})`,
+    );
+  }
+
+  assert.equal(nav.isIndexed(), true, 'spatial queries must build the CSR index');
+
+  // Verify resolveSlidingStep parity across spawns, spots, and obstacle-adjacent points
+  const slideAngles = [0, Math.PI / 4, Math.PI / 2, -Math.PI / 3];
+  for (const [x, n, hint] of probes.slice(0, 40)) {
+    const f = nav.floorAt(x, n, hint);
+    if (f === undefined || !nav.canStand(x, n, f)) continue;
+    for (const angle of slideAngles) {
+      const actual = nav.resolveSlidingStep(x, n, f, angle, 0.9);
+      const expected = ref.resolveSlidingStep(x, n, f, angle, 0.9);
+      if (expected === null) {
+        assert.equal(actual, null, `resolveSlidingStep should block at (${x}, ${n}, ${f})`);
+      } else {
+        assert.ok(actual, `resolveSlidingStep should succeed at (${x}, ${n}, ${f})`);
+        assert.ok(Math.abs(actual.x - expected.x) < 1e-9);
+        assert.ok(Math.abs(actual.north - expected.north) < 1e-9);
+        assert.ok(Math.abs(actual.floor - expected.floor) < 1e-9);
+        assert.ok(Math.abs(actual.moved - expected.moved) < 1e-9);
+      }
+    }
+  }
+
+  // Verify clipCameraSegment parity across boxes, OBBs, circles, and open plaza sightlines
+  const cameraSegments = [
+    [0, 30, 1.6, 0, 46, 1.6],
+    [0, 74, 2.5, 0, 89, 2.5],
+    [-10, 80, 3.0, 10, 80, 3.0],
+  ];
+  const boxes = district.boxes ?? [];
+  for (let i = 0; i < boxes.length; i += Math.max(1, Math.floor(boxes.length / 25))) {
+    const b = boxes[i];
+    const cx = (b[0] + b[1]) * 0.5;
+    const cn = (b[2] + b[3]) * 0.5;
+    const cy = (b[4] + b[5]) * 0.5;
+    cameraSegments.push([cx - 2.5, cn, cy, cx + 2.5, cn, cy]);
+    cameraSegments.push([cx, cn - 2.5, b[5] + 0.4, cx, cn + 2.5, b[5] + 0.4]);
+  }
+  const obbs = district.obbs ?? [];
+  for (let i = 0; i < obbs.length; i += Math.max(1, Math.floor(obbs.length / 25))) {
+    const o = obbs[i];
+    const cy = (o[6] + o[7]) * 0.5;
+    cameraSegments.push([o[0] - 2.5, o[1] - 2.5, cy, o[0] + 2.5, o[1] + 2.5, cy]);
+  }
+  const circles = district.circles ?? [];
+  for (let i = 0; i < circles.length; i += Math.max(1, Math.floor(circles.length / 20))) {
+    const c = circles[i];
+    const cy = (c[3] + c[4]) * 0.5;
+    cameraSegments.push([c[0] - 2.0, c[1], cy, c[0] + 2.0, c[1], cy]);
+  }
+
+  for (const [x0, n0, y0, x1, n1, y1] of cameraSegments) {
+    const actual = nav.clipCameraSegment(x0, n0, y0, x1, n1, y1);
+    const expected = ref.clipCameraSegment(x0, n0, y0, x1, n1, y1);
+    assert.ok(
+      Math.abs(actual - expected) < 1e-9,
+      `clipCameraSegment mismatch for (${x0},${n0},${y0})->(${x1},${n1},${y1}): ${actual} vs ${expected}`,
+    );
+  }
+
+  // setDistrict clears CSR buffers and resets lazy indexing state cleanly
+  nav.setDistrict({});
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.clipCameraSegment(0, 74, 2.5, 0, 89, 2.5), 1);
+  assert.equal(nav.isIndexed(), true);
+  assert.equal(nav.floorAt(0, 74, 0.9), undefined);
+});
+
+test('CSR spatial index skips degenerate inverted-bounds primitives identically across count and fill passes', () => {
+  const nav = createNavigation({
+    walks: [
+      ['Valid Deck', 0, 8, 0, 8, 0],
+      ['Inverted X', 6, 2, 0, 4, 0],
+      ['Inverted N', 0, 4, 6, 2, 0],
+      ['NaN Walk', Number.NaN, 4, 0, 4, 0],
+    ],
+    quads: [],
+    boxes: [
+      [3.5, 4.5, 3.5, 4.5, 0, 2.5],
+      [6, 1, 0, 2, 0, 2.5], // inverted X
+      [1, 2, 1, 2, 10, 0], // inverted vertical (low > high)
+    ],
+    obbs: [[2, 2, -2, -2, 1, 0, 0, 2.5]],
+    circles: [[2, 2, -5, 0, 2.5]],
+  });
+
+  assert.equal(nav.floorAt(2, 2, 0), 0);
+  assert.equal(nav.canStand(2, 2, 0), true);
+  assert.equal(nav.canStand(4, 4, 0), false, 'valid box still blocks standing');
+  assert.ok(nav.clipCameraSegment(2, 4, 1.0, 6, 4, 1.0) < 1, 'valid box still clips camera');
+
+  // All-degenerate district produces empty CSR buffers without throwing
+  nav.setDistrict({
+    walks: [['Inverted Only', 10, 2, 0, 4, 0]],
+    quads: [],
+    boxes: [[5, 1, 0, 2, 0, 2]],
+    obbs: [],
+    circles: [],
+  });
+  assert.equal(nav.isIndexed(), false);
+  assert.equal(nav.floorAt(4, 2, 0), undefined);
+  assert.equal(nav.isIndexed(), true);
+  assert.equal(nav.canStand(4, 2, 0), false);
+  assert.equal(nav.clipCameraSegment(0, 0, 1, 5, 5, 1), 1);
+});
+
+test('CSR spatial index cold build stays fast and keeps retained heap delta below nested-object baseline', () => {
+  const nav = createNavigation(district);
+  assert.equal(nav.isIndexed(), false);
+
+  if (typeof globalThis.gc === 'function') globalThis.gc();
+  const heapBefore = process.memoryUsage().heapUsed;
+  const t0 = performance.now();
+  const floor = nav.floorAt(0, 74, 0.9);
+  const buildMs = performance.now() - t0;
+  if (typeof globalThis.gc === 'function') globalThis.gc();
+  const heapDeltaBytes = process.memoryUsage().heapUsed - heapBefore;
+
+  assert.equal(nav.isIndexed(), true);
+  assert.equal(floor, 0.9);
+  assert.ok(
+    buildMs < 250,
+    `expected CSR spatial index cold build (${buildMs.toFixed(2)}ms) to stay well under 250ms`,
+  );
+  assert.ok(
+    heapDeltaBytes < 5 * 1024 * 1024,
+    `expected CSR spatial index heapUsed delta (${(heapDeltaBytes / 1024 / 1024).toFixed(2)}MB) to stay well under the 8MB nested-object baseline`,
+  );
 });
