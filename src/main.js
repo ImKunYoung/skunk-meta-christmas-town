@@ -42,7 +42,7 @@ import {
 import { renderTextWithLang } from './lang.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import { deriveRoomOccupancySnapshot } from './room-occupancy.js';
+import { deriveRoomOccupancySnapshot, startEarlyRoomJoin } from './room-occupancy.js';
 import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
@@ -1365,7 +1365,6 @@ const ensureHudSession = createSingleFlightLoader(
         }
         hudSession = createHudSession({
           get,
-          applyLocale,
           applyStaticLocale,
           canvas,
           arrival,
@@ -1539,10 +1538,26 @@ get('join-form').addEventListener('submit', async (event) => {
   entryStatus.classList.remove('is-error');
   setEntryStatus('status.openingGate');
   hudPrewarmer.onSubmit();
+  let earlyJoin = null;
   try {
+    earlyJoin = startEarlyRoomJoin({
+      roomId: activeRoomId,
+      name,
+      invite: pendingInvite,
+    });
+    if (!hasLocaleData(getLocale())) {
+      void loadLocaleData(getLocale()).catch(() => {});
+    }
+    if (!voice && !voiceInitPromise) {
+      void loadVoiceModule().catch(() => {});
+    }
+    if (!audioDeviceMonitor) {
+      void ensureAudioDeviceMonitor();
+    }
     const session = await ensureHudSession();
-    session.join(name);
+    session.join(name, { earlyJoin });
   } catch {
+    earlyJoin?.dispose();
     entryStatus.classList.add('is-error');
     setEntryStatus('status.networkError');
     entryButton.disabled = !worldLoaded;

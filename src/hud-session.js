@@ -465,7 +465,6 @@ export function applyMeetingSlidePacket(
 export function createHudSession(bridge) {
   const {
     get,
-    applyLocale,
     applyStaticLocale,
     canvas,
     arrival,
@@ -6486,7 +6485,7 @@ export function createHudSession(bridge) {
     arrive(packet, { isReconnect: false, isRoomSwitch: true });
   }
 
-  function connectRoom(name, { isReconnect = false } = {}) {
+  function connectRoom(name, { isReconnect = false, earlyJoin = null } = {}) {
     const currentRoomId = getActiveRoomId();
     if (!isReconnect) {
       setRequestedRoomOnJoin(currentRoomId);
@@ -6494,11 +6493,14 @@ export function createHudSession(bridge) {
     if (!hasLocaleData(getLocale())) {
       void loadLocaleData(getLocale())
         .then(() => {
-          applyLocale();
+          refreshHudDistrictLocale();
         })
         .catch(() => {});
     }
-    const connection = openRoomWebSocket(currentRoomId);
+    const handoff = earlyJoin ? earlyJoin.attach() : null;
+    const connection = handoff ? handoff.connection : openRoomWebSocket(currentRoomId);
+    const joinAlreadySent = Boolean(handoff?.joinSent);
+    const bufferedEvents = handoff?.bufferedEvents ?? [];
     socket = connection;
     const activeVoice = getVoice();
     if (activeVoice) {
@@ -6508,7 +6510,7 @@ export function createHudSession(bridge) {
     }
     updateVoiceButton();
 
-    connection.addEventListener('open', () => {
+    const sendJoinPacket = () => {
       if (connection !== socket) {
         connection.close();
         return;
@@ -6519,13 +6521,34 @@ export function createHudSession(bridge) {
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
       connection.send(JSON.stringify(payload));
-    });
+    };
 
-    bindRoomSocketEvents(connection, { isReconnect });
+    const openState = connection.OPEN ?? WebSocket.OPEN;
+    const closedState = connection.CLOSED ?? WebSocket.CLOSED;
+    if (!joinAlreadySent) {
+      if (connection.readyState === openState) {
+        sendJoinPacket();
+      } else {
+        connection.addEventListener('open', sendJoinPacket);
+      }
+    }
+
+    const { handleMessage, handleClose } = bindRoomSocketEvents(connection, { isReconnect });
+    for (const bufferedEvent of bufferedEvents) {
+      if (connection !== socket) break;
+      if (bufferedEvent.type === 'message') {
+        handleMessage(bufferedEvent);
+      } else if (bufferedEvent.type === 'close') {
+        handleClose();
+      }
+    }
+    if (connection === socket && connection.readyState === closedState) {
+      handleClose();
+    }
   }
 
   function bindRoomSocketEvents(connection, { isReconnect = false } = {}) {
-    connection.addEventListener('close', () => {
+    const handleClose = () => {
       if (connection !== socket) return;
       socket = undefined;
       cancelPendingGroundClick();
@@ -6536,12 +6559,20 @@ export function createHudSession(bridge) {
       }
       getVoice()?.disconnect(t('voice.pausedReconnecting'), 'voice.pausedReconnecting');
       reconnect.handleDisconnect();
-    });
+    };
 
-    connection.addEventListener('message', (event) => {
+    const handleMessage = (event) => {
       if (connection !== socket) return;
       if (event.data instanceof ArrayBuffer) {
-        getVoice()?.receive(event.data);
+        const currentVoice = getVoice();
+        if (currentVoice) {
+          currentVoice.receive(event.data);
+        } else {
+          const data = event.data;
+          void getVoiceInitPromise()?.then((readyVoice) => {
+            if (connection === socket) readyVoice?.receive(data);
+          });
+        }
         return;
       }
       const packet = JSON.parse(event.data);
@@ -6824,7 +6855,11 @@ export function createHudSession(bridge) {
           }
           break;
       }
-    });
+    };
+
+    connection.addEventListener('close', handleClose);
+    connection.addEventListener('message', handleMessage);
+    return { handleMessage, handleClose };
   }
 
   micButton.addEventListener('click', (event) => {
@@ -8568,10 +8603,10 @@ export function createHudSession(bridge) {
   }
 
   return {
-    join(name) {
+    join(name, { earlyJoin = null } = {}) {
       sessionName = name;
       resumeToken = null;
-      connectRoom(name, { isReconnect: false });
+      connectRoom(name, { isReconnect: false, earlyJoin });
     },
     hasActiveSocket() {
       return Boolean(socket);
