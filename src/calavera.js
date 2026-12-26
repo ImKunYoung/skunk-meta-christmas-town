@@ -442,12 +442,23 @@ export function buildCalaveraRig(coatMaterial, options = {}) {
   return { root, body, limbs };
 }
 
-export function projectNameplate(label, x, y, z, camera, frameW, frameH, maxDistSq, scratchVec) {
+export function projectNameplate(
+  label,
+  x,
+  y,
+  z,
+  camera,
+  frameW,
+  frameH,
+  maxDistSq,
+  scratchVec,
+  onFocusFallback = null,
+) {
   scratchVec.set(x, y, z);
   if (scratchVec.distanceToSquared(camera.position) >= maxDistSq) {
-    hideNameplate(label);
+    hideNameplate(label, onFocusFallback);
     return false;
   }
   scratchVec.project(camera);
-  return positionNameplate(label, scratchVec, frameW, frameH);
+  return positionNameplate(label, scratchVec, frameW, frameH, undefined, onFocusFallback);
 }
