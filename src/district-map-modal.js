@@ -91,6 +91,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
               <button id="map-detail-copy-link" type="button" class="map-copy-link-btn reflow-btn" data-i18n="map.copyLink" hidden>Copy link</button>
               <button id="map-detail-waypoint" type="button" class="map-waypoint-btn reflow-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
             </div>
+            <p id="map-detail-copy-status" class="map-detail-copy-status" role="status" aria-live="polite" hidden></p>
           </div>
         </div>
 
