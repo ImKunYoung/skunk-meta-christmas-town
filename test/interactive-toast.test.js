@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { formatToastAnnouncement } from '../src/announcer.js';
+import { createAnnouncer, formatToastAnnouncement } from '../src/announcer.js';
 import { createHudOverlayManager, isEditableTarget } from '../src/hud-controls.js';
 import { setLocale, t } from '../src/i18n.js';
 import { MESSAGES_EN_HUD } from '../src/i18n-en-hud.js';
@@ -304,4 +304,176 @@ test('src/hud-session.js implements persistent interactive toasts with dismiss b
   assert.match(hudSrc, /dismissBtn\.className = 'event-toast-dismiss'/);
   assert.match(hudSrc, /if \(!hasAction\) \{\s*toastTimer = setTimeout/);
   assert.match(hudSrc, /restoreFocusBeforeHide\(eventToast,/);
+});
+
+test('applyHandRaisedState announces once via showToast when shown and falls back to announcePolite when suppressed', () => {
+  const fnMatch = hudSrc.match(
+    /function applyHandRaisedState\(id, raised, handRaisedAt = null\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  assert.ok(fnMatch, 'Expected applyHandRaisedState in src/hud-session.js');
+
+  setLocale('en');
+
+  const politeEl = { textContent: '' };
+  const frames = [];
+  let cancelCalls = 0;
+  let politeCallCount = 0;
+  const rawAnnouncer = createAnnouncer({
+    politeEl,
+    scheduleFrame(fn) {
+      frames.push(fn);
+      return frames.length;
+    },
+    cancelFrame(id) {
+      cancelCalls += 1;
+      frames[id - 1] = null;
+    },
+  });
+  const announcer = {
+    ...rawAnnouncer,
+    announcePolite(message, options) {
+      politeCallCount += 1;
+      return rawAnnouncer.announcePolite(message, options);
+    },
+  };
+  const flushFrames = () => {
+    for (let i = 0; i < frames.length; i += 1) {
+      const fn = frames[i];
+      if (fn) {
+        frames[i] = null;
+        fn();
+      }
+    }
+  };
+
+  let showToastReturn = true;
+  let currentArea = 'Lantern Street';
+  let quietMode = false;
+  let toastCalls = 0;
+  let soundCalls = 0;
+  const blockedPeers = new Set();
+  const self = { id: 'self-1', name: 'Host', handRaised: false, handRaisedAt: null };
+  const others = new Map([
+    [
+      'peer-1',
+      {
+        id: 'peer-1',
+        name: 'Elena',
+        x: 1,
+        north: 2,
+        floor: 0,
+        handRaised: false,
+        handRaisedAt: null,
+      },
+    ],
+  ]);
+
+  const sandbox = {
+    self,
+    others,
+    blockedPeers,
+    get quietMode() {
+      return quietMode;
+    },
+    chatAlertsEnabled: true,
+    rosterRows: new Map(),
+    presenceCard: { open: false },
+    rosterAreasDirty: false,
+    normalizeHandRaisedAt: (raised, raisedAt) => (raised ? (raisedAt ?? 1000) : null),
+    world: { setLocalHandRaised() {}, setHandRaised() {} },
+    updateRaiseHandUI() {},
+    updatePresenceHandBadge() {},
+    updateRosterRowVoice() {},
+    syncRosterGroups() {},
+    syncOpenVisitorCard() {},
+    districtOf: () => currentArea,
+    localizeRegion: (raw) => ({ location: raw }),
+    locateVisitor() {},
+    t,
+    announcer,
+    cocoAudio: {
+      playHandRaiseAlert() {
+        soundCalls += 1;
+      },
+    },
+    showToast(title, detail, opts = {}) {
+      toastCalls += 1;
+      if (!showToastReturn) return false;
+      const hasAction = Boolean(opts.actionLabel && typeof opts.onAction === 'function');
+      if (opts.announce !== false) {
+        announcer.announcePolite(
+          formatToastAnnouncement({
+            title,
+            detail,
+            actionLabel: hasAction ? opts.actionLabel : null,
+            actionAriaLabel: hasAction ? opts.actionAriaLabel : null,
+            dismissLabel: hasAction ? t('toast.dismiss') : null,
+            t,
+          }),
+        );
+      }
+      return true;
+    },
+  };
+
+  const applyHandRaisedState = vm.runInNewContext(`(${fnMatch[0]})`, sandbox);
+
+  // 1. When showToast succeeds, only the single interactive toast announcement is scheduled.
+  applyHandRaisedState('peer-1', true, 1234);
+  assert.equal(toastCalls, 1);
+  assert.equal(politeCallCount, 1, 'must not call announcePolite twice when showToast succeeds');
+  assert.equal(cancelCalls, 0, 'must not cancel the pending toast announcement frame');
+  assert.equal(soundCalls, 1);
+  flushFrames();
+  assert.equal(
+    politeEl.textContent,
+    'Elena raised their hand — In Lantern Street. Locate Elena or Dismiss.',
+  );
+
+  // Reset peer hand state for fallback tests.
+  applyHandRaisedState('peer-1', false, null);
+
+  // 2. When showToast returns false with an area, fall back to handRaise.announceWithArea.
+  showToastReturn = false;
+  politeCallCount = 0;
+  cancelCalls = 0;
+  applyHandRaisedState('peer-1', true, 2345);
+  assert.equal(politeCallCount, 1);
+  assert.equal(cancelCalls, 0);
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Elena raised their hand in Lantern Street');
+
+  // 3. When showToast returns false without an area, fall back to handRaise.announce.
+  applyHandRaisedState('peer-1', false, null);
+  currentArea = '';
+  politeCallCount = 0;
+  applyHandRaisedState('peer-1', true, 3456);
+  assert.equal(politeCallCount, 1);
+  flushFrames();
+  assert.equal(politeEl.textContent, 'Elena raised their hand');
+
+  // 4. Quiet mode and blocked peers still suppress both toast and polite announcement.
+  applyHandRaisedState('peer-1', false, null);
+  showToastReturn = true;
+  quietMode = true;
+  toastCalls = 0;
+  politeCallCount = 0;
+  applyHandRaisedState('peer-1', true, 4567);
+  assert.equal(toastCalls, 0);
+  assert.equal(politeCallCount, 0);
+
+  applyHandRaisedState('peer-1', false, null);
+  quietMode = false;
+  blockedPeers.add('peer-1');
+  applyHandRaisedState('peer-1', true, 5678);
+  assert.equal(toastCalls, 0);
+  assert.equal(politeCallCount, 0);
+
+  // 5. Self hand-raise announcement remains unchanged.
+  applyHandRaisedState('self-1', true, 6789);
+  assert.equal(politeCallCount, 1);
+  flushFrames();
+  assert.equal(politeEl.textContent, t('emote.handRaisedAnnounce'));
+
+  rawAnnouncer.destroy();
 });

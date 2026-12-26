@@ -201,6 +201,50 @@ test('index.html collapsed presence summary marks decorative icons hidden and ex
   );
 });
 
+test('presence summary markup separates #presence-label, #presence-hand-sr, and #presence-status-sr with whitespace', () => {
+  const hudShell = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const summaryMatch = hudShell.match(
+    /<details[^>]*class="plaque hud-room-switcher presence-card"[^>]*>\s*<summary id="hud-room-trigger">([\s\S]*?)<\/summary>/,
+  );
+  assert.ok(summaryMatch, 'expected .presence-card > summary markup in src/hud-shell.js');
+  const summaryHtml = summaryMatch[1];
+
+  // Whitespace must exist between #presence-label and #presence-hand-badge so browsers never
+  // concatenate them into "1 visitor1 hand raised" when the badge is unhidden.
+  assert.match(
+    summaryHtml,
+    /<span id="presence-label">[^<]*<\/span>[\s\S]*?\s+<span id="presence-hand-badge"/,
+    'expected whitespace separator before #presence-hand-badge',
+  );
+  assert.match(
+    summaryHtml,
+    /<span id="presence-hand-sr" class="sr-only"><\/span><\/span>\s+<span id="presence-status-sr"/,
+    'expected whitespace separator between #presence-hand-badge and #presence-status-sr',
+  );
+
+  // Simulate AccName text concatenation with aria-hidden elements stripped and whitespace collapsed.
+  const computeAccessibleText = (handBadgeVisible) => {
+    let html = summaryHtml
+      .replace(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg>/g, '')
+      .replace(/<span[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/span>/g, '');
+    if (handBadgeVisible) {
+      html = html.replace(
+        /<span id="presence-hand-sr" class="sr-only"><\/span>/,
+        '<span id="presence-hand-sr" class="sr-only">1 hand raised</span>',
+      );
+    } else {
+      html = html.replace(/<span id="presence-hand-badge"[\s\S]*?<\/span><\/span>/, '');
+    }
+    return html
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  assert.equal(computeAccessibleText(false), 'Main District 1 visitor Status: Active');
+  assert.equal(computeAccessibleText(true), 'Main District 1 visitor 1 hand raised Status: Active');
+});
+
 test('src/style.css defines distinct non-color shapes for busy/away/afk and hides status pill below 520px', () => {
   const css =
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
