@@ -6,6 +6,7 @@ import { projectNameplate } from '../src/calavera.js';
 import { createCharacterSystem } from '../src/character.js';
 import {
   createBackgroundInertController,
+  createHoverFocusAutoDismiss,
   createTablistController,
   findAdjacentEntry,
   isFocusableElement,
@@ -1396,4 +1397,203 @@ test('createTablistController supports optional panels, requirePanel filtering, 
   assert.equal(strictCtrl.getActiveTab(), 'one');
   assert.equal(strictCtrl.setActiveTab('two'), 'one');
   strictCtrl.destroy();
+});
+
+function createAutoDismissHarness() {
+  const { doc, makeTyped } = createTypedDom();
+  const listeners = new Map();
+  const card = makeTyped('section', 'dismissible-card');
+  const firstBtn = makeTyped('button', 'card-first-btn');
+  const secondBtn = makeTyped('button', 'card-second-btn');
+  const fallbackBtn = makeTyped('button', 'fallback-btn');
+  const outsideBtn = makeTyped('button', 'outside-btn');
+
+  card.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+  };
+  card.removeEventListener = (type, fn) => {
+    listeners.get(type)?.delete(fn);
+  };
+  card.emit = (type, event = {}) => {
+    for (const fn of [...(listeners.get(type) ?? [])]) {
+      fn({ type, target: card, ...event });
+    }
+  };
+  card.listenerCount = (type) => listeners.get(type)?.size ?? 0;
+
+  card.insertBefore(firstBtn, null);
+  card.insertBefore(secondBtn, null);
+  doc.body.insertBefore(card, null);
+  doc.body.insertBefore(fallbackBtn, null);
+  doc.body.insertBefore(outsideBtn, null);
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const setTimer = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  const clearTimer = (id) => {
+    timers.delete(id);
+  };
+  const flushTimers = () => {
+    const pending = [...timers.entries()];
+    timers.clear();
+    for (const [, entry] of pending) entry.fn();
+  };
+
+  return {
+    doc,
+    card,
+    firstBtn,
+    secondBtn,
+    fallbackBtn,
+    outsideBtn,
+    timers,
+    setTimer,
+    clearTimer,
+    flushTimers,
+  };
+}
+
+test('createHoverFocusAutoDismiss pauses on hover and focus, guards internal focusout, and resolves dynamic delays', () => {
+  const fx = createAutoDismissHarness();
+  let delayMs = 2600;
+  let allowed = true;
+  let autoDismissCalls = 0;
+
+  const helper = createHoverFocusAutoDismiss({
+    element: fx.card,
+    doc: fx.doc,
+    fallbackTargets: [fx.fallbackBtn],
+    canSchedule: () => allowed,
+    getDelayMs: () => delayMs,
+    onAutoDismiss: () => {
+      autoDismissCalls += 1;
+    },
+    setTimer: fx.setTimer,
+    clearTimer: fx.clearTimer,
+  });
+
+  // Schedules with dynamic delay
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 2600);
+
+  // Hovering pauses timer; mouseleave resumes with updated delay
+  delayMs = 3600;
+  fx.card.emit('mouseenter');
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('mouseleave');
+  assert.equal(fx.timers.size, 1);
+  assert.equal([...fx.timers.values()][0].ms, 3600);
+
+  // Focus inside pauses timer; focusout moving to another child inside element keeps timer paused
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('focusout', { target: fx.firstBtn, relatedTarget: fx.secondBtn });
+  assert.equal(fx.timers.size, 0);
+
+  // Focus moving outside resumes timer
+  fx.card.emit('focusout', { target: fx.secondBtn, relatedTarget: fx.outsideBtn });
+  assert.equal(fx.timers.size, 1);
+
+  // Combined hover + focus requires both to end before rescheduling
+  fx.card.emit('mouseenter');
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('mouseleave');
+  assert.equal(fx.timers.size, 0);
+  fx.card.emit('focusout', { target: fx.firstBtn, relatedTarget: fx.outsideBtn });
+  assert.equal(fx.timers.size, 1);
+
+  // resetInteraction clears stuck hover/focus state so schedule works again
+  fx.card.emit('mouseenter');
+  fx.card.emit('focusin', { target: fx.firstBtn });
+  assert.equal(fx.timers.size, 0);
+  helper.resetInteraction();
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+
+  // Non-positive delay or canSchedule() === false skips timer scheduling
+  allowed = false;
+  helper.schedule();
+  assert.equal(fx.timers.size, 0);
+  allowed = true;
+  delayMs = 0;
+  helper.schedule();
+  assert.equal(fx.timers.size, 0);
+
+  // Firing timer invokes onAutoDismiss and hides element
+  delayMs = 1500;
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  fx.flushTimers();
+  assert.equal(autoDismissCalls, 1);
+  assert.equal(fx.card.hidden, true);
+
+  helper.destroy();
+});
+
+test('createHoverFocusAutoDismiss restores focus before hiding and cleans up all four listeners on destroy', () => {
+  const fx = createAutoDismissHarness();
+  const restoreLog = [];
+
+  const helper = createHoverFocusAutoDismiss({
+    element: fx.card,
+    doc: fx.doc,
+    fallbackTargets: [fx.fallbackBtn],
+    onRestoreFocus: () => {
+      restoreLog.push(`fallback:hidden=${fx.card.hidden}`);
+    },
+    getDelayMs: () => 5000,
+    setTimer: fx.setTimer,
+    clearTimer: fx.clearTimer,
+  });
+
+  // 1. Focus inside visible card -> moves focus to fallback target before hiding
+  fx.firstBtn.focus();
+  assert.equal(fx.doc.activeElement, fx.firstBtn);
+  const origFocus = fx.fallbackBtn.focus;
+  fx.fallbackBtn.focus = (opts) => {
+    restoreLog.push(`candidate:hidden=${fx.card.hidden}`);
+    origFocus(opts);
+  };
+
+  helper.hideNow();
+  assert.equal(fx.card.hidden, true);
+  assert.equal(fx.doc.activeElement, fx.fallbackBtn);
+  assert.deepEqual(restoreLog, ['candidate:hidden=false']);
+
+  // 2. Calling hideNow when already hidden does not re-run focus restoration
+  restoreLog.length = 0;
+  fx.fallbackBtn.disabled = true;
+  fx.doc.activeElement = fx.firstBtn;
+  helper.hideNow();
+  assert.deepEqual(restoreLog, []);
+
+  // 3. When visible with no focusable candidates, calls onRestoreFocus before hiding
+  fx.card.hidden = false;
+  fx.firstBtn.focus();
+  helper.hideNow();
+  assert.equal(fx.card.hidden, true);
+  assert.deepEqual(restoreLog, ['fallback:hidden=false']);
+
+  // 4. destroy() cancels active timer and removes all four listeners
+  fx.card.hidden = false;
+  helper.schedule();
+  assert.equal(fx.timers.size, 1);
+  assert.equal(fx.card.listenerCount('mouseenter'), 1);
+  assert.equal(fx.card.listenerCount('mouseleave'), 1);
+  assert.equal(fx.card.listenerCount('focusin'), 1);
+  assert.equal(fx.card.listenerCount('focusout'), 1);
+
+  helper.destroy();
+  assert.equal(fx.timers.size, 0);
+  assert.equal(fx.card.listenerCount('mouseenter'), 0);
+  assert.equal(fx.card.listenerCount('mouseleave'), 0);
+  assert.equal(fx.card.listenerCount('focusin'), 0);
+  assert.equal(fx.card.listenerCount('focusout'), 0);
 });

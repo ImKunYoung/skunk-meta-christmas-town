@@ -375,3 +375,102 @@ export function createTablistController({
     },
   };
 }
+
+export function createHoverFocusAutoDismiss({
+  element = null,
+  doc = typeof document !== 'undefined' ? document : null,
+  fallbackTargets = [],
+  onRestoreFocus = null,
+  canSchedule = () => true,
+  getDelayMs = () => 0,
+  onAutoDismiss = null,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  let hovered = false;
+  let focused = false;
+  let timer = null;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function hideNow() {
+    cancelTimer();
+    if (element && !element.hidden) {
+      restoreFocusBeforeHide(element, {
+        doc,
+        candidates: fallbackTargets,
+        fallback: onRestoreFocus,
+      });
+    }
+    if (element) {
+      element.hidden = true;
+    }
+  }
+
+  function schedule() {
+    cancelTimer();
+    if (!element || element.hidden || hovered || focused) return;
+    const allowed = typeof canSchedule === 'function' ? canSchedule() : Boolean(canSchedule);
+    if (!allowed) return;
+    const delay = typeof getDelayMs === 'function' ? getDelayMs() : getDelayMs;
+    if (!(delay > 0)) return;
+    timer = setTimer(() => {
+      timer = null;
+      if (hovered || focused) return;
+      onAutoDismiss?.();
+      hideNow();
+    }, delay);
+  }
+
+  function resetInteraction() {
+    hovered = false;
+    focused = false;
+  }
+
+  const onMouseEnter = () => {
+    hovered = true;
+    cancelTimer();
+  };
+  const onMouseLeave = () => {
+    hovered = false;
+    schedule();
+  };
+  const onFocusIn = () => {
+    focused = true;
+    cancelTimer();
+  };
+  const onFocusOut = (event) => {
+    const nextTarget = event?.relatedTarget ?? null;
+    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
+      return;
+    }
+    focused = false;
+    schedule();
+  };
+
+  element?.addEventListener?.('mouseenter', onMouseEnter);
+  element?.addEventListener?.('mouseleave', onMouseLeave);
+  element?.addEventListener?.('focusin', onFocusIn);
+  element?.addEventListener?.('focusout', onFocusOut);
+
+  function destroy() {
+    cancelTimer();
+    element?.removeEventListener?.('mouseenter', onMouseEnter);
+    element?.removeEventListener?.('mouseleave', onMouseLeave);
+    element?.removeEventListener?.('focusin', onFocusIn);
+    element?.removeEventListener?.('focusout', onFocusOut);
+  }
+
+  return {
+    cancelTimer,
+    hideNow,
+    schedule,
+    resetInteraction,
+    destroy,
+  };
+}
