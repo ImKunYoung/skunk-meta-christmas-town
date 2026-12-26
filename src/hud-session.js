@@ -114,6 +114,7 @@ import {
   canUseCharacterShortcuts as canUseCharacterShortcutsForContext,
   hasShortcutModifier,
 } from './shortcuts.js';
+import { computeVisitorCardPosition, createVisitorCardElement } from './visitor-card.js';
 import { createVoiceIcon, createVoiceIconGroup } from './voice-badge.js';
 import {
   classifyRosterVoiceGroups,
@@ -1699,6 +1700,7 @@ export function createHudSession(bridge) {
       },
       onPeerQuiet: (peerId, nextQuiet) => {
         wayfinding?.handlePeerQuiet?.(peerId, nextQuiet);
+        syncOpenVisitorCard(peerId);
         renderChatScope();
       },
     });
@@ -2019,6 +2021,7 @@ export function createHudSession(bridge) {
       return photoModeController.setActive(false, options);
     }
     if (!self) return false;
+    closeVisitorCard({ restoreFocus: false, announce: false });
     if (photoStyleLoaded) {
       return photoModeController.setActive(true, options);
     }
@@ -3098,6 +3101,7 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
+        closeVisitorCard({ restoreFocus: false, announce: false });
         cancelClickToMove({ clearHover: true });
         void loadPhotoModule().catch(() => {});
       }
@@ -3333,6 +3337,16 @@ export function createHudSession(bridge) {
   });
   document.addEventListener('pointerdown', (event) => {
     if (!self) return;
+    closedVisitorCardIdOnPointerDown = null;
+    if (isVisitorCardOpen()) {
+      const target = event.target instanceof Element ? event.target : null;
+      const inCard = Boolean(target && visitorCard.item.contains(target));
+      const onNameplate = Boolean(target?.closest?.('button.avatar-name[data-visitor-id]'));
+      if (!inCard && !onNameplate) {
+        closedVisitorCardIdOnPointerDown = activeVisitorCardId;
+        closeVisitorCard({ restoreFocus: false, announce: false });
+      }
+    }
     overlayManager.handlePointerDown(event);
   });
 
@@ -3375,6 +3389,7 @@ export function createHudSession(bridge) {
               const peer = id === self?.id ? self : others.get(id);
               if (peer) updateRosterRowVoice(row, peer);
             }
+            syncOpenVisitorCard();
           },
           onAngleChanged: (nextYaw) => {
             if (self && self.angle !== nextYaw) {
@@ -3703,7 +3718,236 @@ export function createHudSession(bridge) {
     });
     const row = rosterRows.get(id);
     if (row) updateRosterRowVoice(row, peer);
+    syncOpenVisitorCard(id);
   }
+
+  const visitorCard = createVisitorCardElement(document, {
+    t,
+    createVoiceIcon,
+    createVoiceIconGroup,
+  });
+  hud.append(visitorCard.item);
+  let activeVisitorCardId = null;
+  let activeVisitorCardAnchor = null;
+  let activeVisitorCardOpener = null;
+  let closedVisitorCardIdOnPointerDown = null;
+
+  function isVisitorCardOpen() {
+    return activeVisitorCardId !== null && !visitorCard.item.hidden;
+  }
+
+  function positionVisitorCard() {
+    if (!isVisitorCardOpen()) return;
+    const anchor = activeVisitorCardAnchor ?? {};
+    const cardRect = visitorCard.item.getBoundingClientRect();
+    const pos = computeVisitorCardPosition({
+      anchorX: anchor.anchorX,
+      anchorY: anchor.anchorY,
+      anchorRect: anchor.anchorRect ?? null,
+      cardWidth: cardRect.width || 296,
+      cardHeight: cardRect.height || 210,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    visitorCard.item.style.left = `${pos.left}px`;
+    visitorCard.item.style.top = `${pos.top}px`;
+  }
+
+  function syncOpenVisitorCard(targetId = null, precomputedRange = undefined) {
+    if (!isVisitorCardOpen()) return;
+    if (targetId !== null && targetId !== activeVisitorCardId) return;
+    const peer = others.get(activeVisitorCardId);
+    if (!peer) {
+      closeVisitorCard({ restoreFocus: false, announce: false });
+      return;
+    }
+    visitorCard.item.dataset.id = peer.id;
+    visitorCard.item.dataset.playerId = peer.id;
+    visitorCard.item.setAttribute('aria-label', t('visitorCard.dialogAria', { name: peer.name }));
+    visitorCard.closeBtn.setAttribute('aria-label', t('visitorCard.closeAria'));
+    if (visitorCard.nameEl.textContent !== peer.name) {
+      visitorCard.nameEl.textContent = peer.name;
+    }
+    if (peer.color) {
+      visitorCard.dot.style.setProperty('--avatar-color', peer.color);
+    }
+    const nextArea = areaFor(peer, false);
+    if (visitorCard.areaEl.textContent !== nextArea) {
+      visitorCard.areaEl.textContent = nextArea;
+    }
+    if (precomputedRange !== undefined) {
+      updateRosterRowRange(visitorCard, peer, precomputedRange);
+    }
+    updateRosterRowVoice(visitorCard, peer);
+    updateRosterRowPresence(visitorCard, peer);
+  }
+
+  function closeVisitorCard({ restoreFocus = false, announce = false } = {}) {
+    if (!isVisitorCardOpen()) {
+      activeVisitorCardId = null;
+      activeVisitorCardAnchor = null;
+      activeVisitorCardOpener = null;
+      return false;
+    }
+    const opener = activeVisitorCardOpener;
+    activeVisitorCardId = null;
+    activeVisitorCardAnchor = null;
+    activeVisitorCardOpener = null;
+    visitorCard.item.hidden = true;
+    world?.setVisitorNameplateExpanded?.(null);
+    if (announce) {
+      announcer.announcePolite(t('visitorCard.closedAnnounce'));
+    }
+    if (restoreFocus) {
+      if (
+        opener instanceof HTMLElement &&
+        opener.isConnected &&
+        !opener.hidden &&
+        !opener.closest?.('[hidden]')
+      ) {
+        opener.focus({ preventScroll: true });
+      } else {
+        focusWorld();
+      }
+    }
+    return true;
+  }
+
+  function openVisitorCard(id, { anchorX, anchorY, anchorRect = null, opener = null } = {}) {
+    if (!self || !id || photoMode || riding || document.pointerLockElement === canvas) return false;
+    const peer = others.get(id);
+    if (!peer) return false;
+    activeVisitorCardId = id;
+    activeVisitorCardAnchor = { anchorX, anchorY, anchorRect };
+    activeVisitorCardOpener = opener;
+    visitorCard.item.hidden = false;
+    world?.setVisitorNameplateExpanded?.(id);
+    syncOpenVisitorCard(id);
+    positionVisitorCard();
+    const focusables = getFocusableWithin(visitorCard.item);
+    const focusTarget = focusables.find((el) => el !== visitorCard.closeBtn) ?? focusables[0];
+    (focusTarget ?? visitorCard.item).focus({ preventScroll: true });
+    announcer.announcePolite(t('visitorCard.openedAnnounce', { name: peer.name }));
+    return true;
+  }
+
+  visitorCard.closeBtn.addEventListener('click', () => {
+    closeVisitorCard({ restoreFocus: true, announce: true });
+  });
+  visitorCard.locateBtn.addEventListener('click', () => {
+    if (activeVisitorCardId) locateVisitor(activeVisitorCardId);
+  });
+  visitorCard.followBtn.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    const live = others.get(id);
+    if (
+      !wayfinding?.isFollowing(id) &&
+      (!live || !projectVisitorAvailability(live, { blockedPeers }).canFollow)
+    ) {
+      return;
+    }
+    toggleFollowVisitor(id);
+  });
+  visitorCard.jumpBtn.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    const live = others.get(id);
+    if (!live || !projectVisitorAvailability(live, { blockedPeers }).canJump) return;
+    closeVisitorCard({ restoreFocus: false, announce: false });
+    requestTeleport({ targetType: 'player', playerId: id });
+  });
+  visitorCard.messageBtn.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    closeVisitorCard({ restoreFocus: false, announce: false });
+    startDirectMessage(id);
+  });
+  visitorCard.ringBtn.addEventListener('click', () => {
+    if (activeVisitorCardId) requestRing(activeVisitorCardId);
+  });
+  visitorCard.muteButton.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    getVoice()?.togglePeerMuted?.(id);
+    syncVisitorMute(id);
+  });
+  visitorCard.blockButton.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    setPeerBlocked(id, !blockedPeers.has(id));
+  });
+  visitorCard.volumeSlider.addEventListener('input', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    const percent = Math.max(
+      0,
+      Math.min(200, Math.round(Number(visitorCard.volumeSlider.value) || 0)),
+    );
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, percent / 100);
+    if (percent > 0 && activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      const peer = others.get(id);
+      if (peer) {
+        const row = rosterRows.get(id);
+        if (row) updateRosterRowVoice(row, peer);
+        syncOpenVisitorCard(id);
+      }
+    }
+  });
+  visitorCard.volumeReset.addEventListener('click', () => {
+    const id = activeVisitorCardId;
+    if (!id) return;
+    const activeVoice = getVoice();
+    activeVoice?.setPeerVolume?.(id, 1);
+    if (activeVoice?.isPeerMuted?.(id)) {
+      activeVoice.setPeerMuted(id, false);
+      syncVisitorMute(id);
+    } else {
+      const peer = others.get(id);
+      if (peer) {
+        const row = rosterRows.get(id);
+        if (row) updateRosterRowVoice(row, peer);
+        syncOpenVisitorCard(id);
+      }
+    }
+  });
+
+  const namesOverlay = document.getElementById('names');
+  namesOverlay?.addEventListener('click', (event) => {
+    const btn =
+      event.target instanceof Element
+        ? event.target.closest('button.avatar-name[data-visitor-id]')
+        : null;
+    if (!btn) return;
+    if (
+      !self ||
+      photoMode ||
+      riding ||
+      document.pointerLockElement === canvas ||
+      isControlsHelpOpen() ||
+      districtMap?.isOpen() ||
+      pendingMapOpen !== null
+    ) {
+      return;
+    }
+    const id = btn.dataset.visitorId;
+    if (!id) return;
+    if (isVisitorCardOpen() && activeVisitorCardId === id) {
+      closeVisitorCard({ restoreFocus: true, announce: true });
+      return;
+    }
+    openVisitorCard(id, {
+      anchorRect: btn.getBoundingClientRect(),
+      opener: btn,
+    });
+  });
+  window.addEventListener('resize', () => {
+    positionVisitorCard();
+  });
 
   function visitorRow(player, own) {
     const item = document.createElement('li');
@@ -3973,6 +4217,7 @@ export function createHudSession(bridge) {
           syncVisitorMute(player.id);
         } else {
           updateRosterRowVoice(row, others.get(player.id) ?? player);
+          syncOpenVisitorCard(player.id);
         }
       });
       volumeReset.addEventListener('click', () => {
@@ -3983,6 +4228,7 @@ export function createHudSession(bridge) {
           syncVisitorMute(player.id);
         } else {
           updateRosterRowVoice(row, others.get(player.id) ?? player);
+          syncOpenVisitorCard(player.id);
         }
       });
     }
@@ -4196,6 +4442,9 @@ export function createHudSession(bridge) {
     lastRosterRefresh = performance.now();
     if (!presenceCard?.open) {
       rosterAreasDirty = true;
+      if (self && isVisitorCardOpen()) {
+        syncOpenVisitorCard();
+      }
       const needChatScope = Boolean(chatScopeBar && !chatBody.hidden);
       const needMicStatus = micState === 'on' || micState === 'standby';
       if (needChatScope || needMicStatus) {
@@ -4214,12 +4463,21 @@ export function createHudSession(bridge) {
         updateRosterRowArea(player, false);
         const row = rosterRows.get(player.id);
         if (row) updateRosterRowRange(row, player, range);
+        if (player.id === activeVisitorCardId) {
+          syncOpenVisitorCard(player.id, range);
+        }
       },
     });
   }
 
   function scheduleRosterRefresh() {
-    if (!presenceCard?.open && micState !== 'on' && micState !== 'standby' && chatBody.hidden) {
+    if (
+      !presenceCard?.open &&
+      !isVisitorCardOpen() &&
+      micState !== 'on' &&
+      micState !== 'standby' &&
+      chatBody.hidden
+    ) {
       rosterAreasDirty = true;
       return;
     }
@@ -4296,6 +4554,7 @@ export function createHudSession(bridge) {
       },
       afterChatScope() {
         if (isMentionPopoverOpen()) updateMentionAutocomplete();
+        syncOpenVisitorCard();
       },
     });
     if (syncMap) districtMap?.syncVisitors();
@@ -4361,6 +4620,7 @@ export function createHudSession(bridge) {
       updateRosterRowPresence,
       districtMap,
     });
+    syncOpenVisitorCard(id);
   }
 
   let customStatusDebounceTimer = null;
@@ -4449,6 +4709,7 @@ export function createHudSession(bridge) {
       blockedPeers,
       updateRosterRowVoice: updateRosterRowVoiceState,
     });
+    syncOpenVisitorCard(id);
   }
 
   function updatePlace() {
@@ -4985,6 +5246,7 @@ export function createHudSession(bridge) {
     world.setHandRaised?.(id, nextRaised);
     const row = rosterRows.get(id);
     if (row) updateRosterRowVoice(row, peer);
+    syncOpenVisitorCard(id);
   }
 
   function requestRing(targetId) {
@@ -5293,6 +5555,7 @@ export function createHudSession(bridge) {
   }
 
   function resetSessionState({ preserveCameraMode = false } = {}) {
+    closeVisitorCard({ restoreFocus: false, announce: false });
     clearCustomStatusDebounce();
     others.clear();
     invalidateMentionNamesCache();
@@ -5665,6 +5928,7 @@ export function createHudSession(bridge) {
     stopLocalTyping({ send: false });
     clearAllRemoteTyping();
     rosterRows.clear();
+    closeVisitorCard({ restoreFocus: false, announce: false });
     clearRosterSearch();
     districtMap?.syncVisitors();
     clearRosterContainers();
@@ -5901,6 +6165,9 @@ export function createHudSession(bridge) {
           const departed = others.get(packet.id);
           others.delete(packet.id);
           invalidateMentionNamesCache();
+          if (activeVisitorCardId === packet.id) {
+            closeVisitorCard({ restoreFocus: false, announce: true });
+          }
           world.remove(packet.id);
           wayfinding?.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
@@ -6671,6 +6938,11 @@ export function createHudSession(bridge) {
       setPhotoMode(false, { reason: 'keyboard' });
       return true;
     }
+    if (event.key === 'Escape' && isVisitorCardOpen()) {
+      event.preventDefault();
+      closeVisitorCard({ restoreFocus: true, announce: true });
+      return true;
+    }
     if (event.key === 'Escape' && isMentionPopoverOpen()) {
       event.preventDefault();
       closeMentionPopover();
@@ -7334,6 +7606,24 @@ export function createHudSession(bridge) {
       pointerType: activeDrag.pointerType,
     });
     if (gesture !== 'click') return;
+    const pickedVisitor = world?.pickVisitor?.(event.clientX, event.clientY) ?? null;
+    if (pickedVisitor) {
+      const wasSameVisitor = closedVisitorCardIdOnPointerDown === pickedVisitor.id;
+      closedVisitorCardIdOnPointerDown = null;
+      if (!wasSameVisitor) {
+        if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
+          closeVisitorCard({ restoreFocus: false, announce: true });
+        } else {
+          openVisitorCard(pickedVisitor.id, {
+            anchorX: event.clientX,
+            anchorY: event.clientY,
+            opener: canvas,
+          });
+        }
+      }
+      return;
+    }
+    closedVisitorCardIdOnPointerDown = null;
     const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
     if (!hit) return;
     const clickSample = {
@@ -7628,6 +7918,7 @@ export function createHudSession(bridge) {
     lastEtaText = '';
     if (self) {
       updatePresence({ syncMap: false });
+      syncOpenVisitorCard();
     }
     refreshHudLocationLocale();
     districtMap?.refreshLocale?.();

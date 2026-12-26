@@ -1656,6 +1656,7 @@ export function createWorld(canvas, names, initialGraphics) {
   const pointerNdc = new THREE.Vector2();
   let groundRing = null;
   let pickGroundPointFn = null;
+  let pickVisitorFromRayFn = null;
   const groundRingState = {
     hover: null,
     target: null,
@@ -1680,16 +1681,19 @@ export function createWorld(canvas, names, initialGraphics) {
     });
   const ensureGroundRing = createSingleFlightLoader(
     () =>
-      Promise.all([import('./ground-ring.js'), import('./click-to-move.js')]).then(
-        ([{ createGroundRing }, { pickGroundPoint }]) => {
-          if (!groundRing) {
-            groundRing = createGroundRing();
-            scene.add(groundRing.group);
-          }
-          pickGroundPointFn = pickGroundPoint;
-          return groundRing;
-        },
-      ),
+      Promise.all([
+        import('./ground-ring.js'),
+        import('./click-to-move.js'),
+        import('./visitor-pick.js'),
+      ]).then(([{ createGroundRing }, { pickGroundPoint }, { pickVisitorFromRay }]) => {
+        if (!groundRing) {
+          groundRing = createGroundRing();
+          scene.add(groundRing.group);
+        }
+        pickGroundPointFn = pickGroundPoint;
+        pickVisitorFromRayFn = pickVisitorFromRay;
+        return groundRing;
+      }),
     { fallback: null },
   );
   let postProcessing = null;
@@ -1928,6 +1932,30 @@ export function createWorld(canvas, names, initialGraphics) {
       return getVoiceRangeHaloState();
     },
     getVoiceRangeHaloState,
+    pickVisitor(clientX, clientY) {
+      if (contextLost) return null;
+      if (!pickVisitorFromRayFn) {
+        ensureGroundRing();
+        return null;
+      }
+      const rect = canvasBounds.get();
+      if (!rect.width || !rect.height) return null;
+      pointerNdc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(pointerNdc, camera);
+      return pickVisitorFromRayFn({
+        origin: raycaster.ray.origin,
+        direction: raycaster.ray.direction,
+        actors: actors.getActors(),
+        clipCameraSegment,
+      });
+    },
+    setVisitorNameplateExpanded(activeId = null) {
+      actors.setNameplateExpanded?.(activeId);
+    },
     pickGround(clientX, clientY) {
       if (contextLost) return null;
       if (!pickGroundPointFn) {

@@ -184,6 +184,28 @@ svg {
     box-shadow 140ms ease,
     opacity 140ms ease;
 }
+button.avatar-name {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: var(--target-min);
+  text-align: left;
+}
+button.avatar-name:hover {
+  background: #221a35f2;
+  border-color: #ffcf87;
+  box-shadow: 0 3px 12px #110d22cc;
+}
+button.avatar-name:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: 2px;
+}
+button.avatar-name[aria-expanded="true"] {
+  background: #271d3ef5;
+  border-color: #ffcf87;
+  box-shadow:
+    0 0 0 2px #ffcf8744,
+    0 3px 12px #110d22cc;
+}
 .avatar-presence-dot {
   width: 7px;
   height: 7px;

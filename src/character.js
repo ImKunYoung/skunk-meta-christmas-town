@@ -236,10 +236,19 @@ function refreshHandRaisedBadgeLocale(label) {
   }
 }
 
-function createNameplateLabel(names, player) {
-  const label = document.createElement('span');
+function createNameplateLabel(names, player, { interactive = false } = {}) {
+  const label = document.createElement(interactive ? 'button' : 'span');
+  if (interactive) {
+    label.type = 'button';
+    label.setAttribute?.('aria-haspopup', 'dialog');
+    label.setAttribute?.('aria-expanded', 'false');
+    label.setAttribute?.('aria-label', t('visitorCard.openNameplateAria', { name: player.name }));
+  }
   label.className = 'avatar-name';
-  if (label.dataset) label.dataset.visitorId = player.id;
+  if (label.dataset) {
+    label.dataset.visitorId = player.id;
+    if (interactive) label.dataset.interactive = 'true';
+  }
   label.style.setProperty('--avatar-color', player.color);
   if (typeof label.append === 'function' && typeof document.createElementNS === 'function') {
     const presenceDot = document.createElement('span');
@@ -521,11 +530,12 @@ export function createCharacterSystem(scene, names, options = {}) {
       remove(player.id);
     }
 
-    const label = createNameplateLabel(names, player);
+    const label = createNameplateLabel(names, player, { interactive: true });
 
     const isSitting = Boolean(player.sitting);
     const actor = {
       id: player.id,
+      name: player.name,
       color: player.color,
       coatColor: new Color(player.color),
       label,
@@ -628,9 +638,20 @@ export function createCharacterSystem(scene, names, options = {}) {
 
   function refreshLocale() {
     for (const actor of actors.values()) {
+      actor.label.setAttribute?.(
+        'aria-label',
+        t('visitorCard.openNameplateAria', { name: actor.name }),
+      );
       applyPresenceDataset(actor.label, actor);
       refreshQuietBadgeLocale(actor.label);
       refreshHandRaisedBadgeLocale(actor.label);
+    }
+  }
+
+  function setNameplateExpanded(activeId = null) {
+    for (const actor of actors.values()) {
+      const expanded = activeId !== null && actor.id === activeId;
+      actor.label.setAttribute?.('aria-expanded', String(expanded));
     }
   }
 
@@ -812,6 +833,7 @@ export function createCharacterSystem(scene, names, options = {}) {
     setHandRaised,
     clearBubble,
     refreshLocale,
+    setNameplateExpanded,
     showBubble,
     triggerEmote,
     remove,
