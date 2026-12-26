@@ -6,6 +6,7 @@ import { getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
   createPhotoModeController,
+  createPresenceAlertQueue,
   createShortcutDispatcher,
   createSoloBannerController,
   isEditableTarget,
@@ -4004,4 +4005,130 @@ test('arrival marks #world inert on initial load and toggles arrival background 
     /arrival\.hidden = false;\s*arrivalBackgroundInert\.setActive\(true\);/,
   );
   assert.match(controlsHelpSrc, /createBackgroundInertController\(modal/);
+});
+
+test('createPresenceAlertQueue coalesces rapid events, cancels transient join/leave pairs, enforces chime cooldown, and resets cleanly', () => {
+  let currentTime = 10_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const flushes = [];
+
+  const queue = createPresenceAlertQueue({
+    batchWindowMs: 1200,
+    chimeCooldownMs: 3000,
+    now: () => currentTime,
+    setTimer(fn, delay) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, delay });
+      return id;
+    },
+    clearTimer(id) {
+      timers.delete(id);
+    },
+    onFlush(batch) {
+      flushes.push(batch);
+    },
+  });
+
+  // Invalid inputs are ignored without scheduling a timer.
+  assert.equal(queue.enqueue('invalid', { id: 'p1', name: 'Alice' }), false);
+  assert.equal(queue.enqueue('join', { id: '', name: 'Alice' }), false);
+  assert.equal(queue.enqueue('join', { id: 'p1', name: '   ' }), false);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // Rapid joins within the 1200ms window coalesce into a single batch with one timer.
+  assert.equal(queue.enqueue('join', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 1200);
+  assert.equal(queue.enqueue('join', { id: 'p2', name: 'Bob' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.hasPending(), true);
+
+  // Trigger batch flush at t = 11_200.
+  currentTime += 1200;
+  const [firstTimer] = timers.values();
+  timers.clear();
+  firstTimer.fn();
+
+  assert.equal(flushes.length, 1);
+  assert.deepEqual(flushes[0], {
+    joined: [
+      { id: 'p1', name: 'Alice' },
+      { id: 'p2', name: 'Bob' },
+    ],
+    left: [],
+    chimeKind: 'join',
+    shouldChime: true,
+  });
+  assert.equal(queue.hasPending(), false);
+
+  // Joining and leaving within the same batch window cancels out and clears the timer.
+  assert.equal(queue.enqueue('join', { id: 'p3', name: 'Clara' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.enqueue('leave', { id: 'p3', name: 'Clara' }), true);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // Leaving and rejoining within the same batch window also cancels out.
+  assert.equal(queue.enqueue('leave', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 1);
+  assert.equal(queue.enqueue('join', { id: 'p1', name: 'Alice' }), true);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+
+  // A flush inside the 3000ms chime cooldown suppresses the chime.
+  currentTime += 1500;
+  queue.enqueue('leave', { id: 'p2', name: 'Bob' });
+  const [secondTimer] = timers.values();
+  timers.clear();
+  secondTimer.fn();
+
+  assert.equal(flushes.length, 2);
+  assert.deepEqual(flushes[1], {
+    joined: [],
+    left: [{ id: 'p2', name: 'Bob' }],
+    chimeKind: 'leave',
+    shouldChime: false,
+  });
+
+  // After the 3000ms cooldown elapses, the next flush chimes again.
+  currentTime += 1600;
+  queue.enqueue('join', { id: 'p4', name: 'Diego' });
+  queue.enqueue('leave', { id: 'p1', name: 'Alice' });
+  const [thirdTimer] = timers.values();
+  timers.clear();
+  thirdTimer.fn();
+
+  assert.equal(flushes.length, 3);
+  assert.deepEqual(flushes[2], {
+    joined: [{ id: 'p4', name: 'Diego' }],
+    left: [{ id: 'p1', name: 'Alice' }],
+    chimeKind: 'join',
+    shouldChime: true,
+  });
+
+  // reset() drops pending timers, clears queued events, and resets cooldown.
+  queue.enqueue('join', { id: 'p5', name: 'Elena' });
+  assert.equal(timers.size, 1);
+  assert.equal(queue.hasPending(), true);
+  queue.reset();
+  assert.equal(timers.size, 0);
+  assert.equal(queue.hasPending(), false);
+  assert.equal(queue.flush(), null);
+});
+
+test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPeers, DM status, and toast-priority guards', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /const presenceAlertQueue = createPresenceAlertQueue\(/);
+  assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('join'/);
+  assert.match(hudSessionSrc, /presenceAlertQueue\.enqueue\('leave'/);
+  assert.match(hudSessionSrc, /cocoAudio\.playPresenceAlert\(/);
+  assert.match(hudSessionSrc, /durationMs:\s*3600/);
+  assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
+  const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];
+  assert.ok(
+    resetMatches.length >= 2,
+    'expected presenceAlertQueue.reset() in both arrive() and returnToLanding()',
+  );
 });

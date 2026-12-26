@@ -1574,3 +1574,47 @@ test('playHandRaiseAlert plays a two-note celesta chime on alertBus when running
     assert.equal(env.ctx.oscillatorStarts, oscCountWhileSuspended);
   });
 });
+
+test('playPresenceAlert plays a soft celesta chime on alertBus for join and leave while respecting autoplay and mute', () => {
+  const { withMockWindow } = createMockAudioEnv();
+  withMockWindow((env) => {
+    const audio = createCocoAudio();
+
+    // Before unlock, AudioContext and alertBus do not exist -> returns false.
+    assert.equal(audio.playPresenceAlert('join'), false);
+    assert.equal(audio.playPresenceAlert('leave'), false);
+
+    audio.unlock();
+    audio.setMuted(true);
+
+    const oscCountBeforeJoin = env.ctx.oscillatorStarts;
+    assert.equal(
+      audio.playPresenceAlert('join'),
+      true,
+      'presence join chime should play on alertBus even when park music is muted',
+    );
+    assert.ok(env.ctx.oscillatorStarts > oscCountBeforeJoin);
+
+    const oscCountBeforeLeave = env.ctx.oscillatorStarts;
+    assert.equal(
+      audio.playPresenceAlert('leave'),
+      true,
+      'presence leave chime should play on alertBus even when park music is muted',
+    );
+    assert.ok(env.ctx.oscillatorStarts > oscCountBeforeLeave);
+
+    const oscs = env.nodes.filter((n) => n.kind === 'OscillatorNode');
+    const freqs = oscs.map(
+      (n) => n.frequency.events.find((e) => e.method === 'setValueAtTime')?.value,
+    );
+    assert.ok(freqs.includes(783.99), 'expected join celesta note (783.99 Hz)');
+    assert.ok(freqs.includes(523.25), 'expected leave celesta note (523.25 Hz)');
+
+    // When AudioContext is suspended, playPresenceAlert returns false without scheduling.
+    audio.suspend();
+    const oscCountWhileSuspended = env.ctx.oscillatorStarts;
+    assert.equal(audio.playPresenceAlert('join'), false);
+    assert.equal(audio.playPresenceAlert('leave'), false);
+    assert.equal(env.ctx.oscillatorStarts, oscCountWhileSuspended);
+  });
+});

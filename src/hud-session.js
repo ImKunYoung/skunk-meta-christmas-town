@@ -90,6 +90,7 @@ import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
   createPhotoModeController,
+  createPresenceAlertQueue,
   createSettingsTabsController,
   createShortcutDispatcher,
   createSoloBannerController,
@@ -1224,6 +1225,7 @@ export function createHudSession(bridge) {
   let marketSamples = 0;
   let toastTimer;
   let mutedSpeechToastActive = false;
+  let presenceToastActive = false;
   let interactiveToastActive = false;
   let toastReturnFocus = null;
   let toastTitleText = '';
@@ -2731,6 +2733,7 @@ export function createHudSession(bridge) {
       restoreToastFocus({ returnToWorld });
     }
     mutedSpeechToastActive = false;
+    presenceToastActive = false;
     interactiveToastActive = false;
     toastReturnFocus = null;
     toastTitleText = '';
@@ -2766,6 +2769,7 @@ export function createHudSession(bridge) {
     clearTimeout(toastTimer);
     toastTimer = undefined;
     mutedSpeechToastActive = false;
+    presenceToastActive = false;
     interactiveToastActive = hasAction;
     toastTitleText = hasAction ? String(title ?? '') : '';
     eventToast.replaceChildren();
@@ -3757,6 +3761,55 @@ export function createHudSession(bridge) {
     element: soloWelcomeBanner,
     doc: document,
     onRestoreFocus: focusWorld,
+  });
+
+  function formatPresenceAlertSegment(kind, visitors) {
+    if (visitors.length === 1) {
+      return t(kind === 'join' ? 'presence.joinedSingle' : 'presence.leftSingle', {
+        name: visitors[0].name,
+      });
+    }
+    return t(kind === 'join' ? 'presence.joinedBatch' : 'presence.leftBatch', {
+      count: visitors.length,
+    });
+  }
+
+  function handlePresenceAlertFlush({ joined, left, shouldChime }) {
+    if (!self || quietMode || photoMode) return;
+    const visibleJoined = joined.filter((v) => v.id !== self.id && !blockedPeers.has(v.id));
+    const visibleLeft = left.filter((v) => v.id !== self.id && !blockedPeers.has(v.id));
+    if (visibleJoined.length === 0 && visibleLeft.length === 0) return;
+
+    let title = '';
+    let detail = '';
+    if (visibleJoined.length > 0 && visibleLeft.length > 0) {
+      title = formatPresenceAlertSegment('join', visibleJoined);
+      detail = formatPresenceAlertSegment('leave', visibleLeft);
+    } else if (visibleJoined.length > 0) {
+      title = formatPresenceAlertSegment('join', visibleJoined);
+    } else {
+      title = formatPresenceAlertSegment('leave', visibleLeft);
+    }
+
+    if (!eventToast.hidden && !presenceToastActive) {
+      announcer.announcePolite(formatToastAnnouncement({ title, detail }));
+    } else {
+      const shown = showToast(title, detail, {
+        durationMs: 3600,
+        announce: true,
+      });
+      if (shown) {
+        presenceToastActive = true;
+      }
+    }
+
+    if (shouldChime && chatAlertsEnabled && !quietMode) {
+      cocoAudio.playPresenceAlert(visibleJoined.length > 0 ? 'join' : 'leave');
+    }
+  }
+
+  const presenceAlertQueue = createPresenceAlertQueue({
+    onFlush: handlePresenceAlertFlush,
   });
 
   const onboardingChecklist = createOnboardingChecklistController({
@@ -6566,6 +6619,7 @@ export function createHudSession(bridge) {
   function arrive(packet, options = false) {
     const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
     const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
+    presenceAlertQueue.reset();
     stopOccupancyPolling();
     resumeToken = packet.resumeToken ?? null;
     const assignedRoomId =
@@ -6929,6 +6983,7 @@ export function createHudSession(bridge) {
     invalidateMentionNamesCache();
     resetSessionState();
     eventCooldowns.clear();
+    presenceAlertQueue.reset();
     dismissToast({ restoreFocus: false });
     clearTimeout(rosterRefreshTimer);
     rosterRefreshTimer = null;
@@ -7146,6 +7201,18 @@ export function createHudSession(bridge) {
             });
           }
           updatePresence();
+          if (
+            self &&
+            !quietMode &&
+            !photoMode &&
+            joinedPlayer.id !== self.id &&
+            !blockedPeers.has(joinedPlayer.id)
+          ) {
+            presenceAlertQueue.enqueue('join', {
+              id: joinedPlayer.id,
+              name: joinedPlayer.name,
+            });
+          }
           break;
         }
         case 'move': {
@@ -7241,12 +7308,28 @@ export function createHudSession(bridge) {
           wayfinding?.handlePeerLeft(packet.id);
           activeSpeakerHud.handlePeerLeft(packet.id);
           clearRemotePeerTyping(packet.id);
+          let handledByDmStatus = false;
           if (chatTarget && chatTarget.id === packet.id) {
             const departedName = departed?.name ?? chatTarget.name;
             clearChatTarget();
             showChatStatus(t('chat.recipientLeft', { name: departedName }));
+            handledByDmStatus = true;
           }
           updatePresence();
+          if (
+            !handledByDmStatus &&
+            departed &&
+            self &&
+            !quietMode &&
+            !photoMode &&
+            packet.id !== self.id &&
+            !blockedPeers.has(packet.id)
+          ) {
+            presenceAlertQueue.enqueue('leave', {
+              id: packet.id,
+              name: departed.name,
+            });
+          }
           break;
         }
         case 'position':

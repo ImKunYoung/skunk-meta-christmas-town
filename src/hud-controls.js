@@ -963,3 +963,96 @@ export function createSoloBannerController({
     },
   };
 }
+
+/**
+ * Coalesces rapid join and leave presence events into a brief batch window,
+ * cancels out visitors who both join and leave (or leave and rejoin) inside
+ * the same window, and rate-limits alert chimes via a cooldown.
+ */
+export function createPresenceAlertQueue({
+  batchWindowMs = 1200,
+  chimeCooldownMs = 3000,
+  onFlush = null,
+  now = () => Date.now(),
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  const pendingJoins = new Map();
+  const pendingLeaves = new Map();
+  let timer = null;
+  let lastChimeAt = -Infinity;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function flush() {
+    cancelTimer();
+    if (pendingJoins.size === 0 && pendingLeaves.size === 0) return null;
+    const joined = Array.from(pendingJoins, ([id, name]) => ({ id, name }));
+    const left = Array.from(pendingLeaves, ([id, name]) => ({ id, name }));
+    pendingJoins.clear();
+    pendingLeaves.clear();
+
+    const currentTime = now();
+    const shouldChime = currentTime - lastChimeAt >= chimeCooldownMs;
+    if (shouldChime) {
+      lastChimeAt = currentTime;
+    }
+    const chimeKind = joined.length > 0 ? 'join' : 'leave';
+    const batch = { joined, left, chimeKind, shouldChime };
+    onFlush?.(batch);
+    return batch;
+  }
+
+  function enqueue(kind, visitor) {
+    if (kind !== 'join' && kind !== 'leave') return false;
+    const id = typeof visitor?.id === 'string' ? visitor.id.trim() : '';
+    const name = typeof visitor?.name === 'string' ? visitor.name.trim() : '';
+    if (!id || !name) return false;
+
+    if (kind === 'join') {
+      if (pendingLeaves.has(id)) {
+        pendingLeaves.delete(id);
+      } else {
+        pendingJoins.set(id, name);
+      }
+    } else if (pendingJoins.has(id)) {
+      pendingJoins.delete(id);
+    } else {
+      pendingLeaves.set(id, name);
+    }
+
+    if (pendingJoins.size === 0 && pendingLeaves.size === 0) {
+      cancelTimer();
+      return true;
+    }
+
+    if (timer === null) {
+      timer = setTimer(() => {
+        timer = null;
+        flush();
+      }, batchWindowMs);
+    }
+    return true;
+  }
+
+  function reset() {
+    cancelTimer();
+    pendingJoins.clear();
+    pendingLeaves.clear();
+    lastChimeAt = -Infinity;
+  }
+
+  return {
+    enqueue,
+    flush,
+    reset,
+    hasPending() {
+      return pendingJoins.size > 0 || pendingLeaves.size > 0;
+    },
+  };
+}

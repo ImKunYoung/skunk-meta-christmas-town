@@ -1478,6 +1478,17 @@ export function createCocoAudio() {
     return true;
   }
 
+  function playPresenceAlert(kind = 'join') {
+    if (ctx?.state !== 'running' || !alertBus) return false;
+    const now = ctx.currentTime + 0.01;
+    if (kind === 'leave') {
+      playCelesta(523.25, now, 0.32, 0.055, alertBus);
+    } else {
+      playCelesta(783.99, now, 0.36, 0.065, alertBus);
+    }
+    return true;
+  }
+
   async function setOutputDevice(deviceId) {
     selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
     if (!ctx) {
@@ -1603,6 +1614,7 @@ export function createCocoAudio() {
     playChatAlert,
     playRingAlert,
     playHandRaiseAlert,
+    playPresenceAlert,
     playTestTone,
     setOutputDevice,
     setMuted,
