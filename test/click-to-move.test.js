@@ -919,8 +919,70 @@ test('createGroundRing renders coral-red blocked state and stays static under re
 
   // Verify src/world.js and src/hud-session.js wire blocked ring feedback and polite announcements.
   const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
-  assert.match(worldSrc, /setGroundRing\(\{\s*hover,\s*target,\s*blocked,\s*reducedMotion\s*\}/);
+  assert.match(
+    worldSrc,
+    /setGroundRing\(\{\s*hover,\s*target,\s*blocked,\s*photoMode,\s*reducedMotion\s*\}/,
+  );
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(hudSrc, /announcer\.announcePolite\(t\('clickToMove\.blocked'\)/);
   assert.match(hudSrc, /clickToMove\.setTarget\(hit,\s*\{\s*running,\s*from:\s*self\s*\}\)/);
+});
+
+test('Photo Mode cancels active click-to-move and suppresses groundRing updates in world.js', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
+
+  // syncGroundRing forwards photoMode to world.setGroundRing
+  const syncGroundRingMatch = hudSrc.match(
+    /function syncGroundRing\([^)]*\)\s*\{([\s\S]*?)\n\s*\}/,
+  );
+  assert.ok(syncGroundRingMatch, 'Expected syncGroundRing helper in src/hud-session.js');
+  assert.match(syncGroundRingMatch[1], /\bphotoMode\b/);
+
+  // photoModeController.onStateChange cancels click-to-move with clearHover: true when entering Photo Mode
+  const photoStateMatch = hudSrc.match(/onStateChange:\s*\(active\)\s*=>\s*\{([\s\S]*?)\n\s*\},/);
+  assert.ok(photoStateMatch, 'Expected photoModeController.onStateChange in src/hud-session.js');
+  assert.match(photoStateMatch[1], /cancelClickToMove\(\{\s*clearHover:\s*true\s*\}\)/);
+
+  // src/world.js gates setGroundRing and render groundRing.update on !groundRingPhotoMode
+  assert.match(worldSrc, /let groundRingPhotoMode = false;/);
+  assert.match(
+    worldSrc,
+    /if\s*\(\s*!groundRingPhotoMode\s*&&\s*\(groundRingState\.hover \|\| groundRingState\.target \|\| groundRingState\.blocked\)\s*\)/,
+  );
+  assert.match(
+    worldSrc,
+    /groundRing\?\.update\(\{\s*\.\.\.\(player && !groundRingPhotoMode \? groundRingState : null\)/,
+  );
+});
+
+test('warpToPlatform, spot.sit, and click-to-move stand-up cancel auto-walk and sync sitting state', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  // warpToPlatform cancels click-to-move and sets self.sitting = false and dirty = true when standing up
+  const warpMatch = hudSrc.match(
+    /function warpToPlatform\(dest,\s*lineId\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(warpMatch, 'Expected warpToPlatform in src/hud-session.js');
+  const warpBody = warpMatch[1];
+  assert.match(warpBody, /cancelClickToMove\(\{\s*clearHover:\s*true\s*\}\)/);
+  assert.match(
+    warpBody,
+    /dirty = false;[\s\S]*?if\s*\(sitting\)\s*\{[\s\S]*?if\s*\(self\)\s*self\.sitting = false;[\s\S]*?dirty = true;[\s\S]*?\}/,
+  );
+
+  // spot.sit cancels click-to-move before toggling sitting
+  const spotSitMatch = hudSrc.match(/if\s*\(spot\.sit\)\s*\{([\s\S]*?)\n\s*return;\s*\n\s*\}/);
+  assert.ok(spotSitMatch, 'Expected spot.sit handler in src/hud-session.js');
+  assert.match(spotSitMatch[1], /cancelClickToMove\(\{\s*clearHover:\s*true\s*\}\)/);
+
+  // Click-to-move stand-up on pointerup sets dirty = true before clickToMove.setTarget so
+  // immediate arrivals (<= ARRIVAL_RADIUS) and blocked targets still broadcast sitting: false
+  const standUpMatch = hudSrc.match(
+    /if\s*\(sitting\)\s*\{\s*sitting = false;\s*self\.sitting = false;\s*world\.setSitting\(false\);\s*dirty = true;\s*\}\s*if\s*\(wayfinding\?\.isFollowingAny\(\)\)/,
+  );
+  assert.ok(
+    standUpMatch,
+    'Expected click-to-move stand-up to set dirty = true before setTarget in src/hud-session.js',
+  );
 });
