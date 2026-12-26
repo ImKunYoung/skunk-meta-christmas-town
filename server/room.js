@@ -1,6 +1,7 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 import { isValidChatReactionEmoji } from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
@@ -106,6 +107,9 @@ const PING_INTERVAL = 2_000;
 const PING_BURST = 3;
 const ROOM_SETTINGS_INTERVAL = 500;
 const ROOM_SETTINGS_BURST = 4;
+const PASSCODE_UPDATE_INTERVAL = 2_000;
+const PASSCODE_UPDATE_BURST = 2;
+const MAX_CONCURRENT_SCRYPT = 2;
 const PASSCODE_MAX_LENGTH = 64;
 const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
@@ -188,16 +192,19 @@ function sanitizePasscode(value) {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
 }
 
-function hashPasscode(passcode, salt = randomBytes(16).toString('hex')) {
+const scryptAsync = promisify(scrypt);
+
+export async function hashPasscode(passcode, salt = randomBytes(16).toString('hex')) {
+  const hash = await scryptAsync(passcode, salt, 32);
   return {
     salt,
-    hash: scryptSync(passcode, salt, 32),
+    hash,
   };
 }
 
-function verifyPasscodeHash(passcode, salt, expectedHash) {
+export async function verifyPasscodeHash(passcode, salt, expectedHash) {
   if (!passcode || !salt || !expectedHash) return false;
-  const derived = scryptSync(passcode, salt, 32);
+  const derived = await scryptAsync(passcode, salt, 32);
   return derived.length === expectedHash.length && timingSafeEqual(derived, expectedHash);
 }
 
@@ -269,6 +276,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
   const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
+  const passcodeUpdateIntervalMs = options.passcodeUpdateIntervalMs ?? PASSCODE_UPDATE_INTERVAL;
+  const passcodeUpdateBurst = Math.max(1, options.passcodeUpdateBurst ?? PASSCODE_UPDATE_BURST);
+  const maxConcurrentScrypt = Math.max(1, options.maxConcurrentScrypt ?? MAX_CONCURRENT_SCRYPT);
+  const hashPasscodeFn = options.hashPasscode ?? hashPasscode;
+  const verifyPasscodeHashFn = options.verifyPasscodeHash ?? verifyPasscodeHash;
   const forwardedIpHeader = (
     options.forwardedIpHeader ?? DEFAULT_FORWARDED_IP_HEADER
   ).toLowerCase();
@@ -285,6 +297,35 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const preJoinTimers = new Map();
   const missedPongs = new WeakMap();
   let emptyRoomSeq = 0;
+  let activeScryptOps = 0;
+  let closed = false;
+
+  function createScryptRateLimitError() {
+    const err = new Error('Too many concurrent passcode operations.');
+    err.code = 'SCRYPT_RATE_LIMITED';
+    return err;
+  }
+
+  async function runBoundedScrypt(fn) {
+    if (activeScryptOps >= maxConcurrentScrypt) {
+      throw createScryptRateLimitError();
+    }
+    activeScryptOps += 1;
+    try {
+      return await fn();
+    } finally {
+      activeScryptOps -= 1;
+    }
+  }
+
+  function hashPasscodeBounded(passcode, salt) {
+    return runBoundedScrypt(() => hashPasscodeFn(passcode, salt));
+  }
+
+  function verifyPasscodeHashBounded(passcode, salt, expectedHash) {
+    if (!passcode || !salt || !expectedHash) return Promise.resolve(false);
+    return runBoundedScrypt(() => verifyPasscodeHashFn(passcode, salt, expectedHash));
+  }
 
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -507,6 +548,14 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
+  function hasReclaimableEmptyRoom() {
+    for (const [roomId, roomInstance] of rooms) {
+      if (roomId === DEFAULT_ROOM_ID) continue;
+      if (roomInstance.players.size === 0) return true;
+    }
+    return false;
+  }
+
   function reclaimOldestEmptyRoom() {
     let oldestId = null;
     let oldestRoom = null;
@@ -663,14 +712,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
     let locked = false;
-    let passcodeSalt = null;
-    let passcodeHash = null;
+    let passcodeSalt =
+      isCustomRoom && typeof options.passcodeSalt === 'string' && options.passcodeSalt
+        ? options.passcodeSalt
+        : null;
+    let passcodeHash =
+      isCustomRoom && passcodeSalt && Buffer.isBuffer(options.passcodeHash)
+        ? options.passcodeHash
+        : null;
+    if (!passcodeHash) passcodeSalt = null;
+    let passcodeGeneration = 0;
+    let disposed = false;
     let hostId = null;
-    if (isCustomRoom && typeof options.passcode === 'string' && options.passcode) {
-      const hashed = hashPasscode(options.passcode);
-      passcodeSalt = hashed.salt;
-      passcodeHash = hashed.hash;
-    }
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
@@ -1070,6 +1123,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
+          passcodeUpdate: createTokenBucket(passcodeUpdateBurst, passcodeUpdateIntervalMs, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
           meetingTimer: createTokenBucket(MEETING_TIMER_BURST, MEETING_TIMER_INTERVAL, now),
@@ -1081,6 +1135,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         typingTo: null,
         typingScope: 'room',
         riding: null,
+        passcodeUpdateInFlight: false,
       });
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
@@ -2268,6 +2323,77 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ) {
           return;
         }
+        const nextPasscode = hasPasscodeUpdate
+          ? message.passcode === null
+            ? ''
+            : sanitizePasscode(message.passcode)
+          : '';
+        const needsPasscodeHash = hasPasscodeUpdate && Boolean(nextPasscode);
+        if (needsPasscodeHash) {
+          if (peer.passcodeUpdateInFlight) {
+            send(
+              socket,
+              JSON.stringify({ type: 'room_settings_rejected', reason: 'rate_limited' }),
+            );
+            return;
+          }
+          if (!consumeToken(peer.rateLimits.roomSettings)) return;
+          if (!consumeToken(peer.rateLimits.passcodeUpdate)) {
+            send(
+              socket,
+              JSON.stringify({ type: 'room_settings_rejected', reason: 'rate_limited' }),
+            );
+            return;
+          }
+          peer.passcodeUpdateInFlight = true;
+          const expectedHostId = peer.player.id;
+          const expectedGeneration = passcodeGeneration;
+          const nextUnlisted = hasUnlisted ? message.unlisted : undefined;
+          const nextLocked = hasLocked ? message.locked : undefined;
+          void (async () => {
+            try {
+              const hashed = await hashPasscodeBounded(nextPasscode);
+              if (
+                closed ||
+                disposed ||
+                rooms.get(id) !== instance ||
+                socket.readyState !== WebSocket.OPEN ||
+                players.get(socket) !== peer ||
+                hostId !== expectedHostId ||
+                passcodeGeneration !== expectedGeneration
+              ) {
+                return;
+              }
+              if (nextUnlisted !== undefined && unlisted !== nextUnlisted) {
+                unlisted = nextUnlisted;
+              }
+              if (nextLocked !== undefined && locked !== nextLocked) {
+                locked = nextLocked;
+              }
+              passcodeSalt = hashed.salt;
+              passcodeHash = hashed.hash;
+              passcodeGeneration += 1;
+              broadcastRoomSettings();
+            } catch (err) {
+              if (
+                err?.code === 'SCRYPT_RATE_LIMITED' &&
+                !closed &&
+                !disposed &&
+                rooms.get(id) === instance &&
+                socket.readyState === WebSocket.OPEN &&
+                players.get(socket) === peer
+              ) {
+                send(
+                  socket,
+                  JSON.stringify({ type: 'room_settings_rejected', reason: 'rate_limited' }),
+                );
+              }
+            } finally {
+              peer.passcodeUpdateInFlight = false;
+            }
+          })();
+          return;
+        }
         if (!consumeToken(peer.rateLimits.roomSettings)) return;
         let changed = false;
         if (hasUnlisted && unlisted !== message.unlisted) {
@@ -2278,20 +2404,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           locked = message.locked;
           changed = true;
         }
-        if (hasPasscodeUpdate) {
-          const nextPasscode = message.passcode === null ? '' : sanitizePasscode(message.passcode);
-          if (!nextPasscode) {
-            if (passcodeHash !== null || passcodeSalt !== null) {
-              passcodeSalt = null;
-              passcodeHash = null;
-              changed = true;
-            }
-          } else {
-            const hashed = hashPasscode(nextPasscode);
-            passcodeSalt = hashed.salt;
-            passcodeHash = hashed.hash;
-            changed = true;
-          }
+        if (hasPasscodeUpdate && (passcodeHash !== null || passcodeSalt !== null)) {
+          passcodeSalt = null;
+          passcodeHash = null;
+          passcodeGeneration += 1;
+          changed = true;
         }
         if (changed) {
           broadcastRoomSettings();
@@ -2305,6 +2422,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function dispose() {
+      disposed = true;
       cancelIdleReclaim();
       clearMoveFlushTimer();
       dirtyMoves.clear();
@@ -2314,6 +2432,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       locked = false;
       passcodeSalt = null;
       passcodeHash = null;
+      passcodeGeneration += 1;
       hostId = null;
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
@@ -2334,7 +2453,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isUnlisted: () => unlisted,
       isLocked: () => locked,
       hasPasscode: () => Boolean(passcodeHash),
-      verifyPasscode: (passcode) => verifyPasscodeHash(passcode, passcodeSalt, passcodeHash),
+      verifyPasscode: (passcode) => {
+        if (!passcode || !passcodeSalt || !passcodeHash) return Promise.resolve(false);
+        const salt = passcodeSalt;
+        const hash = passcodeHash;
+        return verifyPasscodeHashBounded(passcode, salt, hash);
+      },
       getOccupantPreview,
       clearResumeSession,
       scheduleIdleReclaim,
@@ -2351,7 +2475,82 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   createRoomInstance(DEFAULT_ROOM_ID);
 
-  function resolveTargetRoom(requestedRoomId, joinOptions = {}) {
+  async function validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen) {
+    const hasValidResume = Boolean(
+      joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
+    );
+    if (!hasValidResume) {
+      if (existing.isLocked()) {
+        return {
+          room: null,
+          closeCode: 1008,
+          errorCode: 'room_locked',
+          error: 'This room is locked by the host.',
+        };
+      }
+      if (existing.hasPasscode()) {
+        if (!joinOptions.passcode) {
+          return {
+            room: null,
+            closeCode: 1008,
+            errorCode: 'passcode_required',
+            error: 'This room requires a passcode.',
+          };
+        }
+        let validPasscode;
+        try {
+          validPasscode = await existing.verifyPasscode(joinOptions.passcode);
+        } catch (err) {
+          if (err?.code === 'SCRYPT_RATE_LIMITED') {
+            return {
+              room: null,
+              closeCode: 1013,
+              errorCode: 'join_rate_limited',
+              error: 'Too many join attempts right now. Try again shortly.',
+            };
+          }
+          throw err;
+        }
+        if (closed || !isSocketOpen()) {
+          return { room: null, aborted: true };
+        }
+        if (rooms.get(requestedRoomId) !== existing) {
+          return {
+            room: null,
+            closeCode: 1013,
+            errorCode: 'join_rate_limited',
+            error: 'Room state changed. Try again shortly.',
+          };
+        }
+        if (!validPasscode) {
+          return {
+            room: null,
+            closeCode: 1008,
+            errorCode: 'invalid_passcode',
+            error: 'Incorrect room passcode.',
+          };
+        }
+        if (existing.isLocked()) {
+          return {
+            room: null,
+            closeCode: 1008,
+            errorCode: 'room_locked',
+            error: 'This room is locked by the host.',
+          };
+        }
+      }
+    }
+    if (existing.players.size >= ROOM_CAPACITY) {
+      return {
+        room: null,
+        errorCode: 'room_full',
+        error: 'This room is full. Try again shortly.',
+      };
+    }
+    return { room: existing };
+  }
+
+  async function resolveTargetRoom(requestedRoomId, joinOptions = {}, isSocketOpen = () => true) {
     if (isAutoOverflowRoom(requestedRoomId)) {
       const requested = rooms.get(requestedRoomId);
       if (requested) {
@@ -2391,45 +2590,43 @@ export function attachRoom(http, publicOrigin, options = {}) {
       existing = undefined;
     }
     if (existing) {
-      const hasValidResume = Boolean(
-        joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
-      );
-      if (!hasValidResume) {
-        if (existing.isLocked()) {
+      return validateExistingCustomRoom(existing, requestedRoomId, joinOptions, isSocketOpen);
+    }
+    if (rooms.size >= maxRooms && !hasReclaimableEmptyRoom()) {
+      return {
+        room: null,
+        errorCode: 'district_full',
+        error: 'The district is full. Try again shortly.',
+      };
+    }
+    let hashedPasscode = null;
+    if (joinOptions.passcode) {
+      try {
+        hashedPasscode = await hashPasscodeBounded(joinOptions.passcode);
+      } catch (err) {
+        if (err?.code === 'SCRYPT_RATE_LIMITED') {
           return {
             room: null,
-            closeCode: 1008,
-            errorCode: 'room_locked',
-            error: 'This room is locked by the host.',
+            closeCode: 1013,
+            errorCode: 'join_rate_limited',
+            error: 'Too many join attempts right now. Try again shortly.',
           };
         }
-        if (existing.hasPasscode()) {
-          if (!joinOptions.passcode) {
-            return {
-              room: null,
-              closeCode: 1008,
-              errorCode: 'passcode_required',
-              error: 'This room requires a passcode.',
-            };
-          }
-          if (!existing.verifyPasscode(joinOptions.passcode)) {
-            return {
-              room: null,
-              closeCode: 1008,
-              errorCode: 'invalid_passcode',
-              error: 'Incorrect room passcode.',
-            };
-          }
-        }
+        throw err;
       }
-      if (existing.players.size >= ROOM_CAPACITY) {
-        return {
-          room: null,
-          errorCode: 'room_full',
-          error: 'This room is full. Try again shortly.',
-        };
+      if (closed || !isSocketOpen()) {
+        return { room: null, aborted: true };
       }
-      return { room: existing };
+      // Re-check room existence after awaiting async scrypt in case a concurrent join created it.
+      let racedRoom = rooms.get(requestedRoomId);
+      if (racedRoom && racedRoom.players.size === 0 && racedRoom.resumeSessions.size === 0) {
+        racedRoom.dispose();
+        rooms.delete(requestedRoomId);
+        racedRoom = undefined;
+      }
+      if (racedRoom) {
+        return validateExistingCustomRoom(racedRoom, requestedRoomId, joinOptions, isSocketOpen);
+      }
     }
     if (rooms.size >= maxRooms && !reclaimOldestEmptyRoom()) {
       return {
@@ -2441,8 +2638,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return {
       room: createRoomInstance(requestedRoomId, {
         unlisted: Boolean(joinOptions.unlisted),
-        passcode: joinOptions.passcode ?? '',
+        passcodeSalt: hashedPasscode?.salt ?? null,
+        passcodeHash: hashedPasscode?.hash ?? null,
       }),
+      created: true,
     };
   }
 
@@ -2482,6 +2681,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   wss.on('connection', (socket, ip = 'unknown', requestedRoomId = DEFAULT_ROOM_ID) => {
     increment(connectionsByIp, ip);
     let released = false;
+    let joinInFlight = false;
     function release() {
       if (released) return;
       released = true;
@@ -2519,6 +2719,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!message || typeof message !== 'object') return;
       if (!peer) {
         if (message.type === 'join') {
+          if (joinInFlight) return;
           const name = text(message.name, 24);
           if (!name) {
             rejectJoin(socket, 1008, 'invalid_name', 'Enter a name from 1 to 24 characters.');
@@ -2545,18 +2746,70 @@ export function attachRoom(http, publicOrigin, options = {}) {
           const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
           const unlisted = message.unlisted === true;
           const passcode = sanitizePasscode(message.passcode);
-          const {
-            room: targetRoom,
-            closeCode,
-            errorCode,
-            error,
-          } = resolveTargetRoom(requestedRoomId, { unlisted, passcode, resumeToken: token });
-          if (!targetRoom) {
-            rejectJoin(socket, closeCode ?? 1013, errorCode, error);
-            return;
-          }
           const invite = sanitizeInvitePayload(message.invite);
-          targetRoom.join(socket, name, ip, token, invite);
+          joinInFlight = true;
+          void (async () => {
+            try {
+              const result = await resolveTargetRoom(
+                requestedRoomId,
+                { unlisted, passcode, resumeToken: token },
+                () => !released && socket.readyState === WebSocket.OPEN,
+              );
+              const { room: targetRoom, closeCode, errorCode, error, aborted, created } = result;
+              if (closed || aborted || released || socket.readyState !== WebSocket.OPEN) {
+                if (
+                  created &&
+                  targetRoom &&
+                  targetRoom.players.size === 0 &&
+                  targetRoom.resumeSessions.size === 0 &&
+                  rooms.get(targetRoom.id) === targetRoom
+                ) {
+                  targetRoom.dispose();
+                  rooms.delete(targetRoom.id);
+                }
+                return;
+              }
+              if (socketToRoom.has(socket)) return;
+              if (!targetRoom) {
+                rejectJoin(socket, closeCode ?? 1013, errorCode, error);
+                return;
+              }
+              if ((playersByIp.get(ip) ?? 0) >= maxPlayersPerIp) {
+                if (
+                  created &&
+                  targetRoom.players.size === 0 &&
+                  targetRoom.resumeSessions.size === 0 &&
+                  rooms.get(targetRoom.id) === targetRoom
+                ) {
+                  targetRoom.dispose();
+                  rooms.delete(targetRoom.id);
+                }
+                rejectJoin(
+                  socket,
+                  1013,
+                  'ip_connection_limit',
+                  'Too many visitors are already connected from your network.',
+                );
+                return;
+              }
+              if (rooms.get(targetRoom.id) !== targetRoom) {
+                rejectJoin(
+                  socket,
+                  1013,
+                  'join_rate_limited',
+                  'Room state changed. Try again shortly.',
+                );
+                return;
+              }
+              targetRoom.join(socket, name, ip, token, invite);
+            } catch {
+              if (!closed && !released && socket.readyState === WebSocket.OPEN) {
+                rejectJoin(socket, 1011, 'server_error', 'Unable to join right now.');
+              }
+            } finally {
+              joinInFlight = false;
+            }
+          })();
         }
         return;
       }
@@ -2616,6 +2869,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   });
 
   function close() {
+    closed = true;
     clearInterval(heartbeat);
     joinRateByIp.clear();
     for (const timer of preJoinTimers.values()) clearTimeout(timer);
