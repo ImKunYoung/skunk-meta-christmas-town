@@ -1059,6 +1059,32 @@ html[lang="ko"] .hud-room-note {
   border: 1px solid #9d8e7e66;
   color: #d8c8b6;
 }
+.presence-hand-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f59e0b2e;
+  border: 1px solid #ffc32daa;
+  color: #ffd57a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 0 8px #f59e0b33;
+}
+.presence-hand-badge[hidden] {
+  display: none;
+}
+.presence-hand-icon {
+  width: 11px;
+  height: 11px;
+  display: block;
+  color: #ffc32d;
+  flex: none;
+}
 #roster li[data-presence="away"] .roster-name,
 #roster li[data-presence="afk"] .roster-name {
   color: #d8c8b6;
@@ -1270,6 +1296,9 @@ html[lang="ko"] .hud-room-note {
 }
 #roster .roster-group-header[hidden] {
   display: none;
+}
+#roster .roster-group-header[data-roster-group="raised-hands"] {
+  color: #ffd57a;
 }
 #roster .roster-group-header[data-roster-group="in-range"] {
   color: #7ef2c6;

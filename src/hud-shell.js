@@ -176,7 +176,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         </div>
       </details>
       <details id="presence-menu" class="plaque presence-card">
-        <summary><span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span> <span id="presence-status-sr" class="sr-only">Status: Active</span><span class="chevron" aria-hidden="true">⌄</span></summary>
+        <summary><span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span><span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span> <span id="presence-status-sr" class="sr-only">Status: Active</span><span class="chevron" aria-hidden="true">⌄</span></summary>
         <div class="roster-popover">
           <div class="search-field roster-search">
             <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
