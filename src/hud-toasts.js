@@ -1,0 +1,410 @@
+import { formatToastAnnouncement } from './announcer.js';
+
+export const MAX_INTERACTIVE_TOAST_QUEUE = 5;
+
+function normalizeScope(scope) {
+  return scope === 'session' ? 'session' : 'room';
+}
+
+function normalizeKey(key, dedupeKey) {
+  const raw = typeof key === 'string' && key.trim() ? key.trim() : dedupeKey;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+export function createHudToastController({
+  statusToast,
+  interactiveToast,
+  doc = document,
+  announcer,
+  t,
+  buildLangNodes,
+  segmentText,
+  createVoiceIcon,
+  restoreFocusBeforeHide,
+  isTrackableToastReturnFocus,
+  focusWorld,
+  maxQueueSize = MAX_INTERACTIVE_TOAST_QUEUE,
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+  onStatusCleared = null,
+}) {
+  let statusTimer;
+  let statusScope = null;
+  let activeInteractive = null;
+  let interactiveQueue = [];
+  let toastReturnFocus = null;
+
+  interactiveToast?.addEventListener?.('focusin', (event) => {
+    if (isTrackableToastReturnFocus?.(event.relatedTarget)) {
+      toastReturnFocus = event.relatedTarget;
+    }
+  });
+
+  function hasActiveInteractive() {
+    return Boolean(activeInteractive && interactiveToast && !interactiveToast.hidden);
+  }
+
+  function isStatusVisible() {
+    return Boolean(statusToast && !statusToast.hidden);
+  }
+
+  function getQueueLength() {
+    return interactiveQueue.length;
+  }
+
+  function restoreInteractiveFocus({ returnToWorld = false } = {}) {
+    if (!interactiveToast) return false;
+    return restoreFocusBeforeHide(interactiveToast, {
+      doc,
+      candidates: returnToWorld ? [] : [toastReturnFocus],
+      fallback: focusWorld,
+    });
+  }
+
+  function dismissStatus() {
+    clearTimeoutFn(statusTimer);
+    statusTimer = undefined;
+    statusScope = null;
+    if (statusToast) {
+      statusToast.hidden = true;
+      statusToast.replaceChildren();
+    }
+    onStatusCleared?.();
+  }
+
+  function updateQueueBadge() {
+    if (!interactiveToast || !activeInteractive) return;
+    const existing = interactiveToast.querySelector('.event-toast-queue-badge');
+    const count = interactiveQueue.length;
+    if (count <= 0) {
+      if (existing) {
+        if (typeof existing.remove === 'function') {
+          existing.remove();
+        } else if (existing.parentElement && Array.isArray(existing.parentElement.children)) {
+          const idx = existing.parentElement.children.indexOf(existing);
+          if (idx >= 0) existing.parentElement.children.splice(idx, 1);
+          existing.parentElement = null;
+        }
+      }
+      return;
+    }
+    const badgeText = t('toast.queueBadge', { count });
+    const badgeAria = t('toast.queueBadgeAria', { count });
+    if (existing) {
+      existing.setAttribute('title', badgeAria);
+      const visible = existing.querySelector('.event-toast-queue-count');
+      const sr = existing.querySelector('.sr-only');
+      if (visible) visible.textContent = badgeText;
+      if (sr) sr.textContent = badgeAria;
+      return;
+    }
+    const badge = doc.createElement('span');
+    badge.className = 'event-toast-queue-badge';
+    badge.setAttribute('title', badgeAria);
+    const visible = doc.createElement('span');
+    visible.className = 'event-toast-queue-count';
+    visible.setAttribute('aria-hidden', 'true');
+    visible.textContent = badgeText;
+    const sr = doc.createElement('span');
+    sr.className = 'sr-only';
+    sr.textContent = badgeAria;
+    badge.append(visible, sr);
+    const actions = interactiveToast.querySelector('.event-toast-actions');
+    if (actions && typeof actions.prepend === 'function') {
+      actions.prepend(badge);
+    } else if (actions) {
+      actions.append(badge);
+    } else {
+      interactiveToast.append(badge);
+    }
+  }
+
+  function buildTitleAndDetail(title, detail, iconId) {
+    const strong = doc.createElement('strong');
+    if (iconId) {
+      strong.append(...buildLangNodes(segmentText(title)));
+    } else {
+      strong.append('✦ ', ...buildLangNodes(segmentText(title)));
+    }
+    const detailNodes = [];
+    if (detail) {
+      detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
+    }
+    return { strong, detailNodes };
+  }
+
+  function announceEntry(entry, { interactive }) {
+    if (entry.announce === false) return;
+    announcer?.announcePolite?.(
+      formatToastAnnouncement({
+        title: entry.title,
+        detail: entry.detail,
+        actionLabel: interactive ? entry.actionLabel : null,
+        actionAriaLabel: interactive ? entry.actionAriaLabel : null,
+        dismissLabel: interactive ? t('toast.dismiss') : null,
+        t,
+      }),
+    );
+  }
+
+  function renderActiveInteractive({ preserveFocus = false } = {}) {
+    if (!interactiveToast || !activeInteractive) return;
+    const entry = activeInteractive;
+    const wasActionFocused =
+      preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-action');
+    const wasDismissFocused =
+      preserveFocus && doc.activeElement?.classList?.contains?.('event-toast-dismiss');
+
+    interactiveToast.replaceChildren();
+    interactiveToast.classList.add('has-action');
+    interactiveToast.setAttribute('role', 'region');
+    interactiveToast.setAttribute('aria-label', t('toast.regionAria'));
+
+    if (!toastReturnFocus && isTrackableToastReturnFocus?.(doc.activeElement)) {
+      toastReturnFocus = doc.activeElement;
+    }
+
+    const { strong, detailNodes } = buildTitleAndDetail(entry.title, entry.detail, entry.iconId);
+    const copy = doc.createElement('span');
+    copy.className = 'event-toast-copy';
+    if (entry.iconId) {
+      copy.append(createVoiceIcon(entry.iconId, 'event-toast-icon'));
+    }
+    copy.append(strong, ...detailNodes);
+
+    const actions = doc.createElement('div');
+    actions.className = 'event-toast-actions';
+
+    const actionBtn = doc.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'event-toast-action';
+    actionBtn.textContent = entry.actionLabel;
+    if (entry.actionAriaLabel) {
+      actionBtn.setAttribute('aria-label', entry.actionAriaLabel);
+    }
+    actionBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      dismissInteractive({ returnToWorld: true });
+      entry.onAction();
+    });
+
+    const dismissBtn = doc.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'event-toast-dismiss';
+    dismissBtn.textContent = t('toast.dismiss');
+    dismissBtn.setAttribute('aria-label', t('toast.dismissAria', { title: entry.titleText }));
+    dismissBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      dismissInteractive();
+    });
+
+    actions.append(actionBtn, dismissBtn);
+    interactiveToast.append(copy, actions);
+    interactiveToast.hidden = false;
+    updateQueueBadge();
+
+    if (wasActionFocused) {
+      actionBtn.focus?.({ preventScroll: true });
+    } else if (wasDismissFocused) {
+      dismissBtn.focus?.({ preventScroll: true });
+    }
+  }
+
+  function clearInteractiveSlot({ restoreFocus = true, returnToWorld = false } = {}) {
+    if (restoreFocus && interactiveToast && !interactiveToast.hidden) {
+      restoreInteractiveFocus({ returnToWorld });
+    }
+    activeInteractive = null;
+    toastReturnFocus = null;
+    if (interactiveToast) {
+      interactiveToast.hidden = true;
+      interactiveToast.classList.remove('has-action');
+      interactiveToast.removeAttribute('role');
+      interactiveToast.removeAttribute('aria-label');
+      interactiveToast.replaceChildren();
+    }
+  }
+
+  function promoteNextInteractive({ hadFocus = false, returnToWorld = false } = {}) {
+    if (interactiveQueue.length === 0) return false;
+    activeInteractive = interactiveQueue.shift();
+    renderActiveInteractive();
+    announceEntry(activeInteractive, { interactive: true });
+    if (hadFocus) {
+      if (returnToWorld) {
+        focusWorld?.();
+      } else {
+        const nextControl =
+          interactiveToast?.querySelector('.event-toast-action') ??
+          interactiveToast?.querySelector('.event-toast-dismiss');
+        nextControl?.focus?.({ preventScroll: true });
+      }
+    }
+    return true;
+  }
+
+  function dismissInteractive({ restoreFocus = true, returnToWorld = false } = {}) {
+    if (!activeInteractive && (!interactiveToast || interactiveToast.hidden)) {
+      return;
+    }
+    const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+    if (interactiveQueue.length > 0) {
+      promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld });
+      return;
+    }
+    clearInteractiveSlot({ restoreFocus, returnToWorld });
+  }
+
+  function dismissByScope(scope, { restoreFocus = false } = {}) {
+    const targetScope = normalizeScope(scope);
+    if (statusScope === targetScope) {
+      dismissStatus();
+    }
+    if (interactiveQueue.length > 0) {
+      interactiveQueue = interactiveQueue.filter((entry) => entry.scope !== targetScope);
+    }
+    if (activeInteractive?.scope === targetScope) {
+      const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+      if (interactiveQueue.length > 0) {
+        promoteNextInteractive({ hadFocus: restoreFocus && hadFocus, returnToWorld: false });
+      } else {
+        clearInteractiveSlot({ restoreFocus, returnToWorld: false });
+      }
+    } else if (activeInteractive) {
+      updateQueueBadge();
+    }
+  }
+
+  function dismissAll({ restoreFocus = false } = {}) {
+    dismissStatus();
+    interactiveQueue = [];
+    clearInteractiveSlot({ restoreFocus, returnToWorld: false });
+  }
+
+  function refreshInteractiveLocale() {
+    if (!hasActiveInteractive()) return;
+    interactiveToast.setAttribute('aria-label', t('toast.regionAria'));
+    const dismissBtn = interactiveToast.querySelector('.event-toast-dismiss');
+    if (dismissBtn) {
+      dismissBtn.textContent = t('toast.dismiss');
+      dismissBtn.setAttribute(
+        'aria-label',
+        t('toast.dismissAria', { title: activeInteractive.titleText }),
+      );
+    }
+    updateQueueBadge();
+  }
+
+  function showToast(
+    title,
+    detail,
+    {
+      iconId = null,
+      actionLabel = null,
+      actionAriaLabel = null,
+      onAction = null,
+      durationMs = 4800,
+      announce = true,
+      scope = 'room',
+      key = null,
+      dedupeKey = null,
+    } = {},
+  ) {
+    const hasAction = Boolean(actionLabel && typeof onAction === 'function');
+    const normalizedScope = normalizeScope(scope);
+    const normalizedKey = normalizeKey(key, dedupeKey);
+
+    if (hasAction) {
+      const entry = {
+        title,
+        titleText: String(title ?? ''),
+        detail,
+        iconId,
+        actionLabel,
+        actionAriaLabel,
+        onAction,
+        announce,
+        scope: normalizedScope,
+        key: normalizedKey,
+      };
+
+      if (!activeInteractive) {
+        activeInteractive = entry;
+        renderActiveInteractive();
+        announceEntry(entry, { interactive: true });
+        return true;
+      }
+
+      if (normalizedKey && activeInteractive.key === normalizedKey) {
+        const hadFocus = Boolean(interactiveToast?.contains?.(doc.activeElement));
+        activeInteractive = entry;
+        renderActiveInteractive({ preserveFocus: hadFocus });
+        announceEntry(entry, { interactive: true });
+        return true;
+      }
+
+      if (normalizedKey) {
+        const existingIdx = interactiveQueue.findIndex((item) => item.key === normalizedKey);
+        if (existingIdx >= 0) {
+          interactiveQueue[existingIdx] = entry;
+          updateQueueBadge();
+          return true;
+        }
+      }
+
+      if (interactiveQueue.length >= maxQueueSize) {
+        const oldestRoomIdx = interactiveQueue.findIndex((item) => item.scope === 'room');
+        if (oldestRoomIdx >= 0) {
+          interactiveQueue.splice(oldestRoomIdx, 1);
+        } else {
+          interactiveQueue.shift();
+        }
+      }
+
+      interactiveQueue.push(entry);
+      updateQueueBadge();
+      return true;
+    }
+
+    // Non-interactive status toast -> dedicated status slot (#event-toast)
+    clearTimeoutFn(statusTimer);
+    statusTimer = undefined;
+    statusScope = normalizedScope;
+    onStatusCleared?.();
+
+    if (statusToast) {
+      statusToast.replaceChildren();
+      const { strong, detailNodes } = buildTitleAndDetail(title, detail, iconId);
+      if (iconId) {
+        const copy = doc.createElement('span');
+        copy.className = 'event-toast-copy';
+        copy.append(createVoiceIcon(iconId, 'event-toast-icon'), strong, ...detailNodes);
+        statusToast.append(copy);
+      } else {
+        statusToast.append(strong, ...detailNodes);
+      }
+      statusToast.hidden = false;
+    }
+
+    announceEntry({ title, detail, announce }, { interactive: false });
+
+    statusTimer = setTimeoutFn(() => {
+      dismissStatus();
+    }, durationMs);
+
+    return true;
+  }
+
+  return {
+    showToast,
+    dismissToast: dismissInteractive,
+    dismissInteractive,
+    dismissStatus,
+    dismissByScope,
+    dismissAll,
+    hasActiveInteractive,
+    isStatusVisible,
+    getQueueLength,
+    refreshInteractiveLocale,
+  };
+}
