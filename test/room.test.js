@@ -1919,6 +1919,54 @@ test('spawn teleport returns an unoccupied arrival pose facing pose.angle, clear
   assert.equal(soloSecond.angle, 0);
 });
 
+test('spawn teleport succeeds immediately after spot or player warps while rapid consecutive spawns still hit cooldown', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Alma');
+  const b = await connect(origin, 'Beto');
+  await a.take('join');
+
+  // 1. Spot warp sets warp cooldown, but immediate spawn succeeds
+  a.send({ type: 'teleport', targetType: 'spot', spotId: spots[0].id });
+  const spotArrival = await a.take('teleport');
+  assert.equal(spotArrival.targetType, 'spot');
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: spots[1].id });
+  const spotRejected = await a.take('teleport_rejected');
+  assert.equal(spotRejected.reason, 'cooldown');
+  assert.ok(spotRejected.retryAfterMs > 0);
+
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const spawnAfterSpot = await a.take('teleport');
+  assert.equal(spawnAfterSpot.targetType, 'spawn');
+
+  // Rapid consecutive spawn still hits respawn cooldown
+  a.send({ type: 'teleport', targetType: 'spawn' });
+  const rapidSpawnRejected = await a.take('teleport_rejected');
+  assert.equal(rapidSpawnRejected.reason, 'cooldown');
+  assert.ok(rapidSpawnRejected.retryAfterMs > 0);
+  assert.ok(rapidSpawnRejected.retryAfterMs <= 1000);
+
+  // 2. Player warp sets warp cooldown, but immediate spawn succeeds
+  b.send({ type: 'teleport', targetType: 'player', playerId: a.welcome.self.id });
+  const playerArrival = await b.take('teleport');
+  assert.equal(playerArrival.targetType, 'player');
+
+  b.send({ type: 'teleport', targetType: 'spot', spotId: spots[0].id });
+  const warpAfterPlayerRejected = await b.take('teleport_rejected');
+  assert.equal(warpAfterPlayerRejected.reason, 'cooldown');
+  assert.ok(warpAfterPlayerRejected.retryAfterMs > 0);
+
+  b.send({ type: 'teleport', targetType: 'spawn' });
+  const spawnAfterPlayer = await b.take('teleport');
+  assert.equal(spawnAfterPlayer.targetType, 'spawn');
+
+  b.send({ type: 'teleport', targetType: 'spawn' });
+  const rapidSpawnRejectedB = await b.take('teleport_rejected');
+  assert.equal(rapidSpawnRejectedB.reason, 'cooldown');
+  assert.ok(rapidSpawnRejectedB.retryAfterMs > 0);
+  assert.ok(rapidSpawnRejectedB.retryAfterMs <= 1000);
+});
+
 test('chat history ring buffer stores latest 30 public messages with server timestamps and delivers them in welcome', async (t) => {
   let fakeNow = 100_000;
   t.mock.method(performance, 'now', () => fakeNow);
@@ -4319,6 +4367,51 @@ test('transit platform warp allows valid same-line platform jumps and rejects of
 
   traveler.wire.terminate();
   observer.wire.terminate();
+});
+
+test('transit platform warp clears sitting posture and broadcasts sitting: false to remote peers', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const traveler = await connect(origin, 'Traveler');
+  const observer = await connect(origin, 'Observer');
+  await traveler.take('join');
+
+  // Move traveler onto Estación Central platform and sit down
+  traveler.send({ type: 'teleport', targetType: 'spot', spotId: 'grand-central-station' });
+  const tp = await traveler.take('teleport');
+  await observer.take('move');
+
+  traveler.send({ type: 'move', x: tp.x, north: tp.north, angle: 0.25, sitting: true });
+  const satMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(satMove.sitting, true);
+
+  // Warp along trolley line to Estación Mirador Este [204.5, 218, 8.1]
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    angle: 0.5,
+  });
+  const warpedPos = await traveler.take('position');
+  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+
+  const warpMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(warpMove.x, 204.5);
+  assert.equal(warpMove.north, 218);
+  assert.equal(warpMove.floor, 8.1);
+  assert.equal(warpMove.sitting, false);
+
+  // Late joiner also sees traveler standing after warp
+  const latecomer = await connect(origin, 'Latecomer');
+  const travelerEntry = latecomer.welcome.players.find((p) => p.id === traveler.welcome.self.id);
+  assert.ok(travelerEntry);
+  assert.equal(travelerEntry.sitting, false);
+
+  traveler.wire.terminate();
+  observer.wire.terminate();
+  latecomer.wire.terminate();
 });
 
 test('meeting spots isolate relayVoice and nearby chat while keeping room chat, DMs, quietMode, blocks, and open passersby working', async (t) => {

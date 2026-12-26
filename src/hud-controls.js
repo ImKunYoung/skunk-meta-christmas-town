@@ -143,6 +143,9 @@ export function createHudOverlayManager({
       entry.close?.({ reason, restoreFocus: false });
       entry.onClose?.({ reason });
     }
+    if (reason === 'pointer') {
+      releaseLook();
+    }
     const shouldRestore =
       restoreFocus !== undefined ? restoreFocus : reason === 'keyboard' || reason === 'pointer';
     if (shouldRestore) {

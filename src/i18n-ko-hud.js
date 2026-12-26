@@ -132,6 +132,7 @@ export const MESSAGES_KO_HUD = {
   'teleport.targetUnavailableDetail': '해당 방문자는 현재 이용할 수 없습니다.',
   'teleport.targetInTransitDetail': '상대가 이동 수단에 탑승 중이며 가까운 승강장이 없습니다.',
   'teleport.unavailableDetail': '착지할 수 있는 안전한 공간을 찾지 못했습니다.',
+  'teleport.offlineDetail': '방에 다시 연결된 뒤 이동할 수 있습니다.',
   'emote.waveBadge': '👋 손 흔들기',
   'emote.clapBadge': '👏 박수',
   'emote.cheerBadge': '🎉 환호',
