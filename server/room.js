@@ -85,6 +85,7 @@ const MAX_BACKLOG = 64 * 1024;
 const MAX_CREDIT = 1.15;
 const VOICE_BURST = 5;
 const VOICE_LISTENER_OPTIONS = { maxBacklog: VOICE_BACKLOG };
+const TEXT_FRAME_OPTIONS = { binary: false };
 const MAX_ROOMS = 8;
 const ROOM_CAPACITY = spawns.length;
 const MAX_CONNECTIONS = ROOM_CAPACITY * MAX_ROOMS + 32;
@@ -239,7 +240,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function send(socket, data) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (socket.bufferedAmount > MAX_BACKLOG) socket.terminate();
-    else socket.send(data);
+    else socket.send(data, TEXT_FRAME_OPTIONS);
   }
 
   function clearPreJoinTimer(socket) {
@@ -507,7 +508,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         dirtyMoves.clear();
         return;
       }
-      const data = JSON.stringify({ type: 'moves', moves: [...dirtyMoves.values()] });
+      const data = Buffer.from(
+        JSON.stringify({ type: 'moves', moves: [...dirtyMoves.values()] }),
+        'utf8',
+      );
       dirtyMoves.clear();
       for (const socket of players.keys()) {
         if (socket === soleMover) continue;
@@ -517,7 +521,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           continue;
         }
         if (socket.bufferedAmount >= MOVE_BACKLOG) continue;
-        socket.send(data);
+        socket.send(data, TEXT_FRAME_OPTIONS);
       }
     }
 
@@ -558,7 +562,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function broadcast(message, except, { droppable = false } = {}) {
-      const data = JSON.stringify(message);
+      if (players.size === 0 || (players.size === 1 && except && players.has(except))) return;
+      const data = Buffer.from(JSON.stringify(message), 'utf8');
       for (const socket of players.keys()) {
         if (socket === except) continue;
         if (droppable && socket.bufferedAmount >= MOVE_BACKLOG) continue;
@@ -657,13 +662,16 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       if (scope === 'nearby') {
-        const payload = JSON.stringify({
-          type: 'typing',
-          id: peer.player.id,
-          name: peer.player.name,
-          typing,
-          scope: 'nearby',
-        });
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'typing',
+            id: peer.player.id,
+            name: peer.player.name,
+            typing,
+            scope: 'nearby',
+          }),
+          'utf8',
+        );
         forEachNearbyListener(socket, peer, (listenerSocket) => {
           send(listenerSocket, payload);
         });
@@ -1417,7 +1425,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ts: Date.now(),
         };
         if (scope === 'nearby') {
-          const payload = JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' });
+          const payload = Buffer.from(
+            JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' }),
+            'utf8',
+          );
           send(socket, payload);
           forEachNearbyListener(socket, peer, (target) => {
             send(target, payload);
