@@ -145,6 +145,10 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with al
   assert.match(audioPanel[1], /data-i18n="hud\.voiceProcessingHint"/);
   assert.match(audioPanel[1], /id="speaker-device"/);
   assert.match(audioPanel[1], /id="music-volume"/);
+  assert.match(
+    audioPanel[1],
+    /<label class="settings-checkbox" for="music-ducking">[\s\S]*?<input id="music-ducking"[^>]*type="checkbox"[^>]*checked/,
+  );
   assert.match(audioPanel[1], /id="sfx-volume"/);
   assert.match(audioPanel[1], /id="voice-volume"/);
 
@@ -175,6 +179,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with al
     'hud.settingsTabGeneral',
     'hud.settingsTabAudio',
     'hud.settingsTabDisplay',
+    'hud.musicDucking',
     'hud.sfxVolume',
     'hud.voiceProcessing',
     'hud.echoCancellation',

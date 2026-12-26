@@ -96,6 +96,7 @@ export const MESSAGES_KO_HUD = {
   'hud.autoGainControl': '자동 게인 조절',
   'hud.voiceProcessingHint': '노트북 스피커 사용 시 켜 두는 것을 권장합니다.',
   'hud.musicVolume': '배경 음악',
+  'hud.musicDucking': '음성 대화 중 음악 자동 줄이기',
   'hud.sfxVolume': '효과음',
   'hud.voiceVolume': '음성 채팅',
   'hud.graphics': '그래픽',

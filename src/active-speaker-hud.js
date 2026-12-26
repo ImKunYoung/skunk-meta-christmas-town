@@ -48,6 +48,7 @@ export function createActiveSpeakerHudController({
   isNarrowViewport = () => false,
   onLocateVisitor = () => {},
   onOpenRoster = () => {},
+  onActiveSpeakersChange = null,
   fallbackTargets = [],
   onRestoreFocus = null,
   t = (key) => key,
@@ -67,6 +68,14 @@ export function createActiveSpeakerHudController({
   let lastRenderKey = '';
   let focused = false;
   let restoringFocus = false;
+  let hasActiveSpeakers = false;
+
+  function notifyActiveSpeakersChange(next) {
+    const active = Boolean(next);
+    if (active === hasActiveSpeakers) return;
+    hasActiveSpeakers = active;
+    onActiveSpeakersChange?.(active);
+  }
 
   function cancelExpiryTimer() {
     if (expiryTimer !== null) {
@@ -236,6 +245,7 @@ export function createActiveSpeakerHudController({
       tracked.clear();
       cancelExpiryTimer();
       clearRender();
+      notifyActiveSpeakersChange(false);
       return [];
     }
 
@@ -340,6 +350,7 @@ export function createActiveSpeakerHudController({
     });
 
     render(activeEntries);
+    notifyActiveSpeakersChange(activeEntries.length > 0);
     return activeEntries.map((entry) => entry.peer);
   }
 
@@ -396,6 +407,7 @@ export function createActiveSpeakerHudController({
     tracked.clear();
     cancelExpiryTimer();
     clearRender();
+    notifyActiveSpeakersChange(false);
   }
 
   function destroy() {

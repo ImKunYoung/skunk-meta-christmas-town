@@ -950,6 +950,7 @@ export function createHudSession(bridge) {
 
   const musicVolumeInput = get('music-volume');
   const musicVolumeValue = get('music-volume-value');
+  const musicDuckingInput = get('music-ducking');
   const sfxVolumeInput = get('sfx-volume');
   const sfxVolumeValue = get('sfx-volume-value');
   const voiceVolumeInput = get('voice-volume');
@@ -974,6 +975,19 @@ export function createHudSession(bridge) {
   const connectionQualityRtt = get('connection-quality-rtt');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
+
+  const MUSIC_DUCKING_STORAGE_KEY = 'coco.musicDucking';
+  let musicDuckingEnabled = readStorage(MUSIC_DUCKING_STORAGE_KEY) !== 'false';
+  let localVoiceSpeaking = false;
+  let hasAudibleRemoteSpeakers = false;
+
+  function syncMusicDucking() {
+    const shouldDuck =
+      musicDuckingEnabled &&
+      !quietMode &&
+      (localVoiceSpeaking || hasAudibleRemoteSpeakers || Boolean(privateZoneHud.getActiveZone()));
+    cocoAudio.setVoiceDucking?.(shouldDuck);
+  }
 
   const privateZoneHud = createPrivateZoneHudController({
     badgeEl: privateZoneBadge,
@@ -1007,6 +1021,7 @@ export function createHudSession(bridge) {
       } else if (self && activeSpeakerHud.needsRangeSync()) {
         activeSpeakerHud.sync();
       }
+      syncMusicDucking();
     },
     onSpotlightZoneChange: () => {
       if (micState === 'on' || micState === 'standby') {
@@ -1055,6 +1070,10 @@ export function createHudSession(bridge) {
         if (!roster.hasAttribute?.('tabindex')) roster.tabIndex = -1;
         roster.focus?.({ preventScroll: true });
       }
+    },
+    onActiveSpeakersChange: (active) => {
+      hasAudibleRemoteSpeakers = Boolean(active);
+      syncMusicDucking();
     },
     onRestoreFocus: focusWorld,
     t,
@@ -1875,6 +1894,7 @@ export function createHudSession(bridge) {
     const musicPct = Math.round(cocoAudio.musicVolume * 100);
     musicVolumeInput.value = String(musicPct);
     musicVolumeValue.textContent = `${musicPct}%`;
+    if (musicDuckingInput) musicDuckingInput.checked = musicDuckingEnabled;
     const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
     sfxVolumeInput.value = String(sfxPct);
     sfxVolumeValue.textContent = `${sfxPct}%`;
@@ -2131,6 +2151,7 @@ export function createHudSession(bridge) {
     }
     if (self) self.quietMode = enabled;
     if (enabled) {
+      localVoiceSpeaking = false;
       releaseTouchPttHold('all');
     } else if (micMessageKey === 'quiet.unavailableTitle') {
       showMic(micState, '', null);
@@ -2139,6 +2160,7 @@ export function createHudSession(bridge) {
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
     activeSpeakerHud.sync();
+    syncMusicDucking();
     if (self) {
       const row = rosterRows.get(self.id);
       if (row) updateRosterRowVoice(row, self);
@@ -6702,8 +6724,11 @@ export function createHudSession(bridge) {
     lastMove = 0;
     place = undefined;
     setPrompt(null);
+    localVoiceSpeaking = false;
+    hasAudibleRemoteSpeakers = false;
     privateZoneHud.reset();
     activeSpeakerHud.reset();
+    syncMusicDucking();
     setTransitEta('');
     setPadRun(false);
     setTouchMode('joystick');
@@ -7727,6 +7752,11 @@ export function createHudSession(bridge) {
     const pct = Math.round(level * 100);
     musicVolumeValue.textContent = `${pct}%`;
     writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
+  });
+  musicDuckingInput?.addEventListener('change', () => {
+    musicDuckingEnabled = Boolean(musicDuckingInput.checked);
+    writeStorage(MUSIC_DUCKING_STORAGE_KEY, String(musicDuckingEnabled));
+    syncMusicDucking();
   });
   sfxVolumeInput.addEventListener('input', () => {
     const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
@@ -9474,8 +9504,10 @@ export function createHudSession(bridge) {
     renderMicStatus,
     updateVoiceButton,
     onVoiceSpeaking(speaking) {
+      localVoiceSpeaking = Boolean(speaking);
       if (speaking) markLocalActivity();
       if (self) applyVoiceState(self.id, self.mic, speaking);
+      syncMusicDucking();
     },
     clearDeniedMicError() {
       if (micMessageKey !== 'voice.denied') return false;

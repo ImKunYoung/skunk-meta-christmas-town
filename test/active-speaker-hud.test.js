@@ -853,3 +853,68 @@ test('pauses 600 ms hold expiry on focusin, resumes on focusout, and still remov
 
   controller.destroy();
 });
+
+test('onActiveSpeakersChange emits boolean transitions across SPEAKER_HOLD_MS, Quiet Mode, and reset', () => {
+  setLocale('en');
+  const doc = createFakeDoc();
+  const pill = doc.createElement('div');
+  pill.hidden = true;
+  const clock = createFakeClock(2000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  let quietMode = false;
+  const others = new Map();
+  const transitions = [];
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    isQuietMode: () => quietMode,
+    onActiveSpeakersChange: (active) => transitions.push(active),
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  // Idle sync does not emit redundant false.
+  controller.sync();
+  assert.deepEqual(transitions, []);
+
+  // Audible peer starts speaking -> emits true once.
+  const mateo = makePeer('p1', 'Mateo', { speaking: true });
+  others.set(mateo.id, mateo);
+  controller.sync();
+  controller.sync();
+  assert.deepEqual(transitions, [true]);
+
+  // Peer pauses speaking -> stays true across SPEAKER_HOLD_MS (600 ms).
+  mateo.speaking = false;
+  controller.sync();
+  clock.advance(SPEAKER_HOLD_MS - 1);
+  assert.deepEqual(transitions, [true]);
+
+  // Hold expires -> emits false.
+  clock.advance(1);
+  assert.deepEqual(transitions, [true, false]);
+
+  // Starts speaking again, then Quiet Mode enabled -> immediately emits false.
+  mateo.speaking = true;
+  controller.sync();
+  assert.deepEqual(transitions, [true, false, true]);
+  quietMode = true;
+  controller.sync();
+  assert.deepEqual(transitions, [true, false, true, false]);
+
+  // Quiet Mode disabled while peer is still speaking -> emits true, then reset() emits false.
+  quietMode = false;
+  controller.sync();
+  assert.deepEqual(transitions, [true, false, true, false, true]);
+  controller.reset();
+  controller.reset();
+  assert.deepEqual(transitions, [true, false, true, false, true, false]);
+
+  controller.destroy();
+});

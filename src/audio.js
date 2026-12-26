@@ -19,6 +19,10 @@ import { applyAudioOutputDevice, supportsAudioOutputSelection } from './audio-ou
 // MIDI note number -> Hz
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 
+export const VOICE_DUCK_GAIN = 0.22;
+export const VOICE_DUCK_ATTACK_SEC = 0.08;
+export const VOICE_DUCK_RELEASE_SEC = 0.35;
+
 // ============================================================================
 // 8 COCO-INSPIRED THEME-PARK MUSICAL COMPOSITIONS
 // Each uses 16-step patterns (4 bars of 4 or 3/4 waltz bars of 3 -> 12/16 steps)
@@ -640,12 +644,18 @@ export function createCocoAudio() {
   let sfxReverbSend = null;
   let noiseBuffer = null;
   let muted = false;
+  let voiceDucking = false;
   let lastActive = false;
   const stateListeners = new Set();
   let musicVolume = 1;
   let sfxVolume = 1;
   let selectedOutputDeviceId = '';
   let appliedOutputDeviceId = '';
+
+  function targetMusicGain() {
+    if (muted) return 0.0;
+    return 0.34 * musicVolume * (voiceDucking ? VOICE_DUCK_GAIN : 1);
+  }
 
   function isActive() {
     return !muted && ctx?.state === 'running';
@@ -819,8 +829,9 @@ export function createCocoAudio() {
       master.gain.value = 0.85;
       master.connect(comp).connect(ctx.destination);
 
+      const initialBgm = targetMusicGain();
       bgmBus = ctx.createGain();
-      bgmBus.gain.value = muted ? 0.0 : 0.34 * musicVolume; // pleasant lush park background music level
+      bgmBus.gain.value = initialBgm; // pleasant lush park background music level
       bgmBus.connect(master);
 
       npcBus = ctx.createGain();
@@ -840,7 +851,7 @@ export function createCocoAudio() {
       convolver.buffer = createParkReverbImpulse(ctx);
       convolver.connect(master);
       bgmReverbSend = ctx.createGain();
-      bgmReverbSend.gain.value = muted ? 0.0 : 0.34 * musicVolume;
+      bgmReverbSend.gain.value = initialBgm;
       bgmReverbSend.connect(convolver);
       sfxReverbSend = ctx.createGain();
       sfxReverbSend.gain.value = 0.34 * sfxVolume;
@@ -1745,7 +1756,7 @@ export function createCocoAudio() {
   function setMuted(nextMuted) {
     muted = Boolean(nextMuted);
     if (ctx) {
-      const targetBgm = muted ? 0.0 : 0.34 * musicVolume;
+      const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
       bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
@@ -1756,11 +1767,24 @@ export function createCocoAudio() {
   function setMusicVolume(level) {
     musicVolume = clampVolume(level, musicVolume);
     if (ctx && !muted) {
-      const targetBgm = 0.34 * musicVolume;
+      const targetBgm = targetMusicGain();
       bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
       bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, 0.05);
     }
     return musicVolume;
+  }
+
+  function setVoiceDucking(active) {
+    const next = Boolean(active);
+    if (voiceDucking === next) return voiceDucking;
+    voiceDucking = next;
+    if (ctx && !muted) {
+      const targetBgm = targetMusicGain();
+      const timeConstant = voiceDucking ? VOICE_DUCK_ATTACK_SEC : VOICE_DUCK_RELEASE_SEC;
+      bgmBus?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
+      bgmReverbSend?.gain.setTargetAtTime(targetBgm, ctx.currentTime, timeConstant);
+    }
+    return voiceDucking;
   }
 
   function setSfxVolume(level) {
@@ -1825,6 +1849,7 @@ export function createCocoAudio() {
     setOutputDevice,
     setMuted,
     setMusicVolume,
+    setVoiceDucking,
     setSfxVolume,
     toggleMute,
     onStateChange,
@@ -1839,6 +1864,9 @@ export function createCocoAudio() {
     },
     get muted() {
       return muted;
+    },
+    get voiceDucking() {
+      return voiceDucking;
     },
     get musicVolume() {
       return musicVolume;

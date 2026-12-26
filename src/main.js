@@ -183,7 +183,7 @@ function getLocalStorage() {
 
 function readStorage(key) {
   try {
-    return window.localStorage.getItem(key);
+    return getLocalStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -191,27 +191,26 @@ function readStorage(key) {
 
 function writeStorage(key, value) {
   try {
-    window.localStorage.setItem(key, value);
+    getLocalStorage()?.setItem(key, value);
   } catch {
     // Ignore unavailable or quota-limited storage.
   }
 }
 
+function clampUnit(level, fallback = 1) {
+  const num = Number(level);
+  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
+}
+
 function parseSavedVolume(raw) {
-  if (raw === null) return 1;
-  const num = Number(raw);
-  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 1;
+  return raw === null ? 1 : clampUnit(raw);
 }
 
 function parseSavedMicMode(raw) {
   return raw === 'ptt' ? 'ptt' : 'toggle';
 }
 
-function parseSavedJoinMuted(raw) {
-  return raw !== 'false';
-}
-
-function parseSavedAudioProcessingFlag(raw) {
+function parseSavedFlag(raw) {
   return raw !== 'false';
 }
 
@@ -220,17 +219,13 @@ function createLazyCocoAudio() {
   let musicVolume = 1;
   let sfxVolume = 1;
   let muted = false;
+  let voiceDucking = false;
   let suspended = false;
   let pendingUnlock = false;
   const stateListeners = new Set();
 
   function notify() {
     for (const fn of stateListeners) fn();
-  }
-
-  function clamp(level, fallback) {
-    const num = Number(level);
-    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : fallback;
   }
 
   let selectedOutputDeviceId = '';
@@ -245,6 +240,7 @@ function createLazyCocoAudio() {
           void engine.setOutputDevice(selectedOutputDeviceId);
         }
         engine.setMuted(muted);
+        engine.setVoiceDucking(voiceDucking);
         engine.onStateChange(notify);
         if (pendingUnlock && !muted && !suspended) {
           engine.unlock();
@@ -262,16 +258,15 @@ function createLazyCocoAudio() {
     },
   );
 
+  function startUnlock() {
+    suspended = false;
+    pendingUnlock = true;
+    if (engine) engine.unlock();
+    else void ensureEngine();
+  }
+
   return {
-    unlock() {
-      suspended = false;
-      pendingUnlock = true;
-      if (engine) {
-        engine.unlock();
-      } else {
-        void ensureEngine();
-      }
-    },
+    unlock: startUnlock,
     suspend() {
       suspended = true;
       pendingUnlock = false;
@@ -291,27 +286,23 @@ function createLazyCocoAudio() {
       engine?.playBell();
     },
     playChatAlert(kind) {
-      return engine ? engine.playChatAlert(kind) : false;
+      return Boolean(engine?.playChatAlert(kind));
     },
     playRingAlert() {
-      return engine ? engine.playRingAlert() : false;
+      return Boolean(engine?.playRingAlert());
     },
     playHandRaiseAlert() {
-      return engine ? engine.playHandRaiseAlert() : false;
+      return Boolean(engine?.playHandRaiseAlert());
     },
     playPresenceAlert(kind) {
       return engine ? engine.playPresenceAlert(kind) : false;
     },
     async playTestTone() {
-      const loaded = await ensureEngine();
-      if (!loaded) return false;
-      return loaded.playTestTone();
+      return Boolean(await (await ensureEngine())?.playTestTone());
     },
     async setOutputDevice(deviceId) {
       selectedOutputDeviceId = typeof deviceId === 'string' ? deviceId : '';
-      if (engine) {
-        return engine.setOutputDevice(selectedOutputDeviceId);
-      }
+      if (engine) return engine.setOutputDevice(selectedOutputDeviceId);
       const supported = supportsAudioOutputSelection();
       return {
         supported,
@@ -321,30 +312,22 @@ function createLazyCocoAudio() {
     },
     setMuted(nextMuted) {
       muted = Boolean(nextMuted);
-      if (engine) {
-        return engine.setMuted(muted);
-      }
-      if (!muted) {
-        suspended = false;
-        pendingUnlock = true;
-        void ensureEngine();
-      }
+      if (engine) return engine.setMuted(muted);
+      if (!muted) startUnlock();
       notify();
       return muted;
     },
     setMusicVolume(level) {
-      musicVolume = clamp(level, musicVolume);
-      if (engine) {
-        return engine.setMusicVolume(musicVolume);
-      }
-      return musicVolume;
+      musicVolume = clampUnit(level, musicVolume);
+      return engine ? engine.setMusicVolume(musicVolume) : musicVolume;
     },
     setSfxVolume(level) {
-      sfxVolume = clamp(level, sfxVolume);
-      if (engine) {
-        return engine.setSfxVolume(sfxVolume);
-      }
-      return sfxVolume;
+      sfxVolume = clampUnit(level, sfxVolume);
+      return engine ? engine.setSfxVolume(sfxVolume) : sfxVolume;
+    },
+    setVoiceDucking(active) {
+      voiceDucking = Boolean(active);
+      return engine ? engine.setVoiceDucking(voiceDucking) : voiceDucking;
     },
     toggleMute() {
       if (engine) {
@@ -352,9 +335,7 @@ function createLazyCocoAudio() {
         return muted;
       }
       muted = false;
-      suspended = false;
-      pendingUnlock = true;
-      void ensureEngine();
+      startUnlock();
       notify();
       return muted;
     },
@@ -372,7 +353,7 @@ function createLazyCocoAudio() {
       return engine ? engine.outputDeviceId : selectedOutputDeviceId;
     },
     get active() {
-      return engine ? engine.active : false;
+      return Boolean(engine?.active);
     },
     get muted() {
       return engine ? engine.muted : muted;
@@ -391,11 +372,11 @@ let voiceVolume = parseSavedVolume(readStorage(AUDIO_STORAGE_KEYS.voiceVolume));
 let savedMicDeviceId = readStorage(AUDIO_STORAGE_KEYS.micDeviceId) ?? '';
 let savedSpeakerDeviceId = readStorage(AUDIO_STORAGE_KEYS.speakerDeviceId) ?? '';
 let savedMicMode = parseSavedMicMode(readStorage(AUDIO_STORAGE_KEYS.micMode));
-let savedJoinMuted = parseSavedJoinMuted(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
+let savedJoinMuted = parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.joinMuted));
 let savedAudioProcessing = {
-  echoCancellation: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
-  noiseSuppression: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
-  autoGainControl: parseSavedAudioProcessingFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
+  echoCancellation: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.echoCancellation)),
+  noiseSuppression: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.noiseSuppression)),
+  autoGainControl: parseSavedFlag(readStorage(AUDIO_STORAGE_KEYS.autoGainControl)),
 };
 let voiceMuted = false;
 let activeVoiceTriggers = [];
