@@ -807,6 +807,36 @@ test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name acr
       params: { name: 'Mateo' },
       requireStart: true,
     },
+    {
+      name: 'deferred-loader retry toast (photo)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'photo.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (map)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'map.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (help)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'help.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (wayfinding)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'wayfinding.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (room)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'room.retryLoadAria',
+    },
+    {
+      name: 'deferred-loader retry toast (voice)',
+      visibleKey: 'toast.retryAction',
+      ariaKey: 'voice.retryLoadAria',
+    },
   ];
 
   for (const locale of ['en', 'ko']) {
