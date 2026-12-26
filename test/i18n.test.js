@@ -368,19 +368,14 @@ test('detectLocale prefers stored locale, auto-detects ko browser locale without
 
 test('every data-i18n* key in index.html exists in EN and KO catalogs and target HUD controls are bound', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [
-    { DISTRICT_MAP_MODAL_HTML },
-    { CONTROLS_HELP_MODAL_HTML },
-    { HUD_SHELL_HTML, PHOTO_SHELL_HTML },
-  ] = await Promise.all([
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
+  const [{ DISTRICT_MAP_MODAL_HTML }, { CONTROLS_HELP_MODAL_HTML }] = await Promise.all([
     import('../src/district-map-modal.js'),
     import('../src/controls-help-modal.js'),
-    import('../src/hud-shell.js'),
   ]);
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    HUD_SHELL_HTML,
-    PHOTO_SHELL_HTML,
+    readAllHudMarkup(),
     DISTRICT_MAP_MODAL_HTML,
     CONTROLS_HELP_MODAL_HTML,
   ].join('\n');
@@ -576,11 +571,10 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
   }
 
   const { readFile } = await import('node:fs/promises');
-  const { HUD_SHELL_HTML, PHOTO_SHELL_HTML } = await import('../src/hud-shell.js');
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
   const html = [
     await readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    HUD_SHELL_HTML,
-    PHOTO_SHELL_HTML,
+    readAllHudMarkup(),
   ].join('\n');
   assert.match(
     html,
@@ -681,12 +675,12 @@ function extractVisibleControlText(attrs, innerHtml, messages) {
 
 test('all static and dynamic buttons satisfy WCAG 2.2 SC 2.5.3 Label in Name across EN and KO', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [indexHtml, { HUD_SHELL_HTML, PHOTO_SHELL_HTML }, mainSrc] = await Promise.all([
+  const { readAllHudMarkup } = await import('./helpers/hud-markup.js');
+  const [indexHtml, mainSrc] = await Promise.all([
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    import('../src/hud-shell.js'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
-  const html = [indexHtml, HUD_SHELL_HTML, PHOTO_SHELL_HTML].join('\n');
+  const html = [indexHtml, readAllHudMarkup()].join('\n');
 
   // 1. Verify #settings-quiet-toggle is always-visible in Settings -> General and uses G211 (no aria-label override).
   const settingsQuietMatch = html.match(/<button\b[^>]*\bid="settings-quiet-toggle"[^>]*>/);
@@ -1508,8 +1502,9 @@ function extractTopLevelElements(fragment) {
 
 test('every top-level data-i18n* container in index.html and hud-shell.js is passed to applyStaticLocale() in src/main.js', async () => {
   const { readFile } = await import('node:fs/promises');
-  const [{ HUD_SHELL_HTML, PHOTO_SHELL_HTML }, indexHtml, mainSrc] = await Promise.all([
+  const [{ HUD_SHELL_HTML }, { PHOTO_SHELL_HTML }, indexHtml, mainSrc] = await Promise.all([
     import('../src/hud-shell.js'),
+    import('../src/hud-photo-shell.js'),
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   ]);
@@ -1545,6 +1540,10 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
   const hudAppliedVars = new Set(
     [...hudBranchMatch[1].matchAll(/applyStaticLocale\((\w+)\)/g)].map((m) => m[1]),
   );
+  const hudBranchAppliesPhotoBar =
+    /const photoBarEl = get\('photo-bar'\);\s*if \(photoBarEl\) applyStaticLocale\(photoBarEl\);/.test(
+      hudBranchMatch[1],
+    );
 
   const startupContainers = extractTopLevelElements(mainMatch[1]).filter((el) =>
     i18nAttrRe.test(el.html),
@@ -1576,6 +1575,14 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
     'Expected #hud and #photo-bar as top-level data-i18n* containers in src/hud-shell.js',
   );
   for (const container of hudContainers) {
+    if (container.id === 'photo-bar') {
+      assert.equal(
+        hudBranchAppliesPhotoBar,
+        true,
+        "Post-entry #photo-bar must be passed to applyStaticLocale(get('photo-bar')) in the HUD branch of applyLocale()",
+      );
+      continue;
+    }
     const varName = idToVar.get(container.id);
     assert.ok(
       varName,
@@ -1595,7 +1602,7 @@ test('every top-level data-i18n* container in index.html and hud-shell.js is pas
 
 test('#photo-bar static labels, titles, and ARIA attributes update cleanly when switching between en and ko', async () => {
   const [{ PHOTO_SHELL_HTML }, { MESSAGES_EN_HUD }, { MESSAGES_KO_HUD }] = await Promise.all([
-    import('../src/hud-shell.js'),
+    import('../src/hud-photo-shell.js'),
     import('../src/i18n-en-hud.js'),
     import('../src/i18n-ko-hud.js'),
   ]);

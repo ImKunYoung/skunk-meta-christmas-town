@@ -4,9 +4,10 @@ import { test } from 'node:test';
 import { createSettingsTabsController } from '../src/hud-controls.js';
 import { MESSAGES } from '../src/i18n.js';
 
+import { readAllHudMarkup } from './helpers/hud-markup.js';
+
 const indexHtml =
-  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-  fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readAllHudMarkup();
 const styleCss =
   fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
   '\n' +
@@ -183,7 +184,7 @@ test('Settings popover defines three ARIA tabs (General, Audio, Display) with gr
   assert.match(audioPanel[1], /id="voice-volume"/);
 
   const displayPanel = indexHtml.match(
-    /<div id="settings-panel-display"[^>]*role="tabpanel"[^>]*aria-labelledby="settings-tab-display"[^>]*hidden[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<\/details>/,
+    /<div id="settings-panel-display"[^>]*role="tabpanel"[^>]*aria-labelledby="settings-tab-display"[^>]*hidden[^>]*>([\s\S]*?)<\/div>\s*<\/div>/,
   );
   assert.ok(displayPanel, 'Expected hidden #settings-panel-display tabpanel');
   assert.match(displayPanel[1], /class="settings-camera"/);

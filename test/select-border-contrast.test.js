@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-const indexHtml = [
-  '../index.html',
-  '../src/hud-shell.js',
-  '../src/district-map-modal.js',
-  '../src/controls-help-modal.js',
-]
+import { readAllHudMarkup } from './helpers/hud-markup.js';
+
+const indexHtml = ['../index.html', '../src/district-map-modal.js', '../src/controls-help-modal.js']
   .map((rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8'))
+  .concat(readAllHudMarkup())
   .join('\n');
 const styleCss = [
   '../src/style.css',

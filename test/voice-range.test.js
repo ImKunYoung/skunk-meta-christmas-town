@@ -773,7 +773,7 @@ test('index.html exposes #private-zone-badge without live-region attributes and 
   assert.match(hudSrc, /createPrivateZoneHudController\(/);
   assert.match(hudSrc, /privateZoneHud\.sync\(self/);
   assert.match(hudSrc, /privateZone:\s*privateZoneHud\.getActiveZone\(\)/);
-  assert.match(hudSrc, /onZoneChange:\s*\(\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
+  assert.match(hudSrc, /onZoneChange:\s*\([^)]*\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
 
   const photoModeCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
   assert.match(photoModeCss, /body\.photo-mode\s+\.private-zone-badge/);
