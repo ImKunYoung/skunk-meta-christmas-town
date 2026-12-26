@@ -694,6 +694,8 @@ export const MESSAGES_KO_HUD = {
   'toast.regionAria': '알림',
   'toast.dismiss': '닫기',
   'toast.dismissAria': '{title} 닫기',
+  'toast.queueBadge': '+{count}개',
+  'toast.queueBadgeAria': '대기 중인 알림 {count}개 더 있음',
   'toast.interactiveAnnouncement': '{message}. {action} 또는 {dismiss}.',
   'help.eyebrow': '죽은 자들의 땅 · 조작 안내',
   'help.title': '조작 및 단축키',
