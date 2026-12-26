@@ -1024,6 +1024,7 @@ export function createHudSession(bridge) {
       syncMusicDucking();
     },
     onSpotlightZoneChange: () => {
+      renderChatTarget();
       if (micState === 'on' || micState === 'standby') {
         renderMicStatus({ announce: false });
       }
@@ -5368,7 +5369,7 @@ export function createHudSession(bridge) {
       for (const player of others.values()) {
         const range = computePeerVoiceRange(self, player, rangeOpts);
         rangeByPeer.set(player.id, range);
-        if (range.inRange && !blockedPeers.has(player.id)) {
+        if ((range.outboundInRange ?? range.inRange) && !blockedPeers.has(player.id)) {
           inRangeCount += 1;
           if (!player.quietMode) nearbyChatCount += 1;
         }

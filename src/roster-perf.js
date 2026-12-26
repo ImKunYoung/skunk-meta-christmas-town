@@ -463,7 +463,7 @@ export function countVoiceRangePeers(
       }
       range = computePeerVoiceRange(self, peer, rangeOpts);
     }
-    if (range.inRange) {
+    if (range.outboundInRange ?? range.inRange) {
       inRangeCount += 1;
       if (!peer.quietMode) {
         nearbyChatCount += 1;

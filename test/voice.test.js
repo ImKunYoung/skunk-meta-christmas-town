@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { spots } from '../shared/navigation.js';
 import {
   decodeSample,
+  directionalVoiceVolume,
   encodeSample,
   getPrivateVoiceZones,
   getSpotlightVoiceZones,
@@ -2281,6 +2282,108 @@ test('shared/voice.js spotlight podium zones broadcast room-wide inside 2.5 m po
     }),
     0,
   );
+});
+
+test('directionalVoiceVolume enforces sender-only spotlight routing, private zone precedence, and pre-resolved zone caching', () => {
+  const spotlightZones = getSpotlightVoiceZones(spots);
+  const meetingZones = getPrivateVoiceZones(spots);
+  const fiesta = spotlightZones.find((z) => z.id === 'fiesta-concert');
+  const consejo = meetingZones.find((z) => z.id === 'meeting-consejo');
+  assert.ok(fiesta && consejo);
+
+  const onStage = { x: fiesta.x, north: fiesta.north, floor: fiesta.floor };
+  const farAudience = { x: 0, north: 74, floor: 0.9 };
+  const nearStage = { x: fiesta.x + 2, north: fiesta.north, floor: fiesta.floor };
+  const inMeetingA = { x: consejo.x - 1, north: consejo.north, floor: consejo.floor };
+  const inMeetingB = { x: consejo.x + 1, north: consejo.north, floor: consejo.floor };
+
+  // Null/missing guard.
+  assert.equal(directionalVoiceVolume(null, farAudience), 0);
+  assert.equal(directionalVoiceVolume(onStage, null), 0);
+
+  // Asymmetric spotlight routing: stage -> far audience is 255, far audience -> stage is 0.
+  assert.equal(
+    directionalVoiceVolume(onStage, farAudience, {
+      zones: meetingZones,
+      spotlightZones,
+    }),
+    255,
+  );
+  assert.equal(
+    directionalVoiceVolume(farAudience, onStage, {
+      zones: meetingZones,
+      spotlightZones,
+    }),
+    0,
+  );
+
+  // Nearby audience -> stage still uses 3D proximity attenuation when within range.
+  assert.equal(
+    directionalVoiceVolume(nearStage, onStage, {
+      zones: meetingZones,
+      spotlightZones,
+    }),
+    255,
+  );
+
+  // Private zone precedence: isolated from spotlight stages in both directions, full volume within same private zone.
+  assert.equal(
+    directionalVoiceVolume(onStage, inMeetingA, {
+      zones: meetingZones,
+      spotlightZones,
+    }),
+    0,
+  );
+  assert.equal(
+    directionalVoiceVolume(inMeetingA, onStage, {
+      zones: meetingZones,
+      spotlightZones,
+      senderSpotlight: fiesta,
+    }),
+    0,
+  );
+  assert.equal(
+    directionalVoiceVolume(inMeetingA, inMeetingB, {
+      zones: meetingZones,
+      spotlightZones,
+    }),
+    255,
+  );
+
+  // Pre-resolved senderZone, listenerZone, and senderSpotlight avoid rescanning zones/spotlightZones.
+  let privateChecks = 0;
+  let spotlightChecks = 0;
+  const trackedPrivate = meetingZones.map((zone) => ({
+    ...zone,
+    get kind() {
+      privateChecks += 1;
+      return zone.kind;
+    },
+  }));
+  const trackedSpotlight = spotlightZones.map((zone) => ({
+    ...zone,
+    get spotlight() {
+      spotlightChecks += 1;
+      return zone.spotlight;
+    },
+  }));
+
+  assert.equal(
+    directionalVoiceVolume(onStage, farAudience, {
+      zones: trackedPrivate,
+      senderZone: null,
+      listenerZone: null,
+      spotlightZones: trackedSpotlight,
+      senderSpotlight: fiesta,
+    }),
+    255,
+  );
+  assert.equal(
+    privateChecks,
+    0,
+    'pre-resolved senderZone/listenerZone must not rescan private zones',
+  );
+  assert.equal(spotlightChecks, 0, 'pre-resolved senderSpotlight must not rescan spotlight zones');
 });
 
 test('voice-capture gates silent frames without allocating outgoing buffers, emits onset pre-roll, and applies 10 ms tail fade-out', async () => {
