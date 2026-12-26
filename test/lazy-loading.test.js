@@ -686,12 +686,13 @@ test('src/main.js lazily loads room-switcher on toggle and hud-session on entry 
     'ensureHudSession must dynamically import ./hud-session.js',
   );
   assert.ok(
-    hudMatch[0].includes("loadLocaleMessages('en', 'hud')"),
-    'ensureHudSession must load English hud translations in parallel with ./hud-session.js',
+    hudMatch[0].includes("loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud')"),
+    'ensureHudSession must load only the active locale hud translations in parallel with ./hud-session.js',
   );
-  assert.ok(
-    hudMatch[0].includes("loadLocaleMessages('ko', 'hud')"),
-    'ensureHudSession must load Korean hud translations in parallel when locale is ko',
+  assert.equal(
+    hudMatch[0].includes("loadLocaleMessages('en', 'hud')"),
+    false,
+    'ensureHudSession must not unconditionally load English hud translations in Korean sessions',
   );
   assert.ok(
     hudMatch[0].includes('rethrow: true'),

@@ -482,7 +482,11 @@ function refreshDistrictLocale() {
 function applyLocale() {
   const locale = getLocale();
   const arrivalStaticLocaleKey = hasLocaleMessages(locale, 'startup') ? locale : 'en';
-  const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud') ? locale : 'en';
+  const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud')
+    ? locale
+    : hasLocaleMessages('en', 'hud')
+      ? 'en'
+      : appliedHudStaticLocale;
   document.title = t('doc.title');
   if (arrivalStaticLocaleKey !== appliedArrivalStaticLocale) {
     applyStaticLocale(arrival);
@@ -1342,15 +1346,11 @@ function ensurePrejoinVoice() {
 const ensureHudSession = createSingleFlightLoader(
   () => {
     const activeLocale = getLocale();
-    const messageLoads = [loadLocaleMessages('en', 'hud')];
-    if (activeLocale === 'ko') {
-      messageLoads.push(loadLocaleMessages('ko', 'hud'));
-    }
     return Promise.all([
       import('./hud-session.js'),
       import('./hud-shell.js'),
       import('./hud-shell.css'),
-      ...messageLoads,
+      loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       if (!hudSession) {
         const { hudRoot, photoRoot } = mountHudShell();
