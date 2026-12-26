@@ -140,3 +140,30 @@ export function announceSpeakerStatus(announcer, statusText = '', { announce = t
   if (!announce) return false;
   return announcer.announcePolite(statusText, { dedupeKey: 'speaker-status' });
 }
+
+export function formatToastAnnouncement({
+  title = '',
+  detail = '',
+  actionLabel = null,
+  actionAriaLabel = null,
+  dismissLabel = null,
+  t = null,
+} = {}) {
+  const cleanTitle = String(title ?? '').trim();
+  const cleanDetail = String(detail ?? '').trim();
+  const message = cleanDetail
+    ? cleanTitle
+      ? `${cleanTitle} — ${cleanDetail}`
+      : cleanDetail
+    : cleanTitle;
+  const action = String(actionAriaLabel || actionLabel || '').trim();
+  if (!action) return message;
+  const dismiss = String(dismissLabel || '').trim();
+  if (dismiss && typeof t === 'function') {
+    return t('toast.interactiveAnnouncement', { message, action, dismiss });
+  }
+  if (dismiss) {
+    return `${message}. ${action} or ${dismiss}.`;
+  }
+  return `${message}. ${action}.`;
+}

@@ -61,6 +61,8 @@ test('base fine-pointer rules cover all compact HUD controls without breaking na
     '.chat-reply-btn',
     '.chat-target-clear',
     '.map-toggle',
+    '.event-toast-action',
+    '.event-toast-dismiss',
   ]) {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rule = baseCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]+)\\}`));
@@ -186,6 +188,8 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.solo-btn-primary',
     '.solo-btn-secondary',
     '.solo-welcome-dismiss',
+    '.event-toast-action',
+    '.event-toast-dismiss',
     '#hud-invite-btn',
     '.map-icon-btn',
     '.map-filter-chip',

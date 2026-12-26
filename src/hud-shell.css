@@ -3498,9 +3498,21 @@ html[lang="ko"] .onboarding-checklist {
   flex: none;
   color: #ffc32d;
 }
-.event-toast-action {
+.event-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   flex: none;
-  padding: 5px 12px;
+}
+.event-toast-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 6px 12px;
   border-radius: 8px;
   background: #f59e0b;
   border: 1px solid #ffd57a;
@@ -3517,6 +3529,34 @@ html[lang="ko"] .onboarding-checklist {
   background: #ffbe42;
 }
 .event-toast-action:active {
+  transform: scale(0.96);
+}
+.event-toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #140e20cc;
+  border: 1px solid #f6ba7088;
+  color: var(--cream);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.12s;
+}
+.event-toast-dismiss:hover {
+  background: #2c1b42;
+  border-color: #ffd57a;
+}
+.event-toast-dismiss:active {
   transform: scale(0.96);
 }
 .prompt-stack {
@@ -4431,6 +4471,8 @@ html[lang="ko"] .route-waypoint {
   .wayfinding-btn,
   .mic-retry,
   .mic-dismiss,
+  .event-toast-action,
+  .event-toast-dismiss,
   .connection-retry,
   .connection-return,
   #spot-action,
@@ -4438,10 +4480,16 @@ html[lang="ko"] .route-waypoint {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
   }
+  .event-toast-action,
+  .event-toast-dismiss {
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
   .meeting-slide-controls,
   .roster-solo-actions,
   .solo-welcome-actions,
   .mic-recovery-actions,
+  .event-toast-actions,
   .connection-actions {
     gap: var(--touch-gap);
   }

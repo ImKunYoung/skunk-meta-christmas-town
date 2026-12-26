@@ -554,6 +554,10 @@ export const MESSAGES_KO_HUD = {
   'toast.overflowJoinedTitle': '{room}에 입장했습니다',
   'toast.overflowJoinedDetail':
     '메인 광장이 가득 차서 열려 있는 보조 광장으로 자동 안내되었습니다.',
+  'toast.regionAria': '알림',
+  'toast.dismiss': '닫기',
+  'toast.dismissAria': '{title} 닫기',
+  'toast.interactiveAnnouncement': '{message}. {action} 또는 {dismiss}.',
   'help.eyebrow': '죽은 자들의 땅 · 조작 안내',
   'help.title': '조작 및 단축키',
   'help.closeAria': '조작 안내 닫기',
