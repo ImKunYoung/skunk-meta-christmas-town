@@ -220,10 +220,25 @@ test('desktop auto-reconnect preserves HUD, chat, roster accuracy, voice pause/r
     null,
     { polling: 100, timeout: 15_000 },
   );
+  // Closed-drawer roster rows flush lazily when the presence drawer opens after reconnect.
+  await pageA.evaluate(() => {
+    document.querySelector('#presence-menu').open = true;
+  });
+  await pageA.waitForFunction(
+    () => {
+      const text = document.querySelector('#roster')?.textContent ?? '';
+      return text.includes('Sol') && text.includes('Mateo') && !text.includes('Luna');
+    },
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
   const rosterText = await pageA.locator('#roster').textContent();
   assert.match(rosterText, /Sol/);
   assert.match(rosterText, /Mateo/);
   assert.doesNotMatch(rosterText, /Luna/);
+  await pageA.evaluate(() => {
+    document.querySelector('#presence-menu').open = false;
+  });
 
   // Banner auto-dismisses
   await waitForBannerHidden(pageA, 15_000);
@@ -466,12 +481,18 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
   const peer = await connectWsVisitor(server.origin, 'Mateo');
   t.after(() => peer.ws.close());
 
-  // Wait for Mateo to appear in the roster.
+  // Wait for Mateo to appear in the roster (open the drawer so closed-drawer rows flush).
+  await page.evaluate(() => {
+    document.querySelector('#presence-menu').open = true;
+  });
   await page.waitForFunction(
     () => Boolean(document.querySelector('#roster')?.textContent?.includes('Mateo')),
     null,
     { polling: 100, timeout: 15_000 },
   );
+  await page.evaluate(() => {
+    document.querySelector('#presence-menu').open = false;
+  });
 
   // Enable microphone and confirm the 3D voice-range halo is visible.
   const micToggle = page.locator('#mic-toggle');

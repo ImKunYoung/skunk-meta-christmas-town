@@ -510,6 +510,10 @@ async function labelInNameAccessibility() {
     });
     await once(peerWire, 'open');
     peerWire.send(JSON.stringify({ type: 'join', name: 'Mateo' }));
+    // Roster rows render lazily while the presence drawer is closed; open it once to flush.
+    await page.evaluate(() => {
+      document.querySelector('.presence-card').open = true;
+    });
     await page.waitForFunction(
       () => document.querySelectorAll('#roster .roster-message').length > 0,
       null,
@@ -517,6 +521,9 @@ async function labelInNameAccessibility() {
         timeout,
       },
     );
+    await page.evaluate(() => {
+      document.querySelector('.presence-card').open = false;
+    });
 
     for (const locale of ['en', 'ko']) {
       if (locale === 'ko') {
@@ -1341,6 +1348,10 @@ async function coarseTouchTargets() {
     await page.setViewportSize({ width: 390, height: 844 });
     await joinVisitor(page, { name: 'Elena', joinReadyTimeout: timeout, readyTimeout: timeout });
     // Wait for Mateo to appear in roster and send a DM to Elena so .chat-reply-btn is rendered
+    // (closed-drawer roster rows flush lazily when the presence drawer opens).
+    await page.evaluate(() => {
+      document.querySelector('#presence-menu').open = true;
+    });
     await page.waitForFunction(
       () =>
         document.querySelectorAll('#roster li:not([data-own="true"]):not(.roster-group-header)')
@@ -1348,6 +1359,9 @@ async function coarseTouchTargets() {
       null,
       { timeout, polling: 150 },
     );
+    await page.evaluate(() => {
+      document.querySelector('#presence-menu').open = false;
+    });
     if (localId && peerId) {
       peer.send(JSON.stringify({ type: 'dm', to: localId, text: 'Hola from Mateo!' }));
       await page.locator('#chat-log li.chat-dm-in .chat-reply-btn').waitFor({
@@ -2506,7 +2520,18 @@ async function districtTour({ includeExtras = true } = {}) {
   });
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await a.page.waitForFunction(
+    () => document.querySelectorAll('#roster li:not(.roster-group-header)').length === 1,
+    null,
+    { timeout, polling: 100 },
+  );
   assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 1);
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = false;
+  });
   assert.equal(await b.page.locator('#chat-log li').count(), 0);
   await joinVisitor(b.page, {
     name: 'Luna',
@@ -2518,6 +2543,14 @@ async function districtTour({ includeExtras = true } = {}) {
     timeout,
   });
   await query(a.page, '#presence-count', '2');
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await a.page.waitForFunction(
+    () => document.querySelectorAll('#roster li:not(.roster-group-header)').length === 2,
+    null,
+    { timeout, polling: 100 },
+  );
   assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 2);
   assert.equal(
     await a.page
@@ -2531,6 +2564,9 @@ async function districtTour({ includeExtras = true } = {}) {
       .count(),
     1,
   );
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = false;
+  });
   await b.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await b.page.locator('#chat-log li').count(),
@@ -2631,7 +2667,18 @@ async function districtTour({ includeExtras = true } = {}) {
   await b.context.close();
   await query(a.page, '#presence-count', '1');
   await visibleName(a.page, 'Luna').waitFor({ state: 'detached', timeout });
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await a.page.waitForFunction(
+    () => document.querySelectorAll('#roster li:not(.roster-group-header)').length === 1,
+    null,
+    { timeout, polling: 100 },
+  );
   assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 1);
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = false;
+  });
   const c = await visit(1040, 720);
   await joinVisitor(c.page, {
     name: 'Luna',
@@ -2640,7 +2687,18 @@ async function districtTour({ includeExtras = true } = {}) {
     readyTimeout: timeout,
   });
   await query(a.page, '#presence-count', '2');
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = true;
+  });
+  await a.page.waitForFunction(
+    () => document.querySelectorAll('#roster li:not(.roster-group-header)').length === 2,
+    null,
+    { timeout, polling: 100 },
+  );
   assert.equal(await a.page.locator('#roster li:not(.roster-group-header)').count(), 2);
+  await a.page.evaluate(() => {
+    document.querySelector('.presence-card').open = false;
+  });
   await c.page.locator('#chat-log li').first().waitFor({ timeout });
   assert.equal(
     await c.page.locator('#chat-log li').count(),

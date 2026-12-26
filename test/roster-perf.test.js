@@ -697,7 +697,7 @@ test('src/hud-session.js refreshes existing roster rows in place on WebSocket re
   );
   assert.match(
     body,
-    /syncRosterVoiceRangeSnapshot\(\{[\s\S]*?onPeer\(player\)\s*\{[\s\S]*?else if \(shouldRefreshRows\)\s*\{[\s\S]*?row\.nameEl\.textContent = player\.name;[\s\S]*?row\.dot && player\.color[\s\S]*?setProperty\('--avatar-color', player\.color\)[\s\S]*?updateRosterRowArea\(player, false\)[\s\S]*?updateRosterRowVoice\(row, player\)[\s\S]*?updateRosterRowPresence\(row, player\)/,
+    /syncRosterVoiceRangeSnapshot\(\{[\s\S]*?onPeer\(player,\s*range\)\s*\{[\s\S]*?else if \(shouldRefreshRows\)\s*\{[\s\S]*?row\.nameEl\.textContent = player\.name;[\s\S]*?row\.dot && player\.color[\s\S]*?setProperty\('--avatar-color', player\.color\)[\s\S]*?updateRosterRowArea\(player, false\)[\s\S]*?updateRosterRowVoice\(row, player\)[\s\S]*?updateRosterRowPresence\(row, player\)[\s\S]*?updateRosterRowRange\(row, player, range\)/,
   );
   assert.match(body, /if \(shouldRefreshRows\)\s*\{\s*rosterAreasDirty = false;\s*\}/);
 
@@ -1489,4 +1489,332 @@ test('countVoiceRangePeers hoists selfZone once per batch and skips zone scans o
   assert.ok(syncSnapshotFn);
   assert.match(syncSnapshotFn[1], /resolvePrivateVoiceZone\(self,\s*DEFAULT_PRIVATE_VOICE_ZONES\)/);
   assert.match(syncSnapshotFn[1], /computePeerVoiceRange\(self,\s*player,\s*rangeOpts\)/);
+});
+
+test('src/hud-session.js gates updatePresence roster DOM rebuilds behind presenceCard?.open and flushes deferred updates in onOpen', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+
+  assert.match(
+    hudSrc,
+    /let rosterAreasDirty = false;\n {2}let rosterPresenceDirty = false;\n {2}let rosterRefreshExistingDirty = false;/,
+    'expected rosterPresenceDirty and rosterRefreshExistingDirty beside rosterAreasDirty',
+  );
+  assert.match(
+    hudSrc,
+    /rosterAreasDirty = false;\n {4}rosterPresenceDirty = false;\n {4}rosterRefreshExistingDirty = false;/,
+    'expected session teardown to reset rosterPresenceDirty and rosterRefreshExistingDirty',
+  );
+
+  const presenceOverlay = hudSrc.match(
+    /overlayManager\.register\('presence',\s*\{([\s\S]*?)\n {2}\}\);/,
+  );
+  assert.ok(presenceOverlay, 'expected presence overlay registration in src/hud-session.js');
+  const onOpenBody = presenceOverlay[1];
+  const presenceDirtyIdx = onOpenBody.indexOf('if (rosterPresenceDirty)');
+  const areasDirtyIdx = onOpenBody.indexOf('else if (rosterAreasDirty)');
+  assert.ok(
+    presenceDirtyIdx !== -1 && areasDirtyIdx !== -1 && presenceDirtyIdx < areasDirtyIdx,
+    'expected onOpen to check rosterPresenceDirty before rosterAreasDirty',
+  );
+  assert.match(
+    onOpenBody,
+    /const refreshExisting = rosterRefreshExistingDirty \|\| rosterAreasDirty;/,
+  );
+  assert.match(onOpenBody, /rosterPresenceDirty = false;/);
+  assert.match(onOpenBody, /rosterAreasDirty = false;/);
+  assert.match(onOpenBody, /rosterRefreshExistingDirty = false;/);
+  assert.match(onOpenBody, /updatePresence\(\{\s*syncMap:\s*false,\s*refreshExisting\s*\}\);/);
+
+  const updatePresenceFn = hudSrc.match(
+    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{([\s\S]*?)\n {2}\}/,
+  );
+  assert.ok(updatePresenceFn, 'expected updatePresence in src/hud-session.js');
+  const body = updatePresenceFn[1];
+
+  const fastPathIdx = body.indexOf('if (!presenceCard?.open)');
+  const lastLocaleIdx = body.indexOf('lastRosterLocale = rosterLocaleKey;');
+  const rosterRowsIdx = body.indexOf('for (const [id, row] of rosterRows)');
+  const snapshotIdx = body.indexOf('syncRosterVoiceRangeSnapshot(');
+  assert.ok(fastPathIdx !== -1, 'expected !presenceCard?.open fast path in updatePresence');
+  assert.ok(
+    fastPathIdx < lastLocaleIdx && fastPathIdx < rosterRowsIdx && fastPathIdx < snapshotIdx,
+    'expected !presenceCard?.open early return before lastRosterLocale, rosterRows mutations, and syncRosterVoiceRangeSnapshot',
+  );
+
+  const fastPathBlock = body.slice(fastPathIdx, lastLocaleIdx);
+  assert.match(fastPathBlock, /rosterPresenceDirty = true;/);
+  assert.match(
+    fastPathBlock,
+    /rosterRefreshExistingDirty = rosterRefreshExistingDirty \|\| refreshExisting;/,
+  );
+  assert.match(fastPathBlock, /soloBannerController\.syncPresence\(others\.size\);/);
+  assert.match(fastPathBlock, /countVoiceRangePeers\(self,\s*others,\s*\{\s*blockedPeers,?\s*\}\)/);
+  assert.match(fastPathBlock, /renderChatScope\(\{\s*nearbyCount:\s*nearbyChatCount\s*\}\)/);
+  assert.match(fastPathBlock, /renderMicStatus\(\{\s*announce:\s*false,\s*inRangeCount\s*\}\)/);
+  assert.match(fastPathBlock, /if \(isMentionPopoverOpen\(\)\) updateMentionAutocomplete\(\);/);
+  assert.match(fastPathBlock, /syncOpenVisitorCard\(\);/);
+  assert.match(
+    fastPathBlock,
+    /if \(activeSpeakerHud\.needsRangeSync\(\)\)\s*\{\s*activeSpeakerHud\.sync\(\);\s*\}/,
+  );
+  assert.match(fastPathBlock, /if \(syncMap\) districtMap\?\.syncVisitors\(\);/);
+  assert.match(fastPathBlock, /return;/);
+});
+
+test('updatePresence closed-drawer fast path skips hidden DOM work and flushes membership, reconnect, movement, and locale changes on open', () => {
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const updatePresenceMatch = hudSrc.match(
+    /function updatePresence\(\{ syncMap = true, refreshExisting = false \} = \{\}\)\s*\{[\s\S]*?\n {2}\}/,
+  );
+  const onOpenMatch = hudSrc.match(
+    /overlayManager\.register\('presence',\s*\{[\s\S]*?onOpen:\s*(\(\)\s*=>\s*\{[\s\S]*?\n {4}\}),/,
+  );
+  assert.ok(updatePresenceMatch, 'expected updatePresence source');
+  assert.ok(onOpenMatch, 'expected presence onOpen source');
+
+  const self = { id: 'self', name: 'Miguel', x: 0, north: 0, floor: 0, color: '#ffffff' };
+  const p1 = {
+    id: 'p1',
+    name: 'Elena',
+    x: 2,
+    north: 0,
+    floor: 0,
+    color: '#45e3ce',
+    quietMode: false,
+  };
+  const p2 = {
+    id: 'p2',
+    name: 'Diego',
+    x: 40,
+    north: 0,
+    floor: 0,
+    color: '#e879f9',
+    quietMode: false,
+  };
+  const others = new Map([
+    [p1.id, p1],
+    [p2.id, p2],
+  ]);
+  const blockedPeers = new Set();
+  const rosterRows = new Map();
+  const presenceCard = { open: false };
+  const presence = { textContent: '' };
+  const presenceLabel = { textContent: '' };
+  const chatScopeBar = {};
+  const chatBody = { hidden: true };
+
+  let currentLocale = 'en:1:1';
+  let micState = 'off';
+  let mentionOpen = false;
+  let speakerNeedsRangeSync = false;
+
+  const calls = {
+    statusPicker: 0,
+    handBadge: 0,
+    soloBanner: [],
+    countVoiceRange: 0,
+    chatScope: [],
+    micStatus: [],
+    mention: 0,
+    visitorCard: 0,
+    speakerSync: 0,
+    mapSync: 0,
+    visitorRow: [],
+    snapshot: 0,
+    rowArea: [],
+    rowVoice: [],
+    rowPresence: [],
+    rowRange: [],
+    refreshAreas: 0,
+    clearedTimers: 0,
+  };
+
+  const makeHarness = new Function(
+    'deps',
+    `
+      let {
+        self, others, blockedPeers, rosterRows, presenceCard, presence, presenceLabel,
+        chatScopeBar, chatBody, calls, countVoiceRangePeers, t,
+        getLocaleKey, getMicState, isMentionPopoverOpen, getSpeakerNeedsRangeSync,
+      } = deps;
+      let rosterRefreshTimer = null;
+      let rosterAreasDirty = false;
+      let rosterPresenceDirty = false;
+      let rosterRefreshExistingDirty = false;
+      let lastRosterLocale = null;
+      const clearTimeout = () => { calls.clearedTimers += 1; };
+      const getRosterLocaleKey = () => getLocaleKey();
+      const updateStatusPickerUI = () => { calls.statusPicker += 1; };
+      const updatePresenceHandBadge = () => { calls.handBadge += 1; };
+      const soloBannerController = { syncPresence: (n) => calls.soloBanner.push(n) };
+      const renderChatScope = (opts) => calls.chatScope.push(opts);
+      const renderMicStatus = (opts) => calls.micStatus.push(opts);
+      const updateMentionAutocomplete = () => { calls.mention += 1; };
+      const syncOpenVisitorCard = () => { calls.visitorCard += 1; };
+      const activeSpeakerHud = {
+        needsRangeSync: () => getSpeakerNeedsRangeSync(),
+        sync: () => { calls.speakerSync += 1; },
+      };
+      const districtMap = { syncVisitors: () => { calls.mapSync += 1; } };
+      const visitorRow = (player, own) => {
+        calls.visitorRow.push([player.id, own]);
+        return {
+          id: player.id,
+          nameEl: { textContent: player.name },
+          dot: { style: { setProperty() {} } },
+          item: { removed: false, remove() { this.removed = true; } },
+        };
+      };
+      const updateRosterRowArea = (player, own) => calls.rowArea.push([player.id, own]);
+      const updateRosterRowVoice = (_row, player) => calls.rowVoice.push(player.id);
+      const updateRosterRowPresence = (_row, player) => calls.rowPresence.push(player.id);
+      const updateRosterRowRange = (_row, player, range) => calls.rowRange.push([player.id, range.inRange]);
+      const refreshRosterAreas = () => { calls.refreshAreas += 1; };
+      const syncRosterVoiceRangeSnapshot = ({ onPeer, afterPeers, afterGroups, afterChatScope } = {}) => {
+        calls.snapshot += 1;
+        for (const player of others.values()) {
+          const range = { inRange: Math.hypot(player.x - self.x, player.north - self.north) <= 26 };
+          onPeer?.(player, range);
+        }
+        afterPeers?.();
+        afterGroups?.();
+        afterChatScope?.();
+      };
+      const trackedCountVoiceRangePeers = (...args) => {
+        calls.countVoiceRange += 1;
+        return countVoiceRangePeers(...args);
+      };
+      let micState = getMicState();
+      const syncEnv = () => { micState = getMicState(); };
+      ${updatePresenceMatch[0].replace('countVoiceRangePeers(', 'trackedCountVoiceRangePeers(')}
+      const onOpen = ${onOpenMatch[1]};
+      return {
+        updatePresence: (opts) => { syncEnv(); return updatePresence(opts); },
+        onOpen: () => { syncEnv(); return onOpen(); },
+        setAreasDirty: (v) => { rosterAreasDirty = v; },
+        setRefreshTimer: (v) => { rosterRefreshTimer = v; },
+        getFlags: () => ({
+          rosterAreasDirty,
+          rosterPresenceDirty,
+          rosterRefreshExistingDirty,
+          lastRosterLocale,
+          rosterRefreshTimer,
+        }),
+      };
+    `,
+  );
+
+  const harness = makeHarness({
+    self,
+    others,
+    blockedPeers,
+    rosterRows,
+    presenceCard,
+    presence,
+    presenceLabel,
+    chatScopeBar,
+    chatBody,
+    calls,
+    countVoiceRangePeers,
+    t: realT,
+    getLocaleKey: () => currentLocale,
+    getMicState: () => micState,
+    isMentionPopoverOpen: () => mentionOpen,
+    getSpeakerNeedsRangeSync: () => speakerNeedsRangeSync,
+  });
+
+  // 1. Closed drawer with chat hidden and mic off: 0 hidden DOM/snapshot/count work.
+  harness.updatePresence();
+  assert.equal(presence.textContent, '3');
+  assert.equal(calls.statusPicker, 1);
+  assert.equal(calls.handBadge, 1);
+  assert.deepEqual(calls.soloBanner, [2]);
+  assert.equal(calls.countVoiceRange, 0);
+  assert.equal(calls.visitorRow.length, 0);
+  assert.equal(calls.snapshot, 0);
+  assert.equal(rosterRows.size, 0);
+  assert.equal(calls.mapSync, 1);
+  assert.equal(harness.getFlags().rosterPresenceDirty, true);
+  assert.equal(harness.getFlags().lastRosterLocale, null);
+
+  // 2. Closed drawer with chat visible + mic on + mention open + active speaker needing sync:
+  // updates visible badges via countVoiceRangePeers without building rosterRows.
+  chatBody.hidden = false;
+  micState = 'on';
+  mentionOpen = true;
+  speakerNeedsRangeSync = true;
+  harness.updatePresence({ syncMap: false });
+  assert.equal(calls.countVoiceRange, 1);
+  assert.deepEqual(calls.chatScope, [{ nearbyCount: 1 }]);
+  assert.deepEqual(calls.micStatus, [{ announce: false, inRangeCount: 1 }]);
+  assert.equal(calls.mention, 1);
+  assert.equal(calls.speakerSync, 1);
+  assert.equal(calls.visitorRow.length, 0);
+  assert.equal(calls.snapshot, 0);
+  assert.equal(calls.mapSync, 1);
+
+  // 3. Open drawer: flushes deferred rebuild once with syncMap: false, creating rows for self + p1 + p2.
+  presenceCard.open = true;
+  harness.setRefreshTimer(123);
+  harness.onOpen();
+  assert.equal(calls.clearedTimers, 1);
+  assert.equal(calls.snapshot, 1);
+  assert.equal(calls.mapSync, 1, 'onOpen flush must pass syncMap: false');
+  assert.deepEqual(Array.from(rosterRows.keys()), ['self', 'p1', 'p2']);
+  assert.equal(harness.getFlags().rosterPresenceDirty, false);
+  assert.equal(harness.getFlags().lastRosterLocale, 'en:1:1');
+
+  // 4. Close drawer, peer p2 leaves, peer p3 joins, p1 moves out of range, reconnect + locale change happen.
+  presenceCard.open = false;
+  chatBody.hidden = true;
+  micState = 'off';
+  const p2Row = rosterRows.get('p2');
+  others.delete('p2');
+  p1.x = 50;
+  const p3 = {
+    id: 'p3',
+    name: 'Sofía',
+    x: 3,
+    north: 0,
+    floor: 0,
+    color: '#fbbf24',
+    quietMode: false,
+  };
+  others.set(p3.id, p3);
+  harness.setAreasDirty(true);
+  harness.updatePresence({ refreshExisting: true });
+  currentLocale = 'ko:1:1';
+  harness.updatePresence({ syncMap: false });
+
+  assert.equal(calls.snapshot, 1, 'closed updates must not run syncRosterVoiceRangeSnapshot');
+  assert.equal(p2Row.item.removed, false, 'closed leave must defer row removal until open');
+  assert.equal(harness.getFlags().rosterRefreshExistingDirty, true);
+  assert.equal(
+    harness.getFlags().lastRosterLocale,
+    'en:1:1',
+    'locale key must not advance while closed',
+  );
+
+  // 5. Reopen drawer: single flush removes p2, adds p3, refreshes self + p1 (including range), and updates locale.
+  calls.rowRange.length = 0;
+  calls.rowArea.length = 0;
+  presenceCard.open = true;
+  harness.onOpen();
+  assert.equal(calls.snapshot, 2);
+  assert.equal(
+    calls.refreshAreas,
+    0,
+    'onOpen must not also run refreshRosterAreas when flushing presence',
+  );
+  assert.equal(p2Row.item.removed, true);
+  assert.deepEqual(Array.from(rosterRows.keys()), ['self', 'p1', 'p3']);
+  assert.deepEqual(
+    calls.rowRange,
+    [['p1', false]],
+    'existing peer p1 must refresh moved range in the same pass',
+  );
+  assert.equal(harness.getFlags().rosterPresenceDirty, false);
+  assert.equal(harness.getFlags().rosterAreasDirty, false);
+  assert.equal(harness.getFlags().rosterRefreshExistingDirty, false);
+  assert.equal(harness.getFlags().lastRosterLocale, 'ko:1:1');
 });
