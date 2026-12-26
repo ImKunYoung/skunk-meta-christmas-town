@@ -1523,7 +1523,7 @@ test('HUD micTestToggle click handler awaits pending voiceInitPromise before tog
   const hudSource = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(
     hudSource,
-    /micTestToggle\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?voiceInitPromise[\s\S]*?\.toggleTest\(\)/,
+    /micTestToggle\??\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?voiceInitPromise[\s\S]*?\.toggleTest\(\)/,
   );
 });
 

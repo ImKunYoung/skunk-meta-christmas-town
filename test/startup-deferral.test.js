@@ -9,12 +9,9 @@ import {
   mountControlsHelpModal,
 } from '../src/controls-help-modal.js';
 import { DISTRICT_MAP_MODAL_HTML, mountDistrictMapModal } from '../src/district-map-modal.js';
-import {
-  HUD_SHELL_HTML,
-  HUD_SVG_SYMBOLS_HTML,
-  mountHudShell,
-  PHOTO_SHELL_HTML,
-} from '../src/hud-shell.js';
+import { PHOTO_SHELL_HTML } from '../src/hud-photo-shell.js';
+import { SETTINGS_POPOVER_HTML } from '../src/hud-settings-popover.js';
+import { HUD_SHELL_HTML, HUD_SVG_SYMBOLS_HTML, mountHudShell } from '../src/hud-shell.js';
 import {
   getLocale,
   hasLocaleMessages,
@@ -125,9 +122,9 @@ test('built dist/index.html is minified, excludes deferred modals, and emits spl
     'HUD_SHELL_HTML must preserve inline space before <kbd>',
   );
   assert.match(
-    HUD_SHELL_HTML,
+    SETTINGS_POPOVER_HTML,
     /id="hud-locale-toggle"[\s\S]*?<\/span>\s+<span class="locale-pills">/,
-    'HUD_SHELL_HTML must preserve inline whitespace between #hud-locale-toggle label and locale pills',
+    'SETTINGS_POPOVER_HTML must preserve inline whitespace between #hud-locale-toggle label and locale pills',
   );
 
   // Initial render-blocking CSS must exclude deferred HUD/modal/photo selectors and keep reduced-motion rules.
@@ -205,7 +202,7 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\)\s*\? locale\s*: hasLocaleMessages\('en', 'hud'\)\s*\? 'en'\s*: appliedHudStaticLocale;\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hud && hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*applyStaticLocale\(photoBar\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
+    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\)\s*\? locale\s*: hasLocaleMessages\('en', 'hud'\)\s*\? 'en'\s*: appliedHudStaticLocale;\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hud && hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*const photoBarEl = get\('photo-bar'\);\s*if \(photoBarEl\) applyStaticLocale\(photoBarEl\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
     'applyLocale() must track #arrival and mounted #hud/#photo-bar static DOM sweeps separately by startup/hud scope, guard unloaded en HUD catalogs, and skip when already applied',
   );
   assert.match(
@@ -215,8 +212,8 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /if \(locale !== 'en'\)\s*\{\s*applyStaticLocale\(hudRoot\);\s*applyStaticLocale\(photoRoot\);/,
-    'ensureHudSession() must localize hudRoot and photoRoot immediately after mount when locale is not en',
+    /if \(locale !== 'en'\)\s*\{\s*applyStaticLocale\(hudRoot\);/,
+    'ensureHudSession() must localize hudRoot immediately after mount when locale is not en',
   );
 
   const openDistrictMatch = mainSrc.match(/async function openDistrict\(\)[\s\S]*?\n\}/);
@@ -353,8 +350,9 @@ test('lazy modal mount helpers are idempotent and preserve dialog IDs and tab/cl
   assert.equal(helpA.hidden, true);
 });
 
-test('mountHudShell is idempotent and mounts post-entry icons, #hud, and #photo-bar', () => {
+test('mountHudShell is idempotent and mounts post-entry icons and #hud without optional subtrees', () => {
   assert.ok(HUD_SHELL_HTML.includes('id="hud"'));
+  assert.equal(HUD_SHELL_HTML.includes('id="photo-bar"'), false);
   assert.ok(PHOTO_SHELL_HTML.includes('id="photo-bar"'));
   const postEntrySymbols = [...HUD_SVG_SYMBOLS_HTML.matchAll(/<symbol\s+id="([^"]+)"/g)].map(
     (m) => m[1],
@@ -409,11 +407,7 @@ test('mountHudShell is idempotent and mounts post-entry icons, #hud, and #photo-
   const first = mountHudShell(container, fakeDoc);
   const second = mountHudShell(container, fakeDoc);
   assert.equal(first.hudRoot, second.hudRoot, 'mountHudShell must be idempotent for #hud');
-  assert.equal(
-    first.photoRoot,
-    second.photoRoot,
-    'mountHudShell must be idempotent for #photo-bar',
-  );
+  assert.equal(first.photoRoot, undefined, 'mountHudShell must not eagerly mount #photo-bar');
   assert.equal(iconLibrary.dataset.hudIconsMounted, 'true');
   assert.equal(
     iconLibrary.children.length,

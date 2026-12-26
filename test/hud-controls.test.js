@@ -2247,7 +2247,8 @@ test('chat-alert-toggle uses syncToggleButton with a stable localized aria-label
 test('updateRaiseHandUI routes #raise-hand-btn and #photo-raise-hand through syncToggleButton with static EN and KO names', () => {
   const html =
     readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8');
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
   const raiseBtnMatch = html.match(/<button\b[^>]*id="raise-hand-btn"[^>]*>/);
@@ -2516,12 +2517,12 @@ test('handleExtraShortcutKeyDown in src/hud-session.js handles Photo Mode Escape
 test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard open', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
-    /overlayManager\.register\('nav-pad',\s*\{([\s\S]*?)\n {2}\}\);/,
+    /function showMountedNavPad\([^)]*\)\s*\{([\s\S]*?)\n {2}\}/,
   );
-  assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
+  assert.ok(navPadRegMatch, 'Expected showMountedNavPad in src/hud-session.js');
   assert.match(
     navPadRegMatch[1],
-    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
+    /if\s*\(options\?\.reason === 'keyboard'\)\s*\{\s*navPad\.scrollTop = 0;\s*navPadClose\??\.focus\(\{\s*preventScroll:\s*true\s*\}\);/,
     'Expected navPad.scrollTop = 0 before navPadClose.focus({ preventScroll: true }) on keyboard open',
   );
 
@@ -2573,7 +2574,9 @@ test('nav-pad resets scrollTop to 0 before focusing #nav-pad-close on keyboard o
 });
 
 test('Settings General includes #settings-respawn wired to spawn teleport and Controls Help documents recovery in both tabs', () => {
-  const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShellSrc =
+    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/hud-settings-popover.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const helpModalSrc = readFileSync(
     new URL('../src/controls-help-modal.js', import.meta.url),
@@ -2601,12 +2604,12 @@ test('Settings General includes #settings-respawn wired to spawn teleport and Co
   // hud-session.js wires #settings-respawn to disabled reconnect/offline state and guarded spawn teleport
   assert.match(
     hudSessionSrc,
-    /const settingsRespawnButton = get\('settings-respawn'\);/,
+    /(?:const\s+)?settingsRespawnButton\s*=\s*get\('settings-respawn'\);/,
     'Expected hud-session.js to look up #settings-respawn',
   );
   assert.match(
     hudSessionSrc,
-    /function setRespawnEnabled\(enabled\)\s*\{\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !enabled;\s*\}/,
+    /function setRespawnEnabled\(enabled\)\s*\{\s*respawnEnabled = Boolean\(enabled\);\s*if \(settingsRespawnButton\) settingsRespawnButton\.disabled = !respawnEnabled;\s*\}/,
     'Expected setRespawnEnabled helper toggling settingsRespawnButton.disabled',
   );
   assert.match(
@@ -3904,8 +3907,18 @@ test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdow
   assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
   assert.match(
     navPadRegMatch[1],
-    /triggers:\s*\[\s*navPadToggle,\s*touchModeToggle,\s*chatToggle\s*\]/,
-    'Expected nav-pad triggers to include navPadToggle, touchModeToggle, and chatToggle',
+    /triggers:\s*\[[^\]]*chatToggle[^\]]*\]/,
+    'Expected nav-pad triggers to include chatToggle',
+  );
+  assert.match(
+    hudSessionSrc,
+    /navPadOverlay\.triggers\.push\(touchModeToggle\)/,
+    'Expected touchModeToggle to register as nav-pad trigger when touch controls mount',
+  );
+  assert.match(
+    hudSessionSrc,
+    /navPadOverlay\.triggers\.push\(navPadToggle\)/,
+    'Expected navPadToggle to register as nav-pad trigger when settings popover mounts',
   );
 
   const canvas = createMockElement('canvas', { id: 'world' });
@@ -4624,12 +4637,10 @@ test('copyTextToClipboard restores connected focus after fallback copy and skips
   assert.equal(detachedFocused, false);
   assert.deepEqual(events, ['append:textarea', 'select', 'exec:copy', 'remove']);
 
-  // 4. hud-session uses shared copyTextToClipboard and disables toast for inline modal copy
+  // 4. main.js and hud-session share copyTextToClipboard via bridge and disable toast for inline modal copy
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
-  assert.match(
-    hudSessionSrc,
-    /import \{ copyTextToClipboard, formatViewportString \} from '\.\/diagnostics\.js';/,
-  );
+  assert.match(mainSrc, /copyTextToClipboard[\s\S]*?from '\.\/diagnostics\.js';/);
   assert.doesNotMatch(hudSessionSrc, /async function copyTextToClipboard\(/);
   assert.match(
     hudSessionSrc,

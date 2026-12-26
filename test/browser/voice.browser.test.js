@@ -81,12 +81,14 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page
       .getByRole('button', { name: 'Mic', exact: true, pressed: false })
       .waitFor({ timeout: 60_000 });
+    await page.locator('#audio-settings summary').click();
     await page.waitForFunction(
       () =>
         document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'true',
       null,
       { timeout: 60_000 },
     );
+    await page.locator('#audio-settings summary').click();
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };

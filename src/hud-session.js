@@ -46,16 +46,14 @@ import {
 } from '../shared/voice.js';
 import { createActiveSpeakerHudController } from './active-speaker-hud.js';
 import { formatToastAnnouncement } from './announcer.js';
-import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
+import { syncToggleButton } from './audio-check-ui.js';
 import { createBackgroundAlertController } from './background-alerts.js';
 import {
   CAMERA_ZOOM_BUTTON_DELTA_Y,
-  clampLookSensitivity,
   clampPhotoFov,
   MAX_CAMERA_ZOOM_DISTANCE,
   PHOTO_FOV_DEFAULT,
   pinchSpanDeltaToZoomDeltaY,
-  saveCameraSettings,
 } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import {
@@ -85,7 +83,6 @@ import {
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
 import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
-import { copyTextToClipboard, formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
@@ -94,7 +91,6 @@ import {
   restoreFocusBeforeHide,
   wireFocusTrap,
 } from './focus.js';
-import { saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
   createHudOverlayManager,
@@ -130,14 +126,6 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
-import { createOnboardingChecklistController } from './onboarding-checklist.js';
-import {
-  clampPhotoZoom,
-  formatPhotoZoom,
-  fovToPhotoZoom,
-  PHOTO_ZOOM_STEP,
-  photoZoomToFov,
-} from './photo-zoom.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -997,6 +985,55 @@ export function createPrivateZoneHudController({
     }
   }
 
+  function bindMeetingElements(elements = {}) {
+    if (elements.slideReaderEl !== undefined) slideReaderEl = elements.slideReaderEl;
+    if (elements.slideToggleEl !== undefined) slideToggleEl = elements.slideToggleEl;
+    if (elements.slideBodyEl !== undefined) slideBodyEl = elements.slideBodyEl;
+    if (elements.slideCounterEl !== undefined) slideCounterEl = elements.slideCounterEl;
+    if (elements.slideSummaryTitleEl !== undefined) {
+      slideSummaryTitleEl = elements.slideSummaryTitleEl;
+    }
+    if (elements.slideTitleEl !== undefined) slideTitleEl = elements.slideTitleEl;
+    if (elements.slideSubtitleEl !== undefined) slideSubtitleEl = elements.slideSubtitleEl;
+    if (elements.slideBulletsEl !== undefined) slideBulletsEl = elements.slideBulletsEl;
+    if (elements.slideFooterEl !== undefined) slideFooterEl = elements.slideFooterEl;
+    if (elements.slidePresenterBadgeEl !== undefined) {
+      slidePresenterBadgeEl = elements.slidePresenterBadgeEl;
+    }
+    if (elements.slideLockToggleEl !== undefined) slideLockToggleEl = elements.slideLockToggleEl;
+    if (elements.slidePrevEl !== undefined) slidePrevEl = elements.slidePrevEl;
+    if (elements.slideNextEl !== undefined) slideNextEl = elements.slideNextEl;
+    if (elements.timerToggleEl !== undefined) timerToggleEl = elements.timerToggleEl;
+    if (elements.timerBodyEl !== undefined) timerBodyEl = elements.timerBodyEl;
+    if (elements.timerDisplayEl !== undefined) timerDisplayEl = elements.timerDisplayEl;
+    if (elements.timerStatusEl !== undefined) timerStatusEl = elements.timerStatusEl;
+    if (elements.timerStartEl !== undefined) timerStartEl = elements.timerStartEl;
+    if (elements.timerPauseEl !== undefined) timerPauseEl = elements.timerPauseEl;
+    if (elements.timerResetEl !== undefined) timerResetEl = elements.timerResetEl;
+    if (elements.timerCustomMinEl !== undefined) timerCustomMinEl = elements.timerCustomMinEl;
+    if (elements.timerCustomSecEl !== undefined) timerCustomSecEl = elements.timerCustomSecEl;
+    if (elements.timerPresetEls !== undefined) timerPresetEls = elements.timerPresetEls;
+    if (elements.pollToggleEl !== undefined) pollToggleEl = elements.pollToggleEl;
+    if (elements.pollBodyEl !== undefined) pollBodyEl = elements.pollBodyEl;
+    if (elements.pollSummaryEl !== undefined) pollSummaryEl = elements.pollSummaryEl;
+    if (elements.pollActiveEl !== undefined) pollActiveEl = elements.pollActiveEl;
+    if (elements.pollQuestionEl !== undefined) pollQuestionEl = elements.pollQuestionEl;
+    if (elements.pollStatusBadgeEl !== undefined) pollStatusBadgeEl = elements.pollStatusBadgeEl;
+    if (elements.pollMetaEl !== undefined) pollMetaEl = elements.pollMetaEl;
+    if (elements.pollOptionsEl !== undefined) pollOptionsEl = elements.pollOptionsEl;
+    if (elements.pollCloseEl !== undefined) pollCloseEl = elements.pollCloseEl;
+    if (elements.pollClearEl !== undefined) pollClearEl = elements.pollClearEl;
+    if (elements.pollNewEl !== undefined) pollNewEl = elements.pollNewEl;
+    if (elements.pollFormEl !== undefined) pollFormEl = elements.pollFormEl;
+    if (elements.pollOptionRows !== undefined) pollOptionRows = elements.pollOptionRows;
+    if (elements.pollCancelEl !== undefined) pollCancelEl = elements.pollCancelEl;
+    if (elements.pollErrorEl !== undefined) pollErrorEl = elements.pollErrorEl;
+    setSlideExpanded(slideExpanded);
+    setTimerExpanded(timerExpanded);
+    setPollExpanded(pollExpanded);
+    render(activeZone, activeSpotlightZone);
+  }
+
   setSlideExpanded(false);
   setTimerExpanded(false);
   setPollExpanded(false);
@@ -1004,6 +1041,7 @@ export function createPrivateZoneHudController({
   return {
     getActiveZone: () => activeZone,
     getActiveSpotlightZone: () => activeSpotlightZone,
+    bindMeetingElements,
     toggleSlideExpanded,
     toggleTimerExpanded,
     togglePollExpanded,
@@ -1442,6 +1480,9 @@ export function createHudSession(bridge) {
   const {
     get,
     applyStaticLocale,
+    bindLocaleButton,
+    copyTextToClipboard,
+    formatViewportString,
     canvas,
     arrival,
     hud,
@@ -1551,44 +1592,18 @@ export function createHudSession(bridge) {
   const soloWelcomeInvite = get('solo-welcome-invite');
   const soloWelcomeMap = get('solo-welcome-map');
   const soloWelcomeDismiss = get('solo-welcome-dismiss');
-  const onboardingChecklistEl = get('onboarding-checklist');
-  const onboardingTitleEl = get('onboarding-checklist-title');
-  const onboardingProgressEl = get('onboarding-checklist-progress');
-  const onboardingCompleteMsg = get('onboarding-complete-msg');
-  const onboardingToggleBtn = get('onboarding-toggle-btn');
-  const onboardingBodyEl = get('onboarding-checklist-body');
-  const onboardingHelpBtn = get('onboarding-help-btn');
-  const onboardingDismissBtn = get('onboarding-dismiss-btn');
-  const onboardingStepElements = {
-    move: {
-      item: get('onboarding-step-move'),
-      title: get('onboarding-step-move-title'),
-      hint: get('onboarding-step-move-hint'),
-      iconUse: get('onboarding-step-move-icon'),
-      status: get('onboarding-step-move-status'),
-    },
-    map: {
-      item: get('onboarding-step-map'),
-      title: get('onboarding-step-map-title'),
-      hint: get('onboarding-step-map-hint'),
-      iconUse: get('onboarding-step-map-icon'),
-      status: get('onboarding-step-map-status'),
-    },
-    communicate: {
-      item: get('onboarding-step-communicate'),
-      title: get('onboarding-step-communicate-title'),
-      hint: get('onboarding-step-communicate-hint'),
-      iconUse: get('onboarding-step-communicate-icon'),
-      status: get('onboarding-step-communicate-status'),
-    },
-    emote: {
-      item: get('onboarding-step-emote'),
-      title: get('onboarding-step-emote-title'),
-      hint: get('onboarding-step-emote-hint'),
-      iconUse: get('onboarding-step-emote-icon'),
-      status: get('onboarding-step-emote-status'),
-    },
-  };
+  const ONBOARDING_STORAGE_KEY = 'coco.onboardingDone';
+  let onboardingChecklistEl = null;
+  let onboardingTitleEl = null;
+  let onboardingProgressEl = null;
+  let onboardingCompleteMsg = null;
+  let onboardingToggleBtn = null;
+  let onboardingBodyEl = null;
+  let onboardingHelpBtn = null;
+  let onboardingDismissBtn = null;
+  let onboardingStepElements = null;
+  let onboardingChecklist = null;
+  const pendingOnboardingSteps = new Set();
   const presence = get('presence-count');
   const presenceLabel = get('presence-label');
   const presenceDot = get('presence-dot');
@@ -1626,28 +1641,29 @@ export function createHudSession(bridge) {
   const routeCard = get('route-card');
   const lookHint = get('look-hint');
   const routeName = get('route-name');
-  const settingsCameraButton = get('settings-camera-toggle');
-  const settingsCameraLabel = get('settings-camera-label');
-  const settingsPhotoButton = get('settings-photo-toggle');
-  const settingsPhotoLabel = get('settings-photo-label');
-  const photoBar = get('photo-bar');
-  const photoShutter = get('photo-shutter');
-  const photoShutterLabel = get('photo-shutter-label');
-  const photoTimerToggle = get('photo-timer-toggle');
-  const photoZoom = get('photo-zoom');
-  const photoZoomValue = get('photo-zoom-value');
-  const photoPoseGroup = get('photo-pose-group');
-  const photoRaiseHand = get('photo-raise-hand');
-  const photoCopy = get('photo-copy');
-  const photoViewToggle = get('photo-view-toggle');
-  const photoViewLabel = get('photo-view-label');
-  const photoSelfieToggle = get('photo-selfie-toggle');
-  const photoMoveToggle = get('photo-move-toggle');
-  const photoToolsToggle = get('photo-tools-toggle');
-  const photoToolsDrawer = get('photo-tools-drawer');
-  const photoExit = get('photo-exit');
-  const photoCountdown = get('photo-countdown');
-  const photoFlash = get('photo-flash');
+  let settingsCameraButton = null;
+  let settingsCameraLabel = null;
+  let settingsPhotoButton = null;
+  let settingsPhotoLabel = null;
+  let photoBar = null;
+  let photoShutter = null;
+  let photoShutterLabel = null;
+  let photoTimerToggle = null;
+  let photoZoom = null;
+  let photoZoomValue = null;
+  let photoPoseGroup = null;
+  let photoRaiseHand = null;
+  let photoCopy = null;
+  let photoViewToggle = null;
+  let photoViewLabel = null;
+  let photoSelfieToggle = null;
+  let photoMoveToggle = null;
+  let photoToolsToggle = null;
+  let photoToolsDrawer = null;
+  let photoExit = null;
+  let photoCountdown = null;
+  let photoFlash = null;
+  let photoZoomHelpers = null;
   const chatLog = get('chat-log');
   const chatEmpty = get('chat-empty');
   const chatJumpLatest = get('chat-jump-latest');
@@ -1684,19 +1700,20 @@ export function createHudSession(bridge) {
   const raiseHandBtn = get('raise-hand-btn');
   const raiseHandLabel = get('raise-hand-label');
   const emoteSelfBadge = get('emote-self-badge');
-  const joystick = get('joystick');
-  const joystickThumb = get('joystick-thumb');
-  const touchControls = get('touch-controls');
-  const touchPttButton = get('touch-ptt');
-  const touchPttLabel = get('touch-ptt-label');
-  const touchModeToggle = get('touch-mode-toggle');
-  const navPad = get('nav-pad');
-  const navPadToggle = get('nav-pad-toggle');
-  const navPadClose = get('nav-pad-close');
-  const navRunToggle = get('nav-run-toggle');
-  const navZoomIn = get('nav-zoom-in');
-  const navZoomOut = get('nav-zoom-out');
-  const navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
+  let joystick = null;
+  let joystickThumb = null;
+  let touchControls = null;
+  let touchPttButton = null;
+  let touchPttLabel = null;
+  let touchModeToggle = null;
+  let navPad = null;
+  let navPadToggle = null;
+  let navPadClose = null;
+  let navRunToggle = null;
+  let navZoomIn = null;
+  let navZoomOut = null;
+  let navPadButtons = [];
+  let pendingNavPadOpen = null;
 
   const micButton = get('mic-toggle');
   const micLabel = get('mic-label');
@@ -1708,8 +1725,8 @@ export function createHudSession(bridge) {
   const micDismissButton = get('mic-dismiss');
   const audioButton = get('audio-toggle');
   const audioLabel = get('audio-label');
-  const settingsAudioButton = get('settings-audio-toggle');
-  const settingsAudioLabel = get('settings-audio-label');
+  let settingsAudioButton = null;
+  let settingsAudioLabel = null;
   const voiceButton = get('voice-toggle');
   const voiceLabel = get('voice-label');
   const voiceRangeHint = get('voice-range-hint');
@@ -1718,55 +1735,51 @@ export function createHudSession(bridge) {
   const spotlightZoneBadge = get('spotlight-zone-badge');
   const spotlightZoneLabel = get('spotlight-zone-label');
   const activeSpeakerPill = get('active-speaker-pill');
-  const meetingSlideReader = get('meeting-slide-reader');
-  const meetingSlideToggle = get('meeting-slide-toggle');
-  const meetingSlideBody = get('meeting-slide-body');
-  const meetingSlideCounter = get('meeting-slide-counter');
-  const meetingSlideSummaryTitle = get('meeting-slide-summary-title');
-  const meetingSlideTitle = get('meeting-slide-title');
-  const meetingSlideSubtitle = get('meeting-slide-subtitle');
-  const meetingSlideBullets = get('meeting-slide-bullets');
-  const meetingSlideFooter = get('meeting-slide-footer');
-  const meetingSlidePrev = get('meeting-slide-prev');
-  const meetingSlideNext = get('meeting-slide-next');
-  const meetingSlidePresenterBadge = get('meeting-slide-presenter-badge');
-  const meetingSlideLockToggle = get('meeting-slide-lock-toggle');
-  const meetingTimerToggle = get('meeting-timer-toggle');
-  const meetingTimerBody = get('meeting-timer-body');
-  const meetingTimerDisplay = get('meeting-timer-display');
-  const meetingTimerStatus = get('meeting-timer-status');
-  const meetingTimerStart = get('meeting-timer-start');
-  const meetingTimerPause = get('meeting-timer-pause');
-  const meetingTimerReset = get('meeting-timer-reset');
-  const meetingTimerCustomMin = get('meeting-timer-custom-min');
-  const meetingTimerCustomSec = get('meeting-timer-custom-sec');
-  const meetingTimerPresetEls = Array.from(
-    meetingTimerBody?.querySelectorAll?.('[data-timer-preset-ms]') ?? [],
-  );
-  const meetingPollToggle = get('meeting-poll-toggle');
-  const meetingPollBody = get('meeting-poll-body');
-  const meetingPollSummary = get('meeting-poll-summary');
-  const meetingPollActive = get('meeting-poll-active');
-  const meetingPollQuestion = get('meeting-poll-question');
-  const meetingPollStatusBadge = get('meeting-poll-status-badge');
-  const meetingPollMeta = get('meeting-poll-meta');
-  const meetingPollOptions = get('meeting-poll-options');
-  const meetingPollClose = get('meeting-poll-close');
-  const meetingPollClear = get('meeting-poll-clear');
-  const meetingPollNew = get('meeting-poll-new');
-  const meetingPollForm = get('meeting-poll-form');
-  const meetingPollQuestionInput = get('meeting-poll-question-input');
-  const meetingPollOptionRows = Array.from(
-    meetingPollForm?.querySelectorAll?.('.meeting-poll-option-row') ?? [],
-  );
-  const meetingPollAddOption = get('meeting-poll-add-option');
-  const meetingPollCancel = get('meeting-poll-cancel');
-  const meetingPollError = get('meeting-poll-error');
-  const settingsQuietButton = get('settings-quiet-toggle');
-  const settingsQuietLabel = get('settings-quiet-label');
+  let meetingSlideReader = null;
+  let meetingSlideToggle = null;
+  let meetingSlideBody = null;
+  let meetingSlideCounter = null;
+  let meetingSlideSummaryTitle = null;
+  let meetingSlideTitle = null;
+  let meetingSlideSubtitle = null;
+  let meetingSlideBullets = null;
+  let meetingSlideFooter = null;
+  let meetingSlidePrev = null;
+  let meetingSlideNext = null;
+  let meetingSlidePresenterBadge = null;
+  let meetingSlideLockToggle = null;
+  let meetingTimerToggle = null;
+  let meetingTimerBody = null;
+  let meetingTimerDisplay = null;
+  let meetingTimerStatus = null;
+  let meetingTimerStart = null;
+  let meetingTimerPause = null;
+  let meetingTimerReset = null;
+  let meetingTimerCustomMin = null;
+  let meetingTimerCustomSec = null;
+  let meetingTimerPresetEls = [];
+  let meetingPollToggle = null;
+  let meetingPollBody = null;
+  let meetingPollSummary = null;
+  let meetingPollActive = null;
+  let meetingPollQuestion = null;
+  let meetingPollStatusBadge = null;
+  let meetingPollMeta = null;
+  let meetingPollOptions = null;
+  let meetingPollClose = null;
+  let meetingPollClear = null;
+  let meetingPollNew = null;
+  let meetingPollForm = null;
+  let meetingPollQuestionInput = null;
+  let meetingPollOptionRows = [];
+  let meetingPollAddOption = null;
+  let meetingPollCancel = null;
+  let meetingPollError = null;
+  let settingsQuietButton = null;
+  let settingsQuietLabel = null;
   const quietRosterHint = get('quiet-roster-hint');
-  const shortcutsButton = get('shortcuts-toggle');
-  const shortcutsLabel = get('shortcuts-label');
+  let shortcutsButton = null;
+  let shortcutsLabel = null;
   const walkHint = get('walk-hint');
   const micHint = get('mic-hint');
   const charShortcutHints = Array.from(
@@ -1776,45 +1789,47 @@ export function createHudSession(bridge) {
 
   const audioSettings = get('audio-settings');
   const audioSettingsSummary = audioSettings?.querySelector('summary') ?? null;
-  const settingsTabGeneral = get('settings-tab-general');
-  const settingsTabAudio = get('settings-tab-audio');
-  const settingsTabDisplay = get('settings-tab-display');
-  const settingsPanelGeneral = get('settings-panel-general');
-  const settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
-  const settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
-  const settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
-  const settingsPanelAudio = get('settings-panel-audio');
-  const settingsPanelDisplay = get('settings-panel-display');
-  const settingsRespawnButton = get('settings-respawn');
-  const controlsHelpToggle = get('controls-help-toggle');
-  const onboardingReplayToggle = get('onboarding-replay-toggle');
-  const micModeSelect = get('mic-mode');
-  const micDeviceSelect = get('mic-device');
-  const micTestToggle = get('mic-test-toggle');
-  const micTestLabel = get('mic-test-label');
-  const micLevelMeter = get('mic-level-meter');
-  const micLevelFill = get('mic-level-fill');
-  const micTestStatus = get('mic-test-status');
-  const voiceEchoCancellationInput = get('voice-echo-cancellation');
-  const voiceNoiseSuppressionInput = get('voice-noise-suppression');
-  const voiceAutoGainControlInput = get('voice-auto-gain-control');
-  const speakerDeviceSelect = get('speaker-device');
-  const speakerTestButton = get('speaker-test');
-  const speakerUnsupported = get('speaker-unsupported');
-  const speakerStatus = get('speaker-status');
+  let settingsTabGeneral = null;
+  let settingsTabAudio = null;
+  let settingsTabDisplay = null;
+  let settingsPanelGeneral = null;
+  let settingsDesktopAlertsButton = null;
+  let settingsDesktopAlertsLabel = null;
+  let settingsDesktopAlertsStatus = null;
+  let settingsPanelAudio = null;
+  let settingsPanelDisplay = null;
+  let settingsRespawnButton = null;
+  let respawnEnabled = true;
+  let controlsHelpToggle = null;
+  let onboardingReplayToggle = null;
+  let micModeSelect = null;
+  let micDeviceSelect = null;
+  let micTestToggle = null;
+  let micTestLabel = null;
+  let micLevelMeter = null;
+  let micLevelFill = null;
+  let micTestStatus = null;
+  let voiceEchoCancellationInput = null;
+  let voiceNoiseSuppressionInput = null;
+  let voiceAutoGainControlInput = null;
+  let speakerDeviceSelect = null;
+  let speakerTestButton = null;
+  let speakerUnsupported = null;
+  let speakerStatus = null;
 
-  const musicVolumeInput = get('music-volume');
-  const musicVolumeValue = get('music-volume-value');
-  const musicDuckingInput = get('music-ducking');
-  const sfxVolumeInput = get('sfx-volume');
-  const sfxVolumeValue = get('sfx-volume-value');
-  const voiceVolumeInput = get('voice-volume');
-  const voiceVolumeValue = get('voice-volume-value');
-  const lookSensitivityInput = get('look-sensitivity');
-  const lookSensitivityValue = get('look-sensitivity-value');
-  const invertYInput = get('invert-y');
-  const graphicsPresetSelect = get('graphics-preset');
-  const graphicsBloomInput = get('graphics-bloom');
+  let musicVolumeInput = null;
+  let musicVolumeValue = null;
+  let musicDuckingInput = null;
+  let sfxVolumeInput = null;
+  let sfxVolumeValue = null;
+  let voiceVolumeInput = null;
+  let voiceVolumeValue = null;
+  let lookSensitivityInput = null;
+  let lookSensitivityValue = null;
+  let invertYInput = null;
+  let graphicsPresetSelect = null;
+  let graphicsBloomInput = null;
+  let hudMicLevelRenderer = null;
   const eventToast = get('event-toast');
   const promptStatus = get('prompt-status');
   const promptBar = get('prompt-bar');
@@ -1967,7 +1982,10 @@ export function createHudSession(bridge) {
     localizeSpot,
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
     getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
-    onZoneChange: () => {
+    onZoneChange: (nextZone) => {
+      if (nextZone) {
+        void ensureMeetingSlideReader();
+      }
       renderChatTarget();
       if (micState === 'on' || micState === 'standby') {
         renderMicStatus({ announce: false });
@@ -1994,34 +2012,6 @@ export function createHudSession(bridge) {
     },
   });
   privateZoneHud.refreshLocale();
-  meetingSlideToggle?.addEventListener('click', () => {
-    privateZoneHud.toggleSlideExpanded();
-  });
-  meetingSlidePrev?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (activeZone) triggerMeetingSlideAction(activeZone.id, 'prev');
-  });
-  meetingSlideNext?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (activeZone) triggerMeetingSlideAction(activeZone.id, 'next');
-  });
-  meetingSlideLockToggle?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (!activeZone) return;
-    const lock = getMeetingPresenter(activeZone.id);
-    const isSelfPresenter = Boolean(lock && self && lock.presenterId === self.id);
-    if (isSelfPresenter) {
-      triggerMeetingSlideAction(activeZone.id, 'release');
-    } else if (!lock) {
-      triggerMeetingSlideAction(activeZone.id, 'claim');
-    }
-  });
-  meetingTimerToggle?.addEventListener('click', () => {
-    privateZoneHud.toggleTimerExpanded();
-  });
-  meetingPollToggle?.addEventListener('click', () => {
-    privateZoneHud.togglePollExpanded();
-  });
 
   function readCustomTimerDurationMs() {
     const mins = Number.parseInt(meetingTimerCustomMin?.value ?? '0', 10);
@@ -2033,64 +2023,6 @@ export function createHudSession(bridge) {
       MEETING_TIMER_DEFAULT_DURATION_MS
     );
   }
-
-  for (const presetBtn of meetingTimerPresetEls) {
-    presetBtn.addEventListener('click', () => {
-      const durationMs = Number(presetBtn.dataset?.timerPresetMs);
-      const selected = privateZoneHud.selectTimerDuration(durationMs, { userInitiated: true });
-      const totalSeconds = Math.round(selected / 1000);
-      if (meetingTimerCustomMin)
-        meetingTimerCustomMin.value = String(Math.floor(totalSeconds / 60));
-      if (meetingTimerCustomSec) meetingTimerCustomSec.value = String(totalSeconds % 60);
-      const activeZone = privateZoneHud.getActiveZone();
-      if (activeZone && meetingTimerStart) {
-        meetingTimerStart.textContent = t('meeting.timerStart');
-      }
-    });
-  }
-
-  function handleCustomTimerInputChange() {
-    const durationMs = readCustomTimerDurationMs();
-    privateZoneHud.selectTimerDuration(durationMs, { userInitiated: true });
-    if (meetingTimerStart) {
-      meetingTimerStart.textContent = t('meeting.timerStart');
-    }
-  }
-  meetingTimerCustomMin?.addEventListener('change', handleCustomTimerInputChange);
-  meetingTimerCustomSec?.addEventListener('change', handleCustomTimerInputChange);
-  meetingTimerCustomMin?.addEventListener('focus', () => clearInput());
-  meetingTimerCustomSec?.addEventListener('focus', () => clearInput());
-
-  meetingTimerStart?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (!activeZone) return;
-    const currentTimer = getMeetingTimer(activeZone.id);
-    const isResuming =
-      currentTimer.status === 'paused' &&
-      computeMeetingTimerRemainingMs(currentTimer) > 0 &&
-      !privateZoneHud.isSelectedDurationDirty();
-    if (isResuming) {
-      triggerMeetingTimerAction(activeZone.id, { action: 'start' });
-    } else {
-      const durationMs = readCustomTimerDurationMs();
-      triggerMeetingTimerAction(activeZone.id, { action: 'start', durationMs });
-    }
-  });
-  meetingTimerPause?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (activeZone) triggerMeetingTimerAction(activeZone.id, { action: 'pause' });
-  });
-  meetingTimerReset?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (!activeZone) return;
-    const durationMs = privateZoneHud.isSelectedDurationDirty()
-      ? readCustomTimerDurationMs()
-      : undefined;
-    triggerMeetingTimerAction(
-      activeZone.id,
-      durationMs !== undefined ? { action: 'reset', durationMs } : { action: 'reset' },
-    );
-  });
 
   function syncPollOptionRowVisibility() {
     const visibleCount = meetingPollOptionRows.filter((row) => !row.hidden).length;
@@ -2113,80 +2045,287 @@ export function createHudSession(bridge) {
     syncPollOptionRowVisibility();
   }
 
-  meetingPollQuestionInput?.addEventListener('focus', () => clearInput());
-  for (const row of meetingPollOptionRows) {
-    const input = row.querySelector?.('input');
-    input?.addEventListener('focus', () => clearInput());
-    const removeBtn = row.querySelector?.('button[data-remove-option]');
-    removeBtn?.addEventListener('click', () => {
-      if (input) input.value = '';
-      row.hidden = true;
-      syncPollOptionRowVisibility();
+  function wireMeetingSlideReaderListeners() {
+    meetingSlideToggle?.addEventListener('click', () => {
+      privateZoneHud.toggleSlideExpanded();
     });
-  }
-  meetingPollAddOption?.addEventListener('click', () => {
-    const hiddenRow = meetingPollOptionRows.find((row) => row.hidden);
-    if (!hiddenRow) return;
-    hiddenRow.hidden = false;
-    syncPollOptionRowVisibility();
-    hiddenRow.querySelector?.('input')?.focus?.();
-  });
-  meetingPollCancel?.addEventListener('click', () => {
-    clearPollForm();
-    privateZoneHud.setPollComposerOpen(false);
-  });
-  meetingPollNew?.addEventListener('click', () => {
-    clearPollForm();
-    privateZoneHud.setPollComposerOpen(true);
-    meetingPollQuestionInput?.focus?.();
-  });
-  meetingPollClose?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (activeZone) triggerMeetingPollAction(activeZone.id, { action: 'close' });
-  });
-  meetingPollClear?.addEventListener('click', () => {
-    const activeZone = privateZoneHud.getActiveZone();
-    if (activeZone) {
-      clearPollForm();
-      triggerMeetingPollAction(activeZone.id, { action: 'clear' });
-    }
-  });
-  meetingPollForm?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const activeZone = privateZoneHud.getActiveZone();
-    if (!activeZone) return;
-    const question = meetingPollQuestionInput?.value ?? '';
-    const options = meetingPollOptionRows
-      .filter((row) => !row.hidden)
-      .map((row) => row.querySelector?.('input')?.value ?? '');
-    const validated = validatePollDraft({ question, options });
-    if (!validated.ok) {
-      const errorText =
-        validated.error === 'question_required'
-          ? t('meeting.pollErrorQuestion')
-          : t('meeting.pollErrorOptions');
-      if (meetingPollError) {
-        meetingPollError.textContent = errorText;
-        meetingPollError.hidden = false;
+    meetingSlidePrev?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (activeZone) triggerMeetingSlideAction(activeZone.id, 'prev');
+    });
+    meetingSlideNext?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (activeZone) triggerMeetingSlideAction(activeZone.id, 'next');
+    });
+    meetingSlideLockToggle?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (!activeZone) return;
+      const lock = getMeetingPresenter(activeZone.id);
+      const isSelfPresenter = Boolean(lock && self && lock.presenterId === self.id);
+      if (isSelfPresenter) {
+        triggerMeetingSlideAction(activeZone.id, 'release');
+      } else if (!lock) {
+        triggerMeetingSlideAction(activeZone.id, 'claim');
       }
-      announcer.announceAssertive?.(errorText, {
-        dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
-        forceRepeat: true,
-      });
-      return;
-    }
-    if (meetingPollError) {
-      meetingPollError.hidden = true;
-      meetingPollError.textContent = '';
-    }
-    triggerMeetingPollAction(activeZone.id, {
-      action: 'create',
-      question: validated.question,
-      options: validated.options,
     });
-    clearPollForm();
-  });
-  syncPollOptionRowVisibility();
+    meetingTimerToggle?.addEventListener('click', () => {
+      privateZoneHud.toggleTimerExpanded();
+    });
+    meetingPollToggle?.addEventListener('click', () => {
+      privateZoneHud.togglePollExpanded();
+    });
+
+    for (const presetBtn of meetingTimerPresetEls) {
+      presetBtn.addEventListener('click', () => {
+        const durationMs = Number(presetBtn.dataset?.timerPresetMs);
+        const selected = privateZoneHud.selectTimerDuration(durationMs, { userInitiated: true });
+        const totalSeconds = Math.round(selected / 1000);
+        if (meetingTimerCustomMin) {
+          meetingTimerCustomMin.value = String(Math.floor(totalSeconds / 60));
+        }
+        if (meetingTimerCustomSec) meetingTimerCustomSec.value = String(totalSeconds % 60);
+        const activeZone = privateZoneHud.getActiveZone();
+        if (activeZone && meetingTimerStart) {
+          meetingTimerStart.textContent = t('meeting.timerStart');
+        }
+      });
+    }
+
+    function handleCustomTimerInputChange() {
+      const durationMs = readCustomTimerDurationMs();
+      privateZoneHud.selectTimerDuration(durationMs, { userInitiated: true });
+      if (meetingTimerStart) {
+        meetingTimerStart.textContent = t('meeting.timerStart');
+      }
+    }
+    meetingTimerCustomMin?.addEventListener('change', handleCustomTimerInputChange);
+    meetingTimerCustomSec?.addEventListener('change', handleCustomTimerInputChange);
+    meetingTimerCustomMin?.addEventListener('focus', () => clearInput());
+    meetingTimerCustomSec?.addEventListener('focus', () => clearInput());
+
+    meetingTimerStart?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (!activeZone) return;
+      const currentTimer = getMeetingTimer(activeZone.id);
+      const isResuming =
+        currentTimer.status === 'paused' &&
+        computeMeetingTimerRemainingMs(currentTimer) > 0 &&
+        !privateZoneHud.isSelectedDurationDirty();
+      if (isResuming) {
+        triggerMeetingTimerAction(activeZone.id, { action: 'start' });
+      } else {
+        const durationMs = readCustomTimerDurationMs();
+        triggerMeetingTimerAction(activeZone.id, { action: 'start', durationMs });
+      }
+    });
+    meetingTimerPause?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (activeZone) triggerMeetingTimerAction(activeZone.id, { action: 'pause' });
+    });
+    meetingTimerReset?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (!activeZone) return;
+      const durationMs = privateZoneHud.isSelectedDurationDirty()
+        ? readCustomTimerDurationMs()
+        : undefined;
+      triggerMeetingTimerAction(
+        activeZone.id,
+        durationMs !== undefined ? { action: 'reset', durationMs } : { action: 'reset' },
+      );
+    });
+
+    meetingPollQuestionInput?.addEventListener('focus', () => clearInput());
+    for (const row of meetingPollOptionRows) {
+      const input = row.querySelector?.('input');
+      input?.addEventListener('focus', () => clearInput());
+      const removeBtn = row.querySelector?.('button[data-remove-option]');
+      removeBtn?.addEventListener('click', () => {
+        if (input) input.value = '';
+        row.hidden = true;
+        syncPollOptionRowVisibility();
+      });
+    }
+    meetingPollAddOption?.addEventListener('click', () => {
+      const hiddenRow = meetingPollOptionRows.find((row) => row.hidden);
+      if (!hiddenRow) return;
+      hiddenRow.hidden = false;
+      syncPollOptionRowVisibility();
+      hiddenRow.querySelector?.('input')?.focus?.();
+    });
+    meetingPollCancel?.addEventListener('click', () => {
+      clearPollForm();
+      privateZoneHud.setPollComposerOpen(false);
+    });
+    meetingPollNew?.addEventListener('click', () => {
+      clearPollForm();
+      privateZoneHud.setPollComposerOpen(true);
+      meetingPollQuestionInput?.focus?.();
+    });
+    meetingPollClose?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (activeZone) triggerMeetingPollAction(activeZone.id, { action: 'close' });
+    });
+    meetingPollClear?.addEventListener('click', () => {
+      const activeZone = privateZoneHud.getActiveZone();
+      if (activeZone) {
+        clearPollForm();
+        triggerMeetingPollAction(activeZone.id, { action: 'clear' });
+      }
+    });
+    meetingPollForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const activeZone = privateZoneHud.getActiveZone();
+      if (!activeZone) return;
+      const question = meetingPollQuestionInput?.value ?? '';
+      const options = meetingPollOptionRows
+        .filter((row) => !row.hidden)
+        .map((row) => row.querySelector?.('input')?.value ?? '');
+      const validated = validatePollDraft({ question, options });
+      if (!validated.ok) {
+        const errorText =
+          validated.error === 'question_required'
+            ? t('meeting.pollErrorQuestion')
+            : t('meeting.pollErrorOptions');
+        if (meetingPollError) {
+          meetingPollError.textContent = errorText;
+          meetingPollError.hidden = false;
+        }
+        announcer.announceAssertive?.(errorText, {
+          dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
+          forceRepeat: true,
+        });
+        return;
+      }
+      if (meetingPollError) {
+        meetingPollError.hidden = true;
+        meetingPollError.textContent = '';
+      }
+      triggerMeetingPollAction(activeZone.id, {
+        action: 'create',
+        question: validated.question,
+        options: validated.options,
+      });
+      clearPollForm();
+    });
+    syncPollOptionRowVisibility();
+  }
+
+  const ensureMeetingSlideReader = createDeferredLoader(
+    () =>
+      import('./hud-meeting-reader.js').then(({ mountMeetingSlideReader }) => {
+        if (!meetingSlideReader) {
+          meetingSlideReader = mountMeetingSlideReader(hudStack);
+          if (meetingSlideReader && getLocale() !== 'en') {
+            applyStaticLocale(meetingSlideReader);
+          }
+          meetingSlideToggle = get('meeting-slide-toggle');
+          meetingSlideBody = get('meeting-slide-body');
+          meetingSlideCounter = get('meeting-slide-counter');
+          meetingSlideSummaryTitle = get('meeting-slide-summary-title');
+          meetingSlideTitle = get('meeting-slide-title');
+          meetingSlideSubtitle = get('meeting-slide-subtitle');
+          meetingSlideBullets = get('meeting-slide-bullets');
+          meetingSlideFooter = get('meeting-slide-footer');
+          meetingSlidePrev = get('meeting-slide-prev');
+          meetingSlideNext = get('meeting-slide-next');
+          meetingSlidePresenterBadge = get('meeting-slide-presenter-badge');
+          meetingSlideLockToggle = get('meeting-slide-lock-toggle');
+          meetingTimerToggle = get('meeting-timer-toggle');
+          meetingTimerBody = get('meeting-timer-body');
+          meetingTimerDisplay = get('meeting-timer-display');
+          meetingTimerStatus = get('meeting-timer-status');
+          meetingTimerStart = get('meeting-timer-start');
+          meetingTimerPause = get('meeting-timer-pause');
+          meetingTimerReset = get('meeting-timer-reset');
+          meetingTimerCustomMin = get('meeting-timer-custom-min');
+          meetingTimerCustomSec = get('meeting-timer-custom-sec');
+          meetingTimerPresetEls = Array.from(
+            meetingTimerBody?.querySelectorAll?.('[data-timer-preset-ms]') ?? [],
+          );
+          meetingPollToggle = get('meeting-poll-toggle');
+          meetingPollBody = get('meeting-poll-body');
+          meetingPollSummary = get('meeting-poll-summary');
+          meetingPollActive = get('meeting-poll-active');
+          meetingPollQuestion = get('meeting-poll-question');
+          meetingPollStatusBadge = get('meeting-poll-status-badge');
+          meetingPollMeta = get('meeting-poll-meta');
+          meetingPollOptions = get('meeting-poll-options');
+          meetingPollClose = get('meeting-poll-close');
+          meetingPollClear = get('meeting-poll-clear');
+          meetingPollNew = get('meeting-poll-new');
+          meetingPollForm = get('meeting-poll-form');
+          meetingPollQuestionInput = get('meeting-poll-question-input');
+          meetingPollOptionRows = Array.from(
+            meetingPollForm?.querySelectorAll?.('.meeting-poll-option-row') ?? [],
+          );
+          meetingPollAddOption = get('meeting-poll-add-option');
+          meetingPollCancel = get('meeting-poll-cancel');
+          meetingPollError = get('meeting-poll-error');
+          privateZoneHud.bindMeetingElements({
+            slideReaderEl: meetingSlideReader,
+            slideToggleEl: meetingSlideToggle,
+            slideBodyEl: meetingSlideBody,
+            slideCounterEl: meetingSlideCounter,
+            slideSummaryTitleEl: meetingSlideSummaryTitle,
+            slideTitleEl: meetingSlideTitle,
+            slideSubtitleEl: meetingSlideSubtitle,
+            slideBulletsEl: meetingSlideBullets,
+            slideFooterEl: meetingSlideFooter,
+            slidePresenterBadgeEl: meetingSlidePresenterBadge,
+            slideLockToggleEl: meetingSlideLockToggle,
+            slidePrevEl: meetingSlidePrev,
+            slideNextEl: meetingSlideNext,
+            timerToggleEl: meetingTimerToggle,
+            timerBodyEl: meetingTimerBody,
+            timerDisplayEl: meetingTimerDisplay,
+            timerStatusEl: meetingTimerStatus,
+            timerStartEl: meetingTimerStart,
+            timerPauseEl: meetingTimerPause,
+            timerResetEl: meetingTimerReset,
+            timerCustomMinEl: meetingTimerCustomMin,
+            timerCustomSecEl: meetingTimerCustomSec,
+            timerPresetEls: meetingTimerPresetEls,
+            pollToggleEl: meetingPollToggle,
+            pollBodyEl: meetingPollBody,
+            pollSummaryEl: meetingPollSummary,
+            pollActiveEl: meetingPollActive,
+            pollQuestionEl: meetingPollQuestion,
+            pollStatusBadgeEl: meetingPollStatusBadge,
+            pollMetaEl: meetingPollMeta,
+            pollOptionsEl: meetingPollOptions,
+            pollCloseEl: meetingPollClose,
+            pollClearEl: meetingPollClear,
+            pollNewEl: meetingPollNew,
+            pollFormEl: meetingPollForm,
+            pollOptionRows: meetingPollOptionRows,
+            pollCancelEl: meetingPollCancel,
+            pollErrorEl: meetingPollError,
+          });
+          wireMeetingSlideReaderListeners();
+        }
+        return meetingSlideReader;
+      }),
+    {
+      fallback: null,
+      triggers: () => [privateZoneBadge].filter(Boolean),
+      logLabel: 'meeting slide reader',
+      onError() {
+        if (!self) return;
+        showDeferredLoadError({
+          showToast,
+          title: t('meeting.errorLoadTitle'),
+          detail: t('meeting.errorLoadDetail'),
+          retryLabel: t('toast.retryAction'),
+          retryAriaLabel: t('meeting.retryLoadAria'),
+          onRetry: () => {
+            if (self && privateZoneHud.getActiveZone()) {
+              void ensureMeetingSlideReader();
+            }
+          },
+        });
+      },
+    },
+  );
 
   const SHORTCUTS_STORAGE_KEY = 'coco:character-shortcuts';
   const keys = new Set();
@@ -2387,6 +2526,134 @@ export function createHudSession(bridge) {
       rethrow: true,
       triggers: () => [settingsPhotoButton].filter(Boolean),
       logLabel: 'photo mode styles',
+    },
+  );
+
+  function wirePhotoBarListeners() {
+    photoShutter?.addEventListener('click', (event) => {
+      if (photoCountdownTimer?.isRunning()) {
+        cancelPhotoCountdown({ notify: true });
+      } else {
+        void takePhoto('download');
+      }
+      releaseHudFocus(event);
+    });
+    photoTimerToggle?.addEventListener('click', (event) => {
+      photoTimerEnabled = !photoTimerEnabled;
+      if (!photoTimerEnabled && photoCountdownTimer?.isRunning()) {
+        cancelPhotoCountdown({ notify: true });
+      }
+      updatePhotoUI();
+      releaseHudFocus(event);
+    });
+    photoZoom?.addEventListener('input', () => {
+      if (!photoZoomHelpers) return;
+      const targetFov = photoZoomHelpers.photoZoomToFov(Number(photoZoom.value));
+      const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
+      syncPhotoZoomUI(nextFov);
+    });
+    photoCopy?.addEventListener('click', (event) => {
+      void takePhoto('copy');
+      releaseHudFocus(event);
+    });
+    photoViewToggle?.addEventListener('click', (event) => {
+      toggleCameraView();
+      releaseHudFocus(event);
+    });
+    photoSelfieToggle?.addEventListener('click', (event) => {
+      toggleSelfieOrbit();
+      releaseHudFocus(event);
+    });
+    photoPoseGroup?.addEventListener('click', handleEmoteActionClick);
+    photoMoveToggle?.addEventListener('click', (event) => {
+      photoMoveEnabled = !photoMoveEnabled;
+      if (photoMoveEnabled) {
+        overlayManager.close('photo-tools', { reason: 'mutual-exclusion', restoreFocus: false });
+      }
+      document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
+      updatePhotoUI();
+      releaseHudFocus(event);
+    });
+    photoToolsToggle?.addEventListener('click', (event) => {
+      if (!photoMode) return;
+      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+      overlayManager.toggle('photo-tools', { reason, opener: photoToolsToggle });
+      releaseHudFocus(event);
+    });
+    photoExit?.addEventListener('click', (event) => {
+      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+      setPhotoMode(false, { reason });
+    });
+  }
+
+  const ensurePhotoShell = createDeferredLoader(
+    () =>
+      import('./hud-photo-shell.js').then((mod) => {
+        photoZoomHelpers = mod;
+        if (!photoBar) {
+          const { photoRoot } = mod.mountPhotoShell();
+          photoBar = photoRoot;
+          if (photoBar && getLocale() !== 'en') {
+            applyStaticLocale(photoBar);
+          }
+          photoShutter = get('photo-shutter');
+          photoShutterLabel = get('photo-shutter-label');
+          photoTimerToggle = get('photo-timer-toggle');
+          photoZoom = get('photo-zoom');
+          photoZoomValue = get('photo-zoom-value');
+          photoPoseGroup = get('photo-pose-group');
+          photoRaiseHand = get('photo-raise-hand');
+          photoCopy = get('photo-copy');
+          photoViewToggle = get('photo-view-toggle');
+          photoViewLabel = get('photo-view-label');
+          photoSelfieToggle = get('photo-selfie-toggle');
+          photoMoveToggle = get('photo-move-toggle');
+          photoToolsToggle = get('photo-tools-toggle');
+          photoToolsDrawer = get('photo-tools-drawer');
+          photoExit = get('photo-exit');
+          photoCountdown = get('photo-countdown');
+          photoFlash = get('photo-flash');
+          photoModeController.setElements({
+            photoBar,
+            primaryFocus: photoShutter,
+            fallbackFocus: [
+              photoToolsToggle,
+              photoTimerToggle,
+              photoCopy,
+              photoViewToggle,
+              photoSelfieToggle,
+              photoExit,
+            ],
+          });
+          overlayManager.register('photo-tools', {
+            element: photoToolsDrawer,
+            trigger: photoToolsToggle,
+            isOpen: () => Boolean(photoMode && photoToolsOpen),
+            open: () => {
+              if (!photoMode) return;
+              photoToolsOpen = true;
+              if (photoMoveEnabled) {
+                photoMoveEnabled = false;
+                document.body.classList.toggle('photo-mode-move', false);
+              }
+              updatePhotoUI();
+            },
+            close: () => {
+              photoToolsOpen = false;
+              updatePhotoUI();
+            },
+          });
+          wirePhotoBarListeners();
+          updateCameraUI();
+          updateRaiseHandUI();
+          updatePhotoUI();
+        }
+        return mod;
+      }),
+    {
+      rethrow: true,
+      triggers: () => [settingsPhotoButton, audioSettingsSummary].filter(Boolean),
+      logLabel: 'photo mode shell',
     },
   );
   let wayfinding = null;
@@ -3086,16 +3353,16 @@ export function createHudSession(bridge) {
 
   function syncVolumeControls() {
     const musicPct = Math.round(cocoAudio.musicVolume * 100);
-    musicVolumeInput.value = String(musicPct);
-    musicVolumeValue.textContent = `${musicPct}%`;
+    if (musicVolumeInput) musicVolumeInput.value = String(musicPct);
+    if (musicVolumeValue) musicVolumeValue.textContent = `${musicPct}%`;
     if (musicDuckingInput) musicDuckingInput.checked = musicDuckingEnabled;
     const sfxPct = Math.round(cocoAudio.sfxVolume * 100);
-    sfxVolumeInput.value = String(sfxPct);
-    sfxVolumeValue.textContent = `${sfxPct}%`;
+    if (sfxVolumeInput) sfxVolumeInput.value = String(sfxPct);
+    if (sfxVolumeValue) sfxVolumeValue.textContent = `${sfxPct}%`;
     const voicePct = Math.round(getVoiceVolume() * 100);
-    voiceVolumeInput.value = String(voicePct);
-    voiceVolumeValue.textContent = `${voicePct}%`;
-    micModeSelect.value = getSavedMicMode();
+    if (voiceVolumeInput) voiceVolumeInput.value = String(voicePct);
+    if (voiceVolumeValue) voiceVolumeValue.textContent = `${voicePct}%`;
+    if (micModeSelect) micModeSelect.value = getSavedMicMode();
   }
 
   function syncCameraControls() {
@@ -3175,7 +3442,7 @@ export function createHudSession(bridge) {
         touchPttPointerId = null;
         released = true;
         try {
-          if (touchPttButton.hasPointerCapture?.(activeId)) {
+          if (touchPttButton?.hasPointerCapture?.(activeId)) {
             touchPttButton.releasePointerCapture(activeId);
           }
         } catch {}
@@ -3206,7 +3473,7 @@ export function createHudSession(bridge) {
 
   function syncTouchPttUI() {
     const visible = coarsePointer.matches && getSavedMicMode() === 'ptt';
-    touchPttButton.hidden = !visible;
+    if (touchPttButton) touchPttButton.hidden = !visible;
     if (!visible) {
       if (
         touchPttPointerId !== null ||
@@ -3220,9 +3487,11 @@ export function createHudSession(bridge) {
       announcer.resetKey('touch-ptt');
     }
     const isLive = micState === 'on';
-    touchPttButton.dataset.state = micState;
-    touchPttButton.setAttribute('aria-pressed', String(isLive));
-    touchPttLabel.textContent = t('touch.pttHold');
+    if (touchPttButton) {
+      touchPttButton.dataset.state = micState;
+      touchPttButton.setAttribute('aria-pressed', String(isLive));
+    }
+    if (touchPttLabel) touchPttLabel.textContent = t('touch.pttHold');
     if (visible && isLive !== lastTouchPttLive) {
       lastTouchPttLive = isLive;
       if (isLive) {
@@ -3252,13 +3521,10 @@ export function createHudSession(bridge) {
     }
   }
 
-  const hudMicLevelRenderer = createMicLevelRenderer([
-    { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
-  ]);
   const micLevelRenderer = {
-    render: (level, options) => hudMicLevelRenderer.render(level, options),
-    flush: () => hudMicLevelRenderer.flush(),
-    reset: () => hudMicLevelRenderer.reset(),
+    render: (level, options) => hudMicLevelRenderer?.render(level, options),
+    flush: () => hudMicLevelRenderer?.flush(),
+    reset: () => hudMicLevelRenderer?.reset(),
   };
 
   function syncGraphicsControls() {
@@ -3469,6 +3735,7 @@ export function createHudSession(bridge) {
       if (
         micRecoverySource === 'test' &&
         audioSettings?.open &&
+        micTestToggle &&
         !micTestToggle.hidden &&
         !micTestToggle.disabled
       ) {
@@ -3629,16 +3896,20 @@ export function createHudSession(bridge) {
         ariaLabel: null,
       });
     }
-    syncToggleButton(photoViewToggle, {
-      pressed: isThird,
-      label: t('photo.thirdPerson'),
-      labelEl: photoViewLabel,
-      title,
-      ariaLabel: null,
-    });
+    if (photoViewToggle) {
+      syncToggleButton(photoViewToggle, {
+        pressed: isThird,
+        label: t('photo.thirdPerson'),
+        labelEl: photoViewLabel,
+        title,
+        ariaLabel: null,
+      });
+    }
     const selfie = Boolean(world?.selfieOrbit);
-    photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
-    photoSelfieToggle.title = t('photo.selfieOrbitAria');
+    if (photoSelfieToggle) {
+      photoSelfieToggle.setAttribute('aria-pressed', String(selfie));
+      photoSelfieToggle.title = t('photo.selfieOrbitAria');
+    }
     const zoomDistance = world?.cameraZoomDistance ?? 0;
     const atMinZoom = !isThird;
     const atMaxZoom = isThird && zoomDistance >= MAX_CAMERA_ZOOM_DISTANCE - 1e-6;
@@ -3668,8 +3939,9 @@ export function createHudSession(bridge) {
   function syncPhotoZoomUI(fov = photoZoomFov) {
     const clamped = clampPhotoFov(fov);
     photoZoomFov = clamped;
-    const zoom = fovToPhotoZoom(clamped);
-    const label = formatPhotoZoom(zoom);
+    if (!photoZoomHelpers) return;
+    const zoom = photoZoomHelpers.fovToPhotoZoom(clamped);
+    const label = photoZoomHelpers.formatPhotoZoom(zoom);
     if (photoZoom) {
       photoZoom.value = String(zoom);
       photoZoom.setAttribute('aria-valuetext', label);
@@ -3680,14 +3952,20 @@ export function createHudSession(bridge) {
   }
 
   function stepPhotoZoom(direction) {
-    if (!self || !photoMode || (direction !== -1 && direction !== 1)) return null;
-    const nextZoom = clampPhotoZoom(
-      Math.round((fovToPhotoZoom(photoZoomFov) + direction * PHOTO_ZOOM_STEP) * 100) / 100,
+    if (!self || !photoMode || !photoZoomHelpers || (direction !== -1 && direction !== 1)) {
+      return null;
+    }
+    const nextZoom = photoZoomHelpers.clampPhotoZoom(
+      Math.round(
+        (photoZoomHelpers.fovToPhotoZoom(photoZoomFov) +
+          direction * photoZoomHelpers.PHOTO_ZOOM_STEP) *
+          100,
+      ) / 100,
     );
-    const targetFov = photoZoomToFov(nextZoom);
+    const targetFov = photoZoomHelpers.photoZoomToFov(nextZoom);
     const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
     syncPhotoZoomUI(nextFov);
-    const label = formatPhotoZoom(fovToPhotoZoom(nextFov));
+    const label = photoZoomHelpers.formatPhotoZoom(photoZoomHelpers.fovToPhotoZoom(nextFov));
     announcer.announcePolite(`${t('photo.zoom')} ${label}`, { dedupeKey: 'photo-zoom' });
     return nextFov;
   }
@@ -3703,15 +3981,18 @@ export function createHudSession(bridge) {
     if (settingsPhotoLabel) {
       settingsPhotoLabel.textContent = photoText;
     }
+    if (!photoBar) return;
     photoBar.hidden = !photoMode;
     const countdownRunning = Boolean(photoCountdownTimer?.isRunning());
     const captureBlocked = photoCapturing || Boolean(world?.contextLost);
-    photoShutter.disabled = captureBlocked;
-    photoShutter.classList.toggle('is-cancelling', countdownRunning);
-    photoShutter.setAttribute(
-      'aria-label',
-      countdownRunning ? t('photo.cancelCountdownAria') : t('photo.shutterAria'),
-    );
+    if (photoShutter) {
+      photoShutter.disabled = captureBlocked;
+      photoShutter.classList.toggle('is-cancelling', countdownRunning);
+      photoShutter.setAttribute(
+        'aria-label',
+        countdownRunning ? t('photo.cancelCountdownAria') : t('photo.shutterAria'),
+      );
+    }
     if (photoShutterLabel) {
       photoShutterLabel.textContent = countdownRunning
         ? t('photo.cancelCountdown')
@@ -3743,12 +4024,16 @@ export function createHudSession(bridge) {
     }
     if (!self) return false;
     closeVisitorCard({ restoreFocus: false, announce: false });
-    if (photoStyleLoaded && loadPhotoModule.isLoaded()) {
+    if (photoStyleLoaded && loadPhotoModule.isLoaded() && ensurePhotoShell.isLoaded()) {
       return photoModeController.setActive(true, options);
     }
     pendingPhotoOpen = options;
-    const trigger = options.opener ?? settingsPhotoButton;
-    void Promise.all([loadPhotoStyle({ trigger }), loadPhotoModule({ trigger })])
+    const trigger = options.opener ?? settingsPhotoButton ?? audioSettingsSummary;
+    void Promise.all([
+      loadPhotoStyle({ trigger }),
+      loadPhotoModule({ trigger }),
+      ensurePhotoShell({ trigger }),
+    ])
       .then(() => {
         if (pendingPhotoOpen === null) return;
         const openOptions = pendingPhotoOpen;
@@ -3800,6 +4085,7 @@ export function createHudSession(bridge) {
   }
 
   function triggerPhotoFlash() {
+    if (!photoFlash) return;
     photoFlash.classList.remove('is-flashing');
     // Force reflow so rapid captures retrigger the CSS animation cleanly.
     void photoFlash.offsetWidth;
@@ -4262,15 +4548,18 @@ export function createHudSession(bridge) {
     Boolean(coarsePointer.matches || compactOnboardingMedia?.matches);
 
   coarsePointer.addEventListener?.('change', () => {
+    if (coarsePointer.matches) {
+      void ensureTouchControls();
+    }
     syncHudMicModeOptionLabel();
     syncTouchPttUI();
     renderMicStatus();
-    onboardingChecklist.setInputMode(coarsePointer.matches);
-    onboardingChecklist.setCompactLayout(isCompactOnboardingViewport());
+    onboardingChecklist?.setInputMode(coarsePointer.matches);
+    onboardingChecklist?.setCompactLayout(isCompactOnboardingViewport());
     if (activeAction) setPrompt(activeAction, activeActionIndex, actionCandidates.length || 1);
   });
   compactOnboardingMedia?.addEventListener?.('change', () => {
-    onboardingChecklist.setCompactLayout(isCompactOnboardingViewport());
+    onboardingChecklist?.setCompactLayout(isCompactOnboardingViewport());
   });
 
   function checkInteractions() {
@@ -5115,35 +5404,292 @@ export function createHudSession(bridge) {
     onFlush: handlePresenceAlertFlush,
   });
 
-  const onboardingChecklist = createOnboardingChecklistController({
-    element: onboardingChecklistEl,
-    titleEl: onboardingTitleEl,
-    progressEl: onboardingProgressEl,
-    completeEl: onboardingCompleteMsg,
-    toggleButton: onboardingToggleBtn,
-    bodyEl: onboardingBodyEl,
-    stepElements: onboardingStepElements,
-    helpButton: onboardingHelpBtn,
-    dismissButton: onboardingDismissBtn,
-    readStorage,
-    writeStorage,
-    t,
-    announcer,
-    isCoarsePointer: () => coarsePointer.matches,
-    isCompactLayout: isCompactOnboardingViewport,
-    isReducedMotion: () =>
-      Boolean(motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
-    doc: document,
-    onRestoreFocus: focusWorld,
-  });
+  function completeOnboardingStep(stepId) {
+    if (onboardingChecklist) {
+      onboardingChecklist.completeStep(stepId);
+    } else if (ensureOnboardingChecklist.isPending()) {
+      pendingOnboardingSteps.add(stepId);
+    }
+  }
+
+  function flushPendingOnboardingSteps() {
+    if (!onboardingChecklist || pendingOnboardingSteps.size === 0) return;
+    for (const stepId of pendingOnboardingSteps) {
+      onboardingChecklist.completeStep(stepId);
+    }
+    pendingOnboardingSteps.clear();
+  }
+
+  const ensureOnboardingChecklist = createDeferredLoader(
+    () =>
+      import('./hud-onboarding.js').then(
+        ({ createOnboardingChecklistController, mountOnboardingChecklist }) => {
+          if (!onboardingChecklist) {
+            onboardingChecklistEl = mountOnboardingChecklist(hud);
+            if (onboardingChecklistEl && getLocale() !== 'en') {
+              applyStaticLocale(onboardingChecklistEl);
+            }
+            onboardingTitleEl = get('onboarding-checklist-title');
+            onboardingProgressEl = get('onboarding-checklist-progress');
+            onboardingCompleteMsg = get('onboarding-complete-msg');
+            onboardingToggleBtn = get('onboarding-toggle-btn');
+            onboardingBodyEl = get('onboarding-checklist-body');
+            onboardingHelpBtn = get('onboarding-help-btn');
+            onboardingDismissBtn = get('onboarding-dismiss-btn');
+            onboardingStepElements = {
+              move: {
+                item: get('onboarding-step-move'),
+                title: get('onboarding-step-move-title'),
+                hint: get('onboarding-step-move-hint'),
+                iconUse: get('onboarding-step-move-icon'),
+                status: get('onboarding-step-move-status'),
+              },
+              map: {
+                item: get('onboarding-step-map'),
+                title: get('onboarding-step-map-title'),
+                hint: get('onboarding-step-map-hint'),
+                iconUse: get('onboarding-step-map-icon'),
+                status: get('onboarding-step-map-status'),
+              },
+              communicate: {
+                item: get('onboarding-step-communicate'),
+                title: get('onboarding-step-communicate-title'),
+                hint: get('onboarding-step-communicate-hint'),
+                iconUse: get('onboarding-step-communicate-icon'),
+                status: get('onboarding-step-communicate-status'),
+              },
+              emote: {
+                item: get('onboarding-step-emote'),
+                title: get('onboarding-step-emote-title'),
+                hint: get('onboarding-step-emote-hint'),
+                iconUse: get('onboarding-step-emote-icon'),
+                status: get('onboarding-step-emote-status'),
+              },
+            };
+            onboardingChecklist = createOnboardingChecklistController({
+              element: onboardingChecklistEl,
+              titleEl: onboardingTitleEl,
+              progressEl: onboardingProgressEl,
+              completeEl: onboardingCompleteMsg,
+              toggleButton: onboardingToggleBtn,
+              bodyEl: onboardingBodyEl,
+              stepElements: onboardingStepElements,
+              helpButton: onboardingHelpBtn,
+              dismissButton: onboardingDismissBtn,
+              readStorage,
+              writeStorage,
+              t,
+              announcer,
+              isCoarsePointer: () => coarsePointer.matches,
+              isCompactLayout: isCompactOnboardingViewport,
+              isReducedMotion: () =>
+                Boolean(
+                  motion.paused || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches,
+                ),
+              doc: document,
+              onRestoreFocus: focusWorld,
+            });
+            onboardingToggleBtn?.addEventListener('click', (event) => {
+              event.stopPropagation();
+              onboardingChecklist?.toggleCollapsed();
+            });
+            onboardingHelpBtn?.addEventListener('click', (event) => {
+              event.stopPropagation();
+              overlayManager.open('controls-help', { opener: onboardingHelpBtn });
+            });
+            onboardingDismissBtn?.addEventListener('click', (event) => {
+              onboardingChecklist?.dismiss();
+              releaseHudFocus(event);
+            });
+            if (onboardingHelpBtn && !controlsHelpOverlay.triggers.includes(onboardingHelpBtn)) {
+              controlsHelpOverlay.triggers.push(onboardingHelpBtn);
+            }
+          }
+          return onboardingChecklist;
+        },
+      ),
+    {
+      fallback: null,
+      triggers: () => [onboardingReplayToggle, audioSettingsSummary].filter(Boolean),
+      logLabel: 'onboarding checklist',
+      onError() {
+        pendingOnboardingSteps.clear();
+        if (!self) return;
+        showDeferredLoadError({
+          showToast,
+          title: t('onboarding.errorLoadTitle'),
+          detail: t('onboarding.errorLoadDetail'),
+          retryLabel: t('toast.retryAction'),
+          retryAriaLabel: t('onboarding.retryLoadAria'),
+          onRetry: () => {
+            if (!self) return;
+            void ensureOnboardingChecklist().then((ctrl) => {
+              if (ctrl && self) ctrl.replay();
+            });
+          },
+        });
+      },
+    },
+  );
+
+  let settingsPopoverMounted = false;
+
+  const ensureSettingsPopover = createDeferredLoader(
+    () =>
+      import('./hud-settings-popover.js').then((mod) => {
+        if (!settingsPopoverMounted) {
+          const popoverEl = mod.mountSettingsPopover(audioSettings);
+          if (popoverEl && getLocale() !== 'en') {
+            applyStaticLocale(popoverEl);
+          }
+          settingsTabGeneral = get('settings-tab-general');
+          settingsTabAudio = get('settings-tab-audio');
+          settingsTabDisplay = get('settings-tab-display');
+          settingsPanelGeneral = get('settings-panel-general');
+          settingsDesktopAlertsButton = get('settings-desktop-alerts-toggle');
+          settingsDesktopAlertsLabel = get('settings-desktop-alerts-label');
+          settingsDesktopAlertsStatus = get('settings-desktop-alerts-status');
+          settingsPanelAudio = get('settings-panel-audio');
+          settingsPanelDisplay = get('settings-panel-display');
+          settingsRespawnButton = get('settings-respawn');
+          navPadToggle = get('nav-pad-toggle');
+          controlsHelpToggle = get('controls-help-toggle');
+          onboardingReplayToggle = get('onboarding-replay-toggle');
+          settingsCameraButton = get('settings-camera-toggle');
+          settingsCameraLabel = get('settings-camera-label');
+          settingsPhotoButton = get('settings-photo-toggle');
+          settingsPhotoLabel = get('settings-photo-label');
+          settingsAudioButton = get('settings-audio-toggle');
+          settingsAudioLabel = get('settings-audio-label');
+          settingsQuietButton = get('settings-quiet-toggle');
+          settingsQuietLabel = get('settings-quiet-label');
+          shortcutsButton = get('shortcuts-toggle');
+          shortcutsLabel = get('shortcuts-label');
+          micModeSelect = get('mic-mode');
+          micDeviceSelect = get('mic-device');
+          micTestToggle = get('mic-test-toggle');
+          micTestLabel = get('mic-test-label');
+          micLevelMeter = get('mic-level-meter');
+          micLevelFill = get('mic-level-fill');
+          micTestStatus = get('mic-test-status');
+          voiceEchoCancellationInput = get('voice-echo-cancellation');
+          voiceNoiseSuppressionInput = get('voice-noise-suppression');
+          voiceAutoGainControlInput = get('voice-auto-gain-control');
+          speakerDeviceSelect = get('speaker-device');
+          speakerTestButton = get('speaker-test');
+          speakerUnsupported = get('speaker-unsupported');
+          speakerStatus = get('speaker-status');
+          musicVolumeInput = get('music-volume');
+          musicVolumeValue = get('music-volume-value');
+          musicDuckingInput = get('music-ducking');
+          sfxVolumeInput = get('sfx-volume');
+          sfxVolumeValue = get('sfx-volume-value');
+          voiceVolumeInput = get('voice-volume');
+          voiceVolumeValue = get('voice-volume-value');
+          lookSensitivityInput = get('look-sensitivity');
+          lookSensitivityValue = get('look-sensitivity-value');
+          invertYInput = get('invert-y');
+          graphicsPresetSelect = get('graphics-preset');
+          graphicsBloomInput = get('graphics-bloom');
+
+          bindLocaleButton?.(get('hud-locale-toggle'));
+          hudMicLevelRenderer = mod.createMicLevelRenderer([
+            { container: audioSettings, fill: micLevelFill, meter: micLevelMeter },
+          ]);
+          mod.createSettingsTabsController({
+            initialTab: 'general',
+            tabs: [
+              { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
+              { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
+              { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
+            ],
+          });
+          if (self) {
+            settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
+          }
+          if (controlsHelpToggle && !controlsHelpOverlay.triggers.includes(controlsHelpToggle)) {
+            controlsHelpOverlay.triggers.push(controlsHelpToggle);
+          }
+          if (navPadToggle) {
+            navPadOverlay.trigger = navPadToggle;
+            if (!navPadOverlay.triggers.includes(navPadToggle)) {
+              navPadOverlay.triggers.push(navPadToggle);
+            }
+            navPadToggle.setAttribute('aria-expanded', String(Boolean(navPad && !navPad.hidden)));
+            navPadToggle.addEventListener('click', (event) => {
+              const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+              if (!navPad || navPad.hidden) {
+                overlayManager.open('nav-pad', { reason });
+                releaseHudFocus(event);
+              } else {
+                overlayManager.close('nav-pad', { reason });
+              }
+            });
+          }
+          wireSettingsPopoverListeners(mod);
+          settingsPopoverMounted = true;
+
+          syncVolumeControls();
+          syncCameraControls();
+          syncGraphicsControls();
+          syncAudioProcessingControls();
+          syncHudMicModeOptionLabel();
+          updateAudioButton();
+          updateQuietModeUI();
+          updateDesktopAlertsUI();
+          updateShortcutsUI();
+          updateCameraUI();
+          updatePhotoUI();
+          if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
+          if (speakerDeviceSelect && speakerUnsupported) {
+            const supported = Boolean(cocoAudio.supportsOutputDevice);
+            speakerDeviceSelect.hidden = !supported;
+            speakerUnsupported.hidden = supported;
+          }
+          if (speakerTestButton) {
+            speakerTestButton.textContent =
+              speakerTestButton.dataset.state === 'playing'
+                ? t('hud.speakerTestPlaying')
+                : t('hud.speakerTest');
+          }
+          renderMicTestUI({ announce: false });
+          renderSpeakerStatus({ announce: false });
+        }
+        return mod;
+      }),
+    {
+      fallback: null,
+      triggers: () => [audioSettingsSummary].filter(Boolean),
+      logLabel: 'settings popover',
+      onError() {
+        if (audioSettings?.open) {
+          overlayManager.close('audio-settings', { reason: 'programmatic' });
+        }
+        if (!self) return;
+        showDeferredLoadError({
+          showToast,
+          title: t('settings.errorLoadTitle'),
+          detail: t('settings.errorLoadDetail'),
+          retryLabel: t('toast.retryAction'),
+          retryAriaLabel: t('settings.retryLoadAria'),
+          onRetry: () => {
+            if (self) overlayManager.open('audio-settings', { opener: audioSettingsSummary });
+          },
+        });
+      },
+    },
+  );
 
   overlayManager.register('audio-settings', {
     element: audioSettings,
     trigger: audioSettingsSummary,
     isDetails: true,
     onOpen: () => {
-      micLevelRenderer.flush();
-      void refreshAudioDevices();
+      void ensureSettingsPopover().then((mod) => {
+        if (!mod || !audioSettings?.open) return;
+        micLevelRenderer.flush();
+        void refreshAudioDevices();
+      });
     },
     onClose: () => {
       getVoice()?.stopTest();
@@ -5151,32 +5697,127 @@ export function createHudSession(bridge) {
     },
   });
 
-  createSettingsTabsController({
-    initialTab: 'general',
-    tabs: [
-      { id: 'general', button: settingsTabGeneral, panel: settingsPanelGeneral },
-      { id: 'audio', button: settingsTabAudio, panel: settingsPanelAudio },
-      { id: 'display', button: settingsTabDisplay, panel: settingsPanelDisplay },
-    ],
-  });
+  function showMountedNavPad(options = {}) {
+    if (!navPad) return;
+    navPad.hidden = false;
+    navPadToggle?.setAttribute('aria-expanded', 'true');
+    if (options?.reason === 'keyboard') {
+      navPad.scrollTop = 0;
+      navPadClose?.focus({ preventScroll: true });
+    }
+  }
 
-  overlayManager.register('nav-pad', {
+  const ensureNavPad = createDeferredLoader(
+    () =>
+      import('./hud-nav-pad.js').then(({ mountNavPad }) => {
+        if (!navPad) {
+          navPad = mountNavPad(hud);
+          if (navPad && getLocale() !== 'en') {
+            applyStaticLocale(navPad);
+          }
+          navPadClose = get('nav-pad-close');
+          navRunToggle = get('nav-run-toggle');
+          navZoomIn = get('nav-zoom-in');
+          navZoomOut = get('nav-zoom-out');
+          navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
+          navPadOverlay.element = navPad;
+          wireNavPadListeners();
+          setPadRun(navInput.padRun);
+          updateCameraUI();
+        }
+        return navPad;
+      }),
+    {
+      fallback: null,
+      triggers: () => [navPadToggle, touchModeToggle].filter(Boolean),
+      logLabel: 'navigation pad',
+      onError() {
+        const failedOptions = pendingNavPadOpen;
+        pendingNavPadOpen = null;
+        if (coarsePointer.matches && navInput.touchMode === 'pad') {
+          syncTouchModeUI('joystick');
+        }
+        if (!self) return;
+        showDeferredLoadError({
+          showToast,
+          title: t('navPad.errorLoadTitle'),
+          detail: t('navPad.errorLoadDetail'),
+          retryLabel: t('toast.retryAction'),
+          retryAriaLabel: t('navPad.retryLoadAria'),
+          onRetry: () => {
+            if (self) overlayManager.open('nav-pad', failedOptions ?? {});
+          },
+        });
+      },
+    },
+  );
+
+  const ensureTouchControls = createDeferredLoader(
+    () =>
+      import('./hud-touch-controls.js').then(({ mountTouchControls }) => {
+        if (!touchControls) {
+          touchControls = mountTouchControls(hud);
+          if (touchControls && getLocale() !== 'en') {
+            applyStaticLocale(touchControls);
+          }
+          joystick = get('joystick');
+          joystickThumb = get('joystick-thumb');
+          touchPttButton = get('touch-ptt');
+          touchPttLabel = get('touch-ptt-label');
+          touchModeToggle = get('touch-mode-toggle');
+          if (touchModeToggle && !navPadOverlay.triggers.includes(touchModeToggle)) {
+            navPadOverlay.triggers.push(touchModeToggle);
+          }
+          wireTouchControlsListeners();
+          syncTouchModeUI(navInput.touchMode);
+          syncTouchPttUI();
+        }
+        return touchControls;
+      }),
+    {
+      fallback: null,
+      logLabel: 'touch controls',
+      onError() {
+        if (!self) return;
+        showDeferredLoadError({
+          showToast,
+          title: t('touch.errorLoadTitle'),
+          detail: t('touch.errorLoadDetail'),
+          retryLabel: t('toast.retryAction'),
+          retryAriaLabel: t('touch.retryLoadAria'),
+          onRetry: () => {
+            if (self && coarsePointer.matches) void ensureTouchControls();
+          },
+        });
+      },
+    },
+  );
+
+  const navPadOverlay = overlayManager.register('nav-pad', {
     element: navPad,
     trigger: navPadToggle,
-    triggers: [navPadToggle, touchModeToggle, chatToggle],
+    triggers: [navPadToggle, chatToggle].filter(Boolean),
     fallbackTrigger: audioSettingsSummary,
-    isOpen: () => !navPad.hidden,
+    isOpen: () => Boolean((navPad && !navPad.hidden) || pendingNavPadOpen !== null),
     open: (options) => {
-      navPad.hidden = false;
-      navPadToggle.setAttribute('aria-expanded', 'true');
-      if (options?.reason === 'keyboard') {
-        navPad.scrollTop = 0;
-        navPadClose.focus({ preventScroll: true });
+      if (navPad) {
+        showMountedNavPad(options);
+        return;
       }
+      pendingNavPadOpen = options ?? {};
+      void ensureNavPad().then((pad) => {
+        if (!pad || pendingNavPadOpen === null) return;
+        const openOptions = pendingNavPadOpen;
+        pendingNavPadOpen = null;
+        if (self) {
+          showMountedNavPad(openOptions);
+        }
+      });
     },
     close: () => {
-      navPad.hidden = true;
-      navPadToggle.setAttribute('aria-expanded', 'false');
+      pendingNavPadOpen = null;
+      if (navPad) navPad.hidden = true;
+      navPadToggle?.setAttribute('aria-expanded', 'false');
       releasePadHolds();
       if (coarsePointer.matches && navInput.touchMode === 'pad') {
         syncTouchModeUI('joystick');
@@ -5196,25 +5837,6 @@ export function createHudSession(bridge) {
     },
   });
 
-  overlayManager.register('photo-tools', {
-    element: photoToolsDrawer,
-    trigger: photoToolsToggle,
-    isOpen: () => Boolean(photoMode && photoToolsOpen),
-    open: () => {
-      if (!photoMode) return;
-      photoToolsOpen = true;
-      if (photoMoveEnabled) {
-        photoMoveEnabled = false;
-        document.body.classList.toggle('photo-mode-move', false);
-      }
-      updatePhotoUI();
-    },
-    close: () => {
-      photoToolsOpen = false;
-      updatePhotoUI();
-    },
-  });
-
   const districtMapOverlay = overlayManager.register('district-map', {
     element: null,
     trigger: mapToggle,
@@ -5222,7 +5844,7 @@ export function createHudSession(bridge) {
     pausesWorldRender: true,
     isOpen: () => Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
     open: (options) => {
-      onboardingChecklist.completeStep('map');
+      completeOnboardingStep('map');
       if (districtMap) {
         districtMap.open(options);
       } else if (self) {
@@ -5406,31 +6028,6 @@ export function createHudSession(bridge) {
     },
   });
 
-  controlsHelpToggle.addEventListener('click', (event) => {
-    event.stopPropagation();
-    overlayManager.open('controls-help', { opener: audioSettingsSummary });
-  });
-  onboardingToggleBtn?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    onboardingChecklist.toggleCollapsed();
-  });
-  onboardingHelpBtn?.addEventListener('click', (event) => {
-    event.stopPropagation();
-    overlayManager.open('controls-help', { opener: onboardingHelpBtn });
-  });
-  onboardingDismissBtn?.addEventListener('click', (event) => {
-    onboardingChecklist.dismiss();
-    releaseHudFocus(event);
-  });
-  onboardingReplayToggle?.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    overlayManager.close('audio-settings', { reason });
-    soloBannerController.dismiss();
-    onboardingChecklist.replay();
-    if (reason === 'pointer') {
-      releaseHudFocus(event);
-    }
-  });
   document.addEventListener('pointerdown', (event) => {
     if (!self) return;
     overlayManager.handlePointerDown(event);
@@ -7437,7 +8034,7 @@ export function createHudSession(bridge) {
     lastEmote = now;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'emote', emote }));
-    onboardingChecklist.completeStep('emote');
+    completeOnboardingStep('emote');
   }
 
   function normalizeHandRaisedAt(raised, raisedAt) {
@@ -7486,7 +8083,7 @@ export function createHudSession(bridge) {
     if (!self || socket?.readyState !== WebSocket.OPEN) return;
     markLocalActivity();
     socket.send(JSON.stringify({ type: 'raise_hand', raised: !self.handRaised }));
-    onboardingChecklist.completeStep('emote');
+    completeOnboardingStep('emote');
   }
 
   function applyHandRaisedState(id, raised, handRaisedAt = null) {
@@ -7631,10 +8228,11 @@ export function createHudSession(bridge) {
 
   function setPadRun(enabled) {
     navInput.padRun = Boolean(enabled);
-    navRunToggle.setAttribute('aria-pressed', String(navInput.padRun));
+    navRunToggle?.setAttribute('aria-pressed', String(navInput.padRun));
   }
 
   function updateTouchModeButton() {
+    if (!touchModeToggle) return;
     const usingPad = navInput.touchMode === 'pad';
     syncToggleButton(touchModeToggle, {
       pressed: usingPad,
@@ -7647,7 +8245,7 @@ export function createHudSession(bridge) {
   function syncTouchModeUI(mode) {
     const next = mode === 'pad' ? 'pad' : 'joystick';
     navInput.touchMode = next;
-    touchControls.dataset.mode = next;
+    if (touchControls) touchControls.dataset.mode = next;
     hud.dataset.touchMode = next;
     updateTouchModeButton();
   }
@@ -7869,7 +8467,7 @@ export function createHudSession(bridge) {
     const payload = offlineChatOutbox.shift();
     lastMessage = now;
     socket.send(JSON.stringify(payload));
-    onboardingChecklist.completeStep('communicate');
+    completeOnboardingStep('communicate');
     if (offlineChatOutbox.length > 0) {
       offlineChatFlushTimer = setTimeout(() => {
         offlineChatFlushTimer = null;
@@ -7883,7 +8481,8 @@ export function createHudSession(bridge) {
   }
 
   function setRespawnEnabled(enabled) {
-    if (settingsRespawnButton) settingsRespawnButton.disabled = !enabled;
+    respawnEnabled = Boolean(enabled);
+    if (settingsRespawnButton) settingsRespawnButton.disabled = !respawnEnabled;
   }
 
   const connectionBannerController = createConnectionBannerController({
@@ -8273,14 +8872,23 @@ export function createHudSession(bridge) {
       window.scrollTo(0, 0);
       updateAudioButton();
       hideConnectionBanner();
-      const shownOnboarding = onboardingChecklist.showOnArrival({
-        isReconnect: false,
-        isRoomSwitch: false,
-      });
-      if (shownOnboarding) {
-        soloBannerController.reset();
-      } else {
+      const onboardingDone = readStorage(ONBOARDING_STORAGE_KEY) === '1';
+      if (onboardingDone) {
         soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
+      } else {
+        soloBannerController.reset();
+        void ensureOnboardingChecklist().then((ctrl) => {
+          if (!ctrl || !self) return;
+          const shownOnboarding = ctrl.showOnArrival({
+            isReconnect: false,
+            isRoomSwitch: false,
+          });
+          if (shownOnboarding) {
+            flushPendingOnboardingSteps();
+          } else {
+            soloBannerController.show({ hasOthers: others.size > 0, isReconnect: false });
+          }
+        });
       }
       hudTitle.focus({ preventScroll: true });
       const savedJoinMuted = getSavedJoinMuted();
@@ -8330,7 +8938,7 @@ export function createHudSession(bridge) {
     micMessage = message;
     micMessageKey = messageKey;
     if ((state === 'on' || state === 'standby') && prevState !== state && self) {
-      onboardingChecklist.completeStep('communicate');
+      completeOnboardingStep('communicate');
     }
     if (state === 'on' && mutedSpeechToastActive) {
       dismissToast();
@@ -8472,7 +9080,8 @@ export function createHudSession(bridge) {
     activeSelfEmote = null;
     updateRaiseHandUI();
     soloBannerController.reset();
-    onboardingChecklist.hide();
+    onboardingChecklist?.hide();
+    pendingOnboardingSteps.clear();
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
     lastMessage = -Infinity;
     lastEmote = -Infinity;
@@ -9079,7 +9688,6 @@ export function createHudSession(bridge) {
     releaseHudFocus(event);
   };
   audioButton?.addEventListener('click', handleAudioToggleClick);
-  settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
   voiceButton.addEventListener('click', (event) => {
     const activeVoice = getVoice();
     if (activeVoice) {
@@ -9091,24 +9699,7 @@ export function createHudSession(bridge) {
     updateVoiceButton();
     releaseHudFocus(event);
   });
-  settingsQuietButton?.addEventListener('click', (event) => {
-    setQuietMode(!quietMode);
-    releaseHudFocus(event);
-  });
-  settingsDesktopAlertsButton?.addEventListener('click', (event) => {
-    void backgroundAlerts.toggleDesktopAlerts().then((result) => {
-      updateDesktopAlertsUI();
-      if (result.announceKey) {
-        announcer.announcePolite(t(result.announceKey));
-      }
-    });
-    releaseHudFocus(event);
-  });
   updateQuietModeUI();
-  shortcutsButton.addEventListener('click', (event) => {
-    setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
-    releaseHudFocus(event);
-  });
   updateShortcutsUI();
   function unlockAudio() {
     if (self) cocoAudio.unlock();
@@ -9116,46 +9707,6 @@ export function createHudSession(bridge) {
   }
   window.addEventListener('pointerdown', unlockAudio, { passive: true });
   window.addEventListener('keydown', unlockAudio, { passive: true });
-  musicVolumeInput.addEventListener('input', () => {
-    const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
-    const pct = Math.round(level * 100);
-    musicVolumeValue.textContent = `${pct}%`;
-    writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
-  });
-  musicDuckingInput?.addEventListener('change', () => {
-    musicDuckingEnabled = Boolean(musicDuckingInput.checked);
-    writeStorage(MUSIC_DUCKING_STORAGE_KEY, String(musicDuckingEnabled));
-    syncMusicDucking();
-  });
-  sfxVolumeInput.addEventListener('input', () => {
-    const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
-    const pct = Math.round(level * 100);
-    sfxVolumeValue.textContent = `${pct}%`;
-    writeStorage(AUDIO_STORAGE_KEYS.sfxVolume, String(level));
-  });
-  voiceVolumeInput.addEventListener('input', () => {
-    const num = Number(voiceVolumeInput.value) / 100;
-    const nextVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : getVoiceVolume();
-    setVoiceVolume(nextVolume);
-    getVoice()?.setVolume(nextVolume);
-    const pct = Math.round(nextVolume * 100);
-    voiceVolumeValue.textContent = `${pct}%`;
-    writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(nextVolume));
-  });
-  lookSensitivityInput?.addEventListener('input', () => {
-    const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
-    setLookSensitivity(nextSensitivity);
-    world?.setLookConfig({ sensitivity: nextSensitivity });
-    const pct = Math.round(nextSensitivity * 100);
-    if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
-    saveCameraSettings(getLocalStorage(), { sensitivity: nextSensitivity });
-  });
-  invertYInput?.addEventListener('change', () => {
-    const nextInvertY = Boolean(invertYInput.checked);
-    setInvertY(nextInvertY);
-    world?.setLookConfig({ invertY: nextInvertY });
-    saveCameraSettings(getLocalStorage(), { invertY: nextInvertY });
-  });
 
   function applyAudioProcessingChange(key, enabled) {
     const nextValue = Boolean(enabled);
@@ -9165,65 +9716,156 @@ export function createHudSession(bridge) {
     void getVoice()?.setAudioProcessing({ [key]: nextValue });
   }
 
-  micModeSelect.addEventListener('change', () => {
-    applyMicModeSelection(micModeSelect.value);
-  });
-
-  micDeviceSelect.addEventListener('change', () => {
-    applyMicDeviceSelection(micDeviceSelect.value);
-  });
-
-  micTestToggle.addEventListener('click', async () => {
-    const voiceInitPromise =
-      getVoiceInitPromise() ??
-      (self || socket
-        ? initVoiceForConnection(socket, {
-            trigger: micTestToggle,
-            onRetry: () => micTestToggle.click(),
-          })
-        : null);
-    const controller = getVoice() ?? (voiceInitPromise ? await voiceInitPromise : null);
-    if (controller && self && controller === getVoice()) void controller.toggleTest();
-  });
-  voiceEchoCancellationInput?.addEventListener('change', () => {
-    applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
-  });
-  voiceNoiseSuppressionInput?.addEventListener('change', () => {
-    applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
-  });
-  voiceAutoGainControlInput?.addEventListener('change', () => {
-    applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
-  });
-
-  speakerDeviceSelect.addEventListener('change', () => {
-    void applyOutputDevice(speakerDeviceSelect.value);
-  });
-
-  speakerTestButton.addEventListener('click', () => {
-    void runSpeakerTest();
-  });
-
-  graphicsPresetSelect?.addEventListener('change', () => {
-    const nextGraphics = saveGraphicsSettings(
-      { preset: graphicsPresetSelect.value },
-      getLocalStorage(),
-    );
-    setGraphicsSettings(nextGraphics);
-    syncGraphicsControls();
-    world?.setGraphicsQuality(nextGraphics);
-  });
-  graphicsBloomInput?.addEventListener('change', () => {
-    const nextGraphics = saveGraphicsSettings(
-      {
-        preset: getGraphicsSettings().preset,
-        bloom: graphicsBloomInput.checked,
-      },
-      getLocalStorage(),
-    );
-    setGraphicsSettings(nextGraphics);
-    syncGraphicsControls();
-    world?.setGraphicsQuality(nextGraphics);
-  });
+  function wireSettingsPopoverListeners({
+    clampLookSensitivity,
+    saveCameraSettings,
+    saveGraphicsSettings,
+  }) {
+    settingsAudioButton?.addEventListener('click', handleAudioToggleClick);
+    settingsQuietButton?.addEventListener('click', (event) => {
+      setQuietMode(!quietMode);
+      releaseHudFocus(event);
+    });
+    settingsDesktopAlertsButton?.addEventListener('click', (event) => {
+      void backgroundAlerts.toggleDesktopAlerts().then((result) => {
+        updateDesktopAlertsUI();
+        if (result.announceKey) {
+          announcer.announcePolite(t(result.announceKey));
+        }
+      });
+      releaseHudFocus(event);
+    });
+    shortcutsButton?.addEventListener('click', (event) => {
+      setCharacterShortcuts(!characterShortcutsEnabled, { persist: true });
+      releaseHudFocus(event);
+    });
+    musicVolumeInput?.addEventListener('input', () => {
+      const level = cocoAudio.setMusicVolume(Number(musicVolumeInput.value) / 100);
+      const pct = Math.round(level * 100);
+      if (musicVolumeValue) musicVolumeValue.textContent = `${pct}%`;
+      writeStorage(AUDIO_STORAGE_KEYS.musicVolume, String(level));
+    });
+    musicDuckingInput?.addEventListener('change', () => {
+      musicDuckingEnabled = Boolean(musicDuckingInput.checked);
+      writeStorage(MUSIC_DUCKING_STORAGE_KEY, String(musicDuckingEnabled));
+      syncMusicDucking();
+    });
+    sfxVolumeInput?.addEventListener('input', () => {
+      const level = cocoAudio.setSfxVolume(Number(sfxVolumeInput.value) / 100);
+      const pct = Math.round(level * 100);
+      if (sfxVolumeValue) sfxVolumeValue.textContent = `${pct}%`;
+      writeStorage(AUDIO_STORAGE_KEYS.sfxVolume, String(level));
+    });
+    voiceVolumeInput?.addEventListener('input', () => {
+      const num = Number(voiceVolumeInput.value) / 100;
+      const nextVolume = Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : getVoiceVolume();
+      setVoiceVolume(nextVolume);
+      getVoice()?.setVolume(nextVolume);
+      const pct = Math.round(nextVolume * 100);
+      if (voiceVolumeValue) voiceVolumeValue.textContent = `${pct}%`;
+      writeStorage(AUDIO_STORAGE_KEYS.voiceVolume, String(nextVolume));
+    });
+    lookSensitivityInput?.addEventListener('input', () => {
+      const nextSensitivity = clampLookSensitivity(Number(lookSensitivityInput.value) / 100);
+      setLookSensitivity(nextSensitivity);
+      world?.setLookConfig({ sensitivity: nextSensitivity });
+      const pct = Math.round(nextSensitivity * 100);
+      if (lookSensitivityValue) lookSensitivityValue.textContent = `${pct}%`;
+      saveCameraSettings(getLocalStorage(), { sensitivity: nextSensitivity });
+    });
+    invertYInput?.addEventListener('change', () => {
+      const nextInvertY = Boolean(invertYInput.checked);
+      setInvertY(nextInvertY);
+      world?.setLookConfig({ invertY: nextInvertY });
+      saveCameraSettings(getLocalStorage(), { invertY: nextInvertY });
+    });
+    micModeSelect?.addEventListener('change', () => {
+      applyMicModeSelection(micModeSelect.value);
+    });
+    micDeviceSelect?.addEventListener('change', () => {
+      applyMicDeviceSelection(micDeviceSelect.value);
+    });
+    micTestToggle?.addEventListener('click', async () => {
+      const voiceInitPromise =
+        getVoiceInitPromise() ??
+        (self || socket
+          ? initVoiceForConnection(socket, {
+              trigger: micTestToggle,
+              onRetry: () => micTestToggle?.click(),
+            })
+          : null);
+      const controller = getVoice() ?? (voiceInitPromise ? await voiceInitPromise : null);
+      if (controller && self && controller === getVoice()) void controller.toggleTest();
+    });
+    voiceEchoCancellationInput?.addEventListener('change', () => {
+      applyAudioProcessingChange('echoCancellation', voiceEchoCancellationInput.checked);
+    });
+    voiceNoiseSuppressionInput?.addEventListener('change', () => {
+      applyAudioProcessingChange('noiseSuppression', voiceNoiseSuppressionInput.checked);
+    });
+    voiceAutoGainControlInput?.addEventListener('change', () => {
+      applyAudioProcessingChange('autoGainControl', voiceAutoGainControlInput.checked);
+    });
+    speakerDeviceSelect?.addEventListener('change', () => {
+      void applyOutputDevice(speakerDeviceSelect.value);
+    });
+    speakerTestButton?.addEventListener('click', () => {
+      void runSpeakerTest();
+    });
+    graphicsPresetSelect?.addEventListener('change', () => {
+      const nextGraphics = saveGraphicsSettings(
+        { preset: graphicsPresetSelect.value },
+        getLocalStorage(),
+      );
+      setGraphicsSettings(nextGraphics);
+      syncGraphicsControls();
+      world?.setGraphicsQuality(nextGraphics);
+    });
+    graphicsBloomInput?.addEventListener('change', () => {
+      const nextGraphics = saveGraphicsSettings(
+        {
+          preset: getGraphicsSettings().preset,
+          bloom: graphicsBloomInput.checked,
+        },
+        getLocalStorage(),
+      );
+      setGraphicsSettings(nextGraphics);
+      syncGraphicsControls();
+      world?.setGraphicsQuality(nextGraphics);
+    });
+    settingsRespawnButton?.addEventListener('click', (event) => {
+      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+      if (requestTeleport({ targetType: 'spawn' })) {
+        overlayManager.close('audio-settings', { reason });
+      }
+    });
+    settingsCameraButton?.addEventListener('click', (event) => {
+      toggleCameraView();
+      releaseHudFocus(event);
+    });
+    settingsPhotoButton?.addEventListener('click', (event) => {
+      const reason = event.detail === 0 ? 'keyboard' : 'pointer';
+      setPhotoMode(!photoMode, {
+        reason,
+        opener: reason === 'keyboard' ? audioSettingsSummary : null,
+      });
+    });
+    controlsHelpToggle?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      overlayManager.open('controls-help', { opener: audioSettingsSummary });
+    });
+    onboardingReplayToggle?.addEventListener('click', (event) => {
+      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+      overlayManager.close('audio-settings', { reason });
+      soloBannerController.dismiss();
+      void ensureOnboardingChecklist({ trigger: audioSettingsSummary }).then((ctrl) => {
+        if (ctrl && self) ctrl.replay();
+      });
+      if (reason === 'pointer') {
+        releaseHudFocus(event);
+      }
+    });
+  }
 
   window.addEventListener('online', () => {
     if (self && sessionName) reconnect.handleOnline();
@@ -9440,7 +10082,7 @@ export function createHudSession(bridge) {
     setEmojiPopoverOpen(false);
     stopLocalTyping({ send: false });
     socket.send(JSON.stringify(payload));
-    onboardingChecklist.completeStep('communicate');
+    completeOnboardingStep('communicate');
     if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {
       const privateZone = getActivePrivateZone();
       showChatStatus(
@@ -9479,33 +10121,6 @@ export function createHudSession(bridge) {
     cycleAction(1);
     releaseHudFocus(event);
   });
-  navPadToggle.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    if (navPad.hidden) {
-      overlayManager.open('nav-pad', { reason });
-      releaseHudFocus(event);
-    } else {
-      overlayManager.close('nav-pad', { reason });
-    }
-  });
-  settingsRespawnButton?.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    if (requestTeleport({ targetType: 'spawn' })) {
-      overlayManager.close('audio-settings', { reason });
-    }
-  });
-  navPadClose.addEventListener('click', (event) => {
-    const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    overlayManager.close('nav-pad', { reason });
-  });
-  touchModeToggle.addEventListener('click', (event) => {
-    setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
-    releaseHudFocus(event);
-  });
-  navRunToggle.addEventListener('click', (event) => {
-    setPadRun(!navInput.padRun);
-    releaseHudFocus(event);
-  });
   const handleInviteClick = (event) => {
     void copyInviteLink();
     releaseHudFocus(event);
@@ -9524,70 +10139,6 @@ export function createHudSession(bridge) {
   soloWelcomeDismiss?.addEventListener('click', (event) => {
     soloBannerController.dismiss();
     releaseHudFocus(event);
-  });
-  settingsCameraButton?.addEventListener('click', (event) => {
-    toggleCameraView();
-    releaseHudFocus(event);
-  });
-  settingsPhotoButton?.addEventListener('click', (event) => {
-    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-    setPhotoMode(!photoMode, {
-      reason,
-      opener: reason === 'keyboard' ? audioSettingsSummary : null,
-    });
-  });
-  photoShutter.addEventListener('click', (event) => {
-    if (photoCountdownTimer?.isRunning()) {
-      cancelPhotoCountdown({ notify: true });
-    } else {
-      void takePhoto('download');
-    }
-    releaseHudFocus(event);
-  });
-  photoTimerToggle?.addEventListener('click', (event) => {
-    photoTimerEnabled = !photoTimerEnabled;
-    if (!photoTimerEnabled && photoCountdownTimer?.isRunning()) {
-      cancelPhotoCountdown({ notify: true });
-    }
-    updatePhotoUI();
-    releaseHudFocus(event);
-  });
-  photoZoom?.addEventListener('input', () => {
-    const targetFov = photoZoomToFov(Number(photoZoom.value));
-    const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
-    syncPhotoZoomUI(nextFov);
-  });
-  photoCopy?.addEventListener('click', (event) => {
-    void takePhoto('copy');
-    releaseHudFocus(event);
-  });
-  photoViewToggle.addEventListener('click', (event) => {
-    toggleCameraView();
-    releaseHudFocus(event);
-  });
-  photoSelfieToggle.addEventListener('click', (event) => {
-    toggleSelfieOrbit();
-    releaseHudFocus(event);
-  });
-  photoPoseGroup?.addEventListener('click', handleEmoteActionClick);
-  photoMoveToggle?.addEventListener('click', (event) => {
-    photoMoveEnabled = !photoMoveEnabled;
-    if (photoMoveEnabled) {
-      overlayManager.close('photo-tools', { reason: 'mutual-exclusion', restoreFocus: false });
-    }
-    document.body.classList.toggle('photo-mode-move', photoMode && photoMoveEnabled);
-    updatePhotoUI();
-    releaseHudFocus(event);
-  });
-  photoToolsToggle?.addEventListener('click', (event) => {
-    if (!photoMode) return;
-    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-    overlayManager.toggle('photo-tools', { reason, opener: photoToolsToggle });
-    releaseHudFocus(event);
-  });
-  photoExit.addEventListener('click', (event) => {
-    const reason = event.detail === 0 ? 'keyboard' : 'pointer';
-    setPhotoMode(false, { reason });
   });
   mapToggle.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -10018,114 +10569,57 @@ export function createHudSession(bridge) {
     }
   }
 
-  for (const btn of navPadButtons) {
-    const action = btn.dataset.navAction;
-    btn.addEventListener('pointerdown', (event) => {
-      if (
-        !self ||
-        event.button !== 0 ||
-        action === 'level-view' ||
-        action === 'zoom-in' ||
-        action === 'zoom-out'
-      )
-        return;
-      navInput.suppressClickButton = null;
-      if (document.activeElement === chatInput) chatInput.blur();
-      try {
-        btn.setPointerCapture?.(event.pointerId);
-      } catch {}
-      const hold = {
-        button: btn,
-        action,
-        continuous: false,
-        timer: setTimeout(() => {
-          if (!navInput.holds.has(event.pointerId)) return;
-          hold.continuous = true;
-          navInput.pendingWalk = null;
-          navInput.held.add(action);
-          btn.dataset.active = 'true';
-        }, HOLD_DELAY_MS),
-      };
-      navInput.holds.set(event.pointerId, hold);
+  function wireNavPadListeners() {
+    navPadClose?.addEventListener('click', (event) => {
+      const reason = event.detail > 0 ? 'pointer' : 'keyboard';
+      overlayManager.close('nav-pad', { reason });
     });
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      btn.addEventListener(type, (event) => releasePadHold(event.pointerId));
-    }
-    btn.addEventListener('click', () => {
-      if (navInput.suppressClickButton === btn) {
+    navRunToggle?.addEventListener('click', (event) => {
+      setPadRun(!navInput.padRun);
+      releaseHudFocus(event);
+    });
+    for (const btn of navPadButtons) {
+      const action = btn.dataset.navAction;
+      btn.addEventListener('pointerdown', (event) => {
+        if (
+          !self ||
+          event.button !== 0 ||
+          action === 'level-view' ||
+          action === 'zoom-in' ||
+          action === 'zoom-out'
+        )
+          return;
         navInput.suppressClickButton = null;
-        return;
+        if (document.activeElement === chatInput) chatInput.blur();
+        try {
+          btn.setPointerCapture?.(event.pointerId);
+        } catch {}
+        const hold = {
+          button: btn,
+          action,
+          continuous: false,
+          timer: setTimeout(() => {
+            if (!navInput.holds.has(event.pointerId)) return;
+            hold.continuous = true;
+            navInput.pendingWalk = null;
+            navInput.held.add(action);
+            btn.dataset.active = 'true';
+          }, HOLD_DELAY_MS),
+        };
+        navInput.holds.set(event.pointerId, hold);
+      });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        btn.addEventListener(type, (event) => releasePadHold(event.pointerId));
       }
-      runPadStep(action);
-    });
+      btn.addEventListener('click', () => {
+        if (navInput.suppressClickButton === btn) {
+          navInput.suppressClickButton = null;
+          return;
+        }
+        runPadStep(action);
+      });
+    }
   }
-
-  touchPttButton.addEventListener('pointerdown', (event) => {
-    if (!self || getSavedMicMode() !== 'ptt' || touchPttPointerId !== null || event.button !== 0)
-      return;
-    event.preventDefault();
-    if (document.activeElement === chatInput) chatInput.blur();
-    clearTouchPttClickSuppression();
-    suppressTouchPttClick = true;
-    touchPttToggled = false;
-    touchPttPointerId = event.pointerId;
-    try {
-      touchPttButton.setPointerCapture?.(event.pointerId);
-    } catch {}
-    activateTouchPtt(() => touchPttPointerId === event.pointerId);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    touchPttButton.addEventListener(type, (event) => {
-      releaseTouchPttHold('pointer', event.pointerId);
-    });
-  }
-  touchPttButton.addEventListener('keydown', (event) => {
-    if (
-      !self ||
-      getSavedMicMode() !== 'ptt' ||
-      hasShortcutModifier(event) ||
-      !isTouchPttKey(event)
-    ) {
-      return;
-    }
-    event.preventDefault();
-    if (event.repeat || touchPttKeyHeld) return;
-    clearTouchPttClickSuppression();
-    suppressTouchPttClick = true;
-    touchPttToggled = false;
-    touchPttKeyHeld = true;
-    activateTouchPtt(() => touchPttKeyHeld);
-  });
-  touchPttButton.addEventListener('keyup', (event) => {
-    if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
-    event.preventDefault();
-    releaseTouchPttHold('keyboard');
-  });
-  touchPttButton.addEventListener('blur', () => {
-    releaseTouchPttHold('keyboard');
-  });
-  touchPttButton.addEventListener('click', () => {
-    if (suppressTouchPttClick) {
-      clearTouchPttClickSuppression();
-      return;
-    }
-    if (!self || getSavedMicMode() !== 'ptt') return;
-    if (touchPttPointerId !== null || touchPttKeyHeld) return;
-    if (quietMode) {
-      touchPttToggled = false;
-      notifyMicUnavailableInQuietMode();
-      return;
-    }
-    touchPttToggled = !touchPttToggled;
-    if (touchPttToggled) {
-      activateTouchPtt(() => touchPttToggled);
-    } else {
-      getVoice()?.setPushToTalk(false);
-    }
-  });
-  touchPttButton.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-  });
 
   function clearInput() {
     keys.clear();
@@ -10137,7 +10631,7 @@ export function createHudSession(bridge) {
   }
 
   function moveStick(event) {
-    if (stick?.id !== event.pointerId) return;
+    if (stick?.id !== event.pointerId || !joystickThumb) return;
     const dx = event.clientX - stick.x;
     const dy = event.clientY - stick.y;
     const distance = Math.hypot(dx, dy);
@@ -10156,34 +10650,107 @@ export function createHudSession(bridge) {
     if (!stick) return;
     const { id } = stick;
     stick = undefined;
-    joystickThumb.style.translate = '';
+    if (joystickThumb) joystickThumb.style.translate = '';
     try {
-      if (joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+      if (joystick?.hasPointerCapture?.(id)) joystick.releasePointerCapture(id);
     } catch {}
   }
 
-  joystick.addEventListener('pointerdown', (event) => {
-    if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
-    event.preventDefault();
-    if (hasActiveOrPendingClickToMove()) cancelClickToMove();
-    if (document.activeElement === chatInput) chatInput.blur();
-    const rect = joystick.getBoundingClientRect();
-    try {
-      joystick.setPointerCapture?.(event.pointerId);
-    } catch {}
-    stick = {
-      id: event.pointerId,
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-      radius: (joystick.clientWidth - joystickThumb.offsetWidth) / 2,
-    };
-    moveStick(event);
-  });
-  joystick.addEventListener('pointermove', moveStick);
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    joystick.addEventListener(type, (event) => {
-      if (stick?.id === event.pointerId) releaseStick();
+  function wireTouchControlsListeners() {
+    touchModeToggle?.addEventListener('click', (event) => {
+      setTouchMode(navInput.touchMode === 'pad' ? 'joystick' : 'pad');
+      releaseHudFocus(event);
     });
+    touchPttButton?.addEventListener('pointerdown', (event) => {
+      if (!self || getSavedMicMode() !== 'ptt' || touchPttPointerId !== null || event.button !== 0)
+        return;
+      event.preventDefault();
+      if (document.activeElement === chatInput) chatInput.blur();
+      clearTouchPttClickSuppression();
+      suppressTouchPttClick = true;
+      touchPttToggled = false;
+      touchPttPointerId = event.pointerId;
+      try {
+        touchPttButton.setPointerCapture?.(event.pointerId);
+      } catch {}
+      activateTouchPtt(() => touchPttPointerId === event.pointerId);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      touchPttButton?.addEventListener(type, (event) => {
+        releaseTouchPttHold('pointer', event.pointerId);
+      });
+    }
+    touchPttButton?.addEventListener('keydown', (event) => {
+      if (
+        !self ||
+        getSavedMicMode() !== 'ptt' ||
+        hasShortcutModifier(event) ||
+        !isTouchPttKey(event)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (event.repeat || touchPttKeyHeld) return;
+      clearTouchPttClickSuppression();
+      suppressTouchPttClick = true;
+      touchPttToggled = false;
+      touchPttKeyHeld = true;
+      activateTouchPtt(() => touchPttKeyHeld);
+    });
+    touchPttButton?.addEventListener('keyup', (event) => {
+      if (!touchPttKeyHeld || !isTouchPttKey(event)) return;
+      event.preventDefault();
+      releaseTouchPttHold('keyboard');
+    });
+    touchPttButton?.addEventListener('blur', () => {
+      releaseTouchPttHold('keyboard');
+    });
+    touchPttButton?.addEventListener('click', () => {
+      if (suppressTouchPttClick) {
+        clearTouchPttClickSuppression();
+        return;
+      }
+      if (!self || getSavedMicMode() !== 'ptt') return;
+      if (touchPttPointerId !== null || touchPttKeyHeld) return;
+      if (quietMode) {
+        touchPttToggled = false;
+        notifyMicUnavailableInQuietMode();
+        return;
+      }
+      touchPttToggled = !touchPttToggled;
+      if (touchPttToggled) {
+        activateTouchPtt(() => touchPttToggled);
+      } else {
+        getVoice()?.setPushToTalk(false);
+      }
+    });
+    touchPttButton?.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+    });
+
+    joystick?.addEventListener('pointerdown', (event) => {
+      if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
+      event.preventDefault();
+      if (hasActiveOrPendingClickToMove()) cancelClickToMove();
+      if (document.activeElement === chatInput) chatInput.blur();
+      const rect = joystick.getBoundingClientRect();
+      try {
+        joystick.setPointerCapture?.(event.pointerId);
+      } catch {}
+      stick = {
+        id: event.pointerId,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        radius: (joystick.clientWidth - (joystickThumb?.offsetWidth ?? 0)) / 2,
+      };
+      moveStick(event);
+    });
+    joystick?.addEventListener('pointermove', moveStick);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      joystick?.addEventListener(type, (event) => {
+        if (stick?.id === event.pointerId) releaseStick();
+      });
+    }
   }
 
   const activeCanvasTouches = new Map();
@@ -10531,7 +11098,7 @@ export function createHudSession(bridge) {
     positionDirty = true;
     cocoAudio.stepMovement(moved, place, running);
     if (moved > 0) {
-      onboardingChecklist.completeStep('move');
+      completeOnboardingStep('move');
     }
   }
 
@@ -10672,7 +11239,7 @@ export function createHudSession(bridge) {
         positionDirty = true;
         cocoAudio.stepMovement(step.moved, place, isRunning);
         if (step.moved > 0) {
-          onboardingChecklist.completeStep('move');
+          completeOnboardingStep('move');
         }
         if (!hasManualMove && navInput.pendingWalk) {
           navInput.pendingWalk.remaining -= distance;
@@ -10749,17 +11316,19 @@ export function createHudSession(bridge) {
   }
 
   function applyHudLocale() {
-    if (micDeviceSelect.options[0]?.value === '') {
+    if (micDeviceSelect?.options[0]?.value === '') {
       micDeviceSelect.options[0].textContent = t('hud.defaultMic');
     }
-    if (speakerDeviceSelect.options[0]?.value === '') {
+    if (speakerDeviceSelect?.options[0]?.value === '') {
       speakerDeviceSelect.options[0].textContent = t('hud.defaultSpeaker');
     }
-    const speakerTestText =
-      speakerTestButton.dataset.state === 'playing'
-        ? t('hud.speakerTestPlaying')
-        : t('hud.speakerTest');
-    speakerTestButton.textContent = speakerTestText;
+    if (speakerTestButton) {
+      const speakerTestText =
+        speakerTestButton.dataset.state === 'playing'
+          ? t('hud.speakerTestPlaying')
+          : t('hud.speakerTest');
+      speakerTestButton.textContent = speakerTestText;
+    }
     lookHint.textContent = t(lookHintKey);
     updateAudioButton();
     updateVoiceButton();
@@ -10793,7 +11362,7 @@ export function createHudSession(bridge) {
     districtMap?.refreshLocale?.();
     controlsHelp?.refreshDiagnostics?.();
     updateHudRoomBadge();
-    onboardingChecklist.refreshLocale();
+    onboardingChecklist?.refreshLocale();
   }
 
   function refreshHudDistrictLocale() {
@@ -10817,9 +11386,12 @@ export function createHudSession(bridge) {
   syncAudioProcessingControls();
   syncVoiceRangeHalo();
   applyHudLocale();
+  if (coarsePointer.matches) {
+    void ensureTouchControls();
+  }
   if (getVoice()) {
     void refreshAudioDevices();
-  } else {
+  } else if (speakerDeviceSelect && speakerUnsupported) {
     const supported = Boolean(cocoAudio.supportsOutputDevice);
     speakerDeviceSelect.hidden = !supported;
     speakerUnsupported.hidden = supported;
@@ -10873,9 +11445,10 @@ export function createHudSession(bridge) {
       return true;
     },
     renderMicLevel(level, options) {
-      hudMicLevelRenderer.render(level, options);
+      hudMicLevelRenderer?.render(level, options);
     },
     renderHudMicTestUI({ active, pending, noteText, tone }) {
+      if (!micTestToggle) return;
       syncToggleButton(micTestToggle, {
         pressed: active,
         state: pending ? 'pending' : active ? 'on' : 'off',
@@ -10884,6 +11457,7 @@ export function createHudSession(bridge) {
         ariaLabel: null,
         describedBy: noteText ? 'mic-test-status' : null,
       });
+      if (!micTestStatus) return;
       if (!noteText) {
         micTestStatus.hidden = true;
         micTestStatus.textContent = '';
@@ -10909,28 +11483,31 @@ export function createHudSession(bridge) {
       }
     },
     setHudSpeakerDeviceValue(value) {
-      speakerDeviceSelect.value = value;
+      if (speakerDeviceSelect) speakerDeviceSelect.value = value;
     },
     setHudMicDeviceValue(value) {
-      micDeviceSelect.value = value;
+      if (micDeviceSelect) micDeviceSelect.value = value;
     },
     setHudSpeakerSupport(supported) {
-      speakerDeviceSelect.hidden = !supported;
-      speakerUnsupported.hidden = supported;
+      if (speakerDeviceSelect) speakerDeviceSelect.hidden = !supported;
+      if (speakerUnsupported) speakerUnsupported.hidden = supported;
     },
     populateHudMicDevices(devices, defaultLabel, activeId) {
+      if (!micDeviceSelect) return;
       bridge.populateAudioDeviceSelect(micDeviceSelect, devices, defaultLabel, activeId);
     },
     populateHudOutputDevices(devices, defaultLabel, activeId) {
+      if (!speakerDeviceSelect) return;
       bridge.populateAudioDeviceSelect(speakerDeviceSelect, devices, defaultLabel, activeId);
     },
     setHudSpeakerTestButtonState(playing, label) {
+      if (!speakerTestButton) return;
       if (playing) speakerTestButton.dataset.state = 'playing';
       else delete speakerTestButton.dataset.state;
       speakerTestButton.textContent = label;
     },
     onMicModeChanged(mode) {
-      micModeSelect.value = mode;
+      if (micModeSelect) micModeSelect.value = mode;
       if (mode !== 'ptt') releaseTouchPttHold('all');
       updateMicHint();
       syncTouchPttUI();

@@ -1880,6 +1880,9 @@ async function reflowAndTextSpacing() {
       await page.evaluate(() => {
         const details = document.getElementById('audio-settings');
         if (details) details.open = true;
+      });
+      await page.locator('#nav-pad-toggle').waitFor({ state: 'attached', timeout });
+      await page.evaluate(() => {
         const toggle = document.getElementById('nav-pad-toggle');
         toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
       });
@@ -2179,12 +2182,11 @@ async function districtTour({ includeExtras = true } = {}) {
     `expected decorative eyebrow lines, got ${staticLangs.eyebrowRules}`,
   );
   assert.equal(staticLangs.footerEs, '01 / PUENTE DE FLORES');
-  assert.equal(await a.page.locator('#settings-audio-toggle').getAttribute('data-state'), 'off');
   assert.equal(
-    await a.page.locator('#settings-audio-toggle').getAttribute('aria-pressed'),
-    'false',
+    await a.page.locator('#settings-audio-toggle').count(),
+    0,
+    'Settings popover must stay deferred on arrival before first open',
   );
-  assert.equal(await a.page.locator('#settings-audio-label').textContent(), 'Music');
   await shot(a.page, '01-arrival-vista');
   const arrivalRender = await a.page.evaluate(() =>
     document.querySelector('#world')?.__renderInfo?.(),
@@ -2271,13 +2273,15 @@ async function districtTour({ includeExtras = true } = {}) {
     'hud-title',
     'joining should focus #hud-title',
   );
+  await a.page.locator('#audio-settings summary').click();
   await a.page.waitForFunction(
-    () => document.querySelector('#settings-audio-toggle').dataset.state === 'on',
+    () => document.querySelector('#settings-audio-toggle')?.dataset.state === 'on',
     null,
     { timeout },
   );
   assert.equal(await a.page.locator('#settings-audio-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(await a.page.locator('#settings-audio-label').textContent(), 'Music');
+  await a.page.locator('#audio-settings summary').click();
 
   // Clicking HUD buttons should return focus to #world so Enter reliably opens chat.
   await a.page.locator('#voice-toggle').click();

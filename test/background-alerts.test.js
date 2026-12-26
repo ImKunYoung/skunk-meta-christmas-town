@@ -8,7 +8,9 @@ import {
 } from '../src/background-alerts.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 
-const hudShellSrc = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+import { readAllHudMarkup } from './helpers/hud-markup.js';
+
+const hudShellSrc = readAllHudMarkup();
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const hudSessionSrc = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 

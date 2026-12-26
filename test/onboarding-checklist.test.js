@@ -10,6 +10,14 @@ import {
 } from '../src/onboarding-checklist.js';
 
 const hudShellJs = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+const hudOnboardingJs = fs.readFileSync(
+  new URL('../src/hud-onboarding.js', import.meta.url),
+  'utf8',
+);
+const hudSettingsJs = fs.readFileSync(
+  new URL('../src/hud-settings-popover.js', import.meta.url),
+  'utf8',
+);
 const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 const hudSessionJs = fs.readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 
@@ -221,12 +229,12 @@ function createChecklistFixture({
 
 test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding checklist guardrails', () => {
   assert.match(
-    hudShellJs,
+    hudOnboardingJs,
     /<section id="onboarding-checklist" class="onboarding-checklist plaque"[^>]*hidden>[\s\S]*?id="onboarding-help-btn"[\s\S]*?id="onboarding-dismiss-btn"[\s\S]*?id="onboarding-step-move"[\s\S]*?id="onboarding-step-map"[\s\S]*?id="onboarding-step-communicate"[\s\S]*?id="onboarding-step-emote"[\s\S]*?id="onboarding-complete-msg"/,
   );
   for (const stepId of ONBOARDING_STEPS) {
     assert.match(
-      hudShellJs,
+      hudOnboardingJs,
       new RegExp(`<span id="onboarding-step-${stepId}-status" class="sr-only"><\\/span>`),
       `expected .sr-only status span without data-i18n for step ${stepId}`,
     );
@@ -237,11 +245,11 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
     );
   }
   assert.match(
-    hudShellJs,
+    hudSettingsJs,
     /<button id="controls-help-toggle"[\s\S]*?<button id="onboarding-replay-toggle"[^>]*class="button-quiet settings-item reflow-btn"[^>]*>[\s\S]*?data-i18n="hud\.onboardingReplay"/,
   );
-  assert.match(hudShellJs, /<button id="onboarding-help-btn"[^>]*target-min/);
-  assert.match(hudShellJs, /<button id="onboarding-dismiss-btn"[^>]*target-min/);
+  assert.match(hudOnboardingJs, /<button id="onboarding-help-btn"[^>]*target-min/);
+  assert.match(hudOnboardingJs, /<button id="onboarding-dismiss-btn"[^>]*target-min/);
   assert.match(hudShellCss, /#hud \.onboarding-checklist/);
   assert.match(
     hudShellCss,
@@ -249,15 +257,15 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
   );
 
   // Verify live action hooks in hud-session.js
-  assert.match(hudSessionJs, /onboardingChecklist\.showOnArrival\(/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('move'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('map'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('communicate'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.completeStep\('emote'\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.setInputMode\(coarsePointer\.matches\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.refreshLocale\(\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.replay\(\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\.hide\(\)/);
+  assert.match(hudSessionJs, /(?:onboardingChecklist\??|ctrl)\.showOnArrival\(/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('move'\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('map'\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('communicate'\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.completeStep\('emote'\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.setInputMode\(coarsePointer\.matches\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.refreshLocale\(\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.replay\(\)/);
+  assert.match(hudSessionJs, /onboardingChecklist\??\.hide\(\)/);
 });
 
 test('controller shows on first arrival, ignores reconnect/room-switch, completes all four steps, persists, and auto-dismisses', () => {
@@ -585,7 +593,7 @@ test('hoists #event-toast into dedicated non-clipping #hud-toast-slot outside #h
     'expected .hud-toast-slot to set flex-shrink: 0 and pointer-events: none',
   );
   assert.match(
-    hudShellJs,
+    hudOnboardingJs,
     /<button id="onboarding-toggle-btn"[^>]*aria-expanded="true"[^>]*aria-controls="onboarding-checklist-body"/,
     'expected #onboarding-toggle-btn with aria-expanded and aria-controls',
   );

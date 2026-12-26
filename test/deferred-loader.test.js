@@ -241,6 +241,21 @@ test('all deferred chunk error and retry i18n keys exist in EN and KO with prope
     'room.errorLoadTitle',
     'room.errorLoadDetail',
     'room.retryLoadAria',
+    'settings.errorLoadTitle',
+    'settings.errorLoadDetail',
+    'settings.retryLoadAria',
+    'onboarding.errorLoadTitle',
+    'onboarding.errorLoadDetail',
+    'onboarding.retryLoadAria',
+    'navPad.errorLoadTitle',
+    'navPad.errorLoadDetail',
+    'navPad.retryLoadAria',
+    'touch.errorLoadTitle',
+    'touch.errorLoadDetail',
+    'touch.retryLoadAria',
+    'meeting.errorLoadTitle',
+    'meeting.errorLoadDetail',
+    'meeting.retryLoadAria',
   ];
 
   for (const key of keys) {
@@ -283,7 +298,7 @@ test('all six deferred HUD loaders use createDeferredLoader with room form guard
   );
   assert.match(
     hudSrc,
-    /micTestToggle\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
+    /micTestToggle\??\.addEventListener\('click',\s*async\s*\(\)\s*=>\s*\{[\s\S]*?getVoiceInitPromise\(\) \?\?[\s\S]*?initVoiceForConnection\(/,
   );
 
   // Pre-join voice failure renders localized error via renderMicTestUI
