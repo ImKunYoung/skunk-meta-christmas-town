@@ -114,7 +114,7 @@ test('world exposes stepTransit and resetRenderInfo, and main gates ticks on ove
       `overlayManager.register('${modalId}') must set pausesWorldRender: true`,
     );
   }
-  for (const popoverId of ['room-switcher', 'presence', 'audio-settings', 'nav-pad']) {
+  for (const popoverId of ['room-switcher', 'audio-settings', 'nav-pad']) {
     const configBody = extractOverlayRegistration(hudSrc, popoverId);
     assert.doesNotMatch(
       configBody,

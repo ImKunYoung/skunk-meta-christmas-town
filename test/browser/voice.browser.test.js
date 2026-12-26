@@ -81,19 +81,12 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
     await page
       .getByRole('button', { name: 'Mic', exact: true, pressed: false })
       .waitFor({ timeout: 60_000 });
-    if (hasTouch && viewport.width <= 360) {
-      await page.waitForFunction(
-        () =>
-          document.querySelector('#audio-toggle')?.getAttribute('aria-pressed') === 'true' &&
-          document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'true',
-        null,
-        { timeout: 60_000 },
-      );
-    } else {
-      await page
-        .getByRole('button', { name: 'Music', exact: true, pressed: true })
-        .waitFor({ timeout: 60_000 });
-    }
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'true',
+      null,
+      { timeout: 60_000 },
+    );
     assert.equal(await mic.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(await trackStates(page), []);
     return { page, mic, traffic, errors };
@@ -351,7 +344,7 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
     { timeout: 6_000 },
   );
   assert.equal(await page.locator('#voice-label').textContent(), 'Voice');
-  assert.equal(await page.locator('#audio-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#settings-audio-toggle').getAttribute('aria-pressed'), 'true');
   const mutedGain = await page.evaluate(
     () => window.voiceUiProbe.contexts[1]?.gains[0]?.gain.value,
   );
@@ -1102,11 +1095,12 @@ test('in-HUD mic level meter, local loopback test, speaker selector, and speaker
 
   // Mute park music, then click speaker test: chime oscillators still schedule.
   const oscsBeforeTone = await page.evaluate(() => {
-    document.querySelector('#audio-toggle').click();
+    document.querySelector('#settings-audio-toggle').click();
     return window.audioProbe.testToneOscillators;
   });
   await page.waitForFunction(
-    () => document.querySelector('#audio-toggle')?.getAttribute('aria-pressed') === 'false',
+    () =>
+      document.querySelector('#settings-audio-toggle')?.getAttribute('aria-pressed') === 'false',
     null,
     { timeout: 6_000 },
   );

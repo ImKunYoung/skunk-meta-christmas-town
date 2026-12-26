@@ -415,16 +415,16 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="settings-camera-label"[^>]*data-i18n="hud\.cameraThirdPerson"/,
     },
     {
-      name: '#audio-label',
-      re: /<span[^>]*id="audio-label"[^>]*data-i18n="hud\.music"/,
-    },
-    {
       name: '#settings-audio-label',
       re: /<span[^>]*id="settings-audio-label"[^>]*data-i18n="hud\.music"/,
     },
     {
-      name: '#settings-room-label',
-      re: /<span[^>]*id="settings-room-label"[^>]*data-i18n="room\.switchSummary"/,
+      name: 'hud.settingsSectionWorkspace',
+      re: /<div[^>]*class="settings-section-title"[^>]*data-i18n="hud\.settingsSectionWorkspace"/,
+    },
+    {
+      name: 'hud.settingsSectionHelpRecovery',
+      re: /<div[^>]*class="settings-section-title"[^>]*data-i18n="hud\.settingsSectionHelpRecovery"/,
     },
     {
       name: '#voice-label',
@@ -467,11 +467,6 @@ test('every data-i18n* key in index.html exists in EN and KO catalogs and target
       re: /<span[^>]*id="photo-view-label"[^>]*data-i18n="photo\.thirdPerson"/,
     },
     { name: '#nav-pad-label', re: /<span[^>]*id="nav-pad-label"[^>]*data-i18n="hud\.navPad"/ },
-    {
-      name: '#invite-copy',
-      re: /<button[^>]*id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/,
-    },
-    { name: '#invite-label', re: /<span[^>]*id="invite-label"[^>]*data-i18n="hud\.copyInvite"/ },
     { name: '#emote-bar', re: /<div[^>]*id="emote-bar"[^>]*data-i18n-aria-label="emote\.barAria"/ },
     {
       name: '.emote-btn[wave]',
@@ -636,9 +631,7 @@ test('accessible names include visible labels in both EN and KO (WCAG 2.2 SC 2.5
     );
   }
   const toggleIdsWithoutAriaLabelOverride = [
-    'audio-toggle',
     'settings-audio-toggle',
-    'settings-room-toggle',
     'voice-toggle',
     'mic-toggle',
     'shortcuts-toggle',

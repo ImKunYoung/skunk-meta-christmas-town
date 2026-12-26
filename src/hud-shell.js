@@ -148,215 +148,243 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <div><h1 id="hud-title" class="brand-title" tabindex="-1" data-i18n="hud.brandTitle">Land of the Dead</h1><div class="eyebrow world-label" lang="es">TIERRA DE LOS MUERTOS</div></div>
     </div>
     <div class="presence">
-      <details id="hud-room-switcher" class="plaque hud-room-switcher">
+      <details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">
         <summary id="hud-room-trigger">
           <svg class="hud-room-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-door"/></svg>
           <span id="hud-room-dot" class="room-dot" data-state="open" aria-hidden="true"></span>
           <span id="hud-room-label" class="hud-room-label" data-i18n="room.mainName">Main District</span>
+          <span class="hud-room-presence-sep" aria-hidden="true">·</span>
+          <span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span>
+          <span id="presence-count">1</span> <span id="presence-label">visitor</span>
+          <span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span>
+          <span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span>
+          <span id="presence-status-sr" class="sr-only">Status: Active</span>
+          <span id="connection-poor-badge" class="connection-poor-badge" aria-hidden="true" hidden></span>
           <svg class="hud-room-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron-down"/></svg>
         </summary>
-        <div class="hud-room-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
+        <div class="hud-room-popover roster-popover" role="group" aria-label="Room switcher" data-i18n-aria-label="room.hudPopoverAria">
           <div class="hud-room-popover-head">
-            <strong id="hud-room-popover-title" class="hud-room-title" data-i18n="room.mainName">Main District</strong>
-            <span id="hud-room-total-meta" class="room-total-meta" hidden></span>
-          </div>
-          <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
-          <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
-          <p id="hud-room-status" class="hud-room-status" hidden></p>
-          <p id="hud-room-error" class="room-slug-error" hidden></p>
-          <form id="hud-room-passcode-prompt" class="hud-room-passcode-prompt" novalidate hidden>
-            <label id="hud-room-passcode-prompt-label" for="hud-room-passcode-prompt-input" class="eyebrow"></label>
-            <div class="room-custom-row">
-              <input id="hud-room-passcode-prompt-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
-              <button id="hud-room-passcode-prompt-submit" type="submit" class="room-custom-apply" data-i18n="room.passcodePromptSubmit">Join</button>
-              <button id="hud-room-passcode-prompt-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.passcodePromptCancel">Cancel</button>
+            <div class="hud-room-popover-heading">
+              <strong id="hud-room-popover-title" class="hud-room-title" data-i18n="room.mainName">Main District</strong>
+              <span id="hud-room-total-meta" class="room-total-meta" hidden></span>
             </div>
-          </form>
-          <div id="hud-room-host-controls" class="hud-room-host-controls" hidden>
-            <div class="hud-room-divider" aria-hidden="true"></div>
-            <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
-            <div class="hud-room-host-toggles">
-              <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
-              <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
-            </div>
-            <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
-              <div class="room-custom-row">
-                <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
-                <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
-                <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
-              </div>
-              <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
-            </form>
-          </div>
-          <div class="hud-room-divider" aria-hidden="true"></div>
-          <form id="hud-room-custom-form" class="room-custom-group" novalidate>
-            <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
-            <div class="room-custom-row">
-              <input id="hud-room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
-              <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
-            </div>
-            <div class="room-custom-privacy">
-              <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
-              <label class="room-custom-checkbox">
-                <input id="hud-room-custom-unlisted" type="checkbox" />
-                <span data-i18n="room.unlistedOption">Unlisted (hide from public list)</span>
-              </label>
-            </div>
-          </form>
-          <p class="hud-room-note" data-i18n="room.voicePersistNote">Voice and audio settings stay active when switching.</p>
-        </div>
-      </details>
-      <details id="presence-menu" class="plaque presence-card">
-        <summary><span id="presence-dot" class="online-dot" data-presence="active" aria-hidden="true"></span><span id="presence-count">1</span> <span id="presence-label">visitor</span><span id="presence-status-pill" class="presence-badge" aria-hidden="true" hidden></span><span id="presence-hand-badge" class="presence-hand-badge" hidden><svg class="presence-hand-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg><span id="presence-hand-count" aria-hidden="true">0</span><span id="presence-hand-sr" class="sr-only"></span></span> <span id="presence-status-sr" class="sr-only">Status: Active</span><span class="chevron" aria-hidden="true">⌄</span></summary>
-        <div class="roster-popover">
-          <div class="search-field roster-search">
-            <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
-            <input
-              id="roster-search"
-              type="search"
-              class="search-field-input"
-              placeholder="Search visitors…"
-              data-i18n-placeholder="roster.searchPlaceholder"
-              aria-label="Search visitors"
-              data-i18n-aria-label="roster.searchAria"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <button
-              id="roster-search-clear"
-              type="button"
-              class="search-field-clear"
-              aria-label="Clear visitor search"
-              data-i18n-aria-label="roster.searchClearAria"
+            <div
+              id="connection-quality"
+              class="connection-quality"
+              role="img"
+              data-quality="good"
+              aria-label="Connection quality"
+              data-i18n-aria-label="connection.signalBadgeInitialAria"
               hidden
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
-            </button>
+              <span class="signal-bars" aria-hidden="true">
+                <span class="signal-bar signal-bar-1"></span>
+                <span class="signal-bar signal-bar-2"></span>
+                <span class="signal-bar signal-bar-3"></span>
+              </span>
+              <span id="connection-quality-tier" class="connection-quality-tier"></span>
+              <span id="connection-quality-rtt" class="connection-quality-rtt"></span>
+            </div>
           </div>
-          <div class="roster-status-bar">
-            <span id="status-picker-label" class="roster-status-label" data-i18n="presence.yourStatus">Your status</span>
-            <div id="status-picker" class="status-picker" role="group" aria-labelledby="status-picker-label">
-              <button type="button" class="status-pill target-min" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
-                <span class="status-dot status-dot-active" aria-hidden="true"></span>
-                <span data-i18n="presence.active">Active</span>
-              </button>
-              <button type="button" class="status-pill target-min" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
-                <span class="status-dot status-dot-busy" aria-hidden="true"></span>
-                <span data-i18n="presence.busy">Busy</span>
-              </button>
-              <button type="button" class="status-pill target-min" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
-                <span class="status-dot status-dot-away" aria-hidden="true"></span>
-                <span data-i18n="presence.away">Away</span>
+          <div class="room-presence-tabs" role="tablist" aria-label="Room and visitors sections" data-i18n-aria-label="hud.roomPresenceTabsAria">
+            <button
+              id="room-presence-tab-visitors"
+              type="button"
+              class="settings-tab reflow-btn is-active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="room-presence-panel-visitors"
+              tabindex="0"
+              data-room-presence-tab="visitors"
+              data-i18n="hud.roomPresenceTabVisitors"
+            >Visitors</button>
+            <button
+              id="room-presence-tab-rooms"
+              type="button"
+              class="settings-tab reflow-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="room-presence-panel-rooms"
+              tabindex="-1"
+              data-room-presence-tab="rooms"
+              data-i18n="hud.roomPresenceTabRooms"
+            >Rooms</button>
+          </div>
+          <div id="room-presence-panel-visitors" class="settings-tabpanel room-presence-tabpanel" role="tabpanel" aria-labelledby="room-presence-tab-visitors">
+            <div class="search-field roster-search">
+              <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
+              <input
+                id="roster-search"
+                type="search"
+                class="search-field-input"
+                placeholder="Search visitors…"
+                data-i18n-placeholder="roster.searchPlaceholder"
+                aria-label="Search visitors"
+                data-i18n-aria-label="roster.searchAria"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button
+                id="roster-search-clear"
+                type="button"
+                class="search-field-clear"
+                aria-label="Clear visitor search"
+                data-i18n-aria-label="roster.searchClearAria"
+                hidden
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
               </button>
             </div>
-            <div class="custom-status-controls">
-              <div class="custom-status-input-row">
-                <select
-                  id="custom-status-emoji"
-                  class="custom-status-emoji target-min"
-                  aria-label="Custom status emoji"
-                  data-i18n-aria-label="presence.customEmojiAria"
-                >
-                  <option value="">—</option>
-                  <option value="💬">💬</option>
-                  <option value="📅">📅</option>
-                  <option value="🎯">🎯</option>
-                  <option value="☕">☕</option>
-                  <option value="🎧">🎧</option>
-                  <option value="🍽️">🍽️</option>
-                  <option value="🚶">🚶</option>
-                  <option value="🎉">🎉</option>
-                </select>
-                <div class="custom-status-input-wrap">
-                  <input
-                    id="custom-status-input"
-                    type="text"
-                    class="custom-status-input"
-                    maxlength="60"
-                    placeholder="What are you up to?"
-                    data-i18n-placeholder="presence.customPlaceholder"
-                    aria-label="Custom status message"
-                    data-i18n-aria-label="presence.customInputAria"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button
-                    id="custom-status-clear"
-                    type="button"
-                    class="custom-status-clear target-min"
-                    aria-label="Clear custom status"
-                    data-i18n-aria-label="presence.customClearAria"
-                    hidden
+            <div class="roster-status-bar">
+              <span id="status-picker-label" class="roster-status-label" data-i18n="presence.yourStatus">Your status</span>
+              <div id="status-picker" class="status-picker" role="group" aria-labelledby="status-picker-label">
+                <button type="button" class="status-pill target-min" data-status="active" aria-pressed="true" aria-label="Set status to Active" data-i18n-aria-label="presence.setActiveAria">
+                  <span class="status-dot status-dot-active" aria-hidden="true"></span>
+                  <span data-i18n="presence.active">Active</span>
+                </button>
+                <button type="button" class="status-pill target-min" data-status="busy" aria-pressed="false" aria-label="Set status to Busy" data-i18n-aria-label="presence.setBusyAria">
+                  <span class="status-dot status-dot-busy" aria-hidden="true"></span>
+                  <span data-i18n="presence.busy">Busy</span>
+                </button>
+                <button type="button" class="status-pill target-min" data-status="away" aria-pressed="false" aria-label="Set status to Away" data-i18n-aria-label="presence.setAwayAria">
+                  <span class="status-dot status-dot-away" aria-hidden="true"></span>
+                  <span data-i18n="presence.away">Away</span>
+                </button>
+              </div>
+              <div class="custom-status-controls">
+                <div class="custom-status-input-row">
+                  <select
+                    id="custom-status-emoji"
+                    class="custom-status-emoji target-min"
+                    aria-label="Custom status emoji"
+                    data-i18n-aria-label="presence.customEmojiAria"
                   >
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+                    <option value="">—</option>
+                    <option value="💬">💬</option>
+                    <option value="📅">📅</option>
+                    <option value="🎯">🎯</option>
+                    <option value="☕">☕</option>
+                    <option value="🎧">🎧</option>
+                    <option value="🍽️">🍽️</option>
+                    <option value="🚶">🚶</option>
+                    <option value="🎉">🎉</option>
+                  </select>
+                  <div class="custom-status-input-wrap">
+                    <input
+                      id="custom-status-input"
+                      type="text"
+                      class="custom-status-input"
+                      maxlength="60"
+                      placeholder="What are you up to?"
+                      data-i18n-placeholder="presence.customPlaceholder"
+                      aria-label="Custom status message"
+                      data-i18n-aria-label="presence.customInputAria"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                    <button
+                      id="custom-status-clear"
+                      type="button"
+                      class="custom-status-clear target-min"
+                      aria-label="Clear custom status"
+                      data-i18n-aria-label="presence.customClearAria"
+                      hidden
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div
+                  id="custom-status-presets"
+                  class="custom-status-presets"
+                  role="group"
+                  aria-label="Quick status presets"
+                  data-i18n-aria-label="presence.presetsAria"
+                >
+                  <button type="button" class="custom-status-preset target-min" data-preset-id="meeting" data-preset-emoji="📅" data-preset-status="busy" aria-pressed="false">
+                    <span aria-hidden="true">📅</span>
+                    <span data-i18n="presence.presetMeeting">In a meeting</span>
+                  </button>
+                  <button type="button" class="custom-status-preset target-min" data-preset-id="focusing" data-preset-emoji="🎯" data-preset-status="busy" aria-pressed="false">
+                    <span aria-hidden="true">🎯</span>
+                    <span data-i18n="presence.presetFocusing">Focusing</span>
+                  </button>
+                  <button type="button" class="custom-status-preset target-min" data-preset-id="coffee" data-preset-emoji="☕" data-preset-status="away" aria-pressed="false">
+                    <span aria-hidden="true">☕</span>
+                    <span data-i18n="presence.presetCoffee">Coffee break</span>
+                  </button>
+                  <button type="button" class="custom-status-preset target-min" data-preset-id="listening" data-preset-emoji="🎧" data-preset-status="active" aria-pressed="false">
+                    <span aria-hidden="true">🎧</span>
+                    <span data-i18n="presence.presetListening">Listening</span>
                   </button>
                 </div>
               </div>
-              <div
-                id="custom-status-presets"
-                class="custom-status-presets"
-                role="group"
-                aria-label="Quick status presets"
-                data-i18n-aria-label="presence.presetsAria"
-              >
-                <button type="button" class="custom-status-preset target-min" data-preset-id="meeting" data-preset-emoji="📅" data-preset-status="busy" aria-pressed="false">
-                  <span aria-hidden="true">📅</span>
-                  <span data-i18n="presence.presetMeeting">In a meeting</span>
-                </button>
-                <button type="button" class="custom-status-preset target-min" data-preset-id="focusing" data-preset-emoji="🎯" data-preset-status="busy" aria-pressed="false">
-                  <span aria-hidden="true">🎯</span>
-                  <span data-i18n="presence.presetFocusing">Focusing</span>
-                </button>
-                <button type="button" class="custom-status-preset target-min" data-preset-id="coffee" data-preset-emoji="☕" data-preset-status="away" aria-pressed="false">
-                  <span aria-hidden="true">☕</span>
-                  <span data-i18n="presence.presetCoffee">Coffee break</span>
-                </button>
-                <button type="button" class="custom-status-preset target-min" data-preset-id="listening" data-preset-emoji="🎧" data-preset-status="active" aria-pressed="false">
-                  <span aria-hidden="true">🎧</span>
-                  <span data-i18n="presence.presetListening">Listening</span>
-                </button>
+            </div>
+            <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>
+            <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
+            <div id="roster-solo-empty" class="roster-solo-empty" hidden>
+              <p class="roster-solo-copy" data-i18n="solo.rosterCopy">No other visitors yet. Share your link to meet here.</p>
+              <div class="roster-solo-actions">
+                <button id="roster-solo-invite" type="button" class="solo-btn-primary" data-i18n="solo.copyInvite">Copy Invite Link</button>
+                <button id="roster-solo-map" type="button" class="solo-btn-secondary" data-i18n="solo.exploreMap">Explore District Map</button>
               </div>
             </div>
+            <p id="voice-range-hint" class="roster-footer"></p>
+            <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
           </div>
-          <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>
-          <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>
-          <div id="roster-solo-empty" class="roster-solo-empty" hidden>
-            <p class="roster-solo-copy" data-i18n="solo.rosterCopy">No other visitors yet. Share your link to meet here.</p>
-            <div class="roster-solo-actions">
-              <button id="roster-solo-invite" type="button" class="solo-btn-primary" data-i18n="solo.copyInvite">Copy Invite Link</button>
-              <button id="roster-solo-map" type="button" class="solo-btn-secondary" data-i18n="solo.exploreMap">Explore District Map</button>
+          <div id="room-presence-panel-rooms" class="settings-tabpanel room-presence-tabpanel" role="tabpanel" aria-labelledby="room-presence-tab-rooms" hidden>
+            <div class="room-list-label eyebrow" data-i18n="room.activeRoomsLabel">Active rooms</div>
+            <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
+            <p id="hud-room-status" class="hud-room-status" hidden></p>
+            <p id="hud-room-error" class="room-slug-error" hidden></p>
+            <form id="hud-room-passcode-prompt" class="hud-room-passcode-prompt" novalidate hidden>
+              <label id="hud-room-passcode-prompt-label" for="hud-room-passcode-prompt-input" class="eyebrow"></label>
+              <div class="room-custom-row">
+                <input id="hud-room-passcode-prompt-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+                <button id="hud-room-passcode-prompt-submit" type="submit" class="room-custom-apply" data-i18n="room.passcodePromptSubmit">Join</button>
+                <button id="hud-room-passcode-prompt-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.passcodePromptCancel">Cancel</button>
+              </div>
+            </form>
+            <div id="hud-room-host-controls" class="hud-room-host-controls" hidden>
+              <div class="hud-room-divider" aria-hidden="true"></div>
+              <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
+              <div class="hud-room-host-toggles">
+                <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
+                <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
+              </div>
+              <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
+                <div class="room-custom-row">
+                  <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
+                  <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
+                  <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
+                </div>
+                <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
+              </form>
             </div>
+            <div class="hud-room-divider" aria-hidden="true"></div>
+            <form id="hud-room-custom-form" class="room-custom-group" novalidate>
+              <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
+              <div class="room-custom-row">
+                <input id="hud-room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
+                <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
+              </div>
+              <div class="room-custom-privacy">
+                <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
+                <label class="room-custom-checkbox">
+                  <input id="hud-room-custom-unlisted" type="checkbox" />
+                  <span data-i18n="room.unlistedOption">Unlisted (hide from public list)</span>
+                </label>
+              </div>
+            </form>
+            <p class="hud-room-note" data-i18n="room.voicePersistNote">Voice and audio settings stay active when switching.</p>
           </div>
-          <p id="voice-range-hint" class="roster-footer"></p>
-          <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
         </div>
       </details>
-      <div
-        id="connection-quality"
-        class="plaque connection-quality"
-        role="img"
-        data-quality="good"
-        aria-label="Connection quality"
-        data-i18n-aria-label="connection.signalBadgeInitialAria"
-        hidden
-      >
-        <span class="signal-bars" aria-hidden="true">
-          <span class="signal-bar signal-bar-1"></span>
-          <span class="signal-bar signal-bar-2"></span>
-          <span class="signal-bar signal-bar-3"></span>
-        </span>
-        <span id="connection-quality-tier" class="connection-quality-tier"></span>
-        <span id="connection-quality-rtt" class="connection-quality-rtt"></span>
-      </div>
       <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-label="Invite — copy link" data-i18n-aria-label="hud.inviteAria" title="Invite — copy link" data-i18n-title="hud.inviteAria">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
         <span id="hud-invite-label" data-i18n="hud.invite">Invite</span>
       </button>
       <div class="audio-quick-group" role="group" aria-label="Quick audio controls" data-i18n-aria-label="hud.quickAudioAria">
-        <button id="audio-toggle" type="button" class="plaque button-quiet" data-state="off" aria-pressed="false" title="Music" data-i18n-title="hud.music">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <span id="audio-label" data-i18n="hud.music">Music</span>
-        </button>
         <button id="voice-toggle" type="button" class="plaque button-quiet" data-state="on" aria-pressed="true" title="Voice" data-i18n-title="hud.voice">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-voice"/><path class="voice-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span id="voice-label" data-i18n="hud.voice">Voice</span>
@@ -409,38 +437,10 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           </div>
           <div id="settings-panel-general" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-general">
             <div id="settings-actions" class="settings-actions">
-              <button id="settings-room-toggle" type="button" class="button-quiet settings-item settings-narrow-action reflow-btn" aria-haspopup="true" aria-controls="hud-room-switcher">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-door"/></svg>
-                <span id="settings-room-label" data-i18n="room.switchSummary">Switch room</span>
-              </button>
-              <button id="settings-audio-toggle" type="button" class="button-quiet settings-item settings-narrow-action reflow-btn" data-state="off" aria-pressed="false" title="Music" data-i18n-title="hud.music">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                <span id="settings-audio-label" data-i18n="hud.music">Music</span>
-              </button>
-              <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle reflow-btn" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
-                <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
-              </button>
-              <button id="settings-desktop-alerts-toggle" type="button" class="button-quiet settings-item desktop-alerts-toggle reflow-btn" data-state="off" aria-pressed="false" title="Desktop alerts" data-i18n-title="hud.desktopAlerts">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="desktop-alerts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                <span id="settings-desktop-alerts-label" data-i18n="hud.desktopAlerts">Desktop alerts</span>
-              </button>
-              <p id="settings-desktop-alerts-status" class="audio-field-note settings-desktop-alerts-status" hidden></p>
-              <button id="settings-camera-toggle" type="button" class="button-quiet settings-item reflow-btn" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
-                <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
-              </button>
-              <button id="settings-photo-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
-                <span id="settings-photo-label" data-i18n="hud.photoMode">Photo</span>
-              </button>
+              <div class="settings-section-title" data-i18n="hud.settingsSectionWorkspace">Workspace</div>
               <button id="hud-locale-toggle" type="button" class="button-quiet locale-toggle settings-item reflow-btn" aria-label="Language EN / KO, switch between English and Korean" data-i18n-aria-label="hud.languageToggleAria">
                 <span class="settings-item-label" data-i18n="hud.language">Language</span>
                 <span class="locale-pills"><span class="locale-opt" data-lang="en">EN</span><span class="locale-sep" aria-hidden="true">/</span><span class="locale-opt" data-lang="ko">KO</span></span>
-              </button>
-              <button id="invite-copy" type="button" class="button-quiet settings-item settings-narrow-action reflow-btn" aria-label="Copy invite link" data-i18n-aria-label="hud.copyInviteAria">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
-                <span id="invite-label" data-i18n="hud.copyInvite">Copy invite</span>
               </button>
               <button id="shortcuts-toggle" type="button" class="button-quiet settings-item reflow-btn" data-state="on" aria-pressed="true" title="Keys" data-i18n-title="hud.shortcuts">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -450,6 +450,8 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
                 <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
               </button>
+              <div class="settings-divider" role="separator"></div>
+              <div class="settings-section-title" data-i18n="hud.settingsSectionHelpRecovery">Help &amp; recovery</div>
               <button id="settings-respawn" type="button" class="button-quiet settings-item reflow-btn" title="Return to the arrival bridge if stuck or lost" data-i18n-title="hud.respawnTitle">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-respawn"/></svg>
                 <span id="settings-respawn-label" data-i18n="hud.respawn">Respawn</span>
@@ -465,6 +467,22 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
             </div>
           </div>
           <div id="settings-panel-audio" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-audio" hidden>
+            <div class="settings-actions">
+              <button id="settings-audio-toggle" type="button" class="button-quiet settings-item reflow-btn" data-state="off" aria-pressed="false" title="Music" data-i18n-title="hud.music">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-music"/><path class="audio-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="settings-audio-label" data-i18n="hud.music">Music</span>
+              </button>
+              <button id="settings-quiet-toggle" type="button" class="button-quiet settings-item quiet-toggle reflow-btn" data-state="off" aria-pressed="false" title="Quiet mode" data-i18n-title="hud.quietMode">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
+                <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
+              </button>
+              <button id="settings-desktop-alerts-toggle" type="button" class="button-quiet settings-item desktop-alerts-toggle reflow-btn" data-state="off" aria-pressed="false" title="Desktop alerts" data-i18n-title="hud.desktopAlerts">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="desktop-alerts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="settings-desktop-alerts-label" data-i18n="hud.desktopAlerts">Desktop alerts</span>
+              </button>
+              <p id="settings-desktop-alerts-status" class="audio-field-note settings-desktop-alerts-status" hidden></p>
+            </div>
+            <div class="settings-divider" role="separator"></div>
             <div class="settings-mixer">
               <div class="settings-section-title" data-i18n="hud.audioMixer">Audio mixer</div>
               <div class="audio-field">
@@ -557,6 +575,16 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <div id="settings-panel-display" class="settings-tabpanel" role="tabpanel" aria-labelledby="settings-tab-display" hidden>
             <div id="camera-settings" class="settings-camera" role="group" aria-label="Camera controls" data-i18n-aria-label="hud.cameraGroupAria">
               <div class="settings-section-title" data-i18n="hud.camera">Camera</div>
+              <div class="settings-actions">
+                <button id="settings-camera-toggle" type="button" class="button-quiet settings-item reflow-btn" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
+                  <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>
+                </button>
+                <button id="settings-photo-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-pressed="false" aria-label="Enter photo mode (P)" data-i18n-aria-label="hud.photoModeAria" title="Enter photo mode (P)" data-i18n-title="hud.photoModeAria">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
+                  <span id="settings-photo-label" data-i18n="hud.photoMode">Photo</span>
+                </button>
+              </div>
               <div class="audio-field">
                 <div class="audio-field-head">
                   <label for="look-sensitivity" data-i18n="hud.lookSensitivity">Look sensitivity</label>

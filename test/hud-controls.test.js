@@ -1589,12 +1589,15 @@ test('top-bar Invite pill and solo-room empty-state markup IDs are present in in
     readFileSync(new URL('../src/style.css', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
-  assert.match(html, /<details id="presence-menu" class="plaque presence-card">/);
+  assert.match(
+    html,
+    /<details id="hud-room-switcher" class="plaque hud-room-switcher presence-card">/,
+  );
   assert.match(
     html,
     /<button id="hud-invite-btn"[^>]*data-i18n-aria-label="hud\.inviteAria"[^>]*>[\s\S]*?<use href="#icon-link"\/>[\s\S]*?<span id="hud-invite-label" data-i18n="hud\.invite">Invite<\/span>/,
   );
-  assert.match(html, /<button id="invite-copy"[^>]*data-i18n-aria-label="hud\.copyInviteAria"/);
+  assert.doesNotMatch(html, /<button[^>]*id="invite-copy"/);
   assert.match(
     html,
     /<div id="roster-solo-empty" class="roster-solo-empty" hidden>[\s\S]*?id="roster-solo-invite"[\s\S]*?id="roster-solo-map"/,
