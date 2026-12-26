@@ -988,11 +988,12 @@ input::placeholder {
 }
 .entry-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
 }
-.entry-actions:has(> :only-child[hidden]) {
+.entry-actions:not(:has(> :not([hidden]))) {
   display: none;
 }
 .entry-retry {
@@ -1006,6 +1007,31 @@ input::placeholder {
 }
 .entry-retry:hover:not(:disabled) {
   background: #ffca88;
+}
+.entry-diag-copy {
+  padding: 7px 12px;
+  border-radius: 5px;
+  border: 1px solid #6b5645;
+  background: #281c38;
+  color: #ebdef4;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.entry-diag-copy:hover:not(:disabled) {
+  background: #36264b;
+  border-color: #ffc17499;
+}
+.entry-webgl-guide {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #f4d3a2;
+}
+.entry-diag-status {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: #ffc174;
 }
 .entry-note {
   margin: 5px 0 0;

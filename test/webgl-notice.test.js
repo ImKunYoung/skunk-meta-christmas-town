@@ -265,3 +265,46 @@ test('index.html #webgl-notice uses region landmark with child message span and 
     /<button\b[^>]*id="webgl-reload"[^>]*type="button"[^>]*data-i18n="status\.webglReload"[^>]*>/,
   );
 });
+
+test('classifyStartupError marks WebGL startup errors with reload action, guidance, and diagnostics copy', async () => {
+  const { classifyStartupError } = await import('../src/diagnostics.js');
+
+  const webglByPhase = classifyStartupError(new Error('Context creation failed'), 'webgl');
+  assert.equal(webglByPhase.retryable, true);
+  assert.equal(webglByPhase.action, 'reload');
+  assert.equal(webglByPhase.statusKey, 'status.webglError');
+  assert.equal(webglByPhase.guideKey, 'status.webglGuide');
+  assert.equal(webglByPhase.showDiagnostics, true);
+
+  const webglByMessage = classifyStartupError(new Error('Error creating WebGL context'), 'load');
+  assert.equal(webglByMessage.retryable, true);
+  assert.equal(webglByMessage.action, 'reload');
+  assert.equal(webglByMessage.showDiagnostics, true);
+
+  const networkErr = classifyStartupError(new TypeError('Failed to fetch'), 'load');
+  assert.equal(networkErr.retryable, true);
+  assert.equal(networkErr.action, 'retry');
+  assert.equal(networkErr.statusKey, 'status.networkError');
+  assert.equal(networkErr.guideKey, null);
+  assert.equal(networkErr.showDiagnostics, false);
+
+  const decodeErr = classifyStartupError(new Error('DRACO wasm decode failed'), 'load');
+  assert.equal(decodeErr.retryable, true);
+  assert.equal(decodeErr.action, 'retry');
+  assert.equal(decodeErr.statusKey, 'status.decodeError');
+  assert.equal(decodeErr.showDiagnostics, false);
+});
+
+test('index.html exposes #entry-copy-diagnostics and #entry-webgl-guide for WebGL startup recovery', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<div\b[^>]*id="entry-actions"[^>]*class="entry-actions"[^>]*>/);
+  assert.match(
+    html,
+    /<button\b[^>]*id="entry-copy-diagnostics"[^>]*type="button"[^>]*data-i18n="arrival\.copyDiagnostics"[^>]*hidden[^>]*>/,
+  );
+  assert.match(
+    html,
+    /<p\b[^>]*id="entry-webgl-guide"[^>]*data-i18n="status\.webglGuide"[^>]*hidden[^>]*>/,
+  );
+  assert.match(html, /<p\b[^>]*id="entry-diag-status"[^>]*hidden[^>]*>/);
+});

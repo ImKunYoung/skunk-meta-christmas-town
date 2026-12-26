@@ -82,9 +82,12 @@
           >
             <div id="entry-progress-bar" class="entry-progress-bar"></div>
           </div>
-          <div class="entry-actions">
+          <div id="entry-actions" class="entry-actions">
             <button id="retry-load" type="button" class="entry-retry" data-i18n="arrival.retryLoad" hidden>Retry</button>
+            <button id="entry-copy-diagnostics" type="button" class="entry-diag-copy" data-i18n="arrival.copyDiagnostics" hidden>Copy diagnostics</button>
           </div>
+          <p id="entry-webgl-guide" class="entry-webgl-guide" data-i18n="status.webglGuide" hidden>Enable hardware acceleration in browser settings, update graphics drivers, or try a WebGL 2 browser, then reload.</p>
+          <p id="entry-diag-status" class="entry-diag-status" hidden></p>
           <p class="entry-note" id="entry-note" data-i18n="arrival.reconnectNote">Auto-reconnect preserves your place if your connection drops.</p>
         </div>
         <div id="room-panel" class="entry-room">

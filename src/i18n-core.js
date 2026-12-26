@@ -295,6 +295,11 @@ export const MESSAGES_EN_STARTUP = {
   'voice.permissionRestored': 'Microphone permission restored. Click Mic to speak.',
   'arrival.loadingProgressAria': 'City loading progress',
   'arrival.retryLoad': 'Retry',
+  'arrival.copyDiagnostics': 'Copy diagnostics',
+  'arrival.diagnosticsCopied': 'Diagnostics copied to clipboard.',
+  'arrival.diagnosticsCopyFailed': 'Could not copy diagnostics automatically.',
+  'status.webglGuide':
+    'Enable hardware acceleration in browser settings, update graphics drivers, or try a WebGL 2 browser, then reload.',
   'status.decodeError': 'Could not decode the city model. Check your connection and try again.',
   'status.networkError':
     'Could not download the city over the network. Check your connection and try again.',

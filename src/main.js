@@ -14,6 +14,13 @@ import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from '.
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { supportsAudioOutputSelection } from './audio-output.js';
 import { loadCameraSettings } from './camera-settings.js';
+import {
+  classifyStartupError,
+  copyTextToClipboard,
+  formatDiagnosticsSnapshot,
+  formatViewportString,
+  probeCanvasWebglInfo,
+} from './diagnostics.js';
 import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
 import { createHudPrewarmer } from './hud-prewarm.js';
@@ -50,6 +57,9 @@ const entryProgress = get('entry-progress');
 const entryProgressBar = get('entry-progress-bar');
 const entryProgressMeta = get('entry-progress-meta');
 const retryLoadButton = get('retry-load');
+const entryCopyDiagnosticsButton = get('entry-copy-diagnostics');
+const entryWebglGuide = get('entry-webgl-guide');
+const entryDiagStatus = get('entry-diag-status');
 const entryButton = get('join-button');
 const joinButtonLabel = get('join-button-label');
 const entryCopy = get('entry-copy');
@@ -409,6 +419,9 @@ const ROOM_POLL_RETRY_MS = 15_000;
 let entryStatusKey = 'status.loading';
 let hudSession = null;
 let joining = false;
+let retryLoadAction = 'retry';
+let lastStartupErrorCategory = null;
+let entryDiagStatusKey = null;
 
 function setEntryStatus(key) {
   entryStatusKey = key;
@@ -497,6 +510,14 @@ function applyLocale() {
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = t(entryStatusKey);
+  if (retryLoadButton) {
+    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
+    retryLoadButton.dataset.i18n = retryKey;
+    retryLoadButton.textContent = t(retryKey);
+  }
+  if (entryDiagStatus && entryDiagStatusKey && !entryDiagStatus.hidden) {
+    entryDiagStatus.textContent = t(entryDiagStatusKey);
+  }
   updateMotionButton();
   hudSession?.applyLocale?.();
   world?.refreshLocale?.();
@@ -1648,6 +1669,10 @@ function formatMegabytes(bytes) {
 function updateLoadProgress(progress) {
   entryStatus.classList.remove('is-error');
   retryLoadButton.hidden = true;
+  if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
+  if (entryWebglGuide) entryWebglGuide.hidden = true;
+  if (entryDiagStatus) entryDiagStatus.hidden = true;
+  entryDiagStatusKey = null;
   const showProgress = (pct, statusKey, metaText = `${pct}%`) => {
     setEntryStatus(statusKey);
     entryProgressMeta.textContent = metaText;
@@ -1680,31 +1705,24 @@ function updateLoadProgress(progress) {
   }
 }
 
-function classifyStartupError(error, phase) {
-  const detail = `${error?.name ?? ''} ${error?.message ?? ''}`.toLowerCase();
-  if (phase === 'webgl' || detail.includes('webgl')) {
-    return { retryable: false, statusKey: 'status.webglError' };
-  }
-  if (/draco|wasm|webassembly|decode/.test(detail)) {
-    return { retryable: true, statusKey: 'status.decodeError' };
-  }
-  if (
-    error instanceof TypeError ||
-    error instanceof ProgressEvent ||
-    /fetch|network|http|status|load|abort|timeout/.test(detail)
-  ) {
-    return { retryable: true, statusKey: 'status.networkError' };
-  }
-  return { retryable: true, statusKey: 'status.loadError' };
-}
-
 async function openDistrict() {
   if (loadingDistrict || worldLoaded) return;
   loadingDistrict = true;
   applyLocale();
   let pendingCity;
   let phase = 'webgl';
+  retryLoadAction = 'retry';
+  lastStartupErrorCategory = null;
+  entryDiagStatusKey = null;
+  retryLoadButton.dataset.i18n = 'arrival.retryLoad';
+  retryLoadButton.textContent = t('arrival.retryLoad');
   retryLoadButton.hidden = true;
+  if (entryCopyDiagnosticsButton) entryCopyDiagnosticsButton.hidden = true;
+  if (entryWebglGuide) entryWebglGuide.hidden = true;
+  if (entryDiagStatus) {
+    entryDiagStatus.textContent = '';
+    entryDiagStatus.hidden = true;
+  }
   entryButton.disabled = true;
   entryStatus.classList.remove('is-error');
   try {
@@ -1755,11 +1773,27 @@ async function openDistrict() {
     pendingCity?.dispose();
     console.error('Could not load the city:', error);
     const classified = classifyStartupError(error, phase);
+    retryLoadAction = classified.action ?? 'retry';
+    lastStartupErrorCategory = classified.errorCategory ?? null;
     entryProgress.hidden = true;
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
     setEntryStatus(classified.statusKey);
+    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
+    retryLoadButton.dataset.i18n = retryKey;
+    retryLoadButton.textContent = t(retryKey);
     retryLoadButton.hidden = !classified.retryable;
+    if (entryWebglGuide) {
+      if (classified.guideKey) {
+        entryWebglGuide.textContent = t(classified.guideKey);
+        entryWebglGuide.hidden = false;
+      } else {
+        entryWebglGuide.hidden = true;
+      }
+    }
+    if (entryCopyDiagnosticsButton) {
+      entryCopyDiagnosticsButton.hidden = !classified.showDiagnostics;
+    }
   } finally {
     loadingDistrict = false;
   }
@@ -1800,7 +1834,36 @@ roomSlugInput.addEventListener('keydown', (event) => {
 });
 
 retryLoadButton.addEventListener('click', () => {
+  if (retryLoadAction === 'reload') {
+    window.location.reload();
+    return;
+  }
   void openDistrict();
+});
+
+entryCopyDiagnosticsButton?.addEventListener('click', async () => {
+  const rendererInfo = world?.getRendererInfo?.() ?? probeCanvasWebglInfo(document);
+  const text = formatDiagnosticsSnapshot({
+    roomId: activeRoomId || DEFAULT_ROOM_ID,
+    connectionState: 'startup',
+    voiceStatus: 'off',
+    micPermission: voice?.permissionState ?? 'unknown',
+    graphicsTier: graphicsSettings?.preset ?? 'unknown',
+    bloom: Boolean(graphicsSettings?.bloom),
+    webgl2: rendererInfo.webgl2,
+    renderer: rendererInfo.renderer,
+    viewport: formatViewportString(window),
+    locale: getLocale(),
+    startupError: lastStartupErrorCategory ?? 'webgl',
+  });
+  const copied = await copyTextToClipboard(text, { doc: document, nav: navigator });
+  entryDiagStatusKey = copied ? 'arrival.diagnosticsCopied' : 'arrival.diagnosticsCopyFailed';
+  const statusText = t(entryDiagStatusKey);
+  if (entryDiagStatus) {
+    entryDiagStatus.textContent = statusText;
+    entryDiagStatus.hidden = false;
+  }
+  announcer.announcePolite(statusText);
 });
 
 registerDistrictKoUrl(districtKoUrl);
