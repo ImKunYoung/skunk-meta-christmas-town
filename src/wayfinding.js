@@ -4,8 +4,6 @@ import { restoreFocusBeforeHide } from './focus.js';
 import { getLocale, t } from './i18n-core.js';
 import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
 
-export { formatMinimapWaypointLabel, lerpAngle };
-
 export const WAYFINDING_MESSAGES = {
   en: {
     'follow.stop': 'Stop',

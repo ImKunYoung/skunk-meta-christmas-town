@@ -6,8 +6,6 @@ export { mountDistrictMapModal } from './district-map-modal.js';
 import {
   createBackgroundInertController,
   findAdjacentEntry,
-  getFocusableWithin,
-  isLiveRegionElement,
   reconcileChildren,
   resolveTablistNavigationIndex,
   syncTabElementState,
@@ -38,23 +36,6 @@ import {
   resolveJournalEmptyKey,
 } from './search.js';
 import { createSearchFieldController } from './search-field.js';
-
-export {
-  matchesEventSearch,
-  matchesSearchFields,
-  matchesSpotSearch,
-  matchesStationSearch,
-  matchesVisitorSearch,
-  normalizeSearchQuery,
-  resolveJournalEmptyKey,
-} from './search.js';
-export {
-  buildMapGeometry,
-  getFocusableWithin,
-  getTransitLabelLayout,
-  isLiveRegionElement,
-  renderBaseMapPaths,
-};
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');

@@ -4,8 +4,9 @@ import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { loadDistrict } from '../shared/navigation.js';
 import '../src/i18n.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { createHudOverlayManager } from '../src/hud-controls.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 
 const districtData = JSON.parse(

@@ -1,5 +1,5 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
-import { setRoomSlugErrorState } from './field-error.js';
+import { setFieldErrorState } from './field-error.js';
 import { t } from './i18n-core.js';
 import {
   closeRoomSocketGracefully,
@@ -78,7 +78,7 @@ export function createHudRoomSwitcherController({
     errorState = key || rawMessage ? { key, vars, rawMessage } : null;
     const errorTargetInput =
       promptTargetRoomId && passcodePromptInputEl ? passcodePromptInputEl : inputEl;
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: errorTargetInput,
       errorEl,
       message: resolveErrorMessage(errorState),
@@ -90,7 +90,7 @@ export function createHudRoomSwitcherController({
 
   function clearError() {
     if (passcodePromptInputEl && passcodePromptInputEl !== inputEl) {
-      setRoomSlugErrorState({
+      setFieldErrorState({
         input: passcodePromptInputEl,
         errorEl,
         message: null,
@@ -361,7 +361,7 @@ export function createHudRoomSwitcherController({
     if (errorState) {
       const errorTargetInput =
         promptTargetRoomId && passcodePromptInputEl ? passcodePromptInputEl : inputEl;
-      setRoomSlugErrorState({
+      setFieldErrorState({
         input: errorTargetInput,
         errorEl,
         message: resolveErrorMessage(errorState),

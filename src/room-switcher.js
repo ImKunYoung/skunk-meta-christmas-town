@@ -1,14 +1,5 @@
 import { findAdjacentEntry, reconcileChildren } from './focus.js';
 
-export { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
-export {
-  buildRoomWebSocketUrl,
-  closeRoomSocketGracefully,
-  deriveRoomOccupancySnapshot,
-  getRoomDotState,
-  openRoomWebSocket,
-} from './room-occupancy.js';
-
 export function createRoomChipReconciler({
   roomList,
   focusFallback = null,

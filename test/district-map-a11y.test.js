@@ -3,23 +3,9 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots } from '../shared/navigation.js';
 import { createAnnouncer } from '../src/announcer.js';
-import {
-  buildMapGeometry,
-  createDistrictMap,
-  getFocusableWithin,
-  getTransitLabelLayout,
-  isLiveRegionElement,
-  matchesEventSearch,
-  matchesSearchFields,
-  matchesSpotSearch,
-  matchesStationSearch,
-  matchesVisitorSearch,
-  normalizeSearchQuery,
-  resolveJournalEmptyKey,
-  resolveReturnFocusTarget,
-  wireTablist,
-} from '../src/district-map.js';
+import { createDistrictMap, resolveReturnFocusTarget, wireTablist } from '../src/district-map.js';
 import { DISTRICT_MAP_MODAL_HTML } from '../src/district-map-modal.js';
+import { getFocusableWithin, isLiveRegionElement } from '../src/focus.js';
 import { HUD_SHELL_HTML, HUD_SVG_SYMBOLS_HTML } from '../src/hud-shell.js';
 import {
   getLocale,
@@ -31,6 +17,16 @@ import {
   setLocale,
 } from '../src/i18n.js';
 import { districtOf } from '../src/journal.js';
+import { buildMapGeometry, getTransitLabelLayout } from '../src/map-geometry.js';
+import {
+  matchesEventSearch,
+  matchesSearchFields,
+  matchesSpotSearch,
+  matchesStationSearch,
+  matchesVisitorSearch,
+  normalizeSearchQuery,
+  resolveJournalEmptyKey,
+} from '../src/search.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +

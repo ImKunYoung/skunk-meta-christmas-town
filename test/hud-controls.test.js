@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { syncToggleButton } from '../src/audio-check-ui.js';
 import { getFocusableWithin } from '../src/focus.js';
 import {
   createHudOverlayManager,
@@ -12,7 +13,6 @@ import {
   isEditableTarget,
   releaseHudFocusOnClick,
   syncNavZoomButtons,
-  syncToggleButton,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
 import { createPhotoCountdown } from '../src/photo.js';

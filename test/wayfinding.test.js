@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { RUN_SPEED, resolveSlidingStep, WALK_SPEED } from '../shared/navigation.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { setLocale, t } from '../src/i18n.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 import { createMotionController } from '../src/motion.js';
+import { formatMinimapWaypointLabel, lerpAngle } from '../src/navigation-helpers.js';
 import {
   computeFollowStep,
   computeOffscreenIndicator,
@@ -14,8 +16,6 @@ import {
   FOLLOW_BLOCKED_PAUSE_MS,
   FOLLOW_RUN_THRESHOLD,
   FOLLOW_STOP_DIST,
-  formatMinimapWaypointLabel,
-  lerpAngle,
   WAYFINDING_MESSAGES,
 } from '../src/wayfinding.js';
 

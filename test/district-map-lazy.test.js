@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isIndexed } from '../shared/navigation.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 
 function createFakeElement(tag = 'div', id = '') {
   const attrs = new Map();

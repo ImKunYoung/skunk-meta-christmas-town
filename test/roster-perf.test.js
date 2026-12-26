@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { allTransitPlatforms, events, spots, transit } from '../shared/navigation.js';
 import { getPrivateVoiceZones } from '../shared/voice.js';
-import { buildMapGeometry, createDistrictMap } from '../src/district-map.js';
+import { createDistrictMap } from '../src/district-map.js';
 import { localizeRegion as realLocalizeRegion, t as realT, setLocale } from '../src/i18n.js';
+import { buildMapGeometry } from '../src/map-geometry.js';
 import {
   applyRosterFilterState,
   applySinglePeerPresenceUpdate,

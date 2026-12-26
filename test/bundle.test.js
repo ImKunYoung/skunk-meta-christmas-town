@@ -226,9 +226,10 @@ test('production build emits a pruned district JSON asset and excludes district.
     );
 
     // Main JS entry must stay under the post-split byte budget (excludes Three.js, district.json, post-entry i18n chunks, post-entry HUD session, room switcher, and deferred features).
+    // Removing obsolete re-exports allowed Rolldown to inline the small synchronous startup chunks (room-occupancy, nameplate, shared/voice) into index-*.js (~167.6 KB total vs ~168.1 KB across 4 chunks before).
     assert.ok(
-      Buffer.byteLength(indexJs, 'utf8') < 160_000,
-      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 160,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
+      Buffer.byteLength(indexJs, 'utf8') < 172_000,
+      `index bundle (${Buffer.byteLength(indexJs, 'utf8')} bytes) exceeds 172,000 B post-split budget; i18n-en-hud, Three.js, hud-session, room-switcher, or deferred modules may have merged back in`,
     );
     assert.ok(
       Buffer.byteLength(threeJs, 'utf8') > 400_000,
