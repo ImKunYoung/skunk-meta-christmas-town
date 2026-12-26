@@ -6,11 +6,14 @@ import { projectNameplate } from '../src/calavera.js';
 import { createCharacterSystem } from '../src/character.js';
 import {
   createBackgroundInertController,
+  createTablistController,
   findAdjacentEntry,
   isFocusableElement,
   isLiveRegionElement,
   reconcileChildren,
+  resolveTablistNavigationIndex,
   restoreFocusBeforeHide,
+  syncTabElementState,
   wireFocusTrap,
 } from '../src/focus.js';
 import {
@@ -1167,4 +1170,230 @@ test('createBackgroundInertController marks ancestor siblings inert while preser
   assert.equal(topbar.inert, false);
   assert.equal(world.inert, false);
   assert.equal(arrival.inert, false);
+});
+
+function createMockTabButtonForFocusTest(id) {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classes = new Set();
+  const focusCalls = [];
+  return {
+    id,
+    tabIndex: -1,
+    focusCalls,
+    classList: {
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) {
+            classes.delete(name);
+            return false;
+          }
+          classes.add(name);
+          return true;
+        }
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return Boolean(force);
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    },
+    setAttribute(name, value) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    focus(opts) {
+      focusCalls.push(opts ?? null);
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+    dispatch(type, overrides = {}) {
+      const event = {
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+        ...overrides,
+      };
+      for (const fn of [...(listeners.get(type) ?? [])]) {
+        fn(event);
+      }
+      return event;
+    },
+  };
+}
+
+test('resolveTablistNavigationIndex and syncTabElementState handle wrap-around, modifiers, and ARIA state', () => {
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 0, 3), 1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 2, 3), 0);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowLeft' }, 0, 3), 2);
+  assert.equal(resolveTablistNavigationIndex({ key: 'Home' }, 2, 3), 0);
+  assert.equal(resolveTablistNavigationIndex({ key: 'End' }, 0, 3), 2);
+  assert.equal(resolveTablistNavigationIndex({ key: 'Escape' }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', altKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', ctrlKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight', metaKey: true }, 0, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, -1, 3), -1);
+  assert.equal(resolveTablistNavigationIndex({ key: 'ArrowRight' }, 0, 0), -1);
+
+  const btn = createMockTabButtonForFocusTest('tab-a');
+  const panel = { hidden: true };
+  syncTabElementState(btn, true, { panel });
+  assert.equal(btn.classList.contains('is-active'), true);
+  assert.equal(btn.getAttribute('aria-selected'), 'true');
+  assert.equal(btn.getAttribute('tabindex'), '0');
+  assert.equal(btn.tabIndex, 0);
+  assert.equal(panel.hidden, false);
+
+  syncTabElementState(btn, false, { panel, toggleActiveClass: false });
+  assert.equal(btn.classList.contains('is-active'), true);
+  assert.equal(btn.getAttribute('aria-selected'), 'false');
+  assert.equal(btn.getAttribute('tabindex'), '-1');
+  assert.equal(btn.tabIndex, -1);
+  assert.equal(panel.hidden, true);
+});
+
+test('createTablistController manages click selection, keyboard wrap-around, modifier bypass, onSelect, and destroy', () => {
+  const btnA = createMockTabButtonForFocusTest('tab-a');
+  const btnB = createMockTabButtonForFocusTest('tab-b');
+  const btnC = createMockTabButtonForFocusTest('tab-c');
+  const panelA = { hidden: true };
+  const panelB = { hidden: false };
+  const panelC = { hidden: false };
+  const selections = [];
+
+  const controller = createTablistController({
+    tabs: [
+      { id: 'a', button: btnA, panel: panelA },
+      { id: 'b', button: btnB, panel: panelB },
+      { id: 'c', button: btnC, panel: panelC },
+    ],
+    initialTab: 'a',
+    onSelect: (tab, meta) => selections.push({ tab, ...meta }),
+    stopPropagation: true,
+  });
+
+  // Initial state applies silently (notify: false)
+  assert.equal(controller.getActiveTab(), 'a');
+  assert.equal(selections.length, 0);
+  assert.equal(btnA.classList.contains('is-active'), true);
+  assert.equal(btnA.getAttribute('aria-selected'), 'true');
+  assert.equal(btnA.getAttribute('tabindex'), '0');
+  assert.equal(btnA.tabIndex, 0);
+  assert.equal(panelA.hidden, false);
+  assert.equal(btnB.getAttribute('aria-selected'), 'false');
+  assert.equal(btnB.getAttribute('tabindex'), '-1');
+  assert.equal(btnB.tabIndex, -1);
+  assert.equal(panelB.hidden, true);
+
+  // Pointer click selects tab without focusing and reports viaKeyboard: false
+  btnB.dispatch('click', { detail: 1 });
+  assert.equal(controller.getActiveTab(), 'b');
+  assert.equal(btnB.focusCalls.length, 0);
+  assert.deepEqual(selections.at(-1), { tab: 'b', previousTab: 'a', viaKeyboard: false });
+
+  // Keyboard-activated click (detail === 0) reports viaKeyboard: true
+  btnC.dispatch('click', { detail: 0 });
+  assert.equal(controller.getActiveTab(), 'c');
+  assert.deepEqual(selections.at(-1), { tab: 'c', previousTab: 'b', viaKeyboard: true });
+
+  // ArrowRight wraps c -> a, focuses with preventScroll, prevents default, and stops propagation
+  const wrapRight = btnC.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(wrapRight.defaultPrevented, true);
+  assert.equal(wrapRight.propagationStopped, true);
+  assert.equal(controller.getActiveTab(), 'a');
+  assert.deepEqual(btnA.focusCalls.at(-1), { preventScroll: true });
+  assert.deepEqual(selections.at(-1), { tab: 'a', previousTab: 'c', viaKeyboard: true });
+
+  // ArrowLeft wraps a -> c
+  const wrapLeft = btnA.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(wrapLeft.defaultPrevented, true);
+  assert.equal(controller.getActiveTab(), 'c');
+  assert.deepEqual(btnC.focusCalls.at(-1), { preventScroll: true });
+
+  // Home -> a, End -> c
+  btnC.dispatch('keydown', { key: 'Home' });
+  assert.equal(controller.getActiveTab(), 'a');
+  btnA.dispatch('keydown', { key: 'End' });
+  assert.equal(controller.getActiveTab(), 'c');
+
+  // Modifier keys and unrelated keys are bypassed without preventing default
+  for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+    const modEvent = btnC.dispatch('keydown', { key: 'ArrowRight', ...mod });
+    assert.equal(modEvent.defaultPrevented, false);
+    assert.equal(modEvent.propagationStopped, false);
+    assert.equal(controller.getActiveTab(), 'c');
+  }
+  const escEvent = btnC.dispatch('keydown', { key: 'Escape' });
+  assert.equal(escEvent.defaultPrevented, false);
+  assert.equal(controller.getActiveTab(), 'c');
+
+  // Programmatic setActiveTab ignores unknown IDs and respects notify: false
+  const countBefore = selections.length;
+  assert.equal(controller.setActiveTab('nonexistent'), 'c');
+  assert.equal(controller.setActiveTab('b', { notify: false }), 'b');
+  assert.equal(selections.length, countBefore);
+  assert.equal(panelB.hidden, false);
+  assert.equal(panelC.hidden, true);
+
+  // destroy() removes all click and keydown listeners
+  controller.destroy();
+  assert.equal(btnA.listenerCount('click'), 0);
+  assert.equal(btnA.listenerCount('keydown'), 0);
+  btnA.dispatch('click', { detail: 1 });
+  assert.equal(controller.getActiveTab(), 'b');
+});
+
+test('createTablistController supports optional panels, requirePanel filtering, stopPropagation: false, and fallbackTab', () => {
+  const btnOne = createMockTabButtonForFocusTest('one');
+  const btnTwo = createMockTabButtonForFocusTest('two');
+  const panelOne = { hidden: true };
+
+  // Optional panels allowed by default (requirePanel: false)
+  const optionalCtrl = createTablistController({
+    tabs: [
+      { id: 'one', button: btnOne, panel: panelOne },
+      { id: 'two', button: btnTwo },
+    ],
+    initialTab: 'missing',
+    fallbackTab: 'two',
+  });
+  assert.equal(optionalCtrl.getActiveTab(), 'two');
+  assert.equal(panelOne.hidden, true);
+  assert.equal(btnTwo.getAttribute('aria-selected'), 'true');
+
+  const keyEvent = btnTwo.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(keyEvent.defaultPrevented, true);
+  assert.equal(keyEvent.propagationStopped, false);
+  assert.equal(optionalCtrl.getActiveTab(), 'one');
+  assert.equal(panelOne.hidden, false);
+  optionalCtrl.destroy();
+
+  // requirePanel: true drops entries lacking a panel
+  const strictCtrl = createTablistController({
+    tabs: [
+      { id: 'one', button: btnOne, panel: panelOne },
+      { id: 'two', button: btnTwo },
+    ],
+    initialTab: 'two',
+    requirePanel: true,
+  });
+  assert.equal(strictCtrl.getActiveTab(), 'one');
+  assert.equal(strictCtrl.setActiveTab('two'), 'one');
+  strictCtrl.destroy();
 });

@@ -1,3 +1,5 @@
+import { createTablistController } from './focus.js';
+
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
 export const CHAT_BUFFER_CHANNELS = Object.freeze(['room', 'nearby', 'dm']);
 export const CHAT_CHANNEL_BUFFER_LIMIT = 80;
@@ -190,62 +192,16 @@ export function formatUnreadBadgeCount(count) {
 
 export function createChatTabsController({ tabs = [], initialTab = 'all', onSelect = null } = {}) {
   const entries = tabs.filter((entry) => entry?.id && entry?.button);
-  const cleanupFns = [];
-  let activeId = entries.find((entry) => entry.id === initialTab)?.id ?? entries[0]?.id ?? 'all';
-
-  function applyState(nextId, { focus = false, notify = true, viaKeyboard = false } = {}) {
-    if (!entries.some((entry) => entry.id === nextId)) return activeId;
-    const previousTab = activeId;
-    activeId = nextId;
-    for (const entry of entries) {
-      const selected = entry.id === activeId;
-      entry.button.classList?.toggle('is-active', selected);
-      entry.button.setAttribute('aria-selected', String(selected));
-      entry.button.tabIndex = selected ? 0 : -1;
-      if (selected && focus) {
-        entry.button.focus?.({ preventScroll: true });
-      }
-    }
-    if (notify) {
-      onSelect?.(activeId, { previousTab, viaKeyboard });
-    }
-    return activeId;
-  }
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    const onClick = (event) => {
-      applyState(entry.id, { focus: false, notify: true, viaKeyboard: event?.detail === 0 });
-    };
-    const onKeyDown = (event) => {
-      if (entries.length === 0) return;
-      let targetIndex = -1;
-      if (event.key === 'ArrowRight') {
-        targetIndex = (index + 1) % entries.length;
-      } else if (event.key === 'ArrowLeft') {
-        targetIndex = (index - 1 + entries.length) % entries.length;
-      } else if (event.key === 'Home') {
-        targetIndex = 0;
-      } else if (event.key === 'End') {
-        targetIndex = entries.length - 1;
-      } else {
-        return;
-      }
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      applyState(entries[targetIndex].id, { focus: true, notify: true, viaKeyboard: true });
-    };
-    entry.button.addEventListener?.('click', onClick);
-    entry.button.addEventListener?.('keydown', onKeyDown);
-    cleanupFns.push(() => {
-      entry.button.removeEventListener?.('click', onClick);
-      entry.button.removeEventListener?.('keydown', onKeyDown);
-    });
-  }
-
-  applyState(activeId, { focus: false, notify: false });
+  const controller = createTablistController({
+    tabs: entries,
+    initialTab,
+    fallbackTab: 'all',
+    onSelect,
+    stopPropagation: true,
+  });
 
   function syncBadges(unreadCounts = {}, { getTabLabel = null, formatUnreadAria = null } = {}) {
+    const activeId = controller.getActiveTab();
     for (const entry of entries) {
       const isSelected = entry.id === activeId;
       const rawCount = entry.id === 'all' ? 0 : Number(unreadCounts[entry.id] ?? 0);
@@ -271,15 +227,9 @@ export function createChatTabsController({ tabs = [], initialTab = 'all', onSele
   }
 
   return {
-    getActiveTab() {
-      return activeId;
-    },
-    setActiveTab(id, options) {
-      return applyState(id, options);
-    },
+    getActiveTab: controller.getActiveTab,
+    setActiveTab: controller.setActiveTab,
     syncBadges,
-    destroy() {
-      for (const fn of cleanupFns.splice(0)) fn();
-    },
+    destroy: controller.destroy,
   };
 }

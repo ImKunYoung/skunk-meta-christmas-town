@@ -3,7 +3,7 @@ import {
   formatDiagnosticsSnapshot,
   sanitizeDiagnosticsSnapshot,
 } from './diagnostics.js';
-import { createBackgroundInertController } from './focus.js';
+import { createBackgroundInertController, createTablistController } from './focus.js';
 
 export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="help-modal" role="dialog" aria-modal="true" aria-labelledby="controls-help-title" hidden>
   <div id="controls-help-backdrop" class="help-modal-backdrop"></div>
@@ -354,7 +354,6 @@ export function createControlsHelpModal({
     touch: { btn: tabTouch, panel: panelTouch },
     diagnostics: { btn: tabDiagnostics, panel: panelDiagnostics },
   };
-  let activeTab = 'keyboard';
   let copyStatusKey = null;
 
   function refreshDiagnostics() {
@@ -377,20 +376,24 @@ export function createControlsHelpModal({
     return snapshot;
   }
 
+  const tablist = createTablistController({
+    tabs: HELP_TAB_ORDER.map((id) => ({
+      id,
+      button: tabMap[id].btn,
+      panel: tabMap[id].panel,
+    })),
+    initialTab: 'keyboard',
+    fallbackTab: 'keyboard',
+    onSelect(tab) {
+      if (tab === 'diagnostics') {
+        refreshDiagnostics();
+      }
+    },
+  });
+
   function setTab(tab) {
     const resolved = HELP_TAB_ORDER.includes(tab) ? tab : 'keyboard';
-    activeTab = resolved;
-    for (const id of HELP_TAB_ORDER) {
-      const entry = tabMap[id];
-      const active = id === resolved;
-      entry.btn?.classList.toggle('is-active', active);
-      entry.btn?.setAttribute('aria-selected', String(active));
-      if (entry.btn) entry.btn.tabIndex = active ? 0 : -1;
-      if (entry.panel) entry.panel.hidden = !active;
-    }
-    if (resolved === 'diagnostics') {
-      refreshDiagnostics();
-    }
+    return tablist.setActiveTab(resolved);
   }
 
   closeBtn.addEventListener('click', (event) => {
@@ -400,29 +403,6 @@ export function createControlsHelpModal({
   backdrop.addEventListener('click', () => {
     onClose('pointer');
   });
-  for (const id of HELP_TAB_ORDER) {
-    const tabBtn = tabMap[id].btn;
-    if (!tabBtn) continue;
-    tabBtn.addEventListener('click', () => setTab(id));
-    tabBtn.addEventListener('keydown', (event) => {
-      const currentIdx = HELP_TAB_ORDER.indexOf(id);
-      let nextIdx = -1;
-      if (event.key === 'ArrowRight') {
-        nextIdx = (currentIdx + 1) % HELP_TAB_ORDER.length;
-      } else if (event.key === 'ArrowLeft') {
-        nextIdx = (currentIdx + HELP_TAB_ORDER.length - 1) % HELP_TAB_ORDER.length;
-      } else if (event.key === 'Home') {
-        nextIdx = 0;
-      } else if (event.key === 'End') {
-        nextIdx = HELP_TAB_ORDER.length - 1;
-      }
-      if (nextIdx < 0) return;
-      event.preventDefault();
-      const nextTab = HELP_TAB_ORDER[nextIdx];
-      setTab(nextTab);
-      tabMap[nextTab].btn?.focus({ preventScroll: true });
-    });
-  }
   copyBtn?.addEventListener('click', async () => {
     const snapshot = refreshDiagnostics();
     const formatted = formatDiagnosticsSnapshot(snapshot);
@@ -446,7 +426,7 @@ export function createControlsHelpModal({
   return {
     modal,
     setTab,
-    getActiveTab: () => activeTab,
+    getActiveTab: () => tablist.getActiveTab(),
     refreshDiagnostics,
     open(tab) {
       copyStatusKey = null;
