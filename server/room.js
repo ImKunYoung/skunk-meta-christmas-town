@@ -96,6 +96,8 @@ const STATUS_INTERVAL = 400;
 const STATUS_BURST = 4;
 const QUIET_INTERVAL = 250;
 const QUIET_BURST = 4;
+const BLOCK_PEER_INTERVAL = 250;
+const BLOCK_PEER_BURST = 4;
 const RAISE_HAND_INTERVAL = 250;
 const RAISE_HAND_BURST = 4;
 const RING_GLOBAL_COOLDOWN_MS = 5_000;
@@ -113,6 +115,7 @@ const MAX_CONCURRENT_SCRYPT = 2;
 const PASSCODE_MAX_LENGTH = 64;
 const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
+const PEER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSE_EPSILON = 1e-4;
 const SIT_MOVE_TOLERANCE = 0.05;
 const MOVE_BACKLOG = 16 * 1024;
@@ -242,6 +245,10 @@ function decrement(map, key) {
   const next = (map.get(key) ?? 0) - 1;
   if (next > 0) map.set(key, next);
   else map.delete(key);
+}
+
+function isValidPeerId(value) {
+  return typeof value === 'string' && value.length === 36 && PEER_ID_RE.test(value);
 }
 
 function isPeerAvailableTo(targetPeer, senderId) {
@@ -1064,7 +1071,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           handRaised && Number.isFinite(record.handRaisedAt) ? record.handRaisedAt : null;
         if (Array.isArray(record.blockedIds)) {
           for (const blockedId of record.blockedIds) {
-            if (typeof blockedId === 'string' && blockedId && blockedId !== playerId) {
+            if (blockedIds.size >= MAX_BLOCKED_PEERS) break;
+            if (isValidPeerId(blockedId) && blockedId !== playerId) {
               blockedIds.add(blockedId);
             }
           }
@@ -1118,6 +1126,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           mic: createTokenBucket(MIC_BURST, MIC_INTERVAL, now),
           status: createTokenBucket(STATUS_BURST, STATUS_INTERVAL, now),
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
+          blockPeer: createTokenBucket(BLOCK_PEER_BURST, BLOCK_PEER_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
           chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
@@ -1891,24 +1900,23 @@ export function attachRoom(http, publicOrigin, options = {}) {
         }
       }
       if (message.type === 'block_peer' && typeof message.blocked === 'boolean') {
+        if (!consumeToken(peer.rateLimits.blockPeer)) return;
         const targetId = typeof message.targetId === 'string' ? message.targetId.trim() : '';
-        if (targetId && targetId !== peer.player.id) {
-          if (message.blocked) {
-            if (peer.blockedIds.has(targetId) || peer.blockedIds.size < MAX_BLOCKED_PEERS) {
-              peer.blockedIds.add(targetId);
-            }
-          } else {
-            peer.blockedIds.delete(targetId);
-          }
-          send(
-            socket,
-            JSON.stringify({
-              type: 'block_peer',
-              targetId,
-              blocked: peer.blockedIds.has(targetId),
-            }),
-          );
+        if (!isValidPeerId(targetId) || targetId === peer.player.id) return;
+        if (message.blocked) {
+          if (!peer.blockedIds.has(targetId) && peer.blockedIds.size >= MAX_BLOCKED_PEERS) return;
+          peer.blockedIds.add(targetId);
+        } else {
+          peer.blockedIds.delete(targetId);
         }
+        send(
+          socket,
+          JSON.stringify({
+            type: 'block_peer',
+            targetId,
+            blocked: peer.blockedIds.has(targetId),
+          }),
+        );
       }
       if (message.type === 'leave') {
         remove(socket, { explicitLeave: true });
