@@ -2167,8 +2167,177 @@ async function noStorage({ page, context }) {
   assert.equal(usage.cacheCount, 0, 'Cache Storage must stay empty');
 }
 
-async function districtTour({ includeExtras = true } = {}) {
-  const { port } = server;
+function assertNoUnexpectedErrors({ allowStoppedServerWsError = false } = {}) {
+  const unexpected = allowStoppedServerWsError
+    ? errors.filter((message) => !/WebSocket connection to .* failed/.test(message))
+    : errors;
+  assert.deepEqual(
+    unexpected,
+    [],
+    allowStoppedServerWsError
+      ? 'no browser errors besides the reconnect attempt against the stopped server'
+      : 'no browser console or page errors',
+  );
+}
+
+const NPC_PROMPT_RE = /^Talk to .+ \(.+\)$/;
+const HANGUL_RE = /[\u3131-\ud79d]/;
+
+async function interactWithLanternStreetNpc(page) {
+  const maxAttempts = 6;
+  const totalBudgetMs = 20_000;
+  const toastWaitMs = 2_500;
+  const deadline = Date.now() + totalBudgetMs;
+  let lastAttempt = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+
+    const promptWaitMs = Math.min(remainingMs, 8_000);
+    let initialPrompt;
+    try {
+      initialPrompt = await page
+        .waitForFunction(
+          () => {
+            const el = document.querySelector('#spot-action');
+            const span = el && !el.hidden && el.querySelector('span');
+            if (!span) return null;
+            const spanText = span.textContent?.trim() ?? '';
+            return /^Talk to .+ \(.+\)$/.test(spanText) ? { text: el.textContent, spanText } : null;
+          },
+          null,
+          { timeout: promptWaitMs, polling: 70 },
+        )
+        .then((handle) => handle.jsonValue());
+    } catch {
+      lastAttempt = { attempt, stage: 'wait-for-prompt', prompt: null, npcName: null };
+      break;
+    }
+
+    assert.match(
+      initialPrompt.spanText,
+      NPC_PROMPT_RE,
+      `expected the localized English NPC prompt in #spot-action, got ${initialPrompt.text}`,
+    );
+    assert.doesNotMatch(
+      initialPrompt.spanText,
+      HANGUL_RE,
+      `expected English NPC prompt text in the English locale, got ${initialPrompt.spanText}`,
+    );
+
+    // Confirm focus allows character shortcuts (src/hud-controls.js:L593-L600) and re-read
+    // the active NPC prompt immediately before pressing KeyE to minimize strolling-NPC drift.
+    const prePress = await page.evaluate(() => {
+      const world = document.querySelector('#world');
+      const hudTitle = document.querySelector('#hud-title');
+      const allowedFocus =
+        document.pointerLockElement === world ||
+        document.activeElement === world ||
+        document.activeElement === document.body ||
+        document.activeElement === hudTitle;
+      if (!allowedFocus && world && typeof world.focus === 'function') {
+        world.focus({ preventScroll: true });
+      }
+      const activeEl = document.activeElement;
+      const focusAllowsShortcuts =
+        document.pointerLockElement === world ||
+        activeEl === world ||
+        activeEl === document.body ||
+        activeEl === hudTitle;
+      const shortcutsToggle = document.querySelector('#shortcuts-toggle');
+      const shortcutsState = shortcutsToggle?.getAttribute('data-state') ?? 'on';
+      const photoMode = document.querySelector('#hud')?.dataset.photoMode === 'true';
+      const spotEl = document.querySelector('#spot-action');
+      const span = spotEl && !spotEl.hidden && spotEl.querySelector('span');
+      return {
+        focusAllowsShortcuts,
+        activeId: activeEl?.id ?? null,
+        activeTag: activeEl?.tagName ?? null,
+        shortcutsState,
+        photoMode,
+        prompt: span
+          ? { text: spotEl.textContent, spanText: span.textContent?.trim() ?? '' }
+          : null,
+      };
+    });
+
+    assert.equal(
+      prePress.focusAllowsShortcuts,
+      true,
+      `expected focus to allow character shortcuts before KeyE, got activeElement=${prePress.activeTag}#${prePress.activeId}`,
+    );
+    assert.equal(
+      prePress.shortcutsState,
+      'on',
+      `expected character shortcuts to be enabled before KeyE, got data-state=${prePress.shortcutsState}`,
+    );
+    assert.equal(prePress.photoMode, false, 'expected photo mode to be inactive before KeyE');
+
+    if (!prePress.prompt || !NPC_PROMPT_RE.test(prePress.prompt.spanText)) {
+      lastAttempt = {
+        attempt,
+        stage: 'prompt-drifted-before-key',
+        prompt: prePress.prompt,
+        npcName: null,
+      };
+      continue;
+    }
+
+    assert.doesNotMatch(
+      prePress.prompt.spanText,
+      HANGUL_RE,
+      `expected English NPC prompt text in the English locale, got ${prePress.prompt.spanText}`,
+    );
+
+    // The nearest NPC may be the stationary mariachi or a strolling neighbour.
+    const npcName = prePress.prompt.spanText.replace(/^Talk to /, '').replace(/ \(.*$/, '');
+    lastAttempt = { attempt, stage: 'key-pressed', prompt: prePress.prompt, npcName };
+
+    await page.keyboard.press('KeyE');
+
+    const waitMs = Math.min(toastWaitMs, Math.max(250, deadline - Date.now()));
+    try {
+      await page.waitForFunction(
+        (name) => {
+          const toast = document.querySelector('#event-toast');
+          return Boolean(toast && !toast.hidden && toast.textContent.includes(name));
+        },
+        npcName,
+        { timeout: waitMs, polling: 50 },
+      );
+      return prePress.prompt;
+    } catch {
+      // Strolling NPC may have left proximity or swapped right as KeyE fired; retry within budget.
+    }
+  }
+
+  const diagnostic = await page.evaluate(() => {
+    const spotEl = document.querySelector('#spot-action');
+    const toastEl = document.querySelector('#event-toast');
+    const activeEl = document.activeElement;
+    return {
+      spotAction: spotEl
+        ? {
+            hidden: spotEl.hidden,
+            text: spotEl.textContent,
+            spanText: spotEl.querySelector('span')?.textContent ?? null,
+          }
+        : null,
+      eventToast: toastEl ? { hidden: toastEl.hidden, text: toastEl.textContent } : null,
+      activeElement: activeEl ? `${activeEl.tagName}#${activeEl.id}` : null,
+      shortcutsState:
+        document.querySelector('#shortcuts-toggle')?.getAttribute('data-state') ?? null,
+    };
+  });
+  assert.fail(
+    `Lantern Street NPC interaction failed after ${lastAttempt?.attempt ?? 0} attempt(s) ` +
+      `(lastStage=${lastAttempt?.stage ?? 'none'}, lastNpc=${lastAttempt?.npcName ?? 'none'}, ` +
+      `lastPrompt=${JSON.stringify(lastAttempt?.prompt ?? null)}): ${JSON.stringify(diagnostic)}`,
+  );
+}
+
+async function multiplayerTour() {
   const a = await visit();
   const staticLangs = await a.page.evaluate(() => {
     const eyebrow = document.querySelector('.entry-eyebrow');
@@ -2409,7 +2578,7 @@ async function districtTour({ includeExtras = true } = {}) {
   assert.equal(rosterCheck.en.rowCount, 2);
   assert.equal(rosterCheck.en.selfName, 'Sol (you)');
   assert.equal(rosterCheck.en.locateText, 'Locate');
-  assert.deepEqual(errors, []);
+  assertNoUnexpectedErrors();
   console.log(
     'Multiplayer roster: verified 2 visitor rows, Luna mute/locate controls, and EN/KO locale refresh with zero page errors.',
   );
@@ -2649,10 +2818,17 @@ async function districtTour({ includeExtras = true } = {}) {
   );
   await noStorage(c);
   await c.context.close();
+  await a.context.close();
   console.log(
     'Leave button and abrupt browser closure both cleared the avatar; rejoins replayed the room chat history.',
   );
+  assertNoUnexpectedErrors();
+}
 
+async function districtWalkTour() {
+  const { port } = server;
+  const a = await visit();
+  await joinVisitor(a.page, { name: 'Sol', joinReadyTimeout: timeout, readyTimeout: timeout });
   await a.page.bringToFront();
   // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag
   // before walking on, since the toast auto-hides after 4.8 s of wall time.
@@ -2688,38 +2864,7 @@ async function districtTour({ includeExtras = true } = {}) {
   await runTo(a.page, 'ArrowUp', 'cy', 69.2);
   // In the English locale the NPC prompt and dialogue are fully localized to English,
   // while route names stay in Spanish with their own lang tag.
-  const npcPrompt = await a.page
-    .waitForFunction(
-      () => {
-        const el = document.querySelector('#spot-action');
-        const span = el && !el.hidden && el.querySelector('span');
-        return span ? { text: el.textContent, spanText: span.textContent } : null;
-      },
-      null,
-      { timeout },
-    )
-    .then((handle) => handle.jsonValue());
-  assert.match(
-    npcPrompt.spanText,
-    /^Talk to .+ \(.+\)$/,
-    `expected the localized English NPC prompt in #spot-action, got ${npcPrompt.text}`,
-  );
-  assert.doesNotMatch(
-    npcPrompt.spanText,
-    /[\u3131-\ud79d]/,
-    `expected English NPC prompt text in the English locale, got ${npcPrompt.spanText}`,
-  );
-  // The nearest NPC may be the stationary mariachi or a strolling neighbour.
-  const npcName = npcPrompt.spanText.replace(/^Talk to /, '').replace(/ \(.*$/, '');
-  await a.page.keyboard.press('KeyE');
-  await a.page.waitForFunction(
-    (name) => {
-      const toast = document.querySelector('#event-toast');
-      return toast && !toast.hidden && toast.textContent.includes(name);
-    },
-    npcName,
-    { timeout },
-  );
+  const npcPrompt = await interactWithLanternStreetNpc(a.page);
   console.log(
     `Localized lang tags verified: static lang="es", #route-name, #spot-action (${npcPrompt.spanText}), and #event-toast.`,
   );
@@ -2790,6 +2935,13 @@ async function districtTour({ includeExtras = true } = {}) {
   console.log(
     'Server restart on the same origin: one new visitor, empty chat and storage; no other browser errors.',
   );
+  // Reconnect attempts made while the server was deliberately stopped log a WS failure.
+  assertNoUnexpectedErrors({ allowStoppedServerWsError: true });
+}
+
+async function districtTour({ includeExtras = true } = {}) {
+  await multiplayerTour();
+  await districtWalkTour();
 
   if (includeExtras) {
     await mobileControls(true);
@@ -2799,11 +2951,7 @@ async function districtTour({ includeExtras = true } = {}) {
   }
 
   // Reconnect attempts made while the server was deliberately stopped log a WS failure.
-  assert.deepEqual(
-    errors.filter((message) => !/WebSocket connection to .* failed/.test(message)),
-    [],
-    'no browser errors besides the reconnect attempt against the stopped server',
-  );
+  assertNoUnexpectedErrors({ allowStoppedServerWsError: true });
 }
 
 try {
@@ -2831,6 +2979,10 @@ try {
   } else if (responsiveArg) {
     await responsiveHud(responsiveArg.split('=')[1] || 'all');
     assert.deepEqual(errors, []);
+  } else if (process.argv.includes('--tour-multiplayer')) {
+    await multiplayerTour();
+  } else if (process.argv.includes('--tour-district')) {
+    await districtWalkTour();
   } else if (process.argv.includes('--tour')) {
     await districtTour({ includeExtras: false });
   } else await districtTour();

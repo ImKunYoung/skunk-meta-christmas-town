@@ -43,6 +43,34 @@ test('coco.yml scopes workflow concurrency to PRs, isolates non-PR runs, and pre
   assert.doesNotMatch(verifyJob, /^\s+concurrency:/m);
   assert.doesNotMatch(browserTestsJob, /^\s+concurrency:/m);
 
+  assert.doesNotMatch(browserTestsJob, /^\s+- name:\s*browser-tour$/m);
+  const expectedBrowserMatrix = [
+    ['browser-multiplayer', 'node test/browser/browser.js --tour-multiplayer'],
+    ['browser-district', 'node test/browser/browser.js --tour-district'],
+    ['browser-touch', 'node test/browser/browser.js --touch'],
+    ['browser-responsive', 'node test/browser/browser.js --responsive'],
+    ['browser-contrast', 'node test/browser/browser.js --contrast'],
+    ['voice', 'node --test test/browser/voice.browser.test.js'],
+    ['reconnect', 'node --test test/browser/reconnect.browser.test.js'],
+  ];
+  for (const [name, command] of expectedBrowserMatrix) {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedCommand = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      browserTestsJob,
+      new RegExp(`- name: ${escapedName}\\n\\s+command: ${escapedCommand}`),
+      `Expected browser-tests matrix leg ${name} running ${command}`,
+    );
+  }
+  assert.match(
+    browserTestsJob,
+    /EVIDENCE_DIR: \$\{\{ runner\.temp \}\}\/artifacts-\$\{\{ matrix\.name \}\}/,
+  );
+  assert.match(
+    browserTestsJob,
+    /name: browser-failure-\$\{\{ matrix\.name \}\}-\$\{\{ github\.sha \}\}/,
+  );
+
   assert.match(ciGateJob, /needs:\n\s+- verify\n\s+- browser-tests/);
   assert.match(ciGateJob, /if: always\(\)/);
 

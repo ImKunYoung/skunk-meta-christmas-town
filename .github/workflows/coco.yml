@@ -86,8 +86,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: browser-tour
-            command: node test/browser/browser.js --tour
+          - name: browser-multiplayer
+            command: node test/browser/browser.js --tour-multiplayer
+          - name: browser-district
+            command: node test/browser/browser.js --tour-district
           - name: browser-touch
             command: node test/browser/browser.js --touch
           - name: browser-responsive
