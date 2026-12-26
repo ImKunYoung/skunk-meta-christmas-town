@@ -698,6 +698,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function getOccupantPreview() {
+      if (locked || passcodeHash) return [];
       const names = [];
       for (const peer of players.values()) {
         if (peer.player.quietMode) continue;
