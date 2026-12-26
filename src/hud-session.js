@@ -61,6 +61,7 @@ import {
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
+import { formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import { getFocusableWithin, reconcileChildren, wireFocusTrap } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
@@ -3365,6 +3366,38 @@ export function createHudSession(bridge) {
           isOpen: isControlsHelpOpen,
           onClose: (reason) => overlayManager.close('controls-help', { reason }),
           wireFocusTrap,
+          announcer,
+          t,
+          getDiagnostics: () => {
+            const graphics = getGraphicsSettings();
+            const rendererInfo = world?.getRendererInfo?.() ?? {
+              webgl2: false,
+              renderer: 'unknown',
+            };
+            const bannerPayload = connectionBannerController.isHidden()
+              ? null
+              : connectionBannerController.getPayload();
+            let connectionState = 'disconnected';
+            if (bannerPayload?.state) {
+              connectionState = bannerPayload.state;
+            } else if (socket?.readyState === WebSocket.OPEN) {
+              connectionState = 'connected';
+            } else if (socket?.readyState === WebSocket.CONNECTING) {
+              connectionState = 'connecting';
+            }
+            return {
+              roomId: getActiveRoomId() || 'main',
+              connectionState,
+              voiceStatus: micState,
+              micPermission: getVoice()?.permissionState ?? 'unknown',
+              graphicsTier: graphics?.preset ?? 'unknown',
+              bloom: Boolean(graphics?.bloom),
+              webgl2: rendererInfo.webgl2,
+              renderer: rendererInfo.renderer,
+              viewport: formatViewportString(window),
+              locale: getLocale(),
+            };
+          },
         });
         controlsHelpOverlay.element = controlsHelp.modal;
         if (getLocale() !== 'en') {
@@ -8257,6 +8290,7 @@ export function createHudSession(bridge) {
     }
     refreshHudLocationLocale();
     districtMap?.refreshLocale?.();
+    controlsHelp?.refreshDiagnostics?.();
     updateHudRoomBadge();
     onboardingChecklist.refreshLocale();
   }

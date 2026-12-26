@@ -1779,3 +1779,59 @@ test('all 12 chat emoji picker buttons have localized EN and KO aria-label keys 
     );
   }
 });
+
+test('diagnostics tab and WebGL startup recovery keys exist in EN and KO with clean localization', async () => {
+  const [
+    { MESSAGES_EN_STARTUP },
+    { MESSAGES_KO_STARTUP },
+    { MESSAGES_EN_HUD },
+    { MESSAGES_KO_HUD },
+  ] = await Promise.all([
+    import('../src/i18n-core.js'),
+    import('../src/i18n-ko-startup.js'),
+    import('../src/i18n-en-hud.js'),
+    import('../src/i18n-ko-hud.js'),
+  ]);
+
+  const startupKeys = [
+    'arrival.copyDiagnostics',
+    'arrival.diagnosticsCopied',
+    'arrival.diagnosticsCopyFailed',
+    'status.webglGuide',
+  ];
+  for (const key of startupKeys) {
+    assert.ok(MESSAGES_EN_STARTUP[key], `Missing EN startup key ${key}`);
+    assert.ok(MESSAGES_KO_STARTUP[key], `Missing KO startup key ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES_EN_STARTUP[key]), `Hangul leaked in EN startup key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_STARTUP[key]), `Expected Hangul in KO startup key ${key}`);
+  }
+
+  const hudKeys = [
+    'help.tabDiagnostics',
+    'help.diagnosticsSnapshotTitle',
+    'help.diagnosticsActionsTitle',
+    'help.diagnosticsGuideTitle',
+    'help.diagnosticsRoom',
+    'help.diagnosticsConnection',
+    'help.diagnosticsVoice',
+    'help.diagnosticsMicPermission',
+    'help.diagnosticsGraphics',
+    'help.diagnosticsRenderer',
+    'help.diagnosticsViewport',
+    'help.diagnosticsLocale',
+    'help.diagnosticsPrivacyNote',
+    'help.diagnosticsCopy',
+    'help.diagnosticsReload',
+    'help.diagnosticsCopied',
+    'help.diagnosticsCopyFailed',
+    'help.diagnosticsTipAudio',
+    'help.diagnosticsTipGraphics',
+    'help.diagnosticsTipConnection',
+  ];
+  for (const key of hudKeys) {
+    assert.ok(MESSAGES_EN_HUD[key], `Missing EN HUD key ${key}`);
+    assert.ok(MESSAGES_KO_HUD[key], `Missing KO HUD key ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN HUD key ${key}`);
+    assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO HUD key ${key}`);
+  }
+});
