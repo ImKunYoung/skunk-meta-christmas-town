@@ -256,11 +256,25 @@ export function createHudOverlayManager({
       entry.element &&
       typeof entry.element.addEventListener === 'function'
     ) {
+      let pointerReleasePending = false;
+      let pointerReleaseTimer = null;
+      const isPointerWorldRelease = (target) =>
+        pointerReleasePending && Boolean(canvas) && target === canvas;
+      const handleClickCapture = (event) => {
+        if (destroyed || !isOverlayOpen(entry) || !event || !(event.detail > 0)) return;
+        pointerReleasePending = true;
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+        pointerReleaseTimer = setTimeout(() => {
+          pointerReleasePending = false;
+          pointerReleaseTimer = null;
+        }, 0);
+      };
       const handleFocusOut = (event) => {
         if (destroyed || !isOverlayOpen(entry)) return;
         const nextTarget = event?.relatedTarget ?? null;
         if (nextTarget) {
           if (isContainedInOverlay(entry, nextTarget)) return;
+          if (isPointerWorldRelease(nextTarget)) return;
           close(id, { reason: 'focusout', restoreFocus: false });
           return;
         }
@@ -268,11 +282,17 @@ export function createHudOverlayManager({
           if (destroyed || !isOverlayOpen(entry)) return;
           const activeTarget = doc?.activeElement ?? null;
           if (isContainedInOverlay(entry, activeTarget)) return;
+          if (isPointerWorldRelease(activeTarget)) return;
           close(id, { reason: 'focusout', restoreFocus: false });
         });
       };
+      entry.element.addEventListener('click', handleClickCapture, true);
       entry.element.addEventListener('focusout', handleFocusOut);
-      cleanupFns.push(() => entry.element.removeEventListener('focusout', handleFocusOut));
+      cleanupFns.push(() => {
+        entry.element.removeEventListener('click', handleClickCapture, true);
+        entry.element.removeEventListener('focusout', handleFocusOut);
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+      });
     }
 
     return entry;

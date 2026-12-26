@@ -3818,6 +3818,57 @@ test('overlay manager auto-dismisses non-modal details popovers on focusout with
   assert.equal(audioSettings.open, true);
 });
 
+test('overlay manager keeps details popover open when a pointer click inside releases focus to the world canvas', async () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSettingsSummary = audioSettings.addChild(
+    createMockElement('summary', { interactive: true }),
+  );
+  const cameraToggle = audioSettings.addChild(
+    createMockElement('button', { id: 'settings-camera-toggle', interactive: true }),
+  );
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, audioSettings].some((root) => root.contains(target));
+    },
+  };
+  const closeReasons = [];
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSettingsSummary,
+    isDetails: true,
+    onClose: ({ reason }) => closeReasons.push(`audio:${reason}`),
+  });
+
+  // 1. Pointer click on a toggle inside Settings releases focus to #world; the popover must stay open
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  cameraToggle.focus();
+  audioSettings.dispatchEvent('click', { target: cameraToggle, detail: 1 });
+  canvas.focus();
+  audioSettings.dispatchEvent('focusout', { target: cameraToggle, relatedTarget: canvas });
+  assert.equal(audioSettings.open, true);
+  assert.deepEqual(closeReasons, []);
+
+  // 2. After the pointer click settles, keyboard focusout to #world still dismisses the popover
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  cameraToggle.focus();
+  canvas.focus();
+  audioSettings.dispatchEvent('focusout', { target: cameraToggle, relatedTarget: canvas });
+  assert.equal(audioSettings.open, false);
+  assert.deepEqual(closeReasons, ['audio:focusout']);
+
+  manager.destroy();
+});
+
 test('arrival marks #world inert on initial load and toggles arrival background inert across world entry and returnToLanding', () => {
   const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
