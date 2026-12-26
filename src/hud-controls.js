@@ -1,5 +1,57 @@
+import { isFocusableElement, restoreFocusBeforeHide } from './focus.js';
+
 const INTERACTIVE_SELECTOR =
   'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+const EDITABLE_TAG_NAMES = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable]';
+
+/**
+ * Returns true when the given node is an editable form control or contenteditable element,
+ * matching keyboard shortcut gating and HUD pointer-click focus retention semantics.
+ */
+export function isEditableTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  if (typeof HTMLElement !== 'undefined') {
+    return (
+      (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) ||
+      (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) ||
+      (typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement) ||
+      (target instanceof HTMLElement && Boolean(target.isContentEditable))
+    );
+  }
+  const tagName = String(target.tagName ?? '').toUpperCase();
+  return EDITABLE_TAG_NAMES.has(tagName) || Boolean(target.isContentEditable);
+}
+
+/**
+ * Releases HUD focus back to the world canvas after pointer clicks on non-editable HUD controls,
+ * while preserving focus when the click originated in or moved activeElement to an editable field,
+ * or when activated via keyboard (event.detail === 0).
+ */
+export function releaseHudFocusOnClick(
+  event,
+  { hud, doc = typeof document !== 'undefined' ? document : null, focusWorld = () => {} } = {},
+) {
+  if (!event || event.detail === 0) return false;
+  const target = event.target;
+  if (
+    target &&
+    (isEditableTarget(target) ||
+      (typeof target.closest === 'function' && Boolean(target.closest(EDITABLE_SELECTOR))))
+  ) {
+    return false;
+  }
+  const activeElement = doc?.activeElement ?? null;
+  if (!activeElement || isEditableTarget(activeElement)) return false;
+  if (typeof HTMLElement !== 'undefined' && !(activeElement instanceof HTMLElement)) {
+    return false;
+  }
+  if (containsTarget(hud, activeElement)) {
+    focusWorld();
+    return true;
+  }
+  return false;
+}
 
 function isNode(value) {
   return Boolean(value && typeof value.contains === 'function');
@@ -11,29 +63,6 @@ function containsTarget(container, target) {
 
 function getParentNode(node) {
   return node?.parentElement ?? node?.parent ?? null;
-}
-
-function isFocusableElement(target, doc) {
-  if (!target || typeof target.focus !== 'function') return false;
-  if (target.disabled || target.hidden || target.inert) return false;
-  if (target.isConnected === false) return false;
-  if (doc && typeof doc.contains === 'function' && !doc.contains(target)) return false;
-
-  let child = target;
-  let parent = getParentNode(target);
-  while (parent) {
-    if (parent.hidden || parent.inert) return false;
-    if (
-      String(parent.tagName ?? '').toUpperCase() === 'DETAILS' &&
-      !parent.open &&
-      String(child.tagName ?? '').toUpperCase() !== 'SUMMARY'
-    ) {
-      return false;
-    }
-    child = parent;
-    parent = getParentNode(parent);
-  }
-  return true;
 }
 
 function isInteractiveOutsideTarget(target, canvas) {
@@ -136,6 +165,14 @@ export function createHudOverlayManager({
     if (!entry || !isOverlayOpen(entry)) return false;
     const opener = entry.lastOpener;
     entry.lastOpener = null;
+    if (reason === 'programmatic' && restoreFocus !== false) {
+      restoreFocusBeforeHide(entry.element, {
+        doc,
+        candidates: [opener, entry.trigger, entry.fallbackTrigger],
+        fallback: focusWorld,
+        excludeSummary: entry.isDetails,
+      });
+    }
     if (entry.isDetails) {
       entry.element.open = false;
       entry.onClose?.({ reason });
@@ -393,6 +430,40 @@ export function createPhotoModeController({
 }
 
 /**
+ * Synchronizes navigation pad zoom button disabled states and transfers keyboard
+ * focus before disabling the currently active zoom button at zoom bounds.
+ */
+export function syncNavZoomButtons({
+  navZoomIn,
+  navZoomOut,
+  fallbackTarget = null,
+  atMinZoom = false,
+  atMaxZoom = false,
+  doc = typeof document !== 'undefined' ? document : null,
+}) {
+  if (navZoomIn && !atMinZoom) {
+    navZoomIn.disabled = false;
+  }
+  if (navZoomOut && !atMaxZoom) {
+    navZoomOut.disabled = false;
+  }
+  if (navZoomIn && atMinZoom) {
+    if (doc?.activeElement === navZoomIn) {
+      const target = navZoomOut && !atMaxZoom ? navZoomOut : fallbackTarget;
+      target?.focus({ preventScroll: true });
+    }
+    navZoomIn.disabled = true;
+  }
+  if (navZoomOut && atMaxZoom) {
+    if (doc?.activeElement === navZoomOut) {
+      const target = navZoomIn && !atMinZoom ? navZoomIn : fallbackTarget;
+      target?.focus({ preventScroll: true });
+    }
+    navZoomOut.disabled = true;
+  }
+}
+
+/**
  * Unified keyboard shortcut dispatcher for world navigation, interactions,
  * emotes, district map (M), microphone mute (V), Q action cycling, and Escape.
  */
@@ -425,6 +496,7 @@ export function createShortcutDispatcher({
   resetCameraPitch,
   handleLookKeyTap,
   onZoomCamera = () => {},
+  onZoomPhoto = null,
   characterWalkKeys,
   navigationKeys,
   addKey,
@@ -564,6 +636,14 @@ export function createShortcutDispatcher({
     if (isZoomIn || isZoomOut) {
       if (hasShortcutModifier(event) || overlayManager.hasOpenOverlay() || isHudFocused()) {
         return false;
+      }
+      if (isPhotoMode()) {
+        if (typeof onZoomPhoto !== 'function') {
+          return false;
+        }
+        event.preventDefault();
+        onZoomPhoto(isZoomIn ? 1 : -1);
+        return true;
       }
       event.preventDefault();
       onZoomCamera(isZoomIn ? -1 : 1);
@@ -716,6 +796,9 @@ export function createSettingsTabsController({ tabs = [], initialTab = null } = 
  */
 export function createSoloBannerController({
   element = null,
+  doc = typeof document !== 'undefined' ? document : null,
+  onRestoreFocus = null,
+  fallbackTargets = [],
   autoDismissMs = 12000,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -740,12 +823,19 @@ export function createSoloBannerController({
       timer = null;
       if (hovered || focused) return;
       dismissed = true;
-      if (element) element.hidden = true;
+      hideNow();
     }, autoDismissMs);
   }
 
   function hideNow() {
     cancelTimer();
+    if (element && !element.hidden) {
+      restoreFocusBeforeHide(element, {
+        doc,
+        candidates: fallbackTargets,
+        fallback: onRestoreFocus,
+      });
+    }
     if (element) element.hidden = true;
   }
 

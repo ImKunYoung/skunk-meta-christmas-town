@@ -8,6 +8,9 @@ import {
   createPhotoModeController,
   createShortcutDispatcher,
   createSoloBannerController,
+  isEditableTarget,
+  releaseHudFocusOnClick,
+  syncNavZoomButtons,
   syncToggleButton,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
@@ -2678,6 +2681,238 @@ test('createShortcutDispatcher handles keyboard zoom shortcuts and respects modi
   assert.deepEqual(zooms, []);
 });
 
+test('createShortcutDispatcher routes zoom keys to onZoomPhoto in Photo Mode and respects guards and fallback', () => {
+  const cameraZooms = [];
+  const photoZooms = [];
+  let photoMode = true;
+  let editable = false;
+  let hasOverlay = false;
+  let hudFocused = false;
+
+  const baseConfig = {
+    isInWorld: () => true,
+    isEditableTarget: () => editable,
+    hasShortcutModifier: (e) => Boolean(e.ctrlKey || e.altKey || e.metaKey),
+    canUseCharacterShortcuts: () => true,
+    isCharacterShortcutsEnabled: () => true,
+    isPhotoMode: () => photoMode,
+    overlayManager: {
+      handleEscape: () => false,
+      hasOpenOverlay: () => hasOverlay,
+    },
+    getActionCount: () => 0,
+    cycleAction: () => {},
+    emoteKeys: {},
+    sendEmote: () => {},
+    toggleMic: () => {},
+    hasActiveAction: () => false,
+    triggerInteraction: () => {},
+    openDistrictMap: () => {},
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    isControlsHelpOpen: () => false,
+    canOpenChatWithEnter: () => false,
+    openChat: () => {},
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    onZoomCamera: (dir) => cameraZooms.push(dir),
+    onZoomPhoto: (dir) => photoZooms.push(dir),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown']),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+    isHudFocused: () => hudFocused,
+  };
+
+  const dispatch = createShortcutDispatcher(baseConfig);
+
+  // Photo Mode zoom in routes to onZoomPhoto(1), never onZoomCamera
+  for (const evInit of [
+    { code: 'Equal', key: '=' },
+    { code: 'Equal', key: '+', shiftKey: true },
+    { code: 'NumpadAdd', key: '+' },
+    { code: 'BracketRight', key: '+' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected photo zoom-in for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(photoZooms, [1, 1, 1, 1]);
+  assert.deepEqual(cameraZooms, []);
+
+  // Photo Mode zoom out routes to onZoomPhoto(-1), never onZoomCamera
+  photoZooms.length = 0;
+  for (const evInit of [
+    { code: 'Minus', key: '-' },
+    { code: 'NumpadSubtract', key: '-' },
+    { code: 'Slash', key: '-' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected photo zoom-out for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(photoZooms, [-1, -1, -1]);
+  assert.deepEqual(cameraZooms, []);
+
+  // Modifier keys are never intercepted in Photo Mode
+  photoZooms.length = 0;
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    for (const evInit of [
+      { code: 'Equal', key: '+', shiftKey: true, ...mod },
+      { code: 'Minus', key: '-', ...mod },
+    ]) {
+      const ev = makeKeyEvent(evInit);
+      assert.equal(dispatch(ev), false);
+      assert.equal(ev.defaultPrevented, false);
+    }
+  }
+  assert.deepEqual(photoZooms, []);
+  assert.deepEqual(cameraZooms, []);
+
+  // Editable target (e.g. #photo-zoom range slider), open overlay, and focused HUD still guard Photo Mode zoom keys
+  editable = true;
+  const editEv = makeKeyEvent({ code: 'Equal', key: '+' });
+  assert.equal(dispatch(editEv), false);
+  assert.equal(editEv.defaultPrevented, false);
+  editable = false;
+
+  hasOverlay = true;
+  const overlayEv = makeKeyEvent({ code: 'Minus', key: '-' });
+  assert.equal(dispatch(overlayEv), false);
+  assert.equal(overlayEv.defaultPrevented, false);
+  hasOverlay = false;
+
+  hudFocused = true;
+  const hudEv = makeKeyEvent({ code: 'Equal', key: '=' });
+  assert.equal(dispatch(hudEv), false);
+  assert.equal(hudEv.defaultPrevented, false);
+  hudFocused = false;
+
+  assert.deepEqual(photoZooms, []);
+  assert.deepEqual(cameraZooms, []);
+
+  // Exiting Photo Mode restores routing to onZoomCamera
+  photoMode = false;
+  const worldIn = makeKeyEvent({ code: 'Equal', key: '+' });
+  assert.equal(dispatch(worldIn), true);
+  assert.deepEqual(cameraZooms, [-1]);
+  assert.deepEqual(photoZooms, []);
+
+  // Fallback safety: when onZoomPhoto is omitted during Photo Mode, return false without calling onZoomCamera
+  cameraZooms.length = 0;
+  photoMode = true;
+  const { onZoomPhoto: _omitted, ...configWithoutPhotoZoom } = baseConfig;
+  const dispatchNoPhotoZoom = createShortcutDispatcher(configWithoutPhotoZoom);
+  for (const evInit of [
+    { code: 'Equal', key: '+' },
+    { code: 'Minus', key: '-' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatchNoPhotoZoom(ev), false);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.deepEqual(cameraZooms, []);
+});
+
+test('syncNavZoomButtons transfers keyboard focus before disabling zoom buttons at limits', () => {
+  const focusEvents = [];
+  const doc = { activeElement: null };
+
+  function makeZoomButton(id) {
+    let disabled = false;
+    const btn = {
+      id,
+      get disabled() {
+        return disabled;
+      },
+      set disabled(val) {
+        if (val && doc.activeElement === btn) {
+          // Simulate browser dropping focus to body if disabled while focused
+          doc.activeElement = null;
+        }
+        disabled = Boolean(val);
+      },
+      focus(options) {
+        assert.equal(disabled, false, `Cannot focus ${id} while it is disabled`);
+        focusEvents.push({ id, options });
+        doc.activeElement = btn;
+      },
+    };
+    return btn;
+  }
+
+  const navZoomIn = makeZoomButton('nav-zoom-in');
+  const navZoomOut = makeZoomButton('nav-zoom-out');
+  const navRunToggle = makeZoomButton('nav-run-toggle');
+
+  // At min zoom while #nav-zoom-in has focus -> focus moves to #nav-zoom-out before disabling #nav-zoom-in
+  doc.activeElement = navZoomIn;
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: false,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, true);
+  assert.equal(navZoomOut.disabled, false);
+  assert.equal(doc.activeElement, navZoomOut);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-zoom-out', options: { preventScroll: true } });
+
+  // At max zoom while #nav-zoom-out has focus -> enables #nav-zoom-in first, then moves focus to #nav-zoom-in before disabling #nav-zoom-out
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: false,
+    atMaxZoom: true,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, false);
+  assert.equal(navZoomOut.disabled, true);
+  assert.equal(doc.activeElement, navZoomIn);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-zoom-in', options: { preventScroll: true } });
+
+  // When both zoom buttons are disabled at once -> falls back to #nav-run-toggle
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: true,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, true);
+  assert.equal(navZoomOut.disabled, true);
+  assert.equal(doc.activeElement, navRunToggle);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-run-toggle', options: { preventScroll: true } });
+
+  // When another control is focused, updating zoom button disabled states does not steal focus
+  const focusCountBefore = focusEvents.length;
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: false,
+    doc,
+  });
+  assert.equal(doc.activeElement, navRunToggle);
+  assert.equal(focusEvents.length, focusCountBefore);
+
+  // Verify src/hud-session.js wires syncNavZoomButtons and stepPhotoZoom
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /syncNavZoomButtons\(\{[\s\S]*?fallbackTarget:\s*navRunToggle,/);
+  assert.match(
+    hudSessionSrc,
+    /onZoomPhoto:\s*\(direction\)\s*=>\s*\{\s*stepPhotoZoom\(direction\);\s*\}/,
+  );
+});
+
 test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {
   const hudShellSrc = readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
@@ -2811,6 +3046,99 @@ test('chat-emoji-popover overlayManager integration handles focus entry, Escape 
   manager.destroy();
 });
 
+test('isEditableTarget matches input, textarea, select, and contenteditable elements', () => {
+  const input = createMockElement('input', { id: 'chat-input' });
+  const textarea = createMockElement('textarea', { id: 'notes' });
+  const select = createMockElement('select', { id: 'mic-mode' });
+  const contentEditable = createMockElement('div', { id: 'editor' });
+  contentEditable.isContentEditable = true;
+  const button = createMockElement('button', { id: 'chat-emoji-item', interactive: true });
+  const plainDiv = createMockElement('div', { id: 'hud' });
+
+  assert.equal(isEditableTarget(input), true);
+  assert.equal(isEditableTarget(textarea), true);
+  assert.equal(isEditableTarget(select), true);
+  assert.equal(isEditableTarget(contentEditable), true);
+  assert.equal(isEditableTarget(button), false);
+  assert.equal(isEditableTarget(plainDiv), false);
+  assert.equal(isEditableTarget(null), false);
+  assert.equal(isEditableTarget(undefined), false);
+});
+
+test('releaseHudFocusOnClick preserves focus on editable activeElement and releases non-editable HUD buttons to world', () => {
+  const hud = createMockElement('div', { id: 'hud' });
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const chatInput = hud.addChild(createMockElement('input', { id: 'chat-input' }));
+  const chatNotes = hud.addChild(createMockElement('textarea', { id: 'chat-notes' }));
+  const micSelect = hud.addChild(createMockElement('select', { id: 'mic-select' }));
+  const richField = hud.addChild(createMockElement('div', { id: 'rich-field' }));
+  richField.isContentEditable = true;
+  const emojiButton = hud.addChild(
+    createMockElement('button', { id: 'chat-emoji-item', interactive: true }),
+  );
+  const audioToggle = hud.addChild(
+    createMockElement('button', { id: 'audio-toggle', interactive: true }),
+  );
+  const outsideButton = createMockElement('button', { id: 'outside-btn', interactive: true });
+
+  const doc = { activeElement: null };
+  let focusWorldCalls = 0;
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    doc.activeElement = canvas;
+  };
+
+  // Pointer click on a helper button whose handler moved focus into an editable control keeps focus there.
+  for (const editable of [chatInput, chatNotes, micSelect, richField]) {
+    doc.activeElement = editable;
+    const released = releaseHudFocusOnClick(
+      { detail: 1, target: emojiButton },
+      { hud, doc, focusWorld },
+    );
+    assert.equal(released, false, `Must skip focusWorld() when activeElement is #${editable.id}`);
+    assert.equal(doc.activeElement, editable);
+    assert.equal(focusWorldCalls, 0);
+  }
+
+  // Pointer click on a non-editable HUD button leaves focus on that button, so focusWorld() is called.
+  doc.activeElement = audioToggle;
+  const releasedButton = releaseHudFocusOnClick(
+    { detail: 1, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedButton, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, canvas);
+
+  // Keyboard-activated click (detail === 0) on a HUD button never calls focusWorld().
+  doc.activeElement = audioToggle;
+  const releasedKeyboard = releaseHudFocusOnClick(
+    { detail: 0, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedKeyboard, false);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, audioToggle);
+
+  // Pointer click targeting an editable control directly never calls focusWorld().
+  doc.activeElement = audioToggle;
+  const releasedEditableTarget = releaseHudFocusOnClick(
+    { detail: 1, target: chatInput },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedEditableTarget, false);
+  assert.equal(focusWorldCalls, 1);
+
+  // Pointer click when activeElement is outside #hud does not call focusWorld().
+  doc.activeElement = outsideButton;
+  const releasedOutside = releaseHudFocusOnClick(
+    { detail: 1, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedOutside, false);
+  assert.equal(focusWorldCalls, 1);
+});
+
 test('overlay manager calls releaseLook on pointer dismissal and canvas pointerdown guards open overlays', () => {
   const canvas = createMockElement('canvas', { id: 'world' });
   const audioSettings = createMockElement('details', { id: 'audio-settings' });
@@ -2876,4 +3204,179 @@ test('overlay manager calls releaseLook on pointer dismissal and canvas pointerd
   assert.match(guardBlock, /isControlsHelpOpen\(\)/);
   assert.match(guardBlock, /districtMap\?\.isOpen\(\)/);
   assert.match(guardBlock, /pendingMapOpen !== null/);
+});
+
+test('overlayManager programmatic close guards contained focus before collapsing details and preserves outside focus', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
+  const roomSummary = roomSwitcher.addChild(
+    createMockElement('summary', { id: 'hud-room-trigger', interactive: true }),
+  );
+  const popover = roomSwitcher.addChild(createMockElement('div', { id: 'hud-room-popover' }));
+  const roomChip = popover.addChild(
+    createMockElement('button', { id: 'room-chip-plaza', interactive: true }),
+  );
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(
+    createMockElement('summary', { id: 'audio-settings-summary', interactive: true }),
+  );
+  const micToggle = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const order = [];
+  const origSummaryFocus = roomSummary.focus;
+  roomSummary.focus = (opts) => {
+    order.push(`focus-summary:open=${roomSwitcher.open}`);
+    origSummaryFocus(opts);
+  };
+
+  let hiddenSummaryViaCss = false;
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    defaultView: {
+      getComputedStyle: (node) => ({
+        display: hiddenSummaryViaCss && node === roomSummary ? 'none' : 'block',
+        visibility: 'visible',
+      }),
+    },
+    contains(target) {
+      return [canvas, roomSwitcher, audioSettings, micToggle].some((root) => root.contains(target));
+    },
+  };
+
+  let focusWorldCount = 0;
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      order.push(`focus-world:open=${roomSwitcher.open}`);
+      canvas.focus();
+    },
+  });
+
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    fallbackTrigger: audioSummary,
+    isDetails: true,
+    onClose: () => {
+      order.push(`onClose:open=${roomSwitcher.open}`);
+    },
+  });
+
+  // 1. Focus on room chip inside open popover -> programmatic close focuses #hud-room-trigger BEFORE open=false
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, roomSummary);
+  assert.deepEqual(order, ['focus-summary:open=true', 'onClose:open=false']);
+
+  // 2. Focus moved outside #hud-room-switcher before async switch completes -> does NOT steal focus
+  order.length = 0;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  micToggle.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, micToggle);
+  assert.deepEqual(order, ['onClose:open=false']);
+
+  // 3. Narrow viewport where #hud-room-trigger is display:none -> falls back to audioSettingsSummary
+  hiddenSummaryViaCss = true;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, audioSummary);
+
+  // 4. Both trigger and fallback unavailable -> falls back to focusWorld()
+  audioSummary.hidden = true;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(focusWorldCount, 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // 5. Explicit restoreFocus: false continues to skip focus restoration
+  audioSummary.hidden = false;
+  hiddenSummaryViaCss = false;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(
+    manager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+    true,
+  );
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, roomChip);
+
+  manager.destroy();
+});
+
+test('createSoloBannerController restores focus to #world before hiding on dismiss or syncPresence when focused inside', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const banner = createMockElement('aside', { id: 'solo-welcome-banner' });
+  banner.hidden = true;
+  const dismissBtn = banner.addChild(
+    createMockElement('button', { id: 'solo-welcome-dismiss', interactive: true }),
+  );
+  const outsideBtn = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, banner, outsideBtn].some((root) => root.contains(target));
+    },
+  };
+
+  const restoreLog = [];
+  const ctrl = createSoloBannerController({
+    element: banner,
+    doc,
+    onRestoreFocus: () => {
+      restoreLog.push(`restore:bannerHidden=${banner.hidden}`);
+      canvas.focus();
+    },
+    autoDismissMs: 0,
+  });
+
+  // 1. Keyboard dismiss while focus is on #solo-welcome-dismiss -> focuses #world BEFORE banner.hidden = true
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  assert.equal(banner.hidden, false);
+  dismissBtn.focus();
+  ctrl.dismiss();
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, canvas);
+  assert.deepEqual(restoreLog, ['restore:bannerHidden=false']);
+
+  // 2. syncPresence(1) while focus is inside banner -> moves focus to #world before hiding
+  restoreLog.length = 0;
+  ctrl.reset();
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  dismissBtn.focus();
+  ctrl.syncPresence(1);
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, canvas);
+  assert.deepEqual(restoreLog, ['restore:bannerHidden=false']);
+
+  // 3. syncPresence(1) while focus is outside banner -> does NOT steal focus
+  restoreLog.length = 0;
+  ctrl.reset();
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  outsideBtn.focus();
+  ctrl.syncPresence(1);
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, outsideBtn);
+  assert.deepEqual(restoreLog, []);
+
+  ctrl.destroy();
 });

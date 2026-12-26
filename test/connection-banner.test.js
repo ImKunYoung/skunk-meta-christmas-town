@@ -222,3 +222,65 @@ test('hiding #connection-banner or #connection-actions moves focus from inside t
   assert.equal(h.docState.activeElement, h.worldEl);
   assert.equal(h.hudTitleEl.focusCalls.length, prevHudFocusCalls);
 });
+
+test('degraded state shows non-blocking polite warning, clears on recovery, and yields to disconnect banners', () => {
+  const h = createHarness();
+
+  const shown = h.controller.show(
+    'degraded',
+    'Poor connection — some outgoing voice audio is being dropped.',
+  );
+  assert.equal(shown, true);
+  assert.equal(h.bannerEl.hidden, false);
+  assert.equal(h.bannerEl.dataset.state, 'degraded');
+  assert.equal(h.controller.getState(), 'degraded');
+  assert.equal(h.actionsEl.hidden, true, 'degraded warning must be non-blocking without actions');
+
+  h.flushFrames();
+  assert.equal(
+    h.politeEl.textContent,
+    'Poor connection — some outgoing voice audio is being dropped.',
+  );
+  assert.equal(
+    h.assertiveEl.textContent,
+    '',
+    'degraded warning must not use assertive live region',
+  );
+
+  // Recovery clears the degraded banner
+  assert.equal(h.controller.hideIfState('degraded'), true);
+  assert.equal(h.bannerEl.hidden, true);
+  assert.equal(h.controller.getState(), null);
+
+  // Degraded yields immediately to reconnecting, and cannot overwrite it
+  h.controller.show('degraded', 'Poor connection — some outgoing voice audio is being dropped.');
+  h.controller.show('reconnecting', 'Connection lost. Reconnecting (attempt 1 of 3)…', {
+    showActions: true,
+    retryDisabled: false,
+  });
+  assert.equal(h.bannerEl.dataset.state, 'reconnecting');
+  assert.equal(h.actionsEl.hidden, false);
+
+  const blocked = h.controller.show(
+    'degraded',
+    'Poor connection — some outgoing voice audio is being dropped.',
+  );
+  assert.equal(blocked, false, 'degraded must not overwrite reconnecting banner');
+  assert.equal(h.bannerEl.dataset.state, 'reconnecting');
+  assert.equal(
+    h.controller.hideIfState('degraded'),
+    false,
+    'degraded recovery must not hide reconnecting banner',
+  );
+  assert.equal(h.bannerEl.hidden, false);
+
+  // Offline also takes priority over degraded
+  h.controller.show('offline', 'Unable to reconnect to the district.', {
+    showActions: true,
+    retryDisabled: false,
+  });
+  assert.equal(h.controller.show('degraded', 'Audio drops'), false);
+  assert.equal(h.bannerEl.dataset.state, 'offline');
+  h.flushFrames();
+  assert.equal(h.assertiveEl.textContent, 'Unable to reconnect to the district.');
+});

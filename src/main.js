@@ -1195,21 +1195,19 @@ function requestMicToggle() {
   }
 }
 
+function rebindExistingVoice() {
+  const activeSocket = hudSession?.getSocket();
+  if (activeSocket) voice.rebind(activeSocket);
+  return voice;
+}
+
 function initVoiceForConnection(connection, { prejoin = false } = {}) {
-  if (voice) {
-    const activeSocket = hudSession?.getSocket();
-    if (activeSocket) voice.rebind(activeSocket);
-    return Promise.resolve(voice);
-  }
+  if (voice) return Promise.resolve(rebindExistingVoice());
   if (voiceInitPromise) return voiceInitPromise;
   const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
     .then(([{ createVoice }]) => {
       if (voiceInitPromise !== initPromise) return null;
-      if (voice) {
-        const activeSocket = hudSession?.getSocket();
-        if (activeSocket) voice.rebind(activeSocket);
-        return voice;
-      }
+      if (voice) return rebindExistingVoice();
       const activeSocket = hudSession?.getSocket() ?? connection;
       const hasSelf = Boolean(hudSession?.hasSelf());
       if (!activeSocket && !hasSelf && !prejoin) {
@@ -1227,6 +1225,9 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
         },
         onMutedSpeech({ mode }) {
           hudSession?.showMutedSpeechWarning(mode);
+        },
+        onBackpressure(v) {
+          hudSession?.onVoiceDrop(v);
         },
         onInputLevel: renderMicLevel,
         onTestStateChange(state, message = '', messageKey = null) {

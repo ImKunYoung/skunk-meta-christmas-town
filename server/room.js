@@ -75,6 +75,8 @@ const RING_TARGET_COOLDOWN_MS = 15_000;
 const MAX_RING_TARGET_TRACKED = 64;
 const TYPING_INTERVAL = 400;
 const TYPING_BURST = 4;
+const PING_INTERVAL = 2_000;
+const PING_BURST = 3;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const SIT_MOVE_TOLERANCE = 0.05;
@@ -811,6 +813,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
+          ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
@@ -1596,6 +1599,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusText: peer.player.statusText,
           statusEmoji: peer.player.statusEmoji,
         });
+      }
+      if (message.type === 'ping') {
+        if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
+        if (!consumeToken(peer.rateLimits.ping)) return;
+        send(socket, JSON.stringify({ type: 'pong', ts: message.ts }));
       }
     }
 

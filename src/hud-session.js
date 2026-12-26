@@ -54,6 +54,7 @@ import {
   updateMentionActiveOption,
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
+import { createRttProbe } from './connection-quality.js';
 import { setFieldErrorState } from './field-error.js';
 import { getFocusableWithin, reconcileChildren, wireFocusTrap } from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
@@ -64,6 +65,9 @@ import {
   createSettingsTabsController,
   createShortcutDispatcher,
   createSoloBannerController,
+  isEditableTarget,
+  releaseHudFocusOnClick,
+  syncNavZoomButtons,
 } from './hud-controls.js';
 import {
   getLocale,
@@ -88,7 +92,13 @@ import { createLookController } from './look.js';
 import { buildMapGeometry, renderBaseMapPaths } from './map-geometry.js';
 import { buildPromptRenderKey } from './minimap.js';
 import { executeTickStep } from './motion.js';
-import { formatPhotoZoom, fovToPhotoZoom, photoZoomToFov } from './photo-zoom.js';
+import {
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
+  PHOTO_ZOOM_STEP,
+  photoZoomToFov,
+} from './photo-zoom.js';
 import {
   createAfkTracker,
   PRESENCE_ANNOUNCE_DEDUPE_KEY,
@@ -719,6 +729,9 @@ export function createHudSession(bridge) {
   const connectionActions = get('connection-actions');
   const retryConnectButton = get('retry-connect');
   const returnArrivalButton = get('return-arrival');
+  const connectionQuality = get('connection-quality');
+  const connectionQualityTier = get('connection-quality-tier');
+  const connectionQualityRtt = get('connection-quality-rtt');
   const spotCycle = get('spot-cycle');
   const transitEta = get('transit-eta');
 
@@ -1018,14 +1031,7 @@ export function createHudSession(bridge) {
   }
 
   hud.addEventListener('click', (event) => {
-    if (event.detail === 0) return;
-    const target = event.target;
-    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) {
-      return;
-    }
-    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
-      focusWorld();
-    }
+    releaseHudFocusOnClick(event, { hud, doc: document, focusWorld });
   });
 
   function clearChatStatus() {
@@ -1279,8 +1285,7 @@ export function createHudSession(bridge) {
               reconnect.handleDisconnect();
             }
           },
-          onClosePopover: () =>
-            overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+          onClosePopover: () => overlayManager.close('room-switcher', { reason: 'programmatic' }),
           onPromoteSocket: promoteRoomSocket,
           onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
           onShowToast: showToast,
@@ -1319,15 +1324,6 @@ export function createHudSession(bridge) {
   }
 
   let characterShortcutsEnabled = loadCharacterShortcutsPref();
-
-  function isEditableTarget(target) {
-    return (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    );
-  }
 
   function canUseCharacterShortcuts(event) {
     if (overlayManager.hasOpenOverlay()) return false;
@@ -1936,12 +1932,14 @@ export function createHudSession(bridge) {
     const zoomDistance = world?.cameraZoomDistance ?? 0;
     const atMinZoom = !isThird;
     const atMaxZoom = isThird && zoomDistance >= MAX_CAMERA_ZOOM_DISTANCE - 1e-6;
-    if (navZoomIn) {
-      navZoomIn.disabled = atMinZoom;
-    }
-    if (navZoomOut) {
-      navZoomOut.disabled = atMaxZoom;
-    }
+    syncNavZoomButtons({
+      navZoomIn,
+      navZoomOut,
+      fallbackTarget: navRunToggle,
+      atMinZoom,
+      atMaxZoom,
+      doc: document,
+    });
   }
 
   function stepWorldZoom(direction) {
@@ -1969,6 +1967,19 @@ export function createHudSession(bridge) {
     if (photoZoomValue) {
       photoZoomValue.textContent = label;
     }
+  }
+
+  function stepPhotoZoom(direction) {
+    if (!self || !photoMode || (direction !== -1 && direction !== 1)) return null;
+    const nextZoom = clampPhotoZoom(
+      Math.round((fovToPhotoZoom(photoZoomFov) + direction * PHOTO_ZOOM_STEP) * 100) / 100,
+    );
+    const targetFov = photoZoomToFov(nextZoom);
+    const nextFov = world ? world.setPhotoFov(targetFov) : targetFov;
+    syncPhotoZoomUI(nextFov);
+    const label = formatPhotoZoom(fovToPhotoZoom(nextFov));
+    announcer.announcePolite(`${t('photo.zoom')} ${label}`, { dedupeKey: 'photo-zoom' });
+    return nextFov;
   }
 
   function updatePhotoUI() {
@@ -3143,6 +3154,8 @@ export function createHudSession(bridge) {
 
   const soloBannerController = createSoloBannerController({
     element: soloWelcomeBanner,
+    doc: document,
+    onRestoreFocus: focusWorld,
   });
 
   overlayManager.register('presence', {
@@ -3398,6 +3411,7 @@ export function createHudSession(bridge) {
             }
           },
           onPlaceUpdate: updatePlace,
+          focusWorld,
         });
         return wayfinding;
       }),
@@ -5542,7 +5556,7 @@ export function createHudSession(bridge) {
   function showConnectionBanner(
     state,
     { key = null, vars = null } = {},
-    { showActions = true, retryDisabled = false, autoDismissMs = 0 } = {},
+    { showActions = state !== 'degraded', retryDisabled = false, autoDismissMs = 0 } = {},
   ) {
     const payload = { state, key, vars };
     const message = resolveConnectionBannerMessage(payload);
@@ -5552,6 +5566,52 @@ export function createHudSession(bridge) {
       autoDismissMs,
       payload,
     });
+  }
+
+  const SIGNAL_TIER_KEYS = {
+    good: 'connection.signalGood',
+    fair: 'connection.signalFair',
+    poor: 'connection.signalPoor',
+  };
+
+  let latestRttSample = { rttMs: null, quality: null };
+
+  function renderConnectionQuality() {
+    if (!connectionQuality) return;
+    const { rttMs, quality } = latestRttSample;
+    if (rttMs === null || !quality || !self) {
+      connectionQuality.hidden = true;
+      return;
+    }
+    const tierLabel = t(SIGNAL_TIER_KEYS[quality] ?? SIGNAL_TIER_KEYS.good);
+    const badgeAria = t('connection.signalBadgeAria', { tier: tierLabel, rtt: rttMs });
+    connectionQuality.dataset.quality = quality;
+    connectionQuality.setAttribute('aria-label', badgeAria);
+    connectionQuality.title = badgeAria;
+    if (connectionQualityTier) connectionQualityTier.textContent = tierLabel;
+    if (connectionQualityRtt) connectionQualityRtt.textContent = `${rttMs} ms`;
+    connectionQuality.hidden = false;
+  }
+
+  const rttProbe = createRttProbe({
+    sendPing(ts) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'ping', ts }));
+      }
+    },
+    onSample({ rttMs, quality }) {
+      latestRttSample = { rttMs, quality };
+      renderConnectionQuality();
+    },
+  });
+
+  function handleVoiceBackpressure({ degraded } = {}) {
+    if (degraded) {
+      if (!self || socket?.readyState !== WebSocket.OPEN) return;
+      showConnectionBanner('degraded', { key: 'connection.voiceDegraded' }, { showActions: false });
+    } else {
+      connectionBannerController.hideIfState('degraded');
+    }
   }
 
   function resetSessionState({ preserveCameraMode = false } = {}) {
@@ -5739,7 +5799,7 @@ export function createHudSession(bridge) {
     if (isRoomSwitch) {
       world.setYaw(self.angle);
       hideConnectionBanner();
-      overlayManager.close('room-switcher', { reason: 'programmatic', restoreFocus: false });
+      overlayManager.close('room-switcher', { reason: 'programmatic' });
       hudRoomController?.handleRoomSwitched({ roomId: getActiveRoomId(), autoOverflowed });
     } else if (!isReconnect) {
       updateHudRoomBadge();
@@ -5781,6 +5841,7 @@ export function createHudSession(bridge) {
         { showActions: false, autoDismissMs: 4500 },
       );
     }
+    rttProbe.start({ reset: true });
   }
 
   function showMic(state, message = '', messageKey = null) {
@@ -5816,6 +5877,7 @@ export function createHudSession(bridge) {
 
   function disconnectSocket(sendLeave = false) {
     hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
+    rttProbe.stop({ reset: true });
     const current = socket;
     socket = undefined;
     closeRoomSocketGracefully(current, sendLeave);
@@ -5827,6 +5889,7 @@ export function createHudSession(bridge) {
       connectRoom(sessionName, { isReconnect: true });
     },
     onStateChange({ state, attempt, maxAttempts, errorKey }) {
+      if (state !== 'idle') rttProbe.stop({ reset: true });
       setChatEnabled(state === 'idle');
       setRespawnEnabled(state === 'idle');
       if (state === 'waiting') {
@@ -5867,6 +5930,7 @@ export function createHudSession(bridge) {
     afkTracker.stop();
     districtMap?.clearWaypoint();
     reconnect.cancel();
+    rttProbe.stop({ reset: true });
     hideConnectionBanner();
     clearInput();
     releaseLook();
@@ -6024,6 +6088,7 @@ export function createHudSession(bridge) {
     connection.addEventListener('close', () => {
       if (connection !== socket) return;
       socket = undefined;
+      rttProbe.stop({ reset: true });
       if (!self) {
         returnToLanding('status.unreachable');
         return;
@@ -6040,6 +6105,9 @@ export function createHudSession(bridge) {
       }
       const packet = JSON.parse(event.data);
       switch (packet.type) {
+        case 'pong':
+          rttProbe.handlePong(packet.ts);
+          break;
         case 'welcome': {
           const reconnecting = isReconnect || Boolean(self);
           reconnect.markConnected();
@@ -6905,6 +6973,9 @@ export function createHudSession(bridge) {
     },
     onZoomCamera: (direction) => {
       stepWorldZoom(direction);
+    },
+    onZoomPhoto: (direction) => {
+      stepPhotoZoom(direction);
     },
     characterWalkKeys,
     navigationKeys,
@@ -7913,6 +7984,7 @@ export function createHudSession(bridge) {
     refreshChatLocale();
     syncEmoteSelfBadge();
     renderConnectionBanner();
+    renderConnectionQuality();
     wayfinding?.refreshLocale?.();
     lastPromptKey = '';
     lastEtaText = '';
@@ -8093,6 +8165,7 @@ export function createHudSession(bridge) {
     },
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,
+    onVoiceDrop: handleVoiceBackpressure,
     tickFrame(dt, time) {
       executeTickStep({
         dt,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
 import { lerpAngle } from './click-to-move.js';
+import { restoreFocusBeforeHide } from './focus.js';
 import { getLocale, t } from './i18n-core.js';
 
 export { lerpAngle };
@@ -286,6 +287,7 @@ export function createWayfindingController({
   onFollowUIUpdate,
   onAngleChanged,
   onPlaceUpdate,
+  focusWorld = () => {},
 }) {
   const get = (id) => doc.getElementById(id);
   const wayfindingPill = get('wayfinding-pill');
@@ -595,6 +597,12 @@ export function createWayfindingController({
       ) {
         return;
       }
+      if (!wayfindingPill.hidden) {
+        restoreFocusBeforeHide(wayfindingPill, {
+          doc,
+          fallback: focusWorld,
+        });
+      }
       wayfindingPill.hidden = true;
       delete wayfindingPill.dataset.mode;
       delete wayfindingPill.dataset.paused;
@@ -715,6 +723,13 @@ export function createWayfindingController({
         wayfindingAction.setAttribute('aria-label', actionAria);
       }
       if (wayfindingJump) {
+        if (!canJumpPaused && !wayfindingJump.hidden) {
+          restoreFocusBeforeHide(wayfindingJump, {
+            doc,
+            candidates: [wayfindingAction],
+            fallback: focusWorld,
+          });
+        }
         wayfindingJump.hidden = !canJumpPaused;
         if (canJumpPaused) {
           wayfindingJump.textContent = t('teleport.jumpTo');
