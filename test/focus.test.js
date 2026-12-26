@@ -1087,7 +1087,11 @@ test('src/hud-session.js wires restoreFocusBeforeHide across custom status and v
   assert.match(source, /restoreFocusBeforeHide\(visitorCard\.item,/);
   assert.match(
     source,
-    /visitorCard\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);/,
+    /controls\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*onAfterMessage\?\.\(id\);/,
+  );
+  assert.match(
+    source,
+    /bindSessionVisitorControls\(visitorCard,\s*\{[\s\S]*?onAfterMessage:\s*\(\)\s*=>\s*\{\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);\s*\}/,
   );
 });
 
