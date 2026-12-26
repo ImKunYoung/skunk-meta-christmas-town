@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import {
   classifyRttQuality,
@@ -7,6 +8,9 @@ import {
   smoothRtt,
 } from '../src/connection-quality.js';
 import { setLocale, t } from '../src/i18n.js';
+
+const hudShellSrc = fs.readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+const hudShellCss = fs.readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
 
 test('classifyRttQuality maps latency thresholds to good, fair, and poor tiers', () => {
   assert.equal(classifyRttQuality(0), 'good');
@@ -112,4 +116,54 @@ test('connection quality and degraded voice warning render in both English and K
   } finally {
     setLocale('en');
   }
+});
+
+test('#connection-quality declares non-live role="img" and keeps localized aria-label attributes', () => {
+  const match = hudShellSrc.match(/<div\b[^>]*\bid="connection-quality"[^>]*>/);
+  assert.ok(match, 'expected #connection-quality markup in src/hud-shell.js');
+  const openTag = match[0];
+
+  assert.match(openTag, /\brole="img"/, 'expected #connection-quality to declare role="img"');
+  assert.doesNotMatch(
+    openTag,
+    /\brole="(status|alert|log|marquee|timer)"|\baria-live=/,
+    'expected #connection-quality not to use a live-region role or aria-live attribute',
+  );
+  assert.match(
+    openTag,
+    /\bdata-i18n-aria-label="connection\.signalBadgeInitialAria"/,
+    'expected #connection-quality to keep its localized initial aria-label hook',
+  );
+
+  const blockMatch = hudShellSrc.match(/<div\b[^>]*\bid="connection-quality"[^>]*>[\s\S]*?<\/div>/);
+  assert.ok(blockMatch, 'expected closing tag for #connection-quality');
+  assert.match(
+    blockMatch[0],
+    /<span class="signal-bars" aria-hidden="true">/,
+    'expected signal bars to remain aria-hidden="true"',
+  );
+});
+
+test('responsive CSS hides connection-quality tier and RTT labels with clip-path instead of display: none', () => {
+  assert.doesNotMatch(
+    hudShellCss,
+    /\.connection-quality-tier\s*\{[^}]*\bdisplay:\s*none\b/,
+    'expected .connection-quality-tier not to be hidden with display: none',
+  );
+  assert.doesNotMatch(
+    hudShellCss,
+    /\.connection-quality-rtt\s*\{[^}]*\bdisplay:\s*none\b/,
+    'expected .connection-quality-rtt not to be hidden with display: none',
+  );
+
+  assert.match(
+    hudShellCss,
+    /\.connection-quality-tier\b[^{]*\{[^}]*\bclip-path:\s*inset\(50%\)/,
+    'expected .connection-quality-tier to use visually hidden clip-path: inset(50%)',
+  );
+  assert.match(
+    hudShellCss,
+    /\.connection-quality-rtt\b[^{]*\{[^}]*\bclip-path:\s*inset\(50%\)/,
+    'expected .connection-quality-rtt to use visually hidden clip-path: inset(50%)',
+  );
 });

@@ -303,6 +303,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <div
         id="connection-quality"
         class="plaque connection-quality"
+        role="img"
         data-quality="good"
         aria-label="Connection quality"
         data-i18n-aria-label="connection.signalBadgeInitialAria"
