@@ -314,6 +314,47 @@ export function mountControlsHelpModal(container, doc = document) {
 
 const HELP_TAB_ORDER = ['keyboard', 'touch', 'diagnostics'];
 
+const DIAGNOSTIC_CONNECTION_KEYS = Object.freeze({
+  connected: 'help.diagnosticsConnectionConnected',
+  connecting: 'help.diagnosticsConnectionConnecting',
+  reconnecting: 'help.diagnosticsConnectionReconnecting',
+  reconnected: 'help.diagnosticsConnectionReconnected',
+  degraded: 'help.diagnosticsConnectionDegraded',
+  offline: 'help.diagnosticsConnectionOffline',
+  disconnected: 'help.diagnosticsConnectionDisconnected',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_VOICE_KEYS = Object.freeze({
+  on: 'help.diagnosticsVoiceOn',
+  standby: 'help.diagnosticsVoiceStandby',
+  pending: 'help.diagnosticsVoicePending',
+  off: 'help.diagnosticsVoiceOff',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_MIC_PERMISSION_KEYS = Object.freeze({
+  granted: 'help.diagnosticsMicGranted',
+  denied: 'help.diagnosticsMicDenied',
+  prompt: 'help.diagnosticsMicPrompt',
+  unsupported: 'help.diagnosticsMicUnsupported',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_GRAPHICS_KEYS = Object.freeze({
+  low: 'help.diagnosticsGraphicsLow',
+  medium: 'help.diagnosticsGraphicsMedium',
+  high: 'help.diagnosticsGraphicsHigh',
+  balanced: 'help.diagnosticsGraphicsBalanced',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
+const DIAGNOSTIC_LOCALE_KEYS = Object.freeze({
+  en: 'help.diagnosticsLocaleEn',
+  ko: 'help.diagnosticsLocaleKo',
+  unknown: 'help.diagnosticsValueUnknown',
+});
+
 export function createControlsHelpModal({
   container,
   doc = document,
@@ -356,20 +397,67 @@ export function createControlsHelpModal({
   };
   let copyStatusKey = null;
 
+  function translateDiagnostic(key, fallback) {
+    if (!key) return fallback;
+    const translated = t(key);
+    return translated && translated !== key ? translated : fallback;
+  }
+
+  function localizeEnum(value, keyMap) {
+    const normalized = String(value ?? '').toLowerCase();
+    const key = Object.hasOwn(keyMap, normalized) ? keyMap[normalized] : null;
+    return translateDiagnostic(key, value);
+  }
+
+  function localizeUnknown(value) {
+    return String(value ?? '').toLowerCase() === 'unknown'
+      ? translateDiagnostic('help.diagnosticsValueUnknown', 'unknown')
+      : value;
+  }
+
   function refreshDiagnostics() {
     const snapshot = sanitizeDiagnosticsSnapshot(getDiagnostics?.() ?? {});
+    const unknownLabel = translateDiagnostic('help.diagnosticsValueUnknown', 'unknown');
+    const graphicsTierLabel = localizeEnum(snapshot.graphicsTier, DIAGNOSTIC_GRAPHICS_KEYS);
     const bloomLabel =
-      snapshot.bloom === null ? 'unknown' : snapshot.bloom ? 'bloom on' : 'bloom off';
+      snapshot.bloom === null
+        ? unknownLabel
+        : snapshot.bloom
+          ? translateDiagnostic('help.diagnosticsBloomOn', 'bloom on')
+          : translateDiagnostic('help.diagnosticsBloomOff', 'bloom off');
+    const graphicsDisplay =
+      snapshot.bloom === null && snapshot.graphicsTier.toLowerCase() === 'unknown'
+        ? unknownLabel
+        : `${graphicsTierLabel} · ${bloomLabel}`;
+    const rendererBase = localizeUnknown(snapshot.renderer);
     const webglLabel =
-      snapshot.webgl2 === null ? '' : snapshot.webgl2 ? ' (WebGL 2)' : ' (No WebGL 2)';
-    if (diagEls.room) diagEls.room.textContent = snapshot.roomId;
-    if (diagEls.connection) diagEls.connection.textContent = snapshot.connectionState;
-    if (diagEls.voice) diagEls.voice.textContent = snapshot.voiceStatus;
-    if (diagEls.micPermission) diagEls.micPermission.textContent = snapshot.micPermission;
-    if (diagEls.graphics) diagEls.graphics.textContent = `${snapshot.graphicsTier} · ${bloomLabel}`;
-    if (diagEls.renderer) diagEls.renderer.textContent = `${snapshot.renderer}${webglLabel}`;
-    if (diagEls.viewport) diagEls.viewport.textContent = snapshot.viewport;
-    if (diagEls.locale) diagEls.locale.textContent = snapshot.locale;
+      snapshot.webgl2 === null
+        ? ''
+        : snapshot.webgl2
+          ? ` (${translateDiagnostic('help.diagnosticsWebgl2', 'WebGL 2')})`
+          : ` (${translateDiagnostic('help.diagnosticsNoWebgl2', 'No WebGL 2')})`;
+    if (diagEls.room) diagEls.room.textContent = localizeUnknown(snapshot.roomId);
+    if (diagEls.connection) {
+      diagEls.connection.textContent = localizeEnum(
+        snapshot.connectionState,
+        DIAGNOSTIC_CONNECTION_KEYS,
+      );
+    }
+    if (diagEls.voice) {
+      diagEls.voice.textContent = localizeEnum(snapshot.voiceStatus, DIAGNOSTIC_VOICE_KEYS);
+    }
+    if (diagEls.micPermission) {
+      diagEls.micPermission.textContent = localizeEnum(
+        snapshot.micPermission,
+        DIAGNOSTIC_MIC_PERMISSION_KEYS,
+      );
+    }
+    if (diagEls.graphics) diagEls.graphics.textContent = graphicsDisplay;
+    if (diagEls.renderer) diagEls.renderer.textContent = `${rendererBase}${webglLabel}`;
+    if (diagEls.viewport) diagEls.viewport.textContent = localizeUnknown(snapshot.viewport);
+    if (diagEls.locale) {
+      diagEls.locale.textContent = localizeEnum(snapshot.locale, DIAGNOSTIC_LOCALE_KEYS);
+    }
     if (copyStatusEl && copyStatusKey) {
       copyStatusEl.textContent = t(copyStatusKey);
     }
