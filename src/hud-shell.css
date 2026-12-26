@@ -98,6 +98,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   max-width: 100%;
   min-width: 0;
@@ -4459,6 +4460,21 @@ html[lang="ko"] .onboarding-checklist {
   flex-wrap: wrap;
   gap: 6px;
   flex: none;
+}
+.event-toast-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #3b2454;
+  border: 1px solid #ffc32d88;
+  color: #ffdf9a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .event-toast-action {
   display: inline-flex;

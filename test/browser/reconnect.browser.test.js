@@ -837,7 +837,7 @@ test('photo mode clears pre-existing interactive toast and keeps entry toast, ca
     readyTimeout: 20_000,
   });
 
-  // Connect a peer who raises their hand to trigger a persistent interactive toast (#event-toast.has-action).
+  // Connect a peer who raises their hand to trigger a persistent interactive toast (#interactive-toast.has-action).
   const peer = await connectWsVisitor(server.origin, 'Mateo');
   peerWs = peer.ws;
   peerWs.on('error', () => {});
@@ -845,7 +845,7 @@ test('photo mode clears pre-existing interactive toast and keeps entry toast, ca
 
   await page.waitForFunction(
     () => {
-      const toast = document.querySelector('#event-toast');
+      const toast = document.querySelector('#interactive-toast');
       return Boolean(
         toast &&
           !toast.hidden &&

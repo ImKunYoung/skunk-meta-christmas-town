@@ -112,11 +112,15 @@ export function showDeferredLoadError({
   retryLabel,
   retryAriaLabel = null,
   onRetry,
+  scope = 'room',
+  key = null,
 }) {
   if (typeof showToast !== 'function') return false;
   return showToast(title, detail, {
     actionLabel: retryLabel,
     actionAriaLabel: retryAriaLabel ?? retryLabel,
     onAction: onRetry,
+    scope,
+    key: key ?? (title ? `deferred-load:${title}` : null),
   });
 }

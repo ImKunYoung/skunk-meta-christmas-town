@@ -683,6 +683,8 @@ export const MESSAGES_EN_HUD = {
   'toast.regionAria': 'Notification',
   'toast.dismiss': 'Dismiss',
   'toast.dismissAria': 'Dismiss {title}',
+  'toast.queueBadge': '+{count} more',
+  'toast.queueBadgeAria': '{count} more alerts queued',
   'toast.interactiveAnnouncement': '{message}. {action} or {dismiss}.',
   'help.eyebrow': 'LAND OF THE DEAD · REFERENCE',
   'help.title': 'Controls & Shortcuts',
