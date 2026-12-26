@@ -1662,6 +1662,7 @@ export function createWorld(canvas, names, initialGraphics) {
     blocked: null,
     reducedMotion: false,
   };
+  let groundRingPhotoMode = false;
   const cloneRingPoint = (p) => (p ? { ...p } : null);
   const emptyGroundRingState = () => ({
     hoverVisible: false,
@@ -1675,9 +1676,6 @@ export function createWorld(canvas, names, initialGraphics) {
   });
   const clearGroundRing = () =>
     groundRing?.update({
-      hover: null,
-      target: null,
-      blocked: null,
       reducedMotion: groundRingState.reducedMotion,
     });
   const ensureGroundRing = createSingleFlightLoader(
@@ -1952,12 +1950,16 @@ export function createWorld(canvas, names, initialGraphics) {
         clipCameraSegment,
       });
     },
-    setGroundRing({ hover, target, blocked, reducedMotion } = {}) {
+    setGroundRing({ hover, target, blocked, photoMode, reducedMotion } = {}) {
       if (hover !== undefined) groundRingState.hover = cloneRingPoint(hover);
       if (target !== undefined) groundRingState.target = cloneRingPoint(target);
       if (blocked !== undefined) groundRingState.blocked = cloneRingPoint(blocked);
+      if (photoMode !== undefined) groundRingPhotoMode = Boolean(photoMode);
       if (reducedMotion !== undefined) groundRingState.reducedMotion = Boolean(reducedMotion);
-      if (groundRingState.hover || groundRingState.target || groundRingState.blocked) {
+      if (
+        !groundRingPhotoMode &&
+        (groundRingState.hover || groundRingState.target || groundRingState.blocked)
+      ) {
         ensureGroundRing();
       } else {
         clearGroundRing();
@@ -2144,6 +2146,7 @@ export function createWorld(canvas, names, initialGraphics) {
         privateZone: null,
       });
       groundRingState.hover = groundRingState.target = groundRingState.blocked = null;
+      groundRingPhotoMode = false;
       clearGroundRing();
       yaw = 0;
       pitch = START_PITCH;
@@ -2384,7 +2387,7 @@ export function createWorld(canvas, names, initialGraphics) {
         privateZone: voiceRangeState.privateZone,
       });
       groundRing?.update({
-        ...(player ? groundRingState : null),
+        ...(player && !groundRingPhotoMode ? groundRingState : null),
         cameraPosition: camera.position,
         ambientTime,
         reducedMotion: groundRingState.reducedMotion || ambientDt === 0,

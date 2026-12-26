@@ -982,11 +982,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.moveAt = now;
         peer.credit = MAX_CREDIT;
         const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : player.angle;
-        const changed = !samePose(player, destPlat.x, destPlat.north, destPlat.floor, nextAngle);
+        const changed = !samePose(
+          player,
+          destPlat.x,
+          destPlat.north,
+          destPlat.floor,
+          nextAngle,
+          false,
+        );
         player.x = destPlat.x;
         player.north = destPlat.north;
         player.floor = destPlat.floor;
         player.angle = nextAngle;
+        player.sitting = false;
         sendPosition(socket, player);
         if (changed) {
           queueMove(socket, player);

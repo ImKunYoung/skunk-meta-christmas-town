@@ -2778,3 +2778,70 @@ test('chat-emoji-popover overlayManager integration handles focus entry, Escape 
 
   manager.destroy();
 });
+
+test('overlay manager calls releaseLook on pointer dismissal and canvas pointerdown guards open overlays', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(createMockElement('summary', { interactive: true }));
+  const doc = createMockDoc([canvas, audioSettings]);
+
+  let releaseLookCount = 0;
+  let focusWorldCount = 0;
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+    releaseLook: () => {
+      releaseLookCount += 1;
+    },
+  });
+
+  manager.register('audio-settings', {
+    element: audioSettings,
+    trigger: audioSummary,
+    isDetails: true,
+  });
+
+  // Opening calls releaseLook once
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(releaseLookCount, 1);
+
+  // Keyboard Escape close does not call releaseLook again
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(audioSettings.open, false);
+  assert.equal(releaseLookCount, 1);
+
+  // Re-open and dismiss via outside pointerdown on canvas -> calls releaseLook and focuses world
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(releaseLookCount, 2);
+  assert.equal(manager.handlePointerDown({ target: canvas }), true);
+  assert.equal(audioSettings.open, false);
+  assert.equal(releaseLookCount, 3);
+  assert.equal(focusWorldCount, 1);
+
+  // Programmatic close does not call releaseLook
+  audioSettings.open = true;
+  audioSettings.dispatchEvent('toggle');
+  assert.equal(releaseLookCount, 4);
+  assert.equal(manager.close('audio-settings', { reason: 'programmatic' }), true);
+  assert.equal(releaseLookCount, 4);
+
+  manager.destroy();
+
+  // Verify canvas pointerdown in src/hud-session.js blocks mouse & touch tracking while overlays are open
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const pointerDownMatch = hudSrc.match(
+    /canvas\.addEventListener\('pointerdown',\s*\(event\)\s*=>\s*\{([\s\S]*?)\n\s*const pointerType/,
+  );
+  assert.ok(pointerDownMatch, 'Expected canvas pointerdown handler before pointerType branch');
+  const guardBlock = pointerDownMatch[1];
+  assert.match(guardBlock, /overlayManager\.hasOpenOverlay\(\)/);
+  assert.match(guardBlock, /isControlsHelpOpen\(\)/);
+  assert.match(guardBlock, /districtMap\?\.isOpen\(\)/);
+  assert.match(guardBlock, /pendingMapOpen !== null/);
+});

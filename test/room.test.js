@@ -4321,6 +4321,51 @@ test('transit platform warp allows valid same-line platform jumps and rejects of
   observer.wire.terminate();
 });
 
+test('transit platform warp clears sitting posture and broadcasts sitting: false to remote peers', async (t) => {
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const traveler = await connect(origin, 'Traveler');
+  const observer = await connect(origin, 'Observer');
+  await traveler.take('join');
+
+  // Move traveler onto Estación Central platform and sit down
+  traveler.send({ type: 'teleport', targetType: 'spot', spotId: 'grand-central-station' });
+  const tp = await traveler.take('teleport');
+  await observer.take('move');
+
+  traveler.send({ type: 'move', x: tp.x, north: tp.north, angle: 0.25, sitting: true });
+  const satMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(satMove.sitting, true);
+
+  // Warp along trolley line to Estación Mirador Este [204.5, 218, 8.1]
+  traveler.send({
+    type: 'transit',
+    mode: 'warp',
+    lineId: 'trolley',
+    x: 204.5,
+    north: 218,
+    floor: 8.1,
+    angle: 0.5,
+  });
+  const warpedPos = await traveler.take('position');
+  assert.deepEqual(warpedPos, { type: 'position', x: 204.5, north: 218, floor: 8.1 });
+
+  const warpMove = await observer.takeMove(traveler.welcome.self.id);
+  assert.equal(warpMove.x, 204.5);
+  assert.equal(warpMove.north, 218);
+  assert.equal(warpMove.floor, 8.1);
+  assert.equal(warpMove.sitting, false);
+
+  // Late joiner also sees traveler standing after warp
+  const latecomer = await connect(origin, 'Latecomer');
+  const travelerEntry = latecomer.welcome.players.find((p) => p.id === traveler.welcome.self.id);
+  assert.ok(travelerEntry);
+  assert.equal(travelerEntry.sitting, false);
+
+  traveler.wire.terminate();
+  observer.wire.terminate();
+  latecomer.wire.terminate();
+});
+
 test('meeting spots isolate relayVoice and nearby chat while keeping room chat, DMs, quietMode, blocks, and open passersby working', async (t) => {
   let fakeNow = 500_000;
   t.mock.method(performance, 'now', () => fakeNow);

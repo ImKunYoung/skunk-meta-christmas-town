@@ -971,6 +971,7 @@ export function createHudSession(bridge) {
       hover,
       target: clickToMove?.getTarget() ?? null,
       blocked,
+      photoMode,
       reducedMotion: motion.paused,
     });
   }
@@ -2679,16 +2680,19 @@ export function createHudSession(bridge) {
   }
 
   function warpToPlatform(dest, lineId) {
+    cancelClickToMove({ clearHover: true });
     wayfinding?.stopFollowing({ reason: 'transit', silent: true });
-    if (sitting) {
-      sitting = false;
-      world?.setSitting(false);
-    }
     manualSelectionId = null;
     manualSelectionOrigin = null;
     navInput.pendingWalk = null;
     dirty = false;
     positionDirty = false;
+    if (sitting) {
+      sitting = false;
+      if (self) self.sitting = false;
+      world?.setSitting(false);
+      dirty = true;
+    }
     lastMove = performance.now();
     completePlatformArrival(dest, {
       mode: 'warp',
@@ -2823,6 +2827,7 @@ export function createHudSession(bridge) {
       const spot = act.spot;
       const locSpot = localizeSpot(spot);
       if (spot.sit) {
+        cancelClickToMove({ clearHover: true });
         sitting = !sitting;
         if (self) self.sitting = sitting;
         world.setSitting(sitting);
@@ -3042,6 +3047,7 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
+        cancelClickToMove({ clearHover: true });
         void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);
@@ -7039,7 +7045,17 @@ export function createHudSession(bridge) {
   }
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (!self || event.button !== 0 || document.pointerLockElement === canvas) return;
+    if (
+      !self ||
+      event.button !== 0 ||
+      document.pointerLockElement === canvas ||
+      overlayManager.hasOpenOverlay() ||
+      isControlsHelpOpen() ||
+      districtMap?.isOpen() ||
+      pendingMapOpen !== null
+    ) {
+      return;
+    }
     const pointerType = event.pointerType || 'mouse';
     if (pointerType === 'touch') {
       focusAndCaptureCanvasPointer(event.pointerId);
@@ -7201,6 +7217,7 @@ export function createHudSession(bridge) {
       sitting = false;
       self.sitting = false;
       world.setSitting(false);
+      dirty = true;
     }
     if (wayfinding?.isFollowingAny()) {
       wayfinding.stopFollowing({ reason: 'manual' });
