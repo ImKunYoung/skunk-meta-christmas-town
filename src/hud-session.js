@@ -44,6 +44,11 @@ import {
 } from './camera-settings.js';
 import { resolveChatBubbleTarget } from './chat-bubble.js';
 import {
+  createChatChannelStore,
+  createChatTabsController,
+  formatUnreadBadgeCount,
+} from './chat-channels.js';
+import {
   applyMentionSelection,
   buildMentionNames,
   CHAT_MAX_LENGTH,
@@ -59,6 +64,7 @@ import {
   renderMentionSuggestions,
   resolveChatLandmarkWarp,
   shouldAutoScrollChat,
+  tokenizeChatText,
   updateMentionActiveOption,
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
@@ -757,6 +763,14 @@ export function createHudSession(bridge) {
   const chatEmpty = get('chat-empty');
   const chatJumpLatest = get('chat-jump-latest');
   const chatTyping = get('chat-typing');
+  const chatDmPrompt = get('chat-dm-prompt');
+  const chatTabAll = get('chat-tab-all');
+  const chatTabRoom = get('chat-tab-room');
+  const chatTabNearby = get('chat-tab-nearby');
+  const chatTabDm = get('chat-tab-dm');
+  const chatTabRoomBadge = get('chat-tab-room-badge');
+  const chatTabNearbyBadge = get('chat-tab-nearby-badge');
+  const chatTabDmBadge = get('chat-tab-dm-badge');
   const chatTargetBar = get('chat-target');
   const chatTargetLabel = get('chat-target-label');
   const chatTargetClear = get('chat-target-clear');
@@ -1064,7 +1078,7 @@ export function createHudSession(bridge) {
   let lastMove = 0;
   let lastMessage = -Infinity;
   let lastEmote = -Infinity;
-  let unreadCount = 0;
+  const chatChannels = createChatChannelStore();
   let lastAnnouncedUnreadCount = 0;
   let chatTarget = null;
   let chatScope = 'room';
@@ -1272,6 +1286,87 @@ export function createHudSession(bridge) {
     return self ? countVisitorsInVoiceRange(self, others, { blockedPeers, excludeQuiet: true }) : 0;
   }
 
+  function getChatTabLabel(tabId) {
+    if (tabId === 'room') return t('chat.tabRoom');
+    if (tabId === 'nearby') return t('chat.tabNearby');
+    if (tabId === 'dm') return t('chat.tabDm');
+    return t('chat.tabAll');
+  }
+
+  function updateChatEmptyState() {
+    if (!chatEmpty) return;
+    const tab = chatChannels.getActiveTab();
+    const key =
+      tab === 'room'
+        ? 'chat.emptyRoom'
+        : tab === 'nearby'
+          ? 'chat.emptyNearby'
+          : tab === 'dm'
+            ? 'chat.emptyDm'
+            : 'chat.empty';
+    chatEmpty.textContent = t(key);
+    chatEmpty.hidden = chatLog.childElementCount > 0;
+  }
+
+  function renderChatLogForActiveTab() {
+    const entries = chatChannels.getMessages();
+    if (entries.length === 0) {
+      chatLog.replaceChildren();
+    } else {
+      const frag = renderChatHistoryFragment(
+        entries.map((entry) => ({ ...entry, isRemoteLive: false })),
+        makeChatCtx(),
+      );
+      chatLog.replaceChildren(frag);
+    }
+    updateChatEmptyState();
+    chatLog.scrollTop = chatLog.scrollHeight;
+    if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+  }
+
+  function syncChatTabBadges() {
+    chatTabsController?.syncBadges(chatChannels.getUnreadCounts(), {
+      getTabLabel: getChatTabLabel,
+      formatUnreadAria: (tab, count) => t('chat.tabUnreadAria', { tab, count }),
+    });
+  }
+
+  function applyChatTabSelection(nextTab, { announce = false } = {}) {
+    const { changed, activeTab } = chatChannels.setActiveTab(nextTab, {
+      chatOpen: !chatBody.hidden,
+    });
+    if (activeTab === 'room') {
+      if (chatTarget) clearChatTarget({ announce: false });
+      setChatScope('room', { announce: false });
+    } else if (activeTab === 'nearby') {
+      if (chatTarget) clearChatTarget({ announce: false });
+      setChatScope('nearby', { announce: false });
+    } else {
+      renderChatTarget();
+    }
+    renderChatLogForActiveTab();
+    updateUnread();
+    if (announce && changed) {
+      announcer.announcePolite(t('chat.tabSwitchedAnnounce', { tab: getChatTabLabel(activeTab) }), {
+        dedupeKey: 'chat-tab',
+        forceRepeat: true,
+      });
+    }
+  }
+
+  const chatTabsController = createChatTabsController({
+    initialTab: 'all',
+    tabs: [
+      { id: 'all', button: chatTabAll, badge: null },
+      { id: 'room', button: chatTabRoom, badge: chatTabRoomBadge },
+      { id: 'nearby', button: chatTabNearby, badge: chatTabNearbyBadge },
+      { id: 'dm', button: chatTabDm, badge: chatTabDmBadge },
+    ],
+    onSelect: (tab) => {
+      applyChatTabSelection(tab, { announce: true });
+    },
+  });
+
   function renderChatScope({ nearbyCount = undefined } = {}) {
     if (!chatScopeBar || chatBody?.hidden) return;
     syncChatScopeControls({
@@ -1280,7 +1375,7 @@ export function createHudSession(bridge) {
       chatScopeBar,
       chatScopeRoomBtn,
       chatScopeNearbyBtn,
-      dmActive: Boolean(chatTarget),
+      dmActive: Boolean(chatTarget) || chatChannels.getActiveTab() !== 'all',
       isNearby: chatScope === 'nearby',
       nearbyCount: nearbyCount !== undefined ? nearbyCount : getNearbyChatCount(),
       privateZone: getActivePrivateZone(),
@@ -1319,6 +1414,7 @@ export function createHudSession(bridge) {
   }
 
   function renderChatTarget() {
+    const isDmTab = chatChannels.getActiveTab() === 'dm';
     if (chatTarget) {
       const dmLabel = t('chat.dmTarget', { name: chatTarget.name });
       chatTargetBar.hidden = false;
@@ -1326,10 +1422,15 @@ export function createHudSession(bridge) {
       chatTargetLabel.textContent = dmLabel;
       chatInput.placeholder = t('chat.dmInputPlaceholder', { name: chatTarget.name });
       chatInput.setAttribute('aria-label', dmLabel);
+      if (chatDmPrompt) chatDmPrompt.hidden = true;
     } else {
       chatTargetBar.hidden = true;
       chatTargetLabel.textContent = '';
-      if (chatScope === 'nearby') {
+      if (chatDmPrompt) chatDmPrompt.hidden = !isDmTab;
+      if (isDmTab) {
+        chatInput.placeholder = t('chat.dmSelectPlaceholder');
+        chatInput.setAttribute('aria-label', t('chat.dmPrompt'));
+      } else if (chatScope === 'nearby') {
         const privateZone = getActivePrivateZone();
         if (privateZone) {
           chatInput.placeholder = t('chat.privateInputPlaceholder');
@@ -1362,7 +1463,13 @@ export function createHudSession(bridge) {
       stopLocalTyping();
     }
     chatTarget = { id: player.id, name: player.name, color: player.color };
-    renderChatTarget();
+    const currentTab = chatChannels.getActiveTab();
+    if (currentTab === 'room' || currentTab === 'nearby') {
+      chatTabsController.setActiveTab('dm', { focus: false, notify: false });
+      applyChatTabSelection('dm', { announce: false });
+    } else {
+      renderChatTarget();
+    }
     if (announce) {
       announcer.announcePolite(t('chat.dmTarget', { name: chatTarget.name }), {
         dedupeKey: 'chat-target',
@@ -1468,6 +1575,8 @@ export function createHudSession(bridge) {
     refreshChatLogLocale(chatLog, opts);
     updateChatAlertButton();
     renderChatTarget();
+    updateChatEmptyState();
+    syncChatTabBadges();
     updateChatJumpLatest();
     renderChatTyping({ announce: false });
   }
@@ -5342,28 +5451,32 @@ export function createHudSession(bridge) {
   }
 
   function updateUnread() {
-    if (unreadCount <= 0) {
+    syncChatTabBadges();
+    const totalUnread = chatChannels.getTotalUnread();
+    if (totalUnread <= 0 || !chatBody.hidden) {
       chatUnread.hidden = true;
-      chatUnread.textContent = '0';
-      lastAnnouncedUnreadCount = 0;
+      chatUnread.textContent = totalUnread > 0 ? formatUnreadBadgeCount(totalUnread) : '0';
+      if (totalUnread <= 0) {
+        lastAnnouncedUnreadCount = 0;
+        backgroundAlerts.clearChatUnread({ hidden: document.hidden });
+      }
     } else {
-      chatUnread.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+      chatUnread.textContent = formatUnreadBadgeCount(totalUnread);
       chatUnread.hidden = false;
-      if (unreadCount > lastAnnouncedUnreadCount) {
+      if (totalUnread > lastAnnouncedUnreadCount) {
         const announcement =
-          unreadCount === 1
+          totalUnread === 1
             ? t('chat.unreadSingular')
-            : t('chat.unreadPlural', { count: unreadCount });
+            : t('chat.unreadPlural', { count: totalUnread });
         announcer.announcePolite(announcement);
-        lastAnnouncedUnreadCount = unreadCount;
+        lastAnnouncedUnreadCount = totalUnread;
       }
     }
   }
 
   function resetUnread() {
-    unreadCount = 0;
+    chatChannels.clearAllUnread();
     updateUnread();
-    backgroundAlerts.clearChatUnread({ hidden: document.hidden });
   }
 
   function isChatLogNearBottom() {
@@ -5972,13 +6085,15 @@ export function createHudSession(bridge) {
         releaseStick();
         overlayManager.close('nav-pad', { reason: 'programmatic', restoreFocus: false });
       }
-      resetUnread();
+      chatChannels.clearUnreadForTab();
+      updateUnread();
       renderChatScope();
       if (scrolledUpUnreadCount === 0) {
         chatLog.scrollTop = chatLog.scrollHeight;
       }
       updateChatJumpLatest();
     } else {
+      updateUnread();
       closeMentionPopover();
       setEmojiPopoverOpen(false);
     }
@@ -6039,7 +6154,7 @@ export function createHudSession(bridge) {
   }
 
   function say(
-    { id, name, color, text, ts, dm = false, toName, scope },
+    { id, name, color, text, ts, dm = false, to, toName, scope },
     { fromHistory = false } = {},
   ) {
     const timestamp = Number.isFinite(ts) ? ts : Date.now();
@@ -6047,7 +6162,6 @@ export function createHudSession(bridge) {
     if (!dm && normalizedScope !== 'nearby') {
       renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
     }
-    const line = document.createElement('li');
     const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
     const payload = {
       id,
@@ -6056,54 +6170,77 @@ export function createHudSession(bridge) {
       text,
       timestamp,
       dm,
+      to,
       toName,
       scope: normalizedScope,
       isRemoteLive,
     };
+    const storeResult = chatChannels.addMessage(payload, {
+      isRemoteLive,
+      chatOpen: !chatBody.hidden,
+    });
     let messageHasSelfMention = false;
+    const handleLiveFeedback = (hasSelfMention) => {
+      messageHasSelfMention = Boolean(hasSelfMention);
+      if (!chatBody.hidden && (dm || hasSelfMention)) {
+        announcer.announcePolite(
+          t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
+        );
+      }
+      if (chatAlertsEnabled && !quietMode) {
+        const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
+        if (kind) cocoAudio.playChatAlert(kind);
+      }
+    };
     const ctx = {
       ...makeChatCtx(),
       onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
-      onFeedback(hasSelfMention) {
-        messageHasSelfMention = Boolean(hasSelfMention);
-        if (!chatBody.hidden && (dm || hasSelfMention)) {
-          announcer.announcePolite(
-            t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
-          );
-        }
-        if (chatAlertsEnabled && !quietMode) {
-          const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
-          if (kind) cocoAudio.playChatAlert(kind);
-        }
-      },
+      onFeedback: handleLiveFeedback,
     };
-    populateChatLine(line, payload, ctx);
 
-    const wasNearBottom = isChatLogNearBottom();
-    chatLog.append(line);
-    if (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
-    chatEmpty.hidden = true;
-    const isSelfMsg = Boolean(self && id === self.id);
-    const shouldScroll = shouldAutoScrollChat({
-      isNearBottom: wasNearBottom,
-      isSelf: isSelfMsg,
-      fromHistory,
-    });
-    if (shouldScroll) {
-      chatLog.scrollTop = chatLog.scrollHeight;
-      if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
-    } else if (isRemoteLive && !chatBody.hidden) {
-      scrolledUpUnreadCount += 1;
-      updateChatJumpLatest();
+    if (storeResult.isVisibleInActiveTab) {
+      const line = document.createElement('li');
+      populateChatLine(line, payload, ctx);
+
+      const wasNearBottom = isChatLogNearBottom();
+      chatLog.append(line);
+      if (storeResult.evicted) {
+        if (chatChannels.getActiveTab() === 'all') {
+          const evictedLine = chatLog.querySelector(`li[data-channel="${storeResult.channel}"]`);
+          evictedLine?.remove();
+        } else {
+          chatLog.firstElementChild?.remove();
+        }
+      }
+      chatEmpty.hidden = true;
+      const isSelfMsg = Boolean(self && id === self.id);
+      const shouldScroll = shouldAutoScrollChat({
+        isNearBottom: wasNearBottom,
+        isSelf: isSelfMsg,
+        fromHistory,
+      });
+      if (shouldScroll) {
+        chatLog.scrollTop = chatLog.scrollHeight;
+        if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
+      } else if (isRemoteLive && !chatBody.hidden) {
+        scrolledUpUnreadCount += 1;
+        updateChatJumpLatest();
+      }
+    } else if (isRemoteLive) {
+      const input = typeof text === 'string' ? text : '';
+      const formatted = input.includes('@')
+        ? tokenizeChatText(input, { mentionNames: ctx.mentionNames })
+        : { hasSelfMention: false };
+      handleLiveFeedback(formatted.hasSelfMention);
     }
+
     const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
     if (bubbleTarget === 'remote') {
       world.showBubble(id, text, 'chat');
     } else if (bubbleTarget === 'local') {
       world.showLocalBubble(text, 'chat');
     }
-    if (isRemoteLive && chatBody.hidden) {
-      unreadCount += 1;
+    if (storeResult.unreadIncremented) {
       updateUnread();
     }
     if (isRemoteLive && document.hidden) {
@@ -6134,9 +6271,19 @@ export function createHudSession(bridge) {
         renderedChatKeys.add(key);
         renderedChatKeys.add(chatMessageKey({ id: e.id, text: e.text, ts: timestamp }));
       }
-      pending.push({ ...e, timestamp, dm, scope, isRemoteLive: false });
+      pending.push({ ...e, timestamp, dm, to: e.to, scope, isRemoteLive: false });
     }
     if (!pending.length) return;
+
+    if (typeof chatChannels !== 'undefined') {
+      const { addedToActiveView } = chatChannels.addHistoryBatch(pending);
+      if (!addedToActiveView) return;
+      const counts = chatChannels.getBufferCounts();
+      if (chatChannels.getActiveTab() === 'all' && (counts.dm > 0 || counts.nearby > 0)) {
+        renderChatLogForActiveTab();
+        return;
+      }
+    }
 
     const frag = renderChatHistoryFragment(pending, makeChatCtx());
     chatLog.append(frag);
@@ -6330,10 +6477,13 @@ export function createHudSession(bridge) {
       clearRosterSearch();
       clearRosterContainers();
       clearChatTarget();
+      chatChannels.reset();
+      chatTabsController.setActiveTab('all', { focus: false, notify: false });
       renderedChatKeys.clear();
       clearChatStatus();
       chatLog.replaceChildren();
-      chatEmpty.hidden = false;
+      updateChatEmptyState();
+      renderChatTarget();
       resetUnread();
       resetScrolledUpUnread();
       closeMentionPopover();
@@ -6683,11 +6833,13 @@ export function createHudSession(bridge) {
     clearRosterContainers();
     chatInput.value = '';
     chatScope = 'room';
+    chatChannels.reset();
+    chatTabsController.setActiveTab('all', { focus: false, notify: false });
     clearChatTarget();
     renderedChatKeys.clear();
     clearChatStatus();
     chatLog.replaceChildren();
-    chatEmpty.hidden = false;
+    updateChatEmptyState();
     world.clear();
     updateCameraUI();
     updatePhotoUI();
@@ -7463,6 +7615,12 @@ export function createHudSession(bridge) {
     const text = chatInput.value.trim();
     const now = performance.now();
     if (!text || socket?.readyState !== WebSocket.OPEN) return;
+    if (!chatTarget && chatChannels.getActiveTab() === 'dm') {
+      const prompt = t('chat.dmPrompt');
+      showChatStatus(prompt);
+      announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
+      return;
+    }
     if (now - lastMessage < 430) {
       showChatStatus(t('chat.rateLimited'));
       return;
