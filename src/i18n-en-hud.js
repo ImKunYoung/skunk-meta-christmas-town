@@ -756,6 +756,8 @@ export const MESSAGES_EN_HUD = {
   'onboarding.stepEmoteTitle': 'Send an Emote',
   'onboarding.stepEmoteDesktop': 'Press 1–5 or click an emote below',
   'onboarding.stepEmoteTouch': 'Tap an emote or Raise hand below',
+  'onboarding.stepStatusCompleted': 'Completed',
+  'onboarding.stepStatusRemaining': 'Not completed',
   'onboarding.stepDoneAnnounce': 'Completed: {step} ({done} of {total})',
   'onboarding.completeMessage': 'You’re all set! Enjoy exploring the district.',
   'onboarding.completeAnnounce': 'Quick-start checklist complete. Enjoy exploring the district.',

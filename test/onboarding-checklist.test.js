@@ -107,7 +107,10 @@ function createChecklistFixture({
     const iconUse = item.addChild(
       createMockElement('use', { id: `onboarding-step-${stepId}-icon` }),
     );
-    stepElements[stepId] = { item, title, hint, iconUse };
+    const status = item.addChild(
+      createMockElement('span', { id: `onboarding-step-${stepId}-status` }),
+    );
+    stepElements[stepId] = { item, title, hint, iconUse, status };
   }
 
   const announcements = [];
@@ -203,6 +206,18 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
     hudShellJs,
     /<section id="onboarding-checklist" class="onboarding-checklist plaque"[^>]*hidden>[\s\S]*?id="onboarding-help-btn"[\s\S]*?id="onboarding-dismiss-btn"[\s\S]*?id="onboarding-step-move"[\s\S]*?id="onboarding-step-map"[\s\S]*?id="onboarding-step-communicate"[\s\S]*?id="onboarding-step-emote"[\s\S]*?id="onboarding-complete-msg"/,
   );
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.match(
+      hudShellJs,
+      new RegExp(`<span id="onboarding-step-${stepId}-status" class="sr-only"><\\/span>`),
+      `expected .sr-only status span without data-i18n for step ${stepId}`,
+    );
+    assert.match(
+      hudSessionJs,
+      new RegExp(`status:\\s*get\\('onboarding-step-${stepId}-status'\\)`),
+      `expected hud-session.js status binding for step ${stepId}`,
+    );
+  }
   assert.match(
     hudShellJs,
     /<button id="controls-help-toggle"[\s\S]*?<button id="onboarding-replay-toggle"[^>]*class="button-quiet settings-item reflow-btn"[^>]*>[\s\S]*?data-i18n="hud\.onboardingReplay"/,
@@ -244,6 +259,9 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   assert.equal(fx.progressEl.textContent, '0 / 4');
   assert.equal(fx.element.dataset.state, 'active');
   assert.equal(fx.element.dataset.inputMode, 'desktop');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusRemaining'));
+  }
 
   // Unknown step is ignored
   assert.equal(fx.controller.completeStep('unknown'), false);
@@ -253,6 +271,8 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   assert.equal(fx.controller.completeStep('move'), false); // idempotent
   assert.equal(fx.stepElements.move.item.dataset.done, 'true');
   assert.equal(fx.stepElements.move.iconUse.getAttribute('href'), '#icon-check');
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   assert.equal(fx.progressEl.textContent, '1 / 4');
   assert.equal(fx.announcements.at(-1), 'Completed: Move around (1 of 4)');
 
@@ -264,6 +284,9 @@ test('controller shows on first arrival, ignores reconnect/room-switch, complete
   // Completing 4th step enters complete state, persists immediately, and schedules auto-dismiss
   assert.equal(fx.controller.completeStep('emote'), true);
   assert.equal(fx.progressEl.textContent, '4 / 4');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusCompleted'));
+  }
   assert.equal(fx.element.dataset.state, 'complete');
   assert.equal(fx.completeEl.hidden, false);
   assert.equal(fx.controller.isComplete(), true);
@@ -365,17 +388,25 @@ test('adapts hints dynamically for desktop vs touch input and refreshes on EN/KO
   assert.equal(fx.element.dataset.inputMode, 'touch');
 
   setLocale('ko');
+  fx.controller.completeStep('move');
   fx.controller.refreshLocale();
   assert.equal(fx.titleEl.textContent, t('onboarding.title'));
   assert.equal(fx.stepElements.move.hint.textContent, t('onboarding.stepMoveTouch'));
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   assert.ok(HANGUL.test(fx.titleEl.textContent));
   assert.ok(HANGUL.test(fx.stepElements.move.hint.textContent));
+  assert.ok(HANGUL.test(fx.stepElements.move.status.textContent));
+  assert.ok(HANGUL.test(fx.stepElements.map.status.textContent));
 
   fx.controller.setInputMode(false);
   assert.equal(fx.stepElements.move.hint.textContent, t('onboarding.stepMoveDesktop'));
   assert.ok(HANGUL.test(fx.stepElements.move.hint.textContent));
 
   setLocale('en');
+  fx.controller.refreshLocale();
+  assert.equal(fx.stepElements.move.status.textContent, t('onboarding.stepStatusCompleted'));
+  assert.equal(fx.stepElements.map.status.textContent, t('onboarding.stepStatusRemaining'));
   fx.controller.destroy();
 });
 
@@ -395,6 +426,9 @@ test('replay resets progress, clears persistence, announces politely, and respec
   assert.equal(fx.storage.get(ONBOARDING_STORAGE_KEY), '');
   assert.deepEqual(fx.controller.getCompletedSteps(), []);
   assert.equal(fx.progressEl.textContent, '0 / 4');
+  for (const stepId of ONBOARDING_STEPS) {
+    assert.equal(fx.stepElements[stepId].status.textContent, t('onboarding.stepStatusRemaining'));
+  }
   assert.equal(fx.announcements.at(-1), t('onboarding.replayedAnnounce'));
 
   // Completing all 4 under reduced motion uses reducedMotionAutoDismissMs
@@ -426,6 +460,26 @@ test('degrades gracefully when localStorage throws errors', () => {
   assert.equal(fx.controller.isVisible(), true);
 
   fx.controller.destroy();
+});
+
+test('handles stepElements entries that omit status node without throwing', () => {
+  setLocale('en');
+  const element = createMockElement('section', { id: 'onboarding-checklist' });
+  element.hidden = true;
+  const moveItem = element.addChild(createMockElement('li', { id: 'onboarding-step-move' }));
+  const controller = createOnboardingChecklistController({
+    element,
+    stepElements: {
+      move: { item: moveItem },
+    },
+    t,
+  });
+
+  assert.equal(controller.showOnArrival(), true);
+  assert.equal(controller.completeStep('move'), true);
+  assert.equal(moveItem.dataset.done, 'true');
+  controller.refreshLocale();
+  controller.destroy();
 });
 
 test('EN and KO onboarding i18n keys have full parity, matching placeholders, and proper scripts', () => {

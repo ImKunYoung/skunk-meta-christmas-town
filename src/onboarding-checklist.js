@@ -162,6 +162,7 @@ export function createOnboardingChecklistController({
       const titleNode = refs.title ?? null;
       const hintNode = refs.hint ?? null;
       const iconUse = refs.iconUse ?? null;
+      const statusNode = refs.status ?? null;
 
       if (itemEl) {
         if (itemEl.dataset) {
@@ -177,6 +178,11 @@ export function createOnboardingChecklistController({
       }
       if (iconUse) {
         iconUse.setAttribute?.('href', done ? '#icon-check' : '#icon-circle');
+      }
+      if (statusNode) {
+        statusNode.textContent = t(
+          done ? 'onboarding.stepStatusCompleted' : 'onboarding.stepStatusRemaining',
+        );
       }
     }
   }

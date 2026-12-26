@@ -631,6 +631,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       <ol class="onboarding-steps">
         <li id="onboarding-step-move" class="onboarding-step" data-step="move" data-done="false">
           <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-move-icon" href="#icon-circle"/></svg>
+          <span id="onboarding-step-move-status" class="sr-only"></span>
           <div class="onboarding-step-copy">
             <span id="onboarding-step-move-title" class="onboarding-step-title" data-i18n="onboarding.stepMoveTitle">Move around</span>
             <span id="onboarding-step-move-hint" class="onboarding-step-hint" data-i18n="onboarding.stepMoveDesktop">Use WASD or click the ground to walk</span>
@@ -638,6 +639,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         </li>
         <li id="onboarding-step-map" class="onboarding-step" data-step="map" data-done="false">
           <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-map-icon" href="#icon-circle"/></svg>
+          <span id="onboarding-step-map-status" class="sr-only"></span>
           <div class="onboarding-step-copy">
             <span id="onboarding-step-map-title" class="onboarding-step-title" data-i18n="onboarding.stepMapTitle">Open District Map</span>
             <span id="onboarding-step-map-hint" class="onboarding-step-hint" data-i18n="onboarding.stepMapDesktop">Press M or click the map button</span>
@@ -645,6 +647,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         </li>
         <li id="onboarding-step-communicate" class="onboarding-step" data-step="communicate" data-done="false">
           <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-communicate-icon" href="#icon-circle"/></svg>
+          <span id="onboarding-step-communicate-status" class="sr-only"></span>
           <div class="onboarding-step-copy">
             <span id="onboarding-step-communicate-title" class="onboarding-step-title" data-i18n="onboarding.stepCommunicateTitle">Try Chat or Voice</span>
             <span id="onboarding-step-communicate-hint" class="onboarding-step-hint" data-i18n="onboarding.stepCommunicateDesktop">Send a Plaza chat message or press V for mic</span>
@@ -652,6 +655,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         </li>
         <li id="onboarding-step-emote" class="onboarding-step" data-step="emote" data-done="false">
           <svg class="onboarding-step-icon" viewBox="0 0 24 24" aria-hidden="true"><use id="onboarding-step-emote-icon" href="#icon-circle"/></svg>
+          <span id="onboarding-step-emote-status" class="sr-only"></span>
           <div class="onboarding-step-copy">
             <span id="onboarding-step-emote-title" class="onboarding-step-title" data-i18n="onboarding.stepEmoteTitle">Send an Emote</span>
             <span id="onboarding-step-emote-hint" class="onboarding-step-hint" data-i18n="onboarding.stepEmoteDesktop">Press 1–5 or click an emote below</span>
