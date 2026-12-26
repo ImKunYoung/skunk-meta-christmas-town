@@ -155,6 +155,11 @@ test('index.html replaces static #hud-room-badge with clickable #hud-room-switch
 
 test('src/hud-session.js registers room-switcher overlay, src/main.js gates occupancy polling, and src/hud-session.js promotes switched room sockets', () => {
   assert.match(hudSrc, /overlayManager\.register\('room-switcher'/);
+  assert.doesNotMatch(
+    hudSrc,
+    /overlayManager\.close\(\s*'room-switcher'\s*,\s*\{[^}]*restoreFocus:\s*false/,
+    'room-switcher programmatic closes must not disable focus restoration',
+  );
   assert.match(mainSrc, /function shouldPollRoomOccupancy\(\)/);
   assert.match(hudSrc, /function promoteRoomSocket\(/);
   assert.match(hudSrc, /rebind\(connection\)/);
