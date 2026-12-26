@@ -4126,6 +4126,8 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
   assert.match(hudSessionSrc, /cocoAudio\.playPresenceAlert\(/);
   assert.match(hudSessionSrc, /durationMs:\s*3600/);
   assert.match(hudSessionSrc, /if \(!eventToast\.hidden && !presenceToastActive\)/);
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(mainSrc, /'playPresenceAlert'/);
   const resetMatches = hudSessionSrc.match(/presenceAlertQueue\.reset\(\)/g) ?? [];
   assert.ok(
     resetMatches.length >= 2,

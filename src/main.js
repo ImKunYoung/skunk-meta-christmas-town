@@ -282,15 +282,12 @@ function createLazyCocoAudio() {
     playBell() {
       engine?.playBell();
     },
-    playChatAlert(kind) {
-      return engine ? engine.playChatAlert(kind) : false;
-    },
-    playRingAlert() {
-      return engine ? engine.playRingAlert() : false;
-    },
-    playHandRaiseAlert() {
-      return engine ? engine.playHandRaiseAlert() : false;
-    },
+    ...Object.fromEntries(
+      ['playChatAlert', 'playRingAlert', 'playHandRaiseAlert', 'playPresenceAlert'].map((m) => [
+        m,
+        (arg) => (engine ? engine[m](arg) : false),
+      ]),
+    ),
     async playTestTone() {
       const loaded = await ensureEngine();
       if (!loaded) return false;
