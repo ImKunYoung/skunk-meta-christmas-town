@@ -1843,9 +1843,10 @@ test('shared/voice.js private meeting zones give full volume inside and zero acr
   );
 });
 
-test('createVoice warns on sustained muted speech with cooldown in PTT standby and toggle soft-mute without transmitting frames', async () => {
+test('createVoice warns on sustained muted speech in PTT standby, tears down tracks on toggle mute and Quiet mode, and blocks capture in Quiet mode', async () => {
   const env = createVoiceTestEnv();
   const micStates = [];
+  const micEvents = [];
   const mutedSpeechEvents = [];
   const sentPackets = [];
   const levels = [];
@@ -1863,10 +1864,17 @@ test('createVoice warns on sustained muted speech with cooldown in PTT standby a
 
   try {
     const { createVoice } = await import('../src/voice.js');
-    const voice = createVoice(fakeSocket, (state) => micStates.push(state), {
-      onMutedSpeech: (info) => mutedSpeechEvents.push(info),
-      onInputLevel: (lvl) => levels.push(lvl),
-    });
+    const voice = createVoice(
+      fakeSocket,
+      (state, message = '', messageKey = null) => {
+        micStates.push(state);
+        micEvents.push({ state, message, messageKey });
+      },
+      {
+        onMutedSpeech: (info) => mutedSpeechEvents.push(info),
+        onInputLevel: (lvl) => levels.push(lvl),
+      },
+    );
 
     const frame = new ArrayBuffer(VOICE_SAMPLES);
 
@@ -1912,7 +1920,7 @@ test('createVoice warns on sustained muted speech with cooldown in PTT standby a
     voice.setMode('toggle');
     assert.equal(pttTrack.readyState, 'ended');
 
-    // 2. Toggle mode soft-mute keeps track open, warns on sustained speech, and resumes without re-calling getUserMedia.
+    // 2. Toggle mode mute tears down the track immediately and sends mic:false.
     const gumBeforeToggle = env.gumConstraints.length;
     await voice.toggle();
     assert.equal(micStates.at(-1), 'on');
@@ -1920,103 +1928,107 @@ test('createVoice warns on sustained muted speech with cooldown in PTT standby a
     const toggleTrack = env.createdTracks.at(-1);
     const toggleWorklet = env.workletNodes.at(-1);
 
-    // Soft-mute via toggle(): track stays live, mic:false sent, state becomes 'off'.
+    // Muting via toggle() ends the audio track, sends mic:false, and transitions state to 'off'.
     sentPackets.length = 0;
     await voice.toggle();
     assert.equal(micStates.at(-1), 'off');
-    assert.equal(toggleTrack.readyState, 'live');
+    assert.equal(toggleTrack.readyState, 'ended');
     assert.deepEqual(sentPackets, [JSON.stringify({ type: 'mic', enabled: false })]);
 
-    // Sustained speech while soft-muted triggers onMutedSpeech({ mode: 'toggle' }) after cooldown, with zero audio frames sent.
+    // Late messages from a torn-down worklet emit neither frames nor muted-speech warnings.
     sentPackets.length = 0;
-    fakeNow += 12_000;
-    for (let i = 0; i < 12; i++) {
-      toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
-    }
-    assert.deepEqual(mutedSpeechEvents.at(-1), { mode: 'toggle' });
-    assert.deepEqual(sentPackets, [], 'toggle soft-mute must transmit zero frames');
-
-    // Quiet mode suppresses muted-speech warnings.
-    voice.setQuietMode(true);
     fakeNow += 12_000;
     for (let i = 0; i < 15; i++) {
       toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
     }
-    assert.equal(mutedSpeechEvents.length, 3);
-    voice.setQuietMode(false);
+    assert.equal(mutedSpeechEvents.length, 2);
+    assert.deepEqual(sentPackets, [], 'muted toggle mode must transmit zero frames');
 
-    // Unmuting via toggle() resumes transmission without re-calling getUserMedia.
-    const gumBeforeResume = env.gumConstraints.length;
+    // 3. Changing input device or audio processing while muted in toggle mode does not call getUserMedia.
+    const gumWhileMuted = env.gumConstraints.length;
+    await voice.setInputDevice('mic-2');
+    assert.equal(env.gumConstraints.length, gumWhileMuted);
+    assert.equal(micStates.at(-1), 'off');
+
+    await voice.setAudioProcessing({ noiseSuppression: false });
+    assert.equal(env.gumConstraints.length, gumWhileMuted);
+    assert.equal(micStates.at(-1), 'off');
+    assert.deepEqual(sentPackets, []);
+
+    // Re-enabling via toggle() reopens capture via startCapture(), sends mic:true, and transmits frames.
     await voice.toggle();
-    assert.equal(env.gumConstraints.length, gumBeforeResume);
+    assert.equal(env.gumConstraints.length, gumWhileMuted + 1);
     assert.equal(micStates.at(-1), 'on');
-    assert.equal(toggleTrack.readyState, 'live');
+    const resumedTrack = env.createdTracks.at(-1);
+    const resumedWorklet = env.workletNodes.at(-1);
+    assert.equal(resumedTrack.readyState, 'live');
     assert.equal(sentPackets.at(-1), JSON.stringify({ type: 'mic', enabled: true }));
 
-    // Frames now transmit again.
-    toggleWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    resumedWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
     assert.equal(sentPackets.includes(frame), true);
 
-    // 3. Soft-mute state is preserved across onTrackEnded fallback, setInputDevice, and setAudioProcessing.
-    await voice.toggle(); // back to soft-mute
-    assert.equal(micStates.at(-1), 'off');
+    // 4. Enabling Quiet mode while transmitting in toggle mode ends the track, sends mic:false, and stops outbound frames.
     sentPackets.length = 0;
-
-    // setInputDevice while soft-muted reopens stream without transmitting.
-    await voice.setInputDevice('mic-2');
+    voice.setQuietMode(true);
+    assert.equal(resumedTrack.readyState, 'ended');
     assert.equal(micStates.at(-1), 'off');
-    assert.equal(
-      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
-      false,
-      'setInputDevice while soft-muted must not transmit mic:true',
-    );
-    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
-    assert.equal(sentPackets.includes(frame), false);
+    assert.deepEqual(sentPackets, [JSON.stringify({ type: 'mic', enabled: false })]);
+    sentPackets.length = 0;
+    resumedWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    assert.deepEqual(sentPackets, []);
 
-    // setAudioProcessing while soft-muted reopens stream without transmitting.
-    await voice.setAudioProcessing({ noiseSuppression: false });
+    // Attempting to start capture while Quiet mode is active does not call getUserMedia and leaves capture off.
+    const gumInQuiet = env.gumConstraints.length;
+    await voice.toggle();
+    assert.equal(env.gumConstraints.length, gumInQuiet);
+    assert.equal(micEvents.at(-1).state, 'off');
+
+    // Push-to-Talk activation while Quiet mode is active is also blocked without calling getUserMedia.
+    voice.setMode('ptt');
+    assert.equal(voice.setPushToTalk(true), false);
+    assert.equal(env.gumConstraints.length, gumInQuiet);
+    assert.equal(micEvents.at(-1).state, 'off');
+
+    // 5. Disabling Quiet mode allows PTT standby and live transmission, and Quiet mode tears down both.
+    voice.setQuietMode(false);
+    await voice.toggle();
+    assert.equal(micStates.at(-1), 'standby');
+    const standbyTrack = env.createdTracks.at(-1);
+    const standbyWorklet = env.workletNodes.at(-1);
+    assert.equal(standbyTrack.readyState, 'live');
+
+    // PTT standby still emits muted-speech warnings outside Quiet mode.
+    fakeNow += 12_000;
+    for (let i = 0; i < 12; i++) {
+      standbyWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    }
+    assert.equal(mutedSpeechEvents.length, 3);
+    assert.deepEqual(mutedSpeechEvents.at(-1), { mode: 'ptt' });
+
+    // Enabling Quiet mode while in PTT standby ends the track and transitions to 'off'.
+    voice.setQuietMode(true);
+    assert.equal(standbyTrack.readyState, 'ended');
     assert.equal(micStates.at(-1), 'off');
-    assert.equal(
-      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
-      false,
-      'setAudioProcessing while soft-muted must not transmit mic:true',
-    );
-    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
-    assert.equal(sentPackets.includes(frame), false);
 
-    // onTrackEnded fallback while soft-muted reopens default stream without transmitting.
-    const softMutedTrack = env.createdTracks.at(-1);
-    softMutedTrack.listeners.get('ended')();
+    // Enabling Quiet mode while actively transmitting in PTT mode sends mic:false, ends the track, and blocks outbound frames.
+    voice.setQuietMode(false);
+    voice.setPushToTalk(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(micStates.at(-1), 'on');
+    const livePttTrack = env.createdTracks.at(-1);
+    const livePttWorklet = env.workletNodes.at(-1);
+    assert.equal(livePttTrack.readyState, 'live');
+
+    sentPackets.length = 0;
+    voice.setQuietMode(true);
+    assert.equal(livePttTrack.readyState, 'ended');
     assert.equal(micStates.at(-1), 'off');
-    assert.equal(
-      sentPackets.some((p) => p === JSON.stringify({ type: 'mic', enabled: true })),
-      false,
-      'onTrackEnded fallback while soft-muted must not transmit mic:true',
-    );
-    env.workletNodes.at(-1).port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
-    assert.equal(sentPackets.includes(frame), false);
+    assert.deepEqual(sentPackets, [JSON.stringify({ type: 'mic', enabled: false })]);
+    sentPackets.length = 0;
+    livePttWorklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    assert.deepEqual(sentPackets, []);
 
-    // 4. disconnect(), startTest(), and close() still tear down tracks when soft-muted.
-    const trackBeforeDisconnect = env.createdTracks.at(-1);
-    voice.disconnect();
-    assert.equal(trackBeforeDisconnect.readyState, 'ended');
-
-    voice.rebind(fakeSocket);
-    await voice.toggle(); // on
-    await voice.toggle(); // soft-muted
-    const trackBeforeTest = env.createdTracks.at(-1);
-    assert.equal(trackBeforeTest.readyState, 'live');
-    assert.equal(await voice.startTest(), true);
-    assert.equal(trackBeforeTest.readyState, 'ended');
-    voice.stopTest();
-
-    await voice.toggle(); // on
-    await voice.toggle(); // soft-muted
-    const trackBeforeClose = env.createdTracks.at(-1);
-    assert.equal(trackBeforeClose.readyState, 'live');
     voice.close();
-    assert.equal(trackBeforeClose.readyState, 'ended');
   } finally {
     performance.now = origPerfNow;
     env.restore();

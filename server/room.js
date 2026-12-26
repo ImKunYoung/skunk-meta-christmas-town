@@ -48,6 +48,7 @@ const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
+const RESPAWN_INTERVAL = 1000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
@@ -211,6 +212,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
   const resumeTtlMs = options.resumeTtlMs ?? RESUME_TTL_MS;
   const roomIdleTtlMs = options.roomIdleTtlMs ?? ROOM_IDLE_TTL_MS;
   const teleportIntervalMs = options.teleportIntervalMs ?? TELEPORT_INTERVAL;
+  const respawnIntervalMs =
+    options.respawnIntervalMs ?? Math.min(RESPAWN_INTERVAL, teleportIntervalMs);
   const ringGlobalCooldownMs = options.ringGlobalCooldownMs ?? RING_GLOBAL_COOLDOWN_MS;
   const ringTargetCooldownMs = options.ringTargetCooldownMs ?? RING_TARGET_COOLDOWN_MS;
   const moveFlushIntervalMs = options.moveFlushIntervalMs ?? MOVE_INTERVAL;
@@ -796,6 +799,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         chatAt: -Infinity,
         emoteAt: -Infinity,
         teleportAt: -Infinity,
+        respawnAt: -Infinity,
         ringGlobalAt: -Infinity,
         ringTargetsAt: new Map(),
         rateLimits: {
@@ -982,11 +986,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.moveAt = now;
         peer.credit = MAX_CREDIT;
         const nextAngle = Number.isFinite(angle) ? normalizeAngle(angle) : player.angle;
-        const changed = !samePose(player, destPlat.x, destPlat.north, destPlat.floor, nextAngle);
+        const changed = !samePose(
+          player,
+          destPlat.x,
+          destPlat.north,
+          destPlat.floor,
+          nextAngle,
+          false,
+        );
         player.x = destPlat.x;
         player.north = destPlat.north;
         player.floor = destPlat.floor;
         player.angle = nextAngle;
+        player.sitting = false;
         sendPosition(socket, player);
         if (changed) {
           queueMove(socket, player);
@@ -1042,7 +1054,10 @@ export function attachRoom(http, publicOrigin, options = {}) {
         return;
       }
       const now = performance.now();
-      const remaining = teleportIntervalMs - (now - peer.teleportAt);
+      const isSpawn = targetType === 'spawn';
+      const cooldownMs = isSpawn ? respawnIntervalMs : teleportIntervalMs;
+      const lastTeleportAt = isSpawn ? peer.respawnAt : peer.teleportAt;
+      const remaining = cooldownMs - (now - lastTeleportAt);
       if (remaining > 0) {
         sendTeleportRejected(socket, 'cooldown', Math.ceil(remaining));
         return;
@@ -1138,7 +1153,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       peer.riding = null;
       peer.credit = MAX_CREDIT;
       peer.moveAt = now;
-      peer.teleportAt = now;
+      if (isSpawn) {
+        peer.respawnAt = now;
+      } else {
+        peer.teleportAt = now;
+      }
       player.x = pose.x;
       player.north = pose.north;
       player.floor = pose.floor;

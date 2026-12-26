@@ -209,7 +209,21 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('touch.pttHold'), '누르고 말하기');
     assert.equal(t('touch.pttLive'), '말하는 중');
     assert.equal(t('hud.micModePttTouch'), '누르고 말하기 (버튼 누르기)');
-    assert.equal(t('voice.pttStandbyTouch'), '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기');
+    assert.equal(
+      t('voice.pttStandbyTouch'),
+      '누르고 말하기 대기 중 · 누르고 말하기 버튼을 눌러 말하기',
+    );
+    assert.ok(
+      t('voice.pttStandbyTouchCount', { count: 2, full: 4, silent: 18 }).includes('누르고 말하기'),
+    );
+    assert.ok(
+      t('voice.pttStandbyTouchPrivateCount', { count: 2, name: '회의실' }).includes(
+        '누르고 말하기',
+      ),
+    );
+    assert.ok(t('voice.mutedSpeakingPttTouchDetail').includes('누르고 말하기'));
+    assert.ok(t('hud.quietRosterHint').includes('마이크'));
+    assert.ok(t('quiet.toastOnDetail').includes('마이크'));
     assert.equal(t('toast.reducedMotionTitle'), '모션 감소 중');
     assert.equal(
       t('toast.reducedMotionTransitDetail', { station: '마리골드 다리역' }),
@@ -250,7 +264,21 @@ test('UI message catalogs match across EN and KO and locale state notifies subsc
     assert.equal(t('touch.pttHold'), 'Hold to talk');
     assert.equal(t('touch.pttLive'), 'Talking');
     assert.equal(t('hud.micModePttTouch'), 'Push-to-talk (Hold button)');
-    assert.equal(t('voice.pttStandbyTouch'), 'Push-to-talk ready · Hold the mic button to speak');
+    assert.equal(
+      t('voice.pttStandbyTouch'),
+      'Push-to-talk ready · Hold the Hold to talk button to speak',
+    );
+    assert.ok(
+      t('voice.pttStandbyTouchCount', { count: 2, full: 4, silent: 18 }).includes('Hold to talk'),
+    );
+    assert.ok(
+      t('voice.pttStandbyTouchPrivateCount', { count: 2, name: 'Mirador' }).includes(
+        'Hold to talk',
+      ),
+    );
+    assert.ok(t('voice.mutedSpeakingPttTouchDetail').includes('Hold to talk'));
+    assert.ok(t('hud.quietRosterHint').toLowerCase().includes('mic'));
+    assert.ok(t('quiet.toastOnDetail').toLowerCase().includes('mic'));
     assert.equal(t('toast.reducedMotionTitle'), 'Reduced motion');
     assert.equal(
       t('toast.reducedMotionTransitDetail', { station: 'Marigold Bridge Station' }),
