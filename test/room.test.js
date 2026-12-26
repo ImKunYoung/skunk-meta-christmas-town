@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
@@ -5023,4 +5024,84 @@ test('spotlight stage podium delivers volume 255 voice room-wide, reverts to pro
   for (const client of [speaker, listenerFar, listenerQuiet, listenerBlocked, listenerMeeting]) {
     client.wire.terminate();
   }
+});
+
+test('block_peer rejects oversized and non-UUID targetIds without echoing or bloating resumed welcome', async (t) => {
+  const { origin } = await start(t);
+  const client = await connect(origin, 'Marisol');
+  const resumeToken = client.welcome.resumeToken;
+
+  for (let i = 0; i < 80; i++) {
+    const prefix = `marker-${String(i).padStart(3, '0')}-`;
+    const targetId = prefix + 'a'.repeat(1900 - prefix.length);
+    client.send({ type: 'block_peer', blocked: true, targetId });
+  }
+  client.send({ type: 'block_peer', blocked: true, targetId: 'not-a-uuid' });
+  client.send({ type: 'block_peer', blocked: true, targetId: client.welcome.self.id });
+  client.send({ type: 'ping', ts: Date.now() });
+  await client.take('pong');
+
+  const echoed = client.inbox.filter((m) => m.type === 'block_peer');
+  assert.equal(echoed.length, 0, 'malformed or oversized block_peer targetIds must not echo');
+
+  const closed = once(client.wire, 'close');
+  client.wire.terminate();
+  await closed;
+
+  const resumed = await connect(origin, 'Marisol', undefined, resumeToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.blockedIds, []);
+  const welcomeBytes = Buffer.byteLength(JSON.stringify(resumed.welcome));
+  assert.ok(
+    welcomeBytes <= 65536,
+    `expected resumed welcome payload <= 65536 bytes, got ${welcomeBytes}`,
+  );
+  resumed.wire.terminate();
+});
+
+test('block_peer throttles rapid bursts of valid UUIDs and allows unblocking offline peers', async (t) => {
+  const { origin } = await start(t);
+  const a = await connect(origin, 'Marisol');
+  const b = await connect(origin, 'Elena');
+  await a.take('join');
+
+  // Burst 12 valid UUIDs at once; only the initial burst (4) should be accepted and echoed.
+  const targetIds = [b.welcome.self.id, ...Array.from({ length: 11 }, () => randomUUID())];
+  for (const targetId of targetIds) {
+    a.send({ type: 'block_peer', blocked: true, targetId });
+  }
+  a.send({ type: 'ping', ts: Date.now() });
+  await a.take('pong');
+
+  const burstAcks = a.inbox.filter((m) => m.type === 'block_peer');
+  assert.equal(burstAcks.length, 4, 'block_peer burst must be throttled to token bucket burst');
+  assert.deepEqual(
+    burstAcks.map((m) => m.targetId),
+    targetIds.slice(0, 4),
+  );
+  a.inbox.length = 0;
+
+  // Elena leaves the room; after token refill, Marisol can still unblock Elena's UUID.
+  b.send({ type: 'leave' });
+  await a.take('leave');
+  await delay(300);
+
+  a.send({ type: 'block_peer', blocked: false, targetId: b.welcome.self.id });
+  const unblockAck = await a.take('block_peer');
+  assert.deepEqual(unblockAck, {
+    type: 'block_peer',
+    targetId: b.welcome.self.id,
+    blocked: false,
+  });
+
+  // Reconnect and verify only the remaining 3 valid UUIDs persisted.
+  const resumeToken = a.welcome.resumeToken;
+  const closed = once(a.wire, 'close');
+  a.wire.terminate();
+  await closed;
+
+  const resumed = await connect(origin, 'Marisol', undefined, resumeToken);
+  assert.equal(resumed.welcome.resumed, true);
+  assert.deepEqual(resumed.welcome.blockedIds, targetIds.slice(1, 4));
+  resumed.wire.terminate();
 });
