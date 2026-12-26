@@ -13,6 +13,10 @@ test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 unin
 
     assert.equal(sys.count, 57, 'expected 57 NPCs');
     assert.equal(sys.getAgents().length, 57);
+    assert.ok(
+      sys.getAgents().every((agent) => agent.label.getAttribute('aria-hidden') === 'true'),
+      'expected every decorative span.npc-tag to set aria-hidden="true"',
+    );
 
     let instancedMeshes = 0;
     let uninstancedMeshes = 0;

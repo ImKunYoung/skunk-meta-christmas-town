@@ -196,6 +196,7 @@ export function createNpcSystem(scene, namesContainer) {
 
     const label = document.createElement('span');
     label.className = 'npc-tag';
+    label.setAttribute?.('aria-hidden', 'true');
     const isMusical = MUSICAL_SOUNDS.has(def.sound) || MUSICAL_SOUNDS.has(def.prop);
     const loc = localizeNpc(def);
     label.textContent = `${isMusical ? '♪ ' : ''}${loc.name} · ${loc.role}`;

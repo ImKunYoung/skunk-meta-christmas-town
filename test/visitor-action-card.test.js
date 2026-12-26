@@ -243,10 +243,16 @@ test('remote nameplates render as interactive dialog buttons while local namepla
     });
     assert.equal(actor.label.tagName, 'BUTTON');
     assert.equal(actor.label.type, 'button');
+    assert.equal(actor.label.getAttribute('aria-hidden'), null);
     assert.equal(actor.label.getAttribute('aria-haspopup'), 'dialog');
     assert.equal(actor.label.getAttribute('aria-expanded'), 'false');
     assert.equal(actor.label.dataset.interactive, 'true');
     assert.equal(actor.label.getAttribute('aria-label'), 'Open actions for Hector');
+
+    sys.showBubble('remote-1', 'Hola');
+    assert.equal(actor.bubble.tagName, 'DIV');
+    assert.equal(actor.bubble.className, 'avatar-bubble');
+    assert.equal(actor.bubble.getAttribute('aria-hidden'), 'true');
 
     sys.setNameplateExpanded('remote-1');
     assert.equal(actor.label.getAttribute('aria-expanded'), 'true');
@@ -268,8 +274,15 @@ test('remote nameplates render as interactive dialog buttons while local namepla
     });
     const localLabel = names.nodes[names.nodes.length - 1];
     assert.equal(localLabel.tagName, 'SPAN');
+    assert.equal(localLabel.getAttribute('aria-hidden'), 'true');
     assert.equal(localLabel.getAttribute('aria-haspopup'), null);
     assert.equal(localLabel.dataset.interactive, undefined);
+
+    localChar.showBubble('Hola');
+    const localBubble = names.nodes[names.nodes.length - 1];
+    assert.equal(localBubble.tagName, 'DIV');
+    assert.equal(localBubble.className, 'avatar-bubble');
+    assert.equal(localBubble.getAttribute('aria-hidden'), 'true');
 
     localChar.dispose();
     sys.dispose();
