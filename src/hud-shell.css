@@ -5637,12 +5637,17 @@ html[lang="ko"] .route-waypoint {
 }
 @media (pointer: coarse) and (max-width: 420px) {
   /* Keep >= 4px breathing room between the brand mark and the merged room/presence
-     pill while six 44px top-bar controls share one row at 390px. */
+     pill while six 44px top-bar controls share one row at 360-420px. The room pill is
+     the only shrinkable item, so let it compress instead of spilling over the brand. */
   .brand {
     padding: 2px;
   }
   .presence {
     gap: 5px;
+  }
+  .hud-room-switcher summary {
+    min-width: 0;
+    overflow: hidden;
   }
   .presence-card summary {
     padding: 0 5px;
