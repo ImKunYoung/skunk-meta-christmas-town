@@ -361,8 +361,6 @@ export function createGroundRing() {
 
   return {
     group,
-    hoverGroup,
-    targetGroup,
     blockedGroup,
     update,
     getState,

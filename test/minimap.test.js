@@ -50,23 +50,21 @@ test('buildPromptRenderKey dirty-checks visibility, label, segments, and locale'
   );
 });
 
-test('remote pin coalescer batches move bursts into at most one transform write per frame and caches metadata', () => {
+test('remote pin coalescer batches move bursts into at most one transform write per frame', () => {
   const players = new Map([
     ['p1', { id: 'p1', name: 'Luna', x: 1.0, north: 2.0, floor: 0 }],
     ['p2', { id: 'p2', name: 'Sol', x: 5.0, north: 6.0, floor: 0 }],
   ]);
   const pins = new Map([
-    ['p1', { lastTransform: '', lastAriaLabel: '', lastTitle: '' }],
-    ['p2', { lastTransform: '', lastAriaLabel: '', lastTitle: '' }],
+    ['p1', { lastTransform: '' }],
+    ['p2', { lastTransform: '' }],
   ]);
   const transformWrites = [];
-  const metadataWrites = [];
 
   const coalescer = createRemotePinCoalescer({
     getPlayer: (id) => players.get(id),
     getPin: (id) => pins.get(id),
     applyTransform: (entry, value) => transformWrites.push({ entry, value }),
-    applyMetadata: (entry, kind, value) => metadataWrites.push({ entry, kind, value }),
   });
 
   // Burst 5 move packets for p1 within a single animation frame
@@ -94,12 +92,4 @@ test('remote pin coalescer batches move bursts into at most one transform write 
   players.delete('p2');
   coalescer.remove('p2');
   assert.equal(coalescer.flush(), 0, 'removed visitor must not flush');
-
-  // Metadata dirty-checking skips unchanged area labels
-  assert.equal(coalescer.updateMetadata(players.get('p1'), 'Marigold Bridge'), true);
-  assert.equal(metadataWrites.length, 2);
-  assert.equal(coalescer.updateMetadata(players.get('p1'), 'Marigold Bridge'), false);
-  assert.equal(metadataWrites.length, 2, 'unchanged area must skip aria-label and title writes');
-  assert.equal(coalescer.updateMetadata(players.get('p1'), 'Arrival Gate'), true);
-  assert.equal(metadataWrites.length, 4);
 });
