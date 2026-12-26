@@ -53,7 +53,6 @@ function createWalkDescriptor(walk) {
     dh,
     span,
     slopeAxis,
-    slopeRate,
     fastInterior,
   };
 }

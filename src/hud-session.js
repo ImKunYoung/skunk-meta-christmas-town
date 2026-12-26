@@ -1055,7 +1055,6 @@ export function createPrivateZoneHudController({
     togglePollExpanded,
     setPollComposerOpen,
     selectTimerDuration,
-    getSelectedTimerDurationMs: () => selectedDurationMs,
     isSelectedDurationDirty: () => selectedDurationDirty,
     sync,
     syncSlide,

@@ -316,10 +316,6 @@ export function createOnboardingChecklistController({
       render();
     },
 
-    setCollapsed(nextCollapsed) {
-      return setCollapsedState(nextCollapsed, { fromUser: true });
-    },
-
     toggleCollapsed() {
       return setCollapsedState(!collapsed, { fromUser: true });
     },
