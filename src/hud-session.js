@@ -1242,6 +1242,8 @@ export function createHudSession(bridge) {
   let rosterRefreshTimer = null;
   let lastRosterRefresh = 0;
   let rosterAreasDirty = false;
+  let rosterPresenceDirty = false;
+  let rosterRefreshExistingDirty = false;
   let lastRosterLocale = null;
   const rosterFilterState = createRosterFilterState();
   const chatScopeRenderState = createChatScopeRenderState();
@@ -3865,7 +3867,17 @@ export function createHudSession(bridge) {
     trigger: presenceSummary,
     isDetails: true,
     onOpen: () => {
-      if (rosterAreasDirty) {
+      if (rosterPresenceDirty) {
+        if (rosterRefreshTimer) {
+          clearTimeout(rosterRefreshTimer);
+          rosterRefreshTimer = null;
+        }
+        const refreshExisting = rosterRefreshExistingDirty || rosterAreasDirty;
+        rosterPresenceDirty = false;
+        rosterAreasDirty = false;
+        rosterRefreshExistingDirty = false;
+        updatePresence({ syncMap: false, refreshExisting });
+      } else if (rosterAreasDirty) {
         if (rosterRefreshTimer) {
           clearTimeout(rosterRefreshTimer);
           rosterRefreshTimer = null;
@@ -5367,14 +5379,39 @@ export function createHudSession(bridge) {
 
   function updatePresence({ syncMap = true, refreshExisting = false } = {}) {
     if (!self) return;
-    const rosterLocaleKey = getRosterLocaleKey();
-    const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== rosterLocaleKey;
-    const shouldRefreshRows = refreshStaticLabels || refreshExisting;
-    lastRosterLocale = rosterLocaleKey;
     presence.textContent = String(1 + others.size);
     presenceLabel.textContent = others.size ? t('hud.visitorPlural') : t('hud.visitorSingular');
     updateStatusPickerUI();
     updatePresenceHandBadge();
+
+    if (!presenceCard?.open) {
+      rosterPresenceDirty = true;
+      rosterRefreshExistingDirty = rosterRefreshExistingDirty || refreshExisting;
+      soloBannerController.syncPresence(others.size);
+      const needChatScope = Boolean(chatScopeBar && !chatBody?.hidden);
+      const needMicStatus = micState === 'on' || micState === 'standby';
+      if (needChatScope || needMicStatus) {
+        const { inRangeCount, nearbyChatCount } = countVoiceRangePeers(self, others, {
+          blockedPeers,
+        });
+        if (needChatScope) renderChatScope({ nearbyCount: nearbyChatCount });
+        if (needMicStatus) renderMicStatus({ announce: false, inRangeCount });
+      }
+      if (isMentionPopoverOpen()) updateMentionAutocomplete();
+      syncOpenVisitorCard();
+      if (activeSpeakerHud.needsRangeSync()) {
+        activeSpeakerHud.sync();
+      }
+      if (syncMap) districtMap?.syncVisitors();
+      return;
+    }
+
+    rosterPresenceDirty = false;
+    rosterRefreshExistingDirty = false;
+    const rosterLocaleKey = getRosterLocaleKey();
+    const refreshStaticLabels = lastRosterLocale !== null && lastRosterLocale !== rosterLocaleKey;
+    const shouldRefreshRows = refreshStaticLabels || refreshExisting;
+    lastRosterLocale = rosterLocaleKey;
 
     const activeIds = new Set([self.id, ...others.keys()]);
     for (const [id, row] of rosterRows) {
@@ -5399,7 +5436,7 @@ export function createHudSession(bridge) {
     }
 
     syncRosterVoiceRangeSnapshot({
-      onPeer(player) {
+      onPeer(player, range) {
         let row = rosterRows.get(player.id);
         if (!row) {
           row = visitorRow(player, false);
@@ -5412,6 +5449,7 @@ export function createHudSession(bridge) {
           updateRosterRowArea(player, false);
           updateRosterRowVoice(row, player);
           updateRosterRowPresence(row, player);
+          updateRosterRowRange(row, player, range);
         }
       },
       afterPeers() {
@@ -7108,6 +7146,8 @@ export function createHudSession(bridge) {
     rosterRefreshTimer = null;
     lastRosterRefresh = 0;
     rosterAreasDirty = false;
+    rosterPresenceDirty = false;
+    rosterRefreshExistingDirty = false;
     lastRosterLocale = null;
     resetRosterFilterState(rosterFilterState);
     clearTimeout(selfEmoteTimer);
