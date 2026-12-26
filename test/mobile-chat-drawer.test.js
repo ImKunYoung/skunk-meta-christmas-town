@@ -67,3 +67,43 @@ test('src/style.css renders expanded chat as a full-width bottom-sheet drawer on
     /#hud\[data-touch-mode="pad"\]\s+\.side-panels\s*\{[^}]*max-height:\s*max\(44px,\s*calc\(100dvh\s*-/,
   );
 });
+
+test('compact coarse viewports hide #route-card when Tap Pad is active while preserving taller phone rules', () => {
+  const compactHeightMatch = styleCss.match(
+    /@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*680px\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(
+    compactHeightMatch,
+    'expected @media (pointer: coarse) and (max-height: 680px) block in HUD CSS',
+  );
+  assert.match(
+    compactHeightMatch[1],
+    /#hud\[data-touch-mode="pad"\]\s+#route-card\s*\{[^}]*display:\s*none/,
+    'expected #route-card to be hidden when data-touch-mode="pad" on compact touch heights',
+  );
+});
+
+test('setChatOpen releases joystick and closes nav-pad without stealing focus on coarse/compact viewports', () => {
+  const fnMatch = hudSessionJs.match(/function setChatOpen\(open\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(fnMatch, 'expected setChatOpen(open) in src/hud-session.js');
+  assert.match(
+    fnMatch[1],
+    /if\s*\(coarsePointer\.matches\s*\|\|\s*window\.innerHeight\s*<\s*920\)\s*\{[\s\S]*?releaseStick\(\);[\s\S]*?overlayManager\.close\('nav-pad',\s*\{\s*reason:\s*'programmatic',\s*restoreFocus:\s*false\s*\}\);/,
+    'expected setChatOpen(true) to call releaseStick() and close nav-pad programmatically without restoring focus',
+  );
+});
+
+test('touch mode toggle switches to localized touch.modeJoystick label when Tap Pad is active', () => {
+  const enHud = fs.readFileSync(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8');
+  const koHud = fs.readFileSync(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8');
+  assert.match(enHud, /'touch\.modeJoystick':\s*'Joystick'/);
+  assert.match(koHud, /'touch\.modeJoystick':\s*'조이스틱'/);
+
+  const fnMatch = hudSessionJs.match(/function updateTouchModeButton\(\)\s*\{([\s\S]*?)\n {2}\}/);
+  assert.ok(fnMatch, 'expected updateTouchModeButton() in src/hud-session.js');
+  assert.match(
+    fnMatch[1],
+    /label:\s*usingPad\s*\?\s*t\('touch\.modeJoystick'\)\s*:\s*t\('touch\.modeTapPad'\)/,
+    'expected updateTouchModeButton to toggle between touch.modeJoystick and touch.modeTapPad',
+  );
+});

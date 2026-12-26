@@ -3380,3 +3380,71 @@ test('createSoloBannerController restores focus to #world before hiding on dismi
 
   ctrl.destroy();
 });
+
+test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdown does not dismiss before click', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  const navPadRegMatch = hudSessionSrc.match(
+    /overlayManager\.register\('nav-pad',\s*\{([\s\S]*?)\n {2}\}\);/,
+  );
+  assert.ok(navPadRegMatch, 'Expected overlayManager.register("nav-pad") in src/hud-session.js');
+  assert.match(
+    navPadRegMatch[1],
+    /triggers:\s*\[\s*navPadToggle,\s*touchModeToggle,\s*chatToggle\s*\]/,
+    'Expected nav-pad triggers to include navPadToggle, touchModeToggle, and chatToggle',
+  );
+
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const navPad = createMockElement('section', { id: 'nav-pad' });
+  navPad.hidden = true;
+  const navPadToggle = createMockElement('button', { id: 'nav-pad-toggle', interactive: true });
+  const touchModeToggle = createMockElement('button', {
+    id: 'touch-mode-toggle',
+    interactive: true,
+  });
+  const chatToggle = createMockElement('button', { id: 'chat-toggle', interactive: true });
+  const otherButton = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const doc = createMockDoc([
+    canvas,
+    navPad,
+    navPadToggle,
+    touchModeToggle,
+    chatToggle,
+    otherButton,
+  ]);
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => canvas.focus(),
+  });
+
+  manager.register('nav-pad', {
+    element: navPad,
+    trigger: navPadToggle,
+    triggers: [navPadToggle, touchModeToggle, chatToggle],
+    isOpen: () => !navPad.hidden,
+    open: () => {
+      navPad.hidden = false;
+    },
+    close: () => {
+      navPad.hidden = true;
+    },
+  });
+
+  manager.open('nav-pad');
+  assert.equal(navPad.hidden, false);
+
+  // Pointerdown on #chat-toggle or #touch-mode-toggle keeps nav-pad open until click runs
+  assert.equal(manager.handlePointerDown({ target: chatToggle }), false);
+  assert.equal(navPad.hidden, false);
+  assert.equal(manager.handlePointerDown({ target: touchModeToggle }), false);
+  assert.equal(navPad.hidden, false);
+  assert.equal(manager.handlePointerDown({ target: navPadToggle }), false);
+  assert.equal(navPad.hidden, false);
+
+  // Pointerdown on an unrelated HUD button still closes nav-pad
+  assert.equal(manager.handlePointerDown({ target: otherButton }), true);
+  assert.equal(navPad.hidden, true);
+
+  manager.destroy();
+});
