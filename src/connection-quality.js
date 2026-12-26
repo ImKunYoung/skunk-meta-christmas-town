@@ -1,6 +1,6 @@
 export const RTT_PROBE_INTERVAL_MS = 5_000;
-export const RTT_GOOD_MAX_MS = 119;
-export const RTT_FAIR_MAX_MS = 299;
+const RTT_GOOD_MAX_MS = 119;
+const RTT_FAIR_MAX_MS = 299;
 const RTT_MAX_VALID_SAMPLE_MS = 60_000;
 const RTT_SMOOTHING_ALPHA = 0.3;
 

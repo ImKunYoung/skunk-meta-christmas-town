@@ -2,7 +2,7 @@ import { SIT_BODY_DROP } from './character.js';
 
 export const VISITOR_PICK_HALF_WIDTH = 0.36;
 export const VISITOR_PICK_HEIGHT = 1.82;
-export const VISITOR_PICK_MAX_DISTANCE = 60;
+const VISITOR_PICK_MAX_DISTANCE = 60;
 const VISITOR_PICK_MIN_DISTANCE = 0.25;
 const VISITOR_LOS_MIN_CLEAR = 0.96;
 const VISITOR_LOS_MARGIN = 0.12;

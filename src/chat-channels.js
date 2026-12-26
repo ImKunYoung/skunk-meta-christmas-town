@@ -1,7 +1,6 @@
 import { createTablistController } from './focus.js';
 
 export const CHAT_CHANNEL_TABS = Object.freeze(['all', 'room', 'nearby', 'dm']);
-export const CHAT_BUFFER_CHANNELS = Object.freeze(['room', 'nearby', 'dm']);
 export const CHAT_CHANNEL_BUFFER_LIMIT = 80;
 
 const VALID_TABS = new Set(CHAT_CHANNEL_TABS);
@@ -12,7 +11,7 @@ export function resolveMessageChannel({ dm = false, scope = 'room' } = {}) {
   return 'room';
 }
 
-export function isValidChatTab(tab) {
+function isValidChatTab(tab) {
   return typeof tab === 'string' && VALID_TABS.has(tab);
 }
 

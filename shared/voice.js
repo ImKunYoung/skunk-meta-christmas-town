@@ -9,7 +9,7 @@ export const FULL_VOLUME_METRES = 3;
 export const SILENT_METRES = 12;
 export const PRIVATE_ZONE_FLOOR_TOLERANCE = 2.4;
 export const SPOTLIGHT_PODIUM_RADIUS = 2.5;
-export const SPOTLIGHT_SPOT_IDS = new Set(['fiesta-concert', 'starlight-summit']);
+const SPOTLIGHT_SPOT_IDS = new Set(['fiesta-concert', 'starlight-summit']);
 
 export function getPrivateVoiceZones(spots) {
   if (!Array.isArray(spots) || spots.length === 0) return [];
