@@ -425,6 +425,12 @@ export const MESSAGES_KO_HUD = {
   'meeting.controlsAria': '프레젠테이션 슬라이드 조작',
   'meeting.prevShort': '이전',
   'meeting.nextShort': '다음',
+  'meeting.claimPresenter': '슬라이드 잠금',
+  'meeting.releasePresenter': '슬라이드 잠금 해제',
+  'meeting.presenterLockedBy': '발표자: {name}',
+  'meeting.presenterSelf': '내가 발표 중',
+  'meeting.presenterClaimedAnnounce': '{name}님이 프레젠테이션 슬라이드를 잠갔습니다.',
+  'meeting.presenterReleasedAnnounce': '프레젠테이션 슬라이드 잠금이 해제되었습니다.',
   'meeting.slideAnnounce': '슬라이드 {current} / {total}: {title}. {details}',
   'meeting.slideSyncedAnnounce':
     '{presenter}님이 슬라이드 {current} / {total}(으)로 전환했습니다: {title}. {details}',

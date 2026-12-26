@@ -520,6 +520,42 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const isOverflow = isOverflowRoomId(id);
     const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
+    const meetingPresenters = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+
+    function serializeMeetingPresenters() {
+      const snapshot = {};
+      for (const spot of MEETING_SPOTS) {
+        const lock = meetingPresenters[spot.id];
+        snapshot[spot.id] = lock
+          ? { presenterId: lock.presenterId, presenterName: lock.presenterName }
+          : null;
+      }
+      return snapshot;
+    }
+
+    function broadcastMeetingPresenter(spotId) {
+      const lock = meetingPresenters[spotId] ?? null;
+      broadcast({
+        type: 'meeting_presenter',
+        spotId,
+        presenterId: lock?.presenterId ?? null,
+        presenterName: lock?.presenterName ?? null,
+      });
+    }
+
+    function releasePresenterLocksForPeer(peer, { onlyIfOutsideZone = false } = {}) {
+      const peerId = peer?.player?.id;
+      if (!peerId) return;
+      for (const spot of MEETING_SPOTS) {
+        const lock = meetingPresenters[spot.id];
+        if (!lock || lock.presenterId !== peerId) continue;
+        if (onlyIfOutsideZone && !peer.riding && meetingSpotDistance(peer.player, spot) !== null) {
+          continue;
+        }
+        meetingPresenters[spot.id] = null;
+        broadcastMeetingPresenter(spot.id);
+      }
+    }
     let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
     let locked = false;
     let passcodeSalt = null;
@@ -827,6 +863,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       decrement(playersByIp, peer.ip);
       if (explicitLeave) clearResumeSession(peer.resumeToken);
       else storeResumeSession(peer);
+      releasePresenterLocksForPeer(peer);
       broadcast({ type: 'leave', id: peer.player.id });
       if (wasHost && players.size > 0) {
         broadcastRoomSettings();
@@ -951,6 +988,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           blockedIds: [...blockedIds],
           history: chatHistory,
           meetingSlides: { ...meetingSlides },
+          meetingPresenters: serializeMeetingPresenters(),
           roomSettings: getRoomSettingsFor(player.id),
           resumeToken: nextResumeToken,
           resumed,
@@ -1005,6 +1043,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = floor;
       player.angle = nextAngle;
       player.sitting = nextSitting;
+      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
       queueMove(socket, player);
     }
 
@@ -1029,6 +1068,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           credit: vehicle.boardCredit,
           started: false,
         };
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         if (wasSitting) queueMove(socket, player);
         return;
       }
@@ -1077,6 +1117,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.north = north;
         player.floor = floor;
         player.angle = nextAngle;
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         queueMove(socket, player);
         return;
       }
@@ -1118,6 +1159,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         player.floor = destPlat.floor;
         player.angle = nextAngle;
         player.sitting = false;
+        releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
         sendPosition(socket, player);
         if (changed) {
           queueMove(socket, player);
@@ -1152,6 +1194,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           player.north = dest.north;
           player.floor = dest.floor;
           player.angle = nextAngle;
+          releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
           sendPosition(socket, player);
           if (changed) {
             queueMove(socket, player);
@@ -1282,6 +1325,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       player.floor = pose.floor;
       player.angle = angle;
       player.sitting = false;
+      releasePresenterLocksForPeer(peer, { onlyIfOutsideZone: true });
 
       const response = {
         type: 'teleport',
@@ -1362,11 +1406,51 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function handleMeetingSlide(peer, message) {
-      const delta = message.action === 'next' ? 1 : message.action === 'prev' ? -1 : 0;
+      const action = message.action;
+      if (action === 'claim') {
+        if (peer.riding) return;
+        const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+        if (!spot) return;
+        const existingLock = meetingPresenters[spot.id];
+        if (existingLock) return;
+        if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+        meetingPresenters[spot.id] = {
+          presenterId: peer.player.id,
+          presenterName: peer.player.name,
+        };
+        broadcastMeetingPresenter(spot.id);
+        return;
+      }
+      if (action === 'release') {
+        let spotId = null;
+        if (message.spotId !== undefined) {
+          if (typeof message.spotId !== 'string' || !message.spotId) return;
+          const spot = SPOTS_BY_ID.get(message.spotId);
+          if (spot?.kind !== 'meeting') return;
+          spotId = spot.id;
+        } else {
+          for (const spot of MEETING_SPOTS) {
+            if (meetingPresenters[spot.id]?.presenterId === peer.player.id) {
+              spotId = spot.id;
+              break;
+            }
+          }
+        }
+        if (!spotId) return;
+        const existingLock = meetingPresenters[spotId];
+        if (!existingLock || existingLock.presenterId !== peer.player.id) return;
+        if (!consumeToken(peer.rateLimits.meetingSlide)) return;
+        meetingPresenters[spotId] = null;
+        broadcastMeetingPresenter(spotId);
+        return;
+      }
+      const delta = action === 'next' ? 1 : action === 'prev' ? -1 : 0;
       if (!delta) return;
       if (peer.riding) return;
       const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
       if (!spot) return;
+      const existingLock = meetingPresenters[spot.id];
+      if (existingLock && existingLock.presenterId !== peer.player.id) return;
       if (!consumeToken(peer.rateLimits.meetingSlide)) return;
       const current = meetingSlides[spot.id] ?? 0;
       const nextIndex = (current + delta + MEETING_SLIDE_COUNT) % MEETING_SLIDE_COUNT;

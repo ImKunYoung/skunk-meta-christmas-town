@@ -4362,6 +4362,152 @@ test('meeting_slide enforces per-peer token-bucket rate limiting without droppin
   listener.wire.terminate();
 });
 
+test('meeting_slide presenter lock supports claim, release, non-presenter rejection, welcome hydration, and auto-release', async (t) => {
+  let fakeNow = 120_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
+  const a = await connect(origin, 'Luna');
+  const b = await connect(origin, 'Mateo');
+  await a.take('join');
+
+  // Welcome includes per-spot meetingPresenters initialized to null.
+  assert.deepEqual(a.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+  assert.deepEqual(b.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+
+  // Out-of-range claim at spawn is ignored.
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  a.send({ type: 'block_peer', targetId: b.welcome.self.id, blocked: false });
+  await a.take('block_peer');
+  assert.equal(b.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Teleport both Luna and Mateo to Casa del Consejo.
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await a.take('teleport');
+  b.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  await b.take('teleport');
+
+  // Luna claims presenter lock on meeting-consejo.
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  const claimedForA = await a.take('meeting_presenter');
+  const claimedForB = await b.take('meeting_presenter');
+  const expectedClaim = {
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: a.welcome.self.id,
+    presenterName: 'Luna',
+  };
+  assert.deepEqual(claimedForA, expectedClaim);
+  assert.deepEqual(claimedForB, expectedClaim);
+
+  // Non-presenter Mateo cannot advance, rewind, steal claim, or release Luna's lock.
+  fakeNow += 1000;
+  b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'prev', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  b.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  b.send({ type: 'block_peer', targetId: a.welcome.self.id, blocked: false });
+  await b.take('block_peer');
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_slide').length, 0);
+  assert.equal(a.inbox.filter((m) => m.type === 'meeting_presenter').length, 0);
+
+  // Active presenter Luna can still advance slides while locked.
+  a.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 1);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 1);
+
+  // Late joiner in the same room receives active presenter lock; separate room stays unlocked.
+  const late = await connect(origin, 'Sofia');
+  assert.deepEqual(late.welcome.meetingPresenters, {
+    'meeting-consejo': { presenterId: a.welcome.self.id, presenterName: 'Luna' },
+    'meeting-mirador': null,
+  });
+  const otherRoom = await connect(origin, 'Diego', undefined, undefined, undefined, 'studio');
+  assert.deepEqual(otherRoom.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+  otherRoom.wire.terminate();
+
+  // Luna explicitly releases the lock; Mateo can now change slides again.
+  fakeNow += 1000;
+  a.send({ type: 'meeting_slide', action: 'release', spotId: 'meeting-consejo' });
+  const expectedUnlock = {
+    type: 'meeting_presenter',
+    spotId: 'meeting-consejo',
+    presenterId: null,
+    presenterName: null,
+  };
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await b.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  b.send({ type: 'meeting_slide', action: 'next', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_slide')).slideIndex, 2);
+  assert.equal((await b.take('meeting_slide')).slideIndex, 2);
+
+  // Mateo claims the lock, then disconnects: lock auto-releases immediately without waiting for resume expiry.
+  fakeNow += 1000;
+  b.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, b.welcome.self.id);
+  assert.equal((await b.take('meeting_presenter')).presenterId, b.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, b.welcome.self.id);
+
+  const resumeToken = b.welcome.resumeToken;
+  const bClosed = once(b.wire, 'close');
+  b.wire.close(1000);
+  await bClosed;
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  const reconnectedB = await connect(origin, 'Mateo', undefined, resumeToken);
+  assert.equal(reconnectedB.welcome.resumed, true);
+  assert.deepEqual(reconnectedB.welcome.meetingPresenters, {
+    'meeting-consejo': null,
+    'meeting-mirador': null,
+  });
+
+  // Luna claims meeting-consejo, then teleports away to meeting-mirador: lock auto-releases.
+  fakeNow += 1000;
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, a.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, a.welcome.self.id);
+
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-mirador' });
+  await a.take('teleport');
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  // Luna teleports back to meeting-consejo, claims lock, and walks outside the zone via move: lock auto-releases.
+  fakeNow += 1000;
+  a.send({ type: 'teleport', targetType: 'spot', spotId: 'meeting-consejo' });
+  const consejoPose = await a.take('teleport');
+  a.send({ type: 'meeting_slide', action: 'claim', spotId: 'meeting-consejo' });
+  assert.equal((await a.take('meeting_presenter')).presenterId, a.welcome.self.id);
+  assert.equal((await late.take('meeting_presenter')).presenterId, a.welcome.self.id);
+
+  let walkX = consejoPose.x;
+  for (let i = 0; i < 7; i++) {
+    fakeNow += 2000;
+    walkX += 1.0;
+    a.send({ type: 'move', x: walkX, north: consejoPose.north, angle: 0, sitting: false });
+    a.send({ type: 'ping', ts: i });
+    await a.take('pong');
+  }
+  assert.deepEqual(await a.take('meeting_presenter'), expectedUnlock);
+  assert.deepEqual(await late.take('meeting_presenter'), expectedUnlock);
+
+  a.wire.terminate();
+  late.wire.terminate();
+  reconnectedB.wire.terminate();
+});
+
 test('transit platform warp allows valid same-line platform jumps and rejects off-platform or invalid targets', async (t) => {
   const { origin } = await start(t, 0, null, { teleportIntervalMs: 0 });
   const traveler = await connect(origin, 'Traveler');
