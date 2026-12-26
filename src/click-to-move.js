@@ -1,4 +1,7 @@
+import { lerpAngle } from './navigation-helpers.js';
 import { createLocalPathfinder } from './pathfinding.js';
+
+export { lerpAngle };
 
 export const CLICK_MAX_MOVE_PX = 5;
 export const CLICK_MAX_DURATION_MS = 250;
@@ -17,18 +20,6 @@ const MIN_PICK_DISTANCE = 0.45;
 const DEFAULT_PICK_STEP = 0.35;
 const FLOOR_MATCH_TOLERANCE = 0.38;
 const STALL_PROGRESS_EPS = 0.012;
-
-function normalizeAngleDelta(delta) {
-  let d = delta;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
-}
-
-export function lerpAngle(current, target, alpha) {
-  const factor = Math.max(0, Math.min(1, alpha));
-  return current + normalizeAngleDelta(target - current) * factor;
-}
 
 export function classifyCanvasPointerRelease({
   startX,

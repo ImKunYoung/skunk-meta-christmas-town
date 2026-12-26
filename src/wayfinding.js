@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { projectVisitorAvailability } from '../shared/presence.js';
-import { lerpAngle } from './click-to-move.js';
 import { restoreFocusBeforeHide } from './focus.js';
 import { getLocale, t } from './i18n-core.js';
+import { formatMinimapWaypointLabel, lerpAngle } from './navigation-helpers.js';
 
-export { lerpAngle };
+export { formatMinimapWaypointLabel, lerpAngle };
 
 export const WAYFINDING_MESSAGES = {
   en: {
@@ -97,14 +97,6 @@ export function computeWaypointMetrics(self, target) {
     elevationMeters: absDeltaFloor.toFixed(1),
     elevationKind,
   };
-}
-
-export function formatMinimapWaypointLabel(title, distanceMeters) {
-  const shortTitle = String(title ?? '').split(' · ')[0];
-  if (Number.isFinite(distanceMeters)) {
-    return `✦ ${shortTitle} · ${Math.max(0, Math.round(distanceMeters))} m`;
-  }
-  return `✦ ${shortTitle}`;
 }
 
 /**

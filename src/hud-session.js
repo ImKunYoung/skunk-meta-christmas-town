@@ -1031,6 +1031,19 @@ export function createHudSession(bridge) {
   let clickToMove = null;
   let lastGroundClick = null;
   let lastHoverPickAt = 0;
+  let pendingGroundClickToken = 0;
+  let hasPendingGroundClick = false;
+
+  function cancelPendingGroundClick() {
+    if (!hasPendingGroundClick) return false;
+    hasPendingGroundClick = false;
+    pendingGroundClickToken += 1;
+    return true;
+  }
+
+  function hasActiveOrPendingClickToMove() {
+    return Boolean(clickToMove?.isActive() || hasPendingGroundClick);
+  }
 
   const ensureClickToMove = createSingleFlightLoader(
     () =>
@@ -1069,7 +1082,8 @@ export function createHudSession(bridge) {
   }
 
   function cancelClickToMove({ clearHover = false } = {}) {
-    const canceled = clickToMove?.cancel() ?? false;
+    const canceledPending = cancelPendingGroundClick();
+    const canceled = (clickToMove?.cancel() ?? false) || canceledPending;
     if (canceled || clearHover) {
       syncGroundRing(clearHover ? { hover: null } : undefined);
     }
@@ -6010,7 +6024,6 @@ export function createHudSession(bridge) {
   }
 
   function arrive(packet, options = false) {
-    void ensureClickToMove();
     const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
     const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
     stopOccupancyPolling();
@@ -6468,6 +6481,7 @@ export function createHudSession(bridge) {
     connection.addEventListener('close', () => {
       if (connection !== socket) return;
       socket = undefined;
+      cancelPendingGroundClick();
       rttProbe.stop({ reset: true });
       if (!self) {
         returnToLanding('status.unreachable');
@@ -7433,7 +7447,8 @@ export function createHudSession(bridge) {
     }
     if (
       event.key === 'Escape' &&
-      clickToMove?.isActive() &&
+      (clickToMove?.isActive() ||
+        (typeof hasPendingGroundClick !== 'undefined' && hasPendingGroundClick)) &&
       !overlayManager.hasOpenOverlay() &&
       !isControlsHelpOpen() &&
       !isEditableTarget(event.target)
@@ -7454,7 +7469,11 @@ export function createHudSession(bridge) {
       return true;
     }
     if (isEditableTarget(event.target) || isControlsHelpOpen()) return false;
-    if (CLICK_CANCEL_KEYS.has(event.code) && clickToMove?.isActive()) {
+    if (
+      CLICK_CANCEL_KEYS.has(event.code) &&
+      (clickToMove?.isActive() ||
+        (typeof hasPendingGroundClick !== 'undefined' && hasPendingGroundClick))
+    ) {
       cancelClickToMove();
     }
     if (event.code === 'KeyP' && !event.repeat && canUseCharacterShortcuts(event)) {
@@ -7833,7 +7852,7 @@ export function createHudSession(bridge) {
   joystick.addEventListener('pointerdown', (event) => {
     if (!self || stick || event.button !== 0 || event.pointerType === 'mouse') return;
     event.preventDefault();
-    if (clickToMove?.isActive()) cancelClickToMove();
+    if (hasActiveOrPendingClickToMove()) cancelClickToMove();
     if (document.activeElement === chatInput) chatInput.blur();
     const rect = joystick.getBoundingClientRect();
     try {
@@ -7887,6 +7906,7 @@ export function createHudSession(bridge) {
       releaseCanvasPointerCapture(id);
     }
     clearCanvasTouches();
+    cancelPendingGroundClick();
     lastGroundClick = null;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   }
@@ -7925,7 +7945,89 @@ export function createHudSession(bridge) {
     };
   }
 
+  function canProcessCanvasGroundClick() {
+    return Boolean(
+      self &&
+        !riding &&
+        !photoMode &&
+        document.pointerLockElement !== canvas &&
+        !overlayManager.hasOpenOverlay() &&
+        !isControlsHelpOpen() &&
+        !districtMap?.isOpen() &&
+        pendingMapOpen === null,
+    );
+  }
+
+  function handleCanvasGroundClick({
+    startX,
+    startY,
+    endX,
+    endY,
+    downAt,
+    upAt,
+    dragged,
+    pinched,
+    pointerType,
+    closedVisitorId,
+  }) {
+    if (!clickToMove || !clickToMoveMod) return;
+    const gesture = clickToMoveMod.classifyCanvasPointerRelease({
+      startX,
+      startY,
+      endX,
+      endY,
+      durationMs: upAt - downAt,
+      dragged,
+      pinched,
+      pointerType,
+    });
+    if (gesture !== 'click') return;
+    const pickedVisitor = world?.pickVisitor?.(endX, endY) ?? null;
+    if (pickedVisitor) {
+      const wasSameVisitor = closedVisitorId === pickedVisitor.id;
+      if (!wasSameVisitor) {
+        if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
+          closeVisitorCard({ restoreFocus: false, announce: true });
+        } else {
+          openVisitorCard(pickedVisitor.id, {
+            anchorX: endX,
+            anchorY: endY,
+            opener: canvas,
+          });
+        }
+      }
+      return;
+    }
+    const hit = world?.pickGround?.(endX, endY) ?? null;
+    if (!hit) return;
+    const clickSample = {
+      x: endX,
+      y: endY,
+      at: upAt,
+      pointerType,
+    };
+    const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
+    lastGroundClick = clickSample;
+    if (sitting) {
+      sitting = false;
+      self.sitting = false;
+      world.setSitting(false);
+      dirty = true;
+    }
+    if (wayfinding?.isFollowingAny()) {
+      wayfinding.stopFollowing({ reason: 'manual' });
+    }
+    const hoverOnClick = pointerType === 'touch' ? null : hit;
+    const planned = clickToMove.setTarget(hit, { running, from: self });
+    if (!planned) {
+      showBlockedGroundFeedback(hit, { hover: hoverOnClick });
+      return;
+    }
+    syncGroundRing({ hover: hoverOnClick, blocked: null });
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
+    cancelPendingGroundClick();
     if (
       !self ||
       event.button !== 0 ||
@@ -7955,12 +8057,15 @@ export function createHudSession(bridge) {
       }
       if (!drag && !suppressNextTouchTap) {
         if (!clickToMove) void ensureClickToMove();
+        void world?.ensureGroundRing?.();
         drag = createCanvasDragState(event, 'touch');
       }
       return;
     }
     if (drag || pinchState) return;
     focusAndCaptureCanvasPointer(event.pointerId);
+    if (!clickToMove) void ensureClickToMove();
+    void world?.ensureGroundRing?.();
     drag = createCanvasDragState(event, pointerType);
   });
   document.addEventListener('pointerlockchange', () => {
@@ -7968,6 +8073,7 @@ export function createHudSession(bridge) {
     if (locked) {
       drag = undefined;
       clearCanvasTouches();
+      cancelPendingGroundClick();
       syncGroundRing({ hover: null });
     }
     lookHintKey = locked ? 'controls.mouseLook' : 'controls.dragToLook';
@@ -8056,78 +8162,45 @@ export function createHudSession(bridge) {
     const activeDrag = drag;
     drag = undefined;
     releaseCanvasPointerCapture(event.pointerId);
-    if (
-      !self ||
-      riding ||
-      photoMode ||
-      document.pointerLockElement === canvas ||
-      overlayManager.hasOpenOverlay() ||
-      isControlsHelpOpen() ||
-      districtMap?.isOpen() ||
-      pendingMapOpen !== null
-    ) {
+    if (!canProcessCanvasGroundClick()) {
       return;
     }
-    if (!clickToMove || !clickToMoveMod) {
-      void ensureClickToMove();
-      return;
-    }
-    const upAt = event.timeStamp || performance.now();
-    const gesture = clickToMoveMod.classifyCanvasPointerRelease({
+    const closedVisitorId = closedVisitorCardIdOnPointerDown;
+    closedVisitorCardIdOnPointerDown = null;
+    const capturedGesture = {
       startX: activeDrag.startX,
       startY: activeDrag.startY,
       endX: event.clientX,
       endY: event.clientY,
-      durationMs: upAt - activeDrag.downAt,
+      downAt: activeDrag.downAt,
+      upAt: event.timeStamp || performance.now(),
       dragged: activeDrag.dragged,
       pinched: activeDrag.pinched,
       pointerType: activeDrag.pointerType,
-    });
-    if (gesture !== 'click') return;
-    const pickedVisitor = world?.pickVisitor?.(event.clientX, event.clientY) ?? null;
-    if (pickedVisitor) {
-      const wasSameVisitor = closedVisitorCardIdOnPointerDown === pickedVisitor.id;
-      closedVisitorCardIdOnPointerDown = null;
-      if (!wasSameVisitor) {
-        if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
-          closeVisitorCard({ restoreFocus: false, announce: true });
-        } else {
-          openVisitorCard(pickedVisitor.id, {
-            anchorX: event.clientX,
-            anchorY: event.clientY,
-            opener: canvas,
-          });
-        }
-      }
-      return;
-    }
-    closedVisitorCardIdOnPointerDown = null;
-    const hit = world?.pickGround?.(event.clientX, event.clientY) ?? null;
-    if (!hit) return;
-    const clickSample = {
-      x: event.clientX,
-      y: event.clientY,
-      at: upAt,
-      pointerType: activeDrag.pointerType,
+      closedVisitorId,
     };
-    const running = clickToMoveMod.isDoubleClickGround(lastGroundClick, clickSample);
-    lastGroundClick = clickSample;
-    if (sitting) {
-      sitting = false;
-      self.sitting = false;
-      world.setSitting(false);
-      dirty = true;
-    }
-    if (wayfinding?.isFollowingAny()) {
-      wayfinding.stopFollowing({ reason: 'manual' });
-    }
-    const hoverOnClick = activeDrag.pointerType === 'touch' ? null : hit;
-    const planned = clickToMove.setTarget(hit, { running, from: self });
-    if (!planned) {
-      showBlockedGroundFeedback(hit, { hover: hoverOnClick });
+    const needsChunkLoad =
+      !clickToMove || !clickToMoveMod || world?.isGroundRingReady?.() === false;
+    if (!needsChunkLoad) {
+      handleCanvasGroundClick(capturedGesture);
       return;
     }
-    syncGroundRing({ hover: hoverOnClick, blocked: null });
+    if (activeDrag.dragged || activeDrag.pinched) {
+      void ensureClickToMove();
+      return;
+    }
+    const capturedSelf = self;
+    const token = ++pendingGroundClickToken;
+    hasPendingGroundClick = true;
+    void Promise.all([ensureClickToMove(), world?.ensureGroundRing?.()]).then(() => {
+      if (token !== pendingGroundClickToken) return;
+      hasPendingGroundClick = false;
+      if (self !== capturedSelf) return;
+      if (!clickToMove || !clickToMoveMod) return;
+      if (world?.isGroundRingReady?.() === false) return;
+      if (!canProcessCanvasGroundClick()) return;
+      handleCanvasGroundClick(capturedGesture);
+    });
   });
   for (const type of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(type, (event) => {
@@ -8251,7 +8324,10 @@ export function createHudSession(bridge) {
     if (hasManualMove) {
       navInput.pendingWalk = null;
     }
-    if ((hasManualMove || hasArrowTurn || navInput.pendingWalk) && clickToMove?.isActive()) {
+    if (
+      (hasManualMove || hasArrowTurn || navInput.pendingWalk) &&
+      hasActiveOrPendingClickToMove()
+    ) {
       cancelClickToMove();
     }
     if ((hasManualMove || navInput.pendingWalk) && wayfinding?.isFollowingAny()) {
@@ -8300,7 +8376,7 @@ export function createHudSession(bridge) {
         navInput.pendingWalk = null;
       }
     } else if (dt && wayfinding?.isFollowingAny() && !sitting) {
-      if (clickToMove?.isActive()) cancelClickToMove();
+      if (hasActiveOrPendingClickToMove()) cancelClickToMove();
       wayfinding.stepFollow({
         dt,
         time,
