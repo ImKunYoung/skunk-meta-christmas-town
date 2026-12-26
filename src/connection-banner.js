@@ -26,8 +26,11 @@ export function createConnectionBannerController({
   announcer = null,
   schedule = (fn, ms) => setTimeout(fn, ms),
   unschedule = (id) => clearTimeout(id),
+  scheduleInterval = (fn, ms) => setInterval(fn, ms),
+  unscheduleInterval = (id) => clearInterval(id),
 } = {}) {
   let timer = null;
+  let countdownTimer = null;
   let statePayload = null;
   let currentState = null;
 
@@ -36,6 +39,18 @@ export function createConnectionBannerController({
       unschedule(timer);
       timer = null;
     }
+  }
+
+  function clearCountdown() {
+    if (countdownTimer !== null) {
+      unscheduleInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function clearTimers() {
+    clearTimer();
+    clearCountdown();
   }
 
   function guardFocus(containerEl) {
@@ -54,7 +69,7 @@ export function createConnectionBannerController({
   }
 
   function hide() {
-    clearTimer();
+    clearTimers();
     guardFocus(bannerEl);
     statePayload = null;
     currentState = null;
@@ -83,19 +98,30 @@ export function createConnectionBannerController({
       retryDisabled = false,
       autoDismissMs = 0,
       payload = null,
+      countdownSeconds = 0,
+      formatCountdown = null,
     } = {},
   ) {
     if (state === 'degraded' && !bannerEl?.hidden && BLOCKING_STATES.has(currentState)) {
       return false;
     }
-    clearTimer();
+    clearTimers();
     statePayload = payload;
     currentState = state;
     if (bannerEl) {
       bannerEl.dataset.state = state;
       bannerEl.hidden = false;
     }
-    updateMessage(message);
+    const initialSeconds =
+      typeof countdownSeconds === 'number' && Number.isFinite(countdownSeconds)
+        ? Math.max(0, Math.ceil(countdownSeconds))
+        : 0;
+    const resolvedMessage =
+      message ||
+      (initialSeconds > 0 && typeof formatCountdown === 'function'
+        ? formatCountdown(initialSeconds)
+        : '');
+    updateMessage(resolvedMessage);
 
     if (!showActions) {
       guardFocus(actionsEl ?? bannerEl);
@@ -105,12 +131,26 @@ export function createConnectionBannerController({
     }
     setAriaDisabled(retryButtonEl, retryDisabled);
 
-    if (announcer && message) {
+    if (announcer && resolvedMessage) {
       if (state === 'offline' || state === 'error') {
-        announcer.announceAssertive(message);
+        announcer.announceAssertive(resolvedMessage);
       } else {
-        announcer.announcePolite(message);
+        announcer.announcePolite(resolvedMessage);
       }
+    }
+
+    if (initialSeconds > 0 && typeof formatCountdown === 'function') {
+      let remaining = initialSeconds;
+      countdownTimer = scheduleInterval(() => {
+        remaining = Math.max(0, remaining - 1);
+        const nextMessage = formatCountdown(remaining);
+        if (typeof nextMessage === 'string') {
+          updateMessage(nextMessage);
+        }
+        if (remaining <= 0) {
+          clearCountdown();
+        }
+      }, 1_000);
     }
 
     if (autoDismissMs > 0) {
@@ -131,6 +171,6 @@ export function createConnectionBannerController({
     getPayload: () => statePayload,
     isHidden: () => Boolean(bannerEl?.hidden),
     isRetryDisabled: () => isAriaDisabled(retryButtonEl),
-    destroy: clearTimer,
+    destroy: clearTimers,
   };
 }
