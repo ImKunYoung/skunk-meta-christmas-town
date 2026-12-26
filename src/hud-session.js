@@ -988,6 +988,7 @@ export function createHudSession(bridge) {
       hover,
       target: clickToMove?.getTarget() ?? null,
       blocked,
+      photoMode,
       reducedMotion: motion.paused,
     });
   }
@@ -2726,16 +2727,19 @@ export function createHudSession(bridge) {
   }
 
   function warpToPlatform(dest, lineId) {
+    cancelClickToMove({ clearHover: true });
     wayfinding?.stopFollowing({ reason: 'transit', silent: true });
-    if (sitting) {
-      sitting = false;
-      world?.setSitting(false);
-    }
     manualSelectionId = null;
     manualSelectionOrigin = null;
     navInput.pendingWalk = null;
     dirty = false;
     positionDirty = false;
+    if (sitting) {
+      sitting = false;
+      if (self) self.sitting = false;
+      world?.setSitting(false);
+      dirty = true;
+    }
     lastMove = performance.now();
     completePlatformArrival(dest, {
       mode: 'warp',
@@ -2870,6 +2874,7 @@ export function createHudSession(bridge) {
       const spot = act.spot;
       const locSpot = localizeSpot(spot);
       if (spot.sit) {
+        cancelClickToMove({ clearHover: true });
         sitting = !sitting;
         if (self) self.sitting = sitting;
         world.setSitting(sitting);
@@ -2954,9 +2959,13 @@ export function createHudSession(bridge) {
   }
 
   function requestTeleport(payload) {
-    if (!self || socket?.readyState !== WebSocket.OPEN) return;
+    if (!self || socket?.readyState !== WebSocket.OPEN) {
+      showToast(t('teleport.rejectedTitle'), t('teleport.offlineDetail'));
+      return false;
+    }
     cancelClickToMove({ clearHover: true });
     socket.send(JSON.stringify({ type: 'teleport', ...payload }));
+    return true;
   }
 
   const loadDistrictMap = createSingleFlightLoader(
@@ -3089,6 +3098,7 @@ export function createHudSession(bridge) {
           updateCameraUI();
         }
       } else {
+        cancelClickToMove({ clearHover: true });
         void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);
@@ -5218,6 +5228,10 @@ export function createHudSession(bridge) {
     chatSubmit.disabled = !enabled;
   }
 
+  function setRespawnEnabled(enabled) {
+    if (settingsRespawnButton) settingsRespawnButton.disabled = !enabled;
+  }
+
   const connectionBannerController = createConnectionBannerController({
     bannerEl: connectionBanner,
     messageEl: connectionMessage,
@@ -5322,6 +5336,7 @@ export function createHudSession(bridge) {
     setActiveRoomId(assignedRoomId);
     syncRoomUrl(assignedRoomId);
     setChatEnabled(true);
+    setRespawnEnabled(true);
     const preservedQuietMode = isRoomSwitch ? quietMode : false;
     const preservedMicActive = isRoomSwitch && micState === 'on';
     const preservedStatus = isRoomSwitch ? normalizePresenceStatus(self?.status) : 'active';
@@ -5550,6 +5565,7 @@ export function createHudSession(bridge) {
     },
     onStateChange({ state, attempt, maxAttempts, errorKey }) {
       setChatEnabled(state === 'idle');
+      setRespawnEnabled(state === 'idle');
       if (state === 'waiting') {
         showConnectionBanner(
           'reconnecting',
@@ -5598,6 +5614,7 @@ export function createHudSession(bridge) {
     setTouchMode('joystick');
     resumeToken = null;
     setChatEnabled(true);
+    setRespawnEnabled(true);
     cocoAudio.suspend();
     clearVoice();
     clearSpeakerTest();
@@ -6423,8 +6440,9 @@ export function createHudSession(bridge) {
   });
   settingsRespawnButton?.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';
-    overlayManager.close('audio-settings', { reason });
-    requestTeleport({ targetType: 'spawn' });
+    if (requestTeleport({ targetType: 'spawn' })) {
+      overlayManager.close('audio-settings', { reason });
+    }
   });
   navPadClose.addEventListener('click', (event) => {
     const reason = event.detail > 0 ? 'pointer' : 'keyboard';
@@ -7139,7 +7157,17 @@ export function createHudSession(bridge) {
   }
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (!self || event.button !== 0 || document.pointerLockElement === canvas) return;
+    if (
+      !self ||
+      event.button !== 0 ||
+      document.pointerLockElement === canvas ||
+      overlayManager.hasOpenOverlay() ||
+      isControlsHelpOpen() ||
+      districtMap?.isOpen() ||
+      pendingMapOpen !== null
+    ) {
+      return;
+    }
     const pointerType = event.pointerType || 'mouse';
     if (pointerType === 'touch') {
       focusAndCaptureCanvasPointer(event.pointerId);
@@ -7301,6 +7329,7 @@ export function createHudSession(bridge) {
       sitting = false;
       self.sitting = false;
       world.setSitting(false);
+      dirty = true;
     }
     if (wayfinding?.isFollowingAny()) {
       wayfinding.stopFollowing({ reason: 'manual' });

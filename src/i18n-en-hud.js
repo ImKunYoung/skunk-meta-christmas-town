@@ -143,6 +143,7 @@ export const MESSAGES_EN_HUD = {
   'teleport.targetUnavailableDetail': 'That visitor is not available right now.',
   'teleport.targetInTransitDetail': 'That visitor is in transit with no nearby platform.',
   'teleport.unavailableDetail': 'No standable landing spot is available there.',
+  'teleport.offlineDetail': 'Reconnect to the room before warping.',
   'emote.waveBadge': '👋 Wave',
   'emote.clapBadge': '👏 Clap',
   'emote.cheerBadge': '🎉 Cheer',
