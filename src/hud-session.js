@@ -6506,18 +6506,20 @@ export function createHudSession(bridge) {
       const area = rawArea ? localizeRegion(rawArea).location : '';
       const title = t('handRaise.toastTitle', { name: peer.name });
       const detail = area ? t('handRaise.toastDetail', { area }) : '';
-      showToast(title, detail, {
+      const shown = showToast(title, detail, {
         iconId: 'icon-hand',
         actionLabel: t('hud.locate'),
         actionAriaLabel: t('hud.locateAria', { name: peer.name }),
         onAction: () => locateVisitor(id),
         durationMs: 6000,
       });
-      announcer.announcePolite(
-        area
-          ? t('handRaise.announceWithArea', { name: peer.name, area })
-          : t('handRaise.announce', { name: peer.name }),
-      );
+      if (!shown) {
+        announcer.announcePolite(
+          area
+            ? t('handRaise.announceWithArea', { name: peer.name, area })
+            : t('handRaise.announce', { name: peer.name }),
+        );
+      }
       if (chatAlertsEnabled) {
         cocoAudio.playHandRaiseAlert();
       }
