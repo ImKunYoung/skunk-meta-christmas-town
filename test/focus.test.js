@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findAdjacentEntry, reconcileChildren, wireFocusTrap } from '../src/focus.js';
+import {
+  findAdjacentEntry,
+  isFocusableElement,
+  reconcileChildren,
+  restoreFocusBeforeHide,
+  wireFocusTrap,
+} from '../src/focus.js';
 
 function createFocusTrapHarness(elementIds = ['first', 'middle', 'last']) {
   const listeners = new Map();
@@ -492,4 +498,159 @@ test('reconcileChildren moves only changed roster rows on a 2-peer swap and pres
   reconcileChildren(roster, swappedOrder, doc);
   assert.equal(roster.insertBeforeCalls, 0);
   assert.equal(doc.activeElement, peers[4].volumeSlider);
+});
+
+test('isFocusableElement checks disabled, hidden, inert, disconnected, closed details, and computed styles', () => {
+  const { doc, makeEl } = createMockDom();
+  const makeTyped = (tagName, id) => {
+    const el = makeEl(id);
+    el.tagName = tagName.toUpperCase();
+    el.isConnected = true;
+    el.hidden = false;
+    el.disabled = false;
+    el.inert = false;
+    el.open = false;
+    el.parentElement = null;
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const result = origInsert(node, ref);
+      node.parentElement = el;
+      return result;
+    };
+    return el;
+  };
+
+  const details = makeTyped('details', 'room-switcher');
+  const summary = makeTyped('summary', 'room-trigger');
+  const popover = makeTyped('div', 'room-popover');
+  const chip = makeTyped('button', 'room-chip');
+  details.insertBefore(summary, null);
+  details.insertBefore(popover, null);
+  popover.insertBefore(chip, null);
+  doc.body.insertBefore(details, null);
+  doc.contains = (node) => doc.body.contains(node);
+
+  // Closed <details>: summary is focusable, popover chip is not
+  assert.equal(isFocusableElement(summary, doc), true);
+  assert.equal(isFocusableElement(chip, doc), false);
+
+  // Open <details>: both summary and chip are focusable
+  details.open = true;
+  assert.equal(isFocusableElement(chip, doc), true);
+
+  // Disabled / hidden / inert / disconnected checks
+  chip.disabled = true;
+  assert.equal(isFocusableElement(chip, doc), false);
+  chip.disabled = false;
+
+  popover.hidden = true;
+  assert.equal(isFocusableElement(chip, doc), false);
+  popover.hidden = false;
+
+  popover.inert = true;
+  assert.equal(isFocusableElement(chip, doc), false);
+  popover.inert = false;
+
+  chip.isConnected = false;
+  assert.equal(isFocusableElement(chip, doc), false);
+  chip.isConnected = true;
+
+  // Computed display:none / visibility:hidden via doc.defaultView
+  doc.defaultView = {
+    getComputedStyle: (node) => ({
+      display: node === summary ? 'none' : 'block',
+      visibility: node === popover ? 'hidden' : 'visible',
+    }),
+  };
+  assert.equal(isFocusableElement(summary, doc), false);
+  assert.equal(isFocusableElement(chip, doc), false);
+});
+
+test('restoreFocusBeforeHide guards contained focus, excludes <details> summary, skips hiding candidates, and falls back', () => {
+  const { doc, makeEl } = createMockDom();
+  const makeTyped = (tagName, id) => {
+    const el = makeEl(id);
+    el.tagName = tagName.toUpperCase();
+    el.isConnected = true;
+    el.hidden = false;
+    el.disabled = false;
+    el.inert = false;
+    el.open = true;
+    el.parentElement = null;
+    const origInsert = el.insertBefore;
+    el.insertBefore = (node, ref) => {
+      const result = origInsert(node, ref);
+      node.parentElement = el;
+      return result;
+    };
+    return el;
+  };
+
+  const details = makeTyped('details', 'hud-room-switcher');
+  const summary = makeTyped('summary', 'hud-room-trigger');
+  const popover = makeTyped('div', 'hud-room-popover');
+  const chip = makeTyped('button', 'room-chip');
+  const fallbackBtn = makeTyped('button', 'audio-summary');
+  const outsideBtn = makeTyped('button', 'mic-toggle');
+
+  details.insertBefore(summary, null);
+  details.insertBefore(popover, null);
+  popover.insertBefore(chip, null);
+  doc.body.insertBefore(details, null);
+  doc.body.insertBefore(fallbackBtn, null);
+  doc.body.insertBefore(outsideBtn, null);
+  doc.contains = (node) => doc.body.contains(node);
+
+  let fallbackCalls = 0;
+  const fallback = () => {
+    fallbackCalls += 1;
+    doc.activeElement = doc.body;
+  };
+
+  // 1. Focus outside container -> returns false without moving focus
+  outsideBtn.focus();
+  assert.equal(
+    restoreFocusBeforeHide(details, { doc, candidates: [summary, fallbackBtn], fallback }),
+    false,
+  );
+  assert.equal(doc.activeElement, outsideBtn);
+  assert.equal(fallbackCalls, 0);
+
+  // 2. Focus on <details> direct <summary> -> excluded by default, no-op
+  summary.focus();
+  assert.equal(
+    restoreFocusBeforeHide(details, { doc, candidates: [fallbackBtn], fallback }),
+    false,
+  );
+  assert.equal(doc.activeElement, summary);
+  assert.equal(fallbackCalls, 0);
+
+  // 3. Focus inside popover -> moves to first focusable candidate (<summary>), skipping hiding candidate (chip)
+  chip.focus();
+  assert.equal(
+    restoreFocusBeforeHide(details, { doc, candidates: [chip, summary, fallbackBtn], fallback }),
+    true,
+  );
+  assert.equal(doc.activeElement, summary);
+  assert.deepEqual(summary.lastFocusOptions, { preventScroll: true });
+  assert.equal(fallbackCalls, 0);
+
+  // 4. Hidden summary -> falls through to fallbackBtn
+  summary.hidden = true;
+  chip.focus();
+  assert.equal(
+    restoreFocusBeforeHide(details, { doc, candidates: [summary, fallbackBtn], fallback }),
+    true,
+  );
+  assert.equal(doc.activeElement, fallbackBtn);
+  assert.deepEqual(fallbackBtn.lastFocusOptions, { preventScroll: true });
+
+  // 5. No focusable candidates -> calls fallback callback
+  fallbackBtn.disabled = true;
+  chip.focus();
+  assert.equal(
+    restoreFocusBeforeHide(details, { doc, candidates: [summary, fallbackBtn], fallback }),
+    true,
+  );
+  assert.equal(fallbackCalls, 1);
 });

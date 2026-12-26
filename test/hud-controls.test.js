@@ -3205,3 +3205,178 @@ test('overlay manager calls releaseLook on pointer dismissal and canvas pointerd
   assert.match(guardBlock, /districtMap\?\.isOpen\(\)/);
   assert.match(guardBlock, /pendingMapOpen !== null/);
 });
+
+test('overlayManager programmatic close guards contained focus before collapsing details and preserves outside focus', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const roomSwitcher = createMockElement('details', { id: 'hud-room-switcher' });
+  const roomSummary = roomSwitcher.addChild(
+    createMockElement('summary', { id: 'hud-room-trigger', interactive: true }),
+  );
+  const popover = roomSwitcher.addChild(createMockElement('div', { id: 'hud-room-popover' }));
+  const roomChip = popover.addChild(
+    createMockElement('button', { id: 'room-chip-plaza', interactive: true }),
+  );
+  const audioSettings = createMockElement('details', { id: 'audio-settings' });
+  const audioSummary = audioSettings.addChild(
+    createMockElement('summary', { id: 'audio-settings-summary', interactive: true }),
+  );
+  const micToggle = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const order = [];
+  const origSummaryFocus = roomSummary.focus;
+  roomSummary.focus = (opts) => {
+    order.push(`focus-summary:open=${roomSwitcher.open}`);
+    origSummaryFocus(opts);
+  };
+
+  let hiddenSummaryViaCss = false;
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    defaultView: {
+      getComputedStyle: (node) => ({
+        display: hiddenSummaryViaCss && node === roomSummary ? 'none' : 'block',
+        visibility: 'visible',
+      }),
+    },
+    contains(target) {
+      return [canvas, roomSwitcher, audioSettings, micToggle].some((root) => root.contains(target));
+    },
+  };
+
+  let focusWorldCount = 0;
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      order.push(`focus-world:open=${roomSwitcher.open}`);
+      canvas.focus();
+    },
+  });
+
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    fallbackTrigger: audioSummary,
+    isDetails: true,
+    onClose: () => {
+      order.push(`onClose:open=${roomSwitcher.open}`);
+    },
+  });
+
+  // 1. Focus on room chip inside open popover -> programmatic close focuses #hud-room-trigger BEFORE open=false
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, roomSummary);
+  assert.deepEqual(order, ['focus-summary:open=true', 'onClose:open=false']);
+
+  // 2. Focus moved outside #hud-room-switcher before async switch completes -> does NOT steal focus
+  order.length = 0;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  micToggle.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, micToggle);
+  assert.deepEqual(order, ['onClose:open=false']);
+
+  // 3. Narrow viewport where #hud-room-trigger is display:none -> falls back to audioSettingsSummary
+  hiddenSummaryViaCss = true;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, audioSummary);
+
+  // 4. Both trigger and fallback unavailable -> falls back to focusWorld()
+  audioSummary.hidden = true;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(manager.close('room-switcher', { reason: 'programmatic' }), true);
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(focusWorldCount, 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // 5. Explicit restoreFocus: false continues to skip focus restoration
+  audioSummary.hidden = false;
+  hiddenSummaryViaCss = false;
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  roomChip.focus();
+  assert.equal(
+    manager.close('room-switcher', { reason: 'programmatic', restoreFocus: false }),
+    true,
+  );
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(docState.activeElement, roomChip);
+
+  manager.destroy();
+});
+
+test('createSoloBannerController restores focus to #world before hiding on dismiss or syncPresence when focused inside', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const banner = createMockElement('aside', { id: 'solo-welcome-banner' });
+  banner.hidden = true;
+  const dismissBtn = banner.addChild(
+    createMockElement('button', { id: 'solo-welcome-dismiss', interactive: true }),
+  );
+  const outsideBtn = createMockElement('button', { id: 'mic-toggle', interactive: true });
+
+  const doc = {
+    get activeElement() {
+      return docState.activeElement;
+    },
+    contains(target) {
+      return [canvas, banner, outsideBtn].some((root) => root.contains(target));
+    },
+  };
+
+  const restoreLog = [];
+  const ctrl = createSoloBannerController({
+    element: banner,
+    doc,
+    onRestoreFocus: () => {
+      restoreLog.push(`restore:bannerHidden=${banner.hidden}`);
+      canvas.focus();
+    },
+    autoDismissMs: 0,
+  });
+
+  // 1. Keyboard dismiss while focus is on #solo-welcome-dismiss -> focuses #world BEFORE banner.hidden = true
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  assert.equal(banner.hidden, false);
+  dismissBtn.focus();
+  ctrl.dismiss();
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, canvas);
+  assert.deepEqual(restoreLog, ['restore:bannerHidden=false']);
+
+  // 2. syncPresence(1) while focus is inside banner -> moves focus to #world before hiding
+  restoreLog.length = 0;
+  ctrl.reset();
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  dismissBtn.focus();
+  ctrl.syncPresence(1);
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, canvas);
+  assert.deepEqual(restoreLog, ['restore:bannerHidden=false']);
+
+  // 3. syncPresence(1) while focus is outside banner -> does NOT steal focus
+  restoreLog.length = 0;
+  ctrl.reset();
+  assert.equal(ctrl.show({ hasOthers: false, isReconnect: false }), true);
+  outsideBtn.focus();
+  ctrl.syncPresence(1);
+  assert.equal(banner.hidden, true);
+  assert.equal(docState.activeElement, outsideBtn);
+  assert.deepEqual(restoreLog, []);
+
+  ctrl.destroy();
+});

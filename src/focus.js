@@ -7,6 +7,103 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+function getParentNode(node) {
+  return node?.parentElement ?? node?.parent ?? null;
+}
+
+function isDirectDetailsSummary(details, target) {
+  if (!details || !target) return false;
+  let node = target;
+  while (node && node !== details) {
+    const parent = getParentNode(node);
+    if (parent === details && String(node.tagName ?? '').toUpperCase() === 'SUMMARY') {
+      return true;
+    }
+    node = parent;
+  }
+  return false;
+}
+
+function isHiddenByContainer(container, target, excludeSummary) {
+  if (!container || !target) return false;
+  const inside =
+    target === container ||
+    (typeof container.contains === 'function' && container.contains(target));
+  if (!inside) return false;
+  if (excludeSummary && isDirectDetailsSummary(container, target)) return false;
+  return true;
+}
+
+export function isFocusableElement(
+  target,
+  doc = typeof document !== 'undefined' ? document : null,
+) {
+  if (!target || typeof target.focus !== 'function') return false;
+  if (target.disabled || target.hidden || target.inert) return false;
+  if (target.isConnected === false) return false;
+  if (doc && typeof doc.contains === 'function' && !doc.contains(target)) return false;
+
+  const view = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const getStyle =
+    typeof view?.getComputedStyle === 'function' ? (node) => view.getComputedStyle(node) : null;
+
+  let child = target;
+  let node = target;
+  while (node) {
+    if (node !== target && (node.hidden || node.inert)) return false;
+    if (
+      node !== target &&
+      String(node.tagName ?? '').toUpperCase() === 'DETAILS' &&
+      !node.open &&
+      String(child.tagName ?? '').toUpperCase() !== 'SUMMARY'
+    ) {
+      return false;
+    }
+    if (getStyle && (node.nodeType === undefined || node.nodeType === 1)) {
+      const style = getStyle(node);
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+        return false;
+      }
+    }
+    child = node;
+    node = getParentNode(node);
+  }
+  return true;
+}
+
+export function restoreFocusBeforeHide(
+  container,
+  {
+    doc = typeof document !== 'undefined' ? document : null,
+    candidates = [],
+    fallback = null,
+    excludeSummary = String(container?.tagName ?? '').toUpperCase() === 'DETAILS',
+  } = {},
+) {
+  if (!container) return false;
+  const targetDoc =
+    doc ?? container.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const active = targetDoc?.activeElement ?? null;
+  if (!isHiddenByContainer(container, active, excludeSummary)) {
+    return false;
+  }
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (isHiddenByContainer(container, candidate, excludeSummary)) continue;
+    if (isFocusableElement(candidate, targetDoc)) {
+      candidate.focus({ preventScroll: true });
+      return true;
+    }
+  }
+
+  if (typeof fallback === 'function') {
+    fallback();
+    return true;
+  }
+  return false;
+}
+
 export function getFocusableWithin(container) {
   if (!container) return [];
   return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
