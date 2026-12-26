@@ -183,8 +183,10 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   assert.equal(JSON.stringify(summary).includes(secretPass), false);
   const vipSummary = summary.rooms.find((r) => r.id === 'vip-plaza');
   assert.ok(vipSummary);
+  assert.equal(vipSummary.players, 1);
   assert.equal(vipSummary.hasPasscode, true);
   assert.equal(vipSummary.locked, false);
+  assert.deepEqual(vipSummary.occupantPreview, []);
 
   // Missing passcode -> passcode_required
   const noPassClient = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
@@ -213,6 +215,14 @@ test('passcode-protected custom rooms reject missing/invalid passcodes, allow va
   assert.equal(validWelcome.roomId, 'vip-plaza');
   assert.equal(validWelcome.roomSettings.hasPasscode, true);
   assert.equal(validWelcome.roomSettings.isHost, false);
+
+  const summaryAfterJoin = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const vipSummaryAfterJoin = summaryAfterJoin.rooms.find((r) => r.id === 'vip-plaza');
+  assert.ok(vipSummaryAfterJoin);
+  assert.equal(vipSummaryAfterJoin.players, 2);
+  assert.equal(vipSummaryAfterJoin.hasPasscode, true);
+  assert.equal(vipSummaryAfterJoin.locked, false);
+  assert.deepEqual(vipSummaryAfterJoin.occupantPreview, []);
 
   // Brute force attempt 5 consumes last token, attempt 6 hits join_rate_limited
   const guess4 = connectClient(srv.wsOrigin, srv.origin, 'vip-plaza');
@@ -246,6 +256,14 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
   assert.equal(guestWelcome.roomSettings.isHost, false);
   const guestResumeToken = guestWelcome.resumeToken;
 
+  const publicSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const publicClub = publicSummary.rooms.find((r) => r.id === 'club-noche');
+  assert.ok(publicClub);
+  assert.equal(publicClub.players, 2);
+  assert.equal(publicClub.locked, false);
+  assert.equal(publicClub.hasPasscode, false);
+  assert.deepEqual(publicClub.occupantPreview, ['Host1', 'Guest1']);
+
   // Non-host cannot lock room
   guest.send({ type: 'room_settings', locked: true });
   // Host locks room
@@ -264,6 +282,14 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     hasPasscode: false,
     isHost: false,
   });
+
+  const lockedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const lockedClub = lockedSummary.rooms.find((r) => r.id === 'club-noche');
+  assert.ok(lockedClub);
+  assert.equal(lockedClub.players, 2);
+  assert.equal(lockedClub.locked, true);
+  assert.equal(lockedClub.hasPasscode, false);
+  assert.deepEqual(lockedClub.occupantPreview, []);
 
   // New visitor blocked with room_locked
   const outsider = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
@@ -289,8 +315,25 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
   const promoted = await resumedGuest.nextPacket((p) => p.type === 'room_settings');
   assert.equal(promoted.roomSettings.isHost, true);
 
-  // New host unlocks and sets passcode
-  resumedGuest.send({ type: 'room_settings', locked: false, passcode: 'new-secret' });
+  // New host sets passcode while room is still locked (both restrictions active)
+  resumedGuest.send({ type: 'room_settings', passcode: 'new-secret' });
+  const bothRestricted = await resumedGuest.nextPacket((p) => p.type === 'room_settings');
+  assert.deepEqual(bothRestricted.roomSettings, {
+    unlisted: false,
+    locked: true,
+    hasPasscode: true,
+    isHost: true,
+  });
+  const bothRestrictedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const bothRestrictedClub = bothRestrictedSummary.rooms.find((r) => r.id === 'club-noche');
+  assert.ok(bothRestrictedClub);
+  assert.equal(bothRestrictedClub.players, 1);
+  assert.equal(bothRestrictedClub.locked, true);
+  assert.equal(bothRestrictedClub.hasPasscode, true);
+  assert.deepEqual(bothRestrictedClub.occupantPreview, []);
+
+  // New host unlocks while passcode remains set -> occupantPreview stays suppressed
+  resumedGuest.send({ type: 'room_settings', locked: false });
   const updated = await resumedGuest.nextPacket((p) => p.type === 'room_settings');
   assert.deepEqual(updated.roomSettings, {
     unlisted: false,
@@ -298,6 +341,38 @@ test('host room_settings toggles lock/unlisted/passcode, blocks non-hosts, trans
     hasPasscode: true,
     isHost: true,
   });
+  const passcodeOnlySummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const passcodeOnlyClub = passcodeOnlySummary.rooms.find((r) => r.id === 'club-noche');
+  assert.ok(passcodeOnlyClub);
+  assert.equal(passcodeOnlyClub.players, 1);
+  assert.equal(passcodeOnlyClub.locked, false);
+  assert.equal(passcodeOnlyClub.hasPasscode, true);
+  assert.deepEqual(passcodeOnlyClub.occupantPreview, []);
+
+  // Clearing passcode makes room public again -> occupantPreview resumes non-quiet visitor names
+  resumedGuest.send({ type: 'room_settings', passcode: '' });
+  const reopened = await resumedGuest.nextPacket((p) => p.type === 'room_settings');
+  assert.deepEqual(reopened.roomSettings, {
+    unlisted: false,
+    locked: false,
+    hasPasscode: false,
+    isHost: true,
+  });
+  const quietVisitor = connectClient(srv.wsOrigin, srv.origin, 'club-noche');
+  t.after(() => quietVisitor.close(true));
+  await quietVisitor.ready();
+  quietVisitor.send({ type: 'join', name: 'QuietGuest' });
+  await quietVisitor.nextPacket((p) => p.type === 'welcome');
+  quietVisitor.send({ type: 'quiet_mode', enabled: true });
+  await quietVisitor.nextPacket((p) => p.type === 'quiet_mode' && p.enabled === true);
+
+  const reopenedSummary = await (await fetch(`${srv.origin}/api/rooms`)).json();
+  const reopenedClub = reopenedSummary.rooms.find((r) => r.id === 'club-noche');
+  assert.ok(reopenedClub);
+  assert.equal(reopenedClub.players, 2);
+  assert.equal(reopenedClub.locked, false);
+  assert.equal(reopenedClub.hasPasscode, false);
+  assert.deepEqual(reopenedClub.occupantPreview, ['Guest1']);
 });
 
 test('GET /api/rooms caps occupantPreview at 4 and omits quiet-mode players while preserving player counts', async (t) => {
