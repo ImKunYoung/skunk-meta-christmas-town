@@ -297,7 +297,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
             </div>
           </div>
           <p id="voice-range-hint" class="roster-footer"></p>
-          <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
+          <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
         </div>
       </details>
       <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-label="Invite — copy link" data-i18n-aria-label="hud.inviteAria" title="Invite — copy link" data-i18n-title="hud.inviteAria">
@@ -373,6 +373,11 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-quiet"/></svg>
                 <span id="settings-quiet-label" data-i18n="hud.quietMode">Quiet mode</span>
               </button>
+              <button id="settings-desktop-alerts-toggle" type="button" class="button-quiet settings-item desktop-alerts-toggle reflow-btn" data-state="off" aria-pressed="false" title="Desktop alerts" data-i18n-title="hud.desktopAlerts">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-bell"/><path class="desktop-alerts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span id="settings-desktop-alerts-label" data-i18n="hud.desktopAlerts">Desktop alerts</span>
+              </button>
+              <p id="settings-desktop-alerts-status" class="audio-field-note settings-desktop-alerts-status" hidden></p>
               <button id="settings-camera-toggle" type="button" class="button-quiet settings-item reflow-btn" data-mode="first-person" aria-pressed="false" aria-keyshortcuts="c" title="Third-person view (C)" data-i18n-title="hud.cameraThirdPersonTitle">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-camera-view"/></svg>
                 <span id="settings-camera-label" data-i18n="hud.cameraThirdPerson">Third-person view</span>

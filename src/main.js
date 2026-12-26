@@ -140,6 +140,7 @@ const AUDIO_STORAGE_KEYS = {
   micMode: 'coco.micMode',
   joinMuted: 'coco.joinMuted',
   chatAlerts: 'coco.chatAlerts',
+  desktopAlerts: 'coco.desktopAlerts',
   echoCancellation: 'coco.voiceEchoCancellation',
   noiseSuppression: 'coco.voiceNoiseSuppression',
   autoGainControl: 'coco.voiceAutoGainControl',
@@ -193,10 +194,6 @@ function parseSavedJoinMuted(raw) {
 
 function parseSavedAudioProcessingFlag(raw) {
   return raw !== 'false';
-}
-
-function parseSavedChatAlerts(raw) {
-  return raw !== 'off';
 }
 
 function createLazyCocoAudio() {
@@ -1364,7 +1361,6 @@ const ensureHudSession = createSingleFlightLoader(
           getLocalStorage,
           readStorage,
           writeStorage,
-          parseSavedChatAlerts,
           formatRoomName,
           syncRoomUrl,
           findNextOpenOverflowRoom,
