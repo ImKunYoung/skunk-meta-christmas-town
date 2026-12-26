@@ -1,4 +1,4 @@
-import { restoreFocusBeforeHide } from './focus.js';
+import { createHoverFocusAutoDismiss } from './focus.js';
 
 export const ONBOARDING_STORAGE_KEY = 'coco.onboardingDone';
 
@@ -83,50 +83,27 @@ export function createOnboardingChecklistController({
   );
   const completed = new Set();
   let completedAll = false;
-  let hovered = false;
-  let focused = false;
-  let dismissTimer = null;
-
-  function cancelTimer() {
-    if (dismissTimer !== null) {
-      clearTimer(dismissTimer);
-      dismissTimer = null;
-    }
-  }
 
   function persistDone(done) {
     persistedDone = Boolean(done);
     safeWriteStorage(writeStorage, ONBOARDING_STORAGE_KEY, persistedDone ? '1' : '');
   }
 
-  function hideNow() {
-    cancelTimer();
-    if (element && !element.hidden) {
-      restoreFocusBeforeHide(element, {
-        doc,
-        candidates: fallbackTargets,
-        fallback: onRestoreFocus,
-      });
-    }
-    if (element) {
-      element.hidden = true;
-    }
-  }
-
-  function scheduleCompletionDismiss() {
-    cancelTimer();
-    if (!element || element.hidden || !completedAll || hovered || focused) return;
-    const reduced = Boolean(
-      typeof isReducedMotion === 'function' ? isReducedMotion() : isReducedMotion,
-    );
-    const delay = reduced ? reducedMotionAutoDismissMs : autoDismissMs;
-    if (!(delay > 0)) return;
-    dismissTimer = setTimer(() => {
-      dismissTimer = null;
-      if (hovered || focused) return;
-      hideNow();
-    }, delay);
-  }
+  const autoDismiss = createHoverFocusAutoDismiss({
+    element,
+    doc,
+    fallbackTargets,
+    onRestoreFocus,
+    canSchedule: () => completedAll,
+    getDelayMs: () => {
+      const reduced = Boolean(
+        typeof isReducedMotion === 'function' ? isReducedMotion() : isReducedMotion,
+      );
+      return reduced ? reducedMotionAutoDismissMs : autoDismissMs;
+    },
+    setTimer,
+    clearTimer,
+  });
 
   function render() {
     const doneCount = completed.size;
@@ -187,31 +164,17 @@ export function createOnboardingChecklistController({
     }
   }
 
-  const onMouseEnter = () => {
-    hovered = true;
-    cancelTimer();
-  };
-  const onMouseLeave = () => {
-    hovered = false;
-    scheduleCompletionDismiss();
-  };
-  const onFocusIn = () => {
-    focused = true;
-    cancelTimer();
-  };
-  const onFocusOut = (event) => {
-    const nextTarget = event?.relatedTarget ?? null;
-    if (nextTarget && typeof element?.contains === 'function' && element.contains(nextTarget)) {
-      return;
-    }
-    focused = false;
-    scheduleCompletionDismiss();
-  };
-
-  element?.addEventListener?.('mouseenter', onMouseEnter);
-  element?.addEventListener?.('mouseleave', onMouseLeave);
-  element?.addEventListener?.('focusin', onFocusIn);
-  element?.addEventListener?.('focusout', onFocusOut);
+  function resetAndReveal() {
+    completed.clear();
+    completedAll = false;
+    autoDismiss.resetInteraction();
+    autoDismiss.cancelTimer();
+    coarseMode = Boolean(
+      typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
+    );
+    render();
+    element.hidden = false;
+  }
 
   render();
 
@@ -221,19 +184,10 @@ export function createOnboardingChecklistController({
         return false;
       }
       if (persistedDone) {
-        hideNow();
+        autoDismiss.hideNow();
         return false;
       }
-      completed.clear();
-      completedAll = false;
-      hovered = false;
-      focused = false;
-      cancelTimer();
-      coarseMode = Boolean(
-        typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-      );
-      render();
-      element.hidden = false;
+      resetAndReveal();
       return true;
     },
 
@@ -253,7 +207,7 @@ export function createOnboardingChecklistController({
       if (allDone) {
         persistDone(true);
         announcer?.announcePolite?.(t('onboarding.completeAnnounce'));
-        scheduleCompletionDismiss();
+        autoDismiss.schedule();
       } else {
         const stepTitle = t(STEP_COPY_KEYS[stepId].title);
         announcer?.announcePolite?.(
@@ -271,9 +225,8 @@ export function createOnboardingChecklistController({
       if (persist) {
         persistDone(true);
       }
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
       if (announce) {
         announcer?.announcePolite?.(t('onboarding.dismissedAnnounce'));
       }
@@ -282,24 +235,14 @@ export function createOnboardingChecklistController({
     replay() {
       if (!element) return false;
       persistDone(false);
-      completed.clear();
-      completedAll = false;
-      hovered = false;
-      focused = false;
-      cancelTimer();
-      coarseMode = Boolean(
-        typeof isCoarsePointer === 'function' ? isCoarsePointer() : isCoarsePointer,
-      );
-      render();
-      element.hidden = false;
+      resetAndReveal();
       announcer?.announcePolite?.(t('onboarding.replayedAnnounce'));
       return true;
     },
 
     hide() {
-      hovered = false;
-      focused = false;
-      hideNow();
+      autoDismiss.resetInteraction();
+      autoDismiss.hideNow();
     },
 
     setInputMode(isCoarse) {
@@ -330,11 +273,7 @@ export function createOnboardingChecklistController({
     },
 
     destroy() {
-      cancelTimer();
-      element?.removeEventListener?.('mouseenter', onMouseEnter);
-      element?.removeEventListener?.('mouseleave', onMouseLeave);
-      element?.removeEventListener?.('focusin', onFocusIn);
-      element?.removeEventListener?.('focusout', onFocusOut);
+      autoDismiss.destroy();
     },
   };
 }

@@ -182,6 +182,7 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
     '.map-zoom-action',
     '.map-zoom-reset',
     '.help-tab-btn',
+    '.help-diag-btn',
     '.photo-zoom-slider',
   ]) {
     assert.ok(
@@ -189,6 +190,15 @@ test('src/style.css applies 44px coarse-pointer overrides across all seven surfa
       `expected coarse-pointer touch target rule for ${selector}`,
     );
   }
+
+  const coarseHelpDiagBtn = coarseCss.match(/\.help-diag-btn\s*\{([^}]+)\}/);
+  assert.ok(coarseHelpDiagBtn, 'expected coarse-pointer .help-diag-btn rule');
+  assert.match(coarseHelpDiagBtn[1], /min-height:\s*var\(--touch-min\)\s*;/);
+  assert.match(coarseHelpDiagBtn[1], /min-width:\s*var\(--touch-min\)\s*;/);
+
+  const coarseHelpTabs = coarseCss.match(/\.help-tabs\s*\{([^}]+)\}/);
+  assert.ok(coarseHelpTabs, 'expected coarse-pointer .help-tabs rule');
+  assert.match(coarseHelpTabs[1], /flex-wrap:\s*nowrap\s*;/);
 
   const coarsePhotoSlider = coarseCss.match(/\.photo-zoom-slider\s*\{([^}]+)\}/);
   assert.ok(coarsePhotoSlider, 'expected coarse-pointer .photo-zoom-slider rule');

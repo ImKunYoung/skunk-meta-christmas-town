@@ -3732,6 +3732,167 @@ test('controls-help-modal supports 3-tab keyboard navigation, non-PII diagnostic
   });
 });
 
+test('controls help modal localizes Diagnostics values for EN and KO and falls back cleanly for unknown or omitted fields', async () => {
+  const { createControlsHelpModal } = await import('../src/controls-help-modal.js');
+  const byId = new Map();
+  const makeNode = (id, extra = {}) => {
+    const listeners = new Map();
+    const node = {
+      id,
+      hidden: false,
+      tabIndex: 0,
+      textContent: '',
+      classList: {
+        set: new Set(),
+        toggle(cls, force) {
+          if (force) this.set.add(cls);
+          else this.set.delete(cls);
+        },
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      focus() {},
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn(event);
+        }
+      },
+      ...extra,
+    };
+    byId.set(id, node);
+    return node;
+  };
+
+  const modal = makeNode('controls-help-modal', { hidden: true });
+  makeNode('controls-help-backdrop');
+  makeNode('controls-help-close');
+  makeNode('controls-tab-keyboard', { tabIndex: 0 });
+  makeNode('controls-tab-touch', { tabIndex: -1 });
+  makeNode('controls-tab-diagnostics', { tabIndex: -1 });
+  makeNode('controls-panel-keyboard', { hidden: false });
+  makeNode('controls-panel-touch', { hidden: true });
+  makeNode('controls-panel-diagnostics', { hidden: true });
+  const copyBtn = makeNode('diagnostics-copy');
+  makeNode('diagnostics-copy-status', { hidden: true });
+  makeNode('diagnostics-reload');
+  for (const id of [
+    'diagnostics-room',
+    'diagnostics-connection',
+    'diagnostics-voice',
+    'diagnostics-mic-permission',
+    'diagnostics-graphics',
+    'diagnostics-renderer',
+    'diagnostics-viewport',
+    'diagnostics-locale',
+  ]) {
+    makeNode(id);
+  }
+
+  let activeLocale = 'en';
+  let currentDiagnostics = {
+    roomId: 'main',
+    connectionState: 'connected',
+    voiceStatus: 'standby',
+    micPermission: 'prompt',
+    graphicsTier: 'balanced',
+    bloom: true,
+    webgl2: false,
+    renderer: 'ANGLE (SwiftShader)',
+    viewport: '390x844 @2x',
+    locale: 'en',
+  };
+  let copiedPayload = '';
+  const controller = createControlsHelpModal({
+    container: { append() {} },
+    doc: { getElementById: (id) => byId.get(id) ?? null },
+    isOpen: () => !modal.hidden,
+    onClose: () => {},
+    t: (key) => t(key, null, activeLocale),
+    getDiagnostics: () => currentDiagnostics,
+    copyText: async (text) => {
+      copiedPayload = text;
+      return true;
+    },
+  });
+
+  // English localization
+  controller.open('diagnostics');
+  assert.equal(byId.get('diagnostics-room').textContent, 'main');
+  assert.equal(byId.get('diagnostics-connection').textContent, 'Connected');
+  assert.equal(byId.get('diagnostics-voice').textContent, 'Standby');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, 'Prompt');
+  assert.equal(byId.get('diagnostics-graphics').textContent, 'Balanced · Bloom on');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'ANGLE (SwiftShader) (No WebGL 2)');
+  assert.equal(byId.get('diagnostics-viewport').textContent, '390x844 @2x');
+  assert.equal(byId.get('diagnostics-locale').textContent, 'English');
+
+  // Korean localization updates rows cleanly without mixed English enum literals
+  activeLocale = 'ko';
+  currentDiagnostics = {
+    ...currentDiagnostics,
+    connectionState: 'reconnecting',
+    voiceStatus: 'on',
+    micPermission: 'granted',
+    graphicsTier: 'high',
+    bloom: false,
+    webgl2: true,
+    locale: 'ko',
+  };
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-connection').textContent, '다시 연결 중');
+  assert.equal(byId.get('diagnostics-voice').textContent, '켜짐');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, '허용됨');
+  assert.equal(byId.get('diagnostics-graphics').textContent, '높음 · 블룸 꺼짐');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'ANGLE (SwiftShader) (WebGL 2 지원)');
+  assert.equal(byId.get('diagnostics-locale').textContent, '한국어');
+
+  // Copied snapshot stays structured English and non-PII even when UI is Korean
+  await copyBtn.trigger('click');
+  assert.match(copiedPayload, /Connection: reconnecting/);
+  assert.match(copiedPayload, /Voice: on/);
+  assert.match(copiedPayload, /Mic permission: granted/);
+  assert.match(copiedPayload, /Graphics: high \(bloom: off\)/);
+  assert.match(copiedPayload, /WebGL 2: yes/);
+  assert.match(copiedPayload, /Locale: ko/);
+
+  // Unrecognized enums fall back to sanitized raw strings (never raw i18n keys)
+  currentDiagnostics = {
+    roomId: 'custom-room',
+    connectionState: 'custom-link-state',
+    voiceStatus: 'custom-voice',
+    micPermission: 'custom-perm',
+    graphicsTier: 'ultra-custom',
+    bloom: true,
+    webgl2: false,
+    renderer: 'Custom GPU',
+    viewport: '320x568 @1x',
+    locale: 'es',
+  };
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-connection').textContent, 'custom-link-state');
+  assert.equal(byId.get('diagnostics-voice').textContent, 'custom-voice');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, 'custom-perm');
+  assert.equal(byId.get('diagnostics-graphics').textContent, 'ultra-custom · 블룸 켜짐');
+  assert.equal(byId.get('diagnostics-renderer').textContent, 'Custom GPU (WebGL 2 미지원)');
+  assert.equal(byId.get('diagnostics-locale').textContent, 'es');
+
+  // Omitted fields and null bloom/webgl2 render localized unknown without duplicate separators or trailing spaces
+  currentDiagnostics = {};
+  controller.refreshDiagnostics();
+  assert.equal(byId.get('diagnostics-room').textContent, 'main');
+  assert.equal(byId.get('diagnostics-connection').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-voice').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-mic-permission').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-graphics').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-renderer').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-viewport').textContent, '알 수 없음');
+  assert.equal(byId.get('diagnostics-locale').textContent, '알 수 없음');
+});
+
 test('nav-pad registers touchModeToggle and chatToggle as triggers so pointerdown does not dismiss before click', () => {
   const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   const navPadRegMatch = hudSessionSrc.match(
