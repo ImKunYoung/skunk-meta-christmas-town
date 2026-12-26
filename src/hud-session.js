@@ -6471,6 +6471,47 @@ export function createHudSession(bridge) {
     if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
   }
 
+  const MAX_OFFLINE_CHAT_OUTBOX = 5;
+  const OFFLINE_CHAT_FLUSH_INTERVAL_MS = 450;
+  const offlineChatOutbox = [];
+  let offlineChatFlushTimer = null;
+
+  function stopOfflineChatFlush() {
+    if (offlineChatFlushTimer !== null) {
+      clearTimeout(offlineChatFlushTimer);
+      offlineChatFlushTimer = null;
+    }
+  }
+
+  function clearOfflineChatOutbox() {
+    stopOfflineChatFlush();
+    offlineChatOutbox.length = 0;
+  }
+
+  function flushOfflineChatOutbox() {
+    stopOfflineChatFlush();
+    if (offlineChatOutbox.length === 0 || socket?.readyState !== WebSocket.OPEN) return;
+    const now = performance.now();
+    const waitMs = Math.max(0, OFFLINE_CHAT_FLUSH_INTERVAL_MS - (now - lastMessage));
+    if (waitMs > 0) {
+      offlineChatFlushTimer = setTimeout(() => {
+        offlineChatFlushTimer = null;
+        flushOfflineChatOutbox();
+      }, waitMs);
+      return;
+    }
+    const payload = offlineChatOutbox.shift();
+    lastMessage = now;
+    socket.send(JSON.stringify(payload));
+    onboardingChecklist.completeStep('communicate');
+    if (offlineChatOutbox.length > 0) {
+      offlineChatFlushTimer = setTimeout(() => {
+        offlineChatFlushTimer = null;
+        flushOfflineChatOutbox();
+      }, OFFLINE_CHAT_FLUSH_INTERVAL_MS);
+    }
+  }
+
   function setChatEnabled(enabled) {
     chatSubmit.disabled = !enabled;
   }
@@ -6527,15 +6568,36 @@ export function createHudSession(bridge) {
   function showConnectionBanner(
     state,
     { key = null, vars = null } = {},
-    { showActions = state !== 'degraded', retryDisabled = false, autoDismissMs = 0 } = {},
+    {
+      showActions = state !== 'degraded',
+      retryDisabled = false,
+      autoDismissMs = 0,
+      countdownSeconds = 0,
+    } = {},
   ) {
-    const payload = { state, key, vars };
+    const normalizedSeconds =
+      typeof countdownSeconds === 'number' && Number.isFinite(countdownSeconds)
+        ? Math.max(0, Math.ceil(countdownSeconds))
+        : 0;
+    const payload = {
+      state,
+      key,
+      vars: normalizedSeconds > 0 ? { ...(vars ?? {}), seconds: normalizedSeconds } : vars,
+    };
     const message = resolveConnectionBannerMessage(payload);
     connectionBannerController.show(state, message, {
       showActions,
       retryDisabled,
       autoDismissMs,
       payload,
+      countdownSeconds: normalizedSeconds,
+      formatCountdown:
+        normalizedSeconds > 0
+          ? (seconds) => {
+              payload.vars = { ...(payload.vars ?? {}), seconds };
+              return resolveConnectionBannerMessage(payload);
+            }
+          : null,
     });
   }
 
@@ -6659,6 +6721,7 @@ export function createHudSession(bridge) {
       chatChannels.reset();
       chatTabsController.setActiveTab('all', { focus: false, notify: false });
       renderedChatKeys.clear();
+      clearOfflineChatOutbox();
       clearChatStatus();
       chatLog.replaceChildren();
       updateChatEmptyState();
@@ -6833,6 +6896,9 @@ export function createHudSession(bridge) {
       showVoiceLoadErrorToast(retryVoice);
     }
     rttProbe.start({ reset: true });
+    if (isReconnect) {
+      flushOfflineChatOutbox();
+    }
   }
 
   function showVoiceLoadErrorToast(onRetry) {
@@ -6890,6 +6956,7 @@ export function createHudSession(bridge) {
 
   function disconnectSocket(sendLeave = false) {
     hudRoomController?.cancelPendingSwitch({ notifyFailure: false });
+    stopOfflineChatFlush();
     rttProbe.stop({ reset: true });
     const current = socket;
     socket = undefined;
@@ -6901,15 +6968,16 @@ export function createHudSession(bridge) {
       if (!self || !sessionName) return;
       connectRoom(sessionName, { isReconnect: true });
     },
-    onStateChange({ state, attempt, maxAttempts, errorKey }) {
+    onStateChange({ state, attempt, maxAttempts, delayMs, errorKey }) {
       if (state !== 'idle') rttProbe.stop({ reset: true });
       setChatEnabled(state === 'idle');
       setRespawnEnabled(state === 'idle');
       if (state === 'waiting') {
+        const seconds = Math.max(1, Math.ceil((delayMs ?? 0) / 1_000));
         showConnectionBanner(
           'reconnecting',
-          { key: 'connection.waiting', vars: { attempt: attempt + 1, maxAttempts } },
-          { showActions: true, retryDisabled: false },
+          { key: 'connection.waiting', vars: { attempt: attempt + 1, maxAttempts, seconds } },
+          { showActions: true, retryDisabled: false, countdownSeconds: seconds },
         );
       } else if (state === 'connecting') {
         showConnectionBanner(
@@ -6945,6 +7013,7 @@ export function createHudSession(bridge) {
     reconnect.cancel();
     rttProbe.stop({ reset: true });
     hideConnectionBanner();
+    clearOfflineChatOutbox();
     clearInput();
     releaseLook();
     disconnectSocket(false);
@@ -7750,7 +7819,13 @@ export function createHudSession(bridge) {
   });
   chatInput.addEventListener('keydown', (event) => {
     if (chatInputComposing || event.isComposing || event.keyCode === 229) return;
-    if (!isMentionPopoverOpen()) return;
+    if (!isMentionPopoverOpen()) {
+      if (event.key === 'Enter' && !event.shiftKey && chatSubmit.disabled) {
+        event.preventDefault();
+        chatForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      }
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       event.stopPropagation();
@@ -7823,14 +7898,44 @@ export function createHudSession(bridge) {
     event.preventDefault();
     if (chatInputComposing) return;
     const text = chatInput.value.trim();
-    const now = performance.now();
-    if (!text || socket?.readyState !== WebSocket.OPEN) return;
+    if (!text) return;
     if (!chatTarget && chatChannels.getActiveTab() === 'dm') {
       const prompt = t('chat.dmPrompt');
       showChatStatus(prompt);
       announcer.announcePolite(prompt, { dedupeKey: 'chat-dm-prompt', forceRepeat: true });
       return;
     }
+    const payload = chatTarget
+      ? { type: 'chat', text, to: chatTarget.id }
+      : { type: 'chat', text, scope: chatScope };
+    if (socket?.readyState !== WebSocket.OPEN) {
+      if (!self) return;
+      if (offlineChatOutbox.length >= MAX_OFFLINE_CHAT_OUTBOX) {
+        const fullNotice = t('chat.offlineQueueFull', { max: MAX_OFFLINE_CHAT_OUTBOX });
+        showChatStatus(fullNotice);
+        announcer.announcePolite(fullNotice, {
+          dedupeKey: 'chat-offline-queue-full',
+          forceRepeat: true,
+        });
+        return;
+      }
+      offlineChatOutbox.push(payload);
+      closeMentionPopover();
+      setEmojiPopoverOpen(false);
+      stopLocalTyping({ send: false });
+      chatInput.value = '';
+      const queuedNotice = t('chat.offlineQueued', {
+        count: offlineChatOutbox.length,
+        max: MAX_OFFLINE_CHAT_OUTBOX,
+      });
+      showChatStatus(queuedNotice);
+      announcer.announcePolite(queuedNotice, {
+        dedupeKey: 'chat-offline-queued',
+        forceRepeat: true,
+      });
+      return;
+    }
+    const now = performance.now();
     if (now - lastMessage < 430) {
       showChatStatus(t('chat.rateLimited'));
       return;
@@ -7841,9 +7946,6 @@ export function createHudSession(bridge) {
     closeMentionPopover();
     setEmojiPopoverOpen(false);
     stopLocalTyping({ send: false });
-    const payload = chatTarget
-      ? { type: 'chat', text, to: chatTarget.id }
-      : { type: 'chat', text, scope: chatScope };
     socket.send(JSON.stringify(payload));
     onboardingChecklist.completeStep('communicate');
     if (!chatTarget && chatScope === 'nearby' && getNearbyChatCount() === 0) {

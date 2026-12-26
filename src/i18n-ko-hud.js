@@ -196,6 +196,10 @@ export const MESSAGES_KO_HUD = {
   'chat.recipientUnavailable': '해당 방문자에게 지금은 귓속말을 보낼 수 없습니다.',
   'chat.recipientBlocked': '{name}님을 차단했습니다. 광장 채팅으로 전환합니다.',
   'chat.errorGeneric': '메시지를 보낼 수 없습니다. 다시 시도해 주세요.',
+  'chat.offlineQueued':
+    '오프라인 상태 — 메시지가 대기열에 저장되었습니다 ({count}/{max}). 재연결 시 전송됩니다.',
+  'chat.offlineQueueFull':
+    '오프라인 대기열이 가득 찼습니다 ({max}개). 재연결된 뒤에 다시 보내 주세요.',
   'chat.scopeAria': '채팅 대상',
   'chat.scopeRoom': '전체',
   'chat.scopeNearby': '주변 ({count})',
@@ -558,7 +562,8 @@ export const MESSAGES_KO_HUD = {
   'connection.reconnectedResumed':
     '마리골드 다리에 다시 연결되었습니다 · 이전 위치를 복원했습니다.',
   'connection.reconnected': '마리골드 다리에 다시 연결되었습니다.',
-  'connection.waiting': '연결이 끊겼습니다. 재연결 중 ({attempt}/{maxAttempts}회 시도)…',
+  'connection.waiting':
+    '연결이 끊겼습니다. {seconds}초 후 재연결 ({attempt}/{maxAttempts}회 시도)…',
   'connection.connecting': '다시 연결하는 중 ({attempt}/{maxAttempts}회 시도)…',
   'connection.offline': '도시에 다시 연결할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',
   'connection.error': '도시에 다시 연결할 수 없습니다.',

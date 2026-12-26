@@ -197,6 +197,9 @@ export const MESSAGES_EN_HUD = {
   'chat.recipientUnavailable': 'That visitor is not available for direct messages right now.',
   'chat.recipientBlocked': '{name} was blocked. Switched to Plaza chat.',
   'chat.errorGeneric': 'Could not send your message. Try again.',
+  'chat.offlineQueued': 'Offline — message queued ({count}/{max}). Will send when reconnected.',
+  'chat.offlineQueueFull':
+    'Offline outbox is full ({max} messages). Wait to reconnect before sending more.',
   'chat.scopeAria': 'Chat audience',
   'chat.scopeRoom': 'Room',
   'chat.scopeNearby': 'Nearby ({count})',
@@ -554,7 +557,8 @@ export const MESSAGES_EN_HUD = {
   'navPad.moveGroupAria': 'Movement controls',
   'connection.reconnectedResumed': 'Reconnected at Marigold Bridge · Restored your place.',
   'connection.reconnected': 'Reconnected at Marigold Bridge.',
-  'connection.waiting': 'Connection lost. Reconnecting (attempt {attempt} of {maxAttempts})…',
+  'connection.waiting':
+    'Connection lost. Reconnecting in {seconds}s (attempt {attempt} of {maxAttempts})…',
   'connection.connecting': 'Reconnecting (attempt {attempt} of {maxAttempts})…',
   'connection.offline': 'Unable to reconnect to the district. Check your connection and try again.',
   'connection.error': 'Could not reconnect to the district.',
