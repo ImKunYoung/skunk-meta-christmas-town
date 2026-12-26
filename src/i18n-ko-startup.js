@@ -88,7 +88,7 @@ export const MESSAGES_KO_STARTUP = {
   'voice.loadError': '음성 기능을 불러올 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',
   'voice.errorLoadTitle': '음성 기능을 불러올 수 없습니다',
   'voice.errorLoadDetail': '음성 모듈을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  'voice.retryLoadAria': '음성 기능 다시 불러오기',
+  'voice.retryLoadAria': '음성 기능 다시 시도',
   'voice.deniedGuide':
     '브라우저 주소창의 자물쇠 또는 사이트 설정 아이콘을 눌러 마이크 권한을 허용으로 바꾼 뒤 다시 시도하세요.',
   'voice.noDeviceGuide': '마이크를 연결하거나 시스템 오디오 입력 설정을 확인한 뒤 다시 시도하세요.',
