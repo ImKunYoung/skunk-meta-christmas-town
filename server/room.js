@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypt
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
+import { isValidChatReactionEmoji } from '../shared/chat-reactions.js';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
   clampMeetingTimerDurationMs,
@@ -55,6 +56,10 @@ import { listenerAuthorities } from './addresses.js';
 
 const CHAT_INTERVAL = 420;
 const CHAT_HISTORY_LIMIT = 30;
+const CHAT_REACT_INTERVAL = 250;
+const CHAT_REACT_BURST = 6;
+const RECENT_SCOPED_CHAT_LIMIT = 60;
+const CHAT_MESSAGE_ID_MAX = 64;
 const EMOTE_INTERVAL = 1000;
 const TELEPORT_INTERVAL = 3000;
 const RESPAWN_INTERVAL = 1000;
@@ -525,8 +530,37 @@ export function attachRoom(http, publicOrigin, options = {}) {
   function createRoomInstance(id, options = {}) {
     const players = new Map();
     const chatHistory = [];
+    const roomChatById = new Map();
+    const scopedChatById = new Map();
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
+
+    function serializeReactionMap(reactionsMap) {
+      const serialized = {};
+      if (!reactionsMap) return serialized;
+      for (const [emoji, peerIds] of reactionsMap) {
+        if (peerIds.size > 0) {
+          serialized[emoji] = [...peerIds];
+        }
+      }
+      return serialized;
+    }
+
+    function serializeChatHistory() {
+      return chatHistory.map((entry) => ({
+        ...entry,
+        reactions: serializeReactionMap(roomChatById.get(entry.messageId)?.reactions),
+      }));
+    }
+
+    function rememberScopedChat(messageId, record) {
+      scopedChatById.set(messageId, record);
+      while (scopedChatById.size > RECENT_SCOPED_CHAT_LIMIT) {
+        const oldestId = scopedChatById.keys().next().value;
+        if (oldestId === undefined) break;
+        scopedChatById.delete(oldestId);
+      }
+    }
     const isOverflow = isOverflowRoomId(id);
     const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
@@ -1032,6 +1066,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           quiet: createTokenBucket(QUIET_BURST, QUIET_INTERVAL, now),
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
+          chatReact: createTokenBucket(CHAT_REACT_BURST, CHAT_REACT_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
@@ -1060,7 +1095,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           self: player,
           players: existing,
           blockedIds: [...blockedIds],
-          history: chatHistory,
+          history: serializeChatHistory(),
           meetingSlides: { ...meetingSlides },
           meetingPresenters: serializeMeetingPresenters(),
           meetingPolls: serializeMeetingPolls(),
@@ -1867,8 +1902,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
           }
           peer.chatAt = now;
           clearPeerTyping(socket, peer);
+          const messageId = randomUUID();
+          rememberScopedChat(messageId, {
+            scope: 'dm',
+            audienceIds: new Set([peer.player.id, target.peer.player.id]),
+            reactions: new Map(),
+          });
           const payload = JSON.stringify({
             type: 'chat',
+            messageId,
             id: peer.player.id,
             name: peer.player.name,
             color: peer.player.color,
@@ -1885,7 +1927,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
         peer.chatAt = now;
         clearPeerTyping(socket, peer);
         const scope = message.scope === 'nearby' ? 'nearby' : 'room';
+        const messageId = randomUUID();
         const entry = {
+          messageId,
           id: peer.player.id,
           name: peer.player.name,
           color: peer.player.color,
@@ -1897,17 +1941,130 @@ export function attachRoom(http, publicOrigin, options = {}) {
             JSON.stringify({ type: 'chat', ...entry, scope: 'nearby' }),
             'utf8',
           );
+          const audienceIds = new Set([peer.player.id]);
           send(socket, payload);
-          forEachNearbyListener(socket, peer, (target) => {
+          forEachNearbyListener(socket, peer, (target, listener) => {
+            audienceIds.add(listener.player.id);
             send(target, payload);
+          });
+          rememberScopedChat(messageId, {
+            scope: 'nearby',
+            audienceIds,
+            reactions: new Map(),
           });
           return;
         }
         chatHistory.push(entry);
+        roomChatById.set(messageId, {
+          scope: 'room',
+          reactions: new Map(),
+        });
         if (chatHistory.length > CHAT_HISTORY_LIMIT) {
-          chatHistory.shift();
+          const evicted = chatHistory.shift();
+          if (evicted?.messageId) {
+            roomChatById.delete(evicted.messageId);
+          }
         }
         broadcast({ type: 'chat', ...entry });
+      }
+      if (message.type === 'chat_react') {
+        if (!consumeToken(peer.rateLimits.chatReact)) return;
+        const messageId = typeof message.messageId === 'string' ? message.messageId.trim() : '';
+        if (!messageId || messageId.length > CHAT_MESSAGE_ID_MAX) return;
+        const emoji = message.emoji;
+        if (!isValidChatReactionEmoji(emoji)) return;
+
+        const record = roomChatById.get(messageId) ?? scopedChatById.get(messageId);
+        if (!record) return;
+
+        if (record.scope === 'dm') {
+          if (!record.audienceIds.has(peer.player.id)) return;
+          let otherId = null;
+          for (const participantId of record.audienceIds) {
+            if (participantId !== peer.player.id) {
+              otherId = participantId;
+              break;
+            }
+          }
+          if (!otherId) return;
+          if (peer.blockedIds.has(otherId)) return;
+          const otherTarget = findPeerById(otherId);
+          if (otherTarget?.peer.blockedIds.has(peer.player.id)) return;
+
+          let reactors = record.reactions.get(emoji);
+          let active = false;
+          if (reactors?.has(peer.player.id)) {
+            reactors.delete(peer.player.id);
+            if (reactors.size === 0) record.reactions.delete(emoji);
+          } else {
+            if (!reactors) {
+              reactors = new Set();
+              record.reactions.set(emoji, reactors);
+            }
+            reactors.add(peer.player.id);
+            active = true;
+          }
+          const payload = JSON.stringify({
+            type: 'chat_react',
+            messageId,
+            emoji,
+            id: peer.player.id,
+            active,
+            reactions: serializeReactionMap(record.reactions),
+          });
+          send(socket, payload);
+          if (
+            otherTarget &&
+            otherTarget.socket.readyState === WebSocket.OPEN &&
+            isPeerAvailableTo(otherTarget.peer, peer.player.id)
+          ) {
+            send(otherTarget.socket, payload);
+          }
+          return;
+        }
+
+        if (record.scope === 'nearby') {
+          if (!record.audienceIds.has(peer.player.id)) return;
+        }
+
+        let reactors = record.reactions.get(emoji);
+        let active = false;
+        if (reactors?.has(peer.player.id)) {
+          reactors.delete(peer.player.id);
+          if (reactors.size === 0) record.reactions.delete(emoji);
+        } else {
+          if (!reactors) {
+            reactors = new Set();
+            record.reactions.set(emoji, reactors);
+          }
+          reactors.add(peer.player.id);
+          active = true;
+        }
+        const payload = Buffer.from(
+          JSON.stringify({
+            type: 'chat_react',
+            messageId,
+            emoji,
+            id: peer.player.id,
+            active,
+            reactions: serializeReactionMap(record.reactions),
+          }),
+          'utf8',
+        );
+        if (record.scope === 'nearby') {
+          for (const [targetSocket, listener] of players) {
+            if (targetSocket.readyState !== WebSocket.OPEN) continue;
+            if (!record.audienceIds.has(listener.player.id)) continue;
+            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            send(targetSocket, payload);
+          }
+          return;
+        }
+        for (const [targetSocket, listener] of players) {
+          if (targetSocket.readyState !== WebSocket.OPEN) continue;
+          if (targetSocket !== socket && listener.blockedIds.has(peer.player.id)) continue;
+          send(targetSocket, payload);
+        }
       }
       if (message.type === 'typing' && typeof message.typing === 'boolean') {
         if (!consumeToken(peer.rateLimits.typing)) return;
@@ -2150,6 +2307,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
       cancelIdleReclaim();
       clearMoveFlushTimer();
       dirtyMoves.clear();
+      roomChatById.clear();
+      scopedChatById.clear();
       unlisted = false;
       locked = false;
       passcodeSalt = null;

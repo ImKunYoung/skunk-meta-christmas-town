@@ -79,6 +79,7 @@ import {
   renderMentionSuggestions,
   resolveChatLandmarkWarp,
   shouldAutoScrollChat,
+  syncChatLineReactions,
   tokenizeChatText,
   updateMentionActiveOption,
 } from './chat-format.js';
@@ -2401,6 +2402,7 @@ export function createHudSession(bridge) {
     nearby: [],
     dm: [],
   };
+  const renderedChatLinesById = new Map();
   let localTypingActive = false;
   let localTypingTargetId = null;
   let localTypingScope = 'room';
@@ -2629,6 +2631,9 @@ export function createHudSession(bridge) {
   }
 
   function chatMessageKey(entry) {
+    if (typeof entry?.messageId === 'string' && entry.messageId) {
+      return `mid:${entry.messageId}`;
+    }
     return `${entry.ts ?? ''}|${entry.id ?? ''}|${entry.text ?? ''}`;
   }
 
@@ -2676,6 +2681,9 @@ export function createHudSession(bridge) {
     renderedChatLinesByChannel.room.length = 0;
     renderedChatLinesByChannel.nearby.length = 0;
     renderedChatLinesByChannel.dm.length = 0;
+    if (typeof renderedChatLinesById !== 'undefined') {
+      renderedChatLinesById.clear();
+    }
   }
 
   function rebuildRenderedChatLines() {
@@ -2684,6 +2692,10 @@ export function createHudSession(bridge) {
       const channel = child.dataset?.channel;
       if (channel && channel in renderedChatLinesByChannel) {
         renderedChatLinesByChannel[channel].push(child);
+      }
+      const messageId = child.dataset?.messageId;
+      if (messageId && typeof renderedChatLinesById !== 'undefined') {
+        renderedChatLinesById.set(messageId, child);
       }
     }
   }
@@ -3516,6 +3528,7 @@ export function createHudSession(bridge) {
       socket.send(JSON.stringify({ type: 'block_peer', targetId: id, blocked }));
     }
     if (self) {
+      if (changed) refreshVisibleChatReactions();
       updatePresenceHandBadge();
       if (presenceCard?.open) syncRosterGroups();
       else rosterAreasDirty = true;
@@ -7490,6 +7503,61 @@ export function createHudSession(bridge) {
     }
   }
 
+  function sendChatReaction(messageId, emoji) {
+    if (typeof messageId !== 'string' || !messageId || typeof emoji !== 'string' || !emoji) return;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'chat_react', messageId, emoji }));
+  }
+
+  function findRenderedChatLineById(messageId) {
+    if (typeof messageId !== 'string' || !messageId) return null;
+    if (typeof renderedChatLinesById !== 'undefined') {
+      const cached = renderedChatLinesById.get(messageId);
+      if (cached && cached.parentNode === chatLog) return cached;
+    }
+    for (const child of chatLog.children) {
+      if (child?.dataset?.messageId === messageId) {
+        if (typeof renderedChatLinesById !== 'undefined') {
+          renderedChatLinesById.set(messageId, child);
+        }
+        return child;
+      }
+    }
+    return null;
+  }
+
+  function applyChatReactionPacket(packet) {
+    if (!packet || typeof packet.messageId !== 'string' || !packet.messageId) return false;
+    const result = chatChannels.applyReaction(packet.messageId, packet.reactions);
+    if (!result.updated) return false;
+    if (chatBody.hidden) {
+      if (result.isVisibleInActiveTab) chatLogDirty = true;
+      return true;
+    }
+    if (!result.isVisibleInActiveTab) return true;
+    const line = findRenderedChatLineById(packet.messageId);
+    if (line) {
+      syncChatLineReactions(line, result.entry.reactions, makeChatCtx());
+    }
+    return true;
+  }
+
+  function refreshVisibleChatReactions() {
+    if (chatBody.hidden) {
+      chatLogDirty = true;
+      return;
+    }
+    const ctx = makeChatCtx();
+    for (const child of chatLog.children) {
+      const messageId = child?.dataset?.messageId;
+      if (!messageId) continue;
+      const entry = chatChannels.getMessageById(messageId);
+      if (entry) {
+        syncChatLineReactions(child, entry.reactions, ctx);
+      }
+    }
+  }
+
   function makeChatCtx() {
     return {
       selfId: self?.id,
@@ -7501,20 +7569,22 @@ export function createHudSession(bridge) {
       formatChatTime,
       onReply: startDirectMessage,
       onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? ''),
+      onReact: typeof sendChatReaction === 'function' ? sendChatReaction : undefined,
     };
   }
 
   function say(
-    { id, name, color, text, ts, dm = false, to, toName, scope },
+    { messageId, id, name, color, text, ts, dm = false, to, toName, scope, reactions },
     { fromHistory = false } = {},
   ) {
     const timestamp = Number.isFinite(ts) ? ts : Date.now();
     const normalizedScope = !dm && scope === 'nearby' ? 'nearby' : 'room';
     if (!dm && normalizedScope !== 'nearby') {
-      renderedChatKeys.add(chatMessageKey({ id, text, ts: timestamp }));
+      renderedChatKeys.add(chatMessageKey({ messageId, id, text, ts: timestamp }));
     }
     const isRemoteLive = Boolean(!fromHistory && id && self && id !== self.id);
     const payload = {
+      messageId,
       id,
       name,
       color,
@@ -7524,6 +7594,7 @@ export function createHudSession(bridge) {
       to,
       toName,
       scope: normalizedScope,
+      reactions,
       isRemoteLive,
     };
     const storeResult = chatChannels.addMessage(payload, {
@@ -7554,10 +7625,21 @@ export function createHudSession(bridge) {
 
       const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
       chatLog.append(line);
+      if (typeof renderedChatLinesById !== 'undefined' && messageId) {
+        renderedChatLinesById.set(messageId, line);
+      }
       const channelQueue = renderedChatLinesByChannel[storeResult.channel];
       if (channelQueue) channelQueue.push(line);
       if (storeResult.evicted) {
-        channelQueue?.shift()?.remove();
+        const evictedLine = channelQueue?.shift();
+        if (
+          evictedLine?.dataset?.messageId &&
+          typeof renderedChatLinesById !== 'undefined' &&
+          renderedChatLinesById.get(evictedLine.dataset.messageId) === evictedLine
+        ) {
+          renderedChatLinesById.delete(evictedLine.dataset.messageId);
+        }
+        evictedLine?.remove();
       }
       chatEmpty.hidden = true;
       const isSelfMsg = Boolean(self && id === self.id);
@@ -7618,10 +7700,17 @@ export function createHudSession(bridge) {
       const dm = Boolean(e.dm);
       const scope = !dm && e.scope === 'nearby' ? 'nearby' : 'room';
       const key = chatMessageKey(e);
-      if (renderedChatKeys.has(key)) continue;
+      if (renderedChatKeys.has(key)) {
+        if (e.messageId && e.reactions && typeof applyChatReactionPacket === 'function') {
+          applyChatReactionPacket({ messageId: e.messageId, reactions: e.reactions });
+        }
+        continue;
+      }
       if (!dm && scope !== 'nearby') {
         renderedChatKeys.add(key);
-        renderedChatKeys.add(chatMessageKey({ id: e.id, text: e.text, ts: timestamp }));
+        renderedChatKeys.add(
+          chatMessageKey({ messageId: e.messageId, id: e.id, text: e.text, ts: timestamp }),
+        );
       }
       pending.push({ ...e, timestamp, dm, to: e.to, scope, isRemoteLive: false });
     }
@@ -8756,6 +8845,9 @@ export function createHudSession(bridge) {
           if (packet.id) clearRemotePeerTyping(packet.id);
           say(packet);
           break;
+        case 'chat_react':
+          applyChatReactionPacket(packet);
+          break;
         case 'typing':
           if (!packet.id || (self && packet.id === self.id) || blockedPeers.has(packet.id)) break;
           if (packet.typing) {
@@ -9092,9 +9184,21 @@ export function createHudSession(bridge) {
       activeRoomId: getActiveRoomId(),
       validSpotIds,
     });
-    if (!warp) return;
-    event.preventDefault();
-    requestTeleport({ targetType: 'spot', spotId: warp.spotId });
+    if (warp) {
+      event.preventDefault();
+      requestTeleport({ targetType: 'spot', spotId: warp.spotId });
+      return;
+    }
+    const rawTarget = event.target;
+    const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+    if (targetEl?.closest?.('button, a')) return;
+    const line = targetEl?.closest?.('li[data-message-id]');
+    for (const child of chatLog.children) {
+      if (child !== line) child.classList.remove('is-react-open');
+    }
+    if (line) {
+      line.classList.toggle('is-react-open');
+    }
   });
   chatJumpLatest?.addEventListener('click', (event) => {
     scrollChatToLatest();
