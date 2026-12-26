@@ -8,6 +8,8 @@ import {
   createPhotoModeController,
   createShortcutDispatcher,
   createSoloBannerController,
+  isEditableTarget,
+  releaseHudFocusOnClick,
   syncNavZoomButtons,
   syncToggleButton,
 } from '../src/hud-controls.js';
@@ -3042,6 +3044,99 @@ test('chat-emoji-popover overlayManager integration handles focus entry, Escape 
   assert.equal(docState.activeElement, sendBtn);
 
   manager.destroy();
+});
+
+test('isEditableTarget matches input, textarea, select, and contenteditable elements', () => {
+  const input = createMockElement('input', { id: 'chat-input' });
+  const textarea = createMockElement('textarea', { id: 'notes' });
+  const select = createMockElement('select', { id: 'mic-mode' });
+  const contentEditable = createMockElement('div', { id: 'editor' });
+  contentEditable.isContentEditable = true;
+  const button = createMockElement('button', { id: 'chat-emoji-item', interactive: true });
+  const plainDiv = createMockElement('div', { id: 'hud' });
+
+  assert.equal(isEditableTarget(input), true);
+  assert.equal(isEditableTarget(textarea), true);
+  assert.equal(isEditableTarget(select), true);
+  assert.equal(isEditableTarget(contentEditable), true);
+  assert.equal(isEditableTarget(button), false);
+  assert.equal(isEditableTarget(plainDiv), false);
+  assert.equal(isEditableTarget(null), false);
+  assert.equal(isEditableTarget(undefined), false);
+});
+
+test('releaseHudFocusOnClick preserves focus on editable activeElement and releases non-editable HUD buttons to world', () => {
+  const hud = createMockElement('div', { id: 'hud' });
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const chatInput = hud.addChild(createMockElement('input', { id: 'chat-input' }));
+  const chatNotes = hud.addChild(createMockElement('textarea', { id: 'chat-notes' }));
+  const micSelect = hud.addChild(createMockElement('select', { id: 'mic-select' }));
+  const richField = hud.addChild(createMockElement('div', { id: 'rich-field' }));
+  richField.isContentEditable = true;
+  const emojiButton = hud.addChild(
+    createMockElement('button', { id: 'chat-emoji-item', interactive: true }),
+  );
+  const audioToggle = hud.addChild(
+    createMockElement('button', { id: 'audio-toggle', interactive: true }),
+  );
+  const outsideButton = createMockElement('button', { id: 'outside-btn', interactive: true });
+
+  const doc = { activeElement: null };
+  let focusWorldCalls = 0;
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    doc.activeElement = canvas;
+  };
+
+  // Pointer click on a helper button whose handler moved focus into an editable control keeps focus there.
+  for (const editable of [chatInput, chatNotes, micSelect, richField]) {
+    doc.activeElement = editable;
+    const released = releaseHudFocusOnClick(
+      { detail: 1, target: emojiButton },
+      { hud, doc, focusWorld },
+    );
+    assert.equal(released, false, `Must skip focusWorld() when activeElement is #${editable.id}`);
+    assert.equal(doc.activeElement, editable);
+    assert.equal(focusWorldCalls, 0);
+  }
+
+  // Pointer click on a non-editable HUD button leaves focus on that button, so focusWorld() is called.
+  doc.activeElement = audioToggle;
+  const releasedButton = releaseHudFocusOnClick(
+    { detail: 1, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedButton, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, canvas);
+
+  // Keyboard-activated click (detail === 0) on a HUD button never calls focusWorld().
+  doc.activeElement = audioToggle;
+  const releasedKeyboard = releaseHudFocusOnClick(
+    { detail: 0, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedKeyboard, false);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, audioToggle);
+
+  // Pointer click targeting an editable control directly never calls focusWorld().
+  doc.activeElement = audioToggle;
+  const releasedEditableTarget = releaseHudFocusOnClick(
+    { detail: 1, target: chatInput },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedEditableTarget, false);
+  assert.equal(focusWorldCalls, 1);
+
+  // Pointer click when activeElement is outside #hud does not call focusWorld().
+  doc.activeElement = outsideButton;
+  const releasedOutside = releaseHudFocusOnClick(
+    { detail: 1, target: audioToggle },
+    { hud, doc, focusWorld },
+  );
+  assert.equal(releasedOutside, false);
+  assert.equal(focusWorldCalls, 1);
 });
 
 test('overlay manager calls releaseLook on pointer dismissal and canvas pointerdown guards open overlays', () => {
