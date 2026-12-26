@@ -1,5 +1,55 @@
 const INTERACTIVE_SELECTOR =
   'summary, button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+const EDITABLE_TAG_NAMES = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable]';
+
+/**
+ * Returns true when the given node is an editable form control or contenteditable element,
+ * matching keyboard shortcut gating and HUD pointer-click focus retention semantics.
+ */
+export function isEditableTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  if (typeof HTMLElement !== 'undefined') {
+    return (
+      (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) ||
+      (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) ||
+      (typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement) ||
+      (target instanceof HTMLElement && Boolean(target.isContentEditable))
+    );
+  }
+  const tagName = String(target.tagName ?? '').toUpperCase();
+  return EDITABLE_TAG_NAMES.has(tagName) || Boolean(target.isContentEditable);
+}
+
+/**
+ * Releases HUD focus back to the world canvas after pointer clicks on non-editable HUD controls,
+ * while preserving focus when the click originated in or moved activeElement to an editable field,
+ * or when activated via keyboard (event.detail === 0).
+ */
+export function releaseHudFocusOnClick(
+  event,
+  { hud, doc = typeof document !== 'undefined' ? document : null, focusWorld = () => {} } = {},
+) {
+  if (!event || event.detail === 0) return false;
+  const target = event.target;
+  if (
+    target &&
+    (isEditableTarget(target) ||
+      (typeof target.closest === 'function' && Boolean(target.closest(EDITABLE_SELECTOR))))
+  ) {
+    return false;
+  }
+  const activeElement = doc?.activeElement ?? null;
+  if (!activeElement || isEditableTarget(activeElement)) return false;
+  if (typeof HTMLElement !== 'undefined' && !(activeElement instanceof HTMLElement)) {
+    return false;
+  }
+  if (containsTarget(hud, activeElement)) {
+    focusWorld();
+    return true;
+  }
+  return false;
+}
 
 function isNode(value) {
   return Boolean(value && typeof value.contains === 'function');

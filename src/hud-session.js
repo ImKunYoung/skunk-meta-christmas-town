@@ -63,6 +63,8 @@ import {
   createSettingsTabsController,
   createShortcutDispatcher,
   createSoloBannerController,
+  isEditableTarget,
+  releaseHudFocusOnClick,
 } from './hud-controls.js';
 import {
   getLocale,
@@ -999,14 +1001,7 @@ export function createHudSession(bridge) {
   }
 
   hud.addEventListener('click', (event) => {
-    if (event.detail === 0) return;
-    const target = event.target;
-    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]')) {
-      return;
-    }
-    if (document.activeElement instanceof HTMLElement && hud.contains(document.activeElement)) {
-      focusWorld();
-    }
+    releaseHudFocusOnClick(event, { hud, doc: document, focusWorld });
   });
 
   function clearChatStatus() {
@@ -1300,15 +1295,6 @@ export function createHudSession(bridge) {
   }
 
   let characterShortcutsEnabled = loadCharacterShortcutsPref();
-
-  function isEditableTarget(target) {
-    return (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    );
-  }
 
   function canUseCharacterShortcuts(event) {
     if (overlayManager.hasOpenOverlay()) return false;
