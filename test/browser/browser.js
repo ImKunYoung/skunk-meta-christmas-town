@@ -320,6 +320,7 @@ async function walkToPrompt(page, { sprint = true, trigger = false } = {}) {
             const action = document.querySelector('#spot-action');
             if (action && !action.hidden) {
               const rect = (el) => {
+                if (!el) return null;
                 const r = el.getBoundingClientRect();
                 return { x: r.x, y: r.y, width: r.width, height: r.height };
               };
@@ -327,6 +328,7 @@ async function walkToPrompt(page, { sprint = true, trigger = false } = {}) {
                 kbd: action.querySelectorAll('kbd').length,
                 action: rect(action),
                 panels: rect(document.querySelector('.side-panels')),
+                // Touch controls are lazy-mounted only for coarse pointers; absent on desktop.
                 stick: rect(document.querySelector('.touch-controls')),
               };
               if (trigger) action.click();
