@@ -3772,6 +3772,9 @@ export function createHudSession(bridge) {
       } else {
         closeVisitorCard({ restoreFocus: false, announce: false });
         cancelClickToMove({ clearHover: true });
+        if (hasActiveInteractiveToast()) {
+          dismissToast({ restoreFocus: false });
+        }
         void loadPhotoModule().catch(() => {});
       }
       document.body.classList.toggle('photo-mode', photoMode);

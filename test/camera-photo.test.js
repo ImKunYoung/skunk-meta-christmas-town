@@ -809,7 +809,7 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   }
 });
 
-test('photo mode hides .hud-stack and .meeting-slide-reader and coordinates #photo-tools-drawer through overlayManager', async () => {
+test('photo mode hides non-essential .hud-stack children while preserving #event-toast and #connection-banner, clears interactive toasts, and coordinates #photo-tools-drawer through overlayManager', async () => {
   const [css, hudSrc] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
@@ -821,13 +821,28 @@ test('photo mode hides .hud-stack and .meeting-slide-reader and coordinates #pho
   assert.ok(photoHideBlock, 'Expected Photo Mode display: none !important block in photo-mode.css');
   assert.match(
     photoHideBlock[0],
-    /body\.photo-mode\s+\.hud-stack\b/,
-    'body.photo-mode must hide .hud-stack with display: none !important',
+    /body\.photo-mode\s+\.hud-stack\s*>\s*:not\(#event-toast\):not\(#connection-banner\)/,
+    'body.photo-mode must hide non-essential .hud-stack children while excluding #event-toast and #connection-banner',
+  );
+  assert.doesNotMatch(
+    photoHideBlock[0],
+    /body\.photo-mode\s+\.connection-banner\b/,
+    'body.photo-mode must not hide .connection-banner with display: none !important',
+  );
+  assert.match(
+    css,
+    /body\.photo-mode\s+\.hud-stack\s*\{\s*pointer-events:\s*none;\s*\}/,
+    'body.photo-mode .hud-stack must set pointer-events: none so empty stack space does not block camera drags',
   );
   assert.match(
     photoHideBlock[0],
     /body\.photo-mode\s+\.meeting-slide-reader\b/,
     'body.photo-mode must hide .meeting-slide-reader with display: none !important',
+  );
+  assert.match(
+    hudSrc,
+    /onStateChange:\s*\(active\)\s*=>\s*\{[\s\S]*?if\s*\(hasActiveInteractiveToast\(\)\)\s*\{\s*dismissToast\(\{\s*restoreFocus:\s*false\s*\}\);\s*\}/,
+    'photoModeController.onStateChange must dismiss active interactive toasts without restoring focus on Photo Mode entry',
   );
 
   const registerBlock = hudSrc.match(

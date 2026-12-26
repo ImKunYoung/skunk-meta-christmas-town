@@ -518,9 +518,12 @@ test('localizes active-speaker strings in EN and KO and places #active-speaker-p
     'Expected #active-speaker-pill above #meeting-slide-reader inside .hud-stack',
   );
 
-  // Verify Photo Mode hides .hud-stack (which contains #active-speaker-pill).
+  // Verify Photo Mode hides non-essential .hud-stack children (which includes #active-speaker-pill).
   const photoCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
-  assert.match(photoCss, /body\.photo-mode\s+\.hud-stack/);
+  assert.match(
+    photoCss,
+    /body\.photo-mode\s+\.hud-stack\s*>\s*:not\(#event-toast\):not\(#connection-banner\)/,
+  );
 });
 
 test('active speaker HUD displays stage spotlight venue indicator for remote podium speakers and respects Quiet Mode, mute, and block', () => {
