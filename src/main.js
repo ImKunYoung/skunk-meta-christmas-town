@@ -3,7 +3,6 @@ import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite.js';
 import { loadDistrict, regionAt, spots } from '../shared/navigation.js';
 import {
-  applyRoomParam,
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
   isOverflowRoomId,
@@ -43,7 +42,14 @@ import {
 import { renderTextWithLang } from './lang.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
 import { createMotionController, executeTickStep } from './motion.js';
-import { deriveRoomOccupancySnapshot, startEarlyRoomJoin } from './room-occupancy.js';
+import {
+  deriveRoomOccupancySnapshot,
+  findNextOpenOverflowRoom,
+  resetArrivalPasscodeField,
+  startEarlyRoomJoin,
+  syncArrivalPasscodeField,
+  syncRoomUrl,
+} from './room-occupancy.js';
 import { createWebglNoticeController } from './webgl-notice.js';
 import { createWorld, GLB_BYTES, preloadCity } from './world.js';
 
@@ -79,6 +85,8 @@ const roomSlugApply = get('room-slug-apply');
 const roomSlugError = get('room-slug-error');
 const visitorName = get('visitor-name');
 const visitorNameError = get('visitor-name-error');
+const roomPasscodeField = get('room-passcode-field');
+const roomPasscodeInput = get('room-passcode-input');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const arrivalControls = get('arrival-controls');
 const motionButton = get('motion-toggle');
@@ -570,32 +578,6 @@ function formatRoomName(roomId) {
   return t('room.customName', { room: roomId });
 }
 
-function syncRoomUrl(roomId) {
-  try {
-    window.history.replaceState(null, '', applyRoomParam(window.location.href, roomId));
-  } catch {
-    // Ignore history errors in restricted browsing contexts.
-  }
-}
-
-function findNextOpenOverflowRoom(summary) {
-  if (!summary) return null;
-  const byId = new Map(summary.rooms.map((r) => [r.id, r]));
-  const maxSearch = (summary.maxRooms ?? 8) + 16;
-  for (let n = 2; n <= maxSearch; n++) {
-    const id = `${DEFAULT_ROOM_ID}-${n}`;
-    const existing = byId.get(id);
-    if (existing) {
-      if (existing.players < existing.capacity) return existing;
-      continue;
-    }
-    if (summary.rooms.length < (summary.maxRooms ?? 8)) {
-      return { id, players: 0, capacity: summary.capacityPerRoom ?? 24, isOverflow: true };
-    }
-  }
-  return null;
-}
-
 let roomChipReconciler = null;
 
 const ensureRoomChipReconciler = createSingleFlightLoader(
@@ -608,6 +590,8 @@ const ensureRoomChipReconciler = createSingleFlightLoader(
           onSelect: (roomId) => selectRoom(roomId, { clearCustomInput: true }),
           formatRoomName,
           getFullLabel: () => t('room.chipFull'),
+          getLockedLabel: () => t('room.chipLocked'),
+          getPasscodeLabel: () => t('room.chipPasscode'),
         });
       }
       return roomChipReconciler;
@@ -624,6 +608,7 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (!nextRoomId) return;
   activeRoomId = nextRoomId;
   invalidRoomUrlNotice = false;
+  resetArrivalPasscodeField(roomPasscodeField, roomPasscodeInput);
   if (clearCustomInput && roomSlugInput) {
     roomSlugInput.value = '';
   }
@@ -664,6 +649,7 @@ function renderRoomOccupancy({ announce = true } = {}) {
     findNextOpenOverflowRoom,
     includeOverflow: !invalidRoomUrlNotice,
   });
+  syncArrivalPasscodeField(roomPasscodeField, current.hasPasscode);
   roomOccupancyCount.textContent = t('room.occupancyOnline', {
     players: current.players,
     capacity: current.capacity,
@@ -1613,11 +1599,13 @@ get('join-form').addEventListener('submit', async (event) => {
   setEntryStatus('status.openingGate');
   hudPrewarmer.onSubmit();
   let earlyJoin = null;
+  const passcode = roomPasscodeInput?.value.trim() ?? '';
   try {
     earlyJoin = startEarlyRoomJoin({
       roomId: activeRoomId,
       name,
       invite: pendingInvite,
+      passcode,
     });
     if (!hasLocaleData(getLocale())) {
       void loadLocaleData(getLocale()).catch(() => {});

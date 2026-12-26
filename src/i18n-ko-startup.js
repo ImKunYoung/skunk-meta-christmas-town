@@ -141,6 +141,10 @@ export const MESSAGES_KO_STARTUP = {
   'room.customHint': '방 주소를 입력하면 입장할 때 자동으로 적용됩니다.',
   'room.customInvalid': '영문 소문자, 숫자, 하이픈(-)으로 1~32자까지 입력하세요.',
   'room.chipFull': '만석',
+  'room.chipLocked': '잠금',
+  'room.chipPasscode': '비밀번호',
+  'room.passcodeLabel': '방 비밀번호',
+  'room.passcodeInputPlaceholder': '방 비밀번호 입력',
 };
 
 export default MESSAGES_KO_STARTUP;

@@ -15,6 +15,8 @@ export function createRoomChipReconciler({
   onSelect,
   formatRoomName,
   getFullLabel,
+  getLockedLabel = () => 'Locked',
+  getPasscodeLabel = () => 'Passcode required',
   doc = typeof document !== 'undefined' ? document : null,
 }) {
   const chipMap = new Map();
@@ -54,20 +56,34 @@ export function createRoomChipReconciler({
         const chip = doc.createElement('button');
         chip.type = 'button';
         chip.className = 'room-chip';
+        const headSpan = doc.createElement('span');
+        headSpan.className = 'room-chip-head';
         const labelSpan = doc.createElement('span');
+        labelSpan.className = 'room-chip-label';
+        const badgeSpan = doc.createElement('span');
+        badgeSpan.className = 'room-chip-badge';
+        badgeSpan.hidden = true;
         const countSpan = doc.createElement('span');
         countSpan.className = 'room-chip-count';
-        chip.append(labelSpan, countSpan);
+        headSpan.append(labelSpan, badgeSpan, countSpan);
+        const previewSpan = doc.createElement('span');
+        previewSpan.className = 'room-chip-preview';
+        previewSpan.hidden = true;
+        chip.append(headSpan, previewSpan);
         const roomId = r.id;
         chip.addEventListener('click', () => onSelect?.(roomId));
-        entry = { chip, labelSpan, countSpan };
+        entry = { chip, headSpan, labelSpan, badgeSpan, countSpan, previewSpan };
         chipMap.set(r.id, entry);
       }
 
       const isActive = r.id === activeRoomId;
       const isFull = r.players >= r.capacity;
+      const isLocked = Boolean(r.locked);
+      const hasPasscode = Boolean(r.hasPasscode);
       entry.chip.classList.toggle('is-active', isActive);
       entry.chip.classList.toggle('is-full', isFull);
+      entry.chip.classList.toggle('is-locked', isLocked);
+      entry.chip.classList.toggle('is-passcode', hasPasscode);
       const pressed = String(isActive);
       if (entry.chip.getAttribute('aria-pressed') !== pressed) {
         entry.chip.setAttribute('aria-pressed', pressed);
@@ -78,11 +94,56 @@ export function createRoomChipReconciler({
         entry.labelSpan.textContent = labelText;
       }
 
+      if (isLocked || hasPasscode) {
+        const badgeText = isLocked ? `🔒 ${getLockedLabel()}` : `🔑 ${getPasscodeLabel()}`;
+        if (entry.badgeSpan.textContent !== badgeText) {
+          entry.badgeSpan.textContent = badgeText;
+        }
+        entry.badgeSpan.classList.toggle('is-locked', isLocked);
+        entry.badgeSpan.classList.toggle('is-passcode', !isLocked && hasPasscode);
+        entry.badgeSpan.hidden = false;
+      } else {
+        if (entry.badgeSpan.textContent !== '') {
+          entry.badgeSpan.textContent = '';
+        }
+        entry.badgeSpan.classList.remove('is-locked', 'is-passcode');
+        entry.badgeSpan.hidden = true;
+      }
+
       const countText = isFull
         ? `${r.players}/${r.capacity} · ${getFullLabel()}`
         : `${r.players}/${r.capacity}`;
       if (entry.countSpan.textContent !== countText) {
         entry.countSpan.textContent = countText;
+      }
+
+      const previewNames = Array.isArray(r.occupantPreview)
+        ? r.occupantPreview.filter((name) => typeof name === 'string' && name.trim()).slice(0, 4)
+        : [];
+      if (previewNames.length > 0) {
+        const overflowCount =
+          previewNames.length >= 4
+            ? Math.max(
+                0,
+                (Number.isFinite(r.players) ? r.players : previewNames.length) -
+                  previewNames.length,
+              )
+            : 0;
+        const previewText =
+          overflowCount > 0
+            ? `${previewNames.join(', ')} +${overflowCount}`
+            : previewNames.join(', ');
+        if (entry.previewSpan.textContent !== previewText) {
+          entry.previewSpan.textContent = previewText;
+        }
+        entry.previewSpan.hidden = false;
+        entry.chip.classList.add('has-preview');
+      } else {
+        if (entry.previewSpan.textContent !== '') {
+          entry.previewSpan.textContent = '';
+        }
+        entry.previewSpan.hidden = true;
+        entry.chip.classList.remove('has-preview');
       }
 
       desiredNodes.push(entry.chip);

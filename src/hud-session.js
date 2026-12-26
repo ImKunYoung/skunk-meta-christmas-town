@@ -1676,6 +1676,24 @@ export function createHudSession(bridge) {
     renderChatTyping({ announce: false });
   }
 
+  const DEFAULT_ROOM_SETTINGS = {
+    unlisted: false,
+    locked: false,
+    hasPasscode: false,
+    isHost: false,
+  };
+  let roomSettings = { ...DEFAULT_ROOM_SETTINGS };
+
+  function normalizeRoomSettings(raw) {
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_ROOM_SETTINGS };
+    return {
+      unlisted: Boolean(raw.unlisted),
+      locked: Boolean(raw.locked),
+      hasPasscode: Boolean(raw.hasPasscode),
+      isHost: Boolean(raw.isHost),
+    };
+  }
+
   const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
       import('./hud-room-switcher.js').then(({ createHudRoomSwitcherController }) => {
@@ -1695,6 +1713,11 @@ export function createHudSession(bridge) {
           onClosePopover: () => overlayManager.close('room-switcher', { reason: 'programmatic' }),
           onPromoteSocket: promoteRoomSocket,
           onFetchRoomOccupancy: () => void fetchRoomOccupancy(),
+          onUpdateRoomSettings: (patch) => {
+            if (socket?.readyState === WebSocket.OPEN && patch && typeof patch === 'object') {
+              socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
+            }
+          },
           onShowToast: showToast,
           onAnnounce: (text, dedupeKey) => announcer.announcePolite(text, { dedupeKey }),
           announcer,
@@ -1704,6 +1727,7 @@ export function createHudSession(bridge) {
             activeRoomId: getActiveRoomId(),
             roomSummary: getRoomSummary(),
             roomFetchFailed: getRoomFetchFailed(),
+            roomSettings,
           }),
         });
         return hudRoomController;
@@ -6545,6 +6569,9 @@ export function createHudSession(bridge) {
     ip_connection_limit: 'status.ipConnectionLimit',
     join_rate_limited: 'status.joinRateLimited',
     room_full: 'status.roomFull',
+    room_locked: 'status.roomLocked',
+    passcode_required: 'status.passcodeRequired',
+    invalid_passcode: 'status.invalidPasscode',
     district_full: 'status.districtFull',
   };
 
@@ -6688,6 +6715,23 @@ export function createHudSession(bridge) {
     presenceAlertQueue.reset();
     stopOccupancyPolling();
     resumeToken = packet.resumeToken ?? null;
+    roomSettings = normalizeRoomSettings(packet.roomSettings);
+    const arrivalPasscodeField = document.getElementById('room-passcode-field');
+    const arrivalPasscodeInput = document.getElementById('room-passcode-input');
+    const arrivalPasscodeError = document.getElementById('room-passcode-error');
+    if (arrivalPasscodeField) {
+      arrivalPasscodeField.hidden = true;
+      delete arrivalPasscodeField.dataset.required;
+    }
+    if (arrivalPasscodeInput) arrivalPasscodeInput.value = '';
+    if (arrivalPasscodeInput && arrivalPasscodeError) {
+      setFieldErrorState({
+        input: arrivalPasscodeInput,
+        errorEl: arrivalPasscodeError,
+        message: null,
+        announcer,
+      });
+    }
     const assignedRoomId =
       typeof packet.roomId === 'string' && packet.roomId ? packet.roomId : getActiveRoomId();
     const autoOverflowed =
@@ -7005,8 +7049,9 @@ export function createHudSession(bridge) {
     },
   });
 
-  function returnToLanding(statusKey) {
+  function returnToLanding(statusKey, { errorCode = null } = {}) {
     photoMoveEnabled = false;
+    roomSettings = { ...DEFAULT_ROOM_SETTINGS };
     overlayManager.close('photo-tools', { reason: 'programmatic', restoreFocus: false });
     photoToolsOpen = false;
     document.body.classList.remove('photo-mode-move');
@@ -7116,7 +7161,41 @@ export function createHudSession(bridge) {
       startOccupancyPolling();
     }
     setFieldErrorState({ input: visitorName, errorEl: visitorNameError, message: null, announcer });
-    visitorName.focus({ preventScroll: true });
+    if (errorCode === 'passcode_required' || errorCode === 'invalid_passcode') {
+      const passcodeField = document.getElementById('room-passcode-field');
+      const passcodeInput = document.getElementById('room-passcode-input');
+      const passcodeError = document.getElementById('room-passcode-error');
+      if (passcodeField) {
+        passcodeField.hidden = false;
+        passcodeField.dataset.required = '1';
+      }
+      if (passcodeInput && passcodeError) {
+        setFieldErrorState({
+          input: passcodeInput,
+          errorEl: passcodeError,
+          message: t(
+            errorCode === 'invalid_passcode' ? 'room.invalidPasscode' : 'room.passcodeRequired',
+          ),
+          announcer,
+        });
+        if (!passcodeInput.dataset.boundPasscodeClear) {
+          passcodeInput.dataset.boundPasscodeClear = '1';
+          passcodeInput.addEventListener('input', () => {
+            if (!passcodeError.hidden) {
+              setFieldErrorState({
+                input: passcodeInput,
+                errorEl: passcodeError,
+                message: null,
+                announcer,
+              });
+            }
+          });
+        }
+      }
+      passcodeInput?.focus({ preventScroll: true });
+    } else {
+      visitorName.focus({ preventScroll: true });
+    }
   }
 
   function promoteRoomSocket(connection, targetRoomId, packet) {
@@ -7138,7 +7217,7 @@ export function createHudSession(bridge) {
     arrive(packet, { isReconnect: false, isRoomSwitch: true });
   }
 
-  function connectRoom(name, { isReconnect = false, earlyJoin = null } = {}) {
+  function connectRoom(name, { isReconnect = false, earlyJoin = null, passcode = '' } = {}) {
     const currentRoomId = getActiveRoomId();
     if (!isReconnect) {
       setRequestedRoomOnJoin(currentRoomId);
@@ -7173,6 +7252,9 @@ export function createHudSession(bridge) {
         : getPendingInvite()
           ? { type: 'join', name, invite: getPendingInvite() }
           : { type: 'join', name };
+      const effectivePasscode =
+        passcode || document.getElementById('room-passcode-input')?.value.trim() || '';
+      if (!resumeToken && effectivePasscode) payload.passcode = effectivePasscode;
       connection.send(JSON.stringify(payload));
     };
 
@@ -7243,11 +7325,17 @@ export function createHudSession(bridge) {
           socket = undefined;
           connection.close();
           if (!self) {
-            returnToLanding(resolveErrorKey(packet.code, 'status.unreachable'));
+            returnToLanding(resolveErrorKey(packet.code, 'status.unreachable'), {
+              errorCode: packet.code ?? null,
+            });
           } else {
             getVoice()?.disconnect();
             reconnect.fail(resolveErrorKey(packet.code, 'connection.error'));
           }
+          break;
+        case 'room_settings':
+          roomSettings = normalizeRoomSettings(packet.roomSettings);
+          hudRoomController?.render({ announce: false });
           break;
         case 'join': {
           const joinedPlayer = {
@@ -9350,10 +9438,10 @@ export function createHudSession(bridge) {
   }
 
   return {
-    join(name, { earlyJoin = null } = {}) {
+    join(name, { earlyJoin = null, passcode = '' } = {}) {
       sessionName = name;
       resumeToken = null;
-      connectRoom(name, { isReconnect: false, earlyJoin });
+      connectRoom(name, { isReconnect: false, earlyJoin, passcode });
     },
     hasActiveSocket() {
       return Boolean(socket);

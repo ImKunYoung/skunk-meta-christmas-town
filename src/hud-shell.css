@@ -829,10 +829,10 @@ html[lang="ko"] .wayfinding-text {
   gap: 6px;
 }
 .hud-room-popover .room-chip {
-  padding: 5px 10px;
-  gap: 6px;
+  padding: 6px 10px;
+  gap: 3px;
 }
-.hud-room-popover .room-chip::before {
+.hud-room-popover .room-chip-head::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -840,11 +840,89 @@ html[lang="ko"] .wayfinding-text {
   flex: none;
   background: #7ee3b3;
 }
-.hud-room-popover .room-chip.is-active::before {
+.hud-room-popover .room-chip.is-active .room-chip-head::before {
   background: #f6ba70;
 }
-.hud-room-popover .room-chip.is-full::before {
+.hud-room-popover .room-chip.is-full .room-chip-head::before {
   background: #f07b6e;
+}
+.hud-room-passcode-prompt {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #f6ba7055;
+  background: #1b1130d9;
+}
+.hud-room-host-controls {
+  display: grid;
+  gap: 8px;
+}
+.hud-room-host-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hud-room-toggle-btn {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  color: var(--cream);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hud-room-toggle-btn:hover {
+  border-color: #f6ba70a6;
+  background: #2f1f48;
+}
+.hud-room-toggle-btn.is-active {
+  border-color: #ffcf8f;
+  background: #edac7029;
+  color: #ffebc7;
+}
+.hud-room-secondary-btn {
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--control-border);
+  background: #221635e6;
+  color: var(--cream);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hud-room-secondary-btn:hover {
+  border-color: #f6ba70a6;
+  background: #2f1f48;
+}
+.room-custom-privacy {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+.room-custom-privacy input[type="password"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--input-border);
+  background: #140f20b8;
+  color: var(--cream);
+  font-size: 0.78rem;
+}
+.room-custom-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.73rem;
+  color: var(--cream);
+  cursor: pointer;
+}
+.room-custom-checkbox input[type="checkbox"] {
+  accent-color: #edac70;
 }
 .hud-room-status {
   margin: 0;
@@ -4636,9 +4714,22 @@ html[lang="ko"] .route-waypoint {
     padding: 6px 11px;
   }
   #hud-room-slug-input,
-  #hud-room-slug-apply {
+  #hud-room-slug-apply,
+  #hud-room-custom-passcode,
+  #hud-room-passcode-prompt-input,
+  #hud-room-passcode-prompt-submit,
+  #hud-room-passcode-prompt-cancel,
+  #hud-room-host-passcode-input,
+  #hud-room-host-passcode-save,
+  #hud-room-host-passcode-clear,
+  .hud-room-toggle-btn,
+  .room-custom-checkbox {
     min-width: var(--touch-min);
     min-height: var(--touch-min);
+  }
+  .hud-room-toggle-btn,
+  .hud-room-secondary-btn {
+    padding: 10px 12px;
   }
   .hud-room-popover .room-chip {
     min-width: var(--touch-min);

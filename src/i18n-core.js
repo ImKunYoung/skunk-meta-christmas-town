@@ -339,6 +339,10 @@ export const MESSAGES_EN_STARTUP = {
   'room.customHint': 'Typing a room URL also applies automatically when you join.',
   'room.customInvalid': 'Use 1–32 lowercase letters, numbers, or hyphens.',
   'room.chipFull': 'Full',
+  'room.chipLocked': 'Locked',
+  'room.chipPasscode': 'Passcode',
+  'room.passcodeLabel': 'ROOM PASSCODE',
+  'room.passcodeInputPlaceholder': 'Enter room passcode',
 };
 
 export const MESSAGES = {

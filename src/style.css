@@ -661,16 +661,48 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-chip {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: 999px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 5px 10px;
+  border-radius: 12px;
   border: 1px solid var(--control-border);
   background: #221635e6;
   color: var(--cream);
   font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  text-align: left;
+}
+.room-chip-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.room-chip-badge {
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #f6ba7024;
+  color: #ffda9e;
+  border: 1px solid #f6ba7055;
+}
+.room-chip-badge.is-locked {
+  background: #f07b6e24;
+  color: #ffb9a8;
+  border-color: #f07b6e55;
+}
+.room-chip-preview {
+  font-size: 0.66rem;
+  font-weight: 450;
+  color: #c8b8d0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .room-chip:hover {
   border-color: #f6ba70a6;
@@ -695,6 +727,24 @@ html[lang="ko"] .room-overflow-notice {
 }
 .room-chip.is-active .room-chip-count {
   color: #ffcf8f;
+}
+.entry-passcode-field {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+}
+.entry-passcode-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border);
+  background: #140f20b8;
+  color: var(--cream);
+  font-size: 0.85rem;
+}
+.entry-passcode-field input[aria-invalid="true"] {
+  border-color: #f07b6e;
 }
 .room-custom-group {
   display: grid;
@@ -1325,6 +1375,7 @@ body.in-world .webgl-notice {
   #room-switcher > summary,
   #room-slug-input,
   #room-slug-apply,
+  #room-passcode-input,
   #webgl-reload {
     min-width: var(--touch-min);
     min-height: var(--touch-min);

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -81,6 +81,10 @@ const TYPING_INTERVAL = 400;
 const TYPING_BURST = 4;
 const PING_INTERVAL = 2_000;
 const PING_BURST = 3;
+const ROOM_SETTINGS_INTERVAL = 500;
+const ROOM_SETTINGS_BURST = 4;
+const PASSCODE_MAX_LENGTH = 64;
+const OCCUPANT_PREVIEW_LIMIT = 4;
 const MAX_BLOCKED_PEERS = 64;
 const POSE_EPSILON = 1e-4;
 const SIT_MOVE_TOLERANCE = 0.05;
@@ -154,6 +158,24 @@ function consumeToken(bucket, now = performance.now()) {
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) return '';
   return value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+}
+
+function sanitizePasscode(value) {
+  if (typeof value !== 'string' || value.length > PASSCODE_MAX_LENGTH) return '';
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+}
+
+function hashPasscode(passcode, salt = randomBytes(16).toString('hex')) {
+  return {
+    salt,
+    hash: scryptSync(passcode, salt, 32),
+  };
+}
+
+function verifyPasscodeHash(passcode, salt, expectedHash) {
+  if (!passcode || !salt || !expectedHash) return false;
+  const derived = scryptSync(passcode, salt, 32);
+  return derived.length === expectedHash.length && timingSafeEqual(derived, expectedHash);
 }
 
 function normalizeIp(value) {
@@ -482,16 +504,59 @@ export function attachRoom(http, publicOrigin, options = {}) {
     return true;
   }
 
-  function createRoomInstance(id) {
+  function createRoomInstance(id, options = {}) {
     const players = new Map();
     const chatHistory = [];
     const resumeSessions = new Map();
     const dirtyMoves = new Map();
     const isOverflow = isOverflowRoomId(id);
+    const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
+    let unlisted = isCustomRoom ? Boolean(options.unlisted) : false;
+    let locked = false;
+    let passcodeSalt = null;
+    let passcodeHash = null;
+    let hostId = null;
+    if (isCustomRoom && typeof options.passcode === 'string' && options.passcode) {
+      const hashed = hashPasscode(options.passcode);
+      passcodeSalt = hashed.salt;
+      passcodeHash = hashed.hash;
+    }
     let moveFlushTimer = null;
     let idleTimer = null;
     let emptyOrder = ++emptyRoomSeq;
+
+    function getRoomSettingsFor(playerId) {
+      return {
+        unlisted,
+        locked,
+        hasPasscode: Boolean(passcodeHash),
+        isHost: isCustomRoom && Boolean(hostId && playerId === hostId),
+      };
+    }
+
+    function broadcastRoomSettings() {
+      for (const [targetSocket, targetPeer] of players) {
+        if (targetSocket.readyState !== WebSocket.OPEN) continue;
+        send(
+          targetSocket,
+          JSON.stringify({
+            type: 'room_settings',
+            roomSettings: getRoomSettingsFor(targetPeer.player.id),
+          }),
+        );
+      }
+    }
+
+    function getOccupantPreview() {
+      const names = [];
+      for (const peer of players.values()) {
+        if (peer.player.quietMode) continue;
+        names.push(peer.player.name);
+        if (names.length >= OCCUPANT_PREVIEW_LIMIT) break;
+      }
+      return names;
+    }
 
     function clearMoveFlushTimer() {
       if (!moveFlushTimer) return;
@@ -747,12 +812,20 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (!peer) return;
       clearPeerTyping(socket, peer);
       players.delete(socket);
+      const wasHost = isCustomRoom && hostId === peer.player.id;
+      if (wasHost) {
+        const nextPeer = players.values().next().value ?? null;
+        hostId = nextPeer ? nextPeer.player.id : null;
+      }
       if (players.size === 0) emptyOrder = ++emptyRoomSeq;
       socketToRoom.delete(socket);
       decrement(playersByIp, peer.ip);
       if (explicitLeave) clearResumeSession(peer.resumeToken);
       else storeResumeSession(peer);
       broadcast({ type: 'leave', id: peer.player.id });
+      if (wasHost && players.size > 0) {
+        broadcastRoomSettings();
+      }
       scheduleIdleReclaim();
     }
 
@@ -847,6 +920,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           raiseHand: createTokenBucket(RAISE_HAND_BURST, RAISE_HAND_INTERVAL, now),
           typing: createTokenBucket(TYPING_BURST, TYPING_INTERVAL, now),
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
+          roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
@@ -859,6 +933,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
       socketToRoom.set(socket, instance);
       increment(playersByIp, ip);
+      if (isCustomRoom && !hostId) {
+        hostId = player.id;
+      }
       send(
         socket,
         JSON.stringify({
@@ -869,6 +946,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           blockedIds: [...blockedIds],
           history: chatHistory,
           meetingSlides: { ...meetingSlides },
+          roomSettings: getRoomSettingsFor(player.id),
           resumeToken: nextResumeToken,
           resumed,
         }),
@@ -1638,6 +1716,56 @@ export function attachRoom(http, publicOrigin, options = {}) {
           statusEmoji: peer.player.statusEmoji,
         });
       }
+      if (message.type === 'room_settings') {
+        if (!isCustomRoom || peer.player.id !== hostId) return;
+        const hasUnlisted =
+          Object.hasOwn(message, 'unlisted') && typeof message.unlisted === 'boolean';
+        const hasLocked = Object.hasOwn(message, 'locked') && typeof message.locked === 'boolean';
+        const hasPasscodeUpdate = Object.hasOwn(message, 'passcode');
+        if (!hasUnlisted && !hasLocked && !hasPasscodeUpdate) return;
+        if (
+          hasPasscodeUpdate &&
+          message.passcode !== null &&
+          typeof message.passcode !== 'string'
+        ) {
+          return;
+        }
+        if (
+          hasPasscodeUpdate &&
+          typeof message.passcode === 'string' &&
+          message.passcode.length > PASSCODE_MAX_LENGTH
+        ) {
+          return;
+        }
+        if (!consumeToken(peer.rateLimits.roomSettings)) return;
+        let changed = false;
+        if (hasUnlisted && unlisted !== message.unlisted) {
+          unlisted = message.unlisted;
+          changed = true;
+        }
+        if (hasLocked && locked !== message.locked) {
+          locked = message.locked;
+          changed = true;
+        }
+        if (hasPasscodeUpdate) {
+          const nextPasscode = message.passcode === null ? '' : sanitizePasscode(message.passcode);
+          if (!nextPasscode) {
+            if (passcodeHash !== null || passcodeSalt !== null) {
+              passcodeSalt = null;
+              passcodeHash = null;
+              changed = true;
+            }
+          } else {
+            const hashed = hashPasscode(nextPasscode);
+            passcodeSalt = hashed.salt;
+            passcodeHash = hashed.hash;
+            changed = true;
+          }
+        }
+        if (changed) {
+          broadcastRoomSettings();
+        }
+      }
       if (message.type === 'ping') {
         if (typeof message.ts !== 'number' || !Number.isFinite(message.ts)) return;
         if (!consumeToken(peer.rateLimits.ping)) return;
@@ -1649,6 +1777,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       cancelIdleReclaim();
       clearMoveFlushTimer();
       dirtyMoves.clear();
+      unlisted = false;
+      locked = false;
+      passcodeSalt = null;
+      passcodeHash = null;
+      hostId = null;
       for (const [token, record] of resumeSessions) {
         clearTimeout(record.timer);
         globalResumeSessions.delete(token);
@@ -1665,6 +1798,11 @@ export function attachRoom(http, publicOrigin, options = {}) {
       isOverflow,
       players,
       resumeSessions,
+      isUnlisted: () => unlisted,
+      isLocked: () => locked,
+      hasPasscode: () => Boolean(passcodeHash),
+      verifyPasscode: (passcode) => verifyPasscodeHash(passcode, passcodeSalt, passcodeHash),
+      getOccupantPreview,
       clearResumeSession,
       scheduleIdleReclaim,
       getEmptyOrder,
@@ -1680,7 +1818,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
   createRoomInstance(DEFAULT_ROOM_ID);
 
-  function resolveTargetRoom(requestedRoomId) {
+  function resolveTargetRoom(requestedRoomId, joinOptions = {}) {
     if (isAutoOverflowRoom(requestedRoomId)) {
       const requested = rooms.get(requestedRoomId);
       if (requested) {
@@ -1713,8 +1851,44 @@ export function attachRoom(http, publicOrigin, options = {}) {
       };
     }
 
-    const existing = rooms.get(requestedRoomId);
+    let existing = rooms.get(requestedRoomId);
+    if (existing && existing.players.size === 0 && existing.resumeSessions.size === 0) {
+      existing.dispose();
+      rooms.delete(requestedRoomId);
+      existing = undefined;
+    }
     if (existing) {
+      const hasValidResume = Boolean(
+        joinOptions.resumeToken && existing.resumeSessions.has(joinOptions.resumeToken),
+      );
+      if (!hasValidResume) {
+        if (existing.isLocked()) {
+          return {
+            room: null,
+            closeCode: 1008,
+            errorCode: 'room_locked',
+            error: 'This room is locked by the host.',
+          };
+        }
+        if (existing.hasPasscode()) {
+          if (!joinOptions.passcode) {
+            return {
+              room: null,
+              closeCode: 1008,
+              errorCode: 'passcode_required',
+              error: 'This room requires a passcode.',
+            };
+          }
+          if (!existing.verifyPasscode(joinOptions.passcode)) {
+            return {
+              room: null,
+              closeCode: 1008,
+              errorCode: 'invalid_passcode',
+              error: 'Incorrect room passcode.',
+            };
+          }
+        }
+      }
       if (existing.players.size >= ROOM_CAPACITY) {
         return {
           room: null,
@@ -1731,7 +1905,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
         error: 'The district is full. Try again shortly.',
       };
     }
-    return { room: createRoomInstance(requestedRoomId) };
+    return {
+      room: createRoomInstance(requestedRoomId, {
+        unlisted: Boolean(joinOptions.unlisted),
+        passcode: joinOptions.passcode ?? '',
+      }),
+    };
   }
 
   function compareRoomIds(a, b) {
@@ -1746,12 +1925,18 @@ export function attachRoom(http, publicOrigin, options = {}) {
   }
 
   function getRoomsSummary() {
-    const list = [...rooms.values()].sort(compareRoomIds).map((r) => ({
-      id: r.id,
-      players: r.players.size,
-      capacity: ROOM_CAPACITY,
-      isOverflow: r.isOverflow,
-    }));
+    const list = [...rooms.values()]
+      .filter((r) => !r.isUnlisted())
+      .sort(compareRoomIds)
+      .map((r) => ({
+        id: r.id,
+        players: r.players.size,
+        capacity: ROOM_CAPACITY,
+        isOverflow: r.isOverflow,
+        occupantPreview: r.getOccupantPreview(),
+        locked: r.isLocked(),
+        hasPasscode: r.hasPasscode(),
+      }));
     const totalPlayers = list.reduce((sum, r) => sum + r.players, 0);
     return {
       rooms: list,
@@ -1824,12 +2009,19 @@ export function attachRoom(http, publicOrigin, options = {}) {
             );
             return;
           }
-          const { room: targetRoom, errorCode, error } = resolveTargetRoom(requestedRoomId);
+          const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
+          const unlisted = message.unlisted === true;
+          const passcode = sanitizePasscode(message.passcode);
+          const {
+            room: targetRoom,
+            closeCode,
+            errorCode,
+            error,
+          } = resolveTargetRoom(requestedRoomId, { unlisted, passcode, resumeToken: token });
           if (!targetRoom) {
-            rejectJoin(socket, 1013, errorCode, error);
+            rejectJoin(socket, closeCode ?? 1013, errorCode, error);
             return;
           }
-          const token = typeof message.resumeToken === 'string' ? message.resumeToken.trim() : '';
           const invite = sanitizeInvitePayload(message.invite);
           targetRoom.join(socket, name, ip, token, invite);
         }
