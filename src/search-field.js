@@ -153,7 +153,6 @@ export function createSearchFieldController({
   }
 
   return {
-    getQuery: () => normalizedQuery,
     setQuery: (nextValue, options = {}) => applyQuery(nextValue, options),
     clear,
     cancel: cancelPendingAnnouncement,

@@ -1741,11 +1741,6 @@ export function createDistrictMap({
         entry.modalGroup.setAttribute('transform', coords.modalTransform);
       }
     },
-    applyMetadata: (entry, kind, value) => {
-      if (kind === 'aria-label' && entry.modalGroup) {
-        entry.modalGroup.setAttribute('aria-label', value);
-      }
-    },
     onFlushPlayer: (player, entry) => {
       if (isBlocked(player.id)) return;
       let district = null;
