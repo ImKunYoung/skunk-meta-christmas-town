@@ -1,6 +1,7 @@
 export const MESSAGES_EN_HUD = {
   'hud.brandTitle': 'Land of the Dead',
   'hud.exploringDistrict': 'Exploring district',
+  'hud.stackAria': 'Status notices',
   'hud.rosterAria': 'Visitors in the district',
   'hud.visitorSingular': 'visitor',
   'hud.visitorPlural': 'visitors',

@@ -474,7 +474,9 @@ test('localizes active-speaker strings in EN and KO and places #active-speaker-p
   }
 
   // Verify HUD_SHELL_HTML places #active-speaker-pill inside .hud-stack, hidden by default, with role="region".
-  const hudStackMatch = HUD_SHELL_HTML.match(/<div class="hud-stack">([\s\S]*?)<\/div>\s*<div/);
+  const hudStackMatch = HUD_SHELL_HTML.match(
+    /<div\b[^>]*class="hud-stack"[^>]*>([\s\S]*?)<\/div>\s*<div/,
+  );
   assert.ok(hudStackMatch, 'Expected .hud-stack container in HUD_SHELL_HTML');
   const pillTagMatch = HUD_SHELL_HTML.match(/<div id="active-speaker-pill"[^>]*>/);
   assert.ok(pillTagMatch, 'Expected #active-speaker-pill in HUD_SHELL_HTML');

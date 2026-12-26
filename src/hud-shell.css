@@ -2983,6 +2983,8 @@ html[lang="ko"] .onboarding-checklist {
   list-style: none;
   scrollbar-width: thin;
 }
+#meeting-slide-body:focus-visible,
+#hud-stack:focus-visible,
 #chat-log:focus-visible {
   outline: 2px solid #ffcf87;
   outline-offset: -2px;
