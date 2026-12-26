@@ -5109,6 +5109,7 @@ html[lang="ko"] .route-waypoint {
     padding: 3px;
   }
   .chat-tab {
+    min-width: var(--touch-min);
     min-height: var(--touch-min);
     padding: 6px 6px;
     font-size: 12px;
