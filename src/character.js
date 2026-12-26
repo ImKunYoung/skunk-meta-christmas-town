@@ -390,6 +390,16 @@ function createPoseScratch() {
   };
 }
 
+function snapAvatarMotion(state) {
+  state.x = state.targetX;
+  state.y = state.targetY;
+  state.z = state.targetZ;
+  state.rotY = -state.targetAngle;
+  state.sitBlend = state.sitting ? 1 : 0;
+  state.pace = 0;
+  state.stride = 0;
+}
+
 function stepAvatarMotion(
   state,
   dt,
@@ -521,9 +531,14 @@ export function createCharacterSystem(scene, names, options = {}) {
         ? options.onFocusFallback
         : null;
   const actors = new Map();
+  let localActor = null;
   const batcher = createInstancedBatcher(scene, { colorMaterial: sharedCoatMat });
   const avatarPieces = buildVisitorPieces((geo, mat) => batcher.registerBucket(geo, mat));
   batcher.allocate(Math.max(1, options.initialCapacity ?? DEFAULT_MAX_VISITORS));
+
+  function ensureBatchCapacity() {
+    batcher.ensureCapacity(actors.size + (localActor ? 1 : 0));
+  }
 
   function restoreLabelFocus(label) {
     if (!onFocusFallback || !label) return;
@@ -552,15 +567,10 @@ export function createCharacterSystem(scene, names, options = {}) {
     new Matrix4(), // SLOT_ARM_R
   ];
 
-  function add(player) {
-    if (actors.has(player.id)) {
-      remove(player.id);
-    }
-
-    const label = createNameplateLabel(names, player, { interactive: true });
-
+  function createActorRecord(player, { interactive }) {
+    const label = createNameplateLabel(names, player, { interactive });
     const isSitting = Boolean(player.sitting);
-    const actor = {
+    return {
       id: player.id,
       name: player.name,
       color: player.color,
@@ -602,9 +612,110 @@ export function createCharacterSystem(scene, names, options = {}) {
       packedPace: NaN,
       packedEmote: null,
     };
+  }
 
+  function applyActorPresence(actor, state) {
+    actor.status = normalizePresenceStatus(state?.status ?? actor.status);
+    actor.afk = Boolean(state?.afk ?? actor.afk);
+    if (state?.statusText !== undefined) {
+      actor.statusText = normalizeCustomStatusText(state.statusText);
+    }
+    if (state?.statusEmoji !== undefined) {
+      actor.statusEmoji = normalizeCustomStatusEmoji(state.statusEmoji);
+    }
+    applyPresenceDataset(actor.label, actor);
+  }
+
+  function disposeLocalActor() {
+    if (!localActor) return;
+    restoreLabelFocus(localActor.label);
+    localActor.label.remove();
+    localActor.bubble?.remove();
+    localActor = null;
+  }
+
+  function createLocalAvatar(player) {
+    disposeLocalActor();
+    const actor = createActorRecord(player, { interactive: false });
+    actor.meshVisible = true;
+    actor.nameplateEnabled = true;
+    localActor = actor;
+    ensureBatchCapacity();
+
+    return {
+      update({ x, north, floor, angle: heading, sitting }) {
+        actor.targetX = x;
+        actor.targetY = floor;
+        actor.targetZ = -north;
+        actor.targetAngle = heading;
+        actor.sitting = Boolean(sitting);
+      },
+      setVisible(visible, { showNameplate = true } = {}) {
+        const wasVisible = actor.meshVisible;
+        actor.meshVisible = Boolean(visible);
+        actor.nameplateEnabled = Boolean(showNameplate);
+        if (!actor.meshVisible) {
+          actor.packedIndex = -1;
+          hideNameplate(actor.label, nameplateFocusHandler);
+          if (actor.bubble && !actor.bubbleHidden) {
+            actor.bubbleHidden = true;
+            actor.bubble.hidden = true;
+          }
+          return;
+        }
+        if (!actor.nameplateEnabled) {
+          hideNameplate(actor.label, nameplateFocusHandler);
+        }
+        if (!wasVisible) {
+          snapAvatarMotion(actor);
+          actor.packedIndex = -1;
+        }
+      },
+      setVoice(state) {
+        applyVoiceDataset(actor.label, state);
+      },
+      setPresence(state) {
+        applyActorPresence(actor, state);
+      },
+      setQuietMode(enabled) {
+        applyQuietDataset(actor.label, enabled);
+      },
+      setHandRaised(raised) {
+        actor.handRaised = Boolean(raised);
+        applyHandRaisedDataset(actor.label, actor.handRaised);
+      },
+      refreshLocale() {
+        applyPresenceDataset(actor.label, actor);
+        refreshQuietBadgeLocale(actor.label);
+        refreshHandRaisedBadgeLocale(actor.label);
+      },
+      showBubble(text, kind = 'chat') {
+        createBubbleDisplay(actor, names, actor.color, text, kind);
+      },
+      triggerEmote(emote) {
+        const badge = EMOTE_BADGES[emote];
+        if (!badge) return;
+        actor.activeEmote = emote;
+        actor.emoteStartAt = performance.now();
+        createBubbleDisplay(actor, names, actor.color, badge, 'emote');
+      },
+      animate() {},
+      dispose() {
+        if (localActor === actor) {
+          disposeLocalActor();
+        }
+      },
+    };
+  }
+
+  function add(player) {
+    if (actors.has(player.id)) {
+      remove(player.id);
+    }
+
+    const actor = createActorRecord(player, { interactive: true });
     actors.set(player.id, actor);
-    batcher.ensureCapacity(actors.size);
+    ensureBatchCapacity();
     return actor;
   }
 
@@ -627,15 +738,7 @@ export function createCharacterSystem(scene, names, options = {}) {
   function setPresence(id, state) {
     const actor = actors.get(id);
     if (!actor) return;
-    actor.status = normalizePresenceStatus(state?.status ?? actor.status);
-    actor.afk = Boolean(state?.afk ?? actor.afk);
-    if (state?.statusText !== undefined) {
-      actor.statusText = normalizeCustomStatusText(state.statusText);
-    }
-    if (state?.statusEmoji !== undefined) {
-      actor.statusEmoji = normalizeCustomStatusEmoji(state.statusEmoji);
-    }
-    applyPresenceDataset(actor.label, actor);
+    applyActorPresence(actor, state);
   }
 
   function setQuietMode(id, enabled) {
@@ -714,11 +817,13 @@ export function createCharacterSystem(scene, names, options = {}) {
       actor.bubble?.remove();
     }
     actors.clear();
+    disposeLocalActor();
     batcher.hideAll();
   }
 
   function animate(camera, frameWidth, frameHeight, dt, reducedMotion = false) {
-    if (actors.size === 0) {
+    const hasVisibleLocal = Boolean(localActor?.meshVisible);
+    if (actors.size === 0 && !hasVisibleLocal) {
       batcher.hideAll();
       return;
     }
@@ -735,7 +840,7 @@ export function createCharacterSystem(scene, names, options = {}) {
       const generation = batcher.generation;
       let visibleIndex = 0;
 
-      for (const actor of actors.values()) {
+      const animateActor = (actor, isLocal) => {
         // Always interpolate position, heading, pace, stride, sitting blend, and emote decay even when culled
         stepAvatarMotion(
           actor,
@@ -754,7 +859,7 @@ export function createCharacterSystem(scene, names, options = {}) {
           actor.packedIndex = -1;
           hideNameplate(actor.label, nameplateFocusHandler);
           updateBubbleState(actor, false, now, frameWidth, frameHeight, projected);
-          continue;
+          return;
         }
 
         const canSkipPack =
@@ -830,19 +935,44 @@ export function createCharacterSystem(scene, names, options = {}) {
 
         // Dirty-checked nameplate and chat/emote bubble projection
         const labelY = actor.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * actor.sitBlend;
-        const labelVisible = projectNameplate(
-          actor.label,
-          actor.x,
-          labelY,
-          actor.z,
-          camera,
-          frameWidth,
-          frameHeight,
-          LABEL_DIST_SQ,
-          projected,
-          nameplateFocusHandler,
-        );
-        updateBubbleState(actor, labelVisible, now, frameWidth, frameHeight, projected);
+        let bubbleAnchorVisible;
+        if (!isLocal || actor.nameplateEnabled) {
+          bubbleAnchorVisible = projectNameplate(
+            actor.label,
+            actor.x,
+            labelY,
+            actor.z,
+            camera,
+            frameWidth,
+            frameHeight,
+            LABEL_DIST_SQ,
+            projected,
+            nameplateFocusHandler,
+          );
+        } else {
+          hideNameplate(actor.label, nameplateFocusHandler);
+          const cdx = actor.x - camera.position.x;
+          const cdy = labelY - camera.position.y;
+          const cdz = actor.z - camera.position.z;
+          if (cdx * cdx + cdy * cdy + cdz * cdz <= LABEL_DIST_SQ) {
+            projected.set(actor.x, labelY, actor.z).project(camera);
+            bubbleAnchorVisible =
+              projected.z >= -1 &&
+              projected.z <= 1 &&
+              Math.abs(projected.x) <= 1.05 &&
+              Math.abs(projected.y) <= 1.05;
+          } else {
+            bubbleAnchorVisible = false;
+          }
+        }
+        updateBubbleState(actor, bubbleAnchorVisible, now, frameWidth, frameHeight, projected);
+      };
+
+      for (const actor of actors.values()) {
+        animateActor(actor, false);
+      }
+      if (hasVisibleLocal) {
+        animateActor(localActor, true);
       }
     } finally {
       flushNameplateFrame();
@@ -859,6 +989,7 @@ export function createCharacterSystem(scene, names, options = {}) {
 
   return {
     add,
+    createLocalAvatar,
     update,
     setVoice,
     setPresence,
@@ -974,6 +1105,7 @@ export function createCharacter(scene, names, player) {
   let nameplateEnabled = true;
 
   function setVisible(visible, { showNameplate = true } = {}) {
+    const wasVisible = meshVisible;
     meshVisible = Boolean(visible);
     nameplateEnabled = Boolean(showNameplate);
     root.visible = meshVisible;
@@ -983,6 +1115,11 @@ export function createCharacter(scene, names, player) {
     if (!meshVisible && bubbleState.bubble && !bubbleState.bubbleHidden) {
       bubbleState.bubbleHidden = true;
       bubbleState.bubble.hidden = true;
+    }
+    if (meshVisible && !wasVisible) {
+      snapAvatarMotion(motion);
+      root.position.set(motion.x, motion.y, motion.z);
+      root.rotation.y = motion.rotY;
     }
   }
 
@@ -1015,6 +1152,21 @@ export function createCharacter(scene, names, player) {
     showBubble,
     triggerEmote,
     animate(camera, frameWidth, frameHeight, dt, reducedMotion = false) {
+      if (!meshVisible) {
+        hideNameplate(label);
+        if (bubbleState.bubble) {
+          updateBubbleState(
+            bubbleState,
+            false,
+            performance.now(),
+            frameWidth,
+            frameHeight,
+            projected,
+          );
+        }
+        return;
+      }
+
       const now = performance.now();
       const follow = 1 - Math.exp(-dt * 17);
       const turnFollow = 1 - Math.exp(-dt * 16);
@@ -1045,12 +1197,6 @@ export function createCharacter(scene, names, player) {
         leg.rotation.x = poseScratch.legX[idx];
         arm.rotation.x = poseScratch.armX[idx];
         arm.rotation.z = poseScratch.armZ[idx];
-      }
-
-      if (!meshVisible) {
-        hideNameplate(label);
-        updateBubbleState(bubbleState, false, now, frameWidth, frameHeight, projected);
-        return;
       }
 
       const labelY = root.position.y + NAMEPLATE_BASE_Y - SIT_BODY_DROP * motion.sitBlend;

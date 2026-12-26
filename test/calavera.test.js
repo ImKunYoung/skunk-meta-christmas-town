@@ -2167,3 +2167,298 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     charSys.dispose();
   });
 });
+
+test('createCharacterSystem batches local avatar with remote visitors in 11 InstancedMeshes and 0 uninstanced meshes, including solo third-person', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 2, 0);
+    camera.lookAt(0, 1.5, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 2 });
+    const local = sys.createLocalAvatar({
+      id: 'local-solo',
+      name: 'Marisol',
+      color: '#ff9238',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    local.setVisible(true, { showNameplate: false });
+
+    // Solo third-person (0 remote visitors) must render 23 instanced pieces and 0 uninstanced meshes
+    assert.equal(sys.size, 0, 'local avatar must stay outside remote actors size');
+    assert.equal(sys.getActors().size, 0, 'local avatar must stay outside getActors()');
+    sys.animate(camera, 1280, 720, 0.016, false);
+
+    let instancedMeshes = 0;
+    let regularMeshes = 0;
+    let totalInstances = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) {
+        instancedMeshes += 1;
+        totalInstances += obj.count;
+      } else if (obj.isMesh) {
+        regularMeshes += 1;
+      }
+    });
+    assert.equal(instancedMeshes, 11, 'expected exactly 11 InstancedMesh buckets');
+    assert.equal(regularMeshes, 0, 'expected 0 uninstanced THREE.Mesh objects');
+    assert.equal(totalInstances, 23, 'expected 23 instanced pieces for solo local avatar');
+
+    // Adding 2 remote visitors grows capacity to fit 2 remotes + 1 local = 3 units (69 instances)
+    sys.add({
+      id: 'r1',
+      name: 'Hector',
+      color: '#33aaff',
+      x: -2,
+      north: 9,
+      floor: 0,
+      angle: 0,
+    });
+    sys.add({
+      id: 'r2',
+      name: 'Imelda',
+      color: '#cc55ff',
+      x: 2,
+      north: 9,
+      floor: 0,
+      angle: 0,
+    });
+    assert.equal(sys.size, 2);
+    assert.ok(sys.capacity >= 3, `expected batcher capacity >= 3, got ${sys.capacity}`);
+
+    sys.animate(camera, 1280, 720, 0.016, false);
+    instancedMeshes = 0;
+    regularMeshes = 0;
+    totalInstances = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) {
+        instancedMeshes += 1;
+        totalInstances += obj.count;
+      } else if (obj.isMesh) {
+        regularMeshes += 1;
+      }
+    });
+    assert.equal(instancedMeshes, 11);
+    assert.equal(regularMeshes, 0);
+    assert.equal(totalInstances, 3 * 23, 'expected 2 remotes + 1 local = 69 instanced pieces');
+
+    // Disposing only local slot must keep remote visitors intact
+    local.dispose();
+    assert.equal(sys.size, 2);
+    sys.animate(camera, 1280, 720, 0.016, false);
+    totalInstances = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) totalInstances += obj.count;
+    });
+    assert.equal(totalInstances, 2 * 23);
+
+    sys.dispose();
+  });
+});
+
+test('toggling local setVisible(false) hides local instance, preserves remote canSkipPack stability, and skips hidden work', () => {
+  withMockDom(({ namesContainer }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(0, 2, 0);
+    camera.lookAt(0, 1.5, -10);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 4 });
+    sys.add({
+      id: 'r0',
+      name: 'Remote0',
+      color: '#44bb88',
+      x: -2,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    sys.add({
+      id: 'r1',
+      name: 'Remote1',
+      color: '#ee7744',
+      x: 2,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const local = sys.createLocalAvatar({
+      id: 'local-1',
+      name: 'Local',
+      color: '#ff9900',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    local.setVisible(true, { showNameplate: false });
+
+    // Frame 1: pack 2 remotes (indices 0, 1) + local (index 2)
+    sys.animate(camera, 1280, 720, 0.016, false);
+    const meshes = scene.children.filter((c) => c.isInstancedMesh);
+    const coatMesh = meshes.find((m) => m.instanceColor && m.count === 3);
+    assert.ok(coatMesh, 'expected 1-piece coat InstancedMesh with count === 3');
+
+    // Frame 2: steady state -> plant sentinels in remote slots 0 and 1
+    sys.animate(camera, 1280, 720, 0.016, false);
+    coatMesh.instanceMatrix.array[0 * 16 + 12] = 123.5;
+    coatMesh.instanceMatrix.array[1 * 16 + 12] = -456.5;
+    const versionsBeforeHide = meshes.map((m) => m.instanceMatrix.version);
+
+    // Hide local avatar -> count drops from 3 to 2, remote sentinels untouched, 0 matrix uploads
+    local.setVisible(false, { showNameplate: false });
+    local.update({ x: 9, north: 15, floor: 0, angle: 1.2, sitting: false });
+    sys.animate(camera, 1280, 720, 0.016, false);
+    assert.equal(coatMesh.count, 2, 'hiding local avatar must shrink bucket count to remotes only');
+    assert.equal(
+      coatMesh.instanceMatrix.array[0 * 16 + 12],
+      123.5,
+      'remote 0 must remain on canSkipPack fast path when local hides',
+    );
+    assert.equal(
+      coatMesh.instanceMatrix.array[1 * 16 + 12],
+      -456.5,
+      'remote 1 must remain on canSkipPack fast path when local hides',
+    );
+    assert.deepEqual(
+      meshes.map((m) => m.instanceMatrix.version),
+      versionsBeforeHide,
+      'hiding local avatar must not trigger GPU matrix uploads for settled remotes',
+    );
+
+    // Show local avatar again -> remote slots 0 & 1 still untouched; only local slot 2 packs
+    local.setVisible(true, { showNameplate: false });
+    sys.animate(camera, 1280, 720, 0.016, false);
+    assert.equal(coatMesh.count, 3);
+    assert.equal(
+      coatMesh.instanceMatrix.array[0 * 16 + 12],
+      123.5,
+      'remote 0 must remain on canSkipPack fast path when local reappears',
+    );
+    assert.equal(
+      coatMesh.instanceMatrix.array[1 * 16 + 12],
+      -456.5,
+      'remote 1 must remain on canSkipPack fast path when local reappears',
+    );
+    assert.deepEqual(coatMesh.instanceMatrix.updateRanges, [{ start: 2 * 16, count: 16 }]);
+
+    // Verify standalone createCharacter skips transform writes while hidden
+    const standaloneScene = new Scene();
+    const standalone = createCharacter(standaloneScene, namesContainer, {
+      id: 'standalone-1',
+      name: 'Solo',
+      color: '#ff9900',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    const root = standaloneScene.children[0];
+    const initialRotY = root.rotation.y;
+    standalone.setVisible(false, { showNameplate: false });
+    standalone.update({ x: 10, north: 20, floor: 2, angle: 1.5, sitting: true });
+    standalone.triggerEmote('cheer');
+    standalone.animate(camera, 1280, 720, 0.05, false);
+    assert.equal(root.position.x, 0, 'hidden createCharacter must not mutate root.position.x');
+    assert.equal(root.position.z, -8, 'hidden createCharacter must not mutate root.position.z');
+    assert.equal(
+      root.rotation.y,
+      initialRotY,
+      'hidden createCharacter must not mutate root.rotation.y',
+    );
+
+    // Transitioning standalone to visible snaps directly to latest target
+    standalone.setVisible(true, { showNameplate: false });
+    assert.equal(root.position.x, 10);
+    assert.equal(root.position.y, 2);
+    assert.equal(root.position.z, -20);
+    assert.equal(root.rotation.y, -1.5);
+
+    standalone.dispose();
+    sys.dispose();
+  });
+});
+
+test('createCharacterSystem local avatar snaps on hidden-to-visible transition and projects emote bubbles with nameplate hidden', () => {
+  withMockDom(({ namesContainer, appended }) => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(65, 16 / 9, 0.1, 500);
+    camera.position.set(5, 2.0, -6.5);
+    camera.lookAt(5, 1.5, -12);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+
+    const sys = createCharacterSystem(scene, namesContainer, { initialCapacity: 2 });
+    const local = sys.createLocalAvatar({
+      id: 'local-snap',
+      name: 'Elena',
+      color: '#ff8822',
+      x: 0,
+      north: 2,
+      floor: 0,
+      angle: 0,
+    });
+    const label = appended[0];
+    assert.ok(label, 'expected local nameplate element');
+
+    // Hidden first-person: move player far away and trigger emote while hidden
+    local.setVisible(false, { showNameplate: false });
+    local.update({ x: 5, north: 12, floor: 0.5, angle: 0.75, sitting: true });
+    local.triggerEmote('wave');
+    const bubble = appended[1];
+    assert.ok(bubble, 'expected emote bubble element');
+
+    sys.animate(camera, 1280, 720, 0.05, false);
+    assert.equal(label.hidden, true);
+    assert.equal(bubble.hidden, true);
+    const meshes = scene.children.filter((c) => c.isInstancedMesh);
+    for (const im of meshes) {
+      assert.equal(im.count, 0, 'hidden solo local avatar must keep all batcher buckets empty');
+      assert.equal(im.visible, false);
+    }
+
+    // Switch to visible third-person: must snap to target (5, 0.5, -12), keep nameplate hidden, project bubble
+    local.setVisible(true, { showNameplate: false });
+    sys.animate(camera, 1280, 720, 0.016, false);
+
+    assert.equal(label.hidden, true, 'local nameplate must stay hidden in third-person');
+    assert.equal(
+      bubble.hidden,
+      false,
+      'emote bubble triggered while hidden must project when visible',
+    );
+    assert.equal(bubble.dataset.kind, 'emote');
+    assert.ok(bubble.style.transform.startsWith('translate3d('));
+
+    // Verify snapped world X/Z position in the 1-piece root ring bucket
+    const ringMesh = meshes.find((m) => m.geometry.type === 'RingGeometry');
+    assert.ok(ringMesh, 'expected root RingGeometry InstancedMesh bucket');
+    const mat = new Matrix4();
+    ringMesh.getMatrixAt(0, mat);
+    assert.ok(
+      Math.abs(mat.elements[12] - 5) < 1e-4,
+      `expected snapped x=5, got ${mat.elements[12]}`,
+    );
+    assert.ok(
+      Math.abs(mat.elements[14] - -12) < 1e-4,
+      `expected snapped z=-12, got ${mat.elements[14]}`,
+    );
+
+    // clear() removes local label and bubble DOM nodes and hides batches
+    sys.clear();
+    assert.equal(label.removed, true);
+    assert.equal(bubble.removed, true);
+    for (const im of meshes) {
+      assert.equal(im.count, 0);
+      assert.equal(im.visible, false);
+    }
+    sys.dispose();
+  });
+});
