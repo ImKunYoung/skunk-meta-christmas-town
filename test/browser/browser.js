@@ -293,11 +293,14 @@ async function assertHudLayout(page, width, height, touch) {
 
   // All visible 3D nameplates in #names must stay clamped inside the viewport. Nameplates are
   // frustum-culled by the engine, so a narrow viewport beside the guitarist may show none.
-  const labels = await page
-    .locator('#names > :not([hidden])')
-    .evaluateAll((els) =>
-      els.map((el) => ({ text: el.textContent, rect: el.getBoundingClientRect().toJSON() })),
-    );
+  // Query and measure in one page.evaluate so rAF cannot hide a roaming NPC nameplate between
+  // Playwright's queryArrayInMainWorld and internalEvaluateExpression calls.
+  const labels = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#names > :not([hidden])'), (el) => ({
+      text: el.textContent,
+      rect: el.getBoundingClientRect().toJSON(),
+    })),
+  );
   for (const { text, rect } of labels) {
     assertInViewport(rect, width, height, `Nameplate "${text}"`, 7);
   }
