@@ -59,6 +59,7 @@ const CAMERA_MIN_FLOOR_CLEARANCE = 0.35;
 const GLB_URL = '/assets/ciudad.glb?v=20261223-coco-spatial-welded';
 export const GLB_BYTES = 2_285_548;
 const SPATIAL_BATCH_CELL_SIZE = 140;
+const SPATIAL_BATCH_MAX_CELL_SPAN = 180;
 const SPATIAL_BATCH_MIN_MATERIAL_TRIS = 12_000;
 const SPATIAL_BATCH_MIN_CELL_TRIS = 3_500;
 const SPATIAL_BATCH_MIN_COARSE_TRIS = 2_000;
@@ -501,6 +502,7 @@ function createInstancingBucketContext(
   root,
   {
     cellSize = SPATIAL_BATCH_CELL_SIZE,
+    maxCellSpan = SPATIAL_BATCH_MAX_CELL_SPAN,
     minMaterialTriangles = SPATIAL_BATCH_MIN_MATERIAL_TRIS,
     minCellTriangles = SPATIAL_BATCH_MIN_CELL_TRIS,
     minCoarseTriangles = SPATIAL_BATCH_MIN_COARSE_TRIS,
@@ -513,6 +515,7 @@ function createInstancingBucketContext(
   return {
     meshes,
     cellSize,
+    maxCellSpan,
     minMaterialTriangles,
     minCellTriangles,
     minCoarseTriangles,
@@ -524,7 +527,7 @@ function createInstancingBucketContext(
 }
 
 function bucketStaticMesh(mesh, ctx) {
-  const { cellSize, meshBox, signatureCache, materialCache, materialGroups } = ctx;
+  const { cellSize, maxCellSpan, meshBox, signatureCache, materialCache, materialGroups } = ctx;
   const geo = mesh.geometry;
   let sig = signatureCache.get(geo.uuid);
   if (sig === undefined) {
@@ -546,6 +549,7 @@ function bucketStaticMesh(mesh, ctx) {
       allMeshes: [],
       bounds: new THREE.Box3().makeEmpty(),
       cells: new Map(),
+      oversized: { meshes: [], bounds: new THREE.Box3().makeEmpty() },
     };
     materialGroups.set(matKey, group);
   }
@@ -556,19 +560,26 @@ function bucketStaticMesh(mesh, ctx) {
   if (cellSize > 0 && geo.boundingBox && !geo.boundingBox.isEmpty()) {
     meshBox.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld);
     group.bounds.union(meshBox);
-    const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
-    const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
-    const gx = Math.floor(cx / cellSize);
-    const gz = Math.floor(cz / cellSize);
-    const cellKey = `${gx},${gz}`;
-    let cell = group.cells.get(cellKey);
-    if (!cell) {
-      cell = { gx, gz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
-      group.cells.set(cellKey, cell);
+    const spanX = meshBox.max.x - meshBox.min.x;
+    const spanZ = meshBox.max.z - meshBox.min.z;
+    if (maxCellSpan > 0 && (spanX > maxCellSpan || spanZ > maxCellSpan)) {
+      group.oversized.bounds.union(meshBox);
+      group.oversized.meshes.push(mesh);
+    } else {
+      const cx = (meshBox.min.x + meshBox.max.x) * 0.5;
+      const cz = (meshBox.min.z + meshBox.max.z) * 0.5;
+      const gx = Math.floor(cx / cellSize);
+      const gz = Math.floor(cz / cellSize);
+      const cellKey = `${gx},${gz}`;
+      let cell = group.cells.get(cellKey);
+      if (!cell) {
+        cell = { gx, gz, tris: 0, meshes: [], bounds: new THREE.Box3().makeEmpty() };
+        group.cells.set(cellKey, cell);
+      }
+      cell.bounds.union(meshBox);
+      cell.tris += tris;
+      cell.meshes.push(mesh);
     }
-    cell.bounds.union(meshBox);
-    cell.tris += tris;
-    cell.meshes.push(mesh);
   } else {
     let cell = group.cells.get('all');
     if (!cell) {
@@ -597,7 +608,11 @@ function finalizeInstancingBuckets(root, ctx) {
       : null;
     const isEmissiveMerged = isMerged && group.materialInfo.emissiveMode === 'vcolor';
 
-    if (cellSize <= 0 || group.totalTris < minMaterialTriangles || group.cells.size <= 1) {
+    if (
+      cellSize <= 0 ||
+      group.totalTris < minMaterialTriangles ||
+      (group.cells.size <= 1 && group.oversized.meshes.length === 0)
+    ) {
       buckets.push({
         cellTag: null,
         list: group.allMeshes,
@@ -662,6 +677,15 @@ function finalizeInstancingBuckets(root, ctx) {
         cellTag: superTag,
         list: superCell.meshes,
         bounds: superCell.bounds.isEmpty() ? null : superCell.bounds,
+        mergedMaterial,
+        isEmissiveMerged,
+      });
+    }
+    if (group.oversized.meshes.length > 0) {
+      buckets.push({
+        cellTag: 'oversized',
+        list: group.oversized.meshes,
+        bounds: group.oversized.bounds.isEmpty() ? null : group.oversized.bounds,
         mergedMaterial,
         isEmissiveMerged,
       });
@@ -1653,7 +1677,7 @@ export function createWorld(canvas, names, initialGraphics) {
   let orbitPitch = -0.08;
   const accentGoal = new THREE.Vector3();
 
-  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, 1400);
+  const camera = new THREE.PerspectiveCamera(VISTA_FOV, 1, 0.085, graphics.drawDistance);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let groundRing = null;
@@ -1830,6 +1854,10 @@ export function createWorld(canvas, names, initialGraphics) {
       graphics = resolveGraphicsSettings({ preset: nextPreset, bloom: nextBloom });
       applyPixelRatio();
       applyParticleDensity();
+      if (camera.far !== graphics.drawDistance) {
+        camera.far = graphics.drawDistance;
+        camera.updateProjectionMatrix();
+      }
       if (!graphics.bloom) {
         disposePostProcessing();
       }

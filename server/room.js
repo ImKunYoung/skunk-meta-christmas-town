@@ -35,6 +35,7 @@ import {
 import {
   getPrivateVoiceZones,
   PRIVATE_ZONE_FLOOR_TOLERANCE,
+  resolvePrivateVoiceZone,
   VOICE_BACKLOG,
   VOICE_FRAME_MS,
   VOICE_HEADER_BYTES,
@@ -704,6 +705,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
     }
 
     function forEachNearbyListener(socket, peer, callback, { maxBacklog = Infinity } = {}) {
+      let senderZone;
       for (const [target, listener] of players) {
         if (
           target === socket ||
@@ -713,11 +715,15 @@ export function attachRoom(http, publicOrigin, options = {}) {
         ) {
           continue;
         }
+        if (senderZone === undefined) {
+          senderZone = resolvePrivateVoiceZone(peer.player, MEETING_SPOTS);
+        }
         const volume = voiceVolume(
           peer.player,
           listener.player,
           peer.player.floor - listener.player.floor,
           MEETING_SPOTS,
+          { zoneA: senderZone },
         );
         if (volume <= 0) continue;
         callback(target, listener, volume);

@@ -12,6 +12,7 @@ import {
   parseGlb,
   weldPositions,
 } from '../scripts/optimize-city-glb.js';
+import { GRAPHICS_PRESETS } from '../src/graphics.js';
 import { freezeStaticMatrices, optimizeInstancingAsync } from '../src/world.js';
 
 const rootDir = new URL('../', import.meta.url);
@@ -1716,4 +1717,192 @@ test('optimizeInstancingAsync merges untextured opaque diffuse and emissive PBR 
   assert.equal(shaderBatch.material.side, THREE.FrontSide);
   assert.ok(mismatchBatch && mismatchBatch.instanceCount === 1);
   assert.equal(mismatchBatch.material.side, THREE.FrontSide);
+});
+
+test('optimizeInstancingAsync isolates oversized primitives into a dedicated batch without inflating co-located local cell bounds', async () => {
+  const root = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ name: 'plaza_stone' });
+
+  // Local cell (0, 0) meshes tightly clustered near (20, 0, 20)
+  const localGeo = new THREE.BoxGeometry(10, 4, 10);
+  const localA = new THREE.Mesh(localGeo, mat);
+  localA.position.set(15, 2, 15);
+  const localB = new THREE.Mesh(localGeo, mat);
+  localB.position.set(25, 2, 25);
+
+  // Oversized mesh centered in the same (0, 0) cell, spanning 420m along X (> 180m default maxCellSpan)
+  const oversizedXGeo = new THREE.BoxGeometry(420, 2, 12);
+  const oversizedX = new THREE.Mesh(oversizedXGeo, mat);
+  oversizedX.position.set(20, 1, 20);
+
+  // Second oversized mesh spanning 260m along Z (> 180m)
+  const oversizedZGeo = new THREE.BoxGeometry(12, 2, 260);
+  const oversizedZ = new THREE.Mesh(oversizedZGeo, mat);
+  oversizedZ.position.set(20, 1, 20);
+
+  root.add(localA, localB, oversizedX, oversizedZ);
+
+  await optimizeInstancingAsync(root, {
+    frameBudgetMs: 0,
+    minMaterialTriangles: 1,
+    minCellTriangles: 1,
+    maxCellSpan: 180,
+  });
+
+  const batches = [];
+  root.traverse((obj) => {
+    if (obj.isBatchedMesh) batches.push(obj);
+  });
+
+  assert.equal(batches.length, 2, `expected 1 local + 1 oversized batch, got ${batches.length}`);
+
+  const oversizedBatch = batches.find((b) => b.name.endsWith('_oversized'));
+  const localBatch = batches.find((b) => !b.name.endsWith('_oversized'));
+  assert.ok(oversizedBatch, 'expected a dedicated _oversized BatchedMesh');
+  assert.ok(localBatch, 'expected a separate local cell BatchedMesh');
+
+  assert.equal(oversizedBatch.instanceCount, 2, 'both X- and Z-oversized meshes must be isolated');
+  assert.equal(localBatch.instanceCount, 2, 'local cell meshes must remain grouped together');
+  assert.equal(oversizedBatch.frustumCulled, true);
+  assert.equal(oversizedBatch.perObjectFrustumCulled, false);
+  assert.equal(localBatch.frustumCulled, true);
+  assert.equal(localBatch.perObjectFrustumCulled, false);
+
+  assert.ok(
+    localBatch.boundingSphere.radius < 25,
+    `expected uninflated local cell boundingSphere radius < 25m, got ${localBatch.boundingSphere.radius.toFixed(2)}m`,
+  );
+  assert.ok(
+    oversizedBatch.boundingSphere.radius > 200,
+    `expected oversized batch boundingSphere radius > 200m, got ${oversizedBatch.boundingSphere.radius.toFixed(2)}m`,
+  );
+});
+
+test('isolating oversized primitives and scaling camera.far by preset cuts submitted triangles on ciudad.glb while keeping batch count bounded', async () => {
+  const { city: unisolatedCity } = reconstructCiudadScene();
+  await optimizeInstancingAsync(unisolatedCity, { maxCellSpan: 0 });
+  freezeStaticMatrices(unisolatedCity);
+
+  const { city: isolatedCity } = reconstructCiudadScene();
+  await optimizeInstancingAsync(isolatedCity);
+  freezeStaticMatrices(isolatedCity);
+
+  function collectBatchesAndTris(cityRoot) {
+    const batches = [];
+    cityRoot.traverse((obj) => {
+      if (obj.isBatchedMesh) batches.push(obj);
+    });
+    const scene = new THREE.Scene();
+    const initCam = new THREE.PerspectiveCamera(65, 16 / 9, 0.085, 1400);
+    initCam.updateMatrixWorld(true);
+    const trisByBatch = new Map();
+    for (const batch of batches) {
+      batch.onBeforeRender({}, scene, initCam, batch.geometry, batch.material);
+      let tris = 0;
+      for (let i = 0; i < batch._multiDrawCount; i++) {
+        tris += batch._multiDrawCounts[i] / 3;
+      }
+      trisByBatch.set(batch, tris);
+    }
+    return { batches, trisByBatch };
+  }
+
+  const unisolated = collectBatchesAndTris(unisolatedCity);
+  const isolated = collectBatchesAndTris(isolatedCity);
+
+  assert.ok(
+    isolated.batches.length < 250,
+    `expected total BatchedMesh count < 250, got ${isolated.batches.length}`,
+  );
+  const oversizedBatches = isolated.batches.filter((b) => b.name.endsWith('_oversized'));
+  assert.ok(oversizedBatches.length > 0, 'expected dedicated _oversized batches on ciudad.glb');
+
+  // Previously inflated local 140m cells must shrink below 200m radius once oversized primitives are isolated.
+  const unisolatedByName = new Map(unisolated.batches.map((b) => [b.name, b]));
+  for (const batch of isolated.batches) {
+    const isLocal140mCell =
+      /_-?\d+_-?\d+$/.test(batch.name) && !/_[cs]_-?\d+_-?\d+$/.test(batch.name);
+    if (!isLocal140mCell) continue;
+    const before = unisolatedByName.get(batch.name);
+    if (
+      before &&
+      before.boundingSphere.radius > 200 &&
+      batch.instanceCount < before.instanceCount
+    ) {
+      assert.ok(
+        batch.boundingSphere.radius < 200,
+        `expected ${batch.name} to shrink below 200m after oversized isolation, got ${batch.boundingSphere.radius.toFixed(1)}m (was ${before.boundingSphere.radius.toFixed(1)}m)`,
+      );
+    }
+  }
+
+  const projScreenMatrix = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+
+  function measurePlazaFourYaw({ batches, trisByBatch }, far) {
+    let sum = 0;
+    let yaw180 = 0;
+    for (const yawDeg of [0, 90, 180, 270]) {
+      const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.085, far);
+      cam.position.set(0, 2.5, -40);
+      cam.rotation.order = 'YXZ';
+      cam.rotation.y = (yawDeg * Math.PI) / 180;
+      cam.updateMatrixWorld(true);
+      projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projScreenMatrix);
+      let vis = 0;
+      for (const batch of batches) {
+        if (frustum.intersectsObject(batch)) vis += trisByBatch.get(batch);
+      }
+      sum += vis;
+      if (yawDeg === 180) yaw180 = vis;
+    }
+    return { avg: sum / 4, yaw180 };
+  }
+
+  const baselinePlaza = measurePlazaFourYaw(unisolated, GRAPHICS_PRESETS.high.drawDistance);
+  const isolatedPlaza = measurePlazaFourYaw(isolated, GRAPHICS_PRESETS.high.drawDistance);
+  const avgSaved = baselinePlaza.avg - isolatedPlaza.avg;
+  const yaw180Saved = baselinePlaza.yaw180 - isolatedPlaza.yaw180;
+
+  assert.ok(
+    avgSaved >= 60_000,
+    `expected >= 60,000 fewer avg triangles/frame from plaza at high preset, saved ${Math.round(avgSaved)}`,
+  );
+  assert.ok(
+    yaw180Saved >= 100_000,
+    `expected >= 100,000 fewer triangles at Yaw 180, saved ${Math.round(yaw180Saved)}`,
+  );
+
+  // Shorter camera.far on low preset culls additional distant batches from cross-city viewpoints.
+  function measureViewpoint({ batches, trisByBatch }, pos, look, far) {
+    const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.085, far);
+    cam.position.set(...pos);
+    cam.lookAt(...look);
+    cam.updateMatrixWorld(true);
+    projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projScreenMatrix);
+    let vis = 0;
+    for (const batch of batches) {
+      if (frustum.intersectsObject(batch)) vis += trisByBatch.get(batch);
+    }
+    return vis;
+  }
+
+  const highEastAlley = measureViewpoint(
+    isolated,
+    [350, 10, -250],
+    [-350, 10, -250],
+    GRAPHICS_PRESETS.high.drawDistance,
+  );
+  const lowEastAlley = measureViewpoint(
+    isolated,
+    [350, 10, -250],
+    [-350, 10, -250],
+    GRAPHICS_PRESETS.low.drawDistance,
+  );
+  assert.ok(
+    lowEastAlley < highEastAlley,
+    `expected low preset (far=${GRAPHICS_PRESETS.low.drawDistance}) to cull distant triangles vs high (far=${GRAPHICS_PRESETS.high.drawDistance}): low=${lowEastAlley}, high=${highEastAlley}`,
+  );
 });

@@ -144,6 +144,7 @@ import {
   classifyRosterVoiceGroups,
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
 } from './voice-range.js';
 
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
@@ -4685,10 +4686,13 @@ export function createHudSession(bridge) {
     const rangeByPeer = new Map();
     let inRangeCount = 0;
     let nearbyChatCount = 0;
+    const selfZone =
+      self && others.size > 0 ? resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES) : null;
+    const rangeOpts = { selfZone };
     activeVoiceRangeSnapshot = rangeByPeer;
     try {
       for (const player of others.values()) {
-        const range = computePeerVoiceRange(self, player);
+        const range = computePeerVoiceRange(self, player, rangeOpts);
         rangeByPeer.set(player.id, range);
         if (range.inRange && !blockedPeers.has(player.id)) {
           inRangeCount += 1;

@@ -986,3 +986,182 @@ test('warpToPlatform, spot.sit, and click-to-move stand-up cancel auto-walk and 
     'Expected click-to-move stand-up to set dirty = true before setTarget in src/hud-session.js',
   );
 });
+
+test('pathfinder tile cache uses packed numeric keys with zero Map mutations on cache hits and reuses scratch buffers', () => {
+  const nav = createNavigation({
+    walks: [['plaza', -24, 24, -24, 24, 0]],
+    boxes: [[-1.5, 1.5, -1.5, 1.5, 0, 2.5]],
+    obbs: [],
+    circles: [],
+  });
+
+  const pathfinder = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+    maxTiles: 64,
+  });
+
+  // Zero tiles allocated before the first query.
+  assert.equal(pathfinder.getCacheStats().tileCount, 0);
+
+  const start = { x: -8, north: -1, floor: 0 };
+  const goal = { x: 8, north: 1, floor: 0 };
+
+  const origMapSet = Map.prototype.set;
+  const origMapDelete = Map.prototype.delete;
+  const origFloat32 = globalThis.Float32Array;
+  const origInt32 = globalThis.Int32Array;
+  const origUint32 = globalThis.Uint32Array;
+  const origFloat64 = globalThis.Float64Array;
+
+  const coldKeys = [];
+  let warmSetCalls = 0;
+  let warmDeleteCalls = 0;
+  let warmTypedArrayAllocs = 0;
+
+  let coldPath;
+  let warmPathA;
+  let warmPathB;
+
+  try {
+    // Track keys written during cold population (negative and positive coordinates).
+    Map.prototype.set = function patchedSet(k, v) {
+      coldKeys.push(k);
+      return origMapSet.call(this, k, v);
+    };
+    coldPath = pathfinder.findPath(start, goal);
+    assert.ok(coldPath && coldPath.length >= 2);
+    assert.ok(coldKeys.length > 0, 'Expected cold search to populate tile cache');
+    for (const k of coldKeys) {
+      assert.equal(typeof k, 'number', `Expected numeric packed tile key, got ${typeof k}`);
+      assert.equal(Number.isSafeInteger(k), true, `Expected safe integer tile key, got ${k}`);
+    }
+
+    // On warm cache hits, verify zero Map.set / Map.delete calls and zero scratch TypedArray allocations.
+    Map.prototype.set = function patchedWarmSet(k, v) {
+      warmSetCalls += 1;
+      return origMapSet.call(this, k, v);
+    };
+    Map.prototype.delete = function patchedWarmDelete(k) {
+      warmDeleteCalls += 1;
+      return origMapDelete.call(this, k);
+    };
+    globalThis.Float32Array = function CountingFloat32Array(...args) {
+      warmTypedArrayAllocs += 1;
+      return new origFloat32(...args);
+    };
+    globalThis.Int32Array = function CountingInt32Array(...args) {
+      warmTypedArrayAllocs += 1;
+      return new origInt32(...args);
+    };
+    globalThis.Uint32Array = function CountingUint32Array(...args) {
+      warmTypedArrayAllocs += 1;
+      return new origUint32(...args);
+    };
+    globalThis.Float64Array = function CountingFloat64Array(...args) {
+      warmTypedArrayAllocs += 1;
+      return new origFloat64(...args);
+    };
+
+    warmPathA = pathfinder.findPath(start, goal);
+    warmPathB = pathfinder.findPath({ x: -6, north: -1, floor: 0 }, { x: 6, north: 1, floor: 0 });
+  } finally {
+    Map.prototype.set = origMapSet;
+    Map.prototype.delete = origMapDelete;
+    globalThis.Float32Array = origFloat32;
+    globalThis.Int32Array = origInt32;
+    globalThis.Uint32Array = origUint32;
+    globalThis.Float64Array = origFloat64;
+  }
+
+  assert.deepEqual(warmPathA, coldPath, 'Warm cached path must match cold path exactly');
+  assert.ok(
+    warmPathB && warmPathB.length >= 2,
+    'Smaller follow-up search should reuse scratch cleanly',
+  );
+  assert.equal(warmSetCalls, 0, 'Warm cache hits must perform zero Map.set calls');
+  assert.equal(warmDeleteCalls, 0, 'Warm cache hits must perform zero Map.delete calls');
+  assert.equal(
+    warmTypedArrayAllocs,
+    0,
+    'Repeated findPath calls within capacity must allocate zero scratch TypedArrays',
+  );
+});
+
+test('pathfinder caches symmetric reverse edges on bidirectional corridors and enforces LRU tile capacity', () => {
+  // Narrow U-shaped corridor forcing both A -> B and B -> A through the exact same hallway.
+  const nav = createNavigation({
+    walks: [
+      ['west-leg', -5.5, -3.5, -2, 5.5, 0],
+      ['north-hall', -5.5, 5.5, 3.5, 5.5, 0],
+      ['east-leg', 3.5, 5.5, -2, 5.5, 0],
+      ['upper-west-leg', -5.5, -3.5, -2, 5.5, 4],
+      ['upper-north-hall', -5.5, 5.5, 3.5, 5.5, 4],
+      ['upper-east-leg', 3.5, 5.5, -2, 5.5, 4],
+    ],
+    boxes: [],
+    obbs: [],
+    circles: [],
+  });
+
+  // Measure fresh cold reverse run vs reverse run after forward pass.
+  let freshReverseMoves = 0;
+  const freshPf = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: (...args) => {
+      freshReverseMoves += 1;
+      return nav.moveFloor(...args);
+    },
+    getDistrictVersion: nav.getDistrictVersion,
+  });
+  const pointA = { x: -4.5, north: -1, floor: 0 };
+  const pointB = { x: 4.5, north: -1, floor: 0 };
+  const expectedRevPath = freshPf.findPath(pointB, pointA);
+  assert.ok(expectedRevPath && expectedRevPath.length >= 2);
+
+  let sharedMoves = 0;
+  const sharedPf = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: (...args) => {
+      sharedMoves += 1;
+      return nav.moveFloor(...args);
+    },
+    getDistrictVersion: nav.getDistrictVersion,
+  });
+  const fwdPath = sharedPf.findPath(pointA, pointB);
+  assert.ok(fwdPath && fwdPath.length >= 2);
+
+  sharedMoves = 0;
+  const cachedRevPath = sharedPf.findPath(pointB, pointA);
+  assert.deepEqual(cachedRevPath, expectedRevPath);
+  assert.ok(
+    sharedMoves < freshReverseMoves * 0.7,
+    `Expected symmetric reverse-edge caching to cut reverse moveFloor calls by >30% (${sharedMoves} vs ${freshReverseMoves})`,
+  );
+
+  // Verify strict tile-capacity bound and multi-level / negative coordinate isolation under LRU eviction.
+  const boundedPf = createLocalPathfinder({
+    floorAt: nav.floorAt,
+    canStand: nav.canStand,
+    moveFloor: nav.moveFloor,
+    getDistrictVersion: nav.getDistrictVersion,
+    maxTiles: 8,
+  });
+  assert.equal(boundedPf.getCacheStats().tileCount, 0);
+
+  const lowerPath = boundedPf.findPath(pointA, pointB);
+  assert.ok(lowerPath && lowerPath.length >= 2);
+  assert.ok(boundedPf.getCacheStats().tileCount <= 8);
+
+  const upperPath = boundedPf.findPath(
+    { x: -4.5, north: -1, floor: 4 },
+    { x: 4.5, north: -1, floor: 4 },
+  );
+  assert.ok(upperPath && upperPath.length >= 2);
+  assert.equal(upperPath[upperPath.length - 1].floor, 4);
+  assert.ok(boundedPf.getCacheStats().tileCount <= 8);
+});
