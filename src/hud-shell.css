@@ -1096,7 +1096,6 @@ html[lang="ko"] .hud-room-note {
   color: var(--cream);
 }
 .status-pill:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .status-pill[data-status="active"][aria-pressed="true"] {
@@ -1158,7 +1157,6 @@ html[lang="ko"] .hud-room-note {
   cursor: pointer;
 }
 .custom-status-emoji:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .custom-status-input-wrap {
@@ -1184,7 +1182,6 @@ html[lang="ko"] .hud-room-note {
   color: var(--dim);
 }
 .custom-status-input:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .custom-status-clear {
@@ -1212,7 +1209,6 @@ html[lang="ko"] .hud-room-note {
   background: #3a314288;
 }
 .custom-status-clear:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .custom-status-clear svg {
@@ -1253,7 +1249,6 @@ html[lang="ko"] .hud-room-note {
   border-color: #e9b28666;
 }
 .custom-status-preset:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .custom-status-preset[aria-pressed="true"] {
@@ -2047,10 +2042,6 @@ html[lang="ko"] .hud-room-note {
     var(--track-border) 100%
   );
 }
-.roster-volume-slider:focus-visible {
-  outline: 2px solid #ffcf87;
-  outline-offset: 3px;
-}
 .roster-volume-slider::-webkit-slider-thumb {
   appearance: none;
   width: 13px;
@@ -2123,7 +2114,6 @@ html[lang="ko"] .hud-room-note {
   border-color: #e9b28638;
 }
 .roster-volume-reset:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 1px;
 }
 .roster-volume-reset:disabled {
@@ -2160,11 +2150,10 @@ html[lang="ko"] .hud-room-note {
 .visitor-action-card[hidden] {
   display: none;
 }
-.visitor-action-card:focus {
+.visitor-action-card:focus:not(:focus-visible) {
   outline: none;
 }
 .visitor-action-card:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 2px;
 }
 .visitor-card-header {
@@ -3546,7 +3535,6 @@ html[lang="ko"] .onboarding-checklist {
   border-color: #f6ba7066;
 }
 #chat-form .chat-emoji-item:focus-visible {
-  outline: 2px solid #ffcf87;
   outline-offset: 2px;
 }
 .chat-mention-popover {
@@ -4584,7 +4572,6 @@ html[lang="ko"] .route-waypoint {
   }
   .brand-icon + div,
   #presence-label,
-  #hud-invite-label,
   .connection-quality-rtt {
     position: absolute;
     width: 1px;
@@ -4635,7 +4622,8 @@ html[lang="ko"] .route-waypoint {
   #leave {
     padding-inline: 5px;
   }
-  .hud-room-popover {
+  .hud-room-popover,
+  .roster-popover {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
@@ -4644,6 +4632,10 @@ html[lang="ko"] .route-waypoint {
     width: auto;
     max-height: calc(100dvh - 124px);
     overflow-y: auto;
+  }
+  .roster-popover {
+    min-width: 0;
+    max-width: none;
   }
   .audio-popover {
     position: absolute;
@@ -4653,18 +4645,6 @@ html[lang="ko"] .route-waypoint {
     margin: 0;
     width: min(312px, 100%);
     max-height: calc(100dvh - 124px);
-  }
-  .roster-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    right: 0;
-    margin: 0;
-    min-width: 0;
-    max-width: none;
-    width: auto;
-    max-height: calc(100dvh - 124px);
-    overflow-y: auto;
   }
   .roster-status-bar {
     flex-wrap: wrap;
@@ -4764,28 +4744,23 @@ html[lang="ko"] .route-waypoint {
   .presence-card {
     position: static;
   }
-  .hud-room-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    right: auto;
-    margin: 0;
-    width: min(380px, 100%);
-    max-width: 100%;
-    max-height: calc(100dvh - 124px);
-    overflow-y: auto;
-  }
+  .hud-room-popover,
   .roster-popover {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
     right: auto;
     margin: 0;
-    width: min(440px, 100%);
-    min-width: 0;
     max-width: 100%;
     max-height: calc(100dvh - 124px);
     overflow-y: auto;
+  }
+  .hud-room-popover {
+    width: min(380px, 100%);
+  }
+  .roster-popover {
+    width: min(440px, 100%);
+    min-width: 0;
   }
   .hud-top {
     grid-row: 1;
