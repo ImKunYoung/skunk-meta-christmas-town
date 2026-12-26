@@ -5243,6 +5243,10 @@ html[lang="ko"] .route-waypoint {
     padding: 8px 12px;
     font-size: 12px;
   }
+  .visitor-card-close {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
   .emote-self-badge {
     grid-row: 2;
     grid-column: 1 / -1;

@@ -4359,3 +4359,175 @@ test('hud-session wires presenceAlertQueue with quietMode, photoMode, blockedPee
     'expected presenceAlertQueue.reset() in both arrive() and returnToLanding()',
   );
 });
+
+test('overlay manager supports triggerSelector exclusion, mutual exclusion, Escape order, and focus restoration for visitor-action-card', () => {
+  const canvas = createMockElement('canvas', { id: 'world' });
+  const roomSwitcher = createMockElement('details', { id: 'room-switcher' });
+  const roomSummary = roomSwitcher.addChild(createMockElement('summary', { interactive: true }));
+  const mapModal = createMockElement('div', { id: 'district-map-modal' });
+  mapModal.hidden = true;
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const visitorCard = createMockElement('section', { id: 'visitor-action-card' });
+  visitorCard.hidden = true;
+  const visitorCardAction = visitorCard.addChild(
+    createMockElement('button', { id: 'visitor-locate', interactive: true }),
+  );
+  const micButton = createMockElement('button', { id: 'mic-toggle', interactive: true });
+  const baseMicClosest = micButton.closest;
+  micButton.closest = (selector) => {
+    if (selector === 'button.avatar-name[data-visitor-id]') return null;
+    return baseMicClosest(selector);
+  };
+
+  const makeNameplate = (visitorId) => {
+    const btn = createMockElement('button', { id: `np-${visitorId}`, interactive: true });
+    btn.dataset = { visitorId };
+    btn.closest = (selector) => {
+      if (selector === 'button.avatar-name[data-visitor-id]' || selector.includes('button')) {
+        return btn;
+      }
+      return null;
+    };
+    const labelSpan = btn.addChild(createMockElement('span'));
+    labelSpan.closest = (selector) => btn.closest(selector);
+    return { btn, labelSpan };
+  };
+
+  const alicePlate = makeNameplate('alice');
+  const bobPlate = makeNameplate('bob');
+  const docRoots = [
+    canvas,
+    roomSwitcher,
+    mapModal,
+    mapToggle,
+    visitorCard,
+    micButton,
+    alicePlate.btn,
+    bobPlate.btn,
+  ];
+  const doc = createMockDoc(docRoots);
+  Object.defineProperty(doc, 'activeElement', {
+    get: () => docState.activeElement,
+    configurable: true,
+  });
+
+  let focusWorldCount = 0;
+  const closeReasons = [];
+  let activeVisitorId = null;
+
+  const manager = createHudOverlayManager({
+    doc,
+    canvas,
+    focusWorld: () => {
+      focusWorldCount += 1;
+      canvas.focus();
+    },
+  });
+
+  manager.register('room-switcher', {
+    element: roomSwitcher,
+    trigger: roomSummary,
+    isDetails: true,
+  });
+  manager.register('district-map', {
+    element: mapModal,
+    trigger: mapToggle,
+    pausesWorldRender: true,
+    isOpen: () => !mapModal.hidden,
+    open: () => {
+      mapModal.hidden = false;
+    },
+    close: () => {
+      mapModal.hidden = true;
+    },
+  });
+  manager.register('visitor-action-card', {
+    element: visitorCard,
+    triggerSelector: 'button.avatar-name[data-visitor-id]',
+    pausesWorldRender: false,
+    isOpen: () => activeVisitorId !== null && !visitorCard.hidden,
+    open: ({ id } = {}) => {
+      activeVisitorId = id;
+      visitorCard.hidden = false;
+      visitorCardAction.focus();
+    },
+    close: ({ reason } = {}) => {
+      closeReasons.push(reason);
+      activeVisitorId = null;
+      visitorCard.hidden = true;
+    },
+  });
+
+  // 1. Opening visitor-action-card closes open <details> popover and does not pause world render.
+  roomSwitcher.open = true;
+  roomSwitcher.dispatchEvent('toggle');
+  assert.equal(manager.getOpenId(), 'room-switcher');
+
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  assert.equal(roomSwitcher.open, false);
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+  assert.equal(manager.hasOpenOverlay(), true);
+  assert.equal(manager.hasRenderPausingOverlay(), false);
+  assert.equal(docState.activeElement, visitorCardAction);
+
+  // 2. Clicking a visitor nameplate (or its child span) is excluded from outside-pointer dismissal.
+  assert.equal(manager.handlePointerDown({ target: alicePlate.btn }), false);
+  assert.equal(manager.handlePointerDown({ target: alicePlate.labelSpan }), false);
+  assert.equal(manager.handlePointerDown({ target: bobPlate.btn }), false);
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+
+  // Switching to Bob updates the opener and keeps the card open.
+  manager.open('visitor-action-card', { id: 'bob', opener: bobPlate.btn });
+  assert.equal(activeVisitorId, 'bob');
+  assert.equal(manager.getOpenId(), 'visitor-action-card');
+
+  // 3. Opening district-map closes visitor-action-card via mutual exclusion without stealing focus,
+  //    and Escape closes district-map on the first press.
+  const worldFocusBeforeMap = focusWorldCount;
+  manager.open('district-map', { opener: mapToggle });
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(activeVisitorId, null);
+  assert.equal(closeReasons.at(-1), 'mutual-exclusion');
+  assert.equal(focusWorldCount, worldFocusBeforeMap);
+  assert.equal(manager.getOpenId(), 'district-map');
+  assert.equal(manager.hasRenderPausingOverlay(), true);
+
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(mapModal.hidden, true);
+  assert.equal(manager.hasOpenOverlay(), false);
+  assert.equal(docState.activeElement, mapToggle);
+
+  // 4. Escape while visitor-action-card is open closes it and restores focus to the opener nameplate.
+  manager.open('visitor-action-card', { id: 'bob', opener: bobPlate.btn });
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'keyboard');
+  assert.equal(docState.activeElement, bobPlate.btn);
+
+  // 5. Clicking outside on canvas dismisses visitor-action-card and restores focus to #world.
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  const worldFocusBeforeCanvasClick = focusWorldCount;
+  assert.equal(manager.handlePointerDown({ target: canvas }), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'pointer');
+  assert.equal(focusWorldCount, worldFocusBeforeCanvasClick + 1);
+  assert.equal(docState.activeElement, canvas);
+
+  // 6. Clicking an outside interactive button dismisses visitor-action-card without stealing focus.
+  manager.open('visitor-action-card', { id: 'alice', opener: alicePlate.btn });
+  const worldFocusBeforeHudClick = focusWorldCount;
+  assert.equal(manager.handlePointerDown({ target: micButton }), true);
+  assert.equal(visitorCard.hidden, true);
+  assert.equal(closeReasons.at(-1), 'pointer');
+  assert.equal(focusWorldCount, worldFocusBeforeHudClick);
+
+  // 7. Escape falls back to #world when the opener nameplate is no longer in the document.
+  const detachedPlate = makeNameplate('carol');
+  manager.open('visitor-action-card', { id: 'carol', opener: detachedPlate.btn });
+  const worldFocusBeforeDetachedEsc = focusWorldCount;
+  assert.equal(manager.handleEscape(), true);
+  assert.equal(focusWorldCount, worldFocusBeforeDetachedEsc + 1);
+  assert.equal(docState.activeElement, canvas);
+
+  manager.destroy();
+});

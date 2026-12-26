@@ -80,7 +80,6 @@ import { setFieldErrorState } from './field-error.js';
 import {
   createBackgroundInertController,
   getFocusableWithin,
-  isFocusableElement,
   reconcileChildren,
   restoreFocusBeforeHide,
   wireFocusTrap,
@@ -4371,6 +4370,54 @@ export function createHudSession(bridge) {
     },
   });
 
+  const visitorCardOverlay = overlayManager.register('visitor-action-card', {
+    element: null,
+    triggerSelector: 'button.avatar-name[data-visitor-id]',
+    pausesWorldRender: false,
+    isOpen: isVisitorCardOpen,
+    open: ({ id, anchorX, anchorY, anchorRect = null, opener = null } = {}) => {
+      const peer = id ? others.get(id) : null;
+      if (!peer) return;
+      activeVisitorCardId = id;
+      activeVisitorCardAnchor = { anchorX, anchorY, anchorRect };
+      activeVisitorCardOpener = opener;
+      syncGroundRing({ hover: null });
+      visitorCard.item.hidden = false;
+      world?.setVisitorNameplateExpanded?.(id);
+      syncOpenVisitorCard(id);
+      positionVisitorCard();
+      const focusables = getFocusableWithin(visitorCard.item);
+      const focusTarget = focusables.find((el) => el !== visitorCard.closeBtn) ?? focusables[0];
+      (focusTarget ?? visitorCard.item).focus({ preventScroll: true });
+      announcer.announcePolite(t('visitorCard.openedAnnounce', { name: peer.name }));
+    },
+    close: ({ reason = 'programmatic' } = {}) => {
+      if (!isVisitorCardOpen()) {
+        activeVisitorCardId = null;
+        activeVisitorCardAnchor = null;
+        activeVisitorCardOpener = null;
+        return;
+      }
+      const opener = activeVisitorCardOpener;
+      activeVisitorCardId = null;
+      activeVisitorCardAnchor = null;
+      activeVisitorCardOpener = null;
+      if (reason !== 'mutual-exclusion' && reason !== 'pointer') {
+        restoreFocusBeforeHide(visitorCard.item, {
+          doc: document,
+          candidates: [opener],
+          fallback: focusWorld,
+        });
+      }
+      visitorCard.item.hidden = true;
+      world?.setVisitorNameplateExpanded?.(null);
+      const shouldAnnounce = pendingVisitorCardCloseAnnounce ?? reason === 'keyboard';
+      if (shouldAnnounce) {
+        announcer.announcePolite(t('visitorCard.closedAnnounce'));
+      }
+    },
+  });
+
   controlsHelpToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     overlayManager.open('controls-help', { opener: audioSettingsSummary });
@@ -4398,16 +4445,6 @@ export function createHudSession(bridge) {
   });
   document.addEventListener('pointerdown', (event) => {
     if (!self) return;
-    closedVisitorCardIdOnPointerDown = null;
-    if (isVisitorCardOpen()) {
-      const target = event.target instanceof Element ? event.target : null;
-      const inCard = Boolean(target && visitorCard.item.contains(target));
-      const onNameplate = Boolean(target?.closest?.('button.avatar-name[data-visitor-id]'));
-      if (!inCard && !onNameplate) {
-        closedVisitorCardIdOnPointerDown = activeVisitorCardId;
-        closeVisitorCard({ restoreFocus: false, announce: false });
-      }
-    }
     overlayManager.handlePointerDown(event);
   });
 
@@ -4822,10 +4859,11 @@ export function createHudSession(bridge) {
     createVoiceIconGroup,
   });
   hud.append(visitorCard.item);
+  visitorCardOverlay.element = visitorCard.item;
   let activeVisitorCardId = null;
   let activeVisitorCardAnchor = null;
   let activeVisitorCardOpener = null;
-  let closedVisitorCardIdOnPointerDown = null;
+  let pendingVisitorCardCloseAnnounce = null;
 
   function isVisitorCardOpen() {
     return activeVisitorCardId !== null && !visitorCard.item.hidden;
@@ -4877,53 +4915,36 @@ export function createHudSession(bridge) {
     updateRosterRowPresence(visitorCard, peer);
   }
 
-  function closeVisitorCard({ restoreFocus = false, announce = false } = {}) {
+  function closeVisitorCard({ reason, restoreFocus = false, announce = false } = {}) {
     if (!isVisitorCardOpen()) {
       activeVisitorCardId = null;
       activeVisitorCardAnchor = null;
       activeVisitorCardOpener = null;
       return false;
     }
-    const opener = activeVisitorCardOpener;
-    activeVisitorCardId = null;
-    activeVisitorCardAnchor = null;
-    activeVisitorCardOpener = null;
-    const restoredContainedFocus = restoreFocusBeforeHide(visitorCard.item, {
-      doc: document,
-      candidates: [opener],
-      fallback: focusWorld,
-    });
-    visitorCard.item.hidden = true;
-    world?.setVisitorNameplateExpanded?.(null);
-    if (announce) {
-      announcer.announcePolite(t('visitorCard.closedAnnounce'));
+    const closeReason = reason ?? (restoreFocus ? 'keyboard' : 'programmatic');
+    pendingVisitorCardCloseAnnounce = Boolean(announce);
+    try {
+      return overlayManager.close('visitor-action-card', {
+        reason: closeReason,
+        restoreFocus,
+      });
+    } finally {
+      pendingVisitorCardCloseAnnounce = null;
     }
-    if (restoreFocus && !restoredContainedFocus) {
-      if (isFocusableElement(opener, document)) {
-        opener.focus({ preventScroll: true });
-      } else {
-        focusWorld();
-      }
-    }
-    return true;
   }
 
   function openVisitorCard(id, { anchorX, anchorY, anchorRect = null, opener = null } = {}) {
     if (!self || !id || photoMode || riding || document.pointerLockElement === canvas) return false;
     const peer = others.get(id);
     if (!peer) return false;
-    activeVisitorCardId = id;
-    activeVisitorCardAnchor = { anchorX, anchorY, anchorRect };
-    activeVisitorCardOpener = opener;
-    visitorCard.item.hidden = false;
-    world?.setVisitorNameplateExpanded?.(id);
-    syncOpenVisitorCard(id);
-    positionVisitorCard();
-    const focusables = getFocusableWithin(visitorCard.item);
-    const focusTarget = focusables.find((el) => el !== visitorCard.closeBtn) ?? focusables[0];
-    (focusTarget ?? visitorCard.item).focus({ preventScroll: true });
-    announcer.announcePolite(t('visitorCard.openedAnnounce', { name: peer.name }));
-    return true;
+    return overlayManager.open('visitor-action-card', {
+      id,
+      anchorX,
+      anchorY,
+      anchorRect,
+      opener,
+    });
   }
 
   visitorCard.closeBtn.addEventListener('click', () => {
@@ -8661,11 +8682,6 @@ export function createHudSession(bridge) {
       setPhotoMode(false, { reason: 'keyboard' });
       return true;
     }
-    if (event.key === 'Escape' && isVisitorCardOpen()) {
-      event.preventDefault();
-      closeVisitorCard({ restoreFocus: true, announce: true });
-      return true;
-    }
     if (event.key === 'Escape' && isMentionPopoverOpen()) {
       event.preventDefault();
       closeMentionPopover();
@@ -9225,7 +9241,6 @@ export function createHudSession(bridge) {
     dragged,
     pinched,
     pointerType,
-    closedVisitorId,
   }) {
     if (!clickToMove || !clickToMoveMod) return;
     const gesture = clickToMoveMod.classifyCanvasPointerRelease({
@@ -9241,17 +9256,14 @@ export function createHudSession(bridge) {
     if (gesture !== 'click') return;
     const pickedVisitor = world?.pickVisitor?.(endX, endY) ?? null;
     if (pickedVisitor) {
-      const wasSameVisitor = closedVisitorId === pickedVisitor.id;
-      if (!wasSameVisitor) {
-        if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
-          closeVisitorCard({ restoreFocus: false, announce: true });
-        } else {
-          openVisitorCard(pickedVisitor.id, {
-            anchorX: endX,
-            anchorY: endY,
-            opener: canvas,
-          });
-        }
+      if (isVisitorCardOpen() && activeVisitorCardId === pickedVisitor.id) {
+        closeVisitorCard({ restoreFocus: false, announce: true });
+      } else {
+        openVisitorCard(pickedVisitor.id, {
+          anchorX: endX,
+          anchorY: endY,
+          opener: canvas,
+        });
       }
       return;
     }
@@ -9422,8 +9434,6 @@ export function createHudSession(bridge) {
     if (!canProcessCanvasGroundClick()) {
       return;
     }
-    const closedVisitorId = closedVisitorCardIdOnPointerDown;
-    closedVisitorCardIdOnPointerDown = null;
     const capturedGesture = {
       startX: activeDrag.startX,
       startY: activeDrag.startY,
@@ -9434,7 +9444,6 @@ export function createHudSession(bridge) {
       dragged: activeDrag.dragged,
       pinched: activeDrag.pinched,
       pointerType: activeDrag.pointerType,
-      closedVisitorId,
     };
     const needsChunkLoad =
       !clickToMove || !clickToMoveMod || world?.isGroundRingReady?.() === false;
