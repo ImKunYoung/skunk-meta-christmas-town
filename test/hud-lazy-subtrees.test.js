@@ -154,11 +154,16 @@ test('all 6 deferred mount helpers are idempotent and preserve anchor ordering',
   assert.equal(settingsA, settingsB, 'mountSettingsPopover must be idempotent');
   assert.equal(audioSettings.children.length, 1);
 
-  // 3. Onboarding checklist
-  const onboardingA = mountOnboardingChecklist(hud, doc);
-  const onboardingB = mountOnboardingChecklist(hud, doc);
+  // 3. Onboarding checklist mounts inside #hud-stack, not as a top-level #hud grid child
+  const onboardingA = mountOnboardingChecklist(hudStack, doc);
+  const onboardingB = mountOnboardingChecklist(hudStack, doc);
   assert.equal(onboardingA, onboardingB, 'mountOnboardingChecklist must be idempotent');
   assert.equal(onboardingA.id, 'onboarding-checklist');
+  assert.equal(
+    onboardingA.parentNode,
+    hudStack,
+    'onboarding checklist must mount inside #hud-stack',
+  );
 
   // 4. Touch controls
   const touchA = mountTouchControls(hud, doc);
@@ -178,8 +183,13 @@ test('all 6 deferred mount helpers are idempotent and preserve anchor ordering',
   assert.equal(meetingA, meetingB, 'mountMeetingSlideReader must be idempotent');
   assert.deepEqual(
     hudStack.children.map((c) => c.id),
-    ['active-speaker-pill', 'meeting-slide-reader', 'wayfinding-pill'],
+    ['active-speaker-pill', 'meeting-slide-reader', 'wayfinding-pill', 'onboarding-checklist'],
     '#meeting-slide-reader must insert directly before #wayfinding-pill inside #hud-stack',
+  );
+  assert.equal(
+    hud.children.includes(onboardingA),
+    false,
+    'onboarding checklist must not be appended to the #hud grid as a top-level child',
   );
 });
 

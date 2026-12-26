@@ -5425,7 +5425,7 @@ export function createHudSession(bridge) {
       import('./hud-onboarding.js').then(
         ({ createOnboardingChecklistController, mountOnboardingChecklist }) => {
           if (!onboardingChecklist) {
-            onboardingChecklistEl = mountOnboardingChecklist(hud);
+            onboardingChecklistEl = mountOnboardingChecklist(hudStack);
             if (onboardingChecklistEl && getLocale() !== 'en') {
               applyStaticLocale(onboardingChecklistEl);
             }
