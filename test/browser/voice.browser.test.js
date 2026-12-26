@@ -14,6 +14,22 @@ async function until(check, maxMs = 90_000) {
   }
 }
 
+// The Settings popover is lazy-mounted on first open; tests that inspect or drive its
+// controls (audio sliders, locale toggle, mic mode, voice processing) must open it first.
+async function openSettingsPopover(page) {
+  await page.evaluate(() => {
+    const details = document.getElementById('audio-settings');
+    if (details) details.open = true;
+  });
+  await page.waitForFunction(
+    () => Boolean(document.getElementById('settings-audio-toggle')),
+    null,
+    {
+      timeout: 60_000,
+    },
+  );
+}
+
 test('nearby voices play with the mic off, cut out with distance, and return on approach', {
   timeout: 720_000,
 }, async (t) => {
@@ -339,6 +355,10 @@ test('incoming voice mute, speaking indicators, range cues, and autoplay recover
   );
 
   // Toggle incoming voice mute independently of ambient music.
+  await openSettingsPopover(page);
+  await page.evaluate(() => {
+    document.getElementById('audio-settings').open = false;
+  });
   await page.evaluate(() => document.getElementById('voice-toggle').click());
   await page.waitForFunction(
     () => document.getElementById('voice-toggle')?.getAttribute('aria-pressed') === 'false',
@@ -1198,9 +1218,7 @@ test('audio settings degrade gracefully when AudioContext.prototype.setSinkId is
     readyState: 'visible',
     readyTimeout: 25_000,
   });
-  await noSinkPage.evaluate(() => {
-    document.querySelector('#audio-settings').open = true;
-  });
+  await openSettingsPopover(noSinkPage);
   const noSinkState = await noSinkPage.evaluate(() => ({
     speakerSelectHidden: document.querySelector('#speaker-device')?.hidden,
     speakerUnsupportedHidden: document.querySelector('#speaker-unsupported')?.hidden,
@@ -1286,6 +1304,12 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
     null,
     { timeout: 15_000 },
   );
+
+  // The locale toggle lives in the deferred Settings popover; mount it once up front.
+  await openSettingsPopover(page);
+  await page.evaluate(() => {
+    document.getElementById('audio-settings').open = false;
+  });
 
   const readCardState = () =>
     page.evaluate(() => ({
@@ -1530,9 +1554,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   assert.equal(await touchPtt.isVisible(), false);
 
   // Open Settings, verify touch-specific PTT option copy, and select push-to-talk.
-  await page.evaluate(() => {
-    document.getElementById('audio-settings').open = true;
-  });
+  await openSettingsPopover(page);
   const pttOptionText = await micModeSelect.locator('option[value="ptt"]').textContent();
   assert.match(pttOptionText, /Hold button/i);
   assert.doesNotMatch(pttOptionText, /Hold B\b/);
@@ -1970,7 +1992,7 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
     () =>
       document.getElementById('hud') &&
       !document.getElementById('hud').hidden &&
-      Boolean(document.getElementById('mic-test-toggle')),
+      Boolean(document.getElementById('mic-toggle')),
     null,
     { timeout: 15_000 },
   );
@@ -1991,10 +2013,8 @@ test('mic test surfaces recovery card for denied/missing mic, retries locally, c
     }));
 
   // Open Settings and trigger NotFoundError during mic test.
-  await page.evaluate(() => {
-    document.getElementById('audio-settings').open = true;
-    document.getElementById('mic-test-toggle').click();
-  });
+  await openSettingsPopover(page);
+  await page.evaluate(() => document.getElementById('mic-test-toggle').click());
   await page.waitForFunction(() => !document.getElementById('mic-recovery').hidden, null, {
     timeout: 10_000,
   });
@@ -2290,9 +2310,8 @@ test('voice processing toggles default on, restart active capture and mic test, 
   await joinAndWaitForHud();
 
   // Open Settings -> Audio tab and verify all three voice processing checkboxes default to checked.
+  await openSettingsPopover(page);
   await page.evaluate(() => {
-    const details = document.getElementById('audio-settings');
-    if (details) details.open = true;
     document.getElementById('settings-tab-audio')?.click();
   });
   const initialStates = await page.evaluate(() => ({
@@ -2404,9 +2423,8 @@ test('voice processing toggles default on, restart active capture and mic test, 
 
   // Reload and re-join -> checkboxes restore persisted values and live capture uses them.
   await joinAndWaitForHud();
+  await openSettingsPopover(page);
   await page.evaluate(() => {
-    const details = document.getElementById('audio-settings');
-    if (details) details.open = true;
     document.getElementById('settings-tab-audio')?.click();
   });
   const restoredStates = await page.evaluate(() => ({
