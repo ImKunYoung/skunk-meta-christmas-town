@@ -1820,6 +1820,31 @@ html[lang="ko"] .hud-room-note {
   background: linear-gradient(135deg, #fbab18, #ffc97e);
   color: #2a1700;
 }
+.desktop-alerts-toggle .desktop-alerts-slash {
+  opacity: 0.9;
+  transition: opacity 0.15s;
+}
+.desktop-alerts-toggle[data-state="on"] .desktop-alerts-slash {
+  opacity: 0;
+}
+.desktop-alerts-toggle[aria-pressed="true"] {
+  background: #2b1e3d;
+  border-color: #f6ba7088;
+  color: #ffda98;
+  font-weight: 650;
+}
+.desktop-alerts-toggle[aria-pressed="true"]:hover {
+  background: #36254d;
+  border-color: #f6ba70b5;
+  color: #ffe8bd;
+}
+.desktop-alerts-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.settings-desktop-alerts-status {
+  margin: -2px 2px 2px;
+}
 .audio-settings {
   position: relative;
 }
