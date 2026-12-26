@@ -501,3 +501,90 @@ test('localizes active-speaker strings in EN and KO and places #active-speaker-p
   const photoCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
   assert.match(photoCss, /body\.photo-mode\s+\.hud-stack/);
 });
+
+test('active speaker HUD displays stage spotlight venue indicator for remote podium speakers and respects Quiet Mode, mute, and block', () => {
+  const doc = createFakeDoc();
+  const pill = createFakeElement('div');
+  const clock = createFakeClock(2000);
+  const self = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const host = {
+    id: 'host',
+    name: 'Carmen',
+    color: '#ffbe3d',
+    x: 118,
+    north: 390,
+    floor: 11.7,
+    mic: true,
+    speaking: true,
+  };
+  const others = new Map([[host.id, host]]);
+  const blockedPeers = new Set();
+  let muted = false;
+  let quiet = false;
+  let locale = 'en';
+  setLocale('en');
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => self,
+    others,
+    getVoice: () => ({ isPeerMuted: (id) => id === host.id && muted }),
+    blockedPeers,
+    isQuietMode: () => quiet,
+    t,
+    getLocale: () => locale,
+    localizeSpot: (spot) => ({
+      name: spot.id === 'fiesta-concert' ? 'Plaza de la Música' : spot.name,
+    }),
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  try {
+    const visible = controller.sync();
+    assert.deepEqual(
+      visible.map((p) => p.id),
+      ['host'],
+    );
+    assert.equal(pill.hidden, false);
+    const chip = pill.children[0];
+    assert.equal(chip.dataset.spotlight, 'true');
+    assert.equal(chip.dataset.spotlightZoneId, 'fiesta-concert');
+    const stageTag = chip.children.find((c) => c.className === 'active-speaker-spotlight');
+    assert.ok(stageTag, 'expected .active-speaker-spotlight venue tag on stage speaker chip');
+    assert.equal(stageTag.textContent, 'Spotlight · Plaza de la Música');
+    assert.equal(
+      chip.getAttribute('aria-label'),
+      'Locate Carmen, speaking on stage spotlight at Plaza de la Música',
+    );
+
+    // Korean locale refresh updates spotlight tag.
+    locale = 'ko';
+    setLocale('ko');
+    controller.refreshLocale();
+    const koTag = pill.children[0].children.find((c) => c.className === 'active-speaker-spotlight');
+    assert.equal(koTag.textContent, '스포트라이트 · Plaza de la Música');
+
+    // Quiet Mode hides spotlight speaker immediately.
+    quiet = true;
+    assert.deepEqual(controller.sync(), []);
+    assert.equal(pill.hidden, true);
+    quiet = false;
+
+    // Local mute hides spotlight speaker immediately.
+    muted = true;
+    assert.deepEqual(controller.sync(), []);
+    assert.equal(pill.hidden, true);
+    muted = false;
+
+    // Blocked peer hides spotlight speaker immediately.
+    blockedPeers.add(host.id);
+    assert.deepEqual(controller.sync(), []);
+    assert.equal(pill.hidden, true);
+  } finally {
+    controller.destroy();
+    setLocale('en');
+  }
+});

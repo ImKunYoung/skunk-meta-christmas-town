@@ -8,10 +8,36 @@ export const VOICE_BACKLOG = 2_048;
 export const FULL_VOLUME_METRES = 3;
 export const SILENT_METRES = 12;
 export const PRIVATE_ZONE_FLOOR_TOLERANCE = 2.4;
+export const SPOTLIGHT_PODIUM_RADIUS = 2.5;
+export const SPOTLIGHT_SPOT_IDS = new Set(['fiesta-concert', 'starlight-summit']);
 
 export function getPrivateVoiceZones(spots) {
   if (!Array.isArray(spots) || spots.length === 0) return [];
   return spots.filter((spot) => spot?.kind === 'meeting');
+}
+
+export function getSpotlightVoiceZones(spots, { podiumRadius = SPOTLIGHT_PODIUM_RADIUS } = {}) {
+  if (!Array.isArray(spots) || spots.length === 0) return [];
+  const zones = [];
+  for (const spot of spots) {
+    if (!spot || (!SPOTLIGHT_SPOT_IDS.has(spot.id) && spot.spotlight !== true)) continue;
+    if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north)) continue;
+    const baseRadius = Number.isFinite(spot.podiumRadius)
+      ? spot.podiumRadius
+      : spot.spotlight === true && Number.isFinite(spot.radius)
+        ? spot.radius
+        : Number.isFinite(spot.radius)
+          ? Math.min(spot.radius, podiumRadius)
+          : podiumRadius;
+    if (!Number.isFinite(baseRadius) || baseRadius <= 0) continue;
+    zones.push({
+      ...spot,
+      radius: baseRadius,
+      podiumRadius: baseRadius,
+      spotlight: true,
+    });
+  }
+  return zones;
 }
 
 export function resolvePrivateVoiceZone(
@@ -49,7 +75,54 @@ export function resolvePrivateVoiceZone(
   return closest;
 }
 
-export function voiceVolume(a, b, heightDifference, zones = null, { zoneA, zoneB } = {}) {
+export function resolveSpotlightVoiceZone(
+  position,
+  zones,
+  { floorTolerance = PRIVATE_ZONE_FLOOR_TOLERANCE } = {},
+) {
+  if (
+    !position ||
+    !Array.isArray(zones) ||
+    zones.length === 0 ||
+    !Number.isFinite(position.x) ||
+    !Number.isFinite(position.north)
+  ) {
+    return null;
+  }
+  const floor = Number.isFinite(position.floor) ? position.floor : 0;
+  let closest = null;
+  let closestDistSq = Infinity;
+  for (const spot of zones) {
+    if (!spot || (!spot.spotlight && !SPOTLIGHT_SPOT_IDS.has(spot.id))) continue;
+    if (!Number.isFinite(spot.x) || !Number.isFinite(spot.north)) continue;
+    const radius = Number.isFinite(spot.podiumRadius)
+      ? spot.podiumRadius
+      : spot.spotlight === true && Number.isFinite(spot.radius)
+        ? spot.radius
+        : Number.isFinite(spot.radius)
+          ? Math.min(spot.radius, SPOTLIGHT_PODIUM_RADIUS)
+          : SPOTLIGHT_PODIUM_RADIUS;
+    if (!Number.isFinite(radius) || radius <= 0) continue;
+    const spotFloor = Number.isFinite(spot.floor) ? spot.floor : 0;
+    if (Math.abs(floor - spotFloor) > floorTolerance) continue;
+    const dx = position.x - spot.x;
+    const dn = position.north - spot.north;
+    const distSq = dx * dx + dn * dn;
+    if (distSq <= radius * radius && distSq < closestDistSq) {
+      closestDistSq = distSq;
+      closest = spot;
+    }
+  }
+  return closest;
+}
+
+export function voiceVolume(
+  a,
+  b,
+  heightDifference,
+  zones = null,
+  { zoneA, zoneB, spotlightZones = null, spotlightA } = {},
+) {
   const hasZones = Array.isArray(zones) && zones.length > 0;
   if (hasZones || zoneA !== undefined || zoneB !== undefined) {
     const resolvedZoneA =
@@ -58,6 +131,18 @@ export function voiceVolume(a, b, heightDifference, zones = null, { zoneA, zoneB
       zoneB !== undefined ? zoneB : hasZones ? resolvePrivateVoiceZone(b, zones) : null;
     if (resolvedZoneA || resolvedZoneB) {
       return resolvedZoneA && resolvedZoneB && resolvedZoneA.id === resolvedZoneB.id ? 255 : 0;
+    }
+  }
+  const hasSpotlightZones = Array.isArray(spotlightZones) && spotlightZones.length > 0;
+  if (hasSpotlightZones || spotlightA !== undefined) {
+    const resolvedSpotlightA =
+      spotlightA !== undefined
+        ? spotlightA
+        : hasSpotlightZones
+          ? resolveSpotlightVoiceZone(a, spotlightZones)
+          : null;
+    if (resolvedSpotlightA) {
+      return 255;
     }
   }
   const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
