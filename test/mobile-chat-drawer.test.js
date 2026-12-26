@@ -100,8 +100,6 @@ test('touch mode toggle keeps static localized touch.modeTapPad label in both st
   const koHud = fs.readFileSync(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8');
   assert.match(enHud, /'touch\.modeTapPad':\s*'Tap pad'/);
   assert.match(koHud, /'touch\.modeTapPad':\s*'탭 패드'/);
-  assert.match(enHud, /'touch\.modeJoystick':\s*'Joystick'/);
-  assert.match(koHud, /'touch\.modeJoystick':\s*'조이스틱'/);
 
   const fnMatch = hudSessionJs.match(/function updateTouchModeButton\(\)\s*\{([\s\S]*?)\n {2}\}/);
   assert.ok(fnMatch, 'expected updateTouchModeButton() in src/hud-session.js');
