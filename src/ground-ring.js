@@ -1,27 +1,10 @@
 import * as THREE from 'three';
+import { createGroundLayer } from './ground-layer.js';
 
 export const BLOCKED_RING_DURATION_MS = 600;
 
 const RING_FLOOR_OFFSET = 0.045;
 const CHEVRON_BASE_HEIGHT = 0.42;
-
-function createGroundLayer({ geometry, name, color, opacity, polygonOffset, renderOrder }) {
-  const material = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: polygonOffset,
-    polygonOffsetUnits: polygonOffset,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = name;
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.renderOrder = renderOrder;
-  return { geometry, material, mesh };
-}
 
 function buildChevronGeometry() {
   const shape = new THREE.Shape();

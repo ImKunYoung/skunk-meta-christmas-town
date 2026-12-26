@@ -99,26 +99,7 @@ export function createInstancedBatcher(scene, options = {}) {
     return idx;
   }
 
-  function allocate(initialCapacity = 1) {
-    unitCapacity = Math.max(1, initialCapacity);
-    generation += 1;
-    for (let b = 0; b < buckets.length; b++) {
-      const bucket = buckets[b];
-      const cap = unitCapacity * bucket.piecesPerUnit;
-      const im = createBucketMesh(bucket.geo, bucket.mat, bucket.usesColor, cap);
-      if (bucket.mesh) {
-        scene.remove(bucket.mesh);
-        bucket.mesh.dispose();
-      }
-      bucket.mesh = im;
-      bucket.prevCount = 0;
-      scene.add(im);
-    }
-  }
-
-  function ensureCapacity(neededUnits) {
-    if (neededUnits <= unitCapacity) return;
-    const nextCapacity = Math.max(unitCapacity * 2, neededUnits);
+  function rebuildBuckets(nextCapacity, prevCount) {
     generation += 1;
     for (let b = 0; b < buckets.length; b++) {
       const bucket = buckets[b];
@@ -129,10 +110,19 @@ export function createInstancedBatcher(scene, options = {}) {
         bucket.mesh.dispose();
       }
       bucket.mesh = nextIm;
-      bucket.prevCount = -1;
+      bucket.prevCount = prevCount;
       scene.add(nextIm);
     }
     unitCapacity = nextCapacity;
+  }
+
+  function allocate(initialCapacity = 1) {
+    rebuildBuckets(Math.max(1, initialCapacity), 0);
+  }
+
+  function ensureCapacity(neededUnits) {
+    if (neededUnits <= unitCapacity) return;
+    rebuildBuckets(Math.max(unitCapacity * 2, neededUnits), -1);
   }
 
   function beginFrame(camera) {
