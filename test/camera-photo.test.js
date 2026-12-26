@@ -702,23 +702,32 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
     readFile(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8'),
   ]);
 
-  // 1. Markup: #photo-tools-drawer wraps secondary controls and #photo-tools-toggle exposes ARIA attributes
+  // 1. Markup: #photo-tools-drawer immediately follows #photo-tools-toggle before #photo-exit,
+  // and its children match the mobile grid visual order without CSS order overrides.
   const drawerMatch = hudShellJs.match(
-    /<div id="photo-tools-drawer"[^>]*data-open="false"[^>]*>([\s\S]*?)<\/div>\s*<button id="photo-move-toggle"/,
+    /<button id="photo-tools-toggle"[^>]*>[\s\S]*?<\/button>\s*<div id="photo-tools-drawer"[^>]*data-open="false"[^>]*>([\s\S]*?)<\/div>\s*<button id="photo-exit"/,
   );
-  assert.ok(drawerMatch, 'Expected #photo-tools-drawer before #photo-move-toggle in hud-shell.js');
-  for (const id of [
-    'photo-timer-toggle',
+  assert.ok(
+    drawerMatch,
+    'Expected #photo-tools-drawer immediately after #photo-tools-toggle and before #photo-exit in hud-shell.js',
+  );
+  const expectedDrawerIds = [
     'photo-zoom',
     'photo-pose-group',
+    'photo-timer-toggle',
     'photo-copy',
     'photo-view-toggle',
     'photo-selfie-toggle',
-  ]) {
+  ];
+  let prevIdx = -1;
+  for (const id of expectedDrawerIds) {
+    const idx = drawerMatch[1].indexOf(`id="${id}"`);
+    assert.ok(idx !== -1, `#photo-tools-drawer must contain secondary control #${id}`);
     assert.ok(
-      drawerMatch[1].includes(`id="${id}"`),
-      `#photo-tools-drawer must contain secondary control #${id}`,
+      idx > prevIdx,
+      `#photo-tools-drawer child #${id} must follow previous drawer control in DOM order`,
     );
+    prevIdx = idx;
   }
   assert.match(
     hudShellJs,
@@ -736,6 +745,13 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
     css,
     /\.photo-tools-toggle\s*\{\s*display:\s*none;\s*\}/,
     'Desktop #photo-tools-toggle must be hidden',
+  );
+  const mobileMediaMatch = css.match(/@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mobileMediaMatch, 'Expected @media (max-width: 520px) block in src/photo-mode.css');
+  assert.doesNotMatch(
+    mobileMediaMatch[1],
+    /\border\s*:/,
+    'Mobile @media (max-width: 520px) must not use CSS order overrides for #photo-tools-drawer items',
   );
   assert.match(
     css,
