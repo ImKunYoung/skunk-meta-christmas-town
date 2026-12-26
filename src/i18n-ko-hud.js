@@ -34,9 +34,10 @@ export const MESSAGES_KO_HUD = {
   'hud.mic': '마이크',
   'hud.quietMode': '조용한 모드',
   'hud.quietBadge': '조용함',
-  'hud.quietRosterHint': '조용한 모드에서는 수신 음성, 귓속말, 이동 요청이 일시 중지됩니다.',
+  'hud.quietRosterHint':
+    '조용한 모드에서는 마이크가 꺼지고 수신 음성, 귓속말, 이동 요청이 일시 중지됩니다.',
   'quiet.toastOnTitle': '조용한 모드 켜짐',
-  'quiet.toastOnDetail': '수신 귓속말, 음성, 이동 요청이 일시 중지됩니다.',
+  'quiet.toastOnDetail': '마이크가 꺼지고 수신 귓속말, 음성, 이동 요청이 일시 중지됩니다.',
   'quiet.toastOffTitle': '조용한 모드 꺼짐',
   'quiet.toastOffDetail': '수신 귓속말, 음성, 이동 요청을 다시 받을 수 있습니다.',
   'quiet.unavailableTitle': '조용한 모드에서는 이용할 수 없습니다',
@@ -331,11 +332,11 @@ export const MESSAGES_KO_HUD = {
     '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · B 키를 눌러 말하기',
   'voice.pttStandbyPrivateCount':
     '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · B 키를 눌러 말하기',
-  'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 마이크 버튼을 눌러 말하기',
+  'voice.pttStandbyTouch': '누르고 말하기 대기 중 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchCount':
-    '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 마이크 버튼을 눌러 말하기',
+    '누르고 말하기 대기 중 · {count}명 범위 내 ({full}–{silent} m) · 누르고 말하기 버튼을 눌러 말하기',
   'voice.pttStandbyTouchPrivateCount':
-    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · 마이크 버튼을 눌러 말하기',
+    '누르고 말하기 대기 중 · {name} 비공개 구역 {count}명 · 누르고 말하기 버튼을 눌러 말하기',
   'voice.playbackBlocked': '음성 오디오를 활성화하려면 클릭하거나 키를 누르세요.',
   'voice.speaking': '말하는 중',
   'voice.speakingOutOfRange': '말하는 중 (범위 밖)',
@@ -344,7 +345,7 @@ export const MESSAGES_KO_HUD = {
   'voice.mutedSpeakingTitle': '마이크가 음소거되어 있습니다',
   'voice.mutedSpeakingToggleDetail': '다른 방문객에게 목소리가 들리지 않습니다.',
   'voice.mutedSpeakingPttDetail': '말하려면 B 키를 누르고 계세요.',
-  'voice.mutedSpeakingPttTouchDetail': '말하려면 마이크 버튼을 누르고 계세요.',
+  'voice.mutedSpeakingPttTouchDetail': '말하려면 누르고 말하기 버튼을 누르고 계세요.',
   'voice.mutedSpeakingUnmuteAction': '음소거 해제',
   'voice.mutedSpeakingUnmuteAria': '마이크 음소거 해제',
   'roster.inVoiceRangeHeading': '음성 범위 내 ({count})',

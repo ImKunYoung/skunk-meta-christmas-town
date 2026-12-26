@@ -34,9 +34,10 @@ export const MESSAGES_EN_HUD = {
   'hud.mic': 'Mic',
   'hud.quietMode': 'Quiet mode',
   'hud.quietBadge': 'Quiet',
-  'hud.quietRosterHint': 'Quiet mode pauses incoming voice, DMs, and teleports.',
+  'hud.quietRosterHint':
+    'Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.',
   'quiet.toastOnTitle': 'Quiet mode on',
-  'quiet.toastOnDetail': 'Incoming DMs, voice, and teleports are paused.',
+  'quiet.toastOnDetail': 'Your mic is off, and incoming DMs, voice, and teleports are paused.',
   'quiet.toastOffTitle': 'Quiet mode off',
   'quiet.toastOffDetail': 'Incoming DMs, voice, and teleports are enabled again.',
   'quiet.unavailableTitle': 'Unavailable in Quiet mode',
@@ -332,11 +333,11 @@ export const MESSAGES_EN_HUD = {
     'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold B to speak',
   'voice.pttStandbyPrivateCount':
     'Push-to-talk ready · {count} in private zone ({name}) · Hold B to speak',
-  'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the mic button to speak',
+  'voice.pttStandbyTouch': 'Push-to-talk ready · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchCount':
-    'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the mic button to speak',
+    'Push-to-talk ready · {count} in range ({full}–{silent} m) · Hold the Hold to talk button to speak',
   'voice.pttStandbyTouchPrivateCount':
-    'Push-to-talk ready · {count} in private zone ({name}) · Hold the mic button to speak',
+    'Push-to-talk ready · {count} in private zone ({name}) · Hold the Hold to talk button to speak',
   'voice.playbackBlocked': 'Click or press a key to enable voice audio.',
   'voice.speaking': 'Speaking',
   'voice.speakingOutOfRange': 'Speaking (out of range)',
@@ -345,7 +346,7 @@ export const MESSAGES_EN_HUD = {
   'voice.mutedSpeakingTitle': 'Your mic is muted',
   'voice.mutedSpeakingToggleDetail': 'Others cannot hear you.',
   'voice.mutedSpeakingPttDetail': 'Hold B to speak.',
-  'voice.mutedSpeakingPttTouchDetail': 'Hold the mic button to speak.',
+  'voice.mutedSpeakingPttTouchDetail': 'Hold the Hold to talk button to speak.',
   'voice.mutedSpeakingUnmuteAction': 'Unmute',
   'voice.mutedSpeakingUnmuteAria': 'Unmute microphone',
   'roster.inVoiceRangeHeading': 'In voice range ({count})',
