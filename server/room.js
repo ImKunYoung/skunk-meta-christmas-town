@@ -4,6 +4,12 @@ import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { sanitizeInvitePayload } from '../shared/invite.js';
 import {
+  clampMeetingTimerDurationMs,
+  computeMeetingTimerRemainingMs,
+  createIdleMeetingTimer,
+  validatePollDraft,
+} from '../shared/meeting.js';
+import {
   canStand,
   findStandableOffset,
   floorAt,
@@ -68,6 +74,10 @@ const NEARBY_LISTENER_VOLUME_OPTS = {
 const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
+const MEETING_POLL_INTERVAL = 400;
+const MEETING_POLL_BURST = 4;
+const MEETING_TIMER_INTERVAL = 400;
+const MEETING_TIMER_BURST = 4;
 const MEETING_SPOT_FLOOR_TOLERANCE = PRIVATE_ZONE_FLOOR_TOLERANCE;
 const EMOTES = new Set(['wave', 'clap', 'cheer', 'heart']);
 const MOVE_INTERVAL = 40;
@@ -521,6 +531,67 @@ export function attachRoom(http, publicOrigin, options = {}) {
     const isCustomRoom = !isAutoOverflowRoom(id);
     const meetingSlides = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, 0]));
     const meetingPresenters = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+    const meetingPolls = Object.fromEntries(MEETING_SPOTS.map((spot) => [spot.id, null]));
+    const meetingTimers = Object.fromEntries(
+      MEETING_SPOTS.map((spot) => [spot.id, createIdleMeetingTimer()]),
+    );
+
+    function serializeMeetingPoll(poll) {
+      if (!poll) return null;
+      const counts = new Array(poll.options.length).fill(0);
+      const votesByPlayer = {};
+      for (const [voterId, optionIndex] of poll.votes.entries()) {
+        if (Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex < counts.length) {
+          counts[optionIndex] += 1;
+          votesByPlayer[voterId] = optionIndex;
+        }
+      }
+      return {
+        id: poll.id,
+        question: poll.question,
+        options: poll.options.map((opt, index) => ({
+          id: opt.id,
+          label: opt.label,
+          votes: counts[index],
+        })),
+        totalVotes: poll.votes.size,
+        votesByPlayer,
+        status: poll.status,
+        createdById: poll.createdById,
+        createdByName: poll.createdByName,
+        createdAt: poll.createdAt,
+        closedAt: poll.closedAt,
+      };
+    }
+
+    function serializeMeetingPolls() {
+      const snapshot = {};
+      for (const spot of MEETING_SPOTS) {
+        snapshot[spot.id] = serializeMeetingPoll(meetingPolls[spot.id]);
+      }
+      return snapshot;
+    }
+
+    function serializeMeetingTimer(timer, nowMs = Date.now()) {
+      const current = timer ?? createIdleMeetingTimer();
+      const remainingMs = computeMeetingTimerRemainingMs(current, nowMs);
+      return {
+        status: current.status,
+        durationMs: current.durationMs,
+        remainingMs,
+        endsAt: current.status === 'running' ? current.endsAt : null,
+        updatedById: current.updatedById ?? null,
+        updatedByName: current.updatedByName ?? '',
+      };
+    }
+
+    function serializeMeetingTimers(nowMs = Date.now()) {
+      const snapshot = {};
+      for (const spot of MEETING_SPOTS) {
+        snapshot[spot.id] = serializeMeetingTimer(meetingTimers[spot.id], nowMs);
+      }
+      return snapshot;
+    }
 
     function serializeMeetingPresenters() {
       const snapshot = {};
@@ -964,6 +1035,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           ping: createTokenBucket(PING_BURST, PING_INTERVAL, now),
           roomSettings: createTokenBucket(ROOM_SETTINGS_BURST, ROOM_SETTINGS_INTERVAL, now),
           meetingSlide: createTokenBucket(MEETING_SLIDE_BURST, MEETING_SLIDE_INTERVAL, now),
+          meetingPoll: createTokenBucket(MEETING_POLL_BURST, MEETING_POLL_INTERVAL, now),
+          meetingTimer: createTokenBucket(MEETING_TIMER_BURST, MEETING_TIMER_INTERVAL, now),
           voice: createTokenBucket(VOICE_BURST, VOICE_FRAME_MS, -Infinity, 0),
         },
         blockedIds,
@@ -978,6 +1051,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       if (isCustomRoom && !hostId) {
         hostId = player.id;
       }
+      const welcomeNow = Date.now();
       send(
         socket,
         JSON.stringify({
@@ -989,6 +1063,9 @@ export function attachRoom(http, publicOrigin, options = {}) {
           history: chatHistory,
           meetingSlides: { ...meetingSlides },
           meetingPresenters: serializeMeetingPresenters(),
+          meetingPolls: serializeMeetingPolls(),
+          meetingTimers: serializeMeetingTimers(welcomeNow),
+          serverNow: welcomeNow,
           roomSettings: getRoomSettingsFor(player.id),
           resumeToken: nextResumeToken,
           resumed,
@@ -1464,11 +1541,218 @@ export function attachRoom(http, publicOrigin, options = {}) {
       });
     }
 
+    function handleMeetingPoll(peer, message) {
+      if (peer.riding) return;
+      const action = message.action;
+      if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
+        return;
+      }
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+
+      const current = meetingPolls[spot.id] ?? null;
+      if (action === 'create') {
+        if (current && current.status === 'open') return;
+        const validated = validatePollDraft({
+          question: message.question,
+          options: message.options,
+        });
+        if (!validated.ok) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        const nextPoll = {
+          id: randomUUID(),
+          question: validated.question,
+          options: validated.options.map((label, index) => ({
+            id: `opt-${index}`,
+            label,
+          })),
+          votes: new Map(),
+          status: 'open',
+          createdById: peer.player.id,
+          createdByName: peer.player.name,
+          createdAt: Date.now(),
+          closedAt: null,
+        };
+        meetingPolls[spot.id] = nextPoll;
+        broadcast({
+          type: 'meeting_poll',
+          action: 'create',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          poll: serializeMeetingPoll(nextPoll),
+        });
+        return;
+      }
+
+      if (action === 'vote') {
+        if (current?.status !== 'open') return;
+        if (
+          message.pollId !== undefined &&
+          (typeof message.pollId !== 'string' || message.pollId !== current.id)
+        ) {
+          return;
+        }
+        const optionIndex = message.optionIndex;
+        if (
+          !Number.isInteger(optionIndex) ||
+          optionIndex < 0 ||
+          optionIndex >= current.options.length
+        ) {
+          return;
+        }
+        if (current.votes.get(peer.player.id) === optionIndex) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        current.votes.set(peer.player.id, optionIndex);
+        broadcast({
+          type: 'meeting_poll',
+          action: 'vote',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          poll: serializeMeetingPoll(current),
+        });
+        return;
+      }
+
+      if (action === 'close') {
+        if (current?.status !== 'open') return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        current.status = 'closed';
+        current.closedAt = Date.now();
+        broadcast({
+          type: 'meeting_poll',
+          action: 'close',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          poll: serializeMeetingPoll(current),
+        });
+        return;
+      }
+
+      if (action === 'clear') {
+        if (!current) return;
+        if (!consumeToken(peer.rateLimits.meetingPoll)) return;
+        meetingPolls[spot.id] = null;
+        broadcast({
+          type: 'meeting_poll',
+          action: 'clear',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          poll: null,
+        });
+      }
+    }
+
+    function handleMeetingTimer(peer, message) {
+      if (peer.riding) return;
+      const action = message.action;
+      if (action !== 'start' && action !== 'pause' && action !== 'reset') return;
+      const spot = resolveNearbyMeetingSpot(peer.player, message.spotId);
+      if (!spot) return;
+
+      const current = meetingTimers[spot.id] ?? createIdleMeetingTimer();
+      const nowMs = Date.now();
+      let requestedDurationMs = null;
+      if (message.durationMs !== undefined) {
+        requestedDurationMs = clampMeetingTimerDurationMs(message.durationMs);
+        if (requestedDurationMs === null) return;
+      }
+
+      if (action === 'start') {
+        const currentRemaining = computeMeetingTimerRemainingMs(current, nowMs);
+        let nextDurationMs = requestedDurationMs ?? current.durationMs;
+        let nextRemainingMs;
+        if (requestedDurationMs !== null) {
+          nextDurationMs = requestedDurationMs;
+          nextRemainingMs = requestedDurationMs;
+        } else if (current.status === 'paused' && currentRemaining > 0) {
+          nextRemainingMs = currentRemaining;
+        } else if (current.status === 'running' && currentRemaining > 0) {
+          return;
+        } else {
+          nextRemainingMs = nextDurationMs;
+        }
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        const nextTimer = {
+          status: 'running',
+          durationMs: nextDurationMs,
+          remainingMs: nextRemainingMs,
+          endsAt: nowMs + nextRemainingMs,
+          updatedById: peer.player.id,
+          updatedByName: peer.player.name,
+        };
+        meetingTimers[spot.id] = nextTimer;
+        broadcast({
+          type: 'meeting_timer',
+          action: 'start',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          timer: serializeMeetingTimer(nextTimer, nowMs),
+          serverNow: nowMs,
+        });
+        return;
+      }
+
+      if (action === 'pause') {
+        if (current.status !== 'running') return;
+        const remainingMs = computeMeetingTimerRemainingMs(current, nowMs);
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        const nextTimer = {
+          status: 'paused',
+          durationMs: current.durationMs,
+          remainingMs,
+          endsAt: null,
+          updatedById: peer.player.id,
+          updatedByName: peer.player.name,
+        };
+        meetingTimers[spot.id] = nextTimer;
+        broadcast({
+          type: 'meeting_timer',
+          action: 'pause',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          timer: serializeMeetingTimer(nextTimer, nowMs),
+          serverNow: nowMs,
+        });
+        return;
+      }
+
+      if (action === 'reset') {
+        const nextDurationMs = requestedDurationMs ?? current.durationMs;
+        if (!consumeToken(peer.rateLimits.meetingTimer)) return;
+        const nextTimer = {
+          status: 'idle',
+          durationMs: nextDurationMs,
+          remainingMs: nextDurationMs,
+          endsAt: null,
+          updatedById: peer.player.id,
+          updatedByName: peer.player.name,
+        };
+        meetingTimers[spot.id] = nextTimer;
+        broadcast({
+          type: 'meeting_timer',
+          action: 'reset',
+          spotId: spot.id,
+          actorId: peer.player.id,
+          actorName: peer.player.name,
+          timer: serializeMeetingTimer(nextTimer, nowMs),
+          serverNow: nowMs,
+        });
+      }
+    }
+
     function handleMessage(socket, peer, message) {
       if (message.type === 'move') move(socket, peer, message);
       if (message.type === 'transit') handleTransit(socket, peer, message);
       if (message.type === 'teleport') handleTeleport(socket, peer, message);
       if (message.type === 'meeting_slide') handleMeetingSlide(peer, message);
+      if (message.type === 'meeting_poll') handleMeetingPoll(peer, message);
+      if (message.type === 'meeting_timer') handleMeetingTimer(peer, message);
       if (message.type === 'mic' && typeof message.enabled === 'boolean') {
         const nextMic = message.enabled;
         const nextSpeaking = nextMic ? peer.player.speaking : false;

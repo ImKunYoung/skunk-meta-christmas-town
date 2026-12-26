@@ -660,6 +660,89 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
         <ul id="meeting-slide-bullets" class="meeting-slide-bullets"></ul>
         <p id="meeting-slide-footer" class="meeting-slide-footer"></p>
       </div>
+      <div class="meeting-tools-bar reflow-row">
+        <button id="meeting-timer-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-timer-body">
+          <span class="meeting-section-toggle-label" data-i18n="meeting.timerLabel">Timer</span>
+          <span id="meeting-timer-display" class="meeting-timer-display">05:00</span>
+          <span id="meeting-timer-status" class="meeting-timer-status" data-state="idle">Ready</span>
+          <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <button id="meeting-poll-toggle" type="button" class="meeting-section-toggle target-min reflow-btn" aria-expanded="false" aria-controls="meeting-poll-body">
+          <span class="meeting-section-toggle-label" data-i18n="meeting.pollLabel">Quick poll</span>
+          <span id="meeting-poll-summary" class="meeting-poll-summary">None</span>
+          <span class="meeting-slide-chevron" aria-hidden="true">⌄</span>
+        </button>
+      </div>
+      <div id="meeting-timer-body" class="meeting-timer-body" role="region" aria-label="Shared meeting timer" data-i18n-aria-label="meeting.timerRegionAria" hidden>
+        <div class="meeting-timer-presets reflow-row" role="group" aria-label="Timer presets" data-i18n-aria-label="meeting.timerPresetsAria">
+          <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="60000" aria-pressed="false" data-i18n="meeting.timerPreset1m">1m</button>
+          <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="180000" aria-pressed="false" data-i18n="meeting.timerPreset3m">3m</button>
+          <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="300000" aria-pressed="true" data-i18n="meeting.timerPreset5m">5m</button>
+          <button type="button" class="meeting-timer-preset-btn target-min reflow-btn" data-timer-preset-ms="600000" aria-pressed="false" data-i18n="meeting.timerPreset10m">10m</button>
+          <div class="meeting-timer-custom">
+            <label for="meeting-timer-custom-min" class="meeting-timer-custom-field">
+              <span data-i18n="meeting.timerCustomMinLabel">Min</span>
+              <input id="meeting-timer-custom-min" class="meeting-timer-input" type="number" min="0" max="60" step="1" value="5" inputmode="numeric" />
+            </label>
+            <label for="meeting-timer-custom-sec" class="meeting-timer-custom-field">
+              <span data-i18n="meeting.timerCustomSecLabel">Sec</span>
+              <input id="meeting-timer-custom-sec" class="meeting-timer-input" type="number" min="0" max="59" step="5" value="0" inputmode="numeric" />
+            </label>
+          </div>
+        </div>
+        <div class="meeting-timer-actions reflow-row">
+          <button id="meeting-timer-start" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.timerStart">Start</button>
+          <button id="meeting-timer-pause" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.timerPause" disabled>Pause</button>
+          <button id="meeting-timer-reset" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.timerReset">Reset</button>
+        </div>
+      </div>
+      <div id="meeting-poll-body" class="meeting-poll-body" role="region" aria-label="Meeting quick poll" data-i18n-aria-label="meeting.pollRegionAria" hidden>
+        <div id="meeting-poll-active" class="meeting-poll-active" hidden>
+          <div class="meeting-poll-header reflow-row">
+            <h3 id="meeting-poll-question" class="meeting-poll-question"></h3>
+            <span id="meeting-poll-status-badge" class="meeting-poll-status-badge"></span>
+          </div>
+          <p id="meeting-poll-meta" class="meeting-poll-meta"></p>
+          <div id="meeting-poll-options" class="meeting-poll-options" role="group" aria-label="Poll choices" data-i18n-aria-label="meeting.pollOptionsAria"></div>
+          <div class="meeting-poll-manage reflow-row">
+            <button id="meeting-poll-close" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClose">Close poll</button>
+            <button id="meeting-poll-new" type="button" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.pollNew" hidden>New poll</button>
+            <button id="meeting-poll-clear" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollClear">Clear</button>
+          </div>
+        </div>
+        <form id="meeting-poll-form" class="meeting-poll-form" novalidate>
+          <label for="meeting-poll-question-input" class="meeting-poll-field">
+            <span class="meeting-poll-field-label" data-i18n="meeting.pollQuestionLabel">Question</span>
+            <input id="meeting-poll-question-input" class="meeting-poll-input" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Which cafe spot next?" data-i18n-placeholder="meeting.pollQuestionPlaceholder" />
+          </label>
+          <div id="meeting-poll-option-inputs" class="meeting-poll-option-inputs">
+            <div class="meeting-poll-option-row" data-option-slot="0">
+              <label for="meeting-poll-option-0" class="sr-only">Option 1</label>
+              <input id="meeting-poll-option-0" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 1" />
+            </div>
+            <div class="meeting-poll-option-row" data-option-slot="1">
+              <label for="meeting-poll-option-1" class="sr-only">Option 2</label>
+              <input id="meeting-poll-option-1" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 2" />
+            </div>
+            <div class="meeting-poll-option-row" data-option-slot="2" hidden>
+              <label for="meeting-poll-option-2" class="sr-only">Option 3</label>
+              <input id="meeting-poll-option-2" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 3" />
+              <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="2" aria-label="Remove option 3" data-i18n-aria-label="meeting.pollRemoveOption3">×</button>
+            </div>
+            <div class="meeting-poll-option-row" data-option-slot="3" hidden>
+              <label for="meeting-poll-option-3" class="sr-only">Option 4</label>
+              <input id="meeting-poll-option-3" class="meeting-poll-input" type="text" maxlength="60" autocomplete="off" placeholder="Choice 4" />
+              <button type="button" class="meeting-poll-remove-btn target-min reflow-btn" data-remove-option="3" aria-label="Remove option 4" data-i18n-aria-label="meeting.pollRemoveOption4">×</button>
+            </div>
+          </div>
+          <p id="meeting-poll-error" class="meeting-poll-error" hidden></p>
+          <div class="meeting-poll-form-actions reflow-row">
+            <button id="meeting-poll-add-option" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollAddOption">+ Add option</button>
+            <button id="meeting-poll-cancel" type="button" class="meeting-tool-btn target-min reflow-btn" data-i18n="meeting.pollCancel" hidden>Cancel</button>
+            <button id="meeting-poll-submit" type="submit" class="meeting-tool-btn meeting-tool-btn-primary target-min reflow-btn" data-i18n="meeting.pollLaunch">Launch poll</button>
+          </div>
+        </form>
+      </div>
     </div>
     <div id="wayfinding-pill" class="wayfinding-pill plaque reflow-row" role="region" aria-label="Active waypoint status" data-i18n-aria-label="wayfinding.regionAria" hidden>
       <span class="wayfinding-dot" aria-hidden="true"></span>

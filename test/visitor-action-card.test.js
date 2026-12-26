@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createCharacter, createCharacterSystem, SIT_BODY_DROP } from '../src/character.js';
@@ -338,4 +339,60 @@ test('visitorCard localization keys exist in EN and KO HUD catalogs without leak
     assert.ok(!HANGUL.test(MESSAGES_EN_HUD[key]), `Hangul leaked in EN key ${key}`);
     assert.ok(HANGUL.test(MESSAGES_KO_HUD[key]), `Expected Hangul in KO key ${key}`);
   }
+});
+
+test('hud-session registers visitor-action-card in overlayManager without manual Escape or pointerdown dismissal', () => {
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.register\('visitor-action-card',\s*\{[\s\S]*?triggerSelector:\s*'button\.avatar-name\[data-visitor-id\]'[\s\S]*?pausesWorldRender:\s*false[\s\S]*?syncGroundRing\(\{\s*hover:\s*null\s*\}\)/,
+    'expected visitor-action-card overlay registration with nameplate triggerSelector, pausesWorldRender: false, and hover ring clearing',
+  );
+  assert.match(
+    hudSessionSrc,
+    /visitorCardOverlay\.element\s*=\s*visitorCard\.item;/,
+    'expected visitorCardOverlay.element to bind to visitorCard.item',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function openVisitorCard\([\s\S]*?return overlayManager\.open\('visitor-action-card',/,
+    'expected openVisitorCard to route through overlayManager.open',
+  );
+  assert.match(
+    hudSessionSrc,
+    /function closeVisitorCard\([\s\S]*?return overlayManager\.close\('visitor-action-card',/,
+    'expected closeVisitorCard to route through overlayManager.close',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /if\s*\(event\.key\s*===\s*'Escape'\s*&&\s*isVisitorCardOpen\(\)\)/,
+    'expected manual visitor card Escape branch to be removed so overlayManager.handleEscape owns Escape priority',
+  );
+  assert.doesNotMatch(
+    hudSessionSrc,
+    /closedVisitorCardIdOnPointerDown/,
+    'expected manual visitor card outside-pointer dismissal state to be removed',
+  );
+});
+
+test('hud-shell.css upgrades .visitor-card-close to var(--touch-min) on coarse pointers while keeping desktop fine-pointer sizing', () => {
+  const hudShellCss = readFileSync(new URL('../src/hud-shell.css', import.meta.url), 'utf8');
+  const coarseBlocks = [
+    ...hudShellCss.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?)\n\}/g),
+  ]
+    .map((m) => m[1])
+    .join('\n');
+  const coarseCloseRule = coarseBlocks.match(/\.visitor-card-close\s*\{([^}]+)\}/);
+  assert.ok(coarseCloseRule, 'expected .visitor-card-close rule inside @media (pointer: coarse)');
+  assert.match(coarseCloseRule[1], /min-width:\s*var\(--touch-min\)\s*;/);
+  assert.match(coarseCloseRule[1], /min-height:\s*var\(--touch-min\)\s*;/);
+
+  const baseCss = hudShellCss.replace(/@media\s+[^{]+\{[\s\S]*?\n\}/g, '');
+  const baseCloseRule = baseCss.match(/(?:^|\n)\.visitor-card-close\s*\{([^}]+)\}/);
+  assert.ok(baseCloseRule, 'expected base .visitor-card-close rule');
+  assert.doesNotMatch(
+    baseCloseRule[1],
+    /--touch-min/,
+    'expected desktop fine-pointer .visitor-card-close to stay at 24x24px via .target-min',
+  );
 });
