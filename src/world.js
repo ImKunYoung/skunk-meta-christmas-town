@@ -25,9 +25,11 @@ import {
   stepCameraZoom,
 } from './camera-settings.js';
 import { createCharacter, createCharacterSystem } from './character.js';
+import { readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
 import { createSingleFlightLoader } from './lazy-loader.js';
+import { beginNameplateFrame, flushNameplateFrame } from './nameplate.js';
 import { createNpcSystem } from './npcs.js';
 import {
   createAdditivePoints,
@@ -1814,6 +1816,9 @@ export function createWorld(canvas, names, initialGraphics) {
     getGraphicsQuality() {
       return { ...graphics };
     },
+    getRendererInfo() {
+      return readWebglRendererInfo(renderer.getContext?.());
+    },
     setGraphicsQuality(next = {}) {
       const nextPreset = next.preset !== undefined ? next.preset : graphics.preset;
       const nextBloom =
@@ -2386,41 +2391,46 @@ export function createWorld(canvas, names, initialGraphics) {
       fireworks.update(ambientDt);
       fountainSparkles?.update(ambientTime);
       fireflies.update(ambientTime);
-      npcSystem?.update(ambientTime, ambientDt, camera, width, height);
-      const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
-      if (localAvatar) {
-        if (player) {
-          localAvatarUpdate.x = player.x;
-          localAvatarUpdate.north = player.north;
-          localAvatarUpdate.floor = player.floor;
-          localAvatarUpdate.angle = player.angle;
-          localAvatarUpdate.sitting = sitting;
-          localAvatar.update(localAvatarUpdate);
+      beginNameplateFrame();
+      try {
+        npcSystem?.update(ambientTime, ambientDt, camera, width, height);
+        const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
+        if (localAvatar) {
+          if (player) {
+            localAvatarUpdate.x = player.x;
+            localAvatarUpdate.north = player.north;
+            localAvatarUpdate.floor = player.floor;
+            localAvatarUpdate.angle = player.angle;
+            localAvatarUpdate.sitting = sitting;
+            localAvatar.update(localAvatarUpdate);
+          }
+          localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
+          localAvatar.animate(camera, width, height, dt, reducedMotion);
         }
-        localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
-        localAvatar.animate(camera, width, height, dt, reducedMotion);
+        const haloVisible = shouldShowVoiceRangeHalo({
+          micState: voiceRangeState.micState,
+          photoMode: voiceRangeState.photoMode,
+          hasPlayer: Boolean(player),
+        });
+        if (haloVisible) ensureVoiceRangeHalo();
+        voiceRangeHalo?.update({
+          player,
+          visible: haloVisible,
+          standby: voiceRangeState.micState === 'standby',
+          ambientTime,
+          reducedMotion,
+          privateZone: voiceRangeState.privateZone,
+        });
+        groundRing?.update({
+          ...(player && !groundRingPhotoMode ? groundRingState : null),
+          cameraPosition: camera.position,
+          ambientTime,
+          reducedMotion: groundRingState.reducedMotion || ambientDt === 0,
+        });
+        actors.animate(camera, width, height, dt, reducedMotion);
+      } finally {
+        flushNameplateFrame();
       }
-      const haloVisible = shouldShowVoiceRangeHalo({
-        micState: voiceRangeState.micState,
-        photoMode: voiceRangeState.photoMode,
-        hasPlayer: Boolean(player),
-      });
-      if (haloVisible) ensureVoiceRangeHalo();
-      voiceRangeHalo?.update({
-        player,
-        visible: haloVisible,
-        standby: voiceRangeState.micState === 'standby',
-        ambientTime,
-        reducedMotion,
-        privateZone: voiceRangeState.privateZone,
-      });
-      groundRing?.update({
-        ...(player && !groundRingPhotoMode ? groundRingState : null),
-        cameraPosition: camera.position,
-        ambientTime,
-        reducedMotion: groundRingState.reducedMotion || ambientDt === 0,
-      });
-      actors.animate(camera, width, height, dt, reducedMotion);
       renderer.info.reset();
       renderScene(dt);
     },

@@ -4587,3 +4587,129 @@ test('room echoes JSON ping timestamps with pong and enforces ping rate limit', 
 
   client.wire.terminate();
 });
+
+test('pre-encoded room and nearby broadcasts arrive as UTF-8 text frames while voice stays binary', async (t) => {
+  const { origin } = await start(t);
+  const senderName = 'Marisol 🎄 한';
+  const observerName = 'Café 🎶 별';
+  const sender = await connect(origin, senderName);
+  const observer = await connect(origin, observerName);
+  const third = await connect(origin, 'Tercero');
+
+  // Record the raw WebSocket `binary` flag for every frame received by observer and sender.
+  const observerFrames = [];
+  observer.wire.on('message', (data, binary) => {
+    observerFrames.push({
+      binary,
+      packet: binary ? null : JSON.parse(data.toString('utf8')),
+    });
+  });
+  const senderFrames = [];
+  sender.wire.on('message', (data, binary) => {
+    senderFrames.push({
+      binary,
+      packet: binary ? null : JSON.parse(data.toString('utf8')),
+    });
+  });
+
+  // 1. Batched moves broadcast (flushMoves)
+  const baseX = sender.welcome.self.x;
+  const baseNorth = sender.welcome.self.north;
+  sender.send({ type: 'move', x: baseX + 0.25, north: baseNorth + 0.15, angle: 0.75 });
+  const moved = await observer.takeMove(sender.welcome.self.id);
+  assert.equal(moved.id, sender.welcome.self.id);
+  assert.equal(moved.x, baseX + 0.25);
+  assert.equal(moved.north, baseNorth + 0.15);
+
+  const movesFrame = observerFrames.find((f) => f.packet?.type === 'moves');
+  assert.ok(movesFrame, 'expected a moves frame on observer');
+  assert.equal(movesFrame.binary, false, 'moves broadcast must be a text frame');
+
+  // 2. Room-wide chat broadcast (broadcast) with multi-byte emoji and non-ASCII UTF-8
+  const roomText = '¡Feliz Navidad! 🎅🎄✨ 안녕하세요 — café naïve 日本語';
+  sender.send({ type: 'chat', text: roomText, scope: 'room' });
+  const roomChatSelf = await sender.take('chat');
+  const roomChatObserver = await observer.take('chat');
+  const roomChatThird = await third.take('chat');
+  assert.equal(roomChatSelf.text, roomText);
+  assert.equal(roomChatObserver.text, roomText);
+  assert.equal(roomChatObserver.name, senderName);
+  assert.equal(roomChatThird.text, roomText);
+
+  const roomChatFrame = observerFrames.find(
+    (f) => f.packet?.type === 'chat' && f.packet?.text === roomText,
+  );
+  assert.ok(roomChatFrame, 'expected room chat frame on observer');
+  assert.equal(roomChatFrame.binary, false, 'room chat broadcast must be a text frame');
+
+  // 3. Nearby chat broadcast (pre-encoded buffer sent to sender + nearby listeners)
+  const nearbyText = 'Pssst 🕯️ 근처 이야기 — résumé 🚀';
+  observer.send({ type: 'chat', text: nearbyText, scope: 'nearby' });
+  const nearbyChatSender = await sender.take('chat');
+  const nearbyChatSelf = await observer.take('chat');
+  assert.equal(nearbyChatSender.text, nearbyText);
+  assert.equal(nearbyChatSender.name, observerName);
+  assert.equal(nearbyChatSender.scope, 'nearby');
+  assert.equal(nearbyChatSelf.text, nearbyText);
+
+  const nearbyChatFrame = senderFrames.find(
+    (f) => f.packet?.type === 'chat' && f.packet?.text === nearbyText,
+  );
+  assert.ok(nearbyChatFrame, 'expected nearby chat frame on sender');
+  assert.equal(nearbyChatFrame.binary, false, 'nearby chat broadcast must be a text frame');
+
+  // 4. Room typing and nearby typing broadcasts
+  sender.send({ type: 'typing', typing: true, scope: 'room' });
+  const roomTyping = await observer.take('typing');
+  assert.equal(roomTyping.id, sender.welcome.self.id);
+  assert.equal(roomTyping.name, senderName);
+  assert.equal(roomTyping.typing, true);
+  assert.equal(roomTyping.scope, undefined);
+
+  const roomTypingFrame = observerFrames.find(
+    (f) => f.packet?.type === 'typing' && f.packet?.scope === undefined,
+  );
+  assert.ok(roomTypingFrame, 'expected room typing frame on observer');
+  assert.equal(roomTypingFrame.binary, false, 'room typing broadcast must be a text frame');
+
+  observer.send({ type: 'typing', typing: true, scope: 'nearby' });
+  const nearbyTyping = await sender.take('typing');
+  assert.equal(nearbyTyping.id, observer.welcome.self.id);
+  assert.equal(nearbyTyping.name, observerName);
+  assert.equal(nearbyTyping.typing, true);
+  assert.equal(nearbyTyping.scope, 'nearby');
+
+  const nearbyTypingFrame = senderFrames.find(
+    (f) => f.packet?.type === 'typing' && f.packet?.scope === 'nearby',
+  );
+  assert.ok(nearbyTypingFrame, 'expected nearby typing frame on sender');
+  assert.equal(nearbyTypingFrame.binary, false, 'nearby typing broadcast must be a text frame');
+
+  // Ensure zero unexpected binary frames were delivered for any of the JSON broadcasts above.
+  assert.equal(
+    observerFrames.filter((f) => f.binary).length,
+    0,
+    'observer must receive zero binary frames for JSON broadcasts',
+  );
+  assert.equal(
+    senderFrames.filter((f) => f.binary).length,
+    0,
+    'sender must receive zero binary frames for JSON broadcasts',
+  );
+
+  // 5. Voice relay frames must still arrive as binary frames (binary === true)
+  sender.send({ type: 'mic', enabled: true });
+  await observer.take('voice');
+  const voicePayload = Buffer.alloc(VOICE_SAMPLES, 0x5a);
+  sender.wire.send(voicePayload);
+  sender.send({ type: 'move', x: baseX + 0.3, north: baseNorth + 0.15, angle: 0.8 });
+  await observer.takeMove(sender.welcome.self.id);
+  assert.ok(
+    observerFrames.some((f) => f.binary === true),
+    'voice relay must continue delivering binary frames',
+  );
+
+  for (const client of [sender, observer, third]) {
+    client.wire.terminate();
+  }
+});

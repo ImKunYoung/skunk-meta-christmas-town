@@ -220,20 +220,18 @@ export function createVoice(
   const peerGains = new Map();
   const peerGainNodes = new Map();
 
-  if (
-    typeof onPermissionChange === 'function' &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.permissions?.query === 'function'
-  ) {
+  if (typeof navigator !== 'undefined' && typeof navigator.permissions?.query === 'function') {
     try {
       Promise.resolve(navigator.permissions.query({ name: 'microphone' }))
         .then((status) => {
           if (closed || !status) return;
           permissionStatus = status;
-          permissionStatus.onchange = () => {
-            if (closed) return;
-            onPermissionChange(status.state);
-          };
+          if (typeof onPermissionChange === 'function') {
+            permissionStatus.onchange = () => {
+              if (closed) return;
+              onPermissionChange(status.state);
+            };
+          }
         })
         .catch(() => {});
     } catch {
@@ -1103,6 +1101,9 @@ export function createVoice(
   }
 
   return {
+    get permissionState() {
+      return permissionStatus?.state ?? 'unknown';
+    },
     get muted() {
       return muted;
     },

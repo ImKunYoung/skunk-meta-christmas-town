@@ -96,6 +96,11 @@ export const MESSAGES_KO_STARTUP = {
   'voice.permissionRestored': '마이크 권한이 복원되었습니다. 말하려면 마이크 버튼을 누르세요.',
   'arrival.loadingProgressAria': '도시 로딩 진행률',
   'arrival.retryLoad': '다시 시도',
+  'arrival.copyDiagnostics': '진단 정보 복사',
+  'arrival.diagnosticsCopied': '진단 정보를 클립보드에 복사했습니다.',
+  'arrival.diagnosticsCopyFailed': '진단 정보를 자동으로 복사하지 못했습니다.',
+  'status.webglGuide':
+    '브라우저 설정에서 하드웨어 가속을 켜거나 그래픽 드라이버를 업데이트한 뒤 WebGL 2 지원 브라우저에서 새로고침해 주세요.',
   'status.decodeError': '도시 모델을 해독할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',
   'status.networkError':
     '네트워크에서 도시를 다운로드할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { MESSAGES } from '../src/i18n.js';
+import { positionNameplate } from '../src/nameplate.js';
 import {
   applyVoiceDataset,
   createVoiceIcon,
@@ -9,6 +10,7 @@ import {
   SVG_NS,
   syncVoiceBadgeA11y,
 } from '../src/voice-badge.js';
+import { withMockDom } from './helpers/mock-dom.js';
 
 function makeMockElement(tag = 'span') {
   const attrs = new Map();
@@ -263,4 +265,82 @@ test('syncVoiceBadgeA11y performs zero attribute writes on repeated identical ca
   attrWrites = 0;
   syncVoiceBadgeA11y(badge, { mic: false, speaking: false, muted: false }, koLabels);
   assert.equal(attrWrites, 0);
+});
+
+test('applyVoiceDataset does not invalidate nameplate size cache across speaking toggles when mic is active and unmuted', () => {
+  withMockDom({ offsetWidth: 120, offsetHeight: 24 }, (dom) => {
+    const label = document.createElement('span');
+
+    // Activate mic and measure initial cached dimensions
+    applyVoiceDataset(label, { mic: true, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2);
+    assert.equal(label.style.transform, 'translate3d(68px,360px,0) translate(-50%,-100%)');
+
+    // 200 speaking start/stop transitions while mic=true and muted=false -> 0 layout reads & 0 forced reflows
+    dom.resetLayoutMetrics();
+    for (let i = 0; i < 200; i++) {
+      applyVoiceDataset(label, { mic: true, speaking: i % 2 === 0, muted: false });
+      positionNameplate(label, { x: -0.99 + (i % 5) * 0.01, y: 0, z: 0 }, 1280, 720);
+    }
+    assert.equal(
+      dom.getLayoutReads(),
+      0,
+      'speaking toggles while mic is active must trigger 0 offset reads',
+    );
+    assert.equal(
+      dom.getForcedReflows(),
+      0,
+      'speaking toggles while mic is active must trigger 0 forced reflows',
+    );
+
+    // Muting while mic is already active keeps the 14px icon slot -> 0 invalidations
+    dom.resetLayoutMetrics();
+    applyVoiceDataset(label, { mic: true, speaking: false, muted: true });
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 0);
+    assert.equal(dom.getForcedReflows(), 0);
+  });
+});
+
+test('applyVoiceDataset invalidates nameplate size cache when the 14px voice icon slot appears or disappears', () => {
+  withMockDom({ offsetWidth: 100, offsetHeight: 24 }, (dom) => {
+    const label = document.createElement('span');
+
+    // Idle (no icon slot): measure 100px -> minX = 8 + 50 = 58
+    applyVoiceDataset(label, { mic: false, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2);
+    assert.equal(label.style.transform, 'translate3d(58px,360px,0) translate(-50%,-100%)');
+
+    // Enabling mic (slot false -> true) invalidates cache and updates edge clamping for 140px width
+    label.offsetWidth = 140;
+    applyVoiceDataset(label, { mic: true, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2, 'mic false -> true must invalidate and re-measure');
+    assert.equal(label.style.transform, 'translate3d(78px,360px,0) translate(-50%,-100%)');
+
+    // Disabling mic (slot true -> false) invalidates cache and updates edge clamping back to 100px
+    label.offsetWidth = 100;
+    applyVoiceDataset(label, { mic: false, speaking: false, muted: false });
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(dom.getLayoutReads(), 2, 'mic true -> false must invalidate and re-measure');
+    assert.equal(label.style.transform, 'translate3d(58px,360px,0) translate(-50%,-100%)');
+
+    // Muting while mic is false (slot false -> true) also invalidates cache and updates clamping
+    label.offsetWidth = 140;
+    applyVoiceDataset(label, { mic: false, speaking: false, muted: true });
+    dom.resetLayoutMetrics();
+    positionNameplate(label, { x: -0.99, y: 0, z: 0 }, 1280, 720);
+    assert.equal(
+      dom.getLayoutReads(),
+      2,
+      'muted false -> true while mic is false must invalidate and re-measure',
+    );
+    assert.equal(label.style.transform, 'translate3d(78px,360px,0) translate(-50%,-100%)');
+  });
 });

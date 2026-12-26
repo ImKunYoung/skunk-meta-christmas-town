@@ -29,6 +29,7 @@ import {
 } from '../shared/presence.js';
 import { isOverflowRoomId } from '../shared/rooms.js';
 import { FULL_VOLUME_METRES, resolvePrivateVoiceZone, SILENT_METRES } from '../shared/voice.js';
+import { formatToastAnnouncement } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
 import { createBackgroundAlertController } from './background-alerts.js';
 import {
@@ -61,8 +62,14 @@ import {
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
+import { formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
-import { getFocusableWithin, reconcileChildren, wireFocusTrap } from './focus.js';
+import {
+  getFocusableWithin,
+  reconcileChildren,
+  restoreFocusBeforeHide,
+  wireFocusTrap,
+} from './focus.js';
 import { saveGraphicsSettings } from './graphics.js';
 import {
   applyVoiceStateUpdate,
@@ -988,6 +995,9 @@ export function createHudSession(bridge) {
   let marketSamples = 0;
   let toastTimer;
   let mutedSpeechToastActive = false;
+  let interactiveToastActive = false;
+  let toastReturnFocus = null;
+  let toastTitleText = '';
   let sessionName = '';
   let resumeToken = null;
 
@@ -2257,12 +2267,59 @@ export function createHudSession(bridge) {
     await capturePhotoNow(mode);
   }
 
-  function dismissToast() {
+  function isTrackableToastReturnFocus(el) {
+    return (
+      el instanceof HTMLElement &&
+      el !== document.body &&
+      el !== document.documentElement &&
+      el !== eventToast &&
+      !eventToast.contains(el)
+    );
+  }
+
+  eventToast.addEventListener('focusin', (event) => {
+    if (isTrackableToastReturnFocus(event.relatedTarget)) {
+      toastReturnFocus = event.relatedTarget;
+    }
+  });
+
+  function hasActiveInteractiveToast() {
+    return interactiveToastActive && !eventToast.hidden;
+  }
+
+  function restoreToastFocus({ returnToWorld = false } = {}) {
+    return restoreFocusBeforeHide(eventToast, {
+      doc: document,
+      candidates: returnToWorld ? [] : [toastReturnFocus],
+      fallback: focusWorld,
+    });
+  }
+
+  function refreshInteractiveToastLocale() {
+    if (!hasActiveInteractiveToast()) return;
+    eventToast.setAttribute('aria-label', t('toast.regionAria'));
+    const dismissBtn = eventToast.querySelector('.event-toast-dismiss');
+    if (dismissBtn) {
+      dismissBtn.textContent = t('toast.dismiss');
+      dismissBtn.setAttribute('aria-label', t('toast.dismissAria', { title: toastTitleText }));
+    }
+  }
+
+  function dismissToast({ restoreFocus = true, returnToWorld = false } = {}) {
     clearTimeout(toastTimer);
     toastTimer = undefined;
+    if (restoreFocus && !eventToast.hidden) {
+      restoreToastFocus({ returnToWorld });
+    }
     mutedSpeechToastActive = false;
+    interactiveToastActive = false;
+    toastReturnFocus = null;
+    toastTitleText = '';
     eventToast.hidden = true;
     eventToast.classList.remove('has-action');
+    eventToast.removeAttribute('role');
+    eventToast.removeAttribute('aria-label');
+    eventToast.replaceChildren();
   }
 
   function showToast(
@@ -2277,9 +2334,22 @@ export function createHudSession(bridge) {
       announce = true,
     } = {},
   ) {
-    mutedSpeechToastActive = false;
-    eventToast.replaceChildren();
     const hasAction = Boolean(actionLabel && typeof onAction === 'function');
+    if (!hasAction && hasActiveInteractiveToast()) {
+      if (announce) {
+        announcer.announcePolite(formatToastAnnouncement({ title, detail }));
+      }
+      return false;
+    }
+    if (!eventToast.hidden && eventToast.contains(document.activeElement)) {
+      restoreToastFocus();
+    }
+    clearTimeout(toastTimer);
+    toastTimer = undefined;
+    mutedSpeechToastActive = false;
+    interactiveToastActive = hasAction;
+    toastTitleText = hasAction ? String(title ?? '') : '';
+    eventToast.replaceChildren();
     eventToast.classList.toggle('has-action', hasAction);
     const strong = document.createElement('strong');
     if (iconId) {
@@ -2292,12 +2362,19 @@ export function createHudSession(bridge) {
       detailNodes.push(' — ', ...buildLangNodes(segmentText(detail)));
     }
     if (hasAction) {
+      eventToast.setAttribute('role', 'region');
+      eventToast.setAttribute('aria-label', t('toast.regionAria'));
+      if (!toastReturnFocus && isTrackableToastReturnFocus(document.activeElement)) {
+        toastReturnFocus = document.activeElement;
+      }
       const copy = document.createElement('span');
       copy.className = 'event-toast-copy';
       if (iconId) {
         copy.append(createVoiceIcon(iconId, 'event-toast-icon'));
       }
       copy.append(strong, ...detailNodes);
+      const actions = document.createElement('div');
+      actions.className = 'event-toast-actions';
       const actionBtn = document.createElement('button');
       actionBtn.type = 'button';
       actionBtn.className = 'event-toast-action';
@@ -2307,26 +2384,52 @@ export function createHudSession(bridge) {
       }
       actionBtn.addEventListener('click', (event) => {
         event.stopPropagation();
-        dismissToast();
+        dismissToast({ returnToWorld: true });
         onAction();
       });
-      eventToast.append(copy, actionBtn);
-    } else if (iconId) {
-      const copy = document.createElement('span');
-      copy.className = 'event-toast-copy';
-      copy.append(createVoiceIcon(iconId, 'event-toast-icon'), strong, ...detailNodes);
-      eventToast.append(copy);
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'event-toast-dismiss';
+      dismissBtn.textContent = t('toast.dismiss');
+      dismissBtn.setAttribute('aria-label', t('toast.dismissAria', { title: toastTitleText }));
+      dismissBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        dismissToast();
+      });
+      actions.append(actionBtn, dismissBtn);
+      eventToast.append(copy, actions);
     } else {
-      eventToast.append(strong, ...detailNodes);
+      eventToast.removeAttribute('role');
+      eventToast.removeAttribute('aria-label');
+      toastReturnFocus = null;
+      if (iconId) {
+        const copy = document.createElement('span');
+        copy.className = 'event-toast-copy';
+        copy.append(createVoiceIcon(iconId, 'event-toast-icon'), strong, ...detailNodes);
+        eventToast.append(copy);
+      } else {
+        eventToast.append(strong, ...detailNodes);
+      }
     }
     eventToast.hidden = false;
     if (announce) {
-      announcer.announcePolite(detail ? `${title} — ${detail}` : title);
+      announcer.announcePolite(
+        formatToastAnnouncement({
+          title,
+          detail,
+          actionLabel: hasAction ? actionLabel : null,
+          actionAriaLabel: hasAction ? actionAriaLabel : null,
+          dismissLabel: hasAction ? t('toast.dismiss') : null,
+          t,
+        }),
+      );
     }
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      dismissToast();
-    }, durationMs);
+    if (!hasAction) {
+      toastTimer = setTimeout(() => {
+        dismissToast();
+      }, durationMs);
+    }
+    return true;
   }
 
   function triggerMeetingSlideAction(spotId, action) {
@@ -2357,11 +2460,11 @@ export function createHudSession(bridge) {
     const detailKey = coarsePointer.matches
       ? 'voice.mutedSpeakingPttTouchDetail'
       : 'voice.mutedSpeakingPttDetail';
-    showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
+    const shown = showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
       iconId: 'icon-mic-muted',
       durationMs: 5200,
     });
-    mutedSpeechToastActive = true;
+    mutedSpeechToastActive = shown;
   }
 
   function setTransitEta(text) {
@@ -3365,6 +3468,38 @@ export function createHudSession(bridge) {
           isOpen: isControlsHelpOpen,
           onClose: (reason) => overlayManager.close('controls-help', { reason }),
           wireFocusTrap,
+          announcer,
+          t,
+          getDiagnostics: () => {
+            const graphics = getGraphicsSettings();
+            const rendererInfo = world?.getRendererInfo?.() ?? {
+              webgl2: false,
+              renderer: 'unknown',
+            };
+            const bannerPayload = connectionBannerController.isHidden()
+              ? null
+              : connectionBannerController.getPayload();
+            let connectionState = 'disconnected';
+            if (bannerPayload?.state) {
+              connectionState = bannerPayload.state;
+            } else if (socket?.readyState === WebSocket.OPEN) {
+              connectionState = 'connected';
+            } else if (socket?.readyState === WebSocket.CONNECTING) {
+              connectionState = 'connecting';
+            }
+            return {
+              roomId: getActiveRoomId() || 'main',
+              connectionState,
+              voiceStatus: micState,
+              micPermission: getVoice()?.permissionState ?? 'unknown',
+              graphicsTier: graphics?.preset ?? 'unknown',
+              bloom: Boolean(graphics?.bloom),
+              webgl2: rendererInfo.webgl2,
+              renderer: rendererInfo.renderer,
+              viewport: formatViewportString(window),
+              locale: getLocale(),
+            };
+          },
         });
         controlsHelpOverlay.element = controlsHelp.modal;
         if (getLocale() !== 'en') {
@@ -6209,7 +6344,7 @@ export function createHudSession(bridge) {
     invalidateMentionNamesCache();
     resetSessionState();
     eventCooldowns.clear();
-    dismissToast();
+    dismissToast({ restoreFocus: false });
     clearTimeout(rosterRefreshTimer);
     rosterRefreshTimer = null;
     lastRosterRefresh = 0;
@@ -7283,6 +7418,17 @@ export function createHudSession(bridge) {
     }
     if (
       event.key === 'Escape' &&
+      hasActiveInteractiveToast() &&
+      !overlayManager.hasOpenOverlay() &&
+      !isControlsHelpOpen() &&
+      !isEditableTarget(event.target)
+    ) {
+      event.preventDefault();
+      dismissToast();
+      return true;
+    }
+    if (
+      event.key === 'Escape' &&
       clickToMove?.isActive() &&
       !overlayManager.hasOpenOverlay() &&
       !isControlsHelpOpen() &&
@@ -8256,7 +8402,9 @@ export function createHudSession(bridge) {
       syncOpenVisitorCard();
     }
     refreshHudLocationLocale();
+    refreshInteractiveToastLocale();
     districtMap?.refreshLocale?.();
+    controlsHelp?.refreshDiagnostics?.();
     updateHudRoomBadge();
     onboardingChecklist.refreshLocale();
   }
