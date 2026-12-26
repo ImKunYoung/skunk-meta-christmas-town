@@ -10,13 +10,6 @@ import {
 export const DEFAULT_PRIVATE_VOICE_ZONES = getPrivateVoiceZones(spots);
 export const DEFAULT_SPOTLIGHT_VOICE_ZONES = getSpotlightVoiceZones(spots);
 
-export {
-  shouldShowVoiceRangeHalo,
-  VOICE_HALO_FLOOR_OFFSET,
-  VOICE_HALO_INNER_RADIUS,
-  VOICE_HALO_OUTER_RADIUS,
-} from './voice-halo-config.js';
-
 export function computePeerVoiceRange(
   self,
   peer,

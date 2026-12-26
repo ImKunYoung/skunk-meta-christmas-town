@@ -3,25 +3,29 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PerspectiveCamera, Scene } from 'three';
 import { createNavigation } from '../shared/navigation-core.js';
-import { createCharacter } from '../src/character.js';
-import { createHudOverlayManager } from '../src/hud-controls.js';
 import {
   clampPhotoFov,
-  clampPhotoZoom,
-  copyOrDownloadPhotoBlob,
-  createPhotoCountdown,
-  formatPhotoFilename,
-  formatPhotoZoom,
-  fovToPhotoZoom,
   PHOTO_FOV_DEFAULT,
   PHOTO_FOV_MAX,
   PHOTO_FOV_MIN,
+} from '../src/camera-settings.js';
+import { createCharacter } from '../src/character.js';
+import { createHudOverlayManager } from '../src/hud-controls.js';
+import {
+  copyOrDownloadPhotoBlob,
+  createPhotoCountdown,
+  formatPhotoFilename,
+} from '../src/photo.js';
+import {
+  clampPhotoZoom,
+  formatPhotoZoom,
+  fovToPhotoZoom,
   PHOTO_ZOOM_DEFAULT,
   PHOTO_ZOOM_MAX,
   PHOTO_ZOOM_MIN,
   PHOTO_ZOOM_STEP,
   photoZoomToFov,
-} from '../src/photo.js';
+} from '../src/photo-zoom.js';
 import { withMockDom } from './helpers/mock-dom.js';
 
 test('clipCameraSegment returns 1 in open space and clamps before box, OBB, and circle obstacles', () => {

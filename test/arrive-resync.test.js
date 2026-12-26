@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { clampPhotoFov, PHOTO_FOV_DEFAULT } from '../src/photo.js';
-import { shouldShowVoiceRangeHalo } from '../src/voice-range.js';
+import { clampPhotoFov, PHOTO_FOV_DEFAULT } from '../src/camera-settings.js';
+import { shouldShowVoiceRangeHalo } from '../src/voice-halo-config.js';
 
 const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
 const worldSrc = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');

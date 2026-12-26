@@ -774,8 +774,6 @@ export function applyVoiceStateUpdate({
   return true;
 }
 
-export { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
-
 /**
  * Coordinates an ARIA tablist inside the Settings popover.
  * Supports click selection, ArrowLeft / ArrowRight / Home / End keyboard

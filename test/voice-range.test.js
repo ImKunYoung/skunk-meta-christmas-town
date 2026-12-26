@@ -13,15 +13,17 @@ import { createPrivateZoneHudController } from '../src/hud-session.js';
 import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
 import { syncRosterRowRange, syncRosterRowVoiceState } from '../src/roster-perf.js';
 import {
+  shouldShowVoiceRangeHalo,
+  VOICE_HALO_FLOOR_OFFSET,
+  VOICE_HALO_INNER_RADIUS,
+  VOICE_HALO_OUTER_RADIUS,
+} from '../src/voice-halo-config.js';
+import {
   classifyRosterVoiceGroups,
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
   DEFAULT_SPOTLIGHT_VOICE_ZONES,
-  shouldShowVoiceRangeHalo,
-  VOICE_HALO_FLOOR_OFFSET,
-  VOICE_HALO_INNER_RADIUS,
-  VOICE_HALO_OUTER_RADIUS,
 } from '../src/voice-range.js';
 import { createVoiceRangeHalo } from '../src/voice-range-halo.js';
 

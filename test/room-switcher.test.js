@@ -6,7 +6,7 @@ import {
   deriveRoomOccupancySnapshot,
   getRoomDotState,
   openRoomWebSocket,
-} from '../src/room-switcher.js';
+} from '../src/room-occupancy.js';
 
 test('getRoomDotState classifies open, 75% busy ceiling, full, and nullish rooms', () => {
   assert.equal(getRoomDotState(null), 'open');

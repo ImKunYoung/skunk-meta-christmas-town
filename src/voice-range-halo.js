@@ -3,7 +3,7 @@ import {
   VOICE_HALO_FLOOR_OFFSET,
   VOICE_HALO_INNER_RADIUS,
   VOICE_HALO_OUTER_RADIUS,
-} from './voice-range.js';
+} from './voice-halo-config.js';
 
 const INNER_RING_HALF_WIDTH = 0.085;
 const OUTER_RING_HALF_WIDTH = 0.08;

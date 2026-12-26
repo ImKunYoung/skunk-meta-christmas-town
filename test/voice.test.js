@@ -18,7 +18,7 @@ import {
   VOICE_SAMPLES,
   voiceVolume,
 } from '../shared/voice.js';
-import { createMicLevelRenderer } from '../src/hud-controls.js';
+import { createMicLevelRenderer } from '../src/audio-check-ui.js';
 import { setLocale, t } from '../src/i18n.js';
 import { createMotionController, executeTickStep } from '../src/motion.js';
 

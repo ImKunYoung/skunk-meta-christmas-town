@@ -21,7 +21,7 @@ import {
   formatViewportString,
   probeCanvasWebglInfo,
 } from './diagnostics.js';
-import { setFieldErrorState, setRoomSlugErrorState } from './field-error.js';
+import { setFieldErrorState } from './field-error.js';
 import { loadGraphicsSettings } from './graphics.js';
 import { createHudPrewarmer } from './hud-prewarm.js';
 import {
@@ -533,7 +533,7 @@ function applyLocale() {
   updateInvitePreview();
   renderRoomOccupancy({ announce: false });
   if (!roomSlugError.hidden) {
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
@@ -594,7 +594,7 @@ function selectRoom(nextRoomId, { clearCustomInput = false } = {}) {
   if (clearCustomInput && roomSlugInput) {
     roomSlugInput.value = '';
   }
-  setRoomSlugErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null, announcer });
+  setFieldErrorState({ input: roomSlugInput, errorEl: roomSlugError, message: null, announcer });
   syncRoomUrl(activeRoomId);
   renderRoomOccupancy();
 }
@@ -1876,7 +1876,7 @@ async function openDistrict() {
 function applyCustomRoomSlug() {
   const normalized = normalizeRoomId(roomSlugInput.value);
   if (!normalized) {
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: t('room.customInvalid'),
@@ -1892,7 +1892,7 @@ function applyCustomRoomSlug() {
 roomSlugApply.addEventListener('click', applyCustomRoomSlug);
 roomSlugInput.addEventListener('input', () => {
   if (!roomSlugError.hidden || roomSlugInput.hasAttribute('aria-invalid')) {
-    setRoomSlugErrorState({
+    setFieldErrorState({
       input: roomSlugInput,
       errorEl: roomSlugError,
       message: null,
