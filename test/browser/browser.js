@@ -1647,6 +1647,7 @@ async function reflowAndTextSpacing() {
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = true;
         });
+        await page.locator('#settings-tab-general').dispatchEvent('click');
         await page.locator('#hud-locale-toggle').dispatchEvent('click');
         await waitForLocaleApplied(page, 'ko');
         await page.evaluate(() => {
@@ -1662,6 +1663,7 @@ async function reflowAndTextSpacing() {
         await page.evaluate(() => {
           document.querySelector('#audio-settings').open = true;
         });
+        await page.locator('#settings-tab-general').dispatchEvent('click');
         await page.locator('#settings-actions').waitFor({ state: 'visible', timeout });
         await assertReflowControls(page, '#audio-settings .settings-tab', {
           label: `Settings tabs 320px (${suffix})`,
