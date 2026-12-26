@@ -28,7 +28,12 @@ import {
   resolveEffectivePresence,
 } from '../shared/presence.js';
 import { isOverflowRoomId } from '../shared/rooms.js';
-import { FULL_VOLUME_METRES, resolvePrivateVoiceZone, SILENT_METRES } from '../shared/voice.js';
+import {
+  FULL_VOLUME_METRES,
+  resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
+  SILENT_METRES,
+} from '../shared/voice.js';
 import { createActiveSpeakerHudController } from './active-speaker-hud.js';
 import { formatToastAnnouncement } from './announcer.js';
 import { createMicLevelRenderer, syncToggleButton } from './audio-check-ui.js';
@@ -147,6 +152,7 @@ import {
   computePeerVoiceRange,
   countVisitorsInVoiceRange,
   DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
 } from './voice-range.js';
 
 export const MEETING_SLIDE_ANNOUNCE_KEY = 'meeting-slide';
@@ -175,6 +181,8 @@ export function formatMeetingSlideAnnouncement(slide, { presenter = '', t: trans
 export function createPrivateZoneHudController({
   badgeEl = null,
   labelEl = null,
+  spotlightBadgeEl = null,
+  spotlightLabelEl = null,
   voiceRangeHintEl = null,
   slideReaderEl = null,
   slideToggleEl = null,
@@ -190,9 +198,12 @@ export function createPrivateZoneHudController({
   t: translate = t,
   localizeSpot: localize = localizeSpot,
   getZones = () => DEFAULT_PRIVATE_VOICE_ZONES,
+  getSpotlightZones = () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
   onZoneChange = null,
+  onSpotlightZoneChange = null,
 } = {}) {
   let activeZone = null;
+  let activeSpotlightZone = null;
   let slideExpanded = false;
   let hasRendered = false;
 
@@ -286,9 +297,10 @@ export function createPrivateZoneHudController({
     return slide;
   }
 
-  function render(zone) {
+  function render(zone, spotlightZone = null) {
     hasRendered = true;
     const zoneName = zone ? localize(zone).name : '';
+    const spotlightName = !zone && spotlightZone ? localize(spotlightZone).name : '';
     if (badgeEl) {
       badgeEl.hidden = !zone;
       if (zone) {
@@ -300,24 +312,45 @@ export function createPrivateZoneHudController({
     if (labelEl) {
       labelEl.textContent = zone ? translate('voice.privateZoneBadge', { name: zoneName }) : '';
     }
+    if (spotlightBadgeEl) {
+      spotlightBadgeEl.hidden = !(!zone && spotlightZone);
+      if (!zone && spotlightZone) {
+        spotlightBadgeEl.dataset.zoneId = spotlightZone.id;
+      } else {
+        delete spotlightBadgeEl.dataset.zoneId;
+      }
+    }
+    if (spotlightLabelEl) {
+      spotlightLabelEl.textContent =
+        !zone && spotlightZone
+          ? translate('voice.spotlightZoneBadge', { name: spotlightName })
+          : '';
+    }
     if (voiceRangeHintEl) {
       voiceRangeHintEl.textContent = zone
         ? translate('voice.rangeHintPrivate', { name: zoneName })
-        : translate('voice.rangeHint', {
-            full: FULL_VOLUME_METRES,
-            silent: SILENT_METRES,
-          });
+        : spotlightZone
+          ? translate('voice.rangeHintSpotlight', { name: spotlightName })
+          : translate('voice.rangeHint', {
+              full: FULL_VOLUME_METRES,
+              silent: SILENT_METRES,
+            });
     }
     renderSlide(zone);
   }
 
   function sync(position, { announce = true } = {}) {
     const nextZone = position ? resolvePrivateVoiceZone(position, getZones()) : null;
+    const nextSpotlightZone =
+      !nextZone && position ? resolveSpotlightVoiceZone(position, getSpotlightZones()) : null;
     const prevZone = activeZone;
+    const prevSpotlightZone = activeSpotlightZone;
     const changed = (nextZone?.id ?? null) !== (prevZone?.id ?? null);
+    const spotlightChanged = (nextSpotlightZone?.id ?? null) !== (prevSpotlightZone?.id ?? null);
     activeZone = nextZone;
-    if (changed || !hasRendered) {
-      render(nextZone);
+    activeSpotlightZone = nextSpotlightZone;
+    if (changed || spotlightChanged || !hasRendered) {
+      render(nextZone, nextSpotlightZone);
     }
     if (changed) {
       if (announce && announcer) {
@@ -338,7 +371,31 @@ export function createPrivateZoneHudController({
       }
       onZoneChange?.(nextZone, prevZone);
     }
-    return { zone: nextZone, changed };
+    if (spotlightChanged) {
+      if (announce && announcer) {
+        if (nextSpotlightZone) {
+          announcer.announcePolite(
+            translate('voice.spotlightZoneEntered', { name: localize(nextSpotlightZone).name }),
+            { dedupeKey: 'spotlight-zone', forceRepeat: true },
+          );
+        } else if (prevSpotlightZone) {
+          const prevSpotlightName = localize(prevSpotlightZone).name;
+          announcer.announcePolite(
+            prevSpotlightName
+              ? translate('voice.spotlightZoneLeft', { name: prevSpotlightName })
+              : translate('voice.spotlightZoneLeftGeneric'),
+            { dedupeKey: 'spotlight-zone', forceRepeat: true },
+          );
+        }
+      }
+      onSpotlightZoneChange?.(nextSpotlightZone, prevSpotlightZone);
+    }
+    return {
+      zone: nextZone,
+      changed,
+      spotlightZone: nextSpotlightZone,
+      spotlightChanged,
+    };
   }
 
   function syncSlide(spotId = activeZone?.id, slideOverride = null) {
@@ -353,13 +410,18 @@ export function createPrivateZoneHudController({
   }
 
   function refreshLocale() {
-    render(activeZone);
+    render(activeZone, activeSpotlightZone);
   }
 
   function reset() {
+    const hadSpotlight = Boolean(activeSpotlightZone || spotlightBadgeEl || spotlightLabelEl);
     activeZone = null;
-    render(null);
+    activeSpotlightZone = null;
+    render(null, null);
     announcer?.resetKey?.('private-zone');
+    if (hadSpotlight) {
+      announcer?.resetKey?.('spotlight-zone');
+    }
     if (slideReaderEl) {
       announcer?.resetKey?.(MEETING_SLIDE_ANNOUNCE_KEY);
     }
@@ -369,6 +431,7 @@ export function createPrivateZoneHudController({
 
   return {
     getActiveZone: () => activeZone,
+    getActiveSpotlightZone: () => activeSpotlightZone,
     isSlideExpanded: () => slideExpanded,
     setSlideExpanded,
     toggleSlideExpanded,
@@ -809,6 +872,8 @@ export function createHudSession(bridge) {
   const voiceRangeHint = get('voice-range-hint');
   const privateZoneBadge = get('private-zone-badge');
   const privateZoneLabel = get('private-zone-label');
+  const spotlightZoneBadge = get('spotlight-zone-badge');
+  const spotlightZoneLabel = get('spotlight-zone-label');
   const activeSpeakerPill = get('active-speaker-pill');
   const meetingSlideReader = get('meeting-slide-reader');
   const meetingSlideToggle = get('meeting-slide-toggle');
@@ -892,6 +957,8 @@ export function createHudSession(bridge) {
   const privateZoneHud = createPrivateZoneHudController({
     badgeEl: privateZoneBadge,
     labelEl: privateZoneLabel,
+    spotlightBadgeEl: spotlightZoneBadge,
+    spotlightLabelEl: spotlightZoneLabel,
     voiceRangeHintEl: voiceRangeHint,
     slideReaderEl: meetingSlideReader,
     slideToggleEl: meetingSlideToggle,
@@ -907,8 +974,20 @@ export function createHudSession(bridge) {
     t,
     localizeSpot,
     getZones: () => DEFAULT_PRIVATE_VOICE_ZONES,
+    getSpotlightZones: () => DEFAULT_SPOTLIGHT_VOICE_ZONES,
     onZoneChange: () => {
       renderChatTarget();
+      if (micState === 'on' || micState === 'standby') {
+        renderMicStatus({ announce: false });
+      }
+      syncVoiceRangeHalo();
+      if (presenceCard?.open) {
+        refreshRosterAreas();
+      } else if (self && activeSpeakerHud.needsRangeSync()) {
+        activeSpeakerHud.sync();
+      }
+    },
+    onSpotlightZoneChange: () => {
       if (micState === 'on' || micState === 'standby') {
         renderMicStatus({ announce: false });
       }
@@ -958,6 +1037,7 @@ export function createHudSession(bridge) {
     },
     t,
     getLocale,
+    localizeSpot,
     doc: document,
   });
   narrowActiveSpeakerQuery?.addEventListener?.('change', () => {
@@ -1265,6 +1345,13 @@ export function createHudSession(bridge) {
     return (
       privateZoneHud.getActiveZone() ??
       (self ? resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES) : null)
+    );
+  }
+
+  function getActiveSpotlightZone() {
+    return (
+      privateZoneHud.getActiveSpotlightZone() ??
+      (self ? resolveSpotlightVoiceZone(self, DEFAULT_SPOTLIGHT_VOICE_ZONES) : null)
     );
   }
 
@@ -2099,16 +2186,22 @@ export function createHudSession(bridge) {
           ? inRangeCount
           : countVisitorsInVoiceRange(self, others, { blockedPeers });
       const privateZone = getActivePrivateZone();
+      const spotlightZone = privateZone ? null : getActiveSpotlightZone();
       const message = privateZone
         ? t('voice.micOnPrivateCount', {
             count,
             name: localizeSpot(privateZone).name,
           })
-        : t('voice.micOnRangeCount', {
-            count,
-            full: FULL_VOLUME_METRES,
-            silent: SILENT_METRES,
-          });
+        : spotlightZone
+          ? t('voice.micOnSpotlightCount', {
+              count,
+              name: localizeSpot(spotlightZone).name,
+            })
+          : t('voice.micOnRangeCount', {
+              count,
+              full: FULL_VOLUME_METRES,
+              silent: SILENT_METRES,
+            });
       setMicStatusText('active', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
@@ -2127,6 +2220,7 @@ export function createHudSession(bridge) {
           ? inRangeCount
           : countVisitorsInVoiceRange(self, others, { blockedPeers });
       const privateZone = getActivePrivateZone();
+      const spotlightZone = privateZone ? null : getActiveSpotlightZone();
       const message = privateZone
         ? t(
             coarsePointer.matches
@@ -2137,11 +2231,21 @@ export function createHudSession(bridge) {
               name: localizeSpot(privateZone).name,
             },
           )
-        : t(coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount', {
-            count,
-            full: FULL_VOLUME_METRES,
-            silent: SILENT_METRES,
-          });
+        : spotlightZone
+          ? t(
+              coarsePointer.matches
+                ? 'voice.pttStandbyTouchSpotlightCount'
+                : 'voice.pttStandbySpotlightCount',
+              {
+                count,
+                name: localizeSpot(spotlightZone).name,
+              },
+            )
+          : t(coarsePointer.matches ? 'voice.pttStandbyTouchCount' : 'voice.pttStandbyCount', {
+              count,
+              full: FULL_VOLUME_METRES,
+              silent: SILENT_METRES,
+            });
       setMicStatusText('standby', message);
       if (announce) announcer.announcePolite(message, { dedupeKey: 'mic-status' });
       syncMicDescribedBy();
@@ -4961,7 +5065,11 @@ export function createHudSession(bridge) {
     let nearbyChatCount = 0;
     const selfZone =
       self && others.size > 0 ? resolvePrivateVoiceZone(self, DEFAULT_PRIVATE_VOICE_ZONES) : null;
-    const rangeOpts = { selfZone };
+    const selfSpotlight =
+      self && others.size > 0
+        ? resolveSpotlightVoiceZone(self, DEFAULT_SPOTLIGHT_VOICE_ZONES)
+        : null;
+    const rangeOpts = { selfZone, selfSpotlight };
     activeVoiceRangeSnapshot = rangeByPeer;
     try {
       for (const player of others.values()) {

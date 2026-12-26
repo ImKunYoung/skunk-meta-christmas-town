@@ -5,8 +5,11 @@ import { test } from 'node:test';
 import { spots } from '../shared/navigation.js';
 import {
   getPrivateVoiceZones,
+  getSpotlightVoiceZones,
   PRIVATE_ZONE_FLOOR_TOLERANCE,
   resolvePrivateVoiceZone,
+  resolveSpotlightVoiceZone,
+  SPOTLIGHT_PODIUM_RADIUS,
   VOICE_HEADER_BYTES,
   VOICE_ID_BYTES,
   VOICE_RATE,
@@ -2181,5 +2184,92 @@ test('voiceVolume reuses pre-resolved zoneA and zoneB options (including null) w
     spotChecks,
     meetingZones.length,
     'pre-resolved meeting zoneA must scan zones only once for zoneB',
+  );
+});
+
+test('shared/voice.js spotlight podium zones broadcast room-wide inside 2.5 m podium, keep wider plaza in proximity mode, respect floor tolerance, and preserve private meeting isolation', () => {
+  const spotlightZones = getSpotlightVoiceZones(spots);
+  assert.deepEqual(spotlightZones.map((z) => z.id).sort(), ['fiesta-concert', 'starlight-summit']);
+  for (const zone of spotlightZones) {
+    assert.equal(zone.radius, SPOTLIGHT_PODIUM_RADIUS);
+    assert.equal(zone.podiumRadius, SPOTLIGHT_PODIUM_RADIUS);
+    assert.equal(zone.spotlight, true);
+  }
+
+  const fiesta = spotlightZones.find((z) => z.id === 'fiesta-concert');
+  const summit = spotlightZones.find((z) => z.id === 'starlight-summit');
+  const meetingZones = getPrivateVoiceZones(spots);
+  const consejo = meetingZones.find((z) => z.id === 'meeting-consejo');
+  assert.ok(fiesta && summit && consejo);
+
+  // Inside podium radius and floor tolerance -> resolves spotlight zone.
+  const onFiestaPodium = { x: fiesta.x + 2.4, north: fiesta.north, floor: fiesta.floor };
+  const onSummitPodium = { x: summit.x, north: summit.north - 2.0, floor: summit.floor + 2.0 };
+  assert.equal(resolveSpotlightVoiceZone(onFiestaPodium, spotlightZones)?.id, 'fiesta-concert');
+  assert.equal(resolveSpotlightVoiceZone(onSummitPodium, spotlightZones)?.id, 'starlight-summit');
+
+  // Outside 2.5 m podium radius (even inside the wider 8.5 m plaza) -> null.
+  const inWiderPlaza = { x: fiesta.x + 4.0, north: fiesta.north, floor: fiesta.floor };
+  assert.equal(resolveSpotlightVoiceZone(inWiderPlaza, spotlightZones), null);
+
+  // Outside PRIVATE_ZONE_FLOOR_TOLERANCE -> null.
+  const wrongFloor = {
+    x: fiesta.x,
+    north: fiesta.north,
+    floor: fiesta.floor + PRIVATE_ZONE_FLOOR_TOLERANCE + 0.5,
+  };
+  assert.equal(resolveSpotlightVoiceZone(wrongFloor, spotlightZones), null);
+
+  // Speaker on fiesta podium reaches listener > 12 m away on another floor at full volume (255).
+  const farListener = { x: 0, north: 74, floor: 0.9 };
+  assert.equal(
+    voiceVolume(
+      onFiestaPodium,
+      farListener,
+      onFiestaPodium.floor - farListener.floor,
+      meetingZones,
+      {
+        spotlightZones,
+      },
+    ),
+    255,
+  );
+
+  // Speaker outside podium radius (inside wider plaza) follows normal 3-12 m proximity cutoff.
+  assert.equal(
+    voiceVolume(inWiderPlaza, farListener, inWiderPlaza.floor - farListener.floor, meetingZones, {
+      spotlightZones,
+    }),
+    0,
+  );
+  const nearbyAudience = { x: fiesta.x + 10.0, north: fiesta.north, floor: fiesta.floor };
+  const expectedFading = voiceVolume(inWiderPlaza, nearbyAudience, 0);
+  assert.ok(expectedFading > 0 && expectedFading < 255);
+  assert.equal(
+    voiceVolume(inWiderPlaza, nearbyAudience, 0, meetingZones, { spotlightZones }),
+    expectedFading,
+  );
+
+  // Spotlight is directional from speaker: far speaker does NOT reach a listener standing on stage.
+  assert.equal(
+    voiceVolume(
+      farListener,
+      onFiestaPodium,
+      farListener.floor - onFiestaPodium.floor,
+      meetingZones,
+      {
+        spotlightZones,
+      },
+    ),
+    0,
+  );
+
+  // Private meeting zones remain isolated: listener inside meeting-consejo hears 0 from stage spotlight.
+  const inMeeting = { x: consejo.x, north: consejo.north, floor: consejo.floor };
+  assert.equal(
+    voiceVolume(onFiestaPodium, inMeeting, onFiestaPodium.floor - inMeeting.floor, meetingZones, {
+      spotlightZones,
+    }),
+    0,
   );
 });

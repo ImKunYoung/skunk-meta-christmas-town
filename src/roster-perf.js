@@ -3,10 +3,14 @@ import {
   normalizeCustomStatusText,
   normalizePresenceStatus,
 } from '../shared/presence.js';
-import { resolvePrivateVoiceZone } from '../shared/voice.js';
+import { resolvePrivateVoiceZone, resolveSpotlightVoiceZone } from '../shared/voice.js';
 import { matchesSearchFields, normalizeSearchQuery } from './search.js';
 import { applyVoiceDataset, syncVoiceBadgeA11y } from './voice-badge.js';
-import { computePeerVoiceRange, DEFAULT_PRIVATE_VOICE_ZONES } from './voice-range.js';
+import {
+  computePeerVoiceRange,
+  DEFAULT_PRIVATE_VOICE_ZONES,
+  DEFAULT_SPOTLIGHT_VOICE_ZONES,
+} from './voice-range.js';
 
 export function createRosterFilterState() {
   return {
@@ -130,6 +134,7 @@ export function syncRosterRowVoiceState({
         ? null
         : computePeerVoiceRange(self, player, zones !== undefined ? { zones } : undefined);
   const inRange = own ? true : Boolean(resolvedRange?.inRange);
+  const isSpotlight = Boolean(!own && !blocked && resolvedRange?.isSpotlight);
   const outOfRangeSpeaking = Boolean(
     !own && micOn && player.speaking && !blocked && !muted && !inRange,
   );
@@ -141,6 +146,10 @@ export function syncRosterRowVoiceState({
   const outOfRangeStr = String(outOfRangeSpeaking);
   if (row.item.dataset.outOfRangeSpeaking !== outOfRangeStr) {
     row.item.dataset.outOfRangeSpeaking = outOfRangeStr;
+  }
+  const spotlightStr = String(isSpotlight);
+  if (row.item.dataset.spotlight !== spotlightStr) {
+    row.item.dataset.spotlight = spotlightStr;
   }
   if (blocked) {
     syncVoiceBadgeA11y(row.voiceBadge, { mic: false, speaking: false, muted: false });
@@ -159,7 +168,16 @@ export function syncRosterRowVoiceState({
   } else {
     syncVoiceBadgeA11y(row.voiceBadge, state);
   }
-  return { state, range: resolvedRange, own, blocked, muted, inRange, outOfRangeSpeaking };
+  return {
+    state,
+    range: resolvedRange,
+    own,
+    blocked,
+    muted,
+    inRange,
+    isSpotlight,
+    outOfRangeSpeaking,
+  };
 }
 
 export function syncRosterRowRange({
@@ -192,10 +210,11 @@ export function syncRosterRowRange({
   }
   if (!row.rangeBadge) return resolvedRange;
 
+  const isSpotlight = Boolean(resolvedRange?.isSpotlight);
   const cacheKey =
     blocked || !resolvedRange
       ? 'hidden'
-      : `${locale}|${resolvedRange.tier}|${resolvedRange.tier === 'out' ? '' : resolvedRange.roundedMetres}`;
+      : `${locale}|${resolvedRange.tier}|${isSpotlight ? 'spotlight' : ''}|${resolvedRange.tier === 'out' ? '' : resolvedRange.roundedMetres}`;
   if (row._rangeBadgeKey === cacheKey) return resolvedRange;
   row._rangeBadgeKey = cacheKey;
 
@@ -205,7 +224,14 @@ export function syncRosterRowRange({
   }
   row.rangeBadge.hidden = false;
   row.rangeBadge.dataset.voiceRange = resolvedRange.tier;
-  if (resolvedRange.tier === 'full') {
+  const spotlightBadgeStr = String(isSpotlight);
+  if (row.rangeBadge.dataset.spotlight !== spotlightBadgeStr) {
+    row.rangeBadge.dataset.spotlight = spotlightBadgeStr;
+  }
+  if (isSpotlight) {
+    row.rangeBadge.textContent = t('roster.spotlightBadge');
+    row.rangeBadge.setAttribute('aria-label', t('roster.spotlightAria'));
+  } else if (resolvedRange.tier === 'full') {
     row.rangeBadge.textContent = t('roster.inRangeFullBadge', {
       distance: resolvedRange.roundedMetres,
     });
@@ -408,14 +434,17 @@ export function syncChatScopeControls({
 export function countVoiceRangePeers(
   self,
   others,
-  { blockedPeers = null, rangeByPeer = null, zones = undefined } = {},
+  { blockedPeers = null, rangeByPeer = null, zones = undefined, spotlightZones = undefined } = {},
 ) {
   let inRangeCount = 0;
   let nearbyChatCount = 0;
   if (!self || !others) return { inRangeCount, nearbyChatCount };
   const iterable = typeof others.values === 'function' ? others.values() : others;
   const activeZones = zones !== undefined ? zones : DEFAULT_PRIVATE_VOICE_ZONES;
+  const activeSpotlightZones =
+    spotlightZones !== undefined ? spotlightZones : DEFAULT_SPOTLIGHT_VOICE_ZONES;
   let selfZone;
+  let selfSpotlight;
   let rangeOpts;
   for (const peer of iterable) {
     if (!peer || peer.id === self.id) continue;
@@ -424,7 +453,13 @@ export function countVoiceRangePeers(
     if (!range) {
       if (selfZone === undefined) {
         selfZone = resolvePrivateVoiceZone(self, activeZones);
-        rangeOpts = { zones: activeZones, selfZone };
+        selfSpotlight = resolveSpotlightVoiceZone(self, activeSpotlightZones);
+        rangeOpts = {
+          zones: activeZones,
+          selfZone,
+          spotlightZones: activeSpotlightZones,
+          selfSpotlight,
+        };
       }
       range = computePeerVoiceRange(self, peer, rangeOpts);
     }
