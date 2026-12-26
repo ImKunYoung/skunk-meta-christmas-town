@@ -1437,7 +1437,15 @@ export function createHudSession(bridge) {
     }, 0);
   }
 
+  function notifyMicUnavailableInQuietMode() {
+    showMic('off', t('quiet.unavailableTitle'), 'quiet.unavailableTitle');
+  }
+
   function activateTouchPtt(isStillActive) {
+    if (quietMode) {
+      notifyMicUnavailableInQuietMode();
+      return;
+    }
     const activeVoice = getVoice();
     if (activeVoice) {
       activeVoice.setPushToTalk(true);
@@ -1603,6 +1611,11 @@ export function createHudSession(bridge) {
     const changed = quietMode !== enabled;
     quietMode = enabled;
     if (self) self.quietMode = enabled;
+    if (enabled) {
+      releaseTouchPttHold('all');
+    } else if (micMessageKey === 'quiet.unavailableTitle') {
+      showMic(micState, '', null);
+    }
     getVoice()?.setQuietMode?.(enabled);
     world.setLocalQuietMode?.(enabled);
     updateQuietModeUI();
@@ -2234,26 +2247,13 @@ export function createHudSession(bridge) {
   }
 
   function showMutedSpeechWarning(mode) {
-    if (!self || quietMode) return;
-    if (mode === 'ptt') {
-      const detailKey = coarsePointer.matches
-        ? 'voice.mutedSpeakingPttTouchDetail'
-        : 'voice.mutedSpeakingPttDetail';
-      showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
-        iconId: 'icon-mic-muted',
-        durationMs: 5200,
-      });
-      mutedSpeechToastActive = true;
-      return;
-    }
-    showToast(t('voice.mutedSpeakingTitle'), t('voice.mutedSpeakingToggleDetail'), {
+    if (!self || quietMode || mode !== 'ptt') return;
+    const detailKey = coarsePointer.matches
+      ? 'voice.mutedSpeakingPttTouchDetail'
+      : 'voice.mutedSpeakingPttDetail';
+    showToast(t('voice.mutedSpeakingTitle'), t(detailKey), {
       iconId: 'icon-mic-muted',
-      actionLabel: t('voice.mutedSpeakingUnmuteAction'),
-      actionAriaLabel: t('voice.mutedSpeakingUnmuteAria'),
-      durationMs: 6500,
-      onAction: () => {
-        requestMicToggle();
-      },
+      durationMs: 5200,
     });
     mutedSpeechToastActive = true;
   }
@@ -5948,13 +5948,19 @@ export function createHudSession(bridge) {
   }
 
   micButton.addEventListener('click', (event) => {
-    requestMicToggle();
+    if (quietMode) {
+      notifyMicUnavailableInQuietMode();
+    } else {
+      requestMicToggle();
+    }
     releaseHudFocus(event);
   });
   micRetryButton.addEventListener('click', (event) => {
     if (micRecoverySource === 'test') {
       if (audioSettings && !audioSettings.open) overlayManager.open('audio-settings');
       void getVoice()?.startTest();
+    } else if (quietMode) {
+      notifyMicUnavailableInQuietMode();
     } else {
       void getVoice()?.toggle();
     }
@@ -6485,6 +6491,10 @@ export function createHudSession(bridge) {
     sendEmote,
     toggleRaiseHand,
     toggleMic: () => {
+      if (quietMode) {
+        notifyMicUnavailableInQuietMode();
+        return;
+      }
       requestMicToggle();
     },
     hasActiveAction: () => Boolean(activeAction),
@@ -6617,7 +6627,11 @@ export function createHudSession(bridge) {
       canUseCharacterShortcuts(event)
     ) {
       event.preventDefault();
-      getVoice()?.setPushToTalk(true);
+      if (quietMode) {
+        notifyMicUnavailableInQuietMode();
+      } else {
+        getVoice()?.setPushToTalk(true);
+      }
       return true;
     }
     return false;
@@ -6897,6 +6911,11 @@ export function createHudSession(bridge) {
     }
     if (!self || getSavedMicMode() !== 'ptt') return;
     if (touchPttPointerId !== null || touchPttKeyHeld) return;
+    if (quietMode) {
+      touchPttToggled = false;
+      notifyMicUnavailableInQuietMode();
+      return;
+    }
     touchPttToggled = !touchPttToggled;
     if (touchPttToggled) {
       activateTouchPtt(() => touchPttToggled);

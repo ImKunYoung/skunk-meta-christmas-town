@@ -322,6 +322,7 @@ export function createVoice(
       scheduled.clear();
       reclaimAllPeerPanners();
       setBlocked(false);
+      if (capture) stop();
     }
     return quietMode;
   }
@@ -788,6 +789,14 @@ export function createVoice(
   }
 
   async function startCapture({ isFallback = false, previousDeviceId = '', transmit = true } = {}) {
+    if (quietMode) {
+      if (isFallback) {
+        stop();
+      } else {
+        showMic('off');
+      }
+      return false;
+    }
     if (!isFallback && testCapture) stopTest();
     if (!connection || connection.readyState !== WebSocket.OPEN) {
       if (isFallback) {
@@ -836,6 +845,7 @@ export function createVoice(
           if (!transmitting) {
             emitInputLevel(0);
             if (
+              mode === 'ptt' &&
               !quietMode &&
               connection?.readyState === WebSocket.OPEN &&
               data?.speaking === true
@@ -871,10 +881,6 @@ export function createVoice(
       if (!pipeline) return;
       if (mode === 'ptt' && !pttActive) {
         enterPttStandby();
-      } else if (mode === 'toggle' && !transmit) {
-        transmitting = false;
-        resetMutedSpeech();
-        showMic('off');
       } else {
         beginTransmitting();
       }
@@ -905,24 +911,6 @@ export function createVoice(
 
   async function toggle() {
     if (capture) {
-      if (mode === 'toggle' && capture.input) {
-        if (transmitting) {
-          transmitting = false;
-          resetMutedSpeech();
-          clearSpeaking();
-          emitInputLevel(0);
-          sendMic(false);
-          showMic('off');
-          return;
-        }
-        if (!connection || connection.readyState !== WebSocket.OPEN) {
-          stop(t('voice.unavailableReconnecting'), 'voice.unavailableReconnecting');
-          return;
-        }
-        resume();
-        beginTransmitting();
-        return;
-      }
       stop();
       return;
     }
@@ -953,6 +941,11 @@ export function createVoice(
       return;
     }
     if (mode !== 'ptt') return;
+    if (quietMode) {
+      pttActive = false;
+      showMic('off');
+      return false;
+    }
     pttActive = true;
     if (!capture) {
       void startCapture();

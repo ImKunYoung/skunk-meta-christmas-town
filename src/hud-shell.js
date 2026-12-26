@@ -293,7 +293,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
             </div>
           </div>
           <p id="voice-range-hint" class="roster-footer"></p>
-          <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode pauses incoming voice, DMs, and teleports.</p>
+          <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
         </div>
       </details>
       <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-label="Invite — copy link" data-i18n-aria-label="hud.inviteAria" title="Invite — copy link" data-i18n-title="hud.inviteAria">
