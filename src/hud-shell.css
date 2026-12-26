@@ -4097,9 +4097,7 @@ html[lang="ko"] .route-waypoint {
     gap: 4px;
     font-size: 10.5px;
   }
-  .connection-quality-tier {
-    display: none;
-  }
+  .connection-quality-tier,
   #hud-invite-label,
   #audio-label,
   #voice-label,
@@ -4354,7 +4352,8 @@ html[lang="ko"] .route-waypoint {
   }
   .brand-icon + div,
   #presence-label,
-  #hud-invite-label {
+  #hud-invite-label,
+  .connection-quality-rtt {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -4391,9 +4390,6 @@ html[lang="ko"] .route-waypoint {
   .presence-card summary {
     padding-inline: 6px;
     gap: 3px;
-  }
-  .connection-quality-rtt {
-    display: none;
   }
   #hud-invite-btn {
     padding: 8px 7px;
