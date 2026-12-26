@@ -291,6 +291,9 @@ function createLazyCocoAudio() {
     playHandRaiseAlert() {
       return engine ? engine.playHandRaiseAlert() : false;
     },
+    playPresenceAlert(kind) {
+      return engine ? engine.playPresenceAlert(kind) : false;
+    },
     async playTestTone() {
       const loaded = await ensureEngine();
       if (!loaded) return false;
@@ -460,6 +463,13 @@ coarsePointer.addEventListener?.('change', () => {
 let appliedArrivalStaticLocale = 'en';
 let appliedHudStaticLocale = 'en';
 
+function syncRetryLoadLabel() {
+  if (!retryLoadButton) return;
+  const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
+  retryLoadButton.dataset.i18n = retryKey;
+  retryLoadButton.textContent = t(retryKey);
+}
+
 function applyStaticLocale(root = document) {
   if (!root) return;
   const apply = (el) => {
@@ -523,11 +533,7 @@ function applyLocale() {
   syncMicModeOptionLabel();
   updateLocaleButtons();
   entryStatus.textContent = t(entryStatusKey);
-  if (retryLoadButton) {
-    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
-    retryLoadButton.dataset.i18n = retryKey;
-    retryLoadButton.textContent = t(retryKey);
-  }
+  syncRetryLoadLabel();
   if (entryDiagStatus && entryDiagStatusKey && !entryDiagStatus.hidden) {
     entryDiagStatus.textContent = t(entryDiagStatusKey);
   }
@@ -1865,9 +1871,7 @@ async function openDistrict() {
     entryProgressMeta.hidden = true;
     entryStatus.classList.add('is-error');
     setEntryStatus(classified.statusKey);
-    const retryKey = retryLoadAction === 'reload' ? 'status.webglReload' : 'arrival.retryLoad';
-    retryLoadButton.dataset.i18n = retryKey;
-    retryLoadButton.textContent = t(retryKey);
+    syncRetryLoadLabel();
     retryLoadButton.hidden = !classified.retryable;
     if (entryWebglGuide) {
       if (classified.guideKey) {

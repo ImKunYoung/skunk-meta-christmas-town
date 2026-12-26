@@ -1866,3 +1866,26 @@ test('spotlight stage zone HUD keys have complete EN/KO parity and matching plac
     );
   }
 });
+
+test('presence alert HUD keys have complete EN/KO parity and matching placeholders', () => {
+  const presenceAlertKeys = [
+    'presence.joinedSingle',
+    'presence.joinedBatch',
+    'presence.leftSingle',
+    'presence.leftBatch',
+  ];
+  const extractPlaceholders = (str) =>
+    [...str.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort();
+
+  for (const key of presenceAlertKeys) {
+    assert.ok(MESSAGES.en[key], `Missing EN presence alert key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing KO presence alert key: ${key}`);
+    assert.ok(!HANGUL.test(MESSAGES.en[key]), `Hangul leaked in EN presence alert key: ${key}`);
+    assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in KO presence alert key: ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(MESSAGES.en[key]),
+      extractPlaceholders(MESSAGES.ko[key]),
+      `Placeholder mismatch between EN and KO for ${key}`,
+    );
+  }
+});
