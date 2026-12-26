@@ -3,6 +3,7 @@ import {
   formatDiagnosticsSnapshot,
   sanitizeDiagnosticsSnapshot,
 } from './diagnostics.js';
+import { createBackgroundInertController } from './focus.js';
 
 export const CONTROLS_HELP_MODAL_HTML = `<div id="controls-help-modal" class="help-modal" role="dialog" aria-modal="true" aria-labelledby="controls-help-title" hidden>
   <div id="controls-help-backdrop" class="help-modal-backdrop"></div>
@@ -440,6 +441,7 @@ export function createControlsHelpModal({
     reload();
   });
   wireFocusTrap?.(modal, { isOpen });
+  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   return {
     modal,
@@ -454,9 +456,11 @@ export function createControlsHelpModal({
       }
       setTab(tab);
       modal.hidden = false;
+      backgroundInert.setActive(true);
       closeBtn.focus({ preventScroll: true });
     },
     close() {
+      backgroundInert.setActive(false);
       modal.hidden = true;
     },
   };

@@ -5,8 +5,10 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three';
 import { projectNameplate } from '../src/calavera.js';
 import { createCharacterSystem } from '../src/character.js';
 import {
+  createBackgroundInertController,
   findAdjacentEntry,
   isFocusableElement,
+  isLiveRegionElement,
   reconcileChildren,
   restoreFocusBeforeHide,
   wireFocusTrap,
@@ -1083,4 +1085,86 @@ test('src/hud-session.js wires restoreFocusBeforeHide across custom status and v
     source,
     /visitorCard\.messageBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?startDirectMessage\(id\);\s*closeVisitorCard\(\{\s*restoreFocus:\s*false,\s*announce:\s*false\s*\}\);/,
   );
+});
+
+test('createBackgroundInertController marks ancestor siblings inert while preserving live regions, exclusions, and pre-existing inert state', () => {
+  function makeEl(id, { attrs = {}, inert = false } = {}) {
+    const el = {
+      id,
+      inert,
+      parentElement: null,
+      children: [],
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      appendChild(child) {
+        child.parentElement = el;
+        el.children.push(child);
+        return child;
+      },
+    };
+    return el;
+  }
+
+  const app = makeEl('app');
+  const world = app.appendChild(makeEl('world', { inert: true }));
+  const names = app.appendChild(makeEl('names'));
+  const arrival = app.appendChild(makeEl('arrival'));
+  const hud = app.appendChild(makeEl('hud'));
+  const topbar = hud.appendChild(makeEl('topbar'));
+  const helpModal = hud.appendChild(makeEl('controls-help-modal'));
+  const webglNotice = app.appendChild(makeEl('webgl-notice'));
+  const livePolite = app.appendChild(
+    makeEl('hud-live-polite', { attrs: { role: 'status', 'aria-live': 'polite' } }),
+  );
+  const liveAssertive = app.appendChild(
+    makeEl('hud-live-assertive', { attrs: { role: 'alert', 'aria-live': 'assertive' } }),
+  );
+
+  assert.equal(isLiveRegionElement(livePolite), true);
+  assert.equal(isLiveRegionElement(liveAssertive), true);
+  assert.equal(isLiveRegionElement(world), false);
+
+  // Arrival controller adopts pre-existing inert #world and excludes #webgl-notice
+  const arrivalInert = createBackgroundInertController(arrival, {
+    levels: 1,
+    initialTargets: [world],
+    exclude: (el) => el.id === 'webgl-notice',
+  });
+  assert.equal(arrivalInert.isActive(), true);
+  arrivalInert.setActive(false);
+  assert.equal(world.inert, false);
+  assert.equal(arrivalInert.isActive(), false);
+
+  // Return to arrival marks #world, #names, #hud inert while sparing live regions and #webgl-notice
+  arrivalInert.setActive(true);
+  assert.equal(world.inert, true);
+  assert.equal(names.inert, true);
+  assert.equal(hud.inert, true);
+  assert.equal(arrival.inert, false);
+  assert.equal(webglNotice.inert, false);
+  assert.equal(livePolite.inert, false);
+  assert.equal(liveAssertive.inert, false);
+
+  // Entering world again restores all arrival-marked targets
+  arrivalInert.setActive(false);
+  assert.equal(world.inert, false);
+  assert.equal(names.inert, false);
+  assert.equal(hud.inert, false);
+
+  // Modal controller (2 levels) marks #hud siblings and #app siblings without touching live regions
+  const modalInert = createBackgroundInertController(helpModal, { levels: 2 });
+  modalInert.setActive(true);
+  assert.equal(topbar.inert, true);
+  assert.equal(world.inert, true);
+  assert.equal(arrival.inert, true);
+  assert.equal(helpModal.inert, false);
+  assert.equal(hud.inert, false);
+  assert.equal(livePolite.inert, false);
+  assert.equal(liveAssertive.inert, false);
+
+  // Idempotent repeat activation does not lose tracked targets
+  modalInert.setActive(true);
+  modalInert.setActive(false);
+  assert.equal(topbar.inert, false);
+  assert.equal(world.inert, false);
+  assert.equal(arrival.inert, false);
 });

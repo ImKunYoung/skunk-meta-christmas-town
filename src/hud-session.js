@@ -78,6 +78,7 @@ import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.j
 import { formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import {
+  createBackgroundInertController,
   getFocusableWithin,
   isFocusableElement,
   reconcileChildren,
@@ -3666,6 +3667,12 @@ export function createHudSession(bridge) {
     },
   });
 
+  const arrivalBackgroundInert = createBackgroundInertController(arrival, {
+    levels: 1,
+    initialTargets: canvas?.inert ? [canvas] : [],
+    exclude: (el) => el?.id === 'webgl-notice',
+  });
+
   const overlayManager = createHudOverlayManager({
     doc: document,
     canvas,
@@ -6736,6 +6743,7 @@ export function createHudSession(bridge) {
       setChatOpen(!coarsePointer.matches);
       inviteCopy.before(motionButton);
       arrival.hidden = true;
+      arrivalBackgroundInert.setActive(false);
       hud.hidden = false;
       document.body.classList.add('in-world');
       window.scrollTo(0, 0);
@@ -6962,6 +6970,7 @@ export function createHudSession(bridge) {
     arrivalControls.prepend(motionButton);
     hud.hidden = true;
     arrival.hidden = false;
+    arrivalBackgroundInert.setActive(true);
     document.body.classList.remove('in-world');
     entryButton.disabled = !isWorldLoaded();
     entryStatus.classList.remove('is-error');

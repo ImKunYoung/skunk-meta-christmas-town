@@ -85,6 +85,16 @@ export function createHudOverlayManager({
 } = {}) {
   const overlays = new Map();
   const cleanupFns = [];
+  let destroyed = false;
+
+  function isContainedInOverlay(entry, target) {
+    if (!target) return false;
+    if (containsTarget(entry.element, target)) return true;
+    for (const trigger of entry.triggers) {
+      if (containsTarget(trigger, target)) return true;
+    }
+    return false;
+  }
 
   function isOverlayOpen(entry) {
     if (entry.isDetails) return Boolean(entry.element?.open);
@@ -215,6 +225,7 @@ export function createHudOverlayManager({
       fallbackTrigger: config.fallbackTrigger ?? null,
       triggers,
       isDetails: Boolean(config.isDetails),
+      closeOnFocusOut: config.closeOnFocusOut ?? Boolean(config.isDetails),
       pausesWorldRender: Boolean(config.pausesWorldRender),
       isOpen: config.isOpen ?? null,
       open: config.open ?? null,
@@ -238,6 +249,50 @@ export function createHudOverlayManager({
       };
       entry.element.addEventListener('toggle', handleToggle);
       cleanupFns.push(() => entry.element.removeEventListener('toggle', handleToggle));
+    }
+
+    if (
+      entry.closeOnFocusOut &&
+      entry.element &&
+      typeof entry.element.addEventListener === 'function'
+    ) {
+      let pointerReleasePending = false;
+      let pointerReleaseTimer = null;
+      const isPointerWorldRelease = (target) =>
+        pointerReleasePending && Boolean(canvas) && target === canvas;
+      const handleClickCapture = (event) => {
+        if (destroyed || !isOverlayOpen(entry) || !event || !(event.detail > 0)) return;
+        pointerReleasePending = true;
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+        pointerReleaseTimer = setTimeout(() => {
+          pointerReleasePending = false;
+          pointerReleaseTimer = null;
+        }, 0);
+      };
+      const handleFocusOut = (event) => {
+        if (destroyed || !isOverlayOpen(entry)) return;
+        const nextTarget = event?.relatedTarget ?? null;
+        if (nextTarget) {
+          if (isContainedInOverlay(entry, nextTarget)) return;
+          if (isPointerWorldRelease(nextTarget)) return;
+          close(id, { reason: 'focusout', restoreFocus: false });
+          return;
+        }
+        queueMicrotask(() => {
+          if (destroyed || !isOverlayOpen(entry)) return;
+          const activeTarget = doc?.activeElement ?? null;
+          if (isContainedInOverlay(entry, activeTarget)) return;
+          if (isPointerWorldRelease(activeTarget)) return;
+          close(id, { reason: 'focusout', restoreFocus: false });
+        });
+      };
+      entry.element.addEventListener('click', handleClickCapture, true);
+      entry.element.addEventListener('focusout', handleFocusOut);
+      cleanupFns.push(() => {
+        entry.element.removeEventListener('click', handleClickCapture, true);
+        entry.element.removeEventListener('focusout', handleFocusOut);
+        if (pointerReleaseTimer !== null) clearTimeout(pointerReleaseTimer);
+      });
     }
 
     return entry;
@@ -267,6 +322,7 @@ export function createHudOverlayManager({
   }
 
   function destroy() {
+    destroyed = true;
     for (const fn of cleanupFns) fn();
     cleanupFns.length = 0;
     overlays.clear();

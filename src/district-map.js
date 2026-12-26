@@ -4,8 +4,10 @@ import { projectVisitorAvailability, resolveEffectivePresence } from '../shared/
 export { mountDistrictMapModal } from './district-map-modal.js';
 
 import {
+  createBackgroundInertController,
   findAdjacentEntry,
   getFocusableWithin,
+  isLiveRegionElement,
   reconcileChildren,
   wireFocusTrap,
 } from './focus.js';
@@ -35,14 +37,6 @@ import {
 } from './search.js';
 import { createSearchFieldController } from './search-field.js';
 
-export function isLiveRegionElement(el) {
-  if (!el) return false;
-  const ariaLive = el.getAttribute?.('aria-live');
-  if (ariaLive && ariaLive !== 'off') return true;
-  const role = el.getAttribute?.('role');
-  return role === 'status' || role === 'alert';
-}
-
 export {
   matchesEventSearch,
   matchesSearchFields,
@@ -52,7 +46,13 @@ export {
   normalizeSearchQuery,
   resolveJournalEmptyKey,
 } from './search.js';
-export { buildMapGeometry, getFocusableWithin, getTransitLabelLayout, renderBaseMapPaths };
+export {
+  buildMapGeometry,
+  getFocusableWithin,
+  getTransitLabelLayout,
+  isLiveRegionElement,
+  renderBaseMapPaths,
+};
 
 function localizedDistrict(rawDistrict) {
   return localizeRegion(rawDistrict).location || t('hud.brandTitle');
@@ -307,7 +307,7 @@ export function createDistrictMap({
   let lastWaypointModalTransform = '';
   let lastWaypointMiniX = '';
   let lastWaypointMiniY = '';
-  let inertElements = [];
+  const backgroundInert = createBackgroundInertController(modal, { levels: 2 });
 
   const spotPinEls = new Map();
   const transitPinEls = new Map();
@@ -327,35 +327,7 @@ export function createDistrictMap({
   }
 
   function setBackgroundInert(active) {
-    if (active) {
-      if (inertElements.length > 0) return;
-      const targets = [];
-      const hudParent = modal.parentElement;
-      if (hudParent) {
-        for (const sibling of hudParent.children) {
-          if (sibling !== modal && !sibling.inert && !isLiveRegionElement(sibling)) {
-            targets.push(sibling);
-          }
-        }
-        const appParent = hudParent.parentElement;
-        if (appParent) {
-          for (const sibling of appParent.children) {
-            if (sibling !== hudParent && !sibling.inert && !isLiveRegionElement(sibling)) {
-              targets.push(sibling);
-            }
-          }
-        }
-      }
-      for (const el of targets) {
-        el.inert = true;
-      }
-      inertElements = targets;
-      return;
-    }
-    for (const el of inertElements) {
-      el.inert = false;
-    }
-    inertElements = [];
+    backgroundInert.setActive(active);
   }
 
   function initDistrict(nextGeometry = buildMapGeometry()) {
