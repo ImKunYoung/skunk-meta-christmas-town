@@ -60,6 +60,193 @@ export function computeVisitorCardPosition({
   };
 }
 
+export function createVisitorBadges(
+  doc,
+  { t, createVoiceIcon, createVoiceIconGroup, includeRange = true, handRaised = false },
+) {
+  const handBadge = doc.createElement('span');
+  handBadge.className = 'roster-hand-badge';
+  handBadge.hidden = !handRaised;
+  const handBadgeText = doc.createElement('span');
+  handBadgeText.textContent = t('roster.handRaisedBadge');
+  handBadge.append(createVoiceIcon('icon-hand', 'roster-hand-icon'), handBadgeText);
+
+  const quietBadge = doc.createElement('span');
+  quietBadge.className = 'roster-quiet-badge';
+  quietBadge.hidden = true;
+  const quietBadgeText = doc.createElement('span');
+  quietBadgeText.textContent = t('hud.quietBadge');
+  quietBadge.append(createVoiceIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
+
+  let rangeBadge = null;
+  if (includeRange) {
+    rangeBadge = doc.createElement('span');
+    rangeBadge.className = 'roster-range-badge';
+    rangeBadge.hidden = true;
+  }
+
+  const voiceBadge = doc.createElement('span');
+  voiceBadge.className = 'roster-voice';
+  voiceBadge.append(...createVoiceIconGroup());
+
+  return {
+    handBadge,
+    handBadgeText,
+    quietBadge,
+    quietBadgeText,
+    rangeBadge,
+    voiceBadge,
+  };
+}
+
+export function createVisitorActionRows(
+  doc,
+  { t, createVoiceIcon, actionsClassName = '', safetyClassName = '', playerName = null },
+) {
+  const actions = doc.createElement('div');
+  actions.className = actionsClassName ? `roster-actions ${actionsClassName}` : 'roster-actions';
+
+  const socialActionsRow = doc.createElement('div');
+  socialActionsRow.className = 'roster-actions-social';
+
+  const locateBtn = doc.createElement('button');
+  locateBtn.type = 'button';
+  locateBtn.className = 'roster-action roster-locate';
+  locateBtn.textContent = t('hud.locate');
+  if (playerName != null) {
+    locateBtn.setAttribute('aria-label', t('hud.locateAria', { name: playerName }));
+  }
+
+  const followBtn = doc.createElement('button');
+  followBtn.type = 'button';
+  followBtn.className = 'roster-action roster-follow';
+  followBtn.setAttribute('aria-pressed', 'false');
+  followBtn.textContent = t('follow.action');
+  if (playerName != null) {
+    followBtn.setAttribute('aria-label', t('follow.actionAria', { name: playerName }));
+  }
+
+  const jumpBtn = doc.createElement('button');
+  jumpBtn.type = 'button';
+  jumpBtn.className = 'roster-action roster-jump';
+  jumpBtn.textContent = t('teleport.jumpTo');
+  if (playerName != null) {
+    jumpBtn.setAttribute('aria-label', t('teleport.jumpToAria', { name: playerName }));
+  }
+
+  const messageBtn = doc.createElement('button');
+  messageBtn.type = 'button';
+  messageBtn.className = 'roster-action roster-message';
+  messageBtn.textContent = t('roster.message');
+  if (playerName != null) {
+    messageBtn.setAttribute('aria-label', t('roster.messageAria', { name: playerName }));
+  }
+
+  const ringBtn = doc.createElement('button');
+  ringBtn.type = 'button';
+  ringBtn.className = 'roster-action roster-ring';
+  const ringIcon = createVoiceIcon('icon-bell', 'roster-ring-icon');
+  const ringLabel = doc.createElement('span');
+  ringLabel.className = 'roster-ring-label';
+  ringLabel.textContent = t('roster.ring');
+  ringBtn.append(ringIcon, ringLabel);
+  if (playerName != null) {
+    ringBtn.setAttribute('aria-label', t('roster.ringAria', { name: playerName }));
+  }
+
+  socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
+
+  const quietNote = doc.createElement('p');
+  quietNote.className = 'roster-quiet-note';
+  quietNote.hidden = true;
+
+  const safetyActionsRow = doc.createElement('div');
+  safetyActionsRow.className = safetyClassName
+    ? `roster-actions-safety ${safetyClassName}`
+    : 'roster-actions-safety';
+
+  const muteButton = doc.createElement('button');
+  muteButton.type = 'button';
+  muteButton.className = 'roster-action roster-mute';
+  const muteIcon = createVoiceIcon('icon-mic-muted', 'roster-mute-icon');
+  const muteLabel = doc.createElement('span');
+  muteLabel.className = 'roster-mute-label';
+  muteButton.append(muteIcon, muteLabel);
+
+  const blockButton = doc.createElement('button');
+  blockButton.type = 'button';
+  blockButton.className = 'roster-action roster-block';
+
+  safetyActionsRow.append(muteButton, blockButton);
+  actions.append(socialActionsRow, quietNote, safetyActionsRow);
+
+  return {
+    actions,
+    socialActionsRow,
+    quietNote,
+    safetyActionsRow,
+    muteButton,
+    muteLabel,
+    blockButton,
+    locateBtn,
+    followBtn,
+    jumpBtn,
+    messageBtn,
+    ringBtn,
+    ringLabel,
+  };
+}
+
+export function createVisitorVolumeRow(
+  doc,
+  { t, createVoiceIcon, volumeClassName = '', playerName = null },
+) {
+  const volumeRow = doc.createElement('div');
+  volumeRow.className = volumeClassName ? `roster-volume ${volumeClassName}` : 'roster-volume';
+
+  const volumeIcon = createVoiceIcon('icon-voice', 'roster-volume-icon');
+
+  const volumeTrack = doc.createElement('div');
+  volumeTrack.className = 'roster-volume-track';
+  const volumeTick = doc.createElement('span');
+  volumeTick.className = 'roster-volume-tick';
+  volumeTick.setAttribute('aria-hidden', 'true');
+
+  const volumeSlider = doc.createElement('input');
+  volumeSlider.type = 'range';
+  volumeSlider.className = 'roster-volume-slider';
+  volumeSlider.min = '0';
+  volumeSlider.max = '200';
+  volumeSlider.step = '5';
+  volumeSlider.value = '100';
+  if (playerName != null) {
+    volumeSlider.setAttribute('aria-label', t('roster.volumeAria', { name: playerName }));
+  }
+  volumeSlider.setAttribute('aria-valuetext', '100%');
+  volumeTrack.append(volumeTick, volumeSlider);
+
+  const volumeValue = doc.createElement('output');
+  volumeValue.className = 'roster-volume-value';
+  volumeValue.textContent = '100%';
+
+  const volumeReset = doc.createElement('button');
+  volumeReset.type = 'button';
+  volumeReset.className = 'roster-volume-reset target-min';
+  volumeReset.textContent = t('roster.volumeReset');
+  if (playerName != null) {
+    volumeReset.setAttribute('aria-label', t('roster.volumeResetAria', { name: playerName }));
+  }
+
+  volumeRow.append(volumeIcon, volumeTrack, volumeValue, volumeReset);
+
+  return {
+    volumeRow,
+    volumeSlider,
+    volumeValue,
+    volumeReset,
+  };
+}
+
 export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceIconGroup }) {
   const card = doc.createElement('section');
   card.id = 'visitor-action-card';
@@ -113,27 +300,8 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
   const headerMeta = doc.createElement('div');
   headerMeta.className = 'visitor-card-meta';
 
-  const handBadge = doc.createElement('span');
-  handBadge.className = 'roster-hand-badge';
-  handBadge.hidden = true;
-  const handBadgeText = doc.createElement('span');
-  handBadgeText.textContent = t('roster.handRaisedBadge');
-  handBadge.append(createVoiceIcon('icon-hand', 'roster-hand-icon'), handBadgeText);
-
-  const quietBadge = doc.createElement('span');
-  quietBadge.className = 'roster-quiet-badge';
-  quietBadge.hidden = true;
-  const quietBadgeText = doc.createElement('span');
-  quietBadgeText.textContent = t('hud.quietBadge');
-  quietBadge.append(createVoiceIcon('icon-quiet', 'roster-quiet-icon'), quietBadgeText);
-
-  const rangeBadge = doc.createElement('span');
-  rangeBadge.className = 'roster-range-badge';
-  rangeBadge.hidden = true;
-
-  const voiceBadge = doc.createElement('span');
-  voiceBadge.className = 'roster-voice';
-  voiceBadge.append(...createVoiceIconGroup());
+  const { handBadge, handBadgeText, quietBadge, quietBadgeText, rangeBadge, voiceBadge } =
+    createVisitorBadges(doc, { t, createVoiceIcon, createVoiceIconGroup });
 
   headerMeta.append(handBadge, quietBadge, rangeBadge, voiceBadge);
 
@@ -146,97 +314,32 @@ export function createVisitorCardElement(doc, { t, createVoiceIcon, createVoiceI
 
   header.append(identity, closeBtn);
 
-  const actions = doc.createElement('div');
-  actions.className = 'roster-actions visitor-card-actions';
+  const {
+    actions,
+    socialActionsRow,
+    quietNote,
+    safetyActionsRow,
+    muteButton,
+    muteLabel,
+    blockButton,
+    locateBtn,
+    followBtn,
+    jumpBtn,
+    messageBtn,
+    ringBtn,
+    ringLabel,
+  } = createVisitorActionRows(doc, {
+    t,
+    createVoiceIcon,
+    actionsClassName: 'visitor-card-actions',
+    safetyClassName: 'visitor-card-safety',
+  });
 
-  const socialActionsRow = doc.createElement('div');
-  socialActionsRow.className = 'roster-actions-social';
-
-  const locateBtn = doc.createElement('button');
-  locateBtn.type = 'button';
-  locateBtn.className = 'roster-action roster-locate';
-  locateBtn.textContent = t('hud.locate');
-
-  const followBtn = doc.createElement('button');
-  followBtn.type = 'button';
-  followBtn.className = 'roster-action roster-follow';
-  followBtn.setAttribute('aria-pressed', 'false');
-  followBtn.textContent = t('follow.action');
-
-  const jumpBtn = doc.createElement('button');
-  jumpBtn.type = 'button';
-  jumpBtn.className = 'roster-action roster-jump';
-  jumpBtn.textContent = t('teleport.jumpTo');
-
-  const messageBtn = doc.createElement('button');
-  messageBtn.type = 'button';
-  messageBtn.className = 'roster-action roster-message';
-  messageBtn.textContent = t('roster.message');
-
-  const ringBtn = doc.createElement('button');
-  ringBtn.type = 'button';
-  ringBtn.className = 'roster-action roster-ring';
-  const ringIcon = createVoiceIcon('icon-bell', 'roster-ring-icon');
-  const ringLabel = doc.createElement('span');
-  ringLabel.className = 'roster-ring-label';
-  ringLabel.textContent = t('roster.ring');
-  ringBtn.append(ringIcon, ringLabel);
-
-  socialActionsRow.append(locateBtn, followBtn, jumpBtn, messageBtn, ringBtn);
-
-  const quietNote = doc.createElement('p');
-  quietNote.className = 'roster-quiet-note';
-  quietNote.hidden = true;
-
-  const safetyActionsRow = doc.createElement('div');
-  safetyActionsRow.className = 'roster-actions-safety visitor-card-safety';
-
-  const muteButton = doc.createElement('button');
-  muteButton.type = 'button';
-  muteButton.className = 'roster-action roster-mute';
-  const muteIcon = createVoiceIcon('icon-mic-muted', 'roster-mute-icon');
-  const muteLabel = doc.createElement('span');
-  muteLabel.className = 'roster-mute-label';
-  muteButton.append(muteIcon, muteLabel);
-
-  const blockButton = doc.createElement('button');
-  blockButton.type = 'button';
-  blockButton.className = 'roster-action roster-block';
-
-  safetyActionsRow.append(muteButton, blockButton);
-  actions.append(socialActionsRow, quietNote, safetyActionsRow);
-
-  const volumeRow = doc.createElement('div');
-  volumeRow.className = 'roster-volume visitor-card-volume';
-
-  const volumeIcon = createVoiceIcon('icon-voice', 'roster-volume-icon');
-
-  const volumeTrack = doc.createElement('div');
-  volumeTrack.className = 'roster-volume-track';
-  const volumeTick = doc.createElement('span');
-  volumeTick.className = 'roster-volume-tick';
-  volumeTick.setAttribute('aria-hidden', 'true');
-
-  const volumeSlider = doc.createElement('input');
-  volumeSlider.type = 'range';
-  volumeSlider.className = 'roster-volume-slider';
-  volumeSlider.min = '0';
-  volumeSlider.max = '200';
-  volumeSlider.step = '5';
-  volumeSlider.value = '100';
-  volumeSlider.setAttribute('aria-valuetext', '100%');
-  volumeTrack.append(volumeTick, volumeSlider);
-
-  const volumeValue = doc.createElement('output');
-  volumeValue.className = 'roster-volume-value';
-  volumeValue.textContent = '100%';
-
-  const volumeReset = doc.createElement('button');
-  volumeReset.type = 'button';
-  volumeReset.className = 'roster-volume-reset target-min';
-  volumeReset.textContent = t('roster.volumeReset');
-
-  volumeRow.append(volumeIcon, volumeTrack, volumeValue, volumeReset);
+  const { volumeRow, volumeSlider, volumeValue, volumeReset } = createVisitorVolumeRow(doc, {
+    t,
+    createVoiceIcon,
+    volumeClassName: 'visitor-card-volume',
+  });
 
   card.append(header, headerMeta, actions, volumeRow);
 
