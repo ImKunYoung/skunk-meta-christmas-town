@@ -642,6 +642,11 @@ export const MESSAGES_EN_HUD = {
   'map.nearestTransit': 'Nearest transit: {station} ({distance}m)',
   'map.journalAllDiscovered': 'Every item in this filter has been discovered!',
   'map.elevation': 'Elev. {value}m',
+  'visitorCard.dialogAria': 'Visitor actions for {name}',
+  'visitorCard.closeAria': 'Close visitor actions',
+  'visitorCard.openNameplateAria': 'Open actions for {name}',
+  'visitorCard.openedAnnounce': 'Opened actions for {name}',
+  'visitorCard.closedAnnounce': 'Closed visitor actions',
 };
 
 export default MESSAGES_EN_HUD;

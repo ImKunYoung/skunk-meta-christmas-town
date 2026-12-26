@@ -647,6 +647,11 @@ export const MESSAGES_KO_HUD = {
   'map.nearestTransit': '가까운 교통: {station} ({distance}m)',
   'map.journalAllDiscovered': '이 필터의 모든 항목을 발견했습니다!',
   'map.elevation': '고도 {value}m',
+  'visitorCard.dialogAria': '{name} 방문자 작업',
+  'visitorCard.closeAria': '방문자 작업 닫기',
+  'visitorCard.openNameplateAria': '{name} 방문자 작업 열기',
+  'visitorCard.openedAnnounce': '{name} 방문자 작업을 열었습니다',
+  'visitorCard.closedAnnounce': '방문자 작업을 닫았습니다',
 };
 
 export default MESSAGES_KO_HUD;
