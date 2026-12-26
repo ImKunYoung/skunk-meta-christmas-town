@@ -58,7 +58,6 @@ const canvas = get('world');
 const names = get('names');
 const arrival = get('arrival');
 let hud = get('hud');
-let photoBar = get('photo-bar');
 const entryStatus = get('entry-status');
 const entryProgress = get('entry-progress');
 const entryProgressBar = get('entry-progress-bar');
@@ -120,6 +119,7 @@ function bindLocaleButton(btn) {
     toggleLocale();
     if (hudSession?.hasSelf?.()) hudSession.releaseHudFocus(event);
   });
+  updateLocaleButtons();
 }
 bindLocaleButton(get('arrival-locale-toggle'));
 
@@ -502,7 +502,8 @@ function applyLocale() {
   }
   if (hud && hudStaticLocaleKey !== appliedHudStaticLocale) {
     applyStaticLocale(hud);
-    applyStaticLocale(photoBar);
+    const photoBarEl = get('photo-bar');
+    if (photoBarEl) applyStaticLocale(photoBarEl);
     appliedHudStaticLocale = hudStaticLocaleKey;
   }
   webglNoticeController.refreshLocale();
@@ -1404,19 +1405,19 @@ const ensureHudSession = createSingleFlightLoader(
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
       districtNavLoaded = true;
       if (!hudSession) {
-        const { hudRoot, photoRoot } = mountHudShell();
+        const { hudRoot } = mountHudShell();
         hud = hudRoot;
-        photoBar = photoRoot;
-        bindLocaleButton(get('hud-locale-toggle'));
         const locale = getLocale();
         if (locale !== 'en') {
           applyStaticLocale(hudRoot);
-          applyStaticLocale(photoRoot);
           appliedHudStaticLocale = hasLocaleMessages(locale, 'hud') ? locale : 'en';
         }
         hudSession = createHudSession({
           get,
           applyStaticLocale,
+          bindLocaleButton,
+          copyTextToClipboard,
+          formatViewportString,
           canvas,
           arrival,
           hud: hudRoot,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { announceMicTestStatus, announceSpeakerStatus, createAnnouncer } from '../src/announcer.js';
+import { readAllHudMarkup } from './helpers/hud-markup.js';
 
 function createFrameQueue() {
   let nextId = 1;
@@ -308,9 +309,7 @@ test('src/hud-session.js syncs #chat-input aria-label and announces DM transitio
 });
 
 test('index.html removes inline live-region roles from the five hidden audio status notes while keeping hidden intact', () => {
-  const html =
-    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readAllHudMarkup();
 
   for (const id of [
     'arrival-mic-test-status',
@@ -527,9 +526,7 @@ test('src/main.js and src/hud-session.js wire renderMicTestUI and renderSpeakerS
 });
 
 test('index.html and src/hud-shell.js remove live-region roles from all seven hidden status regions and mount zero hidden live regions', () => {
-  const html =
-    readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readAllHudMarkup();
 
   for (const id of [
     'visitor-name-error',

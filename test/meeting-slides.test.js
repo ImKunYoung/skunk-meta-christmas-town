@@ -822,7 +822,7 @@ test('applyMeetingSlidePacket updates transcript silently under quietMode and bl
 });
 
 test('hud-shell.js exposes #meeting-slide-reader region with disclosure and slide navigation controls', async () => {
-  const hudShell = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShell = await readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8');
   const readerTag = hudShell.match(/<div\b[^>]*id="meeting-slide-reader"[^>]*>/);
   assert.ok(readerTag, 'Expected #meeting-slide-reader in src/hud-shell.js');
   assert.match(readerTag[0], /\brole="region"/);
@@ -1041,10 +1041,12 @@ test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> 
 });
 
 test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack keyboard-focusable scrollable regions', async () => {
-  const [hudShell, hudCss] = await Promise.all([
+  const [hudShellBase, meetingReader, hudCss] = await Promise.all([
     readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-shell.css', import.meta.url), 'utf8'),
   ]);
+  const hudShell = `${hudShellBase}\n${meetingReader}`;
 
   const slideBodyTag = hudShell.match(/<div\b[^>]*id="meeting-slide-body"[^>]*>/);
   assert.ok(slideBodyTag, 'Expected #meeting-slide-body in src/hud-shell.js');
@@ -1411,7 +1413,7 @@ test('hud-session.js wires hudStackScrollObserver cached scrollability and pageh
 });
 
 test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydration, and E-prompt gating', async () => {
-  const hudShell = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShell = await readFile(new URL('../src/hud-meeting-reader.js', import.meta.url), 'utf8');
   const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(hudShell, /id="meeting-slide-presenter-badge"[^>]*hidden/);
   assert.match(hudShell, /id="meeting-slide-lock-toggle"[^>]*aria-pressed="false"/);

@@ -137,7 +137,7 @@ test('photo mode hides .emote-bar, scopes touch controls to :not(.photo-mode-mov
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
   ]);
   const html = `${indexHtml}\n${hudShellJs}`;
 
@@ -302,7 +302,7 @@ test('photoZoomToFov and fovToPhotoZoom map magnification inversely to FOV with 
 
   // Verify markup, session wiring, and mobile ergonomics CSS
   const [hudShellSrc, hudSessionSrc, photoCss] = await Promise.all([
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
   ]);
@@ -568,7 +568,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   //    routes clicks to cancelPhotoCountdown({ notify: true }), and photoTimerToggle cancels when turned off.
   assert.match(
     hudSrc,
-    /const\s+photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
+    /(?:const\s+)?photoShutterLabel\s*=\s*get\('photo-shutter-label'\)/,
     'hud-session.js must query #photo-shutter-label',
   );
   const updatePhotoBlock = hudSrc.match(/function\s+updatePhotoUI\(\)\s*\{[\s\S]*?\n {2}\}/);
@@ -615,7 +615,7 @@ test('Photo Mode guards Escape with optional chaining, supports pointer countdow
   );
   assert.match(
     hudSrc,
-    /photoShutter\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
+    /photoShutter\??\.addEventListener\('click',\s*\(event\)\s*=>\s*\{[\s\S]*?if\s*\(photoCountdownTimer\?\.isRunning\(\)\)\s*\{\s*cancelPhotoCountdown\(\{\s*notify:\s*true\s*\}\);[\s\S]*?\}\s*else\s*\{\s*void\s+takePhoto\('download'\);/,
     'photoShutter click handler must cancel an active countdown and otherwise trigger download capture',
   );
   assert.match(
@@ -701,7 +701,7 @@ test('mobile photo mode renders compact single-row shutter dock, collapsible #ph
   const [css, hudSrc, hudShellJs, enHud, koHud] = await Promise.all([
     readFile(new URL('../src/photo-mode.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/hud-photo-shell.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/i18n-en-hud.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/i18n-ko-hud.js', import.meta.url), 'utf8'),
   ]);
