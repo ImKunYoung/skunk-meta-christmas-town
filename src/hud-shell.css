@@ -517,6 +517,68 @@ html[lang="ko"] .wayfinding-text {
   min-width: 0;
   flex: 1 1 auto;
 }
+.connection-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 9px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+}
+.connection-quality[hidden] {
+  display: none;
+}
+.signal-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+  flex: none;
+}
+.signal-bar {
+  width: 3px;
+  border-radius: 1.5px;
+  background: currentColor;
+  opacity: 0.28;
+}
+.signal-bar-1 {
+  height: 4px;
+}
+.signal-bar-2 {
+  height: 7px;
+}
+.signal-bar-3 {
+  height: 11px;
+}
+.connection-quality[data-quality="good"] {
+  color: #8ee6b8;
+  border-color: #8ee6b866;
+}
+.connection-quality[data-quality="good"] .signal-bar {
+  opacity: 1;
+}
+.connection-quality[data-quality="fair"] {
+  color: #f6ba70;
+  border-color: #f6ba7080;
+}
+.connection-quality[data-quality="fair"] .signal-bar-1,
+.connection-quality[data-quality="fair"] .signal-bar-2 {
+  opacity: 1;
+}
+.connection-quality[data-quality="poor"] {
+  color: #ff8e85;
+  border-color: #e6655999;
+}
+.connection-quality[data-quality="poor"] .signal-bar-1 {
+  opacity: 1;
+}
+.connection-quality-rtt {
+  color: var(--cream);
+}
 .hud-room-switcher {
   position: relative;
 }
@@ -2309,6 +2371,10 @@ html[lang="ko"] .hud-room-note {
 .connection-banner[data-state="offline"] {
   border-color: #e66559b3;
 }
+.connection-banner[data-state="degraded"] {
+  border-color: #f6ba70cc;
+  color: #fff3de;
+}
 .connection-banner[data-state="reconnected"] {
   border-color: #9de0bd99;
   color: #e8fff2;
@@ -3786,6 +3852,14 @@ html[lang="ko"] .route-waypoint {
   .presence-card summary {
     padding-inline: 6px;
     gap: 3px;
+  }
+  .connection-quality {
+    padding: 7px 6px;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+  .connection-quality-tier {
+    display: none;
   }
   #hud-invite-btn {
     padding: 8px 7px;

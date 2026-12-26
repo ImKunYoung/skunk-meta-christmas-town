@@ -14,6 +14,8 @@ function setAriaDisabled(buttonEl, disabled) {
   }
 }
 
+const BLOCKING_STATES = new Set(['reconnecting', 'offline', 'error']);
+
 export function createConnectionBannerController({
   bannerEl,
   messageEl,
@@ -27,6 +29,7 @@ export function createConnectionBannerController({
 } = {}) {
   let timer = null;
   let statePayload = null;
+  let currentState = null;
 
   function clearTimer() {
     if (timer !== null) {
@@ -54,6 +57,7 @@ export function createConnectionBannerController({
     clearTimer();
     guardFocus(bannerEl);
     statePayload = null;
+    currentState = null;
     if (bannerEl) {
       bannerEl.hidden = true;
       bannerEl.removeAttribute('data-state');
@@ -65,13 +69,28 @@ export function createConnectionBannerController({
     setAriaDisabled(retryButtonEl, false);
   }
 
+  function hideIfState(state) {
+    if (currentState !== state) return false;
+    hide();
+    return true;
+  }
+
   function show(
     state,
     message,
-    { showActions = true, retryDisabled = false, autoDismissMs = 0, payload = null } = {},
+    {
+      showActions = state !== 'degraded',
+      retryDisabled = false,
+      autoDismissMs = 0,
+      payload = null,
+    } = {},
   ) {
+    if (state === 'degraded' && !bannerEl?.hidden && BLOCKING_STATES.has(currentState)) {
+      return false;
+    }
     clearTimer();
     statePayload = payload;
+    currentState = state;
     if (bannerEl) {
       bannerEl.dataset.state = state;
       bannerEl.hidden = false;
@@ -100,12 +119,15 @@ export function createConnectionBannerController({
         hide();
       }, autoDismissMs);
     }
+    return true;
   }
 
   return {
     show,
     hide,
+    hideIfState,
     updateMessage,
+    getState: () => currentState,
     getPayload: () => statePayload,
     isHidden: () => Boolean(bannerEl?.hidden),
     isRetryDisabled: () => isAriaDisabled(retryButtonEl),

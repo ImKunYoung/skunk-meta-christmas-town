@@ -300,6 +300,22 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <p id="quiet-roster-hint" class="roster-footer roster-quiet-hint" data-i18n="hud.quietRosterHint" hidden>Quiet mode turns off your mic and pauses incoming voice, DMs, and teleports.</p>
         </div>
       </details>
+      <div
+        id="connection-quality"
+        class="plaque connection-quality"
+        data-quality="good"
+        aria-label="Connection quality"
+        data-i18n-aria-label="connection.signalBadgeInitialAria"
+        hidden
+      >
+        <span class="signal-bars" aria-hidden="true">
+          <span class="signal-bar signal-bar-1"></span>
+          <span class="signal-bar signal-bar-2"></span>
+          <span class="signal-bar signal-bar-3"></span>
+        </span>
+        <span id="connection-quality-tier" class="connection-quality-tier"></span>
+        <span id="connection-quality-rtt" class="connection-quality-rtt"></span>
+      </div>
       <button id="hud-invite-btn" type="button" class="plaque hud-invite-btn" aria-label="Invite — copy link" data-i18n-aria-label="hud.inviteAria" title="Invite — copy link" data-i18n-title="hud.inviteAria">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-link"/></svg>
         <span id="hud-invite-label" data-i18n="hud.invite">Invite</span>

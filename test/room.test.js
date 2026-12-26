@@ -4556,3 +4556,34 @@ test('meeting spots isolate relayVoice and nearby chat while keeping room chat, 
     client.wire.terminate();
   }
 });
+
+test('room echoes JSON ping timestamps with pong and enforces ping rate limit', async (t) => {
+  const { origin } = await start(t);
+  const client = await connect(origin, 'RttProbe');
+
+  // Invalid ping payloads (missing or non-finite ts) are ignored without consuming burst tokens.
+  client.send({ type: 'ping' });
+  client.send({ type: 'ping', ts: 'not-a-number' });
+
+  // Initial burst of 3 valid pings each receive an immediate pong echoing ts.
+  client.send({ type: 'ping', ts: 1001.5 });
+  client.send({ type: 'ping', ts: 1002.5 });
+  client.send({ type: 'ping', ts: 1003.5 });
+  assert.deepEqual(await client.take('pong'), { type: 'pong', ts: 1001.5 });
+  assert.deepEqual(await client.take('pong'), { type: 'pong', ts: 1002.5 });
+  assert.deepEqual(await client.take('pong'), { type: 'pong', ts: 1003.5 });
+
+  // Additional rapid pings beyond the burst are rate-limited (dropped) without closing the socket.
+  client.send({ type: 'ping', ts: 1004.5 });
+  client.send({ type: 'ping', ts: 1005.5 });
+  client.send({ type: 'chat', text: 'Still connected after rate-limited pings' });
+  const chatReply = await client.take('chat');
+  assert.equal(chatReply.text, 'Still connected after rate-limited pings');
+  assert.equal(
+    client.inbox.filter((packet) => packet.type === 'pong').length,
+    0,
+    'rate-limited pings must not receive pong replies',
+  );
+
+  client.wire.terminate();
+});

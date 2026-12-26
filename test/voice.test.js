@@ -2034,3 +2034,79 @@ test('createVoice warns on sustained muted speech in PTT standby, tears down tra
     env.restore();
   }
 });
+
+test('createVoice invokes onBackpressure during sustained VOICE_BACKLOG drops and emits recovery after clean frames resume', async () => {
+  const env = createVoiceTestEnv();
+  let fakeNow = 10_000;
+  const origPerfNow = performance.now;
+  performance.now = () => fakeNow;
+
+  try {
+    const { createVoice } = await import('../src/voice.js');
+    const { VOICE_BACKLOG } = await import('../shared/voice.js');
+    const sent = [];
+    const backpressureEvents = [];
+    const mockSocket = {
+      readyState: WebSocket.OPEN,
+      bufferedAmount: 0,
+      send(payload) {
+        sent.push(payload);
+      },
+    };
+
+    const voice = createVoice(mockSocket, () => {}, {
+      onBackpressure: (info) => backpressureEvents.push(info),
+      backpressureWindowMs: 2_000,
+      backpressureThreshold: 3,
+      backpressureRecoveryMs: 3_000,
+      now: () => fakeNow,
+    });
+
+    await voice.toggle();
+    const worklet = env.workletNodes.at(-1);
+    const frame = new Uint8Array(VOICE_SAMPLES);
+
+    // 1. Isolated drops below threshold (< 3 in 2 s) must not trigger degraded warning.
+    mockSocket.bufferedAmount = VOICE_BACKLOG;
+    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
+    fakeNow += 100;
+    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
+    assert.equal(backpressureEvents.length, 0, '2 drops must not trigger degraded state');
+
+    // Waiting past the 2 s rolling window expires earlier drops.
+    fakeNow += 2_500;
+    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.2 } });
+    assert.equal(backpressureEvents.length, 0, 'expired window drops must not accumulate');
+
+    // 2. Sustained drops across frame + speaking updates (>= 3 in 2 s) enter degraded state.
+    fakeNow += 100;
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    // That emitted 1 frame drop + 1 speaking drop -> total 3 in window (1 from earlier + 2 here)
+    assert.equal(backpressureEvents.length, 1);
+    assert.equal(backpressureEvents[0].degraded, true);
+    assert.ok(backpressureEvents[0].droppedInWindow >= 3);
+
+    // Additional drops while degraded do not re-emit degraded: true.
+    fakeNow += 200;
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.6 } });
+    assert.equal(backpressureEvents.length, 1);
+
+    // 3. Clean frames resuming before 3 s elapse do not clear degraded early.
+    mockSocket.bufferedAmount = 0;
+    fakeNow += 1_500;
+    worklet.port.onmessage({ data: { frame, speaking: true, level: 0.5 } });
+    assert.equal(backpressureEvents.length, 1, 'must wait full recovery window before clearing');
+
+    // 4. Clean frames after 3 s without drops emit recovery (degraded: false).
+    fakeNow += 1_600;
+    worklet.port.onmessage({ data: { frame, speaking: false, level: 0.1 } });
+    assert.equal(backpressureEvents.length, 2);
+    assert.equal(backpressureEvents[1].degraded, false);
+    assert.equal(backpressureEvents[1].droppedInWindow, 0);
+
+    voice.close();
+  } finally {
+    performance.now = origPerfNow;
+    env.restore();
+  }
+});
