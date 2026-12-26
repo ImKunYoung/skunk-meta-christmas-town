@@ -2654,17 +2654,49 @@ async function districtTour({ includeExtras = true } = {}) {
   );
 
   await a.page.bringToFront();
-  // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag
-  // before walking on, since the toast auto-hides after 4.8 s of wall time.
-  await runTo(a.page, 'ArrowUp', 'cy', 37);
-  await a.page.waitForFunction(
-    () => {
-      const toast = document.querySelector('#event-toast');
-      return toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]');
-    },
-    null,
-    { timeout },
-  );
+  // Enter the Arrival Gate event radius (north 36.5+) and confirm its toast appears with a lang tag.
+  // Observe #event-toast in-page during the walk so slow software-rendered frames or key-up round
+  // trips cannot miss the toast before its 4.8 s wall-clock auto-hide timer expires.
+  await a.page.evaluate(() => {
+    const toast = document.querySelector('#event-toast');
+    window.__gateToastSeen = false;
+    window.__gateToastObserver?.disconnect();
+    const check = () => {
+      if (toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]')) {
+        window.__gateToastSeen = true;
+        window.__gateToastObserver?.disconnect();
+        window.__gateToastObserver = null;
+      }
+    };
+    window.__gateToastObserver = new MutationObserver(check);
+    if (toast) {
+      window.__gateToastObserver.observe(toast, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+      });
+    }
+  });
+  try {
+    await runTo(a.page, 'ArrowUp', 'cy', 37);
+    await a.page.waitForFunction(
+      () => {
+        const toast = document.querySelector('#event-toast');
+        return (
+          window.__gateToastSeen ||
+          Boolean(toast && !toast.hidden && toast.querySelector('span[lang="es"], span[lang="ko"]'))
+        );
+      },
+      null,
+      { timeout },
+    );
+  } finally {
+    await a.page.evaluate(() => {
+      window.__gateToastObserver?.disconnect();
+      delete window.__gateToastObserver;
+      delete window.__gateToastSeen;
+    });
+  }
   await runTo(a.page, 'ArrowUp', 'cy', 44);
   await query(a.page, '#location', 'Arrival Gate');
   const gateLangs = await a.page.evaluate(() => {
