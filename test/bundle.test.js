@@ -11,19 +11,25 @@ import { createNavigation } from '../shared/navigation-core.js';
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const DEAD_CLIENT_KEYS = ['entrances', 'interiors', 'spawns'];
-const EXPECTED_CLIENT_KEYS = [
+const EXPECTED_ARRIVAL_KEYS = [
+  'spots',
+  'npcs',
+  'fountains',
+  'transit',
+  'doorwayCount',
+  'benchCount',
+  'eventCount',
+];
+const EXPECTED_NAV_KEYS = [
   'walks',
   'quads',
   'boxes',
   'obbs',
   'circles',
   'benches',
-  'spots',
   'events',
-  'npcs',
   'speakers',
-  'fountains',
-  'transit',
+  'regions',
 ];
 
 test('production build emits a pruned district JSON asset and excludes district.json and dead keys from index bundle', async () => {
@@ -92,10 +98,18 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
     }
 
-    const districtAssetName = assetFiles.find((name) =>
-      /^district-client-[0-9a-f]+\.json$/.test(name),
+    const districtArrivalAssetName = assetFiles.find((name) =>
+      /^district-arrival-[0-9a-f]+\.json$/.test(name),
     );
-    assert.ok(districtAssetName, `expected hashed district-client-*.json asset in ${assetsDir}`);
+    assert.ok(
+      districtArrivalAssetName,
+      `expected hashed district-arrival-*.json asset in ${assetsDir}`,
+    );
+
+    const districtNavAssetName = assetFiles.find((name) =>
+      /^district-nav-[0-9a-f]+\.json$/.test(name),
+    );
+    assert.ok(districtNavAssetName, `expected hashed district-nav-*.json asset in ${assetsDir}`);
 
     const districtKoAssetName = assetFiles.find((name) =>
       /^district-ko-[0-9a-f]+\.json$/.test(name),
@@ -105,14 +119,30 @@ test('production build emits a pruned district JSON asset and excludes district.
     const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
     const indexJs = await readFile(path.join(assetsDir, indexBundleName), 'utf8');
     const threeJs = await readFile(path.join(assetsDir, threeBundleName), 'utf8');
-    const districtJsonText = await readFile(path.join(assetsDir, districtAssetName), 'utf8');
+    const districtArrivalJsonText = await readFile(
+      path.join(assetsDir, districtArrivalAssetName),
+      'utf8',
+    );
+    const districtNavJsonText = await readFile(path.join(assetsDir, districtNavAssetName), 'utf8');
     const districtKoJsonText = await readFile(path.join(assetsDir, districtKoAssetName), 'utf8');
 
-    // Compacted district-client JSON must stay under the 320 KB raw budget.
-    const districtBytes = Buffer.byteLength(districtJsonText, 'utf8');
+    // Arrival district JSON must stay under the 25 KiB raw budget.
+    const arrivalBytes = Buffer.byteLength(districtArrivalJsonText, 'utf8');
     assert.ok(
-      districtBytes < 320_000,
-      `district-client JSON (${districtBytes} bytes) exceeds 320,000 B raw budget`,
+      arrivalBytes < 25 * 1024,
+      `district-arrival JSON (${arrivalBytes} bytes) exceeds 25 KiB (25,600 B) raw budget`,
+    );
+
+    // Deferred nav district JSON must stay under the 300 KB raw budget and never be preloaded in index.html.
+    const navBytes = Buffer.byteLength(districtNavJsonText, 'utf8');
+    assert.ok(
+      navBytes < 300_000,
+      `district-nav JSON (${navBytes} bytes) exceeds 300,000 B raw budget`,
+    );
+    assert.equal(
+      indexHtml.includes(districtNavAssetName),
+      false,
+      `index.html must not preload deferred ${districtNavAssetName}`,
     );
 
     // district-ko-*.json must be referenced by index bundle for lazy loading, never preloaded in index.html.
@@ -209,11 +239,15 @@ test('production build emits a pruned district JSON asset and excludes district.
       `expected index bundle to import ${threeBundleName}`,
     );
     assert.ok(
-      indexJs.includes(districtAssetName),
-      `expected index bundle to reference emitted ${districtAssetName}`,
+      indexJs.includes(districtArrivalAssetName),
+      `expected index bundle to reference emitted ${districtArrivalAssetName}`,
+    );
+    assert.ok(
+      indexJs.includes(districtNavAssetName),
+      `expected index bundle to reference emitted ${districtNavAssetName}`,
     );
 
-    // Neither the main JS bundle nor the emitted client JSON may contain client-dead keys
+    // Neither the main JS bundle nor the emitted client JSONs may contain client-dead keys
     for (const key of DEAD_CLIENT_KEYS) {
       assert.equal(
         indexJs.includes(key),
@@ -221,44 +255,67 @@ test('production build emits a pruned district JSON asset and excludes district.
         `index bundle must not contain dead client key "${key}"`,
       );
       assert.equal(
-        districtJsonText.includes(`"${key}"`),
+        districtArrivalJsonText.includes(`"${key}"`),
         false,
-        `client JSON must not contain dead key "${key}"`,
+        `arrival JSON must not contain dead key "${key}"`,
+      );
+      assert.equal(
+        districtNavJsonText.includes(`"${key}"`),
+        false,
+        `nav JSON must not contain dead key "${key}"`,
       );
     }
 
-    const parsed = JSON.parse(districtJsonText);
+    const parsedArrival = JSON.parse(districtArrivalJsonText);
+    const parsedNav = JSON.parse(districtNavJsonText);
     const parsedKo = JSON.parse(districtKoJsonText);
     for (const key of DEAD_CLIENT_KEYS) {
-      assert.equal(Object.hasOwn(parsed, key), false, `parsed client JSON must not have "${key}"`);
+      assert.equal(
+        Object.hasOwn(parsedArrival, key),
+        false,
+        `parsed arrival JSON must not have "${key}"`,
+      );
+      assert.equal(Object.hasOwn(parsedNav, key), false, `parsed nav JSON must not have "${key}"`);
     }
-    for (const key of EXPECTED_CLIENT_KEYS) {
-      assert.equal(Object.hasOwn(parsed, key), true, `parsed client JSON must include "${key}"`);
-    }
-    assert.equal(parsed.walks.length, district.walks.length);
-    assert.equal(parsed.quads.length, district.quads.length);
-    assert.equal(parsed.npcs.length, district.npcs.length);
-    assert.equal(parsed.speakers.length, district.speakers.length);
-    assert.equal(parsed.fountains.length, district.fountains.length);
-
-    // Interned region table: walks[i][0] and quads[q][0] store integer indices into parsed.regions.
-    assert.ok(
-      Array.isArray(parsed.regions) && parsed.regions.length > 0,
-      'expected top-level regions string table in compacted client JSON',
+    assert.deepEqual(
+      Object.keys(parsedArrival).sort(),
+      [...EXPECTED_ARRIVAL_KEYS].sort(),
+      'parsed arrival JSON must contain exact arrival keys',
     );
-    for (let i = 0; i < parsed.walks.length; i++) {
-      const idx = parsed.walks[i][0];
+    assert.deepEqual(
+      Object.keys(parsedNav).sort(),
+      [...EXPECTED_NAV_KEYS].sort(),
+      'parsed nav JSON must contain exact navigation keys',
+    );
+    assert.equal(parsedArrival.doorwayCount, district.entrances.length);
+    assert.equal(parsedArrival.benchCount, district.benches.length);
+    assert.equal(parsedArrival.eventCount, district.events.length);
+    assert.equal(parsedArrival.npcs.length, district.npcs.length);
+    assert.equal(parsedArrival.fountains.length, district.fountains.length);
+    assert.equal(parsedNav.walks.length, district.walks.length);
+    assert.equal(parsedNav.quads.length, district.quads.length);
+    assert.equal(parsedNav.benches.length, district.benches.length);
+    assert.equal(parsedNav.events.length, district.events.length);
+    assert.equal(parsedNav.speakers.length, district.speakers.length);
+
+    // Interned region table: walks[i][0] and quads[q][0] store integer indices into parsedNav.regions.
+    assert.ok(
+      Array.isArray(parsedNav.regions) && parsedNav.regions.length > 0,
+      'expected top-level regions string table in compacted nav JSON',
+    );
+    for (let i = 0; i < parsedNav.walks.length; i++) {
+      const idx = parsedNav.walks[i][0];
       assert.equal(Number.isInteger(idx), true, `walks[${i}][0] must be an integer region index`);
-      assert.equal(parsed.regions[idx], district.walks[i][0]);
+      assert.equal(parsedNav.regions[idx], district.walks[i][0]);
     }
-    for (let q = 0; q < parsed.quads.length; q++) {
-      const idx = parsed.quads[q][0];
+    for (let q = 0; q < parsedNav.quads.length; q++) {
+      const idx = parsedNav.quads[q][0];
       assert.equal(Number.isInteger(idx), true, `quads[${q}][0] must be an integer region index`);
-      assert.equal(parsed.regions[idx], district.quads[q][0]);
+      assert.equal(parsedNav.regions[idx], district.quads[q][0]);
     }
 
     // Inline copy is omitted from spots, npcs, and events in client JSON and moved to district-ko-*.json.
-    for (const spot of parsed.spots) {
+    for (const spot of parsedArrival.spots) {
       assert.equal(Object.hasOwn(spot, 'name'), false, `spot ${spot.id} must omit inline name`);
       assert.equal(
         Object.hasOwn(spot, 'subtitle'),
@@ -267,13 +324,13 @@ test('production build emits a pruned district JSON asset and excludes district.
       );
       assert.equal(Object.hasOwn(spot, 'action'), false, `spot ${spot.id} must omit inline action`);
     }
-    for (const npc of parsed.npcs) {
+    for (const npc of parsedArrival.npcs) {
       assert.equal(Object.hasOwn(npc, 'role'), false, `npc ${npc.id} must omit inline role`);
       assert.equal(Object.hasOwn(npc, 'lines'), false, `npc ${npc.id} must omit inline lines`);
       assert.ok(parsedKo.npcs[npc.id], `district-ko must include NPC ${npc.id}`);
     }
     assert.equal(Object.keys(parsedKo.npcs).length, district.npcs.length);
-    for (const ev of parsed.events) {
+    for (const ev of parsedNav.events) {
       assert.equal(Object.hasOwn(ev, 'title'), false, `event ${ev.id} must omit inline title`);
       assert.equal(Object.hasOwn(ev, 'detail'), false, `event ${ev.id} must omit inline detail`);
       assert.ok(parsedKo.events[ev.id], `district-ko must include event ${ev.id}`);
@@ -282,9 +339,9 @@ test('production build emits a pruned district JSON asset and excludes district.
 
     // OBB rotation cos/sin (indices 4 and 5) keep 4-decimal precision while coordinates round to 2 decimals.
     let sawFourDecimalObb = false;
-    for (let i = 0; i < parsed.obbs.length; i++) {
+    for (let i = 0; i < parsedNav.obbs.length; i++) {
       const orig = district.obbs[i];
-      const comp = parsed.obbs[i];
+      const comp = parsedNav.obbs[i];
       assert.equal(comp[4], Math.round(orig[4] * 10_000) / 10_000);
       assert.equal(comp[5], Math.round(orig[5] * 10_000) / 10_000);
       if (
@@ -299,16 +356,18 @@ test('production build emits a pruned district JSON asset and excludes district.
     }
     assert.equal(sawFourDecimalObb, true, 'expected 4-decimal OBB cos/sin values to be preserved');
 
-    // Expanding interned regions restores full navigation behavior.
+    // Expanding interned regions and merging arrival transit restores full navigation behavior.
     const expanded = {
-      ...parsed,
-      walks: parsed.walks.map((w) => [parsed.regions[w[0]], ...w.slice(1)]),
-      quads: parsed.quads.map((q) => [parsed.regions[q[0]], ...q.slice(1)]),
+      ...parsedArrival,
+      ...parsedNav,
+      walks: parsedNav.walks.map((w) => [parsedNav.regions[w[0]], ...w.slice(1)]),
+      quads: parsedNav.quads.map((q) => [parsedNav.regions[q[0]], ...q.slice(1)]),
     };
     const expandedNav = createNavigation(expanded);
     assert.equal(expandedNav.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
     assert.equal(expandedNav.floorAt(0, 74, 0.9), 0.9);
     assert.equal(expandedNav.canStand(0, 74, 0.9), true);
+    assert.ok(expandedNav.allTransitPlatforms().length >= 8);
 
     // Only the two glTF Draco decoder assets should be emitted (no standalone non-glTF decoders)
     const dracoWasmFiles = assetFiles.filter((name) => /^draco_decoder-.*\.wasm$/.test(name));

@@ -48,10 +48,18 @@ function readEmittedJsChunks(assetsDir, assetFiles) {
 }
 
 function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
-  const districtMatch = jsChunks
-    .map((src) => src.match(/(['"`])([^'"`]*district-client-[0-9a-f]+\.json)\1/))
+  const districtArrivalMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-arrival-[0-9a-f]+\.json)\1/))
     .find(Boolean);
-  assert.ok(districtMatch, 'expected built JS chunks to reference hashed district-client-*.json');
+  assert.ok(
+    districtArrivalMatch,
+    'expected built JS chunks to reference hashed district-arrival-*.json',
+  );
+
+  const districtNavMatch = jsChunks
+    .map((src) => src.match(/(['"`])([^'"`]*district-nav-[0-9a-f]+\.json)\1/))
+    .find(Boolean);
+  assert.ok(districtNavMatch, 'expected built JS chunks to reference hashed district-nav-*.json');
 
   const gltfConfigMatch = jsChunks
     .map((src) =>
@@ -65,13 +73,18 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
     'expected built JS chunks to reference DRACO_GLTF_CONFIG js and wasm URLs',
   );
 
-  const districtUrl = districtMatch[2];
+  const districtArrivalUrl = districtArrivalMatch[2];
+  const districtNavUrl = districtNavMatch[2];
   const dracoWrapperUrl = gltfConfigMatch[2];
   const dracoWasmUrl = gltfConfigMatch[4];
 
   assert.ok(
-    districtUrl.startsWith(base),
-    `expected district URL ${districtUrl} to start with ${base}`,
+    districtArrivalUrl.startsWith(base),
+    `expected district arrival URL ${districtArrivalUrl} to start with ${base}`,
+  );
+  assert.ok(
+    districtNavUrl.startsWith(base),
+    `expected district nav URL ${districtNavUrl} to start with ${base}`,
   );
   assert.ok(
     dracoWrapperUrl.startsWith(base),
@@ -91,7 +104,8 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
   );
 
   return {
-    districtUrl,
+    districtArrivalUrl,
+    districtNavUrl,
     dracoWasmUrl,
     dracoWrapperUrl,
     nonGltfDracoFiles,
@@ -101,13 +115,23 @@ function extractBuiltPreloadTargets(jsChunks, assetFiles, base = '/') {
 function assertBuiltHtmlPreloads(html, jsChunks, assetFiles, label, base = '/') {
   const glbUrl = extractGlbUrl(read('src/world.js'));
   const expectedGlbUrl = `${base}${glbUrl.replace(/^\//, '')}`;
-  const { districtUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
+  const { districtArrivalUrl, districtNavUrl, dracoWasmUrl, dracoWrapperUrl, nonGltfDracoFiles } =
     extractBuiltPreloadTargets(jsChunks, assetFiles, base);
 
   assertPreloadLink(html, expectedGlbUrl, label);
-  assertPreloadLink(html, districtUrl, label);
+  assertPreloadLink(html, districtArrivalUrl, label);
   assertPreloadLink(html, dracoWasmUrl, label);
   assertPreloadLink(html, dracoWrapperUrl, label);
+  assert.equal(
+    html.includes(districtNavUrl),
+    false,
+    `${label} must not reference or preload deferred ${districtNavUrl}`,
+  );
+  assert.equal(
+    /district-ko-[0-9a-f]+\.json/.test(html),
+    false,
+    `${label} must not reference or preload deferred district-ko JSON`,
+  );
   const localeModulePreloads = getModulePreloadLinks(html).filter((tag) =>
     /locale-data|i18n-(?:en-hud|ko)/.test(tag),
   );
@@ -195,7 +219,7 @@ test('vite dev server skips hashed district, Draco, and locale-data preload inje
     const devHtml = await server.transformIndexHtml('/', read('index.html'));
     const preloadTags = [...getPreloadLinks(devHtml), ...getModulePreloadLinks(devHtml)];
     assert.equal(
-      preloadTags.some((tag) => /district-client-|draco_|locale-data-/.test(tag)),
+      preloadTags.some((tag) => /district-(?:arrival|nav|client)-|draco_|locale-data-/.test(tag)),
       false,
       'dev server HTML must not inject hashed district, Draco, or locale-data preload links',
     );

@@ -1,7 +1,7 @@
 import './style.css';
 import districtKoUrl from 'virtual:district-ko-url';
 import { parseInviteSearch } from '../shared/invite.js';
-import { loadDistrict, regionAt, spots } from '../shared/navigation.js';
+import { loadDistrictArrival, loadDistrictNav, regionAt, spots } from '../shared/navigation.js';
 import {
   DEFAULT_ROOM_ID,
   isAutoOverflowRoom,
@@ -423,6 +423,7 @@ let renderActive = false;
 let renderPaused = false;
 let worldLoaded = false;
 let districtLoaded = false;
+let districtNavLoaded = false;
 let loadingDistrict = false;
 let pendingInvite = parseInviteSearch(window.location.search);
 const initialRoomSearch = parseRoomSearch(window.location.search);
@@ -764,10 +765,15 @@ function startOccupancyPolling({ immediate = true, initialDelayMs = ROOM_POLL_IN
   }
 }
 
+function hasCoordInvite(invite) {
+  return (
+    Number.isFinite(invite?.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor)
+  );
+}
+
 function resolveInvitePreview(invite) {
   if (!invite) return null;
-  const hasCoordTarget =
-    Number.isFinite(invite.x) && Number.isFinite(invite.north) && Number.isFinite(invite.floor);
+  const hasCoordTarget = hasCoordInvite(invite);
   if ((invite.spotId || hasCoordTarget) && !hasLocaleData(getLocale())) {
     void loadLocaleData(getLocale())
       .then(() => {
@@ -787,12 +793,7 @@ function resolveInvitePreview(invite) {
       };
     }
   }
-  if (
-    districtLoaded &&
-    Number.isFinite(invite.x) &&
-    Number.isFinite(invite.north) &&
-    Number.isFinite(invite.floor)
-  ) {
+  if (districtNavLoaded && hasCoordTarget) {
     const region = regionAt(invite.x, invite.north, invite.floor);
     if (region?.[0]) {
       return { kind: 'place', label: localizeRegion(region[0]).location };
@@ -1410,8 +1411,10 @@ const ensureHudSession = createSingleFlightLoader(
       import('./hud-session.js'),
       import('./hud-shell.js'),
       import('./hud-shell.css'),
+      loadDistrictNav(),
       loadLocaleMessages(activeLocale === 'ko' ? 'ko' : 'en', 'hud'),
     ]).then(([{ createHudSession }, { mountHudShell }]) => {
+      districtNavLoaded = true;
       if (!hudSession) {
         const { hudRoot, photoRoot } = mountHudShell();
         hud = hudRoot;
@@ -1785,6 +1788,17 @@ function updateLoadProgress(progress) {
   }
 }
 
+function preloadInviteNav() {
+  if (!hasCoordInvite(pendingInvite)) return;
+  void loadDistrictNav().then(
+    () => {
+      districtNavLoaded = true;
+      updateInvitePreview();
+    },
+    () => {},
+  );
+}
+
 async function openDistrict() {
   if (loadingDistrict || worldLoaded) return;
   loadingDistrict = true;
@@ -1807,7 +1821,8 @@ async function openDistrict() {
   entryStatus.classList.remove('is-error');
   try {
     pendingCity = preloadCity();
-    const districtPromise = loadDistrict();
+    const districtPromise = loadDistrictArrival();
+    preloadInviteNav();
     const activeLocale = getLocale();
     const localeMessagesPromise =
       activeLocale === 'ko' ? loadLocaleMessages('ko', 'startup') : null;

@@ -1,7 +1,10 @@
-import districtUrl from 'virtual:district-client-url';
+import districtArrivalUrl from 'virtual:district-arrival-url';
+import districtNavUrl from 'virtual:district-nav-url';
 import { createNavigation, RUN_SPEED, WALK_SPEED } from './navigation-core.js';
 
 export { RUN_SPEED, WALK_SPEED };
+
+const EMPTY_TRANSIT = { trolley: null, cablecars: [] };
 
 export let walks = [];
 export let quads = [];
@@ -11,8 +14,10 @@ export let events = [];
 export let npcs = [];
 export let speakers = [];
 export let fountains = [];
-export let transit = { trolley: null, cablecars: [] };
+export let transit = EMPTY_TRANSIT;
 export let doorwayCount = 0;
+export let benchCount = 0;
+export let eventCount = 0;
 
 const navigation = createNavigation();
 
@@ -28,58 +33,66 @@ export const {
   resolveSlidingStep,
 } = navigation;
 
-let loadPromise = null;
+let navData = null;
 
 function expandDistrictRegions(district) {
   const regions = district?.regions;
-  if (!Array.isArray(regions)) return district;
-  if (Array.isArray(district.walks)) {
-    for (let i = 0; i < district.walks.length; i++) {
-      const walk = district.walks[i];
-      if (typeof walk[0] === 'number') {
-        walk[0] = regions[walk[0]];
-      }
-    }
-  }
-  if (Array.isArray(district.quads)) {
-    for (let q = 0; q < district.quads.length; q++) {
-      const quad = district.quads[q];
-      if (typeof quad[0] === 'number') {
-        quad[0] = regions[quad[0]];
+  if (Array.isArray(regions)) {
+    for (const list of [district.walks, district.quads]) {
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (typeof item[0] === 'number') item[0] = regions[item[0]];
+        }
       }
     }
   }
   return district;
 }
 
-export function loadDistrict() {
-  if (!loadPromise) {
-    loadPromise = fetch(districtUrl)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`Failed to fetch district data (${response.status})`);
-        }
-        return response.json();
+function createJsonLoader(url, hydrate) {
+  let promise = null;
+  return () =>
+    (promise ??= fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch district data (${res.status})`);
+        return res.json();
       })
-      .then((district) => {
-        expandDistrictRegions(district);
-        walks = district.walks ?? [];
-        quads = district.quads ?? [];
-        benches = district.benches ?? [];
-        spots = district.spots ?? [];
-        events = district.events ?? [];
-        npcs = district.npcs ?? [];
-        speakers = district.speakers ?? [];
-        fountains = district.fountains ?? [];
-        transit = district.transit ?? { trolley: null, cablecars: [] };
-        doorwayCount = district.doorwayCount ?? 0;
-        navigation.setDistrict(district);
-        return district;
-      })
+      .then(hydrate)
       .catch((error) => {
-        loadPromise = null;
+        promise = null;
         throw error;
-      });
-  }
-  return loadPromise;
+      }));
+}
+
+const syncDistrict = () => navigation.setDistrict({ ...navData, transit });
+
+export const loadDistrictArrival = createJsonLoader(districtArrivalUrl, (arrival) => {
+  ({
+    spots = [],
+    npcs = [],
+    fountains = [],
+    transit = EMPTY_TRANSIT,
+    doorwayCount = 0,
+    benchCount = 0,
+    eventCount = 0,
+  } = arrival);
+  syncDistrict();
+  return arrival;
+});
+
+export const loadDistrictNav = createJsonLoader(districtNavUrl, (nav) => {
+  expandDistrictRegions(nav);
+  navData = nav;
+  ({ walks = [], quads = [], benches = [], events = [], speakers = [] } = nav);
+  benchCount ||= benches.length;
+  eventCount ||= events.length;
+  syncDistrict();
+  return nav;
+});
+
+export function loadDistrict() {
+  return Promise.all([loadDistrictArrival(), loadDistrictNav()]).then(([arrival, nav]) => ({
+    ...arrival,
+    ...nav,
+  }));
 }

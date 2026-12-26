@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import district from '../shared/district.json' with { type: 'json' };
+import {
+  benchCount as serverBenchCount,
+  eventCount as serverEventCount,
+} from '../shared/navigation.js';
+
+const rootDir = fileURLToPath(new URL('..', import.meta.url));
+
+async function withDevNavClient(run) {
+  const server = await createServer({
+    root: rootDir,
+    configFile: path.join(rootDir, 'vite.config.js'),
+    logLevel: 'silent',
+    server: { middlewareMode: true },
+  });
+  try {
+    const mod = await server.ssrLoadModule('/shared/navigation-client.js');
+    return await run({ server, mod });
+  } finally {
+    await server.close();
+  }
+}
+
+function createMiddlewareFetcher(server) {
+  return async (url) => {
+    const chunks = [];
+    let status = 200;
+    await new Promise((resolve, reject) => {
+      const req = { url, method: 'GET', headers: {} };
+      const res = {
+        setHeader() {},
+        getHeader() {},
+        writeHead(code) {
+          status = code;
+        },
+        set statusCode(code) {
+          status = code;
+        },
+        get statusCode() {
+          return status;
+        },
+        write(chunk) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        },
+        end(chunk) {
+          if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          resolve();
+        },
+      };
+      server.middlewares(req, res, (err) => {
+        if (err) reject(err);
+        else {
+          status = 404;
+          resolve();
+        }
+      });
+    });
+    const text = Buffer.concat(chunks).toString('utf8');
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => JSON.parse(text),
+    };
+  };
+}
+
+test('shared/navigation.js exports benchCount and eventCount matching district.json', () => {
+  assert.equal(serverBenchCount, district.benches.length);
+  assert.equal(serverEventCount, district.events.length);
+});
+
+test('loadDistrictArrival hydrates arrival exports without loading walks or quads, then loadDistrictNav hydrates full navigation', async () => {
+  const prevFetch = globalThis.fetch;
+  await withDevNavClient(async ({ server, mod }) => {
+    const requestedUrls = [];
+    const middlewareFetch = createMiddlewareFetcher(server);
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(String(url));
+      return middlewareFetch(String(url));
+    };
+
+    try {
+      const [a1, a2] = await Promise.all([mod.loadDistrictArrival(), mod.loadDistrictArrival()]);
+      assert.equal(a1, a2, 'loadDistrictArrival must deduplicate concurrent calls');
+      assert.deepEqual(requestedUrls, ['/assets/district-arrival.json']);
+
+      assert.equal(mod.spots.length, district.spots.length);
+      assert.equal(mod.npcs.length, district.npcs.length);
+      assert.equal(mod.fountains.length, district.fountains.length);
+      assert.equal(mod.doorwayCount, district.entrances.length);
+      assert.equal(mod.benchCount, district.benches.length);
+      assert.equal(mod.eventCount, district.events.length);
+      assert.ok(mod.allTransitPlatforms().length >= 8, 'allTransitPlatforms works after arrival');
+
+      // Navigation arrays must remain empty before loadDistrictNav() runs.
+      assert.equal(mod.walks.length, 0, 'walks must remain empty after loadDistrictArrival()');
+      assert.equal(mod.quads.length, 0, 'quads must remain empty after loadDistrictArrival()');
+      assert.equal(mod.benches.length, 0, 'benches must remain empty after loadDistrictArrival()');
+      assert.equal(mod.events.length, 0, 'events must remain empty after loadDistrictArrival()');
+      assert.equal(
+        mod.speakers.length,
+        0,
+        'speakers must remain empty after loadDistrictArrival()',
+      );
+
+      const [n1, n2] = await Promise.all([mod.loadDistrictNav(), mod.loadDistrictNav()]);
+      assert.equal(n1, n2, 'loadDistrictNav must deduplicate concurrent calls');
+      assert.deepEqual(requestedUrls, [
+        '/assets/district-arrival.json',
+        '/assets/district-nav.json',
+      ]);
+
+      assert.equal(mod.walks.length, district.walks.length);
+      assert.equal(mod.quads.length, district.quads.length);
+      assert.equal(mod.benches.length, district.benches.length);
+      assert.equal(mod.events.length, district.events.length);
+      assert.equal(mod.speakers.length, district.speakers.length);
+      assert.equal(mod.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
+      assert.equal(mod.floorAt(0, 74, 0.9), 0.9);
+      assert.equal(mod.canStand(0, 74, 0.9), true);
+      assert.ok(
+        mod.allTransitPlatforms().length >= 8,
+        'allTransitPlatforms must remain intact after loadDistrictNav()',
+      );
+
+      // loadDistrict() reuses cached arrival and nav promises without extra fetches.
+      const combined = await mod.loadDistrict();
+      assert.equal(requestedUrls.length, 2);
+      assert.equal(combined.spots.length, district.spots.length);
+      assert.equal(combined.walks.length, district.walks.length);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+});
+
+test('loadDistrictArrival and loadDistrictNav clear cached promises on fetch failure so retries succeed', async () => {
+  const prevFetch = globalThis.fetch;
+  await withDevNavClient(async ({ server, mod }) => {
+    const middlewareFetch = createMiddlewareFetcher(server);
+    let arrivalAttempts = 0;
+    let navAttempts = 0;
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target === '/assets/district-arrival.json') {
+        arrivalAttempts += 1;
+        if (arrivalAttempts === 1) return { ok: false, status: 503 };
+      }
+      if (target === '/assets/district-nav.json') {
+        navAttempts += 1;
+        if (navAttempts === 1) return { ok: false, status: 502 };
+      }
+      return middlewareFetch(target);
+    };
+
+    try {
+      await assert.rejects(
+        () => mod.loadDistrictArrival(),
+        /Failed to fetch district data \(503\)/,
+      );
+      await mod.loadDistrictArrival();
+      assert.equal(arrivalAttempts, 2);
+      assert.equal(mod.spots.length, district.spots.length);
+
+      await assert.rejects(() => mod.loadDistrictNav(), /Failed to fetch district data \(502\)/);
+      await mod.loadDistrictNav();
+      assert.equal(navAttempts, 2);
+      assert.equal(mod.walks.length, district.walks.length);
+      assert.equal(mod.regionAt(0, 74, 0.9)?.[0], 'Plaza of Memories');
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+});
