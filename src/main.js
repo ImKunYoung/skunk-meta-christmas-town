@@ -1232,8 +1232,8 @@ function rebindExistingVoice() {
 function initVoiceForConnection(connection, { prejoin = false } = {}) {
   if (voice) return Promise.resolve(rebindExistingVoice());
   if (voiceInitPromise) return voiceInitPromise;
-  const initPromise = loadVoiceModule()
-    .then(({ createVoice }) => {
+  const initPromise = Promise.all([loadVoiceModule(), cocoAudio.whenPendingLoad()])
+    .then(([{ createVoice }]) => {
       if (voiceInitPromise !== initPromise) return null;
       if (voice) return rebindExistingVoice();
       const activeSocket = hudSession?.getSocket() ?? connection;
@@ -1315,15 +1315,6 @@ function initVoiceForConnection(connection, { prejoin = false } = {}) {
       if (savedMicDeviceId) void voice.setInputDevice(savedMicDeviceId);
       if (savedSpeakerDeviceId) {
         void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
-        void cocoAudio.whenPendingLoad().then((loadedEngine) => {
-          if (
-            loadedEngine &&
-            savedSpeakerDeviceId &&
-            loadedEngine.outputDeviceId !== savedSpeakerDeviceId
-          ) {
-            void applyOutputDevice(savedSpeakerDeviceId, { notifyFallback: false });
-          }
-        });
       }
       const shouldToggleMic = pendingMicToggle;
       pendingMicToggle = false;

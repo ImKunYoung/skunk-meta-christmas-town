@@ -150,7 +150,7 @@ test('startEarlyRoomJoin dispose() closes an unattached socket cleanly and drops
   assert.equal(handoff.joinSent, false);
 });
 
-test('regression: #join-form dispatches early WebSocket, locale data, voice module, and audio monitor in parallel with ensureHudSession and unblocks voice init from cocoAudio', async () => {
+test('regression: #join-form dispatches early WebSocket, locale data, voice module, and audio monitor in parallel with ensureHudSession and preserves AudioContext order', async () => {
   const [mainJs, hudJs, prewarmJs] = await Promise.all([
     readFile(path.join(rootDir, 'src/main.js'), 'utf8'),
     readFile(path.join(rootDir, 'src/hud-session.js'), 'utf8'),
@@ -167,6 +167,7 @@ test('regression: #join-form dispatches early WebSocket, locale data, voice modu
   assert.ok(ensureHudIdx > 0, 'submit handler must await ensureHudSession()');
 
   for (const symbol of [
+    'cocoAudio.unlock()',
     'startEarlyRoomJoin(',
     'loadLocaleData(getLocale())',
     'loadVoiceModule()',
@@ -189,18 +190,15 @@ test('regression: #join-form dispatches early WebSocket, locale data, voice modu
     'submit handler catch block must dispose earlyJoin if ensureHudSession() fails',
   );
 
-  // initVoiceForConnection must not gate on cocoAudio.whenPendingLoad() in Promise.all
+  // initVoiceForConnection must preserve AudioContext creation order (cocoAudio before voice)
+  // while both chunks download concurrently from #join-form submit
   const voiceInitMatch = mainJs.match(/function initVoiceForConnection\([\s\S]*?\n\}/);
   assert.ok(voiceInitMatch, 'expected initVoiceForConnection() in src/main.js');
   const voiceInitBody = voiceInitMatch[0];
   assert.equal(
     /Promise\.all\(\[\s*loadVoiceModule\(\),\s*cocoAudio\.whenPendingLoad\(\)/.test(voiceInitBody),
-    false,
-    'initVoiceForConnection must not gate voice startup on cocoAudio.whenPendingLoad()',
-  );
-  assert.ok(
-    voiceInitBody.includes('cocoAudio.whenPendingLoad().then('),
-    'initVoiceForConnection must reconcile saved speaker preference asynchronously when cocoAudio finishes loading',
+    true,
+    'initVoiceForConnection must await cocoAudio.whenPendingLoad() alongside loadVoiceModule() so cocoAudio creates AudioContext #0 before voice creates AudioContext #1',
   );
 
   // connectRoom must attach earlyJoin, flush bufferedEvents, and use refreshHudDistrictLocale() instead of redundant applyLocale()
