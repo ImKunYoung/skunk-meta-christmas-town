@@ -19,6 +19,7 @@ import {
   renderChatHistoryFragment,
   renderChatTokens,
   renderMentionSuggestions,
+  resolveChatLandmarkWarp,
   shouldAutoScrollChat,
   tokenizeChatText,
   updateMentionActiveOption,
@@ -1653,4 +1654,124 @@ test('error packet maps structured codes to localized startup/reconnect keys and
   sandbox.handlePacket({ type: 'error', message: 'Raw English error' });
   assert.equal(reconnectFailCalls.at(-1), 'connection.error');
   assert.equal(voiceDisconnected, expectedByCode.length + 2);
+});
+
+test('resolveChatLandmarkWarp intercepts unmodified primary clicks on same-room landmark links only', () => {
+  const validSpotIds = new Set(['starlight-summit', 'cafe-plaza-terrace']);
+  const origin = 'https://coco.example.com';
+  const makeLinkEvent = (href, overrides = {}) => {
+    const link = {
+      tagName: 'A',
+      className: 'chat-link',
+      href,
+      getAttribute: (name) => (name === 'href' ? href : null),
+      closest: (sel) => (sel === 'a.chat-link' ? link : null),
+    };
+    return {
+      button: 0,
+      defaultPrevented: false,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: link,
+      ...overrides,
+    };
+  };
+
+  // Same-room ?landmark= link intercepts and returns spotId
+  assert.deepEqual(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://coco.example.com/?room=party-1&landmark=starlight-summit'),
+      { origin, pathname: '/', activeRoomId: 'party-1', validSpotIds },
+    ),
+    { spotId: 'starlight-summit' },
+  );
+
+  // Same-room ?spot= link (and implicit default main room) intercepts
+  assert.deepEqual(
+    resolveChatLandmarkWarp(makeLinkEvent('https://coco.example.com/?spot=cafe-plaza-terrace'), {
+      origin,
+      pathname: '/',
+      activeRoomId: 'main',
+      validSpotIds,
+    }),
+    { spotId: 'cafe-plaza-terrace' },
+  );
+
+  // Text node target inside anchor still resolves via parentElement
+  const anchor = makeLinkEvent(
+    'https://coco.example.com/?room=main&landmark=starlight-summit',
+  ).target;
+  assert.deepEqual(
+    resolveChatLandmarkWarp(
+      {
+        button: 0,
+        defaultPrevented: false,
+        target: { nodeType: 3, parentElement: anchor },
+      },
+      { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+    ),
+    { spotId: 'starlight-summit' },
+  );
+
+  // Cross-room link does NOT intercept
+  assert.equal(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://coco.example.com/?room=party-2&landmark=starlight-summit'),
+      { origin, pathname: '/', activeRoomId: 'party-1', validSpotIds },
+    ),
+    null,
+  );
+
+  // External origin or different pathname does NOT intercept
+  assert.equal(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://other.example.com/?room=main&landmark=starlight-summit'),
+      { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://coco.example.com/other?room=main&landmark=starlight-summit'),
+      { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+    ),
+    null,
+  );
+
+  // Unknown or malformed landmark ID does NOT intercept
+  assert.equal(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://coco.example.com/?room=main&landmark=nonexistent-spot'),
+      { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+    ),
+    null,
+  );
+  assert.equal(
+    resolveChatLandmarkWarp(
+      makeLinkEvent('https://coco.example.com/?room=main&landmark=INVALID!'),
+      { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+    ),
+    null,
+  );
+
+  // Modifier clicks and middle clicks keep default browser navigation
+  for (const mod of [
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { altKey: true },
+    { button: 1 },
+    { defaultPrevented: true },
+  ]) {
+    assert.equal(
+      resolveChatLandmarkWarp(
+        makeLinkEvent('https://coco.example.com/?room=main&landmark=starlight-summit', mod),
+        { origin, pathname: '/', activeRoomId: 'main', validSpotIds },
+      ),
+      null,
+      `expected modifier/non-primary click ${JSON.stringify(mod)} to bypass interception`,
+    );
+  }
 });

@@ -1,4 +1,9 @@
-import { buildInviteUrl, findNearestSpot, stripInviteParams } from '../shared/invite.js';
+import {
+  buildInviteUrl,
+  buildLandmarkUrl,
+  findNearestSpot,
+  stripInviteParams,
+} from '../shared/invite.js';
 import {
   benches,
   canStand,
@@ -50,6 +55,7 @@ import {
   refreshChatLogLocale,
   renderChatHistoryFragment,
   renderMentionSuggestions,
+  resolveChatLandmarkWarp,
   shouldAutoScrollChat,
   updateMentionActiveOption,
 } from './chat-format.js';
@@ -3023,6 +3029,9 @@ export function createHudSession(bridge) {
             void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
           },
           onTeleport: requestTeleport,
+          onCopyLandmarkLink: (target) => {
+            void copyLandmarkLink(target);
+          },
           announcer,
         });
         districtMap.syncProgress();
@@ -4574,6 +4583,35 @@ export function createHudSession(bridge) {
     if (syncMap) districtMap?.syncVisitors();
   }
 
+  const validSpotIds = new Set(spots.map((spot) => spot.id));
+
+  async function copyTextToClipboard(text) {
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      const probe = document.createElement('textarea');
+      probe.value = text;
+      probe.setAttribute('readonly', '');
+      probe.style.cssText = 'position:fixed;inset:0 auto auto -9999px;opacity:0;';
+      document.body.append(probe);
+      probe.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      probe.remove();
+    }
+    return copied;
+  }
+
   async function copyInviteLink() {
     const nearestSpot = self ? findNearestSpot(spots, self.x, self.north, self.floor) : null;
     const url = self
@@ -4589,33 +4627,28 @@ export function createHudSession(bridge) {
           spotId: nearestSpot?.id,
         })
       : window.location.href;
-    let copied = false;
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(url);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied) {
-      const probe = document.createElement('textarea');
-      probe.value = url;
-      probe.setAttribute('readonly', '');
-      probe.style.cssText = 'position:fixed;inset:0 auto auto -9999px;opacity:0;';
-      document.body.append(probe);
-      probe.select();
-      try {
-        copied = document.execCommand('copy');
-      } catch {
-        copied = false;
-      }
-      probe.remove();
-    }
+    const copied = await copyTextToClipboard(url);
     if (copied) {
       showToast(t('toast.inviteCopiedTitle'), t('toast.inviteCopiedDetail'));
     } else {
       showToast(t('toast.inviteCopyFallbackTitle'), url);
+    }
+  }
+
+  async function copyLandmarkLink({ spotId, title } = {}) {
+    const url = buildLandmarkUrl({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      roomId: getActiveRoomId(),
+      landmarkId: spotId,
+    });
+    const copied = await copyTextToClipboard(url);
+    if (copied) {
+      const spot = spots.find((item) => item.id === spotId);
+      const label = title || (spot ? localizeSpot(spot).name : spotId);
+      showToast(t('toast.landmarkCopiedTitle'), t('toast.landmarkCopiedDetail', { name: label }));
+    } else {
+      showToast(t('toast.landmarkCopyFallbackTitle'), url);
     }
   }
 
@@ -6606,6 +6639,17 @@ export function createHudSession(bridge) {
     },
     { passive: true },
   );
+  chatLog.addEventListener('click', (event) => {
+    const warp = resolveChatLandmarkWarp(event, {
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      activeRoomId: getActiveRoomId(),
+      validSpotIds,
+    });
+    if (!warp) return;
+    event.preventDefault();
+    requestTeleport({ targetType: 'spot', spotId: warp.spotId });
+  });
   chatJumpLatest?.addEventListener('click', (event) => {
     scrollChatToLatest();
     if (event.detail === 0) chatLog.focus({ preventScroll: true });

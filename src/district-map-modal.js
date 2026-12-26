@@ -88,6 +88,7 @@ export const DISTRICT_MAP_MODAL_HTML = `<div id="district-map-modal" class="map-
             <div class="map-detail-actions reflow-row">
               <button id="map-detail-follow" type="button" class="map-follow-btn reflow-btn" aria-pressed="false" data-i18n="follow.action" hidden>Follow</button>
               <button id="map-detail-warp" type="button" class="map-warp-btn reflow-btn" data-i18n="teleport.warpHere" hidden>Warp here</button>
+              <button id="map-detail-copy-link" type="button" class="map-copy-link-btn reflow-btn" data-i18n="map.copyLink" hidden>Copy link</button>
               <button id="map-detail-waypoint" type="button" class="map-waypoint-btn reflow-btn" data-i18n="map.setWaypoint">Set Waypoint</button>
             </div>
           </div>

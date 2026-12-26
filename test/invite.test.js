@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildInviteUrl,
+  buildLandmarkUrl,
   findNearestSpot,
   parseInviteSearch,
   sanitizeInvitePayload,
@@ -243,4 +244,57 @@ test('buildInviteUrl encodes non-default roomId and omits default main room', ()
     angle: 0,
   });
   assert.equal(new URL(mainUrl).searchParams.has('room'), false);
+});
+
+test('buildLandmarkUrl encodes validated room and landmark IDs and omits invalid params', () => {
+  const mainLandmark = buildLandmarkUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'main',
+    landmarkId: 'starlight-summit',
+  });
+  assert.equal(mainLandmark, 'https://coco.example.com/?room=main&landmark=starlight-summit');
+
+  const customRoomLandmark = buildLandmarkUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/city',
+    roomId: 'party-1',
+    spotId: 'cafe-plaza-terrace',
+  });
+  assert.equal(
+    customRoomLandmark,
+    'https://coco.example.com/city?room=party-1&landmark=cafe-plaza-terrace',
+  );
+
+  const invalidFields = buildLandmarkUrl({
+    origin: 'https://coco.example.com',
+    pathname: '/',
+    roomId: 'BAD ROOM!',
+    landmarkId: '../etc/passwd',
+  });
+  assert.equal(invalidFields, 'https://coco.example.com/');
+});
+
+test('parseInviteSearch treats ?landmark= as an alias for spot and stripInviteParams removes it', () => {
+  assert.deepEqual(parseInviteSearch('?room=party-1&landmark=starlight-summit'), {
+    spotId: 'starlight-summit',
+  });
+  assert.deepEqual(parseInviteSearch('?landmark=cafe-plaza-terrace&spot=starlight-summit'), {
+    spotId: 'cafe-plaza-terrace',
+  });
+  assert.deepEqual(parseInviteSearch('?landmark=INVALID!&spot=starlight-summit'), {
+    spotId: 'starlight-summit',
+  });
+  assert.equal(parseInviteSearch('?landmark=INVALID!'), null);
+  assert.deepEqual(sanitizeInvitePayload({ landmarkId: 'starlight-summit' }), {
+    spotId: 'starlight-summit',
+  });
+
+  const stripped = stripInviteParams(
+    'https://coco.example.com/?room=party-1&landmark=starlight-summit&keep=1#top',
+  );
+  assert.equal(stripped, '/?room=party-1&keep=1#top');
+
+  const rootStripped = stripInviteParams('https://coco.example.com/?landmark=starlight-summit');
+  assert.equal(rootStripped, '/');
 });
