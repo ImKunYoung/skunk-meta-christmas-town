@@ -631,3 +631,154 @@ test('room switch and reconnect resync voice halo, close @ mention popover, and 
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test('offline chat outbox queues up to 5 messages with live retry countdown and flushes FIFO on reconnect', {
+  timeout: 120_000,
+}, async (t) => {
+  let server = await startCityServer();
+  t.after(() => server.stop());
+
+  const browser = await launchBrowser({ noSandbox: true });
+  t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 760 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await throttleAnimationFrames(page);
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Sol',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
+
+  // Disconnect server and verify waiting banner shows a live retry countdown
+  const port = server.port;
+  await server.stop();
+  await waitForBannerVisible(page, 20_000);
+  await page.waitForFunction(
+    () => /\bin \d+s\b/.test(document.querySelector('#connection-message')?.textContent ?? ''),
+    null,
+    { polling: 100, timeout: 15_000 },
+  );
+
+  // Queue 5 messages via Enter while offline
+  const chatInput = page.getByRole('textbox', { name: 'Message' });
+  const submitOfflineAndRead = async (text) =>
+    page.evaluate((msg) => {
+      const input = document.querySelector('#chat-input');
+      const status = document.querySelector('#chat-status');
+      input.focus();
+      input.value = msg;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return {
+        inputValue: input.value,
+        statusText: status?.textContent ?? '',
+      };
+    }, text);
+
+  for (let i = 1; i <= 5; i += 1) {
+    const result = await submitOfflineAndRead(`Queued ${i}`);
+    assert.equal(result.inputValue, '', `chatInput must clear after queuing offline message ${i}`);
+    assert.match(
+      result.statusText,
+      new RegExp(`\\(${i}/5\\)`),
+      `chat status should show (${i}/5) queued count`,
+    );
+    if (i === 1 && process.env.CAPTURE_SCREENSHOTS) {
+      await page.screenshot({
+        path: '/tmp/offline-chat-queued-countdown.png',
+        animations: 'disabled',
+        timeout: 60_000,
+      });
+    }
+  }
+
+  // 6th message keeps draft in chatInput and shows queue-full notice
+  const overflowResult = await submitOfflineAndRead('Queued 6 overflow');
+  assert.equal(
+    overflowResult.inputValue,
+    'Queued 6 overflow',
+    'draft must stay in chatInput when offline outbox is full',
+  );
+  assert.match(overflowResult.statusText, /full \(5 messages\)/i);
+
+  if (process.env.CAPTURE_SCREENSHOTS) {
+    await page.screenshot({
+      path: '/tmp/offline-chat-outbox-and-countdown.png',
+      animations: 'disabled',
+      timeout: 60_000,
+    });
+  }
+
+  // Restart server -> queued messages flush in FIFO order with rate-limit-safe spacing
+  server = await startCityServer(port);
+  const bannerState = await page.locator('#connection-banner').getAttribute('data-state');
+  if (bannerState === 'offline') {
+    await clickFast(page.getByRole('button', { name: 'Retry now' }));
+  }
+  await waitForBannerState(page, 'reconnected', 30_000);
+
+  await page.locator('#chat-log li').filter({ hasText: 'Queued 5' }).waitFor({ timeout: 20_000 });
+
+  const deliveredTexts = await page.locator('#chat-log li').allTextContents();
+  const queuedIndices = [1, 2, 3, 4, 5].map((i) =>
+    deliveredTexts.findIndex((entry) => entry.includes(`Queued ${i}`)),
+  );
+  for (let i = 0; i < queuedIndices.length; i += 1) {
+    assert.ok(queuedIndices[i] >= 0, `Expected Queued ${i + 1} to be delivered after reconnect`);
+    if (i > 0) {
+      assert.ok(
+        queuedIndices[i] > queuedIndices[i - 1],
+        `Expected FIFO order: Queued ${i + 1} after Queued ${i}`,
+      );
+    }
+  }
+  assert.equal(
+    await chatInput.inputValue(),
+    'Queued 6 overflow',
+    'overflow draft should remain in chatInput after reconnect',
+  );
+
+  // Returning to arrival clears any queued offline messages so they do not leak into a new session
+  await server.stop();
+  await waitForBannerVisible(page, 20_000);
+  await chatInput.fill('Should not send after return');
+  await chatInput.press('Enter');
+  assert.equal(await chatInput.inputValue(), '');
+
+  await clickFast(page.getByRole('button', { name: 'Return to arrival' }));
+  await page.locator('#arrival').waitFor({ state: 'visible', timeout: 10_000 });
+
+  server = await startCityServer(port);
+  await joinVisitor(page, {
+    origin: server.origin,
+    name: 'Sol',
+    gotoOptions: { waitUntil: 'domcontentloaded' },
+    joinReadyTimeout: 30_000,
+    clickStrategy: 'dispatchEvent',
+    clickTimeout: 20_000,
+    readyTimeout: 20_000,
+  });
+  await page.waitForTimeout(1_000);
+  const postReturnLog = await page.locator('#chat-log').textContent();
+  assert.doesNotMatch(postReturnLog ?? '', /Should not send after return/);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+});
