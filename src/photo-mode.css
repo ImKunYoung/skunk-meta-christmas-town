@@ -156,7 +156,6 @@ body.photo-mode .connection-banner {
   white-space: nowrap;
 }
 .photo-zoom-slider {
-  -webkit-appearance: none;
   appearance: none;
   width: 84px;
   min-width: var(--target-min);
@@ -175,7 +174,6 @@ body.photo-mode .connection-banner {
   background: var(--track-border);
 }
 .photo-zoom-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
   appearance: none;
   width: 20px;
   height: 20px;

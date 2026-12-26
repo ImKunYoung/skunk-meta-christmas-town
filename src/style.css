@@ -33,7 +33,6 @@
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
@@ -386,7 +385,6 @@ button.avatar-name[aria-expanded="true"] {
   background: #1a1129f0;
   border: 1px solid var(--avatar-color, #f6ba70);
   box-shadow: 0 4px 14px #0c071cb8;
-  word-wrap: break-word;
   overflow-wrap: anywhere;
   text-align: center;
   will-change: transform, opacity;

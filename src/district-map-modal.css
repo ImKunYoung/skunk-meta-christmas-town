@@ -1073,7 +1073,6 @@ html[lang="ko"] .journal-item-title {
     gap: var(--touch-gap);
     padding-bottom: 2px;
     scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
   }
   .map-filter-bar::-webkit-scrollbar {
     display: none;
