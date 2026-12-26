@@ -1658,12 +1658,6 @@ export function createPresentationScreens(scene) {
       screen.slideIdx = normalizeSlideIndex(screen.slideIdx + step, slides.length);
       return renderScreen(screen);
     },
-    nextSlide(spotId) {
-      return this.stepSlide(spotId, 1)?.title ?? '';
-    },
-    prevSlide(spotId) {
-      return this.stepSlide(spotId, -1)?.title ?? '';
-    },
     refreshLocale() {
       for (const screen of screens.values()) {
         renderScreen(screen);
@@ -2192,9 +2186,6 @@ export function createWorld(canvas, names, initialGraphics) {
     get npcs() {
       return npcSystem;
     },
-    getGraphicsQuality() {
-      return { ...graphics };
-    },
     getRendererInfo() {
       return readWebglRendererInfo(renderer.getContext?.());
     },
@@ -2316,7 +2307,6 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       return getVoiceRangeHaloState();
     },
-    getVoiceRangeHaloState,
     pickVisitor(clientX, clientY) {
       if (contextLost) return null;
       if (!pickVisitorFromRayFn) {
@@ -2381,9 +2371,6 @@ export function createWorld(canvas, names, initialGraphics) {
       }
       return groundRing ? groundRing.getState() : emptyGroundRingState();
     },
-    getGroundRingState() {
-      return groundRing ? groundRing.getState() : emptyGroundRingState();
-    },
     ensureGroundRing,
     isGroundRingReady() {
       return Boolean(groundRing && pickGroundPointFn && pickVisitorFromRayFn);
@@ -2423,12 +2410,6 @@ export function createWorld(canvas, names, initialGraphics) {
     onStationChime(cb) {
       stationChimeCb = cb;
     },
-    nextMeetingSlide(spotId) {
-      return screens.nextSlide(spotId);
-    },
-    prevMeetingSlide(spotId) {
-      return screens.prevSlide(spotId);
-    },
     stepMeetingSlide(spotId, delta = 1) {
       return screens.stepSlide(spotId, delta);
     },
@@ -2440,9 +2421,6 @@ export function createWorld(canvas, names, initialGraphics) {
     },
     getMeetingSlide(spotId) {
       return screens.getSlide(spotId);
-    },
-    getMeetingSlides() {
-      return screens.getSlides();
     },
     refreshLocale() {
       screens.refreshLocale();

@@ -466,7 +466,6 @@ export function createHudRoomSwitcherController({
   return {
     render,
     renderStatus,
-    setError,
     clearError,
     clearInput,
     switchRoom,

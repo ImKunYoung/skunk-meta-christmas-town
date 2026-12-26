@@ -313,7 +313,6 @@ export function createBackgroundAlertController({
   }
 
   return {
-    getNotificationState,
     isDesktopAlertsActive,
     getTotalUnread,
     getUiState,

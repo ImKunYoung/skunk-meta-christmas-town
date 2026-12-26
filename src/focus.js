@@ -254,7 +254,6 @@ export function createBackgroundInertController(
   return {
     setActive,
     isActive: () => inertElements.length > 0,
-    getTargets: () => inertElements.slice(),
   };
 }
 

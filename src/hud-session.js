@@ -441,8 +441,6 @@ export function createPrivateZoneHudController({
   return {
     getActiveZone: () => activeZone,
     getActiveSpotlightZone: () => activeSpotlightZone,
-    isSlideExpanded: () => slideExpanded,
-    setSlideExpanded,
     toggleSlideExpanded,
     sync,
     syncSlide,

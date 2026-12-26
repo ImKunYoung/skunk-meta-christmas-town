@@ -154,7 +154,6 @@ export function createSearchFieldController({
 
   return {
     getQuery: () => normalizedQuery,
-    getRawQuery: () => rawQuery,
     setQuery: (nextValue, options = {}) => applyQuery(nextValue, options),
     clear,
     cancel: cancelPendingAnnouncement,

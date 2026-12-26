@@ -170,7 +170,6 @@ export function createConnectionBannerController({
     getState: () => currentState,
     getPayload: () => statePayload,
     isHidden: () => Boolean(bannerEl?.hidden),
-    isRetryDisabled: () => isAriaDisabled(retryButtonEl),
     destroy: clearTimers,
   };
 }
