@@ -307,6 +307,7 @@ export const MESSAGES_KO_HUD = {
   'camera.zoomDistance': '카메라 줌 {meters}m',
   'touch.ariaLabel': '터치 이동 조작',
   'touch.modeTapPad': '탭 패드',
+  'touch.modeJoystick': '조이스틱',
   'touch.pttHold': '누르고 말하기',
   'touch.pttLive': '말하는 중',
   'touch.hintHtml': '멀리 밀어 달리기<br />화면을 드래그해 둘러보기',
