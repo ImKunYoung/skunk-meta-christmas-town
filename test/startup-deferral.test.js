@@ -15,6 +15,15 @@ import {
   mountHudShell,
   PHOTO_SHELL_HTML,
 } from '../src/hud-shell.js';
+import {
+  getLocale,
+  hasLocaleMessages,
+  loadLocaleMessages,
+  registerLocaleMessages,
+  setLocale,
+  subscribe,
+  t,
+} from '../src/i18n-core.js';
 
 const root = new URL('../', import.meta.url);
 const rootDir = fileURLToPath(root);
@@ -196,8 +205,8 @@ test('src/main.js scopes static applyLocale() sweeps on default English boot and
   );
   assert.match(
     mainSrc,
-    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\) \? locale : 'en';\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hud && hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*applyStaticLocale\(photoBar\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
-    'applyLocale() must track #arrival and mounted #hud/#photo-bar static DOM sweeps separately by startup/hud scope and skip when already applied',
+    /const arrivalStaticLocaleKey = hasLocaleMessages\(locale, 'startup'\) \? locale : 'en';\s*const hudStaticLocaleKey = hasLocaleMessages\(locale, 'hud'\)\s*\? locale\s*: hasLocaleMessages\('en', 'hud'\)\s*\? 'en'\s*: appliedHudStaticLocale;\s*document\.title = t\('doc\.title'\);\s*if \(arrivalStaticLocaleKey !== appliedArrivalStaticLocale\)\s*\{\s*applyStaticLocale\(arrival\);\s*applyStaticLocale\(canvas\);\s*applyStaticLocale\(webglNotice\);\s*appliedArrivalStaticLocale = arrivalStaticLocaleKey;\s*\}\s*if \(hud && hudStaticLocaleKey !== appliedHudStaticLocale\)\s*\{\s*applyStaticLocale\(hud\);\s*applyStaticLocale\(photoBar\);\s*appliedHudStaticLocale = hudStaticLocaleKey;\s*\}/,
+    'applyLocale() must track #arrival and mounted #hud/#photo-bar static DOM sweeps separately by startup/hud scope, guard unloaded en HUD catalogs, and skip when already applied',
   );
   assert.match(
     mainSrc,
@@ -411,4 +420,100 @@ test('mountHudShell is idempotent and mounts post-entry icons, #hud, and #photo-
     38,
     'expected 37 symbols + 1 defs appended to .icon-library',
   );
+});
+
+test('Korean HUD load skips en HUD catalog and switching ko -> en updates static HUD text after en HUD resolves', async () => {
+  const prevLocale = getLocale();
+  const prevHadEnHud = hasLocaleMessages('en', 'hud');
+  const prevHadKoStartup = hasLocaleMessages('ko', 'startup');
+  const prevHadKoHud = hasLocaleMessages('ko', 'hud');
+
+  let unsubscribe = null;
+  try {
+    registerLocaleMessages('en', null, 'hud');
+    registerLocaleMessages('ko', null, 'all');
+
+    setLocale('ko');
+    await loadLocaleMessages('ko', 'startup');
+    await loadLocaleMessages('ko', 'hud');
+
+    assert.equal(
+      hasLocaleMessages('ko', 'hud'),
+      true,
+      'Korean HUD session must load ko HUD messages',
+    );
+    assert.equal(
+      hasLocaleMessages('en', 'hud'),
+      false,
+      'Korean HUD session must skip loading en HUD messages',
+    );
+
+    const hudTitleEl = { textContent: t('hud.brandTitle') };
+    const koTitle = hudTitleEl.textContent;
+    assert.notEqual(koTitle, 'hud.brandTitle', 'Korean HUD text must resolve from ko HUD catalog');
+    assert.notEqual(koTitle, 'Land of the Dead', 'Korean HUD text must be localized in Korean');
+
+    let appliedHudStaticLocale = 'ko';
+    const observedTexts = [];
+    let resolveEnHudApplied;
+    const enHudApplied = new Promise((resolve) => {
+      resolveEnHudApplied = resolve;
+    });
+
+    const applyHudStaticLocale = () => {
+      const locale = getLocale();
+      const hudStaticLocaleKey = hasLocaleMessages(locale, 'hud')
+        ? locale
+        : hasLocaleMessages('en', 'hud')
+          ? 'en'
+          : appliedHudStaticLocale;
+      if (hudStaticLocaleKey !== appliedHudStaticLocale) {
+        hudTitleEl.textContent = t('hud.brandTitle');
+        appliedHudStaticLocale = hudStaticLocaleKey;
+        if (locale === 'en' && hasLocaleMessages('en', 'hud')) {
+          resolveEnHudApplied();
+        }
+      }
+      observedTexts.push(hudTitleEl.textContent);
+    };
+
+    unsubscribe = subscribe(applyHudStaticLocale);
+
+    setLocale('en');
+    // Immediately after synchronous notification, en HUD is not yet loaded so static HUD must not show raw keys.
+    assert.equal(
+      observedTexts[0],
+      koTitle,
+      'static HUD text must not overwrite with raw keys before en HUD messages resolve',
+    );
+    assert.notEqual(
+      hudTitleEl.textContent,
+      'hud.brandTitle',
+      'static HUD text must never expose raw i18n keys during ko -> en transition',
+    );
+
+    await enHudApplied;
+
+    assert.equal(
+      hasLocaleMessages('en', 'hud'),
+      true,
+      'switching from ko to en with active HUD scope must load en HUD messages on demand',
+    );
+    assert.equal(
+      appliedHudStaticLocale,
+      'en',
+      'appliedHudStaticLocale must advance to en once en HUD messages resolve',
+    );
+    assert.equal(
+      hudTitleEl.textContent,
+      'Land of the Dead',
+      'static HUD text must update to English once en HUD messages resolve',
+    );
+  } finally {
+    unsubscribe?.();
+    if (prevHadEnHud) await loadLocaleMessages('en', 'hud');
+    if (prevHadKoStartup) await loadLocaleMessages('ko', 'startup');
+    if (prevHadKoHud) await loadLocaleMessages('ko', 'hud');
+    setLocale(prevLocale);
+  }
 });
