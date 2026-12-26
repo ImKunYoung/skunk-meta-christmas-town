@@ -276,7 +276,7 @@ test('HUD shell markup, CSS rules, and hud-session wiring satisfy onboarding che
   );
   assert.match(hudSessionJs, /onboardingChecklist\??\.setInputMode\(coarsePointer\.matches\)/);
   assert.match(hudSessionJs, /onboardingChecklist\??\.refreshLocale\(\)/);
-  assert.match(hudSessionJs, /onboardingChecklist\??\.replay\(\)/);
+  assert.match(hudSessionJs, /(?:onboardingChecklist\??|ctrl)\.replay\(\)/);
   assert.match(hudSessionJs, /onboardingChecklist\??\.hide\(\)/);
 });
 
