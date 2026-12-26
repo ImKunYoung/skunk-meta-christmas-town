@@ -164,12 +164,43 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
           <div id="hud-room-list" class="room-chips" role="group" aria-label="Active rooms" data-i18n-aria-label="room.activeRoomsLabel"></div>
           <p id="hud-room-status" class="hud-room-status" hidden></p>
           <p id="hud-room-error" class="room-slug-error" hidden></p>
+          <form id="hud-room-passcode-prompt" class="hud-room-passcode-prompt" novalidate hidden>
+            <label id="hud-room-passcode-prompt-label" for="hud-room-passcode-prompt-input" class="eyebrow"></label>
+            <div class="room-custom-row">
+              <input id="hud-room-passcode-prompt-input" type="password" maxlength="64" autocomplete="off" placeholder="Enter room passcode" data-i18n-placeholder="room.passcodeInputPlaceholder" />
+              <button id="hud-room-passcode-prompt-submit" type="submit" class="room-custom-apply" data-i18n="room.passcodePromptSubmit">Join</button>
+              <button id="hud-room-passcode-prompt-cancel" type="button" class="hud-room-secondary-btn" data-i18n="room.passcodePromptCancel">Cancel</button>
+            </div>
+          </form>
+          <div id="hud-room-host-controls" class="hud-room-host-controls" hidden>
+            <div class="hud-room-divider" aria-hidden="true"></div>
+            <div class="room-list-label eyebrow" data-i18n="room.hostControlsLabel">Host privacy controls</div>
+            <div class="hud-room-host-toggles">
+              <button id="hud-room-unlisted-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostUnlistedToggle">Unlisted room</button>
+              <button id="hud-room-lock-toggle" type="button" class="hud-room-toggle-btn" aria-pressed="false" data-i18n="room.hostLockToggle">Lock room</button>
+            </div>
+            <form id="hud-room-host-passcode-form" class="room-custom-group" novalidate>
+              <div class="room-custom-row">
+                <input id="hud-room-host-passcode-input" type="password" maxlength="64" autocomplete="off" placeholder="Set or change passcode" data-i18n-placeholder="room.hostPasscodePlaceholder" />
+                <button id="hud-room-host-passcode-save" type="submit" class="room-custom-apply" data-i18n="room.hostPasscodeSave">Save</button>
+                <button id="hud-room-host-passcode-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostPasscodeClear" hidden>Clear</button>
+              </div>
+              <p id="hud-room-host-passcode-status" class="hud-room-note" data-i18n="room.hostPasscodeActive" hidden>Passcode enabled</p>
+            </form>
+          </div>
           <div class="hud-room-divider" aria-hidden="true"></div>
           <form id="hud-room-custom-form" class="room-custom-group" novalidate>
             <label for="hud-room-slug-input" class="eyebrow" data-i18n="room.customLabel">Custom room URL</label>
             <div class="room-custom-row">
               <input id="hud-room-slug-input" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. team-fiesta" data-i18n-placeholder="room.customPlaceholder" />
               <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
+            </div>
+            <div class="room-custom-privacy">
+              <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
+              <label class="room-custom-checkbox">
+                <input id="hud-room-custom-unlisted" type="checkbox" />
+                <span data-i18n="room.unlistedOption">Unlisted (hide from public list)</span>
+              </label>
             </div>
           </form>
           <p class="hud-room-note" data-i18n="room.voicePersistNote">Voice and audio settings stay active when switching.</p>

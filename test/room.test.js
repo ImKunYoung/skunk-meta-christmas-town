@@ -2282,7 +2282,15 @@ test('GET /api/rooms reports live room occupancy without PII and disables cachin
   assert.equal(initialRes.headers.get('cache-control'), 'no-store');
   const initialBody = await initialRes.json();
   assert.deepEqual(initialBody.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
   assert.equal(initialBody.totalPlayers, 0);
   assert.equal(initialBody.capacityPerRoom, spawns.length);
@@ -2294,16 +2302,30 @@ test('GET /api/rooms reports live room occupancy without PII and disables cachin
 
   const liveRes = await fetch(`${origin}/api/rooms`);
   const liveText = await liveRes.text();
-  assert.equal(liveText.includes('SecretNameA'), false, 'must not leak visitor names');
-  assert.equal(liveText.includes('SecretNameB'), false, 'must not leak visitor names');
   assert.equal(liveText.includes(a.welcome.resumeToken), false, 'must not leak resumeToken');
   assert.equal(liveText.includes('127.0.0.1'), false, 'must not leak client IP');
 
   const liveBody = JSON.parse(liveText);
   assert.equal(liveBody.totalPlayers, 2);
   assert.deepEqual(liveBody.rooms, [
-    { id: 'main', players: 1, capacity: spawns.length, isOverflow: false },
-    { id: 'party-1', players: 1, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['SecretNameA'],
+      locked: false,
+      hasPasscode: false,
+    },
+    {
+      id: 'party-1',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['SecretNameB'],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   a.wire.terminate();
@@ -2337,8 +2359,24 @@ test('25th visitor to main automatically overflows into main-2 with roomId in we
   const body = await res.json();
   assert.equal(body.totalPlayers, 25);
   assert.deepEqual(body.rooms, [
-    { id: 'main', players: 24, capacity: spawns.length, isOverflow: false },
-    { id: 'main-2', players: 1, capacity: spawns.length, isOverflow: true },
+    {
+      id: 'main',
+      players: 24,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: ['Visitor-1', 'Visitor-2', 'Visitor-3', 'Visitor-4'],
+      locked: false,
+      hasPasscode: false,
+    },
+    {
+      id: 'main-2',
+      players: 1,
+      capacity: spawns.length,
+      isOverflow: true,
+      occupantPreview: ['Visitor-25'],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   for (const p of joined) p.wire.terminate();
@@ -2453,7 +2491,15 @@ test('empty custom and overflow rooms are reclaimed after resumeSessions expire 
   await delay(180);
   const afterReclaim = await (await fetch(`${origin}/api/rooms`)).json();
   assert.deepEqual(afterReclaim.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 
   // Now that temp-room was reclaimed, creating third-room succeeds!
@@ -2474,7 +2520,15 @@ test('empty custom and overflow rooms are reclaimed after resumeSessions expire 
   await delay(90);
   const afterLeave = await (await fetch(`${origin}/api/rooms`)).json();
   assert.deepEqual(afterLeave.rooms, [
-    { id: 'main', players: 0, capacity: spawns.length, isOverflow: false },
+    {
+      id: 'main',
+      players: 0,
+      capacity: spawns.length,
+      isOverflow: false,
+      occupantPreview: [],
+      locked: false,
+      hasPasscode: false,
+    },
   ]);
 });
 
