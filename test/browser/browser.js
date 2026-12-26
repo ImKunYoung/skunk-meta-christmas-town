@@ -1121,7 +1121,7 @@ async function responsiveHud(mode = 'all') {
         );
         assert.ok(
           summary.x - metrics.brand.right >= 4 - 0.5,
-          `Expected >= 4px gap between .brand and #hud-room-trigger at ${width}px, got ${summary.x - metrics.brand.right}`,
+          `Expected >= 4px gap between .brand and #hud-room-trigger at ${width}px, got ${summary.x - metrics.brand.right} (brand=${JSON.stringify(metrics.brand)}, summary=${JSON.stringify(summary)}, controls=${JSON.stringify(visible)})`,
         );
         const rowCenterY = summary.centerY;
         const singleRowExpected = width >= 390;

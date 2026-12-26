@@ -5636,6 +5636,18 @@ html[lang="ko"] .route-waypoint {
   }
 }
 @media (pointer: coarse) and (max-width: 420px) {
+  /* Keep >= 4px breathing room between the brand mark and the merged room/presence
+     pill while six 44px top-bar controls share one row at 390px. */
+  .brand {
+    padding: 2px;
+  }
+  .presence {
+    gap: 5px;
+  }
+  .presence-card summary {
+    padding: 0 5px;
+    gap: 4px;
+  }
   .emote-bar {
     grid-row: 3;
     grid-column: 1 / -1;
