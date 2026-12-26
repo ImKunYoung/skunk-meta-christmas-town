@@ -63,6 +63,7 @@ import {
 } from './chat-format.js';
 import { createConnectionBannerController, isAriaDisabled } from './connection-banner.js';
 import { createRttProbe } from './connection-quality.js';
+import { createDeferredLoader, showDeferredLoadError } from './deferred-loader.js';
 import { formatViewportString } from './diagnostics.js';
 import { setFieldErrorState } from './field-error.js';
 import {
@@ -554,6 +555,8 @@ export function createHudSession(bridge) {
   const hudRoomSummary = get('hud-room-trigger');
   const hudRoomLabel = get('hud-room-label');
   const hudRoomPopoverTitle = get('hud-room-popover-title');
+  const hudRoomCustomForm = get('hud-room-custom-form');
+  const hudRoomSlugInput = get('hud-room-slug-input');
 
   const roster = get('roster');
   const rosterSearchInput = get('roster-search');
@@ -1005,23 +1008,26 @@ export function createHudSession(bridge) {
   let controlsHelp = null;
   let pendingControlsHelpOpen = null;
 
-  const loadPhotoModule = createSingleFlightLoader(() => import('./photo.js'), {
+  const loadPhotoModule = createDeferredLoader(() => import('./photo.js'), {
     rethrow: true,
+    triggers: () => [settingsPhotoButton].filter(Boolean),
+    logLabel: 'photo module',
   });
 
-  const loadPhotoStyle = createSingleFlightLoader(
+  const loadPhotoStyle = createDeferredLoader(
     () =>
       import('./photo-mode.css').then(() => {
         photoStyleLoaded = true;
       }),
     {
-      fallback: undefined,
-      onError(error) {
-        console.error('Could not load photo mode styles:', error);
-      },
+      rethrow: true,
+      triggers: () => [settingsPhotoButton].filter(Boolean),
+      logLabel: 'photo mode styles',
     },
   );
   let wayfinding = null;
+  let pendingWayfindingRetry = null;
+  let pendingVoiceLoadError = null;
   let gymReps = 0;
   let candlesLit = 0;
   let marketSamples = 0;
@@ -1371,7 +1377,7 @@ export function createHudSession(bridge) {
     renderChatTyping({ announce: false });
   }
 
-  const ensureHudRoomSwitcher = createSingleFlightLoader(
+  const ensureHudRoomSwitcher = createDeferredLoader(
     () =>
       import('./hud-room-switcher.js').then(({ createHudRoomSwitcherController }) => {
         hudRoomController = createHudRoomSwitcherController({
@@ -1403,8 +1409,40 @@ export function createHudSession(bridge) {
         });
         return hudRoomController;
       }),
-    { fallback: null },
+    {
+      fallback: null,
+      triggers: () => [hudRoomSummary].filter(Boolean),
+      logLabel: 'room switcher',
+      onError() {
+        if (hudRoomSwitcher?.open) {
+          overlayManager.close('room-switcher', { reason: 'programmatic' });
+        }
+        if (self) {
+          showDeferredLoadError({
+            showToast,
+            title: t('room.errorLoadTitle'),
+            detail: t('room.errorLoadDetail'),
+            retryLabel: t('toast.retryAction'),
+            retryAriaLabel: t('room.retryLoadAria'),
+            onRetry: () => {
+              if (self) overlayManager.open('room-switcher', { opener: hudRoomSummary });
+            },
+          });
+        }
+      },
+    },
   );
+
+  hudRoomCustomForm?.addEventListener('submit', (event) => {
+    if (hudRoomController) return;
+    event.preventDefault();
+    void ensureHudRoomSwitcher().then((ctrl) => {
+      if (!ctrl) return;
+      ctrl.render();
+      const raw = hudRoomSlugInput?.value?.trim() ?? '';
+      if (raw) ctrl.switchRoom(raw, { clearCustomInput: false });
+    });
+  });
 
   function updateHudRoomBadge() {
     if (hudRoomController) {
@@ -1567,7 +1605,17 @@ export function createHudSession(bridge) {
     if (activeVoice) {
       activeVoice.setPushToTalk(true);
     } else {
-      void getVoiceInitPromise()?.then((v) => {
+      const pending =
+        getVoiceInitPromise() ??
+        (self || socket
+          ? initVoiceForConnection(socket, {
+              trigger: touchPttButton,
+              onRetry: () => {
+                void initVoiceForConnection(socket, { trigger: touchPttButton });
+              },
+            })
+          : null);
+      void pending?.then((v) => {
         if (v && isStillActive()) v.setPushToTalk(true);
       });
     }
@@ -2138,11 +2186,12 @@ export function createHudSession(bridge) {
     }
     if (!self) return false;
     closeVisitorCard({ restoreFocus: false, announce: false });
-    if (photoStyleLoaded) {
+    if (photoStyleLoaded && loadPhotoModule.isLoaded()) {
       return photoModeController.setActive(true, options);
     }
     pendingPhotoOpen = options;
-    void Promise.all([loadPhotoStyle(), loadPhotoModule()])
+    const trigger = options.opener ?? settingsPhotoButton;
+    void Promise.all([loadPhotoStyle({ trigger }), loadPhotoModule({ trigger })])
       .then(() => {
         if (pendingPhotoOpen === null) return;
         const openOptions = pendingPhotoOpen;
@@ -2151,12 +2200,21 @@ export function createHudSession(bridge) {
           photoModeController.setActive(true, openOptions);
         }
       })
-      .catch((error) => {
-        const wasPending = pendingPhotoOpen !== null;
+      .catch(() => {
+        const failedOptions = pendingPhotoOpen;
+        const wasPending = failedOptions !== null;
         pendingPhotoOpen = null;
-        console.error('Could not load photo module:', error);
         if (wasPending && self) {
-          showToast(t('photo.errorLoadTitle'), t('photo.errorLoadDetail'));
+          showDeferredLoadError({
+            showToast,
+            title: t('photo.errorLoadTitle'),
+            detail: t('photo.errorLoadDetail'),
+            retryLabel: t('toast.retryAction'),
+            retryAriaLabel: t('photo.retryLoadAria'),
+            onRetry: () => {
+              if (self) setPhotoMode(true, failedOptions);
+            },
+          });
         }
       });
     return true;
@@ -3181,7 +3239,7 @@ export function createHudSession(bridge) {
     return true;
   }
 
-  const loadDistrictMap = createSingleFlightLoader(
+  const loadDistrictMap = createDeferredLoader(
     () =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -3214,11 +3272,17 @@ export function createHudSession(bridge) {
             if (wayfinding) {
               wayfinding.handleWaypointChange(next);
             } else if (next) {
+              pendingWayfindingRetry = () => {
+                void ensureWayfinding().then((wf) => wf?.handleWaypointChange(next));
+              };
               void ensureWayfinding().then((wf) => wf?.handleWaypointChange(next));
             }
           },
           isFollowingVisitor: (id) => Boolean(wayfinding?.isFollowing(id)),
           onToggleFollow: (id) => {
+            pendingWayfindingRetry = () => {
+              void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
+            };
             void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
           },
           onTeleport: requestTeleport,
@@ -3241,12 +3305,31 @@ export function createHudSession(bridge) {
       }),
     {
       fallback: null,
-      onError(error) {
+      triggers: () => [mapToggle, routeCard].filter(Boolean),
+      logLabel: 'district map',
+      onError() {
+        const failedOptions = pendingMapOpen;
         if (pendingMapOpen !== null) {
           pendingMapOpen = null;
           if (districtMapModal) districtMapModal.hidden = true;
         }
-        console.error('Could not load district map:', error);
+        if (self) {
+          showDeferredLoadError({
+            showToast,
+            title: t('map.errorLoadTitle'),
+            detail: t('map.errorLoadDetail'),
+            retryLabel: t('toast.retryAction'),
+            retryAriaLabel: t('map.retryLoadAria'),
+            onRetry: () => {
+              if (self) {
+                overlayManager.open('district-map', {
+                  ...(failedOptions ?? {}),
+                  opener: failedOptions?.opener ?? mapToggle,
+                });
+              }
+            },
+          });
+        }
       },
     },
   );
@@ -3507,7 +3590,7 @@ export function createHudSession(bridge) {
     );
   }
 
-  const ensureControlsHelp = createSingleFlightLoader(
+  const ensureControlsHelp = createDeferredLoader(
     () =>
       Promise.all([
         import('./hud-modal-chrome.css'),
@@ -3566,10 +3649,29 @@ export function createHudSession(bridge) {
       }),
     {
       fallback: null,
-      onError(error) {
+      triggers: () => [controlsHelpToggle, onboardingHelpBtn, audioSettingsSummary].filter(Boolean),
+      logLabel: 'controls help',
+      onError() {
+        const failedOptions = pendingControlsHelpOpen;
         pendingControlsHelpOpen = null;
         controlsHelpToggle.setAttribute('aria-expanded', 'false');
-        console.error('Could not load controls help:', error);
+        if (self) {
+          showDeferredLoadError({
+            showToast,
+            title: t('help.errorLoadTitle'),
+            detail: t('help.errorLoadDetail'),
+            retryLabel: t('toast.retryAction'),
+            retryAriaLabel: t('help.retryLoadAria'),
+            onRetry: () => {
+              if (self) {
+                overlayManager.open('controls-help', {
+                  ...(failedOptions ?? {}),
+                  opener: audioSettingsSummary,
+                });
+              }
+            },
+          });
+        }
       },
     },
   );
@@ -3646,9 +3748,10 @@ export function createHudSession(bridge) {
       : localizeRegion(area).location || t('hud.exploringDistrict');
   }
 
-  const ensureWayfinding = createSingleFlightLoader(
+  const ensureWayfinding = createDeferredLoader(
     () =>
       import('./wayfinding.js').then(({ createWayfindingController }) => {
+        pendingWayfindingRetry = null;
         wayfinding = createWayfindingController({
           getSelf: () => self,
           getOthers: () => others,
@@ -3689,8 +3792,30 @@ export function createHudSession(bridge) {
       }),
     {
       fallback: null,
-      onError(error) {
-        console.error('Could not load wayfinding:', error);
+      triggers: () => {
+        const active = document.activeElement;
+        return active && hud.contains(active) && typeof active.setAttribute === 'function'
+          ? [active]
+          : [];
+      },
+      logLabel: 'wayfinding',
+      onError() {
+        const retryAction = pendingWayfindingRetry;
+        pendingWayfindingRetry = null;
+        if (self) {
+          showDeferredLoadError({
+            showToast,
+            title: t('wayfinding.errorLoadTitle'),
+            detail: t('wayfinding.errorLoadDetail'),
+            retryLabel: t('toast.retryAction'),
+            retryAriaLabel: t('wayfinding.retryLoadAria'),
+            onRetry: () => {
+              if (!self) return;
+              if (retryAction) retryAction();
+              else void ensureWayfinding();
+            },
+          });
+        }
       },
     },
   );
@@ -3699,6 +3824,7 @@ export function createHudSession(bridge) {
     if (wayfinding) {
       wayfinding.locateVisitor(id);
     } else {
+      pendingWayfindingRetry = () => locateVisitor(id);
       void ensureWayfinding().then((wf) => wf?.locateVisitor(id));
     }
   }
@@ -3708,6 +3834,7 @@ export function createHudSession(bridge) {
     if (wayfinding) {
       wayfinding.toggleFollow(id);
     } else {
+      pendingWayfindingRetry = () => toggleFollowVisitor(id);
       void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
     }
   }
@@ -6275,7 +6402,30 @@ export function createHudSession(bridge) {
         { showActions: false, autoDismissMs: 4500 },
       );
     }
+    if (pendingVoiceLoadError && !getVoice() && !getVoiceInitPromise()) {
+      const retryVoice = pendingVoiceLoadError;
+      pendingVoiceLoadError = null;
+      showVoiceLoadErrorToast(retryVoice);
+    }
     rttProbe.start({ reset: true });
+  }
+
+  function showVoiceLoadErrorToast(onRetry) {
+    showDeferredLoadError({
+      showToast,
+      title: t('voice.errorLoadTitle'),
+      detail: t('voice.errorLoadDetail'),
+      retryLabel: t('toast.retryAction'),
+      retryAriaLabel: t('voice.retryLoadAria'),
+      onRetry: () => {
+        if (!self) return;
+        if (typeof onRetry === 'function') {
+          onRetry();
+        } else {
+          void initVoiceForConnection(socket, { trigger: micButton });
+        }
+      },
+    });
   }
 
   function showMic(state, message = '', messageKey = null) {
@@ -6381,6 +6531,7 @@ export function createHudSession(bridge) {
     setChatEnabled(true);
     setRespawnEnabled(true);
     cocoAudio.suspend();
+    pendingVoiceLoadError = null;
     clearVoice();
     clearSpeakerTest();
     if (arrivalAudioCheck) {
@@ -6866,7 +7017,7 @@ export function createHudSession(bridge) {
     if (quietMode) {
       notifyMicUnavailableInQuietMode();
     } else {
-      requestMicToggle();
+      requestMicToggle({ trigger: micButton });
     }
     releaseHudFocus(event);
   });
@@ -7005,7 +7156,14 @@ export function createHudSession(bridge) {
   });
 
   micTestToggle.addEventListener('click', async () => {
-    const voiceInitPromise = getVoiceInitPromise();
+    const voiceInitPromise =
+      getVoiceInitPromise() ??
+      (self || socket
+        ? initVoiceForConnection(socket, {
+            trigger: micTestToggle,
+            onRetry: () => micTestToggle.click(),
+          })
+        : null);
     const controller = getVoice() ?? (voiceInitPromise ? await voiceInitPromise : null);
     if (controller && self && controller === getVoice()) void controller.toggleTest();
   });
@@ -8738,6 +8896,21 @@ export function createHudSession(bridge) {
     },
     renderHudRoomSwitcher(options) {
       hudRoomController?.render(options);
+    },
+    getMicTrigger() {
+      return micButton;
+    },
+    notifyVoiceLoadError(onRetry = null) {
+      if (self) {
+        pendingVoiceLoadError = null;
+        showVoiceLoadErrorToast(onRetry);
+      } else {
+        pendingVoiceLoadError =
+          onRetry ?? (() => void initVoiceForConnection(socket, { trigger: micButton }));
+      }
+    },
+    clearVoiceLoadError() {
+      pendingVoiceLoadError = null;
     },
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,
