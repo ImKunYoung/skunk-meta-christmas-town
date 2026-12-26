@@ -85,6 +85,8 @@ function mergePresenceState(prev, next) {
   return merged;
 }
 
+const LOCAL_VISIBILITY_OPTIONS = Object.freeze({ showNameplate: false });
+
 export function createLazyCharacterController(scene, names, options = {}) {
   const {
     loadModule = () => import('./character.js'),
@@ -97,9 +99,22 @@ export function createLazyCharacterController(scene, names, options = {}) {
   let characterModule = null;
   let actors = null;
   let localAvatar = null;
+  let lastLocalVisible = null;
   let pendingLocal = null;
   const pendingRemotes = new Map();
   let pendingNameplateExpandedId = null;
+
+  function spawnLocalAvatar(player) {
+    localAvatar?.dispose();
+    localAvatar = actors?.createLocalAvatar
+      ? actors.createLocalAvatar(player)
+      : characterModule.createCharacter(scene, names, player);
+  }
+
+  function syncLocalVisible(visible, opts = LOCAL_VISIBILITY_OPTIONS) {
+    lastLocalVisible = Boolean(visible);
+    localAvatar.setVisible(lastLocalVisible, opts);
+  }
 
   function replayBufferedState() {
     if (!characterModule || !actors) return;
@@ -107,24 +122,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
     if (pendingLocal) {
       const local = pendingLocal;
       pendingLocal = null;
-      localAvatar?.dispose();
-      localAvatar = characterModule.createCharacter(scene, names, local.player);
-      if (local.presence) {
-        localAvatar.setPresence?.(local.presence);
-      }
-      if (local.quietMode !== undefined) {
-        localAvatar.setQuietMode?.(local.quietMode);
-      }
-      if (local.handRaised !== undefined) {
-        localAvatar.setHandRaised?.(local.handRaised);
-      }
-      if (local.emote !== null) {
-        localAvatar.triggerEmote?.(local.emote);
-      }
-      if (local.bubble !== null) {
-        localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
-      }
-      localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+      spawnLocalAvatar(local.player);
+      local.presence && localAvatar.setPresence?.(local.presence);
+      local.quietMode !== undefined && localAvatar.setQuietMode?.(local.quietMode);
+      local.handRaised !== undefined && localAvatar.setHandRaised?.(local.handRaised);
+      local.emote !== null && localAvatar.triggerEmote?.(local.emote);
+      local.bubble !== null && localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
+      syncLocalVisible(getCameraMode() === 'third-person');
       localAvatar.refreshLocale?.();
     }
 
@@ -195,13 +199,13 @@ export function createLazyCharacterController(scene, names, options = {}) {
         pendingLocal = null;
         localAvatar?.dispose();
         localAvatar = null;
+        lastLocalVisible = null;
         return;
       }
       if (characterModule) {
         pendingLocal = null;
-        localAvatar?.dispose();
-        localAvatar = characterModule.createCharacter(scene, names, player);
-        localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+        spawnLocalAvatar(player);
+        syncLocalVisible(getCameraMode() === 'third-person');
         return;
       }
       pendingLocal = {
@@ -215,7 +219,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       void ensureCharacterModule();
     },
     setLocalVisible(visible, opts) {
-      localAvatar?.setVisible(visible, opts);
+      if (localAvatar) syncLocalVisible(visible, opts);
     },
     updateLocalPendingPosition(player, sitting) {
       if (!pendingLocal || !player) return;
@@ -399,14 +403,17 @@ export function createLazyCharacterController(scene, names, options = {}) {
         }
         return;
       }
-      if (player) {
-        localUpdate.x = player.x;
-        localUpdate.north = player.north;
-        localUpdate.floor = player.floor;
-        localUpdate.angle = player.angle;
-        localAvatar.update(localUpdate);
+      const nextVisible = Boolean(player && showLocal);
+      if (!nextVisible) {
+        if (lastLocalVisible !== false) syncLocalVisible(false);
+        return;
       }
-      localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
+      localUpdate.x = player.x;
+      localUpdate.north = player.north;
+      localUpdate.floor = player.floor;
+      localUpdate.angle = player.angle;
+      localAvatar.update(localUpdate);
+      if (lastLocalVisible !== true) syncLocalVisible(true);
       localAvatar.animate(camera, frameWidth, frameHeight, dt, reducedMotion);
     },
     animateActors(camera, frameWidth, frameHeight, dt, reducedMotion) {
@@ -419,6 +426,7 @@ export function createLazyCharacterController(scene, names, options = {}) {
       actors?.clear();
       localAvatar?.dispose();
       localAvatar = null;
+      lastLocalVisible = null;
     },
   };
 }
@@ -2218,7 +2226,7 @@ export function createWorld(canvas, names, initialGraphics) {
       if (cameraMode === 'first-person') {
         selfieOrbit = false;
       }
-      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       return cameraMode;
     },
     toggleCameraMode() {
@@ -2252,7 +2260,7 @@ export function createWorld(canvas, names, initialGraphics) {
         orbitPitch = -0.08;
       }
       selfieOrbit = next;
-      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', LOCAL_VISIBILITY_OPTIONS);
       return selfieOrbit;
     },
     toggleSelfieOrbit() {

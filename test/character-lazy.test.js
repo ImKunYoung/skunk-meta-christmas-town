@@ -513,3 +513,124 @@ test('replays buffered local and remote state into the real src/character.js mod
     globalThis.document = prevDocument;
   }
 });
+
+test('animateLocal skips hidden per-frame setVisible/update/animate calls, reuses frozen options, and updates before showing', async () => {
+  const { mod, calls } = createSpyCharacterModule();
+  let cameraMode = 'first-person';
+  const controller = createLazyCharacterController(null, null, {
+    loadModule: async () => mod,
+    getCameraMode: () => cameraMode,
+  });
+
+  const player = {
+    id: 'local-1',
+    name: 'Marisol',
+    color: '#ff9900',
+    x: 1,
+    north: 2,
+    floor: 0,
+    angle: 0.2,
+  };
+  controller.setLocalPlayer(player);
+  await controller.whenPendingLoad();
+  calls.length = 0;
+
+  const localUpdate = { x: 0, north: 0, floor: 0, angle: 0, sitting: false };
+  // Multiple hidden first-person frames must do zero setVisible/update/animate calls
+  for (let i = 0; i < 10; i += 1) {
+    player.x += 1;
+    controller.animateLocal(null, 1280, 720, 0.016, false, player, false, localUpdate);
+  }
+  assert.deepEqual(
+    calls,
+    [],
+    'hidden first-person frames must not call setVisible, update, or animate',
+  );
+
+  // Transition to visible third-person: update must precede setVisible(true, frozenOpts)
+  cameraMode = 'third-person';
+  controller.animateLocal(null, 1280, 720, 0.016, false, player, true, localUpdate);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0][0], 'local.update');
+  assert.equal(calls[0][1].x, 11);
+  assert.equal(calls[1][0], 'local.setVisible');
+  assert.equal(calls[1][1], true);
+  const showOpts = calls[1][2];
+  assert.deepEqual(showOpts, { showNameplate: false });
+  assert.equal(Object.isFrozen(showOpts), true, 'visibility options must be frozen');
+  assert.equal(calls[2][0], 'local.animate');
+
+  // Subsequent visible frame must not repeat setVisible
+  calls.length = 0;
+  controller.animateLocal(null, 1280, 720, 0.016, false, player, true, localUpdate);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['local.update', 'local.animate'],
+  );
+
+  // Transition back to hidden: must call setVisible(false, same frozen opts) once, then stop
+  calls.length = 0;
+  controller.animateLocal(null, 1280, 720, 0.016, false, player, false, localUpdate);
+  controller.animateLocal(null, 1280, 720, 0.016, false, player, false, localUpdate);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'local.setVisible');
+  assert.equal(calls[0][1], false);
+  assert.equal(
+    calls[0][2],
+    showOpts,
+    'animateLocal must reuse the exact same frozen LOCAL_VISIBILITY_OPTIONS object',
+  );
+});
+
+test('createLazyCharacterController routes localAvatar through actors.createLocalAvatar when available and isolates setLocalPlayer(null)', async () => {
+  const prevDocument = globalThis.document;
+  const { container, fakeDocument } = createFakeNamesContainer();
+  globalThis.document = fakeDocument;
+
+  try {
+    const scene = new THREE.Scene();
+    const controller = createLazyCharacterController(scene, container, {
+      loadModule: async () => realCharacterModule,
+      getCameraMode: () => 'third-person',
+    });
+
+    controller.setLocalPlayer({
+      id: 'local-batched',
+      name: 'Miguel',
+      color: '#e85d3f',
+      x: 0,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    controller.add({
+      id: 'remote-1',
+      name: 'Hector',
+      color: '#4ea8de',
+      x: 2,
+      north: 8,
+      floor: 0,
+      angle: 0,
+    });
+    await controller.whenPendingLoad();
+
+    let instancedMeshes = 0;
+    let regularMeshes = 0;
+    scene.traverse((obj) => {
+      if (obj.isInstancedMesh) instancedMeshes += 1;
+      else if (obj.isMesh) regularMeshes += 1;
+    });
+    assert.equal(instancedMeshes, 11, 'expected 11 InstancedMesh buckets from character system');
+    assert.equal(regularMeshes, 0, 'localAvatar must not add uninstanced THREE.Mesh objects');
+
+    // Disposing local player via setLocalPlayer(null) must not clear remote visitors
+    controller.setLocalPlayer(null);
+    assert.equal(controller.localAvatar, null);
+    assert.equal(controller.getActors().size, 1);
+    assert.equal(controller.getActors().has('remote-1'), true);
+
+    controller.clear();
+  } finally {
+    globalThis.document = prevDocument;
+  }
+});
