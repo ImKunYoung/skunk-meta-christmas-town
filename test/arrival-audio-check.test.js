@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { MESSAGES } from '../src/i18n.js';
+import { syncToggleButton } from '../src/audio-check-ui.js';
+import { MESSAGES, t } from '../src/i18n.js';
 
 const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -162,4 +163,69 @@ test('arrival screen compacts mobile layout at <=420px width or <=640px height w
     /\border\s*:/,
     'must not use CSS order reordering on Arrival',
   );
+});
+
+test('renderMicTestUI keeps #arrival-mic-test-toggle label static via syncToggleButton across active and inactive states', () => {
+  const fnMatch = mainSrc.match(
+    /function renderMicTestUI\(\{ announce = true \} = \{\}\)\s*\{([\s\S]*?)\n\}/,
+  );
+  assert.ok(fnMatch, 'expected renderMicTestUI in src/main.js');
+  const body = fnMatch[1];
+
+  assert.match(body, /syncToggleButton\(\s*arrivalMicTestToggle,/);
+  assert.match(body, /label:\s*t\('arrival\.testMic'\)/);
+  assert.doesNotMatch(
+    body,
+    /arrival\.stopTest/,
+    'renderMicTestUI must not swap #arrival-mic-test-toggle label to arrival.stopTest while toggling aria-pressed',
+  );
+
+  for (const locale of ['en', 'ko']) {
+    const attrs = new Map();
+    const labelEl = { textContent: '' };
+    const button = {
+      dataset: {},
+      title: '',
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.has(name) ? attrs.get(name) : null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+    };
+    const expectedLabel = t('arrival.testMic', null, locale);
+
+    syncToggleButton(button, {
+      pressed: false,
+      state: 'off',
+      label: expectedLabel,
+      labelEl,
+      ariaLabel: null,
+      describedBy: null,
+    });
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(button.dataset.state, 'off');
+    assert.equal(labelEl.textContent, expectedLabel);
+    assert.equal(button.title, expectedLabel);
+    assert.equal(button.getAttribute('aria-label'), null);
+    assert.equal(button.getAttribute('aria-describedby'), null);
+
+    syncToggleButton(button, {
+      pressed: true,
+      state: 'on',
+      label: expectedLabel,
+      labelEl,
+      ariaLabel: null,
+      describedBy: 'arrival-mic-test-status',
+    });
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(button.dataset.state, 'on');
+    assert.equal(labelEl.textContent, expectedLabel);
+    assert.equal(button.title, expectedLabel);
+    assert.equal(button.getAttribute('aria-label'), null);
+    assert.equal(button.getAttribute('aria-describedby'), 'arrival-mic-test-status');
+  }
 });

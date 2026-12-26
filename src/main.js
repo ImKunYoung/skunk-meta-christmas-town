@@ -878,7 +878,7 @@ function renderMicTestUI({ announce = true } = {}) {
     syncToggleButton(arrivalMicTestToggle, {
       pressed: active,
       state: micTestState,
-      label: active ? t('arrival.stopTest') : t('arrival.testMic'),
+      label: t('arrival.testMic'),
       labelEl: arrivalMicTestLabel,
       ariaLabel: null,
       describedBy: noteText ? 'arrival-mic-test-status' : null,
