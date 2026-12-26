@@ -1,3 +1,6 @@
+import { parseInviteSearch } from '../shared/invite.js';
+import { parseRoomSearch } from '../shared/rooms.js';
+
 const URL_RE = /https?:\/\/[^\s<>]+/gi;
 const MENTION_COLLATOR =
   typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
@@ -173,6 +176,34 @@ export function renderChatTokens(tokens, doc = document) {
     }
   }
   return frag;
+}
+
+export function resolveChatLandmarkWarp(
+  event,
+  { origin, pathname = '/', activeRoomId, validSpotIds = null } = {},
+) {
+  if (!event || event.defaultPrevented) return null;
+  if (event.button !== undefined && event.button !== 0) return null;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+  const rawTarget = event.target;
+  const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+  const link = targetEl?.closest?.('a.chat-link');
+  if (!link) return null;
+  const href = link.getAttribute?.('href') || link.href;
+  if (!href || !origin || !activeRoomId) return null;
+  let parsed;
+  try {
+    parsed = new URL(href, origin);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== origin || parsed.pathname !== pathname) return null;
+  const room = parseRoomSearch(parsed.search);
+  if (room.invalid || room.roomId !== activeRoomId) return null;
+  const invite = parseInviteSearch(parsed.search);
+  if (!invite?.spotId) return null;
+  if (validSpotIds && !validSpotIds.has(invite.spotId)) return null;
+  return { spotId: invite.spotId };
 }
 
 export function populateChatLine(line, payload, ctx) {

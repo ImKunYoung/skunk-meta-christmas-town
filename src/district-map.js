@@ -199,6 +199,7 @@ export function createDistrictMap({
   onWaypointReached,
   onWaypointChange = null,
   onTeleport,
+  onCopyLandmarkLink = null,
   isFollowingVisitor = null,
   onToggleFollow = null,
   announcer = null,
@@ -237,6 +238,7 @@ export function createDistrictMap({
   const detailExtra = get('map-detail-extra');
   const detailFollowBtn = get('map-detail-follow');
   const detailWarpBtn = get('map-detail-warp');
+  const detailCopyLinkBtn = get('map-detail-copy-link');
   const detailWaypointBtn = get('map-detail-waypoint');
   const detailCloseBtn = get('map-detail-close');
 
@@ -1121,7 +1123,13 @@ export function createDistrictMap({
           : ''
       : '';
 
-    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${canFollow ? '1' : '0'}|${followBtnText}|${followBtnTitle}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}`;
+    const copyLinkVisible = Boolean(detailCopyLinkBtn && selectedPin.kind === 'spot');
+    const copyLinkBtnText = copyLinkVisible ? t('map.copyLink') : '';
+    const copyLinkBtnAria = copyLinkVisible
+      ? t('map.copyLinkAria', { name: selectedPin.title })
+      : '';
+
+    const detailRenderKey = `${selectedPin.kind}|${selectedPin.id}|${selectedPin.title}|${metaKey}|${extraText}|${isCurrentWaypoint ? '1' : '0'}|${waypointBtnText}|${followVisible ? '1' : '0'}|${following ? '1' : '0'}|${canFollow ? '1' : '0'}|${followBtnText}|${followBtnTitle}|${followBtnAria}|${canJump ? '1' : '0'}|${warpBtnText}|${warpBtnTitle}|${warpBtnAria}|${copyLinkVisible ? '1' : '0'}|${copyLinkBtnText}|${copyLinkBtnAria}`;
     if (!detailCard.hidden && detailRenderKey === lastDetailRenderKey) {
       if (forceMeasure) syncDetailCardOffset({ forceMeasure: true });
       return;
@@ -1204,6 +1212,15 @@ export function createDistrictMap({
         detailWarpBtn.hidden = true;
         detailWarpBtn.disabled = false;
         detailWarpBtn.removeAttribute('title');
+      }
+    }
+    if (detailCopyLinkBtn) {
+      if (copyLinkVisible) {
+        detailCopyLinkBtn.hidden = false;
+        setTextIfChanged(detailCopyLinkBtn, copyLinkBtnText);
+        setAttrIfChanged(detailCopyLinkBtn, 'aria-label', copyLinkBtnAria);
+      } else {
+        detailCopyLinkBtn.hidden = true;
       }
     }
     syncDetailCardOffset({ forceMeasure: true });
@@ -2609,6 +2626,11 @@ export function createDistrictMap({
       if (!selectedPin.canJump || isBlocked(selectedPin.id)) return;
       onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
     }
+  });
+
+  detailCopyLinkBtn?.addEventListener('click', () => {
+    if (selectedPin?.kind !== 'spot') return;
+    onCopyLandmarkLink?.({ spotId: selectedPin.id, title: selectedPin.title });
   });
 
   detailWaypointBtn.addEventListener('click', () => {
