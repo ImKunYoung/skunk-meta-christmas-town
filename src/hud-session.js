@@ -3887,9 +3887,7 @@ export function createHudSession(bridge) {
             void ensureWayfinding().then((wf) => wf?.toggleFollow(id));
           },
           onTeleport: requestTeleport,
-          onCopyLandmarkLink: (target) => {
-            void copyLandmarkLink(target);
-          },
+          onCopyLandmarkLink: (target) => copyLandmarkLink(target, { showFeedbackToast: false }),
           announcer,
         });
         districtMap.syncProgress();
@@ -5757,7 +5755,7 @@ export function createHudSession(bridge) {
     }
   }
 
-  async function copyLandmarkLink({ spotId, title } = {}) {
+  async function copyLandmarkLink({ spotId, title } = {}, { showFeedbackToast = true } = {}) {
     const url = buildLandmarkUrl({
       origin: window.location.origin,
       pathname: window.location.pathname,
@@ -5765,13 +5763,19 @@ export function createHudSession(bridge) {
       landmarkId: spotId,
     });
     const copied = await copyTextToClipboard(url);
-    if (copied) {
-      const spot = spots.find((item) => item.id === spotId);
-      const label = title || (spot ? localizeSpot(spot).name : spotId);
-      showToast(t('toast.landmarkCopiedTitle'), t('toast.landmarkCopiedDetail', { name: label }));
-    } else {
-      showToast(t('toast.landmarkCopyFallbackTitle'), url);
+    const spot = spots.find((item) => item.id === spotId);
+    const label = title || (spot ? localizeSpot(spot).name : spotId);
+    const statusText = copied
+      ? `${t('toast.landmarkCopiedTitle')} — ${t('toast.landmarkCopiedDetail', { name: label })}`
+      : `${t('toast.landmarkCopyFallbackTitle')}: ${url}`;
+    if (showFeedbackToast) {
+      if (copied) {
+        showToast(t('toast.landmarkCopiedTitle'), t('toast.landmarkCopiedDetail', { name: label }));
+      } else {
+        showToast(t('toast.landmarkCopyFallbackTitle'), url);
+      }
     }
+    return { copied, url, statusText };
   }
 
   function applyPresenceState(id, status, afk, statusText, statusEmoji) {
