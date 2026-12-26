@@ -3861,6 +3861,9 @@ html[lang="ko"] .route-waypoint {
   .connection-quality-tier {
     display: none;
   }
+  .connection-quality-rtt {
+    display: none;
+  }
   #hud-invite-btn {
     padding: 8px 7px;
     gap: 0;
