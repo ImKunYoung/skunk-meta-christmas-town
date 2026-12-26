@@ -697,14 +697,66 @@ function syncScrollableFocusability(
 
 export function observeScrollableFocusability(
   el,
-  { doc, ResizeObserverCtor, MutationObserverCtor } = {},
+  { doc, ResizeObserverCtor, requestAnimationFrameFn, cancelAnimationFrameFn } = {},
 ) {
   if (!el) {
-    return { sync: () => false, disconnect: () => {} };
+    return { sync: () => false, isScrollable: () => false, disconnect: () => {} };
   }
   const targetDoc = doc ?? el.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
-  const sync = () => syncScrollableFocusability(el, targetDoc);
-  const onBlur = () => syncScrollableFocusability(el, targetDoc, { assumeBlurred: true });
+  const raf =
+    requestAnimationFrameFn !== undefined
+      ? requestAnimationFrameFn
+      : typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : null;
+  const cancelRaf =
+    cancelAnimationFrameFn !== undefined
+      ? cancelAnimationFrameFn
+      : typeof cancelAnimationFrame === 'function'
+        ? cancelAnimationFrame
+        : null;
+
+  let scrollable = false;
+  let pendingFrameId = null;
+  let disconnected = false;
+
+  const cancelPendingSync = () => {
+    if (pendingFrameId !== null) {
+      cancelRaf?.(pendingFrameId);
+      pendingFrameId = null;
+    }
+  };
+
+  const sync = () => {
+    cancelPendingSync();
+    scrollable = syncScrollableFocusability(el, targetDoc);
+    return scrollable;
+  };
+
+  const scheduleSync = () => {
+    if (disconnected) return;
+    if (typeof raf !== 'function') {
+      sync();
+      return;
+    }
+    if (pendingFrameId !== null) return;
+    let fired = false;
+    const frameId = raf(() => {
+      fired = true;
+      pendingFrameId = null;
+      if (!disconnected) {
+        sync();
+      }
+    });
+    if (!fired && !disconnected) {
+      pendingFrameId = frameId;
+    }
+  };
+
+  const onBlur = () => {
+    cancelPendingSync();
+    scrollable = syncScrollableFocusability(el, targetDoc, { assumeBlurred: true });
+  };
   el.addEventListener?.('blur', onBlur);
 
   const RO =
@@ -713,39 +765,39 @@ export function observeScrollableFocusability(
       : typeof ResizeObserver === 'function'
         ? ResizeObserver
         : null;
-  const resizeObserver = RO ? new RO(() => sync()) : null;
+  const resizeObserver = RO ? new RO(() => scheduleSync()) : null;
   resizeObserver?.observe?.(el);
-
-  const MO =
-    MutationObserverCtor !== undefined
-      ? MutationObserverCtor
-      : typeof MutationObserver === 'function'
-        ? MutationObserver
-        : null;
-  const mutationObserver = MO ? new MO(() => sync()) : null;
-  mutationObserver?.observe?.(el, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['hidden', 'style', 'class', 'data-state'],
-    characterData: true,
-  });
+  if (resizeObserver?.observe && el.children) {
+    for (const child of Array.from(el.children)) {
+      if (child) {
+        resizeObserver.observe(child);
+      }
+    }
+  }
 
   sync();
 
   return {
     sync,
+    isScrollable: () => scrollable,
     disconnect() {
+      disconnected = true;
+      cancelPendingSync();
       el.removeEventListener?.('blur', onBlur);
       resizeObserver?.disconnect?.();
-      mutationObserver?.disconnect?.();
     },
   };
 }
 
 export function shouldIgnoreWorldWheelTarget(
   target,
-  { chatLog = null, chatMentionPopover = null, meetingSlideBody = null, hudStack = null } = {},
+  {
+    chatLog = null,
+    chatMentionPopover = null,
+    meetingSlideBody = null,
+    hudStack = null,
+    isHudStackScrollable = undefined,
+  } = {},
 ) {
   if (!target || (typeof Node !== 'undefined' && !(target instanceof Node))) {
     return false;
@@ -756,8 +808,16 @@ export function shouldIgnoreWorldWheelTarget(
   if (meetingSlideBody && !meetingSlideBody.hidden && meetingSlideBody.contains?.(target)) {
     return true;
   }
-  if (hudStack?.contains?.(target) && isElementVerticallyScrollable(hudStack)) {
-    return true;
+  if (hudStack?.contains?.(target)) {
+    const hudStackScrollable =
+      typeof isHudStackScrollable === 'function'
+        ? Boolean(isHudStackScrollable())
+        : typeof isHudStackScrollable === 'boolean'
+          ? isHudStackScrollable
+          : isElementVerticallyScrollable(hudStack);
+    if (hudStackScrollable) {
+      return true;
+    }
   }
   return false;
 }
@@ -936,7 +996,12 @@ export function createHudSession(bridge) {
     CUSTOM_STATUS_PRESETS.map((preset) => [preset.id, preset]),
   );
   const hudStack = get('hud-stack');
-  observeScrollableFocusability(hudStack);
+  const hudStackScrollObserver = observeScrollableFocusability(hudStack);
+  const cleanupHudStackScrollObserver = () => {
+    hudStackScrollObserver.disconnect();
+    window.removeEventListener('pagehide', cleanupHudStackScrollObserver);
+  };
+  window.addEventListener('pagehide', cleanupHudStackScrollObserver);
   const locationLabel = get('location');
   const mapToggle = get('map-toggle');
   let districtMapModal = null;
@@ -8557,6 +8622,7 @@ export function createHudSession(bridge) {
           shouldIgnoreWorldWheelTarget(event.target, {
             meetingSlideBody,
             hudStack,
+            isHudStackScrollable: hudStackScrollObserver.isScrollable,
           }))
       )
         return;
@@ -9937,6 +10003,9 @@ export function createHudSession(bridge) {
     applyLocale: applyHudLocale,
     refreshDistrictLocale: refreshHudDistrictLocale,
     onVoiceDrop: handleVoiceBackpressure,
+    dispose() {
+      cleanupHudStackScrollObserver();
+    },
     tickFrame(dt, time) {
       executeTickStep({
         dt,

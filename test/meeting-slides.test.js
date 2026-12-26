@@ -1153,15 +1153,99 @@ test('shouldIgnoreWorldWheelTarget excludes #meeting-slide-body and overflowing 
   );
 });
 
-test('observeScrollableFocusability toggles tabindex on overflow and preserves focus until blur (WCAG F55)', async () => {
+test('shouldIgnoreWorldWheelTarget reuses cached isHudStackScrollable without reading layout geometry', async () => {
+  const { shouldIgnoreWorldWheelTarget } = await import('../src/hud-session.js');
+
+  const stackChild = { id: 'stack-child' };
+  const outsideNode = { id: 'canvas' };
+  let scrollHeightReads = 0;
+  let clientHeightReads = 0;
+  let scrollHeight = 240;
+  const clientHeight = 160;
+  const hudStack = {
+    get scrollHeight() {
+      scrollHeightReads += 1;
+      return scrollHeight;
+    },
+    get clientHeight() {
+      clientHeightReads += 1;
+      return clientHeight;
+    },
+    contains: (node) => node === hudStack || node === stackChild,
+  };
+
+  let cachedScrollable = false;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: () => cachedScrollable,
+    }),
+    false,
+    'Cached non-scrollable getter should allow world zoom without reading layout',
+  );
+  cachedScrollable = true;
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: () => cachedScrollable,
+    }),
+    true,
+    'Cached scrollable getter should suppress world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: true,
+    }),
+    true,
+    'Boolean true isHudStackScrollable should suppress world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(stackChild, {
+      hudStack,
+      isHudStackScrollable: false,
+    }),
+    false,
+    'Boolean false isHudStackScrollable should allow world zoom without reading layout',
+  );
+  assert.equal(
+    shouldIgnoreWorldWheelTarget(outsideNode, {
+      hudStack,
+      isHudStackScrollable: () => true,
+    }),
+    false,
+  );
+  assert.equal(scrollHeightReads, 0, 'Expected zero scrollHeight reads when cached state is given');
+  assert.equal(clientHeightReads, 0, 'Expected zero clientHeight reads when cached state is given');
+
+  // Omitting isHudStackScrollable falls back to direct geometry check.
+  scrollHeight = 240;
+  assert.equal(shouldIgnoreWorldWheelTarget(stackChild, { hudStack }), true);
+  assert.equal(scrollHeightReads, 1);
+  assert.equal(clientHeightReads, 1);
+});
+
+test('observeScrollableFocusability uses ResizeObserver + rAF coalescing, caches scrollability, preserves focus until blur (WCAG F55), and cleans up', async () => {
   const { observeScrollableFocusability } = await import('../src/hud-session.js');
 
   const attrs = new Map();
   const listeners = new Map();
   const fakeDoc = { activeElement: null };
+  const childA = { id: 'wayfinding-pill' };
+  const childB = { id: 'active-speaker-pill' };
+  let scrollHeight = 120;
+  let clientHeight = 120;
+  let layoutReadCount = 0;
   const fakeStack = {
-    scrollHeight: 120,
-    clientHeight: 120,
+    children: [childA, childB],
+    get scrollHeight() {
+      layoutReadCount += 1;
+      return scrollHeight;
+    },
+    get clientHeight() {
+      layoutReadCount += 1;
+      return clientHeight;
+    },
     ownerDocument: fakeDoc,
     getAttribute(name) {
       return attrs.has(name) ? attrs.get(name) : null;
@@ -1184,81 +1268,146 @@ test('observeScrollableFocusability toggles tabindex on overflow and preserves f
   };
 
   let resizeCb = null;
+  const observedTargets = [];
   let resizeDisconnected = false;
   class FakeResizeObserver {
     constructor(cb) {
       resizeCb = cb;
     }
-    observe() {}
+    observe(target) {
+      observedTargets.push(target);
+    }
     disconnect() {
       resizeDisconnected = true;
     }
   }
 
-  let mutationCb = null;
-  let mutationOpts = null;
-  let mutationDisconnected = false;
-  class FakeMutationObserver {
-    constructor(cb) {
-      mutationCb = cb;
-    }
-    observe(_target, opts) {
-      mutationOpts = opts;
-    }
-    disconnect() {
-      mutationDisconnected = true;
-    }
-  }
+  let nextFrameId = 1;
+  const queuedFrames = new Map();
+  const cancelledFrames = [];
+  const fakeRaf = (cb) => {
+    const id = nextFrameId++;
+    queuedFrames.set(id, cb);
+    return id;
+  };
+  const fakeCancelRaf = (id) => {
+    cancelledFrames.push(id);
+    queuedFrames.delete(id);
+  };
+  const flushFrames = () => {
+    const callbacks = Array.from(queuedFrames.values());
+    queuedFrames.clear();
+    for (const cb of callbacks) cb();
+  };
 
   const observer = observeScrollableFocusability(fakeStack, {
     doc: fakeDoc,
     ResizeObserverCtor: FakeResizeObserver,
-    MutationObserverCtor: FakeMutationObserver,
+    requestAnimationFrameFn: fakeRaf,
+    cancelAnimationFrameFn: fakeCancelRaf,
   });
 
-  // Initial non-overflowing state has no tabindex.
+  // Observes #hud-stack and its direct child widgets.
+  assert.deepEqual(observedTargets, [fakeStack, childA, childB]);
+
+  // Initial non-overflowing state has no tabindex and cached isScrollable() is false.
   assert.equal(fakeStack.hasAttribute('tabindex'), false);
-  assert.ok(Array.isArray(mutationOpts?.attributeFilter));
-  assert.equal(
-    mutationOpts.attributeFilter.includes('tabindex'),
-    false,
-    'MutationObserver must not watch tabindex to avoid feedback loops',
-  );
+  assert.equal(observer.isScrollable(), false);
+  assert.equal(layoutReadCount, 2, 'Expected exactly one initial scrollHeight/clientHeight read');
 
-  // Overflow via resize adds tabindex="0".
-  fakeStack.scrollHeight = 220;
-  fakeStack.clientHeight = 140;
+  // Burst of ResizeObserver notifications coalesces into a single rAF callback.
+  layoutReadCount = 0;
+  scrollHeight = 220;
+  clientHeight = 140;
   resizeCb();
+  resizeCb();
+  resizeCb();
+  assert.equal(queuedFrames.size, 1, 'Expected multiple resize events to coalesce into one rAF');
+  assert.equal(layoutReadCount, 0, 'Expected no synchronous layout reads before animation frame');
+  flushFrames();
+  assert.equal(layoutReadCount, 2, 'Expected a single sync read when the coalesced frame runs');
   assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  assert.equal(observer.isScrollable(), true);
 
-  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur.
+  // If overflow shrinks while #hud-stack has focus, keep tabindex="0" until blur while updating cached state.
   fakeDoc.activeElement = fakeStack;
-  fakeStack.scrollHeight = 140;
-  mutationCb();
+  scrollHeight = 140;
+  resizeCb();
+  flushFrames();
   assert.equal(
     fakeStack.getAttribute('tabindex'),
     '0',
     'Must not strip tabindex while #hud-stack holds focus',
   );
+  assert.equal(observer.isScrollable(), false);
 
   // Once focus leaves (#hud-stack blurs), tabindex is removed.
   fakeDoc.activeElement = null;
   listeners.get('blur')();
   assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.equal(observer.isScrollable(), false);
 
-  // Overflow again via DOM mutation re-adds tabindex="0", then shrinking unfocused removes it immediately.
-  fakeStack.scrollHeight = 260;
-  mutationCb();
-  assert.equal(fakeStack.getAttribute('tabindex'), '0');
-
-  fakeStack.scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  // Overflow again re-adds tabindex="0", then shrinking unfocused removes it immediately on frame flush.
+  scrollHeight = 260;
   resizeCb();
-  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  flushFrames();
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  assert.equal(observer.isScrollable(), true);
 
+  scrollHeight = 141; // exactly clientHeight + 1 (not > clientHeight + 1)
+  resizeCb();
+  flushFrames();
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  assert.equal(observer.isScrollable(), false);
+
+  // Pending animation frame is cancelled on disconnect(), and observer/listeners are torn down.
+  scrollHeight = 260;
+  resizeCb();
+  assert.equal(queuedFrames.size, 1);
+  const pendingId = Array.from(queuedFrames.keys())[0];
   observer.disconnect();
+  assert.deepEqual(cancelledFrames, [pendingId]);
+  assert.equal(queuedFrames.size, 0);
   assert.equal(resizeDisconnected, true);
-  assert.equal(mutationDisconnected, true);
   assert.equal(listeners.has('blur'), false);
+
+  // Fallback when ResizeObserver and requestAnimationFrame are unavailable works synchronously without throwing.
+  scrollHeight = 260;
+  const fallbackObserver = observeScrollableFocusability(fakeStack, {
+    doc: fakeDoc,
+    ResizeObserverCtor: null,
+    requestAnimationFrameFn: null,
+    cancelAnimationFrameFn: null,
+  });
+  assert.equal(fallbackObserver.isScrollable(), true);
+  assert.equal(fakeStack.getAttribute('tabindex'), '0');
+  scrollHeight = 120;
+  assert.equal(fallbackObserver.sync(), false);
+  assert.equal(fallbackObserver.isScrollable(), false);
+  assert.equal(fakeStack.hasAttribute('tabindex'), false);
+  fallbackObserver.disconnect();
+});
+
+test('hud-session.js wires hudStackScrollObserver cached scrollability and pagehide/dispose teardown', async () => {
+  const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSession,
+    /const hudStackScrollObserver = observeScrollableFocusability\(hudStack\);/,
+  );
+  assert.match(
+    hudSession,
+    /window\.addEventListener\('pagehide',\s*cleanupHudStackScrollObserver\)/,
+  );
+  assert.match(
+    hudSession,
+    /shouldIgnoreWorldWheelTarget\(event\.target,\s*\{\s*meetingSlideBody,\s*hudStack,\s*isHudStackScrollable:\s*hudStackScrollObserver\.isScrollable,\s*\}\)/,
+  );
+  assert.match(hudSession, /dispose\(\)\s*\{\s*cleanupHudStackScrollObserver\(\);\s*\}/);
+  assert.doesNotMatch(
+    hudSession,
+    /function observeScrollableFocusability[\s\S]*?MutationObserver/,
+    'observeScrollableFocusability must not attach a MutationObserver',
+  );
 });
 
 test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydration, and E-prompt gating', async () => {
