@@ -214,6 +214,74 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <span data-i18n="presence.away">Away</span>
               </button>
             </div>
+            <div class="custom-status-controls">
+              <div class="custom-status-input-row">
+                <select
+                  id="custom-status-emoji"
+                  class="custom-status-emoji target-min"
+                  aria-label="Custom status emoji"
+                  data-i18n-aria-label="presence.customEmojiAria"
+                >
+                  <option value="">—</option>
+                  <option value="💬">💬</option>
+                  <option value="📅">📅</option>
+                  <option value="🎯">🎯</option>
+                  <option value="☕">☕</option>
+                  <option value="🎧">🎧</option>
+                  <option value="🍽️">🍽️</option>
+                  <option value="🚶">🚶</option>
+                  <option value="🎉">🎉</option>
+                </select>
+                <div class="custom-status-input-wrap">
+                  <input
+                    id="custom-status-input"
+                    type="text"
+                    class="custom-status-input"
+                    maxlength="60"
+                    placeholder="What are you up to?"
+                    data-i18n-placeholder="presence.customPlaceholder"
+                    aria-label="Custom status message"
+                    data-i18n-aria-label="presence.customInputAria"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button
+                    id="custom-status-clear"
+                    type="button"
+                    class="custom-status-clear target-min"
+                    aria-label="Clear custom status"
+                    data-i18n-aria-label="presence.customClearAria"
+                    hidden
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div
+                id="custom-status-presets"
+                class="custom-status-presets"
+                role="group"
+                aria-label="Quick status presets"
+                data-i18n-aria-label="presence.presetsAria"
+              >
+                <button type="button" class="custom-status-preset target-min" data-preset-id="meeting" data-preset-emoji="📅" data-preset-status="busy" aria-pressed="false">
+                  <span aria-hidden="true">📅</span>
+                  <span data-i18n="presence.presetMeeting">In a meeting</span>
+                </button>
+                <button type="button" class="custom-status-preset target-min" data-preset-id="focusing" data-preset-emoji="🎯" data-preset-status="busy" aria-pressed="false">
+                  <span aria-hidden="true">🎯</span>
+                  <span data-i18n="presence.presetFocusing">Focusing</span>
+                </button>
+                <button type="button" class="custom-status-preset target-min" data-preset-id="coffee" data-preset-emoji="☕" data-preset-status="away" aria-pressed="false">
+                  <span aria-hidden="true">☕</span>
+                  <span data-i18n="presence.presetCoffee">Coffee break</span>
+                </button>
+                <button type="button" class="custom-status-preset target-min" data-preset-id="listening" data-preset-emoji="🎧" data-preset-status="active" aria-pressed="false">
+                  <span aria-hidden="true">🎧</span>
+                  <span data-i18n="presence.presetListening">Listening</span>
+                </button>
+              </div>
+            </div>
           </div>
           <div id="roster" role="region" aria-label="Visitors in the district" data-i18n-aria-label="hud.rosterAria"></div>
           <p id="roster-empty" class="roster-empty" data-i18n="roster.noMatches" hidden>No visitors match your search.</p>

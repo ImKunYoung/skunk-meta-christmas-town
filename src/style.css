@@ -212,6 +212,21 @@ svg {
   font-weight: 600;
   color: #ffd9b0;
 }
+.avatar-custom-status {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: #f0dfd0;
+  padding-left: 5px;
+  border-left: 1px solid #ffffff2b;
+}
+.avatar-custom-status[hidden] {
+  display: none;
+}
 .avatar-name[data-presence="busy"] {
   border-color: #ffb55499;
 }
