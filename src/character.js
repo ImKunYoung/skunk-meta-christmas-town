@@ -248,6 +248,8 @@ function createNameplateLabel(names, player, { interactive = false } = {}) {
     label.setAttribute?.('aria-haspopup', 'dialog');
     label.setAttribute?.('aria-expanded', 'false');
     label.setAttribute?.('aria-label', t('visitorCard.openNameplateAria', { name: player.name }));
+  } else {
+    label.setAttribute?.('aria-hidden', 'true');
   }
   label.className = 'avatar-name';
   if (label.dataset) {
@@ -353,6 +355,7 @@ function createBubbleDisplay(state, names, color, text, kind = 'chat') {
   if (!state.bubble) {
     const el = document.createElement('div');
     el.className = 'avatar-bubble';
+    el.setAttribute?.('aria-hidden', 'true');
     el.style.setProperty('--avatar-color', color);
     el.hidden = true;
     names.append(el);

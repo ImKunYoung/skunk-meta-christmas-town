@@ -27,11 +27,21 @@ export function installMockDom(options = {}) {
       let _textContent = '';
       let _offsetWidth = defaultOffsetWidth;
       let _offsetHeight = defaultOffsetHeight;
+      const attrs = new Map();
       const el = {
         tagName: String(tag).toUpperCase(),
         className: '',
         dataset: {},
         removed: false,
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        hasAttribute(k) {
+          return attrs.has(k);
+        },
         get textContent() {
           return _textContent;
         },
