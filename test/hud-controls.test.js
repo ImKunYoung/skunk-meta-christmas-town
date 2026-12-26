@@ -8,6 +8,7 @@ import {
   createPhotoModeController,
   createShortcutDispatcher,
   createSoloBannerController,
+  syncNavZoomButtons,
   syncToggleButton,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
@@ -2676,6 +2677,238 @@ test('createShortcutDispatcher handles keyboard zoom shortcuts and respects modi
   const lobbyEv = makeKeyEvent({ code: 'Equal', key: '=' });
   assert.equal(dispatch(lobbyEv), false);
   assert.deepEqual(zooms, []);
+});
+
+test('createShortcutDispatcher routes zoom keys to onZoomPhoto in Photo Mode and respects guards and fallback', () => {
+  const cameraZooms = [];
+  const photoZooms = [];
+  let photoMode = true;
+  let editable = false;
+  let hasOverlay = false;
+  let hudFocused = false;
+
+  const baseConfig = {
+    isInWorld: () => true,
+    isEditableTarget: () => editable,
+    hasShortcutModifier: (e) => Boolean(e.ctrlKey || e.altKey || e.metaKey),
+    canUseCharacterShortcuts: () => true,
+    isCharacterShortcutsEnabled: () => true,
+    isPhotoMode: () => photoMode,
+    overlayManager: {
+      handleEscape: () => false,
+      hasOpenOverlay: () => hasOverlay,
+    },
+    getActionCount: () => 0,
+    cycleAction: () => {},
+    emoteKeys: {},
+    sendEmote: () => {},
+    toggleMic: () => {},
+    hasActiveAction: () => false,
+    triggerInteraction: () => {},
+    openDistrictMap: () => {},
+    isDistrictMapOpen: () => false,
+    closeDistrictMap: () => {},
+    isControlsHelpOpen: () => false,
+    canOpenChatWithEnter: () => false,
+    openChat: () => {},
+    lookKeys: new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home']),
+    resetCameraPitch: () => {},
+    handleLookKeyTap: () => {},
+    onZoomCamera: (dir) => cameraZooms.push(dir),
+    onZoomPhoto: (dir) => photoZooms.push(dir),
+    characterWalkKeys: new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']),
+    navigationKeys: new Set(['ArrowUp', 'ArrowDown']),
+    addKey: () => {},
+    hasKey: () => false,
+    releaseLook: () => {},
+    focusWorld: () => {},
+    isHudFocused: () => hudFocused,
+  };
+
+  const dispatch = createShortcutDispatcher(baseConfig);
+
+  // Photo Mode zoom in routes to onZoomPhoto(1), never onZoomCamera
+  for (const evInit of [
+    { code: 'Equal', key: '=' },
+    { code: 'Equal', key: '+', shiftKey: true },
+    { code: 'NumpadAdd', key: '+' },
+    { code: 'BracketRight', key: '+' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected photo zoom-in for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(photoZooms, [1, 1, 1, 1]);
+  assert.deepEqual(cameraZooms, []);
+
+  // Photo Mode zoom out routes to onZoomPhoto(-1), never onZoomCamera
+  photoZooms.length = 0;
+  for (const evInit of [
+    { code: 'Minus', key: '-' },
+    { code: 'NumpadSubtract', key: '-' },
+    { code: 'Slash', key: '-' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatch(ev), true, `Expected photo zoom-out for ${JSON.stringify(evInit)}`);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.deepEqual(photoZooms, [-1, -1, -1]);
+  assert.deepEqual(cameraZooms, []);
+
+  // Modifier keys are never intercepted in Photo Mode
+  photoZooms.length = 0;
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    for (const evInit of [
+      { code: 'Equal', key: '+', shiftKey: true, ...mod },
+      { code: 'Minus', key: '-', ...mod },
+    ]) {
+      const ev = makeKeyEvent(evInit);
+      assert.equal(dispatch(ev), false);
+      assert.equal(ev.defaultPrevented, false);
+    }
+  }
+  assert.deepEqual(photoZooms, []);
+  assert.deepEqual(cameraZooms, []);
+
+  // Editable target (e.g. #photo-zoom range slider), open overlay, and focused HUD still guard Photo Mode zoom keys
+  editable = true;
+  const editEv = makeKeyEvent({ code: 'Equal', key: '+' });
+  assert.equal(dispatch(editEv), false);
+  assert.equal(editEv.defaultPrevented, false);
+  editable = false;
+
+  hasOverlay = true;
+  const overlayEv = makeKeyEvent({ code: 'Minus', key: '-' });
+  assert.equal(dispatch(overlayEv), false);
+  assert.equal(overlayEv.defaultPrevented, false);
+  hasOverlay = false;
+
+  hudFocused = true;
+  const hudEv = makeKeyEvent({ code: 'Equal', key: '=' });
+  assert.equal(dispatch(hudEv), false);
+  assert.equal(hudEv.defaultPrevented, false);
+  hudFocused = false;
+
+  assert.deepEqual(photoZooms, []);
+  assert.deepEqual(cameraZooms, []);
+
+  // Exiting Photo Mode restores routing to onZoomCamera
+  photoMode = false;
+  const worldIn = makeKeyEvent({ code: 'Equal', key: '+' });
+  assert.equal(dispatch(worldIn), true);
+  assert.deepEqual(cameraZooms, [-1]);
+  assert.deepEqual(photoZooms, []);
+
+  // Fallback safety: when onZoomPhoto is omitted during Photo Mode, return false without calling onZoomCamera
+  cameraZooms.length = 0;
+  photoMode = true;
+  const { onZoomPhoto: _omitted, ...configWithoutPhotoZoom } = baseConfig;
+  const dispatchNoPhotoZoom = createShortcutDispatcher(configWithoutPhotoZoom);
+  for (const evInit of [
+    { code: 'Equal', key: '+' },
+    { code: 'Minus', key: '-' },
+  ]) {
+    const ev = makeKeyEvent(evInit);
+    assert.equal(dispatchNoPhotoZoom(ev), false);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.deepEqual(cameraZooms, []);
+});
+
+test('syncNavZoomButtons transfers keyboard focus before disabling zoom buttons at limits', () => {
+  const focusEvents = [];
+  const doc = { activeElement: null };
+
+  function makeZoomButton(id) {
+    let disabled = false;
+    const btn = {
+      id,
+      get disabled() {
+        return disabled;
+      },
+      set disabled(val) {
+        if (val && doc.activeElement === btn) {
+          // Simulate browser dropping focus to body if disabled while focused
+          doc.activeElement = null;
+        }
+        disabled = Boolean(val);
+      },
+      focus(options) {
+        assert.equal(disabled, false, `Cannot focus ${id} while it is disabled`);
+        focusEvents.push({ id, options });
+        doc.activeElement = btn;
+      },
+    };
+    return btn;
+  }
+
+  const navZoomIn = makeZoomButton('nav-zoom-in');
+  const navZoomOut = makeZoomButton('nav-zoom-out');
+  const navRunToggle = makeZoomButton('nav-run-toggle');
+
+  // At min zoom while #nav-zoom-in has focus -> focus moves to #nav-zoom-out before disabling #nav-zoom-in
+  doc.activeElement = navZoomIn;
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: false,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, true);
+  assert.equal(navZoomOut.disabled, false);
+  assert.equal(doc.activeElement, navZoomOut);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-zoom-out', options: { preventScroll: true } });
+
+  // At max zoom while #nav-zoom-out has focus -> enables #nav-zoom-in first, then moves focus to #nav-zoom-in before disabling #nav-zoom-out
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: false,
+    atMaxZoom: true,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, false);
+  assert.equal(navZoomOut.disabled, true);
+  assert.equal(doc.activeElement, navZoomIn);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-zoom-in', options: { preventScroll: true } });
+
+  // When both zoom buttons are disabled at once -> falls back to #nav-run-toggle
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: true,
+    doc,
+  });
+  assert.equal(navZoomIn.disabled, true);
+  assert.equal(navZoomOut.disabled, true);
+  assert.equal(doc.activeElement, navRunToggle);
+  assert.deepEqual(focusEvents.at(-1), { id: 'nav-run-toggle', options: { preventScroll: true } });
+
+  // When another control is focused, updating zoom button disabled states does not steal focus
+  const focusCountBefore = focusEvents.length;
+  syncNavZoomButtons({
+    navZoomIn,
+    navZoomOut,
+    fallbackTarget: navRunToggle,
+    atMinZoom: true,
+    atMaxZoom: false,
+    doc,
+  });
+  assert.equal(doc.activeElement, navRunToggle);
+  assert.equal(focusEvents.length, focusCountBefore);
+
+  // Verify src/hud-session.js wires syncNavZoomButtons and stepPhotoZoom
+  const hudSessionSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudSessionSrc, /syncNavZoomButtons\(\{[\s\S]*?fallbackTarget:\s*navRunToggle,/);
+  assert.match(
+    hudSessionSrc,
+    /onZoomPhoto:\s*\(direction\)\s*=>\s*\{\s*stepPhotoZoom\(direction\);\s*\}/,
+  );
 });
 
 test('chat emoji picker uses role="dialog", sits adjacent to its toggle before submit, and wires overlayManager + focusout', () => {

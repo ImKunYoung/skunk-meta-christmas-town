@@ -172,8 +172,8 @@ test('nearby voices play with the mic off, cut out with distance, and return on 
   );
   await a.mic.dispatchEvent('click');
   assert.equal(await a.mic.getAttribute('aria-pressed'), 'false');
-  // Toggle-mode mute is a soft mute: the capture stays live so muted speech can be detected.
-  assert.deepEqual(await trackStates(a.page), ['live']);
+  // Toggle-mode mute releases the microphone hardware: the capture track ends immediately.
+  assert.deepEqual(await trackStates(a.page), ['ended']);
 
   await b.mic.dispatchEvent('click');
   await b.page
@@ -1419,7 +1419,7 @@ test('inline microphone recovery card guides denied/missing mic recovery, switch
   );
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'mic-toggle');
 
-  // 6. Cleanly turn off mic, tear down the soft-muted capture by cycling #mic-mode, and verify
+  // 6. Cleanly turn off mic (ending the capture), cycle #mic-mode, and verify
   //    voice.unsupported hides #mic-retry on the next capture attempt.
   await page.evaluate(() => document.getElementById('mic-toggle').click());
   await page.waitForFunction(
@@ -1648,7 +1648,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   assert.equal(await page.locator('#touch-ptt-label').textContent(), 'Hold to talk');
   await page.waitForFunction(
     () =>
-      /Hold the mic button to speak/i.test(
+      /Hold the Hold to talk button to speak/i.test(
         document.getElementById('hud-live-polite')?.textContent ?? '',
       ),
     null,
@@ -1656,7 +1656,7 @@ test('touch push-to-talk button transmits while held, survives joystick drag, an
   );
   assert.equal(traffic.micPackets.at(-1), false);
   const statusText = await page.locator('#mic-status').textContent();
-  assert.match(statusText, /Hold the mic button to speak/i);
+  assert.match(statusText, /Hold the Hold to talk button to speak/i);
   assert.doesNotMatch(statusText, /Hold B\b/);
   const sentAfterRelease = traffic.sent;
   await delay(200);
