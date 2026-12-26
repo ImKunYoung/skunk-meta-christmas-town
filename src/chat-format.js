@@ -214,6 +214,7 @@ export function populateChatLine(line, payload, ctx) {
     text,
     timestamp,
     dm = false,
+    to,
     toName,
     scope = 'room',
     isRemoteLive = false,
@@ -235,7 +236,9 @@ export function populateChatLine(line, payload, ctx) {
   line.replaceChildren();
   line.className = '';
   delete line.dataset.dm;
+  delete line.dataset.to;
   delete line.dataset.scope;
+  line.dataset.channel = dm ? 'dm' : scope === 'nearby' ? 'nearby' : 'room';
 
   const timeEl = doc.createElement('time');
   timeEl.className = 'chat-time';
@@ -251,6 +254,7 @@ export function populateChatLine(line, payload, ctx) {
   if (dm) {
     line.classList.add('chat-dm');
     line.dataset.dm = 'true';
+    if (to) line.dataset.to = String(to);
     const badge = doc.createElement('span');
     badge.className = 'chat-dm-badge';
     if (selfId && id === selfId) {

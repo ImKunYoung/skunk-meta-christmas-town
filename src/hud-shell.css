@@ -3026,6 +3026,97 @@ html[lang="ko"] .onboarding-checklist {
 #chat-body {
   position: relative;
 }
+.chat-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  margin: 0 0 6px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #120c1d;
+  border: 1px solid #8a739644;
+}
+.chat-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbbcd6;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.chat-tab:hover {
+  background: #221733;
+  color: var(--cream);
+}
+.chat-tab:focus-visible {
+  outline: 2px solid #ffcf87;
+  outline-offset: -2px;
+}
+.chat-tab[aria-selected="true"] {
+  background: #2e2038;
+  color: #fff1d0;
+  border-color: #f6ba70aa;
+}
+.chat-tab[data-chat-tab="nearby"][aria-selected="true"] {
+  background: #0f2f36;
+  color: #9cf5eb;
+  border-color: #4ad8c8;
+}
+.chat-tab[data-chat-tab="dm"][aria-selected="true"] {
+  background: #2c1e47;
+  color: #e9dcff;
+  border-color: #b89af5;
+}
+.chat-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.chat-tab-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: #f6ba70;
+  color: #24122d;
+  border: 1px solid #ffe4b0;
+}
+.chat-tab-badge[hidden] {
+  display: none;
+}
+.chat-dm-prompt {
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #a488e61c;
+  border: 1px dashed #b89af566;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #dfd2f5;
+}
+.chat-dm-prompt[hidden] {
+  display: none;
+}
 .chat-log-wrap {
   position: relative;
   margin: 0 0 7px;
@@ -4742,6 +4833,15 @@ html[lang="ko"] .route-waypoint {
     padding: 0;
     font-size: 18px;
   }
+  .chat-tabs {
+    gap: 4px;
+    padding: 3px;
+  }
+  .chat-tab {
+    min-height: var(--touch-min);
+    padding: 6px 6px;
+    font-size: 12px;
+  }
   .chat-scope {
     gap: var(--touch-gap);
   }
@@ -5392,6 +5492,17 @@ html[lang="ko"] .route-waypoint {
   }
   #hud[data-chat-open="true"] #chat-body[hidden] {
     display: none;
+  }
+  #hud[data-chat-open="true"] .chat-tabs {
+    order: -2;
+    gap: 4px;
+    padding: 3px;
+    margin-bottom: 6px;
+  }
+  #hud[data-chat-open="true"] .chat-tab {
+    min-height: var(--touch-min);
+    padding: 8px 6px;
+    font-size: 12px;
   }
   #hud[data-chat-open="true"] .chat-scope {
     order: -1;

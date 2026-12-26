@@ -712,12 +712,30 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       </div>
     </header>
     <div id="chat-body">
+      <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chat channels" data-i18n-aria-label="chat.tabsAria">
+        <button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-log" tabindex="0" data-chat-tab="all">
+          <span class="chat-tab-label" data-i18n="chat.tabAll">All</span>
+        </button>
+        <button type="button" id="chat-tab-room" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="room">
+          <span class="chat-tab-label" data-i18n="chat.tabRoom">Room</span>
+          <span id="chat-tab-room-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+        </button>
+        <button type="button" id="chat-tab-nearby" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="nearby">
+          <span class="chat-tab-label" data-i18n="chat.tabNearby">Nearby</span>
+          <span id="chat-tab-nearby-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+        </button>
+        <button type="button" id="chat-tab-dm" class="chat-tab" role="tab" aria-selected="false" aria-controls="chat-log" tabindex="-1" data-chat-tab="dm">
+          <span class="chat-tab-label" data-i18n="chat.tabDm">DMs</span>
+          <span id="chat-tab-dm-badge" class="chat-tab-badge" aria-hidden="true" hidden>0</span>
+        </button>
+      </div>
       <div class="chat-log-wrap">
         <p id="chat-empty" data-i18n="chat.empty">Say hello to the other side.</p>
         <ol id="chat-log" aria-label="Chat messages" data-i18n-aria-label="chat.logAria" aria-live="polite" tabindex="0"></ol>
         <button type="button" id="chat-jump-latest" class="chat-jump-latest target-min" hidden></button>
       </div>
       <p id="chat-typing" class="chat-typing" hidden></p>
+      <p id="chat-dm-prompt" class="chat-dm-prompt" data-i18n="chat.dmPrompt" hidden>Pick a visitor from the roster or click Reply on a DM.</p>
       <div id="chat-target" class="chat-target" hidden>
         <span id="chat-target-label" class="chat-target-label"></span>
         <button type="button" id="chat-target-clear" class="chat-target-clear target-min" aria-label="Return to public chat" data-i18n-aria-label="chat.targetClearAria">×</button>
