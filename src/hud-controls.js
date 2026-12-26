@@ -361,9 +361,9 @@ export function createPhotoModeController({
   doc = typeof document !== 'undefined' ? document : null,
   canvas = null,
   trigger = null,
-  photoBar = null,
-  primaryFocus = null,
-  fallbackFocus = [],
+  photoBar: initialPhotoBar = null,
+  primaryFocus: initialPrimaryFocus = null,
+  fallbackFocus: initialFallbackFocus = [],
   overlayManager = null,
   canEnter = () => true,
   focusWorld = () => {},
@@ -371,8 +371,21 @@ export function createPhotoModeController({
   onStateChange = () => {},
   onAnnounce = () => {},
 } = {}) {
+  let photoBar = initialPhotoBar;
+  let primaryFocus = initialPrimaryFocus;
+  let fallbackFocus = initialFallbackFocus;
   let active = false;
   let lastOpener = null;
+
+  function setElements({
+    photoBar: nextPhotoBar = photoBar,
+    primaryFocus: nextPrimaryFocus = primaryFocus,
+    fallbackFocus: nextFallbackFocus = fallbackFocus,
+  } = {}) {
+    photoBar = nextPhotoBar;
+    primaryFocus = nextPrimaryFocus;
+    fallbackFocus = nextFallbackFocus;
+  }
 
   function canFocus(el) {
     if (
@@ -491,6 +504,7 @@ export function createPhotoModeController({
     isActive,
     setActive,
     toggle,
+    setElements,
   };
 }
 

@@ -173,7 +173,7 @@ test('camera settings controls exist in index.html and have EN/KO localization p
 
   const html =
     (await readFile(new URL('../index.html', import.meta.url), 'utf8')) +
-    (await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8'));
+    (await readFile(new URL('../src/hud-settings-popover.js', import.meta.url), 'utf8'));
   assert.match(
     html,
     /id="camera-settings"[^>]*data-i18n-aria-label="hud\.cameraGroupAria"/,
@@ -503,7 +503,7 @@ test('nav-pad zoom buttons and Controls Help zoom documentation have EN/KO parit
     assert.ok(HANGUL.test(MESSAGES.ko[key]), `Expected Hangul in MESSAGES.ko[${key}]`);
   }
 
-  const hudShellHtml = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudShellHtml = await readFile(new URL('../src/hud-nav-pad.js', import.meta.url), 'utf8');
   assert.match(
     hudShellHtml,
     /id="nav-zoom-in"[^>]*data-nav-action="zoom-in"[^>]*data-i18n-aria-label="navPad\.zoomInAria"[\s\S]*?<use href="#icon-plus"\/>/,
