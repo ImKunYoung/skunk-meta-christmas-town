@@ -350,24 +350,6 @@ body.photo-mode .connection-banner {
     border-radius: 14px;
     white-space: nowrap;
   }
-  .photo-tools-drawer .photo-zoom-group {
-    order: 1;
-  }
-  .photo-tools-drawer .photo-pose-group {
-    order: 2;
-  }
-  #photo-timer-toggle {
-    order: 3;
-  }
-  #photo-copy {
-    order: 4;
-  }
-  #photo-view-toggle {
-    order: 5;
-  }
-  #photo-selfie-toggle {
-    order: 6;
-  }
   .photo-btn svg {
     flex: 0 0 auto;
   }

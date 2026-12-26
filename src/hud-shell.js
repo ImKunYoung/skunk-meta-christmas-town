@@ -830,11 +830,15 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-photo"/></svg>
     <span id="photo-shutter-label" data-i18n="photo.shutter">Shutter</span>
   </button>
+  <button id="photo-move-toggle" type="button" class="photo-btn photo-move-toggle reflow-btn" aria-pressed="false" aria-label="Move, toggle touch movement controls" data-i18n-aria-label="photo.moveToggleAria">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
+    <span id="photo-move-label" data-i18n="photo.move">Move</span>
+  </button>
+  <button id="photo-tools-toggle" type="button" class="photo-btn photo-tools-toggle reflow-btn" aria-expanded="false" aria-controls="photo-tools-drawer" aria-label="Tools, toggle camera options drawer" data-i18n-aria-label="photo.toolsAria">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
+    <span id="photo-tools-label" data-i18n="photo.tools">Tools</span>
+  </button>
   <div id="photo-tools-drawer" class="photo-tools-drawer" data-open="false" role="group" aria-labelledby="photo-tools-label">
-    <button id="photo-timer-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="3s timer, toggle 3-second photo countdown" data-i18n-aria-label="photo.timerAria">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-timer"/></svg>
-      <span id="photo-timer-label" data-i18n="photo.timer">3s timer</span>
-    </button>
     <div class="photo-zoom-group">
       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-search"/></svg>
       <label class="photo-zoom-label" for="photo-zoom" data-i18n="photo.zoom">Zoom</label>
@@ -848,6 +852,10 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
       <button type="button" class="photo-btn photo-emote-btn reflow-btn" data-emote="heart" aria-label="Heart 4" data-i18n-aria-label="emote.heartAria" aria-keyshortcuts="4" data-i18n-title="emote.heartAria" title="Heart 4"><span aria-hidden="true">❤️</span></button>
       <button id="photo-raise-hand" type="button" class="photo-btn photo-emote-btn reflow-btn" data-action="raise-hand" aria-pressed="false" aria-label="Raise hand 5" data-i18n-aria-label="emote.raiseHandAria" aria-keyshortcuts="5" data-i18n-title="emote.raiseHandAria" title="Raise hand 5"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hand"/></svg></button>
     </div>
+    <button id="photo-timer-toggle" type="button" class="photo-btn reflow-btn" aria-pressed="false" aria-label="3s timer, toggle 3-second photo countdown" data-i18n-aria-label="photo.timerAria">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-timer"/></svg>
+      <span id="photo-timer-label" data-i18n="photo.timer">3s timer</span>
+    </button>
     <button id="photo-copy" type="button" class="photo-btn reflow-btn" aria-label="Copy photo to clipboard" data-i18n-aria-label="photo.copyAria">
       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg>
       <span id="photo-copy-label" data-i18n="photo.copy">Copy</span>
@@ -861,14 +869,6 @@ export const PHOTO_SHELL_HTML = `<div id="photo-bar" class="photo-bar plaque" ro
       <span id="photo-selfie-label" data-i18n="photo.selfieOrbit">Selfie Orbit</span>
     </button>
   </div>
-  <button id="photo-move-toggle" type="button" class="photo-btn photo-move-toggle reflow-btn" aria-pressed="false" aria-label="Move, toggle touch movement controls" data-i18n-aria-label="photo.moveToggleAria">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
-    <span id="photo-move-label" data-i18n="photo.move">Move</span>
-  </button>
-  <button id="photo-tools-toggle" type="button" class="photo-btn photo-tools-toggle reflow-btn" aria-expanded="false" aria-controls="photo-tools-drawer" aria-label="Tools, toggle camera options drawer" data-i18n-aria-label="photo.toolsAria">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sliders"/></svg>
-    <span id="photo-tools-label" data-i18n="photo.tools">Tools</span>
-  </button>
   <button id="photo-exit" type="button" class="photo-btn reflow-btn" aria-label="Exit photo mode (Esc)" data-i18n-aria-label="photo.exitAria">
     <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg>
     <span id="photo-exit-label" data-i18n="photo.exit">Exit</span>
