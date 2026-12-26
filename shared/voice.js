@@ -49,12 +49,15 @@ export function resolvePrivateVoiceZone(
   return closest;
 }
 
-export function voiceVolume(a, b, heightDifference, zones = null) {
-  if (Array.isArray(zones) && zones.length > 0) {
-    const zoneA = resolvePrivateVoiceZone(a, zones);
-    const zoneB = resolvePrivateVoiceZone(b, zones);
-    if (zoneA || zoneB) {
-      return zoneA && zoneB && zoneA.id === zoneB.id ? 255 : 0;
+export function voiceVolume(a, b, heightDifference, zones = null, { zoneA, zoneB } = {}) {
+  const hasZones = Array.isArray(zones) && zones.length > 0;
+  if (hasZones || zoneA !== undefined || zoneB !== undefined) {
+    const resolvedZoneA =
+      zoneA !== undefined ? zoneA : hasZones ? resolvePrivateVoiceZone(a, zones) : null;
+    const resolvedZoneB =
+      zoneB !== undefined ? zoneB : hasZones ? resolvePrivateVoiceZone(b, zones) : null;
+    if (resolvedZoneA || resolvedZoneB) {
+      return resolvedZoneA && resolvedZoneB && resolvedZoneA.id === resolvedZoneB.id ? 255 : 0;
     }
   }
   const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
