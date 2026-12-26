@@ -24,7 +24,6 @@ import {
   DEFAULT_LOOK_SENSITIVITY,
   stepCameraZoom,
 } from './camera-settings.js';
-import { createCharacter, createCharacterSystem } from './character.js';
 import { readWebglRendererInfo } from './diagnostics.js';
 import { resolveGraphicsSettings, scaleParticleCount } from './graphics.js';
 import { getLocale } from './i18n-core.js';
@@ -74,6 +73,354 @@ export function getDracoWorkerLimit(
 ) {
   const cores = Number.isFinite(hardwareConcurrency) ? Math.floor(hardwareConcurrency) : 2;
   return Math.max(2, Math.min(4, cores));
+}
+
+function mergePresenceState(prev, next) {
+  if (!next || typeof next !== 'object') return prev;
+  const merged = prev ? { ...prev } : {};
+  if (next.status !== undefined) merged.status = next.status;
+  if (next.afk !== undefined) merged.afk = next.afk;
+  if (next.statusText !== undefined) merged.statusText = next.statusText;
+  if (next.statusEmoji !== undefined) merged.statusEmoji = next.statusEmoji;
+  return merged;
+}
+
+export function createLazyCharacterController(scene, names, options = {}) {
+  const {
+    loadModule = () => import('./character.js'),
+    getCameraMode = () => 'first-person',
+    onError = (error) => {
+      console.error('Could not load character system:', error);
+    },
+  } = options;
+
+  let characterModule = null;
+  let actors = null;
+  let localAvatar = null;
+  let pendingLocal = null;
+  const pendingRemotes = new Map();
+  let pendingNameplateExpandedId = null;
+
+  function replayBufferedState() {
+    if (!characterModule || !actors) return;
+
+    if (pendingLocal) {
+      const local = pendingLocal;
+      pendingLocal = null;
+      localAvatar?.dispose();
+      localAvatar = characterModule.createCharacter(scene, names, local.player);
+      if (local.presence) {
+        localAvatar.setPresence?.(local.presence);
+      }
+      if (local.quietMode !== undefined) {
+        localAvatar.setQuietMode?.(local.quietMode);
+      }
+      if (local.handRaised !== undefined) {
+        localAvatar.setHandRaised?.(local.handRaised);
+      }
+      if (local.emote !== null) {
+        localAvatar.triggerEmote?.(local.emote);
+      }
+      if (local.bubble !== null) {
+        localAvatar.showBubble?.(local.bubble.text, local.bubble.kind);
+      }
+      localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+      localAvatar.refreshLocale?.();
+    }
+
+    if (pendingRemotes.size > 0) {
+      const entries = [...pendingRemotes.values()];
+      pendingRemotes.clear();
+      for (const entry of entries) {
+        actors.add(entry.player);
+        if (entry.presence) {
+          actors.setPresence(entry.player.id, entry.presence);
+        }
+        if (entry.quietMode !== undefined) {
+          actors.setQuietMode(entry.player.id, entry.quietMode);
+        }
+        if (entry.handRaised !== undefined) {
+          actors.setHandRaised(entry.player.id, entry.handRaised);
+        }
+        if (entry.voice !== null) {
+          actors.setVoice(entry.player.id, entry.voice);
+        }
+        if (entry.emote !== null) {
+          actors.triggerEmote(entry.player.id, entry.emote);
+        }
+        if (entry.bubble !== null) {
+          actors.showBubble(entry.player.id, entry.bubble.text, entry.bubble.kind);
+        }
+      }
+      if (pendingNameplateExpandedId !== null) {
+        actors.setNameplateExpanded?.(pendingNameplateExpandedId);
+        pendingNameplateExpandedId = null;
+      }
+      actors.refreshLocale?.();
+    } else if (pendingNameplateExpandedId !== null) {
+      actors.setNameplateExpanded?.(pendingNameplateExpandedId);
+      pendingNameplateExpandedId = null;
+    }
+  }
+
+  const ensureCharacterModule = createSingleFlightLoader(
+    () =>
+      Promise.resolve(loadModule()).then((mod) => {
+        if (!mod) return null;
+        characterModule = mod;
+        if (!actors) {
+          actors = mod.createCharacterSystem(scene, names);
+        }
+        replayBufferedState();
+        return mod;
+      }),
+    { fallback: null, onError },
+  );
+
+  return {
+    get loaded() {
+      return Boolean(characterModule && actors);
+    },
+    get actors() {
+      return actors;
+    },
+    get localAvatar() {
+      return localAvatar;
+    },
+    whenPendingLoad() {
+      return ensureCharacterModule.peek() ?? Promise.resolve(characterModule);
+    },
+    setLocalPlayer(player) {
+      if (!player) {
+        pendingLocal = null;
+        localAvatar?.dispose();
+        localAvatar = null;
+        return;
+      }
+      if (characterModule) {
+        pendingLocal = null;
+        localAvatar?.dispose();
+        localAvatar = characterModule.createCharacter(scene, names, player);
+        localAvatar.setVisible(getCameraMode() === 'third-person', { showNameplate: false });
+        return;
+      }
+      pendingLocal = {
+        player: { ...player },
+        presence: null,
+        quietMode: undefined,
+        handRaised: undefined,
+        bubble: null,
+        emote: null,
+      };
+      void ensureCharacterModule();
+    },
+    setLocalVisible(visible, opts) {
+      localAvatar?.setVisible(visible, opts);
+    },
+    updateLocalPendingPosition(player, sitting) {
+      if (!pendingLocal || !player) return;
+      pendingLocal.player.x = player.x;
+      pendingLocal.player.north = player.north;
+      pendingLocal.player.floor = player.floor;
+      pendingLocal.player.angle = player.angle;
+      pendingLocal.player.sitting = Boolean(sitting);
+    },
+    triggerLocalEmote(emote) {
+      if (localAvatar) {
+        localAvatar.triggerEmote(emote);
+      } else if (pendingLocal) {
+        pendingLocal.emote = emote;
+        pendingLocal.bubble = null;
+      }
+    },
+    showLocalBubble(text, kind = 'chat') {
+      if (localAvatar) {
+        localAvatar.showBubble(text, kind);
+      } else if (pendingLocal) {
+        pendingLocal.bubble = { text, kind };
+      }
+    },
+    setLocalPresence(state) {
+      if (localAvatar) {
+        localAvatar.setPresence?.(state);
+      } else if (pendingLocal) {
+        pendingLocal.presence = mergePresenceState(pendingLocal.presence, state);
+      }
+    },
+    setLocalQuietMode(enabled) {
+      if (localAvatar) {
+        localAvatar.setQuietMode?.(enabled);
+      } else if (pendingLocal) {
+        pendingLocal.quietMode = Boolean(enabled);
+      }
+    },
+    setLocalHandRaised(raised) {
+      if (localAvatar) {
+        localAvatar.setHandRaised?.(raised);
+      } else if (pendingLocal) {
+        pendingLocal.handRaised = Boolean(raised);
+      }
+    },
+    add(player) {
+      if (!player || player.id === undefined) return;
+      if (actors) {
+        actors.add(player);
+        return;
+      }
+      if (pendingRemotes.has(player.id)) {
+        pendingRemotes.delete(player.id);
+      }
+      pendingRemotes.set(player.id, {
+        player: { ...player },
+        voice: null,
+        presence: null,
+        quietMode: undefined,
+        handRaised: undefined,
+        bubble: null,
+        emote: null,
+      });
+      void ensureCharacterModule();
+    },
+    update(player) {
+      if (actors) {
+        actors.update(player);
+        return;
+      }
+      const entry = pendingRemotes.get(player?.id);
+      if (!entry) return;
+      entry.player.x = player.x;
+      entry.player.north = player.north;
+      entry.player.floor = player.floor;
+      entry.player.angle = player.angle;
+      entry.player.sitting = Boolean(player.sitting);
+    },
+    remove(id) {
+      if (actors) {
+        actors.remove(id);
+        return;
+      }
+      pendingRemotes.delete(id);
+      if (pendingNameplateExpandedId === id) {
+        pendingNameplateExpandedId = null;
+      }
+    },
+    setVoice(id, state) {
+      if (actors) {
+        actors.setVoice(id, state);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.voice = state ? { ...state } : state;
+    },
+    setPresence(id, state) {
+      if (actors) {
+        actors.setPresence(id, state);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.presence = mergePresenceState(entry.presence, state);
+    },
+    setQuietMode(id, enabled) {
+      if (actors) {
+        actors.setQuietMode(id, enabled);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.quietMode = Boolean(enabled);
+    },
+    setHandRaised(id, raised) {
+      if (actors) {
+        actors.setHandRaised(id, raised);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.handRaised = Boolean(raised);
+    },
+    showBubble(id, text, kind = 'chat') {
+      if (actors) {
+        actors.showBubble(id, text, kind);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.bubble = { text, kind };
+    },
+    clearBubble(id) {
+      if (actors) {
+        actors.clearBubble(id);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.bubble = null;
+      entry.emote = null;
+    },
+    triggerEmote(id, emote) {
+      if (actors) {
+        actors.triggerEmote(id, emote);
+        return;
+      }
+      const entry = pendingRemotes.get(id);
+      if (!entry) return;
+      entry.emote = emote;
+      entry.bubble = null;
+    },
+    setNameplateExpanded(activeId = null) {
+      if (actors) {
+        actors.setNameplateExpanded?.(activeId);
+        return;
+      }
+      pendingNameplateExpandedId = activeId;
+    },
+    getActors() {
+      return actors ? actors.getActors() : null;
+    },
+    refreshLocale() {
+      actors?.refreshLocale?.();
+      localAvatar?.refreshLocale?.();
+    },
+    animateLocal(
+      camera,
+      frameWidth,
+      frameHeight,
+      dt,
+      reducedMotion,
+      player,
+      showLocal,
+      localUpdate,
+    ) {
+      if (!localAvatar) {
+        if (player) {
+          this.updateLocalPendingPosition(player, localUpdate.sitting);
+        }
+        return;
+      }
+      if (player) {
+        localUpdate.x = player.x;
+        localUpdate.north = player.north;
+        localUpdate.floor = player.floor;
+        localUpdate.angle = player.angle;
+        localAvatar.update(localUpdate);
+      }
+      localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
+      localAvatar.animate(camera, frameWidth, frameHeight, dt, reducedMotion);
+    },
+    animateActors(camera, frameWidth, frameHeight, dt, reducedMotion) {
+      actors?.animate(camera, frameWidth, frameHeight, dt, reducedMotion);
+    },
+    clear() {
+      pendingLocal = null;
+      pendingRemotes.clear();
+      pendingNameplateExpandedId = null;
+      actors?.clear();
+      localAvatar?.dispose();
+      localAvatar = null;
+    },
+  };
 }
 
 export function preloadCity() {
@@ -1664,7 +2011,6 @@ export function createWorld(canvas, names, initialGraphics) {
   let riding = false;
   let eyeHeight = EYE_HEIGHT;
   let hadPlayer = false;
-  let localAvatar = null;
   const localAvatarUpdate = { x: 0, north: 0, floor: 0, angle: 0, sitting: false };
   let cameraMode = 'first-person';
   let selfieOrbit = false;
@@ -1723,7 +2069,9 @@ export function createWorld(canvas, names, initialGraphics) {
     { fallback: null },
   );
   let postProcessing = null;
-  const actors = createCharacterSystem(scene, names);
+  const characters = createLazyCharacterController(scene, names, {
+    getCameraMode: () => cameraMode,
+  });
   let width = 1;
   let height = 1;
   const canvasBounds = createCanvasBoundsCache(canvas);
@@ -1869,7 +2217,7 @@ export function createWorld(canvas, names, initialGraphics) {
       if (cameraMode === 'first-person') {
         selfieOrbit = false;
       }
-      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
       return cameraMode;
     },
     toggleCameraMode() {
@@ -1903,7 +2251,7 @@ export function createWorld(canvas, names, initialGraphics) {
         orbitPitch = -0.08;
       }
       selfieOrbit = next;
-      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalVisible(cameraMode === 'third-person', { showNameplate: false });
       return selfieOrbit;
     },
     toggleSelfieOrbit() {
@@ -1924,21 +2272,19 @@ export function createWorld(canvas, names, initialGraphics) {
       return { scene, camera, getViewport: () => ({ width, height }) };
     },
     setLocalPlayer(player) {
-      localAvatar?.dispose();
-      localAvatar = player ? createCharacter(scene, names, player) : null;
-      localAvatar?.setVisible(cameraMode === 'third-person', { showNameplate: false });
+      characters.setLocalPlayer(player);
     },
     triggerLocalEmote(emote) {
-      localAvatar?.triggerEmote(emote);
+      characters.triggerLocalEmote(emote);
     },
     showLocalBubble(text, kind = 'chat') {
-      localAvatar?.showBubble(text, kind);
+      characters.showLocalBubble(text, kind);
     },
     setLocalQuietMode(enabled) {
-      localAvatar?.setQuietMode?.(enabled);
+      characters.setLocalQuietMode(enabled);
     },
     setLocalHandRaised(raised) {
-      localAvatar?.setHandRaised?.(raised);
+      characters.setLocalHandRaised(raised);
     },
     setVoiceRangeHalo({ micState, photoMode, reducedMotion, privateZone } = {}) {
       if (micState !== undefined) voiceRangeState.micState = micState;
@@ -1978,15 +2324,17 @@ export function createWorld(canvas, names, initialGraphics) {
       );
       camera.updateMatrixWorld();
       raycaster.setFromCamera(pointerNdc, camera);
+      const actorMap = characters.getActors();
+      if (!actorMap) return null;
       return pickVisitorFromRayFn({
         origin: raycaster.ray.origin,
         direction: raycaster.ray.direction,
-        actors: actors.getActors(),
+        actors: actorMap,
         clipCameraSegment,
       });
     },
     setVisitorNameplateExpanded(activeId = null) {
-      actors.setNameplateExpanded?.(activeId);
+      characters.setNameplateExpanded(activeId);
     },
     pickGround(clientX, clientY) {
       if (contextLost) return null;
@@ -2092,8 +2440,7 @@ export function createWorld(canvas, names, initialGraphics) {
     refreshLocale() {
       screens.refreshLocale();
       npcSystem?.refreshLocale();
-      actors.refreshLocale?.();
-      localAvatar?.refreshLocale?.();
+      characters.refreshLocale();
     },
     async load(pendingCity = preloadCity(), onProgress) {
       const { draco, promise, setProgressListener } = pendingCity;
@@ -2159,42 +2506,40 @@ export function createWorld(canvas, names, initialGraphics) {
       }
     },
     add(player) {
-      actors.add(player);
+      characters.add(player);
     },
     update(player) {
-      actors.update(player);
+      characters.update(player);
     },
     setVoice(id, state) {
-      actors.setVoice(id, state);
+      characters.setVoice(id, state);
     },
     setPresence(id, state) {
-      actors.setPresence(id, state);
+      characters.setPresence(id, state);
     },
     setLocalPresence(state) {
-      localAvatar?.setPresence?.(state);
+      characters.setLocalPresence(state);
     },
     setQuietMode(id, enabled) {
-      actors.setQuietMode(id, enabled);
+      characters.setQuietMode(id, enabled);
     },
     setHandRaised(id, raised) {
-      actors.setHandRaised(id, raised);
+      characters.setHandRaised(id, raised);
     },
     clearBubble(id) {
-      actors.clearBubble(id);
+      characters.clearBubble(id);
     },
     showBubble(id, text, kind = 'chat') {
-      actors.showBubble(id, text, kind);
+      characters.showBubble(id, text, kind);
     },
     triggerEmote(id, emote) {
-      actors.triggerEmote(id, emote);
+      characters.triggerEmote(id, emote);
     },
     remove(id) {
-      actors.remove(id);
+      characters.remove(id);
     },
     clear({ preserveCameraMode = false } = {}) {
-      actors.clear();
-      localAvatar?.dispose();
-      localAvatar = null;
+      characters.clear();
       screens.setSlide(0);
       voiceRangeState = {
         ...voiceRangeState,
@@ -2426,18 +2771,17 @@ export function createWorld(canvas, names, initialGraphics) {
       try {
         npcSystem?.update(ambientTime, ambientDt, camera, width, height);
         const reducedMotion = voiceRangeState.reducedMotion || ambientDt === 0;
-        if (localAvatar) {
-          if (player) {
-            localAvatarUpdate.x = player.x;
-            localAvatarUpdate.north = player.north;
-            localAvatarUpdate.floor = player.floor;
-            localAvatarUpdate.angle = player.angle;
-            localAvatarUpdate.sitting = sitting;
-            localAvatar.update(localAvatarUpdate);
-          }
-          localAvatar.setVisible(Boolean(player && showLocal), { showNameplate: false });
-          localAvatar.animate(camera, width, height, dt, reducedMotion);
-        }
+        localAvatarUpdate.sitting = sitting;
+        characters.animateLocal(
+          camera,
+          width,
+          height,
+          dt,
+          reducedMotion,
+          player,
+          showLocal,
+          localAvatarUpdate,
+        );
         const haloVisible = shouldShowVoiceRangeHalo({
           micState: voiceRangeState.micState,
           photoMode: voiceRangeState.photoMode,
@@ -2458,7 +2802,7 @@ export function createWorld(canvas, names, initialGraphics) {
           ambientTime,
           reducedMotion: groundRingState.reducedMotion || ambientDt === 0,
         });
-        actors.animate(camera, width, height, dt, reducedMotion);
+        characters.animateActors(camera, width, height, dt, reducedMotion);
       } finally {
         flushNameplateFrame();
       }
