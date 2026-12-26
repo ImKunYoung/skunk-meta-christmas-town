@@ -1056,6 +1056,7 @@ export function createHudSession(bridge) {
         roster.focus?.({ preventScroll: true });
       }
     },
+    onRestoreFocus: focusWorld,
     t,
     getLocale,
     localizeSpot,
