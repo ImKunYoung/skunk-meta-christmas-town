@@ -37,7 +37,7 @@ register(
 function createVoiceTestEnv({
   supportSetSinkId = true,
   failSinkIds = new Set(),
-  pannerMode = 'hrtf', // 'hrtf' | 'stereo' | 'none'
+  pannerMode = 'hrtf', // 'hrtf' | 'none'
 } = {}) {
   const sinkCalls = [];
   const gumConstraints = [];
@@ -45,7 +45,6 @@ function createVoiceTestEnv({
   const createdGains = [];
   const createdDelays = [];
   const createdPanners = [];
-  const createdStereoPanners = [];
   const createdSources = [];
   const createdBufferSources = createdSources;
   const workletNodes = [];
@@ -142,8 +141,6 @@ function createVoiceTestEnv({
             y: firstDest.positionY.value,
             z: firstDest.positionZ.value,
           };
-        } else if (firstDest?.kind === 'StereoPannerNode') {
-          node.startSnapshot = { pan: firstDest.pan.value };
         }
       };
       createdSources.push(node);
@@ -165,15 +162,6 @@ function createVoiceTestEnv({
       node.positionY = { value: 0 };
       node.positionZ = { value: 0 };
       createdPanners.push(node);
-      return node;
-    };
-  }
-
-  if (pannerMode === 'hrtf' || pannerMode === 'stereo') {
-    MockAudioContext.prototype.createStereoPanner = () => {
-      const node = new MockNode('StereoPannerNode');
-      node.pan = { value: 0 };
-      createdStereoPanners.push(node);
       return node;
     };
   }
@@ -282,7 +270,6 @@ function createVoiceTestEnv({
     createdGains,
     createdDelays,
     createdPanners,
-    createdStereoPanners,
     createdSources,
     createdBufferSources,
     workletNodes,
@@ -602,39 +589,7 @@ test('createVoice routes each peer through an HRTF PannerNode with rolloffFactor
   }
 });
 
-test('createVoice falls back to StereoPannerNode bearing projection when createPanner is unavailable, and direct voiceGain when no panner exists', async () => {
-  const stereoEnv = createVoiceTestEnv({ pannerMode: 'stereo' });
-  try {
-    const { createVoice } = await import('../src/voice.js');
-    const voice = createVoice(null, () => {});
-    const voiceGain = stereoEnv.createdGains[0];
-    const peerRight = makeVoiceFrame('peer-right-0000-0000-0000-0000000001');
-    const peerLeft = makeVoiceFrame('peer-left-00000-0000-0000-0000000002');
-    const peers = new Map([
-      [peerRight.id, { x: 5, north: 0, floor: 0 }],
-      [peerLeft.id, { x: -5, north: 0, floor: 0 }],
-    ]);
-
-    // Facing North (yaw = 0): +x is right (+1), -x is left (-1).
-    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
-    voice.receive(peerRight.buffer);
-    voice.receive(peerLeft.buffer);
-    assert.equal(stereoEnv.createdPanners.length, 0);
-    assert.equal(stereoEnv.createdStereoPanners.length, 2);
-    assert.ok(stereoEnv.createdStereoPanners[0].connections.has(voiceGain));
-    assert.ok(Math.abs(stereoEnv.createdStereoPanners[0].pan.value - 1) < 1e-6);
-    assert.ok(Math.abs(stereoEnv.createdStereoPanners[1].pan.value - -1) < 1e-6);
-
-    // Turning to face East (yaw = pi/2): peerRight (+5, 0) is straight ahead (pan = 0).
-    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: Math.PI / 2 }, peers);
-    assert.ok(Math.abs(stereoEnv.createdStereoPanners[0].pan.value) < 1e-6);
-    assert.ok(Math.abs(stereoEnv.createdStereoPanners[1].pan.value) < 1e-6);
-
-    voice.close();
-  } finally {
-    stereoEnv.restore();
-  }
-
+test('createVoice falls back to direct voiceGain when createPanner is unavailable', async () => {
   const noPannerEnv = createVoiceTestEnv({ pannerMode: 'none' });
   try {
     const { createVoice } = await import('../src/voice.js');
@@ -643,7 +598,6 @@ test('createVoice falls back to StereoPannerNode bearing projection when createP
     const peer = makeVoiceFrame('peer-plain-0000-0000-0000-0000000001');
     voice.receive(peer.buffer);
     assert.equal(noPannerEnv.createdPanners.length, 0);
-    assert.equal(noPannerEnv.createdStereoPanners.length, 0);
     const [plainGain] = [...noPannerEnv.createdSources[0].connections];
     assert.notEqual(plainGain, voiceGain);
     assert.ok(plainGain.connections.has(voiceGain));
@@ -1639,32 +1593,6 @@ test('createVoice dirty-checks listener pose and peer panner AudioParam writes a
     voice.close();
   } finally {
     env.restore();
-  }
-
-  // Stereo fallback panner also dirty-checks pan writes.
-  const stereoEnv = createVoiceTestEnv({ pannerMode: 'stereo' });
-  try {
-    const { createVoice } = await import('../src/voice.js');
-    const voice = createVoice(null, () => {});
-    const peer = makeVoiceFrame('peer-dirty-st-0-0000-0000-0000000002');
-    const peers = new Map([[peer.id, { x: 5, north: 0, floor: 0 }]]);
-    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
-    voice.receive(peer.buffer);
-
-    const stereoPanner = stereoEnv.createdStereoPanners[0];
-    const panSpy = spyParam(stereoPanner.pan);
-    for (let i = 0; i < 5; i++) {
-      voice.receive(peer.buffer);
-      voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: 0 }, peers);
-    }
-    assert.equal(panSpy.writes, 0);
-
-    voice.updateSpatial({ x: 0, north: 0, floor: 0, yaw: Math.PI / 2 }, peers);
-    assert.equal(panSpy.writes, 1);
-
-    voice.close();
-  } finally {
-    stereoEnv.restore();
   }
 });
 
