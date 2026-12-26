@@ -1578,6 +1578,76 @@ export function bindVisitorControlHandlers(
   });
 }
 
+const defaultScheduleChatLiveFrame = (fn) => {
+  if (typeof requestAnimationFrame === 'function') {
+    return requestAnimationFrame(fn);
+  }
+  return setTimeout(fn, 0);
+};
+
+const defaultCancelChatLiveFrame = (id) => {
+  if (typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(id);
+    return;
+  }
+  clearTimeout(id);
+};
+
+export function createChatLogLiveRegionController(
+  element,
+  {
+    scheduleFrame = defaultScheduleChatLiveFrame,
+    cancelFrame = defaultCancelChatLiveFrame,
+    liveMode = 'polite',
+  } = {},
+) {
+  let restoreFrameId = null;
+
+  function cancelPendingRestore() {
+    if (restoreFrameId !== null) {
+      cancelFrame(restoreFrameId);
+      restoreFrameId = null;
+    }
+  }
+
+  function restoreNow() {
+    cancelPendingRestore();
+    if (!element) return;
+    element.setAttribute?.('aria-live', liveMode);
+    element.removeAttribute?.('aria-busy');
+  }
+
+  function runSilentUpdate(mutate) {
+    if (!element) {
+      return typeof mutate === 'function' ? mutate() : undefined;
+    }
+    cancelPendingRestore();
+    element.setAttribute?.('aria-live', 'off');
+    element.setAttribute?.('aria-busy', 'true');
+    try {
+      return typeof mutate === 'function' ? mutate() : undefined;
+    } finally {
+      cancelPendingRestore();
+      restoreFrameId = scheduleFrame(() => {
+        restoreFrameId = null;
+        element.setAttribute?.('aria-live', liveMode);
+        element.removeAttribute?.('aria-busy');
+      });
+    }
+  }
+
+  function destroy() {
+    restoreNow();
+  }
+
+  return {
+    runSilentUpdate,
+    restoreNow,
+    cancelPendingRestore,
+    destroy,
+  };
+}
+
 export function createHudSession(bridge) {
   const {
     get,
@@ -1766,7 +1836,9 @@ export function createHudSession(bridge) {
   let photoCountdown = null;
   let photoFlash = null;
   let photoZoomHelpers = null;
+  const chatTabpanel = get('chat-tabpanel');
   const chatLog = get('chat-log');
+  const chatLogLiveRegion = createChatLogLiveRegionController(chatLog);
   const chatEmpty = get('chat-empty');
   const chatJumpLatest = get('chat-jump-latest');
   const chatTyping = get('chat-typing');
@@ -2970,14 +3042,26 @@ export function createHudSession(bridge) {
     chatLogDirty = false;
     const entries = chatChannels.getMessages();
     if (entries.length === 0) {
-      chatLog.replaceChildren();
+      if (typeof chatLogLiveRegion !== 'undefined') {
+        chatLogLiveRegion.runSilentUpdate(() => {
+          chatLog.replaceChildren();
+        });
+      } else {
+        chatLog.replaceChildren();
+      }
       clearRenderedChatLines();
     } else {
       const frag = renderChatHistoryFragment(
         entries.map((entry) => ({ ...entry, isRemoteLive: false })),
         makeChatCtx(),
       );
-      chatLog.replaceChildren(frag);
+      if (typeof chatLogLiveRegion !== 'undefined') {
+        chatLogLiveRegion.runSilentUpdate(() => {
+          chatLog.replaceChildren(frag);
+        });
+      } else {
+        chatLog.replaceChildren(frag);
+      }
       rebuildRenderedChatLines();
     }
     updateChatEmptyState();
@@ -3028,6 +3112,7 @@ export function createHudSession(bridge) {
 
   const chatTabsController = createChatTabsController({
     initialTab: 'all',
+    panel: chatTabpanel,
     tabs: [
       { id: 'all', button: chatTabAll, badge: null },
       { id: 'room', button: chatTabRoom, badge: chatTabRoomBadge },
@@ -3256,7 +3341,13 @@ export function createHudSession(bridge) {
       chatLogDirty = true;
     } else {
       const opts = { t, formatChatTime, locale: getLocale() };
-      refreshChatLogLocale(chatLog, opts);
+      if (typeof chatLogLiveRegion !== 'undefined') {
+        chatLogLiveRegion.runSilentUpdate(() => {
+          refreshChatLogLocale(chatLog, opts);
+        });
+      } else {
+        refreshChatLogLocale(chatLog, opts);
+      }
     }
     updateChatAlertButton();
     renderChatTarget();
@@ -8221,6 +8312,9 @@ export function createHudSession(bridge) {
       populateChatLine(line, payload, ctx);
 
       const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
+      if (typeof chatLogLiveRegion !== 'undefined') {
+        chatLogLiveRegion.restoreNow();
+      }
       chatLog.append(line);
       if (typeof renderedChatLinesById !== 'undefined' && messageId) {
         renderedChatLinesById.set(messageId, line);
@@ -8332,8 +8426,15 @@ export function createHudSession(bridge) {
     }
 
     const frag = renderChatHistoryFragment(pending, makeChatCtx());
-    chatLog.append(frag);
-    while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    const applyHistoryDom = () => {
+      chatLog.append(frag);
+      while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    };
+    if (typeof chatLogLiveRegion !== 'undefined') {
+      chatLogLiveRegion.runSilentUpdate(applyHistoryDom);
+    } else {
+      applyHistoryDom();
+    }
     if (typeof rebuildRenderedChatLines === 'function') rebuildRenderedChatLines();
     chatEmpty.hidden = true;
     if (typeof scheduleChatScrollToBottom === 'function') {
@@ -8630,7 +8731,9 @@ export function createHudSession(bridge) {
       clearChatStatus();
       cancelScheduledChatScroll();
       chatLogDirty = false;
-      chatLog.replaceChildren();
+      chatLogLiveRegion.runSilentUpdate(() => {
+        chatLog.replaceChildren();
+      });
       clearRenderedChatLines();
       updateChatEmptyState();
       renderChatTarget();
@@ -9017,7 +9120,9 @@ export function createHudSession(bridge) {
     clearChatStatus();
     cancelScheduledChatScroll();
     chatLogDirty = false;
-    chatLog.replaceChildren();
+    chatLogLiveRegion.runSilentUpdate(() => {
+      chatLog.replaceChildren();
+    });
     clearRenderedChatLines();
     updateChatEmptyState();
     world.clear();
@@ -11485,6 +11590,7 @@ export function createHudSession(bridge) {
     refreshDistrictLocale: refreshHudDistrictLocale,
     onVoiceDrop: handleVoiceBackpressure,
     dispose() {
+      chatLogLiveRegion.destroy();
       cleanupHudStackScrollObserver();
     },
     tickFrame(dt, time) {

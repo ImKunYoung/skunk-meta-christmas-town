@@ -501,7 +501,7 @@ test('scrolled-up user is not auto-scrolled on remote messages and still increme
 
 test('room switch and session reset paths cancel scheduled scroll, clear dirty flag, and clear line queues', () => {
   const resetMatches = hudSrc.match(
-    /cancelScheduledChatScroll\(\);\s*chatLogDirty = false;\s*chatLog\.replaceChildren\(\);\s*clearRenderedChatLines\(\);/g,
+    /cancelScheduledChatScroll\(\);\s*chatLogDirty = false;\s*chatLogLiveRegion\.runSilentUpdate\(\(\) => \{\s*chatLog\.replaceChildren\(\);\s*\}\);\s*clearRenderedChatLines\(\);/g,
   );
   assert.equal(
     resetMatches?.length,
