@@ -393,6 +393,40 @@ export function createPhotoModeController({
 }
 
 /**
+ * Synchronizes navigation pad zoom button disabled states and transfers keyboard
+ * focus before disabling the currently active zoom button at zoom bounds.
+ */
+export function syncNavZoomButtons({
+  navZoomIn,
+  navZoomOut,
+  fallbackTarget = null,
+  atMinZoom = false,
+  atMaxZoom = false,
+  doc = typeof document !== 'undefined' ? document : null,
+}) {
+  if (navZoomIn && !atMinZoom) {
+    navZoomIn.disabled = false;
+  }
+  if (navZoomOut && !atMaxZoom) {
+    navZoomOut.disabled = false;
+  }
+  if (navZoomIn && atMinZoom) {
+    if (doc?.activeElement === navZoomIn) {
+      const target = navZoomOut && !atMaxZoom ? navZoomOut : fallbackTarget;
+      target?.focus({ preventScroll: true });
+    }
+    navZoomIn.disabled = true;
+  }
+  if (navZoomOut && atMaxZoom) {
+    if (doc?.activeElement === navZoomOut) {
+      const target = navZoomIn && !atMinZoom ? navZoomIn : fallbackTarget;
+      target?.focus({ preventScroll: true });
+    }
+    navZoomOut.disabled = true;
+  }
+}
+
+/**
  * Unified keyboard shortcut dispatcher for world navigation, interactions,
  * emotes, district map (M), microphone mute (V), Q action cycling, and Escape.
  */
@@ -425,6 +459,7 @@ export function createShortcutDispatcher({
   resetCameraPitch,
   handleLookKeyTap,
   onZoomCamera = () => {},
+  onZoomPhoto = null,
   characterWalkKeys,
   navigationKeys,
   addKey,
@@ -564,6 +599,14 @@ export function createShortcutDispatcher({
     if (isZoomIn || isZoomOut) {
       if (hasShortcutModifier(event) || overlayManager.hasOpenOverlay() || isHudFocused()) {
         return false;
+      }
+      if (isPhotoMode()) {
+        if (typeof onZoomPhoto !== 'function') {
+          return false;
+        }
+        event.preventDefault();
+        onZoomPhoto(isZoomIn ? 1 : -1);
+        return true;
       }
       event.preventDefault();
       onZoomCamera(isZoomIn ? -1 : 1);
