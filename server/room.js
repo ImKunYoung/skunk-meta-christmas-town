@@ -33,6 +33,7 @@ import {
   TROLLEY_SPECS,
 } from '../shared/transit.js';
 import {
+  directionalVoiceVolume,
   getPrivateVoiceZones,
   getSpotlightVoiceZones,
   PRIVATE_ZONE_FLOOR_TOLERANCE,
@@ -43,7 +44,6 @@ import {
   VOICE_HEADER_BYTES,
   VOICE_ID_BYTES,
   VOICE_SAMPLES,
-  voiceVolume,
 } from '../shared/voice.js';
 import { listenerAuthorities } from './addresses.js';
 
@@ -57,6 +57,14 @@ const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
 const MEETING_SPOTS = getPrivateVoiceZones(spots);
 const SPOTLIGHT_SPOTS = getSpotlightVoiceZones(spots);
+const NEARBY_LISTENER_VOLUME_OPTS = {
+  heightDifference: 0,
+  zones: MEETING_SPOTS,
+  senderZone: null,
+  listenerZone: undefined,
+  spotlightZones: SPOTLIGHT_SPOTS,
+  senderSpotlight: null,
+};
 const MEETING_SLIDE_COUNT = 4;
 const MEETING_SLIDE_INTERVAL = 500;
 const MEETING_SLIDE_BURST = 3;
@@ -790,16 +798,13 @@ export function attachRoom(http, publicOrigin, options = {}) {
             ? null
             : resolveSpotlightVoiceZone(peer.player, SPOTLIGHT_SPOTS);
         }
-        const volume = voiceVolume(
+        NEARBY_LISTENER_VOLUME_OPTS.heightDifference = peer.player.floor - listener.player.floor;
+        NEARBY_LISTENER_VOLUME_OPTS.senderZone = senderZone;
+        NEARBY_LISTENER_VOLUME_OPTS.senderSpotlight = senderSpotlight;
+        const volume = directionalVoiceVolume(
           peer.player,
           listener.player,
-          peer.player.floor - listener.player.floor,
-          MEETING_SPOTS,
-          {
-            zoneA: senderZone,
-            spotlightZones: SPOTLIGHT_SPOTS,
-            spotlightA: senderSpotlight,
-          },
+          NEARBY_LISTENER_VOLUME_OPTS,
         );
         if (volume <= 0) continue;
         callback(target, listener, volume);

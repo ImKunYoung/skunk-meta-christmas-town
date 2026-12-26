@@ -11,7 +11,11 @@ import {
 } from '../shared/voice.js';
 import { createPrivateZoneHudController } from '../src/hud-session.js';
 import { localizeSpot, MESSAGES, setLocale, t } from '../src/i18n.js';
-import { syncRosterRowRange, syncRosterRowVoiceState } from '../src/roster-perf.js';
+import {
+  countVoiceRangePeers,
+  syncRosterRowRange,
+  syncRosterRowVoiceState,
+} from '../src/roster-perf.js';
 import {
   shouldShowVoiceRangeHalo,
   VOICE_HALO_FLOOR_OFFSET,
@@ -1190,7 +1194,8 @@ test('spotlight stage podiums classify remote speakers as full-volume in-range w
     [stageSpeaker.id, stageSpeaker],
     [plazaAudience.id, plazaAudience],
   ]);
-  assert.equal(countVisitorsInVoiceRange(listener, others), 1);
+  // Off-stage listener hears the stage speaker inbound, but reaches 0 distant peers outbound.
+  assert.equal(countVisitorsInVoiceRange(listener, others), 0);
   const groups = classifyRosterVoiceGroups(listener, others);
   assert.deepEqual(
     groups.inRange.map((e) => e.player.id),
@@ -1317,4 +1322,215 @@ test('spotlight stage podiums classify remote speakers as full-volume in-range w
   assert.match(photoModeCss, /body\.photo-mode\s+\.spotlight-zone-badge/);
 
   setLocale('en');
+});
+
+test('spotlight presenter sees distant speakers as out-of-range inbound while counting all non-private listeners outbound and refreshing chat target on stage transitions', () => {
+  const fiesta = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'fiesta-concert');
+  const summit = DEFAULT_SPOTLIGHT_VOICE_ZONES.find((z) => z.id === 'starlight-summit');
+  const consejo = DEFAULT_PRIVATE_VOICE_ZONES.find((z) => z.id === 'meeting-consejo');
+  assert.ok(fiesta && summit && consejo);
+
+  const presenter = {
+    id: 'presenter',
+    name: 'Elena',
+    x: fiesta.x,
+    north: fiesta.north,
+    floor: fiesta.floor,
+  };
+  const distantSpeaker = {
+    id: 'distant-audience',
+    name: 'Mateo',
+    x: 0,
+    north: 74,
+    floor: 0.9,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const distantQuiet = {
+    id: 'distant-quiet',
+    name: 'Dante',
+    x: 4,
+    north: 74,
+    floor: 0.9,
+    mic: false,
+    speaking: false,
+    quietMode: true,
+  };
+  const distantBlocked = {
+    id: 'distant-blocked',
+    name: 'Diego',
+    x: 8,
+    north: 74,
+    floor: 0.9,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const privateVisitor = {
+    id: 'private-visitor',
+    name: 'Lucia',
+    x: consejo.x,
+    north: consejo.north,
+    floor: consejo.floor,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+  const coPresenter = {
+    id: 'co-presenter',
+    name: 'Sofia',
+    x: summit.x,
+    north: summit.north,
+    floor: summit.floor,
+    mic: true,
+    speaking: true,
+    quietMode: false,
+  };
+
+  // Presenter -> distant non-spotlight audience is asymmetric:
+  // inbound (audience -> presenter) is out of range, outbound (presenter -> audience) is full volume.
+  const distantRange = computePeerVoiceRange(presenter, distantSpeaker);
+  assert.equal(distantRange.volume, 0);
+  assert.equal(distantRange.inRange, false);
+  assert.equal(distantRange.tier, 'out');
+  assert.equal(distantRange.isSpotlight, false);
+  assert.equal(distantRange.outboundVolume, 255);
+  assert.equal(distantRange.outboundInRange, true);
+  assert.equal(distantRange.outboundTier, 'full');
+  assert.equal(distantRange.outboundIsSpotlight, true);
+
+  // Audience -> presenter is symmetric in reverse: inbound full spotlight, outbound out of range.
+  const listenerView = computePeerVoiceRange(distantSpeaker, presenter);
+  assert.equal(listenerView.volume, 255);
+  assert.equal(listenerView.inRange, true);
+  assert.equal(listenerView.tier, 'full');
+  assert.equal(listenerView.isSpotlight, true);
+  assert.equal(listenerView.outboundVolume, 0);
+  assert.equal(listenerView.outboundInRange, false);
+  assert.equal(listenerView.outboundTier, 'out');
+  assert.equal(listenerView.outboundIsSpotlight, false);
+
+  // Private meeting zone visitor is isolated in both directions.
+  const privateRange = computePeerVoiceRange(presenter, privateVisitor);
+  assert.equal(privateRange.inRange, false);
+  assert.equal(privateRange.outboundInRange, false);
+  assert.equal(privateRange.isSpotlight, false);
+  assert.equal(privateRange.outboundIsSpotlight, false);
+
+  const others = new Map([
+    [distantSpeaker.id, distantSpeaker],
+    [distantQuiet.id, distantQuiet],
+    [distantBlocked.id, distantBlocked],
+    [privateVisitor.id, privateVisitor],
+    [coPresenter.id, coPresenter],
+  ]);
+  const blockedPeers = new Set([distantBlocked.id]);
+
+  // Inbound roster grouping: only co-presenter on another spotlight stage is inRange; distant audience stays outOfRange.
+  const groups = classifyRosterVoiceGroups(presenter, others, { blockedPeers });
+  assert.deepEqual(
+    groups.inRange.map((entry) => entry.player.id),
+    ['co-presenter'],
+  );
+  assert.deepEqual(groups.outOfRange.map((entry) => entry.player.id).sort(), [
+    'distant-audience',
+    'distant-blocked',
+    'distant-quiet',
+    'private-visitor',
+  ]);
+
+  // Outbound listener counts: presenter reaches distantSpeaker, distantQuiet, and coPresenter (3 total; 2 for nearby chat excluding quietMode).
+  assert.equal(countVisitorsInVoiceRange(presenter, others, { blockedPeers }), 3);
+  assert.equal(
+    countVisitorsInVoiceRange(presenter, others, { blockedPeers, excludeQuiet: true }),
+    2,
+  );
+  assert.deepEqual(countVoiceRangePeers(presenter, others, { blockedPeers }), {
+    inRangeCount: 3,
+    nearbyChatCount: 2,
+  });
+
+  // Roster row rendering for distant non-spotlight speaker from presenter's perspective marks outOfRangeSpeaking: true.
+  setLocale('en');
+  const createEl = () => {
+    const attrs = new Map();
+    return {
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+    };
+  };
+  const row = { item: createEl(), voiceBadge: createEl(), rangeBadge: createEl() };
+  syncRosterRowRange({ row, player: distantSpeaker, self: presenter, t, locale: 'en' });
+  const voiceState = syncRosterRowVoiceState({
+    row,
+    player: distantSpeaker,
+    self: presenter,
+    t,
+  });
+  assert.equal(voiceState.inRange, false);
+  assert.equal(voiceState.isSpotlight, false);
+  assert.equal(voiceState.outOfRangeSpeaking, true);
+  assert.equal(row.item.dataset.outOfRangeSpeaking, 'true');
+  assert.equal(row.item.dataset.speaking, 'false');
+  assert.equal(row.item.dataset.voiceRange, 'out');
+  assert.equal(row.rangeBadge.dataset.spotlight, 'false');
+  assert.equal(row.rangeBadge.textContent, t('roster.outOfRangeBadge'));
+
+  // Stepping onto/off spotlight stage updates Nearby chat target count immediately via onSpotlightZoneChange.
+  const chatCounts = [];
+  const movingSelf = { id: 'self', x: 0, north: 74, floor: 0.9 };
+  const audienceOthers = new Map([
+    [distantSpeaker.id, distantSpeaker],
+    [privateVisitor.id, privateVisitor],
+    [
+      'far-listener',
+      { id: 'far-listener', name: 'Carlos', x: 60, north: 20, floor: 0, quietMode: false },
+    ],
+  ]);
+  const controller = createPrivateZoneHudController({
+    badgeEl: createEl(),
+    labelEl: createEl(),
+    spotlightBadgeEl: createEl(),
+    spotlightLabelEl: createEl(),
+    voiceRangeHintEl: createEl(),
+    t,
+    localizeSpot,
+    onSpotlightZoneChange() {
+      chatCounts.push(
+        countVisitorsInVoiceRange(movingSelf, audienceOthers, { excludeQuiet: true }),
+      );
+    },
+  });
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, []);
+
+  // Step onto spotlight stage -> Nearby chat count jumps to 2 (distantSpeaker + far-listener; excludes privateVisitor).
+  movingSelf.x = fiesta.x;
+  movingSelf.north = fiesta.north;
+  movingSelf.floor = fiesta.floor;
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, [2]);
+
+  // Step off spotlight stage -> Nearby chat count reverts to 0 (all audience peers are > 12 m away).
+  movingSelf.x = fiesta.x + 5;
+  controller.sync(movingSelf);
+  assert.deepEqual(chatCounts, [2, 0]);
+
+  // Verify src/hud-session.js calls renderChatTarget() inside onSpotlightZoneChange even when roster is closed.
+  const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(
+    hudSrc,
+    /onSpotlightZoneChange:\s*\(\)\s*=>\s*\{\s*renderChatTarget\(\);[\s\S]*?syncVoiceRangeHalo\(\);/,
+  );
 });

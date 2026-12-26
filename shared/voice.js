@@ -116,6 +116,86 @@ export function resolveSpotlightVoiceZone(
   return closest;
 }
 
+function computeDirectionalVolume(
+  sender,
+  listener,
+  heightDifference,
+  zones,
+  senderZone,
+  listenerZone,
+  spotlightZones,
+  senderSpotlight,
+) {
+  const hasZones = Array.isArray(zones) && zones.length > 0;
+  if (hasZones || senderZone !== undefined || listenerZone !== undefined) {
+    const resolvedSenderZone =
+      senderZone !== undefined
+        ? senderZone
+        : hasZones
+          ? resolvePrivateVoiceZone(sender, zones)
+          : null;
+    const resolvedListenerZone =
+      listenerZone !== undefined
+        ? listenerZone
+        : hasZones
+          ? resolvePrivateVoiceZone(listener, zones)
+          : null;
+    if (resolvedSenderZone || resolvedListenerZone) {
+      return resolvedSenderZone &&
+        resolvedListenerZone &&
+        resolvedSenderZone.id === resolvedListenerZone.id
+        ? 255
+        : 0;
+    }
+  }
+  const hasSpotlightZones = Array.isArray(spotlightZones) && spotlightZones.length > 0;
+  if (hasSpotlightZones || senderSpotlight !== undefined) {
+    const resolvedSenderSpotlight =
+      senderSpotlight !== undefined
+        ? senderSpotlight
+        : hasSpotlightZones
+          ? resolveSpotlightVoiceZone(sender, spotlightZones)
+          : null;
+    if (resolvedSenderSpotlight) {
+      return 255;
+    }
+  }
+  const distanceSquared =
+    (sender.x - listener.x) ** 2 + (sender.north - listener.north) ** 2 + heightDifference ** 2;
+  if (distanceSquared >= SILENT_METRES ** 2) return 0;
+  if (distanceSquared <= FULL_VOLUME_METRES ** 2) return 255;
+  return Math.round(
+    (255 * (SILENT_METRES - Math.sqrt(distanceSquared))) / (SILENT_METRES - FULL_VOLUME_METRES),
+  );
+}
+
+export function directionalVoiceVolume(
+  sender,
+  listener,
+  {
+    heightDifference = undefined,
+    zones = null,
+    senderZone = undefined,
+    listenerZone = undefined,
+    spotlightZones = null,
+    senderSpotlight = undefined,
+  } = {},
+) {
+  if (!sender || !listener) return 0;
+  const resolvedHeightDiff =
+    heightDifference !== undefined ? heightDifference : (sender.floor ?? 0) - (listener.floor ?? 0);
+  return computeDirectionalVolume(
+    sender,
+    listener,
+    resolvedHeightDiff,
+    zones,
+    senderZone,
+    listenerZone,
+    spotlightZones,
+    senderSpotlight,
+  );
+}
+
 export function voiceVolume(
   a,
   b,
@@ -123,33 +203,15 @@ export function voiceVolume(
   zones = null,
   { zoneA, zoneB, spotlightZones = null, spotlightA } = {},
 ) {
-  const hasZones = Array.isArray(zones) && zones.length > 0;
-  if (hasZones || zoneA !== undefined || zoneB !== undefined) {
-    const resolvedZoneA =
-      zoneA !== undefined ? zoneA : hasZones ? resolvePrivateVoiceZone(a, zones) : null;
-    const resolvedZoneB =
-      zoneB !== undefined ? zoneB : hasZones ? resolvePrivateVoiceZone(b, zones) : null;
-    if (resolvedZoneA || resolvedZoneB) {
-      return resolvedZoneA && resolvedZoneB && resolvedZoneA.id === resolvedZoneB.id ? 255 : 0;
-    }
-  }
-  const hasSpotlightZones = Array.isArray(spotlightZones) && spotlightZones.length > 0;
-  if (hasSpotlightZones || spotlightA !== undefined) {
-    const resolvedSpotlightA =
-      spotlightA !== undefined
-        ? spotlightA
-        : hasSpotlightZones
-          ? resolveSpotlightVoiceZone(a, spotlightZones)
-          : null;
-    if (resolvedSpotlightA) {
-      return 255;
-    }
-  }
-  const distanceSquared = (a.x - b.x) ** 2 + (a.north - b.north) ** 2 + heightDifference ** 2;
-  if (distanceSquared >= SILENT_METRES ** 2) return 0;
-  if (distanceSquared <= FULL_VOLUME_METRES ** 2) return 255;
-  return Math.round(
-    (255 * (SILENT_METRES - Math.sqrt(distanceSquared))) / (SILENT_METRES - FULL_VOLUME_METRES),
+  return computeDirectionalVolume(
+    a,
+    b,
+    heightDifference,
+    zones,
+    zoneA,
+    zoneB,
+    spotlightZones,
+    spotlightA,
   );
 }
 

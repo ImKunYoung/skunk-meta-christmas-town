@@ -626,6 +626,72 @@ test('active speaker HUD displays stage spotlight venue indicator for remote pod
   }
 });
 
+test('active speaker HUD hides distant non-spotlight speakers when local visitor stands on a spotlight stage', () => {
+  const doc = createFakeDoc();
+  const pill = createFakeElement('div');
+  const clock = createFakeClock(2000);
+  // Local visitor is standing on the fiesta-concert spotlight stage podium.
+  const presenterSelf = { id: 'self', x: 118, north: 390, floor: 11.7 };
+  const distantAudience = {
+    id: 'audience',
+    name: 'Mateo',
+    color: '#5ec2ff',
+    x: 0,
+    north: 74,
+    floor: 0.9,
+    mic: true,
+    speaking: true,
+  };
+  const nearbyStageMate = {
+    id: 'near-peer',
+    name: 'Elena',
+    color: '#ffbe3d',
+    x: 120,
+    north: 390,
+    floor: 11.7,
+    mic: true,
+    speaking: false,
+  };
+  const others = new Map([
+    [distantAudience.id, distantAudience],
+    [nearbyStageMate.id, nearbyStageMate],
+  ]);
+  setLocale('en');
+
+  const controller = createActiveSpeakerHudController({
+    pill,
+    getSelf: () => presenterSelf,
+    others,
+    getVoice: () => ({ isPeerMuted: () => false }),
+    blockedPeers: new Set(),
+    isQuietMode: () => false,
+    t,
+    getLocale: () => 'en',
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    doc,
+  });
+
+  try {
+    // Distant non-spotlight speaker cannot be heard by presenter -> omitted from #active-speaker-pill.
+    assert.deepEqual(controller.sync(), []);
+    assert.equal(pill.hidden, true);
+
+    // Nearby speaker within proximity range IS audible -> appears in #active-speaker-pill.
+    nearbyStageMate.speaking = true;
+    const visible = controller.sync();
+    assert.deepEqual(
+      visible.map((p) => p.id),
+      ['near-peer'],
+    );
+    assert.equal(pill.hidden, false);
+  } finally {
+    controller.destroy();
+    setLocale('en');
+  }
+});
+
 test('restores focus to fallbackTargets or onRestoreFocus when pill hides, resets, or is destroyed while focused', () => {
   setLocale('en');
   const doc = createFakeDoc();

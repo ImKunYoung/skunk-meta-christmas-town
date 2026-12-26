@@ -1,10 +1,10 @@
 import { spots } from '../shared/navigation.js';
 import {
+  directionalVoiceVolume,
   getPrivateVoiceZones,
   getSpotlightVoiceZones,
   resolvePrivateVoiceZone,
   resolveSpotlightVoiceZone,
-  voiceVolume,
 } from '../shared/voice.js';
 
 export const DEFAULT_PRIVATE_VOICE_ZONES = getPrivateVoiceZones(spots);
@@ -34,6 +34,10 @@ export function computePeerVoiceRange(
       roundedMetres: Number.POSITIVE_INFINITY,
       inRange: false,
       tier: 'out',
+      outboundVolume: 0,
+      outboundInRange: false,
+      outboundTier: 'out',
+      outboundIsSpotlight: false,
       privateZoneId: null,
       samePrivateZone: false,
       spotlightZoneId: null,
@@ -52,21 +56,38 @@ export function computePeerVoiceRange(
     selfSpotlight !== undefined ? selfSpotlight : resolveSpotlightVoiceZone(self, spotlightZones);
   const peerSpotlight = resolveSpotlightVoiceZone(peer, spotlightZones);
   const isSpotlight = Boolean(!resolvedSelfZone && !peerZone && peerSpotlight);
-  const volume = voiceVolume(self, peer, heightDiff, zones, {
-    zoneA: resolvedSelfZone,
-    zoneB: peerZone,
+  const outboundIsSpotlight = Boolean(!resolvedSelfZone && !peerZone && resolvedSelfSpotlight);
+  const volume = directionalVoiceVolume(peer, self, {
+    heightDifference: heightDiff,
+    zones,
+    senderZone: peerZone,
+    listenerZone: resolvedSelfZone,
     spotlightZones,
-    spotlightA: resolvedSelfSpotlight || peerSpotlight,
+    senderSpotlight: peerSpotlight,
+  });
+  const outboundVolume = directionalVoiceVolume(self, peer, {
+    heightDifference: -heightDiff,
+    zones,
+    senderZone: resolvedSelfZone,
+    listenerZone: peerZone,
+    spotlightZones,
+    senderSpotlight: resolvedSelfSpotlight,
   });
   const distance = Math.hypot(self.x - peer.x, self.north - peer.north, heightDiff);
   const inRange = volume > 0;
   const tier = !inRange ? 'out' : volume === 255 ? 'full' : 'fading';
+  const outboundInRange = outboundVolume > 0;
+  const outboundTier = !outboundInRange ? 'out' : outboundVolume === 255 ? 'full' : 'fading';
   return {
     volume,
     distance,
     roundedMetres: Math.max(0, Math.round(distance)),
     inRange,
     tier,
+    outboundVolume,
+    outboundInRange,
+    outboundTier,
+    outboundIsSpotlight,
     privateZoneId: resolvedSelfZone?.id ?? null,
     samePrivateZone,
     spotlightZoneId: peerSpotlight?.id ?? null,
@@ -106,7 +127,7 @@ export function countVisitorsInVoiceRange(
       }
       range = computePeerVoiceRange(self, peer, rangeOpts);
     }
-    if (range.inRange) {
+    if (range.outboundInRange ?? range.inRange) {
       count += 1;
     }
   }
