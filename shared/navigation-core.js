@@ -160,22 +160,514 @@ function containsPoint(desc, x, north) {
   return x >= desc.x0 && x <= desc.x1 && north >= desc.n0 && north <= desc.n1;
 }
 
-function levelBlocksCylinder(level, x, north, yLow, yHigh, radius, rSq) {
-  if (!level) return false;
-  const boxes = level.boxes;
-  if (boxes) {
-    for (let i = 0; i < boxes.length; i++) {
-      const box = boxes[i];
+const EMPTY_INT32 = new Int32Array(0);
+const EMPTY_UINT32 = new Uint32Array(0);
+
+function buildOffsets(offsets) {
+  let total = 0;
+  for (let i = 1; i < offsets.length; i++) {
+    total += offsets[i];
+    offsets[i] = total;
+  }
+  return total;
+}
+
+function countKindBuckets(
+  primBounds,
+  startPrim,
+  endPrim,
+  minCx,
+  minCn,
+  minH,
+  gridWidth,
+  levelCount,
+  cellToActive,
+  levelToBucket,
+  offsets,
+) {
+  for (let p = startPrim; p < endPrim; p++) {
+    const off = p * 6;
+    const cx0 = primBounds[off];
+    const cx1 = primBounds[off + 1];
+    if (cx0 > cx1) continue;
+    const startX = cx0 - minCx;
+    const endX = cx1 - minCx;
+    const startN = primBounds[off + 2] - minCn;
+    const endN = primBounds[off + 3] - minCn;
+    const low = primBounds[off + 4] - minH;
+    const high = primBounds[off + 5] - minH;
+    for (let cn = startN; cn <= endN; cn++) {
+      const row = cn * gridWidth;
+      for (let cx = startX; cx <= endX; cx++) {
+        const levelBase = cellToActive[row + cx] * levelCount;
+        for (let h = low; h <= high; h++) {
+          offsets[levelToBucket[levelBase + h] + 1]++;
+        }
+      }
+    }
+  }
+}
+
+function fillKindBuckets(
+  primBounds,
+  startPrim,
+  endPrim,
+  minCx,
+  minCn,
+  minH,
+  gridWidth,
+  levelCount,
+  cellToActive,
+  levelToBucket,
+  offsets,
+  items,
+  levelCursor,
+  activeBucketCount,
+) {
+  if (startPrim >= endPrim) return;
+  levelCursor.set(offsets.subarray(0, activeBucketCount));
+  for (let p = startPrim; p < endPrim; p++) {
+    const off = p * 6;
+    const cx0 = primBounds[off];
+    const cx1 = primBounds[off + 1];
+    if (cx0 > cx1) continue;
+    const id = p - startPrim;
+    const startX = cx0 - minCx;
+    const endX = cx1 - minCx;
+    const startN = primBounds[off + 2] - minCn;
+    const endN = primBounds[off + 3] - minCn;
+    const low = primBounds[off + 4] - minH;
+    const high = primBounds[off + 5] - minH;
+    for (let cn = startN; cn <= endN; cn++) {
+      const row = cn * gridWidth;
+      for (let cx = startX; cx <= endX; cx++) {
+        const levelBase = cellToActive[row + cx] * levelCount;
+        for (let h = low; h <= high; h++) {
+          const bucket = levelToBucket[levelBase + h];
+          items[levelCursor[bucket]++] = id;
+        }
+      }
+    }
+  }
+}
+
+function buildSpatialGrid(walks, quads, boxes, obbs, circles) {
+  const surfaceCount = walks.length + quads.length;
+  const boxStartIdx = surfaceCount;
+  const obbStartIdx = boxStartIdx + boxes.length;
+  const circleStartIdx = obbStartIdx + obbs.length;
+  const totalPrimitives = circleStartIdx + circles.length;
+
+  if (totalPrimitives === 0) return null;
+
+  const primBounds = new Int32Array(totalPrimitives * 6);
+  let bMinCx = Infinity;
+  let bMaxCx = -Infinity;
+  let bMinCn = Infinity;
+  let bMaxCn = -Infinity;
+  let bMinH = Infinity;
+  let bMaxH = -Infinity;
+
+  function includeBounds(primIndex, x0, x1, n0, n1, bottom, top) {
+    const off = primIndex * 6;
+    const cx0 = Math.floor(x0 / CELL_SIZE);
+    const cx1 = Math.floor(x1 / CELL_SIZE);
+    const cn0 = Math.floor(n0 / CELL_SIZE);
+    const cn1 = Math.floor(n1 / CELL_SIZE);
+    const low = levelAt(bottom);
+    const high = levelAt(top);
+    if (!(cx0 <= cx1 && cn0 <= cn1 && low <= high)) {
+      primBounds[off] = 1;
+      primBounds[off + 1] = 0;
+      return;
+    }
+    primBounds[off] = cx0;
+    primBounds[off + 1] = cx1;
+    primBounds[off + 2] = cn0;
+    primBounds[off + 3] = cn1;
+    primBounds[off + 4] = low;
+    primBounds[off + 5] = high;
+    if (cx0 < bMinCx) bMinCx = cx0;
+    if (cx1 > bMaxCx) bMaxCx = cx1;
+    if (cn0 < bMinCn) bMinCn = cn0;
+    if (cn1 > bMaxCn) bMaxCn = cn1;
+    if (low < bMinH) bMinH = low;
+    if (high > bMaxH) bMaxH = high;
+  }
+
+  // Pass 1: compute integer cell bounds and vertical level bounds across all primitives.
+  for (let i = 0; i < walks.length; i++) {
+    const w = walks[i];
+    const h0 = w[5];
+    const h1 = w[6] === undefined ? h0 : w[6];
+    includeBounds(i, w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
+  }
+  for (let q = 0; q < quads.length; q++) {
+    const quad = quads[q];
+    const x0 = Math.min(quad[1], quad[3], quad[5], quad[7]);
+    const x1 = Math.max(quad[1], quad[3], quad[5], quad[7]);
+    const n0 = Math.min(quad[2], quad[4], quad[6], quad[8]);
+    const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
+    const h0 = quad[9];
+    const h1 = quad[10] === undefined ? h0 : quad[10];
+    includeBounds(walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i];
+    includeBounds(
+      boxStartIdx + i,
+      box[0] - PLAYER_RADIUS,
+      box[1] + PLAYER_RADIUS,
+      box[2] - PLAYER_RADIUS,
+      box[3] + PLAYER_RADIUS,
+      box[4] - PLAYER_HEIGHT,
+      box[5] - STEP_HEIGHT,
+    );
+  }
+  for (let i = 0; i < obbs.length; i++) {
+    const obb = obbs[i];
+    const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
+    const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
+    includeBounds(
+      obbStartIdx + i,
+      obb[0] - ex,
+      obb[0] + ex,
+      obb[1] - en,
+      obb[1] + en,
+      obb[6] - PLAYER_HEIGHT,
+      obb[7] - STEP_HEIGHT,
+    );
+  }
+  for (let i = 0; i < circles.length; i++) {
+    const circle = circles[i];
+    const reach = circle[2] + PLAYER_RADIUS;
+    includeBounds(
+      circleStartIdx + i,
+      circle[0] - reach,
+      circle[0] + reach,
+      circle[1] - reach,
+      circle[1] + reach,
+      circle[3] - PLAYER_HEIGHT,
+      circle[4] - STEP_HEIGHT,
+    );
+  }
+
+  if (bMinCx > bMaxCx) return null;
+
+  const minCx = bMinCx;
+  const minCn = bMinCn;
+  const gridWidth = bMaxCx - bMinCx + 1;
+  const gridHeight = bMaxCn - bMinCn + 1;
+  const minH = bMinH;
+  const maxH = bMaxH;
+  const levelCount = bMaxH - bMinH + 1;
+
+  // Pass 2a: discover populated grid cells and assign dense active cell indices.
+  const cellToActive = new Int32Array(gridWidth * gridHeight);
+  cellToActive.fill(-1);
+  let activeCellCount = 0;
+  for (let p = 0; p < totalPrimitives; p++) {
+    const off = p * 6;
+    const cx0 = primBounds[off];
+    const cx1 = primBounds[off + 1];
+    if (cx0 > cx1) continue;
+    const startX = cx0 - minCx;
+    const endX = cx1 - minCx;
+    const startN = primBounds[off + 2] - minCn;
+    const endN = primBounds[off + 3] - minCn;
+    for (let cn = startN; cn <= endN; cn++) {
+      const row = cn * gridWidth;
+      for (let cx = startX; cx <= endX; cx++) {
+        const idx = row + cx;
+        if (cellToActive[idx] === -1) {
+          cellToActive[idx] = activeCellCount++;
+        }
+      }
+    }
+  }
+
+  // Pass 2b: discover active (cell, level) buckets and count per-cell surface entries.
+  const levelToBucket = new Int32Array(activeCellCount * levelCount);
+  levelToBucket.fill(-1);
+  const cellSurfaceOffsets = new Uint32Array(activeCellCount + 1);
+  let activeBucketCount = 0;
+  for (let p = 0; p < totalPrimitives; p++) {
+    const off = p * 6;
+    const cx0 = primBounds[off];
+    const cx1 = primBounds[off + 1];
+    if (cx0 > cx1) continue;
+    const startX = cx0 - minCx;
+    const endX = cx1 - minCx;
+    const startN = primBounds[off + 2] - minCn;
+    const endN = primBounds[off + 3] - minCn;
+    const low = primBounds[off + 4] - minH;
+    const high = primBounds[off + 5] - minH;
+    const isSurface = p < surfaceCount;
+    for (let cn = startN; cn <= endN; cn++) {
+      const row = cn * gridWidth;
+      for (let cx = startX; cx <= endX; cx++) {
+        const activeCell = cellToActive[row + cx];
+        if (isSurface) cellSurfaceOffsets[activeCell + 1]++;
+        const levelBase = activeCell * levelCount;
+        for (let h = low; h <= high; h++) {
+          const slot = levelBase + h;
+          if (levelToBucket[slot] === -1) {
+            levelToBucket[slot] = activeBucketCount++;
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 2c: count per-bucket entries for each primitive kind.
+  const levelSurfaceOffsets = new Uint32Array(activeBucketCount + 1);
+  const levelBoxOffsets = new Uint32Array(activeBucketCount + 1);
+  const levelObbOffsets = new Uint32Array(activeBucketCount + 1);
+  const levelCircleOffsets = new Uint32Array(activeBucketCount + 1);
+
+  countKindBuckets(
+    primBounds,
+    0,
+    surfaceCount,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelSurfaceOffsets,
+  );
+  countKindBuckets(
+    primBounds,
+    boxStartIdx,
+    obbStartIdx,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelBoxOffsets,
+  );
+  countKindBuckets(
+    primBounds,
+    obbStartIdx,
+    circleStartIdx,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelObbOffsets,
+  );
+  countKindBuckets(
+    primBounds,
+    circleStartIdx,
+    totalPrimitives,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelCircleOffsets,
+  );
+
+  // Prefix sums to build CSR offsets and allocate flat primitive-ID buffers.
+  const cellSurfaceItems = new Uint32Array(buildOffsets(cellSurfaceOffsets));
+  const levelSurfaceItems = new Uint32Array(buildOffsets(levelSurfaceOffsets));
+  const levelBoxItems = new Uint32Array(buildOffsets(levelBoxOffsets));
+  const levelObbItems = new Uint32Array(buildOffsets(levelObbOffsets));
+  const levelCircleItems = new Uint32Array(buildOffsets(levelCircleOffsets));
+
+  // Pass 3: fill flat CSR item arrays in primitive insertion order using write cursors.
+  // Both runtimes use metres, with north matching Blender +Y (negative Three.js Z).
+  const cellCursor = cellSurfaceOffsets.slice(0, activeCellCount);
+  const levelCursor = new Uint32Array(activeBucketCount);
+
+  if (surfaceCount > 0) {
+    levelCursor.set(levelSurfaceOffsets.subarray(0, activeBucketCount));
+    for (let p = 0; p < surfaceCount; p++) {
+      const off = p * 6;
+      const cx0 = primBounds[off];
+      const cx1 = primBounds[off + 1];
+      if (cx0 > cx1) continue;
+      const startX = cx0 - minCx;
+      const endX = cx1 - minCx;
+      const startN = primBounds[off + 2] - minCn;
+      const endN = primBounds[off + 3] - minCn;
+      const low = primBounds[off + 4] - minH;
+      const high = primBounds[off + 5] - minH;
+      for (let cn = startN; cn <= endN; cn++) {
+        const row = cn * gridWidth;
+        for (let cx = startX; cx <= endX; cx++) {
+          const activeCell = cellToActive[row + cx];
+          cellSurfaceItems[cellCursor[activeCell]++] = p;
+          const levelBase = activeCell * levelCount;
+          for (let h = low; h <= high; h++) {
+            const bucket = levelToBucket[levelBase + h];
+            levelSurfaceItems[levelCursor[bucket]++] = p;
+          }
+        }
+      }
+    }
+  }
+
+  fillKindBuckets(
+    primBounds,
+    boxStartIdx,
+    obbStartIdx,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelBoxOffsets,
+    levelBoxItems,
+    levelCursor,
+    activeBucketCount,
+  );
+  fillKindBuckets(
+    primBounds,
+    obbStartIdx,
+    circleStartIdx,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelObbOffsets,
+    levelObbItems,
+    levelCursor,
+    activeBucketCount,
+  );
+  fillKindBuckets(
+    primBounds,
+    circleStartIdx,
+    totalPrimitives,
+    minCx,
+    minCn,
+    minH,
+    gridWidth,
+    levelCount,
+    cellToActive,
+    levelToBucket,
+    levelCircleOffsets,
+    levelCircleItems,
+    levelCursor,
+    activeBucketCount,
+  );
+
+  return {
+    cellToActive,
+    levelToBucket,
+    cellSurfaceOffsets,
+    cellSurfaceItems,
+    levelSurfaceOffsets,
+    levelSurfaceItems,
+    levelBoxOffsets,
+    levelBoxItems,
+    levelObbOffsets,
+    levelObbItems,
+    levelCircleOffsets,
+    levelCircleItems,
+    minCx,
+    minCn,
+    gridWidth,
+    gridHeight,
+    minH,
+    maxH,
+    levelCount,
+  };
+}
+
+export function createNavigation(initialDistrict = null) {
+  let district = initialDistrict;
+  let districtVersion = 0;
+  let cellToActive = EMPTY_INT32;
+  let levelToBucket = EMPTY_INT32;
+  let cellSurfaceOffsets = EMPTY_UINT32;
+  let cellSurfaceItems = EMPTY_UINT32;
+  let levelSurfaceOffsets = EMPTY_UINT32;
+  let levelSurfaceItems = EMPTY_UINT32;
+  let levelBoxOffsets = EMPTY_UINT32;
+  let levelBoxItems = EMPTY_UINT32;
+  let levelObbOffsets = EMPTY_UINT32;
+  let levelObbItems = EMPTY_UINT32;
+  let levelCircleOffsets = EMPTY_UINT32;
+  let levelCircleItems = EMPTY_UINT32;
+  let minCx = 0;
+  let minCn = 0;
+  let gridWidth = 0;
+  let gridHeight = 0;
+  let minH = 0;
+  let maxH = -1;
+  let levelCount = 0;
+  let surfaces = [];
+  let surfaceDescs = [];
+  let boxes = [];
+  let obbs = [];
+  let circles = [];
+  let foundId = -1;
+  let foundHeight = 0;
+  let foundLimit = 0;
+  let foundActiveCell = -1;
+  let indexed = false;
+
+  function resetSpatialGrid() {
+    cellToActive = EMPTY_INT32;
+    levelToBucket = EMPTY_INT32;
+    cellSurfaceOffsets = EMPTY_UINT32;
+    cellSurfaceItems = EMPTY_UINT32;
+    levelSurfaceOffsets = EMPTY_UINT32;
+    levelSurfaceItems = EMPTY_UINT32;
+    levelBoxOffsets = EMPTY_UINT32;
+    levelBoxItems = EMPTY_UINT32;
+    levelObbOffsets = EMPTY_UINT32;
+    levelObbItems = EMPTY_UINT32;
+    levelCircleOffsets = EMPTY_UINT32;
+    levelCircleItems = EMPTY_UINT32;
+    minCx = 0;
+    minCn = 0;
+    gridWidth = 0;
+    gridHeight = 0;
+    minH = 0;
+    maxH = -1;
+    levelCount = 0;
+  }
+
+  function cellAt(x, north) {
+    const cx = Math.floor(x / CELL_SIZE) - minCx;
+    if (!(cx >= 0 && cx < gridWidth)) return -1;
+    const cn = Math.floor(north / CELL_SIZE) - minCn;
+    if (!(cn >= 0 && cn < gridHeight)) return -1;
+    return cellToActive[cx + cn * gridWidth];
+  }
+
+  function levelBlocksCylinder(bucket, x, north, yLow, yHigh, radius, rSq) {
+    if (bucket < 0) return false;
+    const boxStart = levelBoxOffsets[bucket];
+    const boxEnd = levelBoxOffsets[bucket + 1];
+    for (let i = boxStart; i < boxEnd; i++) {
+      const box = boxes[levelBoxItems[i]];
       if (box[5] <= yLow || box[4] >= yHigh) continue;
       const dx = x < box[0] ? box[0] - x : x > box[1] ? x - box[1] : 0;
       const dn = north < box[2] ? box[2] - north : north > box[3] ? north - box[3] : 0;
       if (dx * dx + dn * dn < rSq) return true;
     }
-  }
-  const obbs = level.obbs;
-  if (obbs) {
-    for (let i = 0; i < obbs.length; i++) {
-      const obb = obbs[i];
+    const obbStart = levelObbOffsets[bucket];
+    const obbEnd = levelObbOffsets[bucket + 1];
+    for (let i = obbStart; i < obbEnd; i++) {
+      const obb = obbs[levelObbItems[i]];
       if (obb[7] <= yLow || obb[6] >= yHigh) continue;
       const rx = x - obb[0];
       const rn = north - obb[1];
@@ -187,80 +679,17 @@ function levelBlocksCylinder(level, x, north, yLow, yHigh, radius, rSq) {
       const cn = Math.max(Math.abs(ln) - obb[3], 0);
       if (cx * cx + cn * cn < rSq) return true;
     }
-  }
-  const circles = level.circles;
-  if (circles) {
-    for (let i = 0; i < circles.length; i++) {
-      const circle = circles[i];
+    const circleStart = levelCircleOffsets[bucket];
+    const circleEnd = levelCircleOffsets[bucket + 1];
+    for (let i = circleStart; i < circleEnd; i++) {
+      const circle = circles[levelCircleItems[i]];
       if (circle[4] <= yLow || circle[3] >= yHigh) continue;
       const dx = x - circle[0];
       const dn = north - circle[1];
       const r = circle[2] + radius;
       if (dx * dx + dn * dn < r * r) return true;
     }
-  }
-  return false;
-}
-
-export function createNavigation(initialDistrict = null) {
-  let district = initialDistrict;
-  let districtVersion = 0;
-  let cells = [];
-  let minCx = 0;
-  let minCn = 0;
-  let gridWidth = 0;
-  let gridHeight = 0;
-  let minH = 0;
-  let maxH = -1;
-  let levelCount = 0;
-  let surfaces = [];
-  let surfaceDescs = [];
-  let foundId = -1;
-  let foundHeight = 0;
-  let foundLimit = 0;
-  let foundCell;
-  let indexed = false;
-
-  function cellAt(x, north) {
-    const cx = Math.floor(x / CELL_SIZE) - minCx;
-    if (!(cx >= 0 && cx < gridWidth)) return;
-    const cn = Math.floor(north / CELL_SIZE) - minCn;
-    if (!(cn >= 0 && cn < gridHeight)) return;
-    return cells[cx + cn * gridWidth];
-  }
-
-  function index(kind, item, x0, x1, n0, n1, bottom, top) {
-    const startX = Math.floor(x0 / CELL_SIZE) - minCx;
-    const endX = Math.floor(x1 / CELL_SIZE) - minCx;
-    const startN = Math.floor(n0 / CELL_SIZE) - minCn;
-    const endN = Math.floor(n1 / CELL_SIZE) - minCn;
-    const low = levelAt(bottom) - minH;
-    const high = levelAt(top) - minH;
-    for (let cn = startN; cn <= endN; cn++) {
-      const row = cn * gridWidth;
-      for (let cx = startX; cx <= endX; cx++) {
-        const idx = row + cx;
-        let cell = cells[idx];
-        if (!cell) {
-          cell = { surfaces: null, levels: new Array(levelCount) };
-          cells[idx] = cell;
-        }
-        if (kind === 'surfaces') {
-          if (!cell.surfaces) cell.surfaces = [];
-          cell.surfaces.push(item);
-        }
-        const levels = cell.levels;
-        for (let h = low; h <= high; h++) {
-          let level = levels[h];
-          if (!level) {
-            level = { surfaces: null, boxes: null, obbs: null, circles: null };
-            levels[h] = level;
-          }
-          if (!level[kind]) level[kind] = [];
-          level[kind].push(item);
-        }
-      }
-    }
+    return false;
   }
 
   function ensureSpatialIndex() {
@@ -269,9 +698,9 @@ export function createNavigation(initialDistrict = null) {
 
     const walks = district.walks ?? [];
     const quads = district.quads ?? [];
-    const boxes = district.boxes ?? [];
-    const obbs = district.obbs ?? [];
-    const circles = district.circles ?? [];
+    boxes = district.boxes ?? [];
+    obbs = district.obbs ?? [];
+    circles = district.circles ?? [];
 
     // Unified surfaces array: axis-aligned walks first, followed by curved/bumpy ribbon quads.
     // Quad format: [name, ax, ay, bx, by, cx, cy, dx, dy, h0, h1] where (a,b) is start edge at h0 and (d,c) is end edge at h1.
@@ -284,118 +713,32 @@ export function createNavigation(initialDistrict = null) {
       surfaceDescs[walks.length + q] = createQuadDescriptor(quads[q]);
     }
 
-    let bMinCx = Infinity;
-    let bMaxCx = -Infinity;
-    let bMinCn = Infinity;
-    let bMaxCn = -Infinity;
-    let bMinH = Infinity;
-    let bMaxH = -Infinity;
-
-    function includeBounds(_kind, _item, x0, x1, n0, n1, bottom, top) {
-      const cx0 = Math.floor(x0 / CELL_SIZE);
-      const cx1 = Math.floor(x1 / CELL_SIZE);
-      const cn0 = Math.floor(n0 / CELL_SIZE);
-      const cn1 = Math.floor(n1 / CELL_SIZE);
-      const low = levelAt(bottom);
-      const high = levelAt(top);
-      if (cx0 > cx1 || cn0 > cn1 || low > high) return;
-      if (cx0 < bMinCx) bMinCx = cx0;
-      if (cx1 > bMaxCx) bMaxCx = cx1;
-      if (cn0 < bMinCn) bMinCn = cn0;
-      if (cn1 > bMaxCn) bMaxCn = cn1;
-      if (low < bMinH) bMinH = low;
-      if (high > bMaxH) bMaxH = high;
-    }
-
-    function visitPrimitives(visit) {
-      for (let i = 0; i < walks.length; i++) {
-        const w = walks[i];
-        const h0 = w[5];
-        const h1 = w[6] === undefined ? h0 : w[6];
-        visit('surfaces', i, w[1], w[2], w[3], w[4], Math.min(h0, h1), Math.max(h0, h1));
-      }
-      for (let q = 0; q < quads.length; q++) {
-        const quad = quads[q];
-        const x0 = Math.min(quad[1], quad[3], quad[5], quad[7]);
-        const x1 = Math.max(quad[1], quad[3], quad[5], quad[7]);
-        const n0 = Math.min(quad[2], quad[4], quad[6], quad[8]);
-        const n1 = Math.max(quad[2], quad[4], quad[6], quad[8]);
-        const h0 = quad[9];
-        const h1 = quad[10] === undefined ? h0 : quad[10];
-        visit('surfaces', walks.length + q, x0, x1, n0, n1, Math.min(h0, h1), Math.max(h0, h1));
-      }
-      for (let i = 0; i < boxes.length; i++) {
-        const box = boxes[i];
-        visit(
-          'boxes',
-          box,
-          box[0] - PLAYER_RADIUS,
-          box[1] + PLAYER_RADIUS,
-          box[2] - PLAYER_RADIUS,
-          box[3] + PLAYER_RADIUS,
-          box[4] - PLAYER_HEIGHT,
-          box[5] - STEP_HEIGHT,
-        );
-      }
-      for (let i = 0; i < obbs.length; i++) {
-        const obb = obbs[i];
-        const ex = Math.abs(obb[4]) * obb[2] + Math.abs(obb[5]) * obb[3] + PLAYER_RADIUS;
-        const en = Math.abs(obb[5]) * obb[2] + Math.abs(obb[4]) * obb[3] + PLAYER_RADIUS;
-        visit(
-          'obbs',
-          obb,
-          obb[0] - ex,
-          obb[0] + ex,
-          obb[1] - en,
-          obb[1] + en,
-          obb[6] - PLAYER_HEIGHT,
-          obb[7] - STEP_HEIGHT,
-        );
-      }
-      for (let i = 0; i < circles.length; i++) {
-        const circle = circles[i];
-        const reach = circle[2] + PLAYER_RADIUS;
-        visit(
-          'circles',
-          circle,
-          circle[0] - reach,
-          circle[0] + reach,
-          circle[1] - reach,
-          circle[1] + reach,
-          circle[3] - PLAYER_HEIGHT,
-          circle[4] - STEP_HEIGHT,
-        );
-      }
-    }
-
-    // Pass 1: compute integer cell bounds and vertical level bounds across all primitives.
-    visitPrimitives(includeBounds);
-
-    if (bMinCx > bMaxCx) {
-      cells = [];
-      minCx = 0;
-      minCn = 0;
-      gridWidth = 0;
-      gridHeight = 0;
-      minH = 0;
-      maxH = -1;
-      levelCount = 0;
+    const grid = buildSpatialGrid(walks, quads, boxes, obbs, circles);
+    if (!grid) {
+      resetSpatialGrid();
       indexed = true;
       return;
     }
 
-    minCx = bMinCx;
-    minCn = bMinCn;
-    gridWidth = bMaxCx - bMinCx + 1;
-    gridHeight = bMaxCn - bMinCn + 1;
-    minH = bMinH;
-    maxH = bMaxH;
-    levelCount = bMaxH - bMinH + 1;
-    cells = new Array(gridWidth * gridHeight);
-
-    // Pass 2: populate flat cell grid and compact vertical buckets.
-    // Both runtimes use metres, with north matching Blender +Y (negative Three.js Z).
-    visitPrimitives(index);
+    cellToActive = grid.cellToActive;
+    levelToBucket = grid.levelToBucket;
+    cellSurfaceOffsets = grid.cellSurfaceOffsets;
+    cellSurfaceItems = grid.cellSurfaceItems;
+    levelSurfaceOffsets = grid.levelSurfaceOffsets;
+    levelSurfaceItems = grid.levelSurfaceItems;
+    levelBoxOffsets = grid.levelBoxOffsets;
+    levelBoxItems = grid.levelBoxItems;
+    levelObbOffsets = grid.levelObbOffsets;
+    levelObbItems = grid.levelObbItems;
+    levelCircleOffsets = grid.levelCircleOffsets;
+    levelCircleItems = grid.levelCircleItems;
+    minCx = grid.minCx;
+    minCn = grid.minCn;
+    gridWidth = grid.gridWidth;
+    gridHeight = grid.gridHeight;
+    minH = grid.minH;
+    maxH = grid.maxH;
+    levelCount = grid.levelCount;
 
     indexed = true;
   }
@@ -403,30 +746,26 @@ export function createNavigation(initialDistrict = null) {
   function setDistrict(nextDistrict) {
     district = nextDistrict;
     districtVersion += 1;
-    cells = [];
-    minCx = 0;
-    minCn = 0;
-    gridWidth = 0;
-    gridHeight = 0;
-    minH = 0;
-    maxH = -1;
-    levelCount = 0;
+    resetSpatialGrid();
     surfaces = [];
     surfaceDescs = [];
+    boxes = [];
+    obbs = [];
+    circles = [];
     foundId = -1;
     foundHeight = 0;
     foundLimit = 0;
-    foundCell = undefined;
+    foundActiveCell = -1;
     indexed = false;
   }
 
-  function closestIn(candidates, x, north, nearFloor) {
-    if (!candidates) return;
+  function closestIn(items, start, end, x, north, nearFloor) {
+    if (start >= end) return;
     let best = foundId;
     let limit = foundLimit;
     let bestHeight = foundHeight;
-    for (let i = candidates.length - 1; i >= 0; i--) {
-      const id = candidates[i];
+    for (let i = end - 1; i >= start; i--) {
+      const id = items[i];
       const desc = surfaceDescs[id];
       if (!containsPoint(desc, x, north)) continue;
       const h = heightAt(desc, x, north);
@@ -445,39 +784,57 @@ export function createNavigation(initialDistrict = null) {
 
   function findNearestSurface(x, north, nearFloor, maxDelta = Infinity) {
     ensureSpatialIndex();
-    const cell = cellAt(x, north);
-    foundCell = cell;
-    if (!cell?.surfaces) {
+    const activeCell = cellAt(x, north);
+    foundActiveCell = activeCell;
+    if (activeCell < 0) {
+      foundId = -1;
+      return -1;
+    }
+    const cellStart = cellSurfaceOffsets[activeCell];
+    const cellEnd = cellSurfaceOffsets[activeCell + 1];
+    if (cellStart === cellEnd) {
       foundId = -1;
       return -1;
     }
     const range = Math.min(maxDelta, SUPPORT_RANGE);
     const low = Math.max(minH, levelAt(nearFloor - range));
     const high = Math.min(maxH, levelAt(nearFloor + range));
-    const levels = cell.levels;
+    const levelBase = activeCell * levelCount;
     foundId = -1;
     foundLimit = range;
     for (let h = low; h <= high; h++) {
-      closestIn(levels[h - minH]?.surfaces, x, north, nearFloor);
+      const bucket = levelToBucket[levelBase + h - minH];
+      if (bucket < 0) continue;
+      closestIn(
+        levelSurfaceItems,
+        levelSurfaceOffsets[bucket],
+        levelSurfaceOffsets[bucket + 1],
+        x,
+        north,
+        nearFloor,
+      );
     }
     if (foundId === -1 && maxDelta === Infinity) {
       foundLimit = Infinity;
-      closestIn(cell.surfaces, x, north, nearFloor);
+      closestIn(cellSurfaceItems, cellStart, cellEnd, x, north, nearFloor);
     }
     return foundId;
   }
 
   function hasSupport(x, north, nearFloor, range) {
-    const cell = cellAt(x, north);
-    if (!cell?.surfaces) return false;
+    const activeCell = cellAt(x, north);
+    if (activeCell < 0) return false;
+    if (cellSurfaceOffsets[activeCell] === cellSurfaceOffsets[activeCell + 1]) return false;
     const low = Math.max(minH, levelAt(nearFloor - range));
     const high = Math.min(maxH, levelAt(nearFloor + range));
-    const levels = cell.levels;
+    const levelBase = activeCell * levelCount;
     for (let h = low; h <= high; h++) {
-      const candidates = levels[h - minH]?.surfaces;
-      if (!candidates) continue;
-      for (let i = candidates.length - 1; i >= 0; i--) {
-        const desc = surfaceDescs[candidates[i]];
+      const bucket = levelToBucket[levelBase + h - minH];
+      if (bucket < 0) continue;
+      const start = levelSurfaceOffsets[bucket];
+      const end = levelSurfaceOffsets[bucket + 1];
+      for (let i = end - 1; i >= start; i--) {
+        const desc = surfaceDescs[levelSurfaceItems[i]];
         if (
           containsPoint(desc, x, north) &&
           Math.abs(heightAt(desc, x, north) - nearFloor) <= range
@@ -499,12 +856,15 @@ export function createNavigation(initialDistrict = null) {
     return id >= 0 ? foundHeight : undefined;
   }
 
-  function hasFooting(x, north, floor, desc, cell) {
+  function hasFooting(x, north, floor, desc, activeCell) {
     const hi = levelAt(floor) - minH;
-    const level = cell && hi >= 0 && hi < levelCount ? cell.levels[hi] : undefined;
+    const bucket =
+      activeCell >= 0 && hi >= 0 && hi < levelCount
+        ? levelToBucket[activeCell * levelCount + hi]
+        : -1;
     const feet = floor + STEP_HEIGHT;
     const head = floor + PLAYER_HEIGHT;
-    if (levelBlocksCylinder(level, x, north, feet, head, PLAYER_RADIUS, PLAYER_RADIUS_SQ)) {
+    if (levelBlocksCylinder(bucket, x, north, feet, head, PLAYER_RADIUS, PLAYER_RADIUS_SQ)) {
       return false;
     }
     if (desc?.fastInterior) {
@@ -554,7 +914,7 @@ export function createNavigation(initialDistrict = null) {
       id = findNearestSurface(x, north, floor, FLOOR_EPSILON);
       if (id < 0) return false;
     }
-    return hasFooting(x, north, floor, surfaceDescs[id], foundCell);
+    return hasFooting(x, north, floor, surfaceDescs[id], foundActiveCell);
   }
 
   function moveFloor(x0, n0, x1, n1, floor) {
@@ -570,7 +930,7 @@ export function createNavigation(initialDistrict = null) {
       const id = findNearestSurface(x, north, floor, SWEEP_RISE);
       if (id < 0) return;
       floor = foundHeight;
-      if (!hasFooting(x, north, floor, surfaceDescs[id], foundCell)) return;
+      if (!hasFooting(x, north, floor, surfaceDescs[id], foundActiveCell)) return;
     }
     return floor;
   }
@@ -614,16 +974,17 @@ export function createNavigation(initialDistrict = null) {
 
   function isCameraBlocked(x, north, y, radius = 0.24) {
     ensureSpatialIndex();
-    const cell = cellAt(x, north);
-    if (!cell) return false;
+    const activeCell = cellAt(x, north);
+    if (activeCell < 0) return false;
     const rSq = radius * radius;
     const yLow = y - radius;
     const yHigh = y + radius;
     const low = Math.max(minH, levelAt(yLow - STEP_HEIGHT));
     const high = Math.min(maxH, levelAt(yHigh));
-    const levels = cell.levels;
+    const levelBase = activeCell * levelCount;
     for (let h = low; h <= high; h++) {
-      if (levelBlocksCylinder(levels[h - minH], x, north, yLow, yHigh, radius, rSq)) return true;
+      const bucket = levelToBucket[levelBase + h - minH];
+      if (levelBlocksCylinder(bucket, x, north, yLow, yHigh, radius, rSq)) return true;
     }
     return false;
   }
@@ -670,7 +1031,7 @@ export function createNavigation(initialDistrict = null) {
           const candidateFloor = foundHeight;
           if (
             Math.abs(candidateFloor - floor) <= maxFloorDelta &&
-            hasFooting(x, north, candidateFloor, surfaceDescs[id], foundCell)
+            hasFooting(x, north, candidateFloor, surfaceDescs[id], foundActiveCell)
           ) {
             const candidate = { x, north, floor: candidateFloor };
             if (!hasPrefer || prefer(candidate)) return candidate;
@@ -689,7 +1050,7 @@ export function createNavigation(initialDistrict = null) {
           const candidateFloor = foundHeight;
           if (
             Math.abs(candidateFloor - floor) <= maxFloorDelta &&
-            hasFooting(cx, cn, candidateFloor, surfaceDescs[id], foundCell)
+            hasFooting(cx, cn, candidateFloor, surfaceDescs[id], foundActiveCell)
           ) {
             const candidate = { x: cx, north: cn, floor: candidateFloor };
             if (!hasPrefer || prefer(candidate)) return candidate;
