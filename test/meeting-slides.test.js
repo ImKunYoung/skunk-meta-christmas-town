@@ -1260,3 +1260,206 @@ test('observeScrollableFocusability toggles tabindex on overflow and preserves f
   assert.equal(mutationDisconnected, true);
   assert.equal(listeners.has('blur'), false);
 });
+
+test('hud-shell.js and hud-session.js wire presenter lock controls, welcome hydration, and E-prompt gating', async () => {
+  const hudShell = await readFile(new URL('../src/hud-shell.js', import.meta.url), 'utf8');
+  const hudSession = await readFile(new URL('../src/hud-session.js', import.meta.url), 'utf8');
+  assert.match(hudShell, /id="meeting-slide-presenter-badge"[^>]*hidden/);
+  assert.match(hudShell, /id="meeting-slide-lock-toggle"[^>]*aria-pressed="false"/);
+  assert.match(hudSession, /hydrateMeetingPresenters\(packet\.meetingPresenters\)/);
+  assert.match(hudSession, /case 'meeting_presenter':[\s\S]*?applyMeetingPresenterPacket\(packet,/);
+  assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spot\.id\)\) continue;/);
+  assert.match(hudSession, /if \(isMeetingSlideLockedByOther\(spotId\)\) return;/);
+});
+
+test('createPrivateZoneHudController renders presenter badge, lock toggle, disabled nav buttons, and locale refresh', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const { MEETING_PRESENTER_ANNOUNCE_KEY } = await import('../src/hud-session.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const dom = createFakeSlideReaderDom();
+  const lockAttrs = new Map();
+  const presenterBadgeEl = { hidden: true, textContent: '', dataset: {} };
+  const lockToggleEl = {
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    setAttribute(name, value) {
+      lockAttrs.set(name, String(value));
+    },
+    getAttribute(name) {
+      return lockAttrs.get(name) ?? null;
+    },
+  };
+  const prevEl = { disabled: false };
+  const nextEl = { disabled: false };
+
+  const presenterMap = new Map();
+  const resetKeys = [];
+  const announcer = {
+    announcePolite() {},
+    resetKey(key) {
+      resetKeys.push(key);
+    },
+  };
+
+  setLocale('en');
+  const controller = createPrivateZoneHudController({
+    slideReaderEl: dom.readerEl,
+    slideToggleEl: dom.toggleEl,
+    slideBodyEl: dom.bodyEl,
+    slideCounterEl: dom.counterEl,
+    slideSummaryTitleEl: dom.summaryTitleEl,
+    slideTitleEl: dom.titleEl,
+    slideSubtitleEl: dom.subtitleEl,
+    slideBulletsEl: dom.bulletsEl,
+    slideFooterEl: dom.footerEl,
+    slidePresenterBadgeEl: presenterBadgeEl,
+    slideLockToggleEl: lockToggleEl,
+    slidePrevEl: prevEl,
+    slideNextEl: nextEl,
+    getSlide: (spotId) =>
+      spotId === 'meeting-consejo'
+        ? {
+            spotId: 'meeting-consejo',
+            index: 0,
+            total: 4,
+            title: 'CITY OVERVIEW',
+            subtitle: 'Masterplan',
+            bullets: ['Item one'],
+            footer: 'SLIDE 1 / 4',
+          }
+        : null,
+    getPresenter: (spotId) => presenterMap.get(spotId) ?? null,
+    getSelfId: () => 'self-1',
+    announcer,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  // Entering unlocked meeting room: badge hidden, claim toggle visible, prev/next enabled.
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.disabled, false);
+  assert.equal(lockToggleEl.textContent, 'Lock slides');
+  assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'false');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+  const initialBullets = [...dom.bulletsEl.children];
+
+  // Syncing presenter for another room is a no-op.
+  assert.equal(controller.syncPresenter('meeting-mirador'), false);
+
+  // Locking by self shows self badge, switches toggle to Unlock slides, keeps prev/next enabled, preserves bullet nodes.
+  presenterMap.set('meeting-consejo', { presenterId: 'self-1', presenterName: 'Luna' });
+  assert.equal(controller.syncPresenter('meeting-consejo'), true);
+  assert.equal(presenterBadgeEl.hidden, false);
+  assert.equal(presenterBadgeEl.textContent, 'You are presenting');
+  assert.equal(presenterBadgeEl.dataset.state, 'self');
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.textContent, 'Unlock slides');
+  assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'true');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+  assert.strictEqual(dom.bulletsEl.children[0], initialBullets[0]);
+
+  // Locking by another visitor shows presenter name badge, hides lock toggle, and disables prev/next.
+  presenterMap.set('meeting-consejo', { presenterId: 'other-2', presenterName: 'Mateo' });
+  assert.equal(controller.syncPresenter('meeting-consejo'), true);
+  assert.equal(presenterBadgeEl.hidden, false);
+  assert.equal(presenterBadgeEl.textContent, 'Presenter: Mateo');
+  assert.equal(presenterBadgeEl.dataset.state, 'other');
+  assert.equal(lockToggleEl.hidden, true);
+  assert.equal(lockToggleEl.disabled, true);
+  assert.equal(prevEl.disabled, true);
+  assert.equal(nextEl.disabled, true);
+
+  // Locale refresh updates badge to Korean.
+  setLocale('ko');
+  controller.refreshLocale();
+  assert.equal(presenterBadgeEl.textContent, '발표자: Mateo');
+
+  // Releasing lock re-enables prev/next and shows Korean claim button.
+  presenterMap.delete('meeting-consejo');
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, false);
+  assert.equal(lockToggleEl.textContent, '슬라이드 잠금');
+  assert.equal(prevEl.disabled, false);
+  assert.equal(nextEl.disabled, false);
+
+  // Reset clears presenter UI and resets presenter announcement key.
+  controller.reset();
+  assert.equal(presenterBadgeEl.hidden, true);
+  assert.equal(lockToggleEl.hidden, true);
+  assert.ok(resetKeys.includes(MEETING_PRESENTER_ANNOUNCE_KEY));
+  setLocale('en');
+});
+
+test('applyMeetingPresenterPacket updates presenter map, invokes callback, and announces nearby lock changes', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { setLocale, t } = await import('../src/i18n.js');
+  const { applyMeetingPresenterPacket } = await import('../src/hud-session.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  setLocale('en');
+  const meetingPresenters = new Map();
+  const announcements = [];
+  const updates = [];
+  const announcer = {
+    announcePolite(message, opts) {
+      announcements.push({ message, opts });
+    },
+  };
+
+  // Invalid or non-meeting spotId is ignored.
+  assert.equal(
+    applyMeetingPresenterPacket({ spotId: 'unknown' }, { spots, meetingPresenters }),
+    false,
+  );
+  assert.equal(meetingPresenters.size, 0);
+
+  // Claim packet updates map, invokes callback, and announces to nearby non-quiet visitor.
+  const applied = applyMeetingPresenterPacket(
+    { spotId: 'meeting-consejo', presenterId: 'p-2', presenterName: 'Mateo' },
+    {
+      spots,
+      self: { id: 'p-1', x: consejo.x, north: consejo.north, floor: consejo.floor },
+      meetingPresenters,
+      announcer,
+      onPresenterUpdated: (lock, spot) => updates.push({ lock, spotId: spot.id }),
+      t,
+    },
+  );
+  assert.equal(applied, true);
+  assert.deepEqual(meetingPresenters.get('meeting-consejo'), {
+    presenterId: 'p-2',
+    presenterName: 'Mateo',
+  });
+  assert.equal(updates.length, 1);
+  assert.equal(announcements.length, 1);
+  assert.match(announcements[0].message, /Mateo locked the presentation slides/);
+
+  // Release packet clears map and announces unlocked state.
+  applyMeetingPresenterPacket(
+    { spotId: 'meeting-consejo', presenterId: null, presenterName: null },
+    {
+      spots,
+      self: { id: 'p-1', x: consejo.x, north: consejo.north, floor: consejo.floor },
+      meetingPresenters,
+      announcer,
+      onPresenterUpdated: (lock, spot) => updates.push({ lock, spotId: spot.id }),
+      t,
+    },
+  );
+  assert.equal(meetingPresenters.has('meeting-consejo'), false);
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].lock, null);
+  assert.equal(announcements.length, 2);
+  assert.match(announcements[1].message, /open to everyone/);
+});
