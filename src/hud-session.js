@@ -1148,6 +1148,13 @@ export function createHudSession(bridge) {
   let pendingMentionScrollId = '';
   let chatInputComposing = false;
   let scrolledUpUnreadCount = 0;
+  let chatLogDirty = false;
+  let chatScrollRafId = null;
+  const renderedChatLinesByChannel = {
+    room: [],
+    nearby: [],
+    dm: [],
+  };
   let localTypingActive = false;
   let localTypingTargetId = null;
   let localTypingScope = 'room';
@@ -1423,19 +1430,38 @@ export function createHudSession(bridge) {
     chatEmpty.hidden = chatLog.childElementCount > 0;
   }
 
+  function clearRenderedChatLines() {
+    renderedChatLinesByChannel.room.length = 0;
+    renderedChatLinesByChannel.nearby.length = 0;
+    renderedChatLinesByChannel.dm.length = 0;
+  }
+
+  function rebuildRenderedChatLines() {
+    clearRenderedChatLines();
+    for (const child of chatLog.children) {
+      const channel = child.dataset?.channel;
+      if (channel && channel in renderedChatLinesByChannel) {
+        renderedChatLinesByChannel[channel].push(child);
+      }
+    }
+  }
+
   function renderChatLogForActiveTab() {
+    chatLogDirty = false;
     const entries = chatChannels.getMessages();
     if (entries.length === 0) {
       chatLog.replaceChildren();
+      clearRenderedChatLines();
     } else {
       const frag = renderChatHistoryFragment(
         entries.map((entry) => ({ ...entry, isRemoteLive: false })),
         makeChatCtx(),
       );
       chatLog.replaceChildren(frag);
+      rebuildRenderedChatLines();
     }
     updateChatEmptyState();
-    chatLog.scrollTop = chatLog.scrollHeight;
+    scheduleChatScrollToBottom();
     if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
   }
 
@@ -1459,7 +1485,11 @@ export function createHudSession(bridge) {
     } else {
       renderChatTarget();
     }
-    renderChatLogForActiveTab();
+    if (chatBody.hidden) {
+      chatLogDirty = true;
+    } else {
+      renderChatLogForActiveTab();
+    }
     updateUnread();
     if (announce && changed) {
       announcer.announcePolite(t('chat.tabSwitchedAnnounce', { tab: getChatTabLabel(activeTab) }), {
@@ -1686,8 +1716,12 @@ export function createHudSession(bridge) {
   }
 
   function refreshChatLocale() {
-    const opts = { t, formatChatTime, locale: getLocale() };
-    refreshChatLogLocale(chatLog, opts);
+    if (chatBody.hidden) {
+      chatLogDirty = true;
+    } else {
+      const opts = { t, formatChatTime, locale: getLocale() };
+      refreshChatLogLocale(chatLog, opts);
+    }
     updateChatAlertButton();
     renderChatTarget();
     updateChatEmptyState();
@@ -5768,7 +5802,31 @@ export function createHudSession(bridge) {
     updateChatJumpLatest();
   }
 
+  function cancelScheduledChatScroll() {
+    if (chatScrollRafId !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(chatScrollRafId);
+      }
+      chatScrollRafId = null;
+    }
+  }
+
+  function scheduleChatScrollToBottom() {
+    if (chatBody.hidden) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      chatLog.scrollTop = chatLog.scrollHeight;
+      return;
+    }
+    if (chatScrollRafId !== null) return;
+    chatScrollRafId = requestAnimationFrame(() => {
+      chatScrollRafId = null;
+      if (chatBody.hidden) return;
+      chatLog.scrollTop = chatLog.scrollHeight;
+    });
+  }
+
   function scrollChatToLatest() {
+    cancelScheduledChatScroll();
     chatLog.scrollTop = chatLog.scrollHeight;
     resetScrolledUpUnread();
   }
@@ -6356,11 +6414,14 @@ export function createHudSession(bridge) {
       chatChannels.clearUnreadForTab();
       updateUnread();
       renderChatScope();
-      if (scrolledUpUnreadCount === 0) {
-        chatLog.scrollTop = chatLog.scrollHeight;
+      if (chatLogDirty) {
+        renderChatLogForActiveTab();
+      } else if (scrolledUpUnreadCount === 0) {
+        scheduleChatScrollToBottom();
       }
       updateChatJumpLatest();
     } else {
+      cancelScheduledChatScroll();
       updateUnread();
       closeMentionPopover();
       setEmojiPopoverOpen(false);
@@ -6460,25 +6521,21 @@ export function createHudSession(bridge) {
         if (kind) cocoAudio.playChatAlert(kind);
       }
     };
-    const ctx = {
-      ...makeChatCtx(),
-      onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
-      onFeedback: handleLiveFeedback,
-    };
-
-    if (storeResult.isVisibleInActiveTab) {
+    if (storeResult.isVisibleInActiveTab && !chatBody.hidden) {
+      const ctx = {
+        ...makeChatCtx(),
+        onReplyUnavailable: (reason, info) => reportUnavailableDm(reason, info?.name ?? name),
+        onFeedback: handleLiveFeedback,
+      };
       const line = document.createElement('li');
       populateChatLine(line, payload, ctx);
 
-      const wasNearBottom = isChatLogNearBottom();
+      const wasNearBottom = chatScrollRafId !== null || isChatLogNearBottom();
       chatLog.append(line);
+      const channelQueue = renderedChatLinesByChannel[storeResult.channel];
+      if (channelQueue) channelQueue.push(line);
       if (storeResult.evicted) {
-        if (chatChannels.getActiveTab() === 'all') {
-          const evictedLine = chatLog.querySelector(`li[data-channel="${storeResult.channel}"]`);
-          evictedLine?.remove();
-        } else {
-          chatLog.firstElementChild?.remove();
-        }
+        channelQueue?.shift()?.remove();
       }
       chatEmpty.hidden = true;
       const isSelfMsg = Boolean(self && id === self.id);
@@ -6488,18 +6545,23 @@ export function createHudSession(bridge) {
         fromHistory,
       });
       if (shouldScroll) {
-        chatLog.scrollTop = chatLog.scrollHeight;
+        scheduleChatScrollToBottom();
         if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
-      } else if (isRemoteLive && !chatBody.hidden) {
+      } else if (isRemoteLive) {
         scrolledUpUnreadCount += 1;
         updateChatJumpLatest();
       }
-    } else if (isRemoteLive) {
-      const input = typeof text === 'string' ? text : '';
-      const formatted = input.includes('@')
-        ? tokenizeChatText(input, { mentionNames: ctx.mentionNames })
-        : { hasSelfMention: false };
-      handleLiveFeedback(formatted.hasSelfMention);
+    } else {
+      if (storeResult.isVisibleInActiveTab && chatBody.hidden) {
+        chatLogDirty = true;
+      }
+      if (isRemoteLive) {
+        const input = typeof text === 'string' ? text : '';
+        const formatted = input.includes('@')
+          ? tokenizeChatText(input, { mentionNames: getMentionNames() })
+          : { hasSelfMention: false };
+        handleLiveFeedback(formatted.hasSelfMention);
+      }
     }
 
     const bubbleTarget = resolveChatBubbleTarget({ id, selfId: self?.id, dm, fromHistory });
@@ -6543,21 +6605,34 @@ export function createHudSession(bridge) {
     }
     if (!pending.length) return;
 
+    const isChatHidden = typeof chatBody !== 'undefined' ? Boolean(chatBody?.hidden) : false;
     if (typeof chatChannels !== 'undefined') {
       const { addedToActiveView } = chatChannels.addHistoryBatch(pending);
       if (!addedToActiveView) return;
+      if (isChatHidden) {
+        chatLogDirty = true;
+        return;
+      }
       const counts = chatChannels.getBufferCounts();
       if (chatChannels.getActiveTab() === 'all' && (counts.dm > 0 || counts.nearby > 0)) {
         renderChatLogForActiveTab();
         return;
       }
+    } else if (isChatHidden) {
+      chatLogDirty = true;
+      return;
     }
 
     const frag = renderChatHistoryFragment(pending, makeChatCtx());
     chatLog.append(frag);
     while (chatLog.childElementCount > 80) chatLog.firstElementChild.remove();
+    if (typeof rebuildRenderedChatLines === 'function') rebuildRenderedChatLines();
     chatEmpty.hidden = true;
-    chatLog.scrollTop = chatLog.scrollHeight;
+    if (typeof scheduleChatScrollToBottom === 'function') {
+      scheduleChatScrollToBottom();
+    } else {
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
     if (scrolledUpUnreadCount > 0) resetScrolledUpUnread();
   }
 
@@ -6836,7 +6911,10 @@ export function createHudSession(bridge) {
       renderedChatKeys.clear();
       clearOfflineChatOutbox();
       clearChatStatus();
+      cancelScheduledChatScroll();
+      chatLogDirty = false;
       chatLog.replaceChildren();
+      clearRenderedChatLines();
       updateChatEmptyState();
       renderChatTarget();
       resetUnread();
@@ -7204,7 +7282,10 @@ export function createHudSession(bridge) {
     clearChatTarget();
     renderedChatKeys.clear();
     clearChatStatus();
+    cancelScheduledChatScroll();
+    chatLogDirty = false;
     chatLog.replaceChildren();
+    clearRenderedChatLines();
     updateChatEmptyState();
     world.clear();
     updateCameraUI();
