@@ -6,12 +6,11 @@ export const MEETING_POLL_MAX_OPTIONS = 4;
 export const MEETING_TIMER_MIN_DURATION_MS = 10_000;
 export const MEETING_TIMER_MAX_DURATION_MS = 3_600_000;
 export const MEETING_TIMER_DEFAULT_DURATION_MS = 300_000;
-export const MEETING_TIMER_PRESETS_MS = [60_000, 180_000, 300_000, 600_000];
 
 const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}]+/gu;
 const MULTI_SPACE_RE = /\s+/g;
 
-export function normalizePollText(value, maxLength) {
+function normalizePollText(value, maxLength) {
   if (typeof value !== 'string') return '';
   const cleaned = value.replace(CONTROL_CHARS_RE, ' ').replace(MULTI_SPACE_RE, ' ').trim();
   if (!cleaned) return '';
