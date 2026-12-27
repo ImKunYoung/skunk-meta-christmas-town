@@ -9062,6 +9062,15 @@ export function createHudSession(bridge) {
               t('teleport.arrivedSpotTitle', { name: spotName }),
               t('teleport.arrivedSpotDetail'),
             );
+          } else if (packet.targetType === 'transit') {
+            const stationName = localizeStation({
+              id: packet.platformId,
+              name: packet.label ?? '',
+            });
+            showToast(
+              t('teleport.arrivedTransitTitle', { name: stationName }),
+              t('teleport.arrivedTransitDetail'),
+            );
           } else {
             showToast(
               t('teleport.arrivedPlayerTitle', { name: packet.label }),

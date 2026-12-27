@@ -14,6 +14,7 @@ import {
   validatePollDraft,
 } from '../shared/meeting.js';
 import {
+  allTransitPlatforms,
   canStand,
   findStandableOffset,
   floorAt,
@@ -74,6 +75,9 @@ const RESPAWN_INTERVAL = 1000;
 const SPOT_TELEPORT_RADII = [0, 1.0, 1.5, 2.2, 3.0];
 const PLAYER_TELEPORT_RADII = [1.5, 2.2, 3.0, 1.0, 0];
 const SPOTS_BY_ID = new Map(spots.map((spot) => [spot.id, spot]));
+const TRANSIT_PLATFORMS_BY_ID = new Map(
+  allTransitPlatforms().map((platform) => [platform.id, platform]),
+);
 const MEETING_SPOTS = getPrivateVoiceZones(spots);
 const SPOTLIGHT_SPOTS = getSpotlightVoiceZones(spots);
 const NEARBY_LISTENER_VOLUME_OPTS = {
@@ -1665,7 +1669,12 @@ export function attachRoom(http, publicOrigin, options = {}) {
 
     function handleTeleport(socket, peer, message) {
       const { targetType } = message;
-      if (targetType !== 'spot' && targetType !== 'player' && targetType !== 'spawn') {
+      if (
+        targetType !== 'spot' &&
+        targetType !== 'player' &&
+        targetType !== 'spawn' &&
+        targetType !== 'transit'
+      ) {
         sendTeleportRejected(socket, 'invalid_target');
         return;
       }
@@ -1684,6 +1693,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
       let targetNorth = 0;
       let label = '';
       let spotId;
+      let platformId;
       let playerId;
 
       if (targetType === 'spawn') {
@@ -1712,6 +1722,26 @@ export function attachRoom(http, publicOrigin, options = {}) {
         targetNorth = spot.north;
         label = spot.name;
         spotId = spot.id;
+      } else if (targetType === 'transit') {
+        const platform =
+          typeof message.platformId === 'string'
+            ? TRANSIT_PLATFORMS_BY_ID.get(message.platformId)
+            : null;
+        if (!platform) {
+          sendTeleportRejected(socket, 'unknown_transit');
+          return;
+        }
+        pose = findStandableOffset(platform.x, platform.north, platform.floor, {
+          radii: SPOT_TELEPORT_RADII,
+        });
+        if (!pose) {
+          sendTeleportRejected(socket, 'no_landing');
+          return;
+        }
+        targetX = platform.x;
+        targetNorth = platform.north;
+        label = platform.name;
+        platformId = platform.id;
       } else {
         if (typeof message.playerId !== 'string' || !message.playerId) {
           sendTeleportRejected(socket, 'player_not_found');
@@ -1793,6 +1823,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
         targetNorth,
       };
       if (spotId) response.spotId = spotId;
+      if (platformId) response.platformId = platformId;
       if (playerId) response.playerId = playerId;
 
       clearDirtyMove(socket);

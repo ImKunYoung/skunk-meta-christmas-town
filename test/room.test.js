@@ -6,7 +6,14 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { createCityServer } from '../server/index.js';
-import { canStand, floorAt, moveFloor, spawns, spots } from '../shared/navigation.js';
+import {
+  allTransitPlatforms,
+  canStand,
+  floorAt,
+  moveFloor,
+  spawns,
+  spots,
+} from '../shared/navigation.js';
 import { quantizeMoveCoord } from '../shared/navigation-shared.js';
 import {
   CABLE_CABIN_OFFSET_Y,
@@ -1640,6 +1647,64 @@ test('landmark teleport validates spotId, resolves standable offsets, ignores cl
   assert.equal(canStand(second.x, second.north, second.floor), true);
 });
 
+test('transit teleport validates platformId across all 8 platforms, rejects unknown_transit, and enforces cooldown', async (t) => {
+  let fakeNow = 100_000;
+  t.mock.method(performance, 'now', () => fakeNow);
+
+  const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 3000 });
+  const a = await connect(origin, 'TrolleyRider');
+  const b = await connect(origin, 'Observer');
+  await a.take('join');
+
+  // Unknown or non-string platformId is rejected with unknown_transit
+  a.send({ type: 'teleport', targetType: 'transit', platformId: 'trolley:unknown' });
+  assert.equal((await a.take('teleport_rejected')).reason, 'unknown_transit');
+
+  a.send({ type: 'teleport', targetType: 'transit' });
+  assert.equal((await a.take('teleport_rejected')).reason, 'unknown_transit');
+
+  const platforms = allTransitPlatforms();
+  assert.equal(platforms.length, 8);
+
+  // Every platform returned by allTransitPlatforms() (including both Crown Hub IDs) lands safely
+  for (let i = 0; i < platforms.length; i += 1) {
+    const platform = platforms[i];
+    if (i > 0) fakeNow += 3001;
+    a.send({
+      type: 'teleport',
+      targetType: 'transit',
+      platformId: platform.id,
+      x: 999,
+      north: 999,
+      floor: 99,
+    });
+    const arrival = await a.take('teleport');
+    assert.equal(arrival.targetType, 'transit');
+    assert.equal(arrival.platformId, platform.id);
+    assert.equal(arrival.label, platform.name);
+    assert.equal(canStand(arrival.x, arrival.north, arrival.floor), true);
+    assert.ok(
+      Math.hypot(arrival.x - platform.x, arrival.north - platform.north) <= 3.01,
+      `platform ${platform.id} landed too far from center`,
+    );
+    assert.notEqual(arrival.x, 999);
+
+    const moved = await b.take('move');
+    assert.equal(moved.id, a.welcome.self.id);
+    assert.equal(moved.x, quantizeMoveCoord(arrival.x));
+    assert.equal(moved.north, quantizeMoveCoord(arrival.north));
+    assert.equal(moved.floor, quantizeMoveCoord(arrival.floor));
+
+    // Immediate second transit warp within cooldown is rejected with cooldown
+    if (i === 0) {
+      a.send({ type: 'teleport', targetType: 'transit', platformId: platforms[1].id });
+      const blocked = await a.take('teleport_rejected');
+      assert.equal(blocked.reason, 'cooldown');
+      assert.ok(blocked.retryAfterMs > 0);
+    }
+  }
+});
+
 test('friend teleport lands within 3m for full proximity voice and rejects self or disconnected peers', async (t) => {
   const { origin } = await start(t, 0, undefined, { teleportIntervalMs: 120 });
   const a = await connect(origin, 'Sol');
@@ -2190,8 +2255,8 @@ test('invite deep links spawn guests beside live hosts, at nearest transit platf
   );
 });
 
-test('all 43 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
-  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 50, maxPlayersPerIp: 50 });
+test('all 49 district spots including center-blocked spots spawn guests safely on standable surfaces', async (t) => {
+  const { origin } = await start(t, 0, null, { maxConnectionsPerIp: 55, maxPlayersPerIp: 55 });
   const centerBlockedIds = new Set([
     'cafe-plaza-terrace',
     'cafe-gallery-west',
@@ -2200,7 +2265,7 @@ test('all 43 district spots including center-blocked spots spawn guests safely o
     'guitar-bazaar',
     'cafe-cantina-musica',
   ]);
-  assert.equal(spots.length, 43);
+  assert.equal(spots.length, 49);
 
   for (const spot of spots) {
     const client = await connect(origin, 'SpotGuest', undefined, undefined, { spotId: spot.id });

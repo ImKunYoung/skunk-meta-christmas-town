@@ -748,15 +748,17 @@ test('transit-only matches and journal-filter-hidden matches keep current tab an
     const panelVisitors = byId.get('map-panel-visitors');
     const landmarksBtn = byId.get('journal-view-landmarks');
 
-    // 1. Transit-only match: find a station name that matches no spot, event, or self visitor
+    // 1. Transit-only match: with undiscoveredOnly active (all spots discovered), searching a
+    // station whose name matches no events matches only on the map's transit layer
+    const toggle = byId.get('journal-undiscovered-only');
+    toggle.checked = true;
+    toggle.dispatchEvent({ type: 'change' });
+
     const transitOnlyStation = allTransitPlatforms().find((p) => {
       const name = localizeStation(p, 'en').toLowerCase();
-      return (
-        !spots.some((s) => localizeSpot(s, 'en').name.toLowerCase().includes(name)) &&
-        !events.some((e) => localizeEvent(e, 'en').title.toLowerCase().includes(name))
-      );
+      return !events.some((e) => localizeEvent(e, 'en').title.toLowerCase().includes(name));
     });
-    assert.ok(transitOnlyStation, 'expected a transit station name unique from spots and events');
+    assert.ok(transitOnlyStation, 'expected a transit station name unique from events');
     const stationQuery = localizeStation(transitOnlyStation, 'en');
 
     searchInput.focus();
@@ -772,10 +774,6 @@ test('transit-only matches and journal-filter-hidden matches keep current tab an
     assert.match(transitHint.textContent, /transit station/i);
 
     // 2. Journal filter (undiscoveredOnly) hiding matching landmarks keeps tab and shows filter hint
-    const toggle = byId.get('journal-undiscovered-only');
-    toggle.checked = true;
-    toggle.dispatchEvent({ type: 'change' });
-
     const firstSpotName = localizeSpot(spots[0], 'en').name;
     searchInput.value = firstSpotName;
     searchInput.dispatchEvent({ type: 'input' });
@@ -1304,6 +1302,63 @@ test('District Map tracks Residents and Alebrijes progress, subtabs, selection, 
     assert.ok(
       Number(npcsBtn.textContent.match(/\d+/)?.[0] ?? 0) >= 1,
       'expected Korean NPC role search to match at least one resident',
+    );
+  } finally {
+    setLocale('en');
+    harness.cleanup();
+  }
+});
+
+test('District Map enables Warp button on all 8 transit pins and invokes onTeleport with targetType transit', async () => {
+  const { allTransitPlatforms } = await import('../shared/navigation.js');
+  const expectedPlatforms = allTransitPlatforms();
+  assert.equal(expectedPlatforms.length, 8);
+
+  const teleports = [];
+  const harness = setupDistrictMapHarness({
+    onTeleport: (payload) => teleports.push(payload),
+  });
+  const { map, byId } = harness;
+
+  try {
+    setLocale('en');
+    map.open();
+
+    const warpBtn = byId.get('map-detail-warp');
+    const copyBtn = byId.get('map-detail-copy-link');
+    const transitPins = byId.get('modal-map-transit').children;
+    assert.equal(transitPins.length, expectedPlatforms.length);
+
+    for (const pin of transitPins) {
+      pin.dispatchEvent({ type: 'click' });
+      assert.equal(warpBtn.hidden, false, `Warp button must be visible for ${pin.dataset.pinId}`);
+      assert.equal(warpBtn.disabled, false, `Warp button must be enabled for ${pin.dataset.pinId}`);
+      assert.equal(warpBtn.textContent, t('teleport.warpHere'));
+      assert.ok(
+        warpBtn.getAttribute('aria-label').startsWith(warpBtn.textContent),
+        `Warp aria-label must start with visible label for ${pin.dataset.pinId} in EN`,
+      );
+      assert.equal(copyBtn.hidden, true, 'Copy link must stay hidden for transit pins');
+      warpBtn.dispatchEvent({ type: 'click' });
+    }
+
+    assert.deepEqual(
+      teleports,
+      expectedPlatforms.map((platform) => ({
+        targetType: 'transit',
+        platformId: platform.id,
+      })),
+    );
+
+    // Korean locale refreshes Warp button label and preserves Label-in-Name
+    setLocale('ko');
+    map.refreshLocale();
+    assert.equal(warpBtn.hidden, false);
+    assert.equal(warpBtn.disabled, false);
+    assert.equal(warpBtn.textContent, t('teleport.warpHere'));
+    assert.ok(
+      warpBtn.getAttribute('aria-label').startsWith(warpBtn.textContent),
+      'Warp aria-label must start with visible label for transit pin in KO',
     );
   } finally {
     setLocale('en');

@@ -1098,9 +1098,9 @@ export function createDistrictMap({
     const canJump =
       selectedPin.kind === 'visitor'
         ? selectedPin.canJump !== false && !isQuietVisitor
-        : selectedPin.kind === 'spot';
+        : selectedPin.kind === 'spot' || selectedPin.kind === 'transit';
     const warpBtnText = detailWarpBtn
-      ? selectedPin.kind === 'spot'
+      ? selectedPin.kind === 'spot' || selectedPin.kind === 'transit'
         ? t('teleport.warpHere')
         : selectedPin.kind === 'visitor'
           ? t('teleport.jumpTo')
@@ -1111,7 +1111,7 @@ export function createDistrictMap({
         ? t('quiet.unavailableTitle')
         : '';
     const warpBtnAria = detailWarpBtn
-      ? selectedPin.kind === 'spot'
+      ? selectedPin.kind === 'spot' || selectedPin.kind === 'transit'
         ? t('teleport.warpToAria', { name: selectedPin.title })
         : selectedPin.kind === 'visitor'
           ? canJump
@@ -1188,7 +1188,7 @@ export function createDistrictMap({
     }
 
     if (detailWarpBtn) {
-      if (selectedPin.kind === 'spot') {
+      if (selectedPin.kind === 'spot' || selectedPin.kind === 'transit') {
         detailWarpBtn.hidden = false;
         detailWarpBtn.disabled = false;
         detailWarpBtn.removeAttribute('title');
@@ -2773,6 +2773,8 @@ export function createDistrictMap({
     if (!selectedPin || detailWarpBtn.disabled) return;
     if (selectedPin.kind === 'spot') {
       onTeleport?.({ targetType: 'spot', spotId: selectedPin.id });
+    } else if (selectedPin.kind === 'transit') {
+      onTeleport?.({ targetType: 'transit', platformId: selectedPin.id });
     } else if (selectedPin.kind === 'visitor') {
       if (!selectedPin.canJump || isBlocked(selectedPin.id)) return;
       onTeleport?.({ targetType: 'player', playerId: selectedPin.id });
