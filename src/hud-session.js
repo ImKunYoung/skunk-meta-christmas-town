@@ -7832,6 +7832,54 @@ export function createHudSession(bridge) {
     setNavPadOpen(false);
   }
 
+  function resetChatAndRosterState({
+    stopTypingBeforeClearTarget = true,
+    clearWaypoint = false,
+    clearOfflineOutbox = false,
+  } = {}) {
+    rosterRows.clear();
+    clearRosterSearch();
+    clearRosterContainers();
+    if (stopTypingBeforeClearTarget) {
+      stopLocalTyping({ send: false });
+      chatChannels.reset();
+      clearChatSearch();
+      chatTabsController.setActiveTab('all', { focus: false, notify: false });
+      renderChatDmThreads();
+      clearChatTarget();
+    } else {
+      clearChatTarget();
+      chatChannels.reset();
+      clearChatSearch();
+      chatTabsController.setActiveTab('all', { focus: false, notify: false });
+      renderChatDmThreads();
+    }
+    renderedChatKeys.clear();
+    if (clearOfflineOutbox) {
+      clearOfflineChatOutbox();
+    }
+    clearChatStatus();
+    cancelScheduledChatScroll();
+    chatLogDirty = false;
+    chatLogLiveRegion.runSilentUpdate(() => {
+      chatLog.replaceChildren();
+    });
+    clearRenderedChatLines();
+    updateChatEmptyState();
+    renderChatTarget();
+    resetUnread();
+    resetScrolledUpUnread();
+    closeMentionPopover();
+    setEmojiPopoverOpen(false);
+    if (!stopTypingBeforeClearTarget) {
+      stopLocalTyping({ send: false });
+    }
+    clearAllRemoteTyping();
+    if (clearWaypoint) {
+      districtMap?.clearWaypoint();
+    }
+  }
+
   function arrive(packet, options = false) {
     const isReconnect = typeof options === 'boolean' ? options : Boolean(options?.isReconnect);
     const isRoomSwitch = typeof options === 'object' && Boolean(options?.isRoomSwitch);
@@ -7890,32 +7938,11 @@ export function createHudSession(bridge) {
       setNavPadOpen(false);
     }
     if (isRoomSwitch) {
-      rosterRows.clear();
-      clearRosterSearch();
-      clearRosterContainers();
-      clearChatTarget();
-      chatChannels.reset();
-      clearChatSearch();
-      chatTabsController.setActiveTab('all', { focus: false, notify: false });
-      renderChatDmThreads();
-      renderedChatKeys.clear();
-      clearOfflineChatOutbox();
-      clearChatStatus();
-      cancelScheduledChatScroll();
-      chatLogDirty = false;
-      chatLogLiveRegion.runSilentUpdate(() => {
-        chatLog.replaceChildren();
+      resetChatAndRosterState({
+        stopTypingBeforeClearTarget: false,
+        clearWaypoint: true,
+        clearOfflineOutbox: true,
       });
-      clearRenderedChatLines();
-      updateChatEmptyState();
-      renderChatTarget();
-      resetUnread();
-      resetScrolledUpUnread();
-      closeMentionPopover();
-      setEmojiPopoverOpen(false);
-      stopLocalTyping({ send: false });
-      clearAllRemoteTyping();
-      districtMap?.clearWaypoint();
       dismissToastsByScope('room', { restoreFocus: false });
     }
     self = {
@@ -8270,35 +8297,13 @@ export function createHudSession(bridge) {
     if (rosterSoloEmpty) rosterSoloEmpty.hidden = true;
     lastMessage = -Infinity;
     lastEmote = -Infinity;
-    resetUnread();
     backgroundAlerts.reset();
-    resetScrolledUpUnread();
-    closeMentionPopover();
     chatInputComposing = false;
-    setEmojiPopoverOpen(false);
-    stopLocalTyping({ send: false });
-    clearAllRemoteTyping();
-    rosterRows.clear();
     closeVisitorCard({ restoreFocus: false, announce: false });
-    clearRosterSearch();
-    districtMap?.syncVisitors();
-    clearRosterContainers();
     chatInput.value = '';
     chatScope = 'room';
-    chatChannels.reset();
-    clearChatSearch();
-    chatTabsController.setActiveTab('all', { focus: false, notify: false });
-    renderChatDmThreads();
-    clearChatTarget();
-    renderedChatKeys.clear();
-    clearChatStatus();
-    cancelScheduledChatScroll();
-    chatLogDirty = false;
-    chatLogLiveRegion.runSilentUpdate(() => {
-      chatLog.replaceChildren();
-    });
-    clearRenderedChatLines();
-    updateChatEmptyState();
+    resetChatAndRosterState({ stopTypingBeforeClearTarget: true });
+    districtMap?.syncVisitors();
     world.clear();
     updateCameraUI();
     updatePhotoUI();

@@ -1971,12 +1971,12 @@ test('createCharacterSystem settles idle visitors, skips rig recomputation on st
   });
 });
 
-test('batched nameplate projection executes 57 uncached NPCs in 1 forced reflow with strict 3-phase ordering and batches locale re-measures', () => {
+test('batched nameplate projection executes 69 uncached NPCs in 1 forced reflow with strict 3-phase ordering and batches locale re-measures', () => {
   withMockDom({ offsetWidth: 140, offsetHeight: 24 }, (dom) => {
     const scene = new Scene();
     const npcSys = createNpcSystem(scene, dom.namesContainer);
     const agents = npcSys.getAgents();
-    assert.equal(agents.length, 57, 'expected 57 NPC agents');
+    assert.equal(agents.length, 69, 'expected 69 NPC agents');
 
     // Place all 57 NPCs stationary within 15m in front of camera
     for (let i = 0; i < agents.length; i++) {
@@ -2040,14 +2040,14 @@ test('batched nameplate projection executes 57 uncached NPCs in 1 forced reflow 
 
     assert.equal(
       agents.filter((a) => !a.label.hidden).length,
-      57,
-      'all 57 NPC labels should be visible',
+      69,
+      'all 69 NPC labels should be visible',
     );
-    assert.equal(dom.getLayoutReads(), 114, '57 uncached NPCs should perform 114 offset reads');
+    assert.equal(dom.getLayoutReads(), 138, '69 uncached NPCs should perform 138 offset reads');
     assert.equal(
       dom.getForcedReflows(),
       1,
-      '57 uncached NPCs must trigger at most 1 forced synchronous layout',
+      '69 uncached NPCs must trigger at most 1 forced synchronous layout',
     );
 
     // Verify strict phase ordering: all hidden writes < all reads < all transform writes
@@ -2068,7 +2068,7 @@ test('batched nameplate projection executes 57 uncached NPCs in 1 forced reflow 
       a.label.offsetWidth = 170;
     }
     npcSys.update(0.2, 0.016, camera, 1280, 720);
-    assert.equal(dom.getLayoutReads(), 114, 'refreshLocale must re-measure all 57 visible NPCs');
+    assert.equal(dom.getLayoutReads(), 138, 'refreshLocale must re-measure all 69 visible NPCs');
     assert.equal(
       dom.getForcedReflows(),
       1,
@@ -2130,7 +2130,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
       flushNameplateFrame();
     }
 
-    const totalVisible = 57 + 24 + 1;
+    const totalVisible = 69 + 24 + 1;
     assert.equal(
       dom.getLayoutReads(),
       totalVisible * 2,
@@ -2139,7 +2139,7 @@ test('beginNameplateFrame shares a single batched read pass across 24 remote pla
     assert.equal(
       dom.getForcedReflows(),
       1,
-      'all 57 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
+      'all 69 NPCs + 24 remote players + local avatar must share 1 forced synchronous layout',
     );
 
     // Chat bubble visibility and transform stay synchronized on the same frame

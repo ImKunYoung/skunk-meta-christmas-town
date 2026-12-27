@@ -939,6 +939,194 @@ export const NPC_EN = {
       alebrije: 'Look right above the skybridge—an Alebrije is gliding across the moonlit bridge!',
     },
   },
+  'npc-plaza-abuelita-musician': {
+    role: 'Plaza Abuelita Guitarist',
+    lines: [
+      'Welcome to Plaza Abuelita, where fountain ripples and guitar chords drift together!',
+      'Take a slow stroll and breathe in the warm Pan de Muerto aroma from the bakery.',
+      'Sit by the flower gazebo whenever you want an acoustic serenade in the courtyard.',
+    ],
+    context: {
+      repeat: 'Back by the fountain? Stay for another warm bolero chord in Plaza Abuelita!',
+      district: 'Plaza Abuelita is the coziest outdoor courtyard in the western Lower City.',
+      discovered:
+        'You have uncovered so many corners of town—glad you paused here by the fountain!',
+      alebrije: 'Look up above the bakery dome—an Alebrije is shimmering in the twilight!',
+    },
+  },
+  'npc-plaza-mercado-vendor': {
+    role: 'West Market Plaza Florist',
+    lines: [
+      'Come see our fresh marigold bouquets right out on the Plaza Mercado Oeste deck!',
+      'Mercado Express is right behind me, and the east ramp leads straight up to West Station.',
+      'Golden cempasúchil petals keep this night market glowing from dusk until dawn.',
+    ],
+    context: {
+      repeat: 'Back for another marigold bundle? I saved the brightest blooms just for you!',
+      district:
+        'Plaza Mercado Oeste links the bustling Lower City market avenues to the western cliffs.',
+      discovered: 'Look at your exploration ledger—you have wandered far beyond the main square!',
+      alebrije: 'Even the neon Alebrije circles low over our marigold stalls tonight!',
+    },
+  },
+  'npc-plaza-super-musician': {
+    role: 'Supermarket Plaza Accordionist',
+    lines: [
+      '♪ Pause after shopping and enjoy a lively accordion waltz in Plaza Supermercado!',
+      'Rest on the courtyard benches and watch the lantern lights stretch toward Casa del Consejo.',
+      'Every grocery basket feels lighter when an accordion melody bounces across the plaza.',
+    ],
+    context: {
+      repeat: 'Ready for a second dance? My accordion never runs out of festive tunes!',
+      district:
+        'Plaza Supermercado opens right off the East Lower City spine with plenty of room to stroll.',
+      discovered:
+        'What a seasoned traveler! Have you climbed the east hillside stairs behind the plaza yet?',
+      alebrije: 'An Alebrije just swept across the supermarket arches in time with my waltz!',
+    },
+  },
+  'npc-plaza-consejo-guide': {
+    role: 'Council Plaza Trumpeter',
+    lines: [
+      '♪ Ta-da! Welcome to the fountain garden outside Casa del Consejo with a trumpet fanfare!',
+      'Relax in the flower gazebos out here before heading north toward Estación Central.',
+      'My brass notes echo off the council façade and invite everyone into the courtyard.',
+    ],
+    context: {
+      repeat: 'Back for another brass salute? The council fountain garden is always open!',
+      district:
+        'Plaza del Consejo frames the grand conference hall with glowing aqua fountains and gazebos.',
+      discovered:
+        'You have charted so many landmarks—the city council would be proud of your journey!',
+      alebrije: 'Look overhead—an Alebrije is answering my trumpet call above the council roof!',
+    },
+  },
+  'npc-hill-w-south-t2': {
+    role: 'South West Hills Violinist',
+    lines: [
+      '♪ You climbed the West Hills switchback stairs! Look how the Lower City sparkles below.',
+      'Take a seat on the overlook bench beside me and let the violin serenade carry you.',
+      'Every single terrace house up here has an open door waiting for curious visitors.',
+    ],
+    context: {
+      repeat:
+        'Climbed back up for another violin piece? The breeze on Terrace 2 is lovely tonight!',
+      district:
+        'West Hills Terrace 2 offers a peaceful perch right above the southern lantern causeways.',
+      discovered:
+        'An explorer who actually climbs the hills! Your journal must be full of hidden gems.',
+      alebrije: 'Watch the valley—an Alebrije is gliding right past our hillside terrace!',
+    },
+  },
+  'npc-hill-w-mid-t3': {
+    role: 'West Mid-Hill Lantern Keeper',
+    lines: [
+      'I tend the terrace lanterns on the outer West Hills so they shine all night long.',
+      'From this overlook bench you can spot Plaza Abuelita and the winding western alleys below.',
+      'Climbing halfway up the hill rewards you with cool night air and quiet lantern light.',
+    ],
+    context: {
+      repeat: 'Checking on the hillside lanterns with me again? Every wick is burning bright!',
+      district:
+        'Outer West Hills Terrace 3 overlooks the winding alleys leading to the western cafés.',
+      discovered: 'Few travelers venture this far west and high—you have a true explorer’s spirit!',
+      alebrije: 'An Alebrije just drifted by our lantern rail, glowing brighter than any lamp!',
+    },
+  },
+  'npc-hill-w-central-t4': {
+    role: 'Central West Hills Resident',
+    lines: [
+      '♪ Wonderful job climbing all the way up here! Every casa on this terrace welcomes guests.',
+      'Sit on the terrace bench, feel the evening breeze, and take in the marigold scent.',
+      'From four tiers above the Lower City, the whole western skyline feels close enough to touch.',
+    ],
+    context: {
+      repeat: 'Returning to our fourth-tier terrace? Make yourself right at home on the bench!',
+      district:
+        'Central West Hills Terrace 4 looks straight out toward the Lantern Quarter and Cenote.',
+      discovered:
+        'You have discovered so many city spots—thank you for visiting our quiet hillside block!',
+      alebrije: 'Look out over the railing—an Alebrije is soaring level with our terrace!',
+    },
+  },
+  'npc-hill-w-upper-t6': {
+    role: 'West Upper Terrace Guitarist',
+    lines: [
+      '♪ Welcome to the sixth-tier crown of West Hills! This is one of the town’s best-kept vistas.',
+      'Rest on the summit overlook bench and enjoy my guitar beneath the gliding Alebrijes.',
+      'Every switchback step was worth it for this sweeping panorama of Coco Town.',
+    ],
+    context: {
+      repeat: 'Climbed all six tiers again for an encore? You truly love the high skyline!',
+      district:
+        'West Hills Terrace 6 crowns the western hillside with a breathtaking 360-degree glow.',
+      discovered: 'Only the most dedicated explorers reach the top hillside terraces—bravo, amigo!',
+      alebrije: 'An Alebrije just soared right past our summit guitar stage!',
+    },
+  },
+  'npc-hill-e-south-t3': {
+    role: 'South East Hills Maracas Player',
+    lines: [
+      'You followed the maracas rhythm all the way up the East Hills switchback stairs!',
+      'Look down from here—Plaza Supermercado and Estación Central shimmer like jewels.',
+      'Shake along for a moment, then rest on the overlook bench to catch your breath.',
+    ],
+    context: {
+      repeat: 'Back for another hillside rhythm session? The maracas sound crisp up here!',
+      district:
+        'South East Hills Terrace 3 overlooks the eastern market plaza and grand trolley viaduct.',
+      discovered:
+        'You have been everywhere in town—and now the East Hills are part of your story too!',
+      alebrije: 'Look toward the east viaduct—an Alebrije is dancing in rhythm with my maracas!',
+    },
+  },
+  'npc-hill-e-central-t4': {
+    role: 'Central East Hills Accordionist',
+    lines: [
+      '♪ Enjoy an accordion serenade drifting from the fourth tier of Central East Hills!',
+      'Great climb up the switchbacks—take a breather on the overlook bench beside the railing.',
+      'When the night is clear, you can hear the trolley bells ringing from Estación Central below.',
+    ],
+    context: {
+      repeat: 'Returned to Terrace 4 for another waltz? Let the skyline be our dance floor!',
+      district:
+        'Central East Hills Terrace 4 rises right between the Lantern Quarter and East Station.',
+      discovered:
+        'Your exploration journal is glowing with landmarks—even the high eastern terraces!',
+      alebrije: 'An Alebrije is circling just above our accordion terrace in neon splendor!',
+    },
+  },
+  'npc-hill-e-north-t5': {
+    role: 'North East Hills Lantern Stroller',
+    lines: [
+      'Very few visitors climb all the way to the outer fifth tier of East Hills!',
+      'From this terrace bench, Fiesta Plaza and Sala Mirador sparkle across the northern horizon.',
+      'Carry a quiet moment of lantern light with you before heading back down the stairs.',
+    ],
+    context: {
+      repeat: 'Back on the quiet fifth tier? The northern skyline looks even brighter tonight!',
+      district:
+        'Outer East Hills Terrace 5 is a tranquil overlook facing the northern cliffs and fiesta stage.',
+      discovered:
+        'You have uncovered nearly every secret path—finding this outer terrace proves it!',
+      alebrije: 'Watch the northern sky—an Alebrije is gliding right past our lantern perch!',
+    },
+  },
+  'npc-hill-e-upper-t6': {
+    role: 'East Upper Terrace Trumpeter',
+    lines: [
+      '♪ A triumphant trumpet fanfare for reaching the sixth-tier summit of East Hills!',
+      'Sit on the summit bench and gaze out across every glowing rooftop and the Milky Way.',
+      'From this lofty terrace, you can hear the whole Land of the Dead celebrating below.',
+    ],
+    context: {
+      repeat: 'Back at the East Hills peak? Allow me another fanfare for a tireless climber!',
+      district:
+        'East Hills Terrace 6 stands high above the northern avenues with a full city panorama.',
+      discovered: 'You have conquered the plazas and the highest hillside terraces—what a legend!',
+      alebrije: 'Look right beside the peak—an Alebrije is saluting our summit fanfare!',
+    },
+  },
 };
 
 export const EVENT_EN = {
@@ -1242,6 +1430,42 @@ export const EVENT_EN = {
     title: 'Mirador de las Estrellas',
     detail: 'You have reached the highest summit in the city—celebrate beneath the Milky Way!',
   },
+  'evt-plaza-mercado-oeste': {
+    title: 'Plaza Mercado Oeste Fiesta',
+    detail: 'Warm golden lanterns and marigold petals rise across the West Market Plaza!',
+  },
+  'evt-plaza-supermercado': {
+    title: 'Plaza Supermercado Serenade',
+    detail: 'Lively accordion chords and festive confetti swirl across the supermarket courtyard!',
+  },
+  'evt-plaza-consejo': {
+    title: 'Plaza del Consejo Fountain Glow',
+    detail: 'Aqua and golden lanterns ascend side by side above the council garden fountain!',
+  },
+  'evt-hill-west-mid': {
+    title: 'West Hills Lantern Terrace',
+    detail: 'Golden sky lanterns drift upward from the mid-tier West Hills overlook!',
+  },
+  'evt-hill-west-central': {
+    title: 'Central West Hills Terrace',
+    detail: 'A swirling breeze of marigold petals sweeps across the fourth-tier West Hills deck!',
+  },
+  'evt-hill-west-upper': {
+    title: 'West Hills Summit Overlook',
+    detail: 'Neon Alebrije light cascades over the sixth-tier crown of West Hills!',
+  },
+  'evt-hill-east-south': {
+    title: 'South East Hills Terrace',
+    detail: 'Warm festive sparks illuminate the Lower City below from East Hills Terrace 3!',
+  },
+  'evt-hill-east-central': {
+    title: 'Central East Hills Terrace',
+    detail: 'Accordion and guitar harmonies echo across the fourth-tier East Hills overlook!',
+  },
+  'evt-hill-east-upper': {
+    title: 'East Hills Summit Overlook',
+    detail: 'Starlight finale fireworks burst above the highest East Hills terrace!',
+  },
 };
 
 // Korean event title overrides for the 4 events that had English-only titles in district.json
@@ -1391,6 +1615,46 @@ export const SPOT_EN = {
     name: 'Mirador de las Estrellas',
     subtitle: 'Starlight Summit Overlook · City Panorama & Cable Car Terminal',
     action: 'Launch Grand Starlight Fireworks Finale',
+  },
+  'spot-plaza-abuelita-fountain': {
+    name: 'Plaza Abuelita Fountain',
+    subtitle: 'Outdoor Courtyard Fountain · Bakery & Flower Gazebos',
+    action: 'Make a Wish at Plaza Abuelita Fountain',
+  },
+  'spot-plaza-mercado-oeste': {
+    name: 'Plaza Mercado Oeste Courtyard',
+    subtitle: 'West Market Night Courtyard · Marigold Stalls',
+    action: 'Join the West Market Courtyard Rhythm',
+  },
+  'spot-plaza-supermercado': {
+    name: 'Plaza Supermercado Courtyard',
+    subtitle: 'Cempasúchil Plaza Courtyard · Accordion Stroll',
+    action: 'Pause in the Supermarket Courtyard',
+  },
+  'spot-plaza-consejo-fountain': {
+    name: 'Plaza del Consejo Fountain',
+    subtitle: 'Council Garden Fountain · Aqua Lantern Courtyard',
+    action: 'Release Lanterns Over Council Fountain',
+  },
+  'spot-west-hills-south-overlook': {
+    name: 'West Hills South Overlook',
+    subtitle: 'Lower West Terrace Overlook · Violin Perch',
+    action: 'Admire the Lower City from West Hills',
+  },
+  'spot-west-hills-summit-terrace': {
+    name: 'West Hills Summit Terrace',
+    subtitle: 'High West Skyline Shrine · 6th-Tier Overlook',
+    action: 'Light a Summit Lantern on West Hills',
+  },
+  'spot-east-hills-central-overlook': {
+    name: 'East Hills Central Overlook',
+    subtitle: 'Mid-Tier East Terrace Stage · Accordion Overlook',
+    action: 'Enjoy the East Hills Terrace Serenade',
+  },
+  'spot-east-hills-summit-terrace': {
+    name: 'East Hills Summit Terrace',
+    subtitle: 'High East Skyline Shrine · 6th-Tier Panorama',
+    action: 'Celebrate at the East Hills Summit',
   },
 };
 

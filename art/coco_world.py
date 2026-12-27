@@ -508,6 +508,23 @@ def hillside(mesh, inst_col, archetypes, x, y, span, tiers):
                     tier=None if top else 'terrace',
                 )
         lantern(mesh, x0 + 0.12, y - 1.9, z + 1.16, 'aqua' if level % 2 else 'amber', 0.62)
+        overlook_bench = HILLSIDE_OVERLOOK_BENCHES.get((x, y, level))
+        if overlook_bench is not None:
+            bench_id, bench_name = overlook_bench
+            place_bench(inst_col, mesh.layout, archetypes, bench_id, bench_name,
+                        x0 + 1.2, y - 1.9, z, angle=pi / 2)
+
+
+HILLSIDE_OVERLOOK_BENCHES = {
+    (-39, 45, 1): ('hill-w-south-t2-bench', 'West Hills South Terrace Bench'),
+    (-115, 84, 2): ('hill-w-mid-t3-bench', 'West Hills Lantern Terrace Bench'),
+    (-39, 162, 3): ('hill-w-central-t4-bench', 'West Hills Central Terrace Bench'),
+    (-39, 201, 5): ('hill-w-upper-t6-bench', 'West Hills Summit Overlook Bench'),
+    (39, 45, 2): ('hill-e-south-t3-bench', 'East Hills South Terrace Bench'),
+    (39, 162, 3): ('hill-e-central-t4-bench', 'East Hills Central Terrace Bench'),
+    (77, 201, 4): ('hill-e-north-t5-bench', 'East Hills North Terrace Bench'),
+    (39, 240, 5): ('hill-e-upper-t6-bench', 'East Hills Summit Overlook Bench'),
+}
 
 
 def street_decks(mesh, rectangles, openings):
@@ -1867,9 +1884,67 @@ def populate_npcs_and_path_events(layout):
         ('evt-starlight-summit', 'Mirador de las Estrellas · 별빛 정상의 기적',
          '환상의 나라 최고봉에 오르셨습니다! 은하수 아래 별빛 축제가 펼쳐집니다!',
          0.0, 474.0, 18.9, 9.0, 'concert_finale', [293.66, 369.99, 440.0, 587.33, 739.99]),
+        # Outdoor Lower City Plazas & Hillside Overlook Terrace Events
+        ('evt-plaza-mercado-oeste', 'Plaza Mercado Oeste · 서쪽 시장 광장 축제',
+         '서쪽 야시장 광장 위로 따뜻한 황금 풍등과 꽃잎이 피어오릅니다!',
+         -152.0, 149.0, LOWER_CITY, 7.5, 'lanterns', [261.63, 329.63, 392.0, 523.25]),
+        ('evt-plaza-supermercado', 'Plaza Supermercado · 슈퍼마켓 광장 연주회',
+         '경쾌한 아코디언 선율과 함께 슈퍼마켓 앞 광장에 색종이 꽃가루가 흩날립니다!',
+         82.0, 48.0, LOWER_CITY, 7.5, 'confetti_swirl', [293.66, 369.99, 440.0]),
+        ('evt-plaza-consejo', 'Plaza del Consejo · 대회의실 분수 광장',
+         '대회의실 분수대 위로 청록빛과 황금빛 등불이 나란히 떠오릅니다!',
+         154.0, 47.0, LOWER_CITY, 7.5, 'shrine_lanterns', [329.63, 415.30, 493.88, 659.25]),
+        ('evt-hill-west-mid', 'Terrazas del Oeste · 서쪽 중턱 등불 테라스',
+         '서쪽 외곽 언덕 중턱 테라스에서 황금 풍등이 밤하늘로 날아오릅니다!',
+         -109.5, 82.0, 7.2, 6.5, 'lanterns', [293.66, 369.99, 440.0]),
+        ('evt-hill-west-central', 'Mirador Oeste Central · 서쪽 중앙 언덕 테라스',
+         '서쪽 중앙 언덕 4층 테라스 위로 마리골드 꽃잎 바람이 감싸 돕니다!',
+         -33.5, 160.0, 12.6, 6.5, 'petal_whirl', [349.23, 440.0, 523.25]),
+        ('evt-hill-west-upper', 'Cumbre del Oeste · 서쪽 정상 언덕 전망대',
+         '서쪽 언덕 꼭대기 6층 테라스 위로 네온 알레브리헤의 빛이 쏟아집니다!',
+         -31.0, 199.0, 23.4, 6.5, 'alebrije_swoop', [392.0, 493.88, 587.33, 783.99]),
+        ('evt-hill-east-south', 'Terrazas del Este · 동쪽 남부 언덕 테라스',
+         '동쪽 남부 언덕 3층 테라스에서 따뜻한 불꽃이 아래 도시를 비춥니다!',
+         44.5, 43.0, 7.2, 6.5, 'firework_warm', [261.63, 329.63, 392.0]),
+        ('evt-hill-east-central', 'Mirador Este Central · 동쪽 중앙 언덕 테라스',
+         '동쪽 중앙 언덕 4층 테라스에 아코디언과 기타 화음이 울려 퍼집니다!',
+         44.5, 160.0, 12.6, 6.5, 'guitar_serenade', [329.63, 415.30, 493.88]),
+        ('evt-hill-east-upper', 'Cumbre del Este · 동쪽 정상 언덕 전망대',
+         '동쪽 언덕 최고층 테라스에서 별빛과 함께 축제 피날레 불꽃이 터집니다!',
+         47.0, 238.0, 23.4, 6.5, 'concert_finale', [293.66, 369.99, 440.0, 587.33]),
     ]
     for rec in core_events:
         layout.add_event(*rec)
+
+    # Outdoor Lower City Plaza & Hillside Overlook Interactive Spots
+    outdoor_spots = [
+        ('spot-plaza-abuelita-fountain', 'Plaza Abuelita Fountain',
+         '할머니 광장 야외 분수대 · Outdoor Courtyard Fountain',
+         -149.0, 100.2, LOWER_CITY, 2.8, 'rest', 'Make a Wish at Plaza Abuelita Fountain', False, 'firework_warm'),
+        ('spot-plaza-mercado-oeste', 'Plaza Mercado Oeste Courtyard',
+         '서쪽 시장 광장 마당 · West Market Night Courtyard',
+         -152.0, 149.0, LOWER_CITY, 2.8, 'concert', 'Join the West Market Courtyard Rhythm', False, 'lanterns'),
+        ('spot-plaza-supermercado', 'Plaza Supermercado Courtyard',
+         '슈퍼마켓 광장 휴식터 · Cempasúchil Plaza Courtyard',
+         82.0, 48.0, LOWER_CITY, 2.8, 'rest', 'Pause in the Supermarket Courtyard', False, 'petal_whirl'),
+        ('spot-plaza-consejo-fountain', 'Plaza del Consejo Fountain',
+         '대회의실 광장 분수대 · Council Garden Fountain',
+         154.0, 46.8, LOWER_CITY, 2.8, 'shrine', 'Release Lanterns Over Council Fountain', False, 'shrine_lanterns'),
+        ('spot-west-hills-south-overlook', 'West Hills South Overlook',
+         '서쪽 남부 언덕 전망대 · Lower West Terrace Overlook',
+         -34.0, 43.0, 1.8, 2.4, 'rest', 'Admire the Lower City from West Hills', False, 'lanterns'),
+        ('spot-west-hills-summit-terrace', 'West Hills Summit Terrace',
+         '서쪽 언덕 정상 테라스 · High West Skyline Shrine',
+         -31.0, 199.0, 23.4, 2.4, 'shrine', 'Light a Summit Lantern on West Hills', False, 'alebrije_swoop'),
+        ('spot-east-hills-central-overlook', 'East Hills Central Overlook',
+         '동쪽 중앙 언덕 전망대 · Mid-Tier East Terrace Stage',
+         44.5, 160.0, 12.6, 2.4, 'concert', 'Enjoy the East Hills Terrace Serenade', False, 'guitar_serenade'),
+        ('spot-east-hills-summit-terrace', 'East Hills Summit Terrace',
+         '동쪽 언덕 정상 테라스 · High East Skyline Shrine',
+         47.0, 238.0, 23.4, 2.4, 'shrine', 'Celebrate at the East Hills Summit', False, 'concert_finale'),
+    ]
+    for rec in outdoor_spots:
+        layout.add_spot(*rec)
 
     # ------------------------------------------------------------------
     # 3. LIVELY COCO SKELETON NPCS (60 characters with rich musical instruments & sounds!)
@@ -2070,6 +2145,55 @@ def populate_npcs_and_path_events(layout):
         ('npc-balcony-musician', 'Mateo el Trovador', '하늘다리 세레나데 악사', '#e056fd', 'sombrero', 'guitar',
          [(-4.0, 56.5, 9.0), (4.0, 56.5, 9.0)], 9.0,
          ['등불 거리 위 새로 이어진 하늘다리에서 마리골드 다리를 바라보며 연주하고 있어요!'], 0.9, 'guitar'),
+        # Outdoor Lower City Plaza & Hillside Overlook Terrace NPCs
+        ('npc-plaza-abuelita-musician', 'Don Mateo', '할머니 광장 기타리스트', '#e67e22', 'sombrero', 'guitar',
+         [(-155.5, 99.5, LOWER_CITY), (-155.5, 106.5, LOWER_CITY), (-145.5, 106.5, LOWER_CITY), (-145.5, 99.5, LOWER_CITY)], LOWER_CITY,
+         ['분수대 물소리와 기타 선율이 어우러진 할머니 광장에 잘 오셨어요!',
+          '빵집에서 풍기는 판 데 무에르토 향기를 맡으며 천천히 걸어보세요.'], 1.15, 'guitar'),
+        ('npc-plaza-mercado-vendor', 'Doña Marisol', '서쪽 시장 광장 꽃상인', '#f39c12', 'crown', 'marigold',
+         [(-163.0, 148.0, LOWER_CITY), (-141.0, 148.0, LOWER_CITY), (-141.0, 152.0, LOWER_CITY), (-163.0, 152.0, LOWER_CITY)], LOWER_CITY,
+         ['서쪽 야시장 광장의 신선한 마리골드 꽃다발 구경하고 가세요!',
+          '바로 앞 Mercado Express와 동쪽 트램 램프로 어디든 이어진답니다.'], 1.2, 'maracas'),
+        ('npc-plaza-super-musician', 'Trovador Diego', '슈퍼마켓 광장 아코디언 악사', '#16a085', 'fedora', 'accordion',
+         [(66.0, 48.0, LOWER_CITY), (96.0, 48.0, LOWER_CITY), (96.0, 52.0, LOWER_CITY), (66.0, 52.0, LOWER_CITY)], LOWER_CITY,
+         ['♪ 장을 보고 나오시는 길에 흥겨운 아코디언 왈츠 한 곡 듣고 가세요!',
+          '슈퍼마켓 광장 벤치에 앉아 동쪽 대회의실로 이어지는 골목 불빛을 감상해 보세요.'], 1.15, 'accordion'),
+        ('npc-plaza-consejo-guide', 'Maestro Esteban', '대회의실 광장 트럼펫 악사', '#5f27cd', 'sombrero', 'trumpet',
+         [(144.0, 46.5, LOWER_CITY), (164.0, 46.5, LOWER_CITY), (164.0, 54.5, LOWER_CITY), (144.0, 54.5, LOWER_CITY)], LOWER_CITY,
+         ['♪ 빠밤! Casa del Consejo 앞 분수 정원에서 팡파르로 환영합니다!',
+          '회의실 안팎의 꽃 정자 벤치에서 쉬었다가 북쪽 역으로 올라가 보세요.'], 1.2, 'trumpet'),
+        ('npc-hill-w-south-t2', 'Luciana', '서쪽 남부 언덕 바이올리니스트', '#e84393', 'crown', 'violin',
+         [(-36.2, 43.0, 1.8), (-29.5, 43.0, 1.8)], 1.8,
+         ['♪ 서쪽 언덕 계단을 오르셨군요! 테라스에서 내려다보는 아래 도시 불빛이 근사하죠?',
+          '옆 전망 벤치에 잠시 앉아 바이올린 선율과 함께 쉬어가세요.'], 1.0, 'violin'),
+        ('npc-hill-w-mid-t3', 'Rafael', '서쪽 중턱 언덕 등불지기', '#2980b9', 'fedora', 'lantern',
+         [(-112.2, 82.0, 7.2), (-105.5, 82.0, 7.2)], 7.2,
+         ['서쪽 외곽 언덕 테라스의 등불이 밤새 꺼지지 않도록 돌보고 있어요.',
+          '이 층 테라스 벤치에서는 할머니 광장과 서쪽 골목들이 한눈에 보인답니다!'], 1.05, 'lantern'),
+        ('npc-hill-w-central-t4', 'Doña Beatriz', '서쪽 중앙 언덕 주민', '#f368e0', 'crown', 'marigold',
+         [(-36.2, 160.0, 12.6), (-29.5, 160.0, 12.6)], 12.6,
+         ['♪ 이 높이까지 걸어 올라오시다니 대단해요! 여기 집들은 모두 문이 열려 있답니다.',
+          '테라스 끝 벤치에서 바람을 쐬며 마리골드 향기를 느껴보세요.'], 0.95, 'singer'),
+        ('npc-hill-w-upper-t6', 'Don Aurelio', '서쪽 정상 테라스 기타리스트', '#c0392b', 'sombrero', 'guitar',
+         [(-31.6, 199.0, 23.4), (-29.2, 199.0, 23.4)], 23.4,
+         ['♪ 서쪽 언덕 꼭대기 6층 테라스에 오신 걸 환영해요! 여기가 숨겨진 야경 명소랍니다.',
+          '정상 벤치에 앉아 하늘을 가르는 알레브리헤와 기타 소리를 즐겨보세요.'], 0.9, 'guitar'),
+        ('npc-hill-e-south-t3', 'Señora Carmen', '동쪽 남부 언덕 마라카스 악사', '#ff9f43', 'crown', 'maracas',
+         [(41.8, 43.0, 7.2), (48.5, 43.0, 7.2)], 7.2,
+         ['동쪽 언덕 계단에서 들리는 마라카스 리듬 따라 잘 올라오셨어요!',
+          '여기서 내려다보면 슈퍼마켓 광장과 중앙역 지붕이 보석처럼 반짝여요.'], 1.05, 'maracas'),
+        ('npc-hill-e-central-t4', 'Maestro Joaquín', '동쪽 중앙 언덕 아코디언 악사', '#00b894', 'fedora', 'accordion',
+         [(41.8, 160.0, 12.6), (48.5, 160.0, 12.6)], 12.6,
+         ['♪ 동쪽 중앙 언덕 4층 테라스에 울려 퍼지는 아코디언 세레나데입니다!',
+          '계단을 오르느라 수고하셨어요—전망 벤치에서 잠시 숨을 고르세요.'], 1.0, 'accordion'),
+        ('npc-hill-e-north-t5', 'Sofía de la Colina', '동쪽 북부 언덕 등불 산책객', '#6c5ce7', 'tophat', 'lantern',
+         [(84.4, 199.0, 18.0), (86.8, 199.0, 18.0)], 18.0,
+         ['동쪽 외곽 5층 테라스까지 찾아오신 분은 정말 드물어요!',
+          '여기서 북쪽 피에스타 광장과 스카이 회의실 불빛이 파노라마처럼 펼쳐져요.'], 0.9, 'lantern'),
+        ('npc-hill-e-upper-t6', 'Cantante Valeria', '동쪽 정상 테라스 트럼펫 악사', '#ff4757', 'sombrero', 'trumpet',
+         [(46.4, 238.0, 23.4), (48.8, 238.0, 23.4)], 23.4,
+         ['♪ 동쪽 언덕 최고층 6층 테라스 정복을 축하하는 트럼펫 팡파르입니다!',
+          '정상 전망 벤치에 앉아 코코 타운의 모든 지붕과 은하수를 감상해 보세요.'], 0.9, 'trumpet'),
     ]
 
     for rec in npc_defs:

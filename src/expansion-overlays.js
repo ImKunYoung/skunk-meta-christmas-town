@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { benches as districtBenches } from '../shared/navigation.js';
 
 const DEFAULT_ACCENT = 0xffc845;
 const DEFAULT_SECONDARY = 0x45fff4;
@@ -295,6 +296,110 @@ export function buildExpansionOverlays(
       entries.length = 0;
       drawCalls = 0;
       totalInstances = 0;
+    },
+  };
+}
+
+const RUNTIME_BENCH_PARTS = [
+  // Seat, plush wine cushion, carved backrest, and gold crest (local -Z faces forward)
+  [0, 0.46, 0, 1.95, 0.08, 0.56, 0x4b2a1e],
+  [0, 0.52, -0.02, 1.74, 0.05, 0.46, 0x7b2242],
+  [0, 0.84, 0.24, 1.95, 0.48, 0.08, 0x4b2a1e],
+  [0, 1.09, 0.24, 2.02, 0.06, 0.1, 0xe8b954],
+  // Wrought-iron legs
+  [-0.86, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [0, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [0.86, 0.23, -0.2, 0.08, 0.46, 0.09, 0x262936],
+  [-0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  [0, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  [0.86, 0.46, 0.22, 0.08, 0.92, 0.09, 0x262936],
+  // Bronze armrests
+  [-0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45],
+  [0.95, 0.65, 0.02, 0.08, 0.07, 0.56, 0xb07c45],
+  // Side lantern post, glowing amber glass, and bronze cap
+  [-1.12, 0.42, 0.1, 0.12, 0.84, 0.12, 0x262936],
+  [-1.12, 0.92, 0.1, 0.18, 0.26, 0.18, 0xffbe55],
+  [-1.12, 1.09, 0.1, 0.24, 0.08, 0.24, 0xb07c45],
+];
+
+function buildRuntimeBenchGeometry() {
+  const partCount = RUNTIME_BENCH_PARTS.length;
+  const vertsPerBox = 24;
+  const indicesPerBox = 36;
+  const positions = new Float32Array(partCount * vertsPerBox * 3);
+  const normals = new Float32Array(partCount * vertsPerBox * 3);
+  const colors = new Float32Array(partCount * vertsPerBox * 3);
+  const indices = new Uint16Array(partCount * indicesPerBox);
+  const color = new THREE.Color();
+
+  for (let p = 0; p < partCount; p++) {
+    const [cx, cy, cz, sx, sy, sz, hex] = RUNTIME_BENCH_PARTS[p];
+    const box = new THREE.BoxGeometry(sx, sy, sz);
+    const posAttr = box.attributes.position;
+    const normAttr = box.attributes.normal;
+    const idxAttr = box.index;
+    const vOff = p * vertsPerBox;
+    color.setHex(hex);
+    for (let v = 0; v < vertsPerBox; v++) {
+      const dst = (vOff + v) * 3;
+      positions[dst] = posAttr.getX(v) + cx;
+      positions[dst + 1] = posAttr.getY(v) + cy;
+      positions[dst + 2] = posAttr.getZ(v) + cz;
+      normals[dst] = normAttr.getX(v);
+      normals[dst + 1] = normAttr.getY(v);
+      normals[dst + 2] = normAttr.getZ(v);
+      colors[dst] = color.r;
+      colors[dst + 1] = color.g;
+      colors[dst + 2] = color.b;
+    }
+    const iOff = p * indicesPerBox;
+    for (let i = 0; i < indicesPerBox; i++) {
+      indices[iOff + i] = idxAttr.getX(i) + vOff;
+    }
+    box.dispose();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function createRuntimeBenches(scene, defs = districtBenches) {
+  const runtimeDefs = (defs ?? []).filter((b) => b?.runtime);
+  if (runtimeDefs.length === 0) return null;
+  const geo = buildRuntimeBenchGeometry();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.62,
+    metalness: 0.14,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, runtimeDefs.length);
+  mesh.name = 'runtime-hillside-benches';
+  mesh.frustumCulled = false;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < runtimeDefs.length; i++) {
+    const b = runtimeDefs[i];
+    dummy.position.set(b.x, b.floor, -b.north);
+    dummy.rotation.set(0, -(b.yaw ?? 0), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  scene.add(mesh);
+  return {
+    mesh,
+    count: runtimeDefs.length,
+    dispose() {
+      scene.remove(mesh);
+      geo.dispose();
+      mat.dispose();
     },
   };
 }

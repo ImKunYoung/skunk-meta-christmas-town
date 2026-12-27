@@ -1797,6 +1797,7 @@ export function createWorld(canvas, names, initialGraphics) {
         const reg = m.createExpansionOverlayRegistry();
         for (const [k, b] of customOverlayBuilders) reg.register(k, b);
         expansionOverlays = m.buildExpansionOverlays(scene, overlayDefs, reg);
+        m.createRuntimeBenches(scene);
         return expansionOverlays;
       }),
     { fallback: null },

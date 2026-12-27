@@ -14,13 +14,13 @@ const { createNpcSystem } = await import('../src/npcs.js');
 const { localizeNpc } = await import('../src/i18n.js');
 const { createLocalPathfinder } = await import('../src/pathfinding.js');
 
-test('createNpcSystem batches all 57 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
+test('createNpcSystem batches all 69 NPCs into <= 27 InstancedMeshes with 0 uninstanced Meshes', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer);
 
-    assert.equal(sys.count, 57, 'expected 57 NPCs');
-    assert.equal(sys.getAgents().length, 57);
+    assert.equal(sys.count, 69, 'expected 69 NPCs');
+    assert.equal(sys.getAgents().length, 69);
     assert.ok(
       sys.getAgents().every((agent) => agent.label.getAttribute('aria-hidden') === 'true'),
       'expected every decorative span.npc-tag to set aria-hidden="true"',
@@ -160,8 +160,8 @@ test('coat instanceColor stays synchronized with packed active instances across 
     camera.updateMatrixWorld();
     sys.update(0.1, 1 / 60, camera, 800, 800);
 
-    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 114
-    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 57 * 2);
+    // Every NPC has 2 arm sleeves in the box coat bucket, so locate the bucket with capacity === 138
+    const sleeveBucket = colorBatches.find((im) => im.instanceColor.count === 69 * 2);
     assert.ok(sleeveBucket && sleeveBucket.count >= 2, 'expected active arm sleeves for npcA');
 
     // Find if npcA's color is present in active slots
@@ -474,7 +474,7 @@ test('arrival deferral: when isIndexed() is false, update() performs zero nav qu
   });
 });
 
-test('indexed NPCs snap all 57 starts to standable floors, update stationary musician sparks, and route all 82 moving segments cleanly', () => {
+test('indexed NPCs snap all 69 starts to standable floors, update stationary musician sparks, and route all 114 moving segments cleanly', () => {
   withMockDom(({ namesContainer }) => {
     // Ensure the district spatial index is built so isIndexed() returns true.
     assert.notEqual(floorAt(0, 74, 0.9), undefined);
@@ -520,9 +520,9 @@ test('indexed NPCs snap all 57 starts to standable floors, update stationary mus
     const plannedFindPathCalls = findPathCalls;
     assert.ok(plannedFindPathCalls > 0, 'expected blocked segments to invoke findPath');
 
-    // All 57 NPCs must stand on valid surfaces where canStand returns true
+    // All 69 NPCs must stand on valid surfaces where canStand returns true
     const agents = sys.getAgents();
-    assert.equal(agents.length, 57);
+    assert.equal(agents.length, 69);
     for (const a of agents) {
       assert.equal(
         canStand(a.x, a.north, a.floor),
@@ -547,9 +547,9 @@ test('indexed NPCs snap all 57 starts to standable floors, update stationary mus
       );
     }
 
-    // Every resolved polyline edge across all 33 moving NPCs (82 segments) must pass moveFloor
+    // Every resolved polyline edge across all 45 moving NPCs (114 segments) must pass moveFloor
     const movingAgents = agents.filter((a) => a.isMoving);
-    assert.equal(movingAgents.length, 33, 'expected 33 moving NPCs');
+    assert.equal(movingAgents.length, 45, 'expected 45 moving NPCs');
     let totalSegments = 0;
     for (const a of movingAgents) {
       assert.ok(Array.isArray(a.segPolylines), `expected cached segPolylines on ${a.def.id}`);
@@ -570,7 +570,7 @@ test('indexed NPCs snap all 57 starts to standable floors, update stationary mus
         }
       }
     }
-    assert.equal(totalSegments, 82, 'expected 82 moving NPC segments');
+    assert.equal(totalSegments, 114, 'expected 114 moving NPC segments');
 
     // Verify long bridge route resolved with obstacle-free multi-point polyline
     const bridgeNpc = movingAgents.find((a) => a.def.id === 'npc-panteon-bridge');
@@ -843,7 +843,7 @@ test('SLOT_HEAD rotates skull/face/hat pieces independently during talkTimer whi
   });
 });
 
-test('all 7 co-located musician pairs within 12m start with synchronized stride phases and stay in phase across update() ticks', () => {
+test('all 8 co-located musician pairs within 12m start with synchronized stride phases and stay in phase across update() ticks', () => {
   withMockDom(({ namesContainer }) => {
     const scene = new THREE.Scene();
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
@@ -861,11 +861,11 @@ test('all 7 co-located musician pairs within 12m start with synchronized stride 
     }
     assert.equal(
       pairs.length,
-      7,
-      `expected 7 co-located musician pairs within 12m, got ${pairs.length}`,
+      8,
+      `expected 8 co-located musician pairs within 12m, got ${pairs.length}`,
     );
 
-    // All 7 pairs start with synchronized stride phases and shared rhythmTempo
+    // All 8 pairs start with synchronized stride phases and shared rhythmTempo
     for (const [a, b] of pairs) {
       assert.ok(a.rhythmTempo > 0 && a.rhythmTempo === b.rhythmTempo);
       assert.equal(
@@ -1123,23 +1123,23 @@ test('createNpcSystem.setDensity scales musicSparks drawRange and toggles visibi
     const sys = createNpcSystem(scene, namesContainer, { isIndexed: () => false });
     const { musicSparks } = sys;
     const total = musicSparks.geometry.attributes.position.count;
-    assert.equal(total, 100);
+    assert.equal(total, 140);
 
-    assert.equal(sys.setDensity(0.5), 50);
+    assert.equal(sys.setDensity(0.5), 70);
     assert.equal(musicSparks.geometry.drawRange.start, 0);
-    assert.equal(musicSparks.geometry.drawRange.count, 50);
+    assert.equal(musicSparks.geometry.drawRange.count, 70);
     assert.equal(musicSparks.visible, true);
 
-    assert.equal(sys.setDensity(0.25), 25);
-    assert.equal(musicSparks.geometry.drawRange.count, 25);
+    assert.equal(sys.setDensity(0.25), 35);
+    assert.equal(musicSparks.geometry.drawRange.count, 35);
     assert.equal(musicSparks.visible, true);
 
     assert.equal(sys.setDensity(0), 0);
     assert.equal(musicSparks.geometry.drawRange.count, 0);
     assert.equal(musicSparks.visible, false);
 
-    assert.equal(sys.setDensity(1), 100);
-    assert.equal(musicSparks.geometry.drawRange.count, 100);
+    assert.equal(sys.setDensity(1), 140);
+    assert.equal(musicSparks.geometry.drawRange.count, 140);
     assert.equal(musicSparks.visible, true);
   });
 });
