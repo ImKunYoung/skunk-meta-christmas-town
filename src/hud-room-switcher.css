@@ -217,6 +217,20 @@
   flex: 1 1 auto;
   max-width: 100%;
 }
+.hud-room-host-moderation > .hud-room-gather-btn {
+  flex: 1 0 100%;
+  border-color: #f6ba7080;
+  background: #2f1e46f0;
+  color: #ffebc7;
+}
+.hud-room-host-moderation > .hud-room-gather-btn:hover:not(:disabled) {
+  border-color: #ffcf8f;
+  background: #3d2859;
+}
+.hud-room-secondary-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
 .room-custom-privacy {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

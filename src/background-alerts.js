@@ -22,12 +22,14 @@ export function createBackgroundAlertController({
   getBaseTitle = () => '',
   t = (key) => key,
   onReplayRing = () => {},
+  onReplayGather = () => {},
   onLocateVisitor = () => {},
   onOpenChat = () => {},
 } = {}) {
   let backgroundChatCount = 0;
   let backgroundRingCount = 0;
   let pendingMissedRing = null;
+  let pendingMissedGather = null;
   let desktopAlertsPreferred = parseSavedDesktopAlerts(readStorage(storageKey));
   let permissionRequestInFlight = false;
   let lastStatusKind = null;
@@ -161,6 +163,43 @@ export function createBackgroundAlertController({
     return true;
   }
 
+  function recordBackgroundGather({
+    hostId = '',
+    hostName = '',
+    spotId = null,
+    rawArea = '',
+    area = '',
+    x,
+    north,
+    floor,
+    quietMode = false,
+    status = 'active',
+    isBlocked = false,
+  } = {}) {
+    const doNotDisturb = Boolean(quietMode) || status === 'busy';
+    if (!doc?.hidden || doNotDisturb || isBlocked) return false;
+    backgroundRingCount += 1;
+    const missed = { hostId, hostName, spotId, rawArea, x, north, floor };
+    pendingMissedGather = missed;
+    syncDocumentTitle();
+
+    const senderKey = hostId || hostName || 'unknown';
+    const title = t('gather.inviteTitle', { name: hostName });
+    const body = area ? t('gather.inviteDetail', { area }) : t('gather.inviteDetailFallback');
+    dispatchNotification({
+      title,
+      body,
+      tag: `coco-gather-${senderKey}`,
+      onClick: () => {
+        pendingMissedGather = null;
+        backgroundRingCount = 0;
+        syncDocumentTitle();
+        onReplayGather(missed);
+      },
+    });
+    return true;
+  }
+
   function handleVisibilityChange({
     hidden = Boolean(doc?.hidden),
     chatOpen = false,
@@ -168,22 +207,29 @@ export function createBackgroundAlertController({
     status = 'active',
     isBlocked = () => false,
   } = {}) {
-    if (hidden) return { replayedRing: false };
+    if (hidden) return { replayedRing: false, replayedGather: false };
     closeActiveNotifications();
     const missed = pendingMissedRing;
     pendingMissedRing = null;
+    const missedGather = pendingMissedGather;
+    pendingMissedGather = null;
     let replayedRing = false;
+    let replayedGather = false;
     const doNotDisturb = Boolean(quietMode) || status === 'busy';
     if (missed && !doNotDisturb && !(missed.fromId && isBlocked(missed.fromId))) {
       onReplayRing(missed);
       replayedRing = true;
+    }
+    if (missedGather && !doNotDisturb && !(missedGather.hostId && isBlocked(missedGather.hostId))) {
+      onReplayGather(missedGather);
+      replayedGather = true;
     }
     backgroundRingCount = 0;
     if (chatOpen) {
       backgroundChatCount = 0;
     }
     syncDocumentTitle();
-    return { replayedRing };
+    return { replayedRing, replayedGather };
   }
 
   function clearChatUnread({ hidden = Boolean(doc?.hidden) } = {}) {
@@ -195,6 +241,7 @@ export function createBackgroundAlertController({
 
   function clearPendingMissedRing() {
     pendingMissedRing = null;
+    pendingMissedGather = null;
   }
 
   function getUiState() {
@@ -314,6 +361,7 @@ export function createBackgroundAlertController({
     backgroundChatCount = 0;
     backgroundRingCount = 0;
     pendingMissedRing = null;
+    pendingMissedGather = null;
     closeActiveNotifications();
     syncDocumentTitle();
   }
@@ -325,6 +373,7 @@ export function createBackgroundAlertController({
     syncDocumentTitle,
     recordBackgroundChat,
     recordBackgroundRing,
+    recordBackgroundGather,
     handleVisibilityChange,
     clearChatUnread,
     clearPendingMissedRing,

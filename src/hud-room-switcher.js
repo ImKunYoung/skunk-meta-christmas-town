@@ -24,11 +24,15 @@ export function createHudRoomSwitcherController({
   onPromoteSocket = null,
   onFetchRoomOccupancy = null,
   onUpdateRoomSettings = null,
+  onGatherAll = null,
   onMuteAll = null,
   onLowerAllHands = null,
   onShowToast = null,
   onAnnounce = null,
   announcer = null,
+  now = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
   getState,
 }) {
   const byIdEl = (id) => switcherEl?.querySelector(`#${id}`) ?? null;
@@ -64,6 +68,8 @@ export function createHudRoomSwitcherController({
     hostControlsEl.insertAdjacentHTML('beforeend', HOST_MODERATION_CONTROLS_HTML);
   }
   const hostModerationLabelEl = byIdEl('hud-room-host-moderation-label');
+  const gatherAllEl = byIdEl('hud-room-gather-all');
+  const gatherStatusEl = byIdEl('hud-room-gather-status');
   const muteAllEl = byIdEl('hud-room-mute-all');
   const lowerAllHandsEl = byIdEl('hud-room-lower-all-hands');
   if (
@@ -85,6 +91,66 @@ export function createHudRoomSwitcherController({
   let passcodePromptOpener = null;
   let pendingHostPasscodeAction = null;
   let switchTokenSeq = 0;
+  let gatherCooldownUntil = 0;
+  let gatherCooldownTimer = null;
+
+  function clearGatherCooldownTimer() {
+    if (gatherCooldownTimer !== null) {
+      clearTimeoutFn(gatherCooldownTimer);
+      gatherCooldownTimer = null;
+    }
+  }
+
+  function syncGatherCooldownUI() {
+    clearGatherCooldownTimer();
+    const remainingMs = Math.max(0, gatherCooldownUntil - now());
+    if (remainingMs > 0) {
+      const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
+      if (gatherAllEl) {
+        if (!gatherAllEl.disabled) {
+          restoreFocusBeforeDisable(gatherAllEl, {
+            doc: getDoc(),
+            candidates: [muteAllEl, lowerAllHandsEl, unlistedToggleEl, summaryEl],
+          });
+        }
+        gatherAllEl.disabled = true;
+      }
+      if (gatherStatusEl) {
+        gatherStatusEl.textContent = t('room.hostGatherCooldown', { seconds });
+        gatherStatusEl.hidden = false;
+      }
+      const delayMs = remainingMs % 1000 || 1000;
+      gatherCooldownTimer = setTimeoutFn(() => {
+        gatherCooldownTimer = null;
+        syncGatherCooldownUI();
+      }, delayMs);
+      gatherCooldownTimer?.unref?.();
+      return;
+    }
+    gatherCooldownUntil = 0;
+    if (gatherAllEl) {
+      gatherAllEl.disabled = false;
+    }
+    if (gatherStatusEl) {
+      gatherStatusEl.hidden = true;
+      gatherStatusEl.textContent = '';
+    }
+  }
+
+  function clearGatherCooldown() {
+    gatherCooldownUntil = 0;
+    syncGatherCooldownUI();
+  }
+
+  function handleGatherCooldown(retryAfterMs) {
+    const ms = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0;
+    if (ms <= 0) {
+      clearGatherCooldown();
+      return;
+    }
+    gatherCooldownUntil = now() + ms;
+    syncGatherCooldownUI();
+  }
 
   function getDoc() {
     return switcherEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
@@ -360,6 +426,7 @@ export function createHudRoomSwitcherController({
   }
 
   function handleRoomSwitched({ roomId, autoOverflowed }) {
+    clearGatherCooldown();
     clearInput();
     clearError();
     render();
@@ -385,6 +452,7 @@ export function createHudRoomSwitcherController({
     hostControlsEl.hidden = !isHostInCustom;
     if (!isHostInCustom) {
       pendingHostPasscodeAction = null;
+      clearGatherCooldown();
       clearHostPasscodeError();
       return;
     }
@@ -456,12 +524,16 @@ export function createHudRoomSwitcherController({
     if (hostModerationLabelEl) {
       hostModerationLabelEl.textContent = t('room.hostModerationLabel');
     }
+    if (gatherAllEl) {
+      gatherAllEl.textContent = t('room.hostGatherAll');
+    }
     if (muteAllEl) {
       muteAllEl.textContent = t('room.hostMuteAll');
     }
     if (lowerAllHandsEl) {
       lowerAllHandsEl.textContent = t('room.hostLowerAllHands');
     }
+    syncGatherCooldownUI();
   }
 
   function renderStatus({ announce = true } = {}) {
@@ -644,6 +716,11 @@ export function createHudRoomSwitcherController({
     onUpdateRoomSettings?.({ locked: !current });
   });
 
+  gatherAllEl?.addEventListener('click', () => {
+    if (gatherCooldownUntil > now()) return;
+    onGatherAll?.();
+  });
+
   muteAllEl?.addEventListener('click', () => {
     onMuteAll?.();
   });
@@ -717,5 +794,7 @@ export function createHudRoomSwitcherController({
     handleRoomSwitched,
     handleRoomSettingsUpdated,
     handleRoomSettingsRejected,
+    handleGatherCooldown,
+    clearGatherCooldown,
   };
 }

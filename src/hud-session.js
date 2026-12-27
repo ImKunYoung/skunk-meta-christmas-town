@@ -1468,6 +1468,7 @@ export function createHudSession(bridge) {
     getBaseTitle: () => t('doc.title'),
     t,
     onReplayRing: (ring) => showRingToast(ring),
+    onReplayGather: (invite) => showGatherInviteToast(invite),
     onLocateVisitor: (id) => locateVisitor(id),
     onOpenChat: () => setChatOpen(true),
   });
@@ -2488,6 +2489,12 @@ export function createHudSession(bridge) {
     socket.send(JSON.stringify({ type: 'mute_all' }));
   }
 
+  function requestHostGatherAll() {
+    if (!isHostInCustomRoom() || socket?.readyState !== WebSocket.OPEN) return;
+    markLocalActivity();
+    socket.send(JSON.stringify({ type: 'gather_all' }));
+  }
+
   function requestHostLowerHand(targetId) {
     if (!isHostInCustomRoom() || !targetId || socket?.readyState !== WebSocket.OPEN) return;
     socket.send(JSON.stringify({ type: 'lower_hand', targetId }));
@@ -2536,6 +2543,7 @@ export function createHudSession(bridge) {
                 socket.send(JSON.stringify({ type: 'room_settings', ...patch }));
               }
             },
+            onGatherAll: requestHostGatherAll,
             onMuteAll: requestHostMuteAll,
             onLowerAllHands: requestHostLowerAllHands,
             onShowToast: showToast,
@@ -7545,6 +7553,77 @@ export function createHudSession(bridge) {
     showRingToast({ fromId, fromName, rawArea });
   }
 
+  function resolveGatherAreaLabel({ spotId = null, rawArea = '' } = {}) {
+    if (spotId) {
+      const spot = spots.find((item) => item.id === spotId) ?? null;
+      if (spot) return localizeSpot(spot).name;
+    }
+    return rawArea ? localizeRegion(rawArea).location : '';
+  }
+
+  function showGatherInviteToast({ hostId = '', hostName = '', spotId = null, rawArea = '' }) {
+    const area = resolveGatherAreaLabel({ spotId, rawArea });
+    const canJoin = Boolean(spotId || hostId);
+    showToast(
+      t('gather.inviteTitle', { name: hostName }),
+      area ? t('gather.inviteDetail', { area }) : t('gather.inviteDetailFallback'),
+      {
+        iconId: 'icon-bell',
+        actionLabel: canJoin ? t('gather.joinAction') : null,
+        actionAriaLabel: canJoin ? t('gather.joinActionAria', { name: hostName }) : null,
+        onAction: canJoin
+          ? () => {
+              if (spotId) {
+                requestTeleport({ targetType: 'spot', spotId });
+              } else if (hostId) {
+                requestTeleport({ targetType: 'player', playerId: hostId });
+              }
+            }
+          : null,
+        durationMs: 12000,
+        key: hostId ? `gather-invite:${hostId}` : 'gather-invite',
+        scope: 'room',
+      },
+    );
+  }
+
+  function handleIncomingGatherInvite(packet) {
+    const doNotDisturb = Boolean(quietMode) || self?.status === 'busy';
+    if (!self || doNotDisturb) return;
+    const hostId = typeof packet.hostId === 'string' ? packet.hostId : '';
+    if (hostId && blockedPeers.has(hostId)) return;
+    const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
+    if (chatAlertsEnabled && !doNotDisturb && !inPhotoMode) {
+      cocoAudio.playRingAlert();
+    }
+    const sender = hostId ? others.get(hostId) : null;
+    const hostName = packet.hostName || sender?.name || '';
+    const spotId = typeof packet.spotId === 'string' && packet.spotId ? packet.spotId : null;
+    const rawArea = sender
+      ? districtOf(sender.x, sender.north, sender.floor)
+      : Number.isFinite(packet.x) && Number.isFinite(packet.north) && Number.isFinite(packet.floor)
+        ? districtOf(packet.x, packet.north, packet.floor)
+        : '';
+    if (document.hidden) {
+      const area = resolveGatherAreaLabel({ spotId, rawArea });
+      backgroundAlerts.recordBackgroundGather({
+        hostId,
+        hostName,
+        spotId,
+        rawArea,
+        area,
+        x: packet.x,
+        north: packet.north,
+        floor: packet.floor,
+        quietMode: doNotDisturb,
+        status: self.status,
+        isBlocked: Boolean(hostId && blockedPeers.has(hostId)),
+      });
+      return;
+    }
+    showGatherInviteToast({ hostId, hostName, spotId, rawArea });
+  }
+
   function setChatOpen(open) {
     const isOpen = Boolean(open);
     hud.dataset.chatOpen = String(isOpen);
@@ -9190,6 +9269,54 @@ export function createHudSession(bridge) {
           showToast(t('ring.unavailableTitle'), detail);
           break;
         }
+        case 'gather_invite':
+          handleIncomingGatherInvite(packet);
+          break;
+        case 'gather_sent': {
+          const invited = Number.isFinite(packet.invitedCount)
+            ? Math.max(0, packet.invitedCount)
+            : 0;
+          const skipped = Number.isFinite(packet.skippedCount)
+            ? Math.max(0, packet.skippedCount)
+            : 0;
+          const cooldownMs = Number.isFinite(packet.cooldownMs) ? packet.cooldownMs : 30_000;
+          hudRoomController?.handleGatherCooldown?.(cooldownMs);
+          let detail;
+          if (invited === 0) {
+            detail = t('gather.sentNoneDetail');
+          } else if (skipped > 0) {
+            detail =
+              invited === 1
+                ? t('gather.sentDetailWithSkippedOne', { skipped })
+                : t('gather.sentDetailWithSkipped', { invited, skipped });
+          } else {
+            detail =
+              invited === 1 ? t('gather.sentDetailOne') : t('gather.sentDetail', { invited });
+          }
+          showToast(t('gather.sentTitle'), detail, { key: 'gather-sent', scope: 'room' });
+          announcer.announcePolite(`${t('gather.sentTitle')}. ${detail}`, {
+            dedupeKey: 'gather-sent',
+            forceRepeat: true,
+          });
+          break;
+        }
+        case 'gather_rejected': {
+          if (packet.reason === 'cooldown') {
+            const retryAfterMs = Number.isFinite(packet.retryAfterMs) ? packet.retryAfterMs : 1000;
+            const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+            hudRoomController?.handleGatherCooldown?.(retryAfterMs);
+            showToast(t('gather.cooldownTitle'), t('gather.cooldownDetail', { seconds }), {
+              key: 'gather-rejected',
+              scope: 'room',
+            });
+          } else {
+            showToast(t('gather.notHostTitle'), t('gather.notHostDetail'), {
+              key: 'gather-rejected',
+              scope: 'room',
+            });
+          }
+          break;
+        }
         case 'block_peer':
           if (typeof packet.targetId === 'string' && typeof packet.blocked === 'boolean') {
             setPeerBlocked(packet.targetId, packet.blocked, { syncServer: false, notify: false });
@@ -9212,6 +9339,7 @@ export function createHudSession(bridge) {
           clearRemotePeerTyping(packet.id);
           dismissToastByKey(`hand-raise:${packet.id}`);
           dismissToastByKey(`ring:${packet.id}`);
+          dismissToastByKey(`gather-invite:${packet.id}`);
           let handledByDmStatus = false;
           if (chatTarget && chatTarget.id === packet.id) {
             const departedName = departed?.name ?? chatTarget.name;
