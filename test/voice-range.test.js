@@ -773,7 +773,11 @@ test('index.html exposes #private-zone-badge without live-region attributes and 
   assert.match(hudSrc, /createVoiceZoneShellController\(/);
   assert.match(hudSrc, /privateZoneHud\.sync\(self/);
   assert.match(hudSrc, /privateZone:\s*privateZoneHud\.getActiveZone\(\)/);
-  assert.match(hudSrc, /onZoneChange:\s*\([^)]*\)\s*=>\s*\{[\s\S]*?syncVoiceRangeHalo\(\);/);
+  assert.match(hudSrc, /function refreshVoiceZoneHud\([\s\S]*?syncVoiceRangeHalo\(\);/);
+  assert.match(
+    hudSrc,
+    /onZoneChange:\s*\([^)]*\)\s*=>\s*\{[\s\S]*?refreshVoiceZoneHud\(\{\s*syncDucking:\s*true\s*\}\);/,
+  );
 
   const photoModeCss = readFileSync(new URL('../src/photo-mode.css', import.meta.url), 'utf8');
   assert.match(photoModeCss, /body\.photo-mode\s+\.private-zone-badge/);
@@ -1527,10 +1531,11 @@ test('spotlight presenter sees distant speakers as out-of-range inbound while co
   controller.sync(movingSelf);
   assert.deepEqual(chatCounts, [2, 0]);
 
-  // Verify src/hud-session.js calls renderChatTarget() inside onSpotlightZoneChange even when roster is closed.
+  // Verify src/hud-session.js refreshes chat target and voice halo via refreshVoiceZoneHud() inside onSpotlightZoneChange.
   const hudSrc = readFileSync(new URL('../src/hud-session.js', import.meta.url), 'utf8');
   assert.match(
     hudSrc,
-    /onSpotlightZoneChange:\s*\(\)\s*=>\s*\{\s*renderChatTarget\(\);[\s\S]*?syncVoiceRangeHalo\(\);/,
+    /function refreshVoiceZoneHud\([\s\S]*?renderChatTarget\(\);[\s\S]*?syncVoiceRangeHalo\(\);/,
   );
+  assert.match(hudSrc, /onSpotlightZoneChange:\s*\(\)\s*=>\s*\{\s*refreshVoiceZoneHud\(\);/);
 });

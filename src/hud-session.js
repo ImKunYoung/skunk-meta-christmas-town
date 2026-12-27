@@ -1136,31 +1136,28 @@ export function createHudSession(bridge) {
       if (nextZone) {
         void ensureMeetingRuntime();
       }
-      renderChatTarget();
-      if (micState === 'on' || micState === 'standby') {
-        renderMicStatus({ announce: false });
-      }
-      syncVoiceRangeHalo();
-      if (presenceCard?.open) {
-        refreshRosterAreas();
-      } else if (self && activeSpeakerHud.needsRangeSync()) {
-        activeSpeakerHud.sync();
-      }
-      syncMusicDucking();
+      refreshVoiceZoneHud({ syncDucking: true });
     },
     onSpotlightZoneChange: () => {
-      renderChatTarget();
-      if (micState === 'on' || micState === 'standby') {
-        renderMicStatus({ announce: false });
-      }
-      syncVoiceRangeHalo();
-      if (presenceCard?.open) {
-        refreshRosterAreas();
-      } else if (self && activeSpeakerHud.needsRangeSync()) {
-        activeSpeakerHud.sync();
-      }
+      refreshVoiceZoneHud();
     },
   });
+
+  function refreshVoiceZoneHud({ syncDucking = false } = {}) {
+    renderChatTarget();
+    if (micState === 'on' || micState === 'standby') {
+      renderMicStatus({ announce: false });
+    }
+    syncVoiceRangeHalo();
+    if (presenceCard?.open) {
+      refreshRosterAreas();
+    } else if (self && activeSpeakerHud.needsRangeSync()) {
+      activeSpeakerHud.sync();
+    }
+    if (syncDucking) {
+      syncMusicDucking();
+    }
+  }
   privateZoneHud.refreshLocale();
 
   const ensureMeetingSlideReader = createDeferredLoader(() => import('./hud-meeting-reader.js'), {
@@ -3494,20 +3491,20 @@ export function createHudSession(bridge) {
     }
   }
 
-  function triggerMeetingPollAction(spotId, payload) {
+  function sendMeetingActionPacket(type, spotId, payload, allowWhenLocked = false) {
     if (!spotId || !payload?.action) return;
-    if (payload.action !== 'vote' && isMeetingSlideLockedByOther(spotId)) return;
+    if (!allowWhenLocked && isMeetingSlideLockedByOther(spotId)) return;
     if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'meeting_poll', spotId, ...payload }));
+      socket.send(JSON.stringify({ type, spotId, ...payload }));
     }
   }
 
+  function triggerMeetingPollAction(spotId, payload) {
+    sendMeetingActionPacket('meeting_poll', spotId, payload, payload?.action === 'vote');
+  }
+
   function triggerMeetingTimerAction(spotId, payload) {
-    if (!spotId || !payload?.action) return;
-    if (isMeetingSlideLockedByOther(spotId)) return;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'meeting_timer', spotId, ...payload }));
-    }
+    sendMeetingActionPacket('meeting_timer', spotId, payload);
   }
 
   function showMutedSpeechWarning(mode) {

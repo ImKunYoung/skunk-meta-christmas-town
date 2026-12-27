@@ -241,28 +241,34 @@ export function createPrivateZoneHudController({
     timerPendingCompleteKey = null;
   }
 
+  function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
+    toggleEl?.setAttribute('aria-expanded', String(expanded));
+    if (bodyEl) bodyEl.hidden = !expanded;
+  }
+
   function setSlideExpanded(expanded) {
     slideExpanded = Boolean(expanded);
-    if (slideToggleEl) {
-      slideToggleEl.setAttribute('aria-expanded', String(slideExpanded));
+    syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
+  }
+
+  function toggleMeetingAccordionPanel(panel, expanded) {
+    const nextExpanded = Boolean(expanded);
+    const isTimer = panel === 'timer';
+    if (isTimer) timerExpanded = nextExpanded;
+    else pollExpanded = nextExpanded;
+    if (nextExpanded && (isTimer ? pollExpanded : timerExpanded)) {
+      toggleMeetingAccordionPanel(isTimer ? 'poll' : 'timer', false);
     }
-    if (slideBodyEl) {
-      slideBodyEl.hidden = !slideExpanded;
-    }
+    syncDisclosurePanel(
+      isTimer ? timerToggleEl : pollToggleEl,
+      isTimer ? timerBodyEl : pollBodyEl,
+      nextExpanded,
+    );
+    return nextExpanded;
   }
 
   function setTimerExpanded(expanded) {
-    timerExpanded = Boolean(expanded);
-    if (timerExpanded && pollExpanded) {
-      setPollExpanded(false);
-    }
-    if (timerToggleEl) {
-      timerToggleEl.setAttribute('aria-expanded', String(timerExpanded));
-    }
-    if (timerBodyEl) {
-      timerBodyEl.hidden = !timerExpanded;
-    }
-    if (timerExpanded && activeZone) {
+    if (toggleMeetingAccordionPanel('timer', expanded) && activeZone) {
       const timer = getTimer?.(activeZone.id) ?? createIdleMeetingTimer();
       const { isLockedByOther } = getPresenterLockState(activeZone);
       syncTimerActionButtons(
@@ -274,16 +280,7 @@ export function createPrivateZoneHudController({
   }
 
   function setPollExpanded(expanded) {
-    pollExpanded = Boolean(expanded);
-    if (pollExpanded && timerExpanded) {
-      setTimerExpanded(false);
-    }
-    if (pollToggleEl) {
-      pollToggleEl.setAttribute('aria-expanded', String(pollExpanded));
-    }
-    if (pollBodyEl) {
-      pollBodyEl.hidden = !pollExpanded;
-    }
+    toggleMeetingAccordionPanel('poll', expanded);
   }
 
   function syncTimerPresetButtons(isLockedByOther = false) {
@@ -1065,6 +1062,35 @@ export function evaluateMeetingSlideFeedback({
   };
 }
 
+function resolveMeetingSpot(packet, meetingSpots) {
+  if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return null;
+  return meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting') ?? null;
+}
+
+function resolveMeetingActorName(explicitName, actorId, others, self) {
+  return typeof explicitName === 'string' && explicitName.trim()
+    ? explicitName.trim()
+    : others?.get?.(actorId)?.name || self?.name || '';
+}
+
+function dispatchMeetingToast(title, detail, dedupeKey, { showToast, announcer, announcement }) {
+  if (announcer) {
+    showToast?.(title, detail, { announce: false });
+    announcer.announcePolite(announcement ?? detail, { dedupeKey, forceRepeat: true });
+  } else {
+    showToast?.(title, detail);
+  }
+}
+
+function hydrateMeetingMap(targetMap, rawEntries, normalizeEntry) {
+  targetMap.clear();
+  if (!rawEntries || typeof rawEntries !== 'object') return;
+  for (const [spotId, entry] of Object.entries(rawEntries)) {
+    const normalized = normalizeEntry(entry);
+    if (normalized) targetMap.set(spotId, normalized);
+  }
+}
+
 export function applyMeetingSlidePacket(
   packet,
   {
@@ -1082,8 +1108,7 @@ export function applyMeetingSlidePacket(
   } = {},
 ) {
   if (!packet || !Number.isInteger(packet.slideIndex)) return false;
-  if (typeof packet.spotId !== 'string' || !packet.spotId) return false;
-  const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+  const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   const slide = world?.setMeetingSlide?.(spot.id, packet.slideIndex);
   if (slide) {
@@ -1101,10 +1126,12 @@ export function applyMeetingSlidePacket(
     world?.celebrate?.('meeting_slide', spot.x, spot.north, spot.floor);
   }
   if (shouldShowToast && slide) {
-    const presenter =
-      typeof packet.presenterName === 'string' && packet.presenterName.trim()
-        ? packet.presenterName.trim()
-        : others?.get?.(packet.presenterId)?.name || self?.name || '';
+    const presenter = resolveMeetingActorName(
+      packet.presenterName,
+      packet.presenterId,
+      others,
+      self,
+    );
     const toastTitle = translate('toast.meetingTitle');
     const toastDetail = translate('toast.meetingSyncedDetail', {
       presenter,
@@ -1112,15 +1139,14 @@ export function applyMeetingSlidePacket(
       total: slide.total,
       title: slide.title,
     });
-    if (announcer) {
-      showToast?.(toastTitle, toastDetail, { announce: false });
-      announcer.announcePolite(formatMeetingSlideAnnouncement(slide, { presenter, t: translate }), {
-        dedupeKey: MEETING_SLIDE_ANNOUNCE_KEY,
-        forceRepeat: true,
-      });
-    } else {
-      showToast?.(toastTitle, toastDetail);
-    }
+    const announcement = announcer
+      ? formatMeetingSlideAnnouncement(slide, { presenter, t: translate })
+      : undefined;
+    dispatchMeetingToast(toastTitle, toastDetail, MEETING_SLIDE_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+      announcement,
+    });
   }
   return true;
 }
@@ -1138,8 +1164,7 @@ export function applyMeetingPresenterPacket(
     t: translate = t,
   } = {},
 ) {
-  if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return false;
-  const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+  const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   const lock = normalizeMeetingPresenter(packet);
   if (meetingPresenters) {
@@ -1190,12 +1215,12 @@ export function applyMeetingPollPacket(
     t: translate = t,
   } = {},
 ) {
-  if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return false;
+  if (!packet) return false;
   const action = packet.action;
   if (action !== 'create' && action !== 'vote' && action !== 'close' && action !== 'clear') {
     return false;
   }
-  const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+  const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   const poll = action === 'clear' ? null : normalizeMeetingPoll(packet.poll);
   if (action !== 'clear' && !poll) return false;
@@ -1217,26 +1242,17 @@ export function applyMeetingPollPacket(
     quietMode,
   });
   if (shouldShowToast) {
-    const actorName =
-      typeof packet.actorName === 'string' && packet.actorName.trim()
-        ? packet.actorName.trim()
-        : others?.get?.(packet.actorId)?.name || self?.name || '';
+    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
     const detail =
       action === 'create'
         ? translate('meeting.pollCreatedToast', { name: actorName, question: poll.question })
         : action === 'close'
           ? translate('meeting.pollClosedToast', { name: actorName })
           : translate('meeting.pollClearedToast', { name: actorName });
-    const toastTitle = translate('meeting.pollLabel');
-    if (announcer) {
-      showToast?.(toastTitle, detail, { announce: false });
-      announcer.announcePolite(detail, {
-        dedupeKey: MEETING_POLL_ANNOUNCE_KEY,
-        forceRepeat: true,
-      });
-    } else {
-      showToast?.(toastTitle, detail);
-    }
+    dispatchMeetingToast(translate('meeting.pollLabel'), detail, MEETING_POLL_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+    });
   }
   return true;
 }
@@ -1257,10 +1273,10 @@ export function applyMeetingTimerPacket(
     t: translate = t,
   } = {},
 ) {
-  if (!packet || typeof packet.spotId !== 'string' || !packet.spotId) return false;
+  if (!packet) return false;
   const action = packet.action;
   if (action !== 'start' && action !== 'pause' && action !== 'reset') return false;
-  const spot = meetingSpots.find((s) => s.id === packet.spotId && s.kind === 'meeting');
+  const spot = resolveMeetingSpot(packet, meetingSpots);
   if (!spot) return false;
   if (!packet.timer || typeof packet.timer !== 'object') return false;
 
@@ -1280,10 +1296,7 @@ export function applyMeetingTimerPacket(
     quietMode,
   });
   if (shouldShowToast) {
-    const actorName =
-      typeof packet.actorName === 'string' && packet.actorName.trim()
-        ? packet.actorName.trim()
-        : others?.get?.(packet.actorId)?.name || self?.name || '';
+    const actorName = resolveMeetingActorName(packet.actorName, packet.actorId, others, self);
     const clock = formatMeetingTimerClock(computeMeetingTimerRemainingMs(normalized, localNow));
     const detail =
       action === 'start'
@@ -1291,16 +1304,10 @@ export function applyMeetingTimerPacket(
         : action === 'pause'
           ? translate('meeting.timerPausedToast', { name: actorName, clock })
           : translate('meeting.timerResetToast', { name: actorName });
-    const toastTitle = translate('meeting.timerLabel');
-    if (announcer) {
-      showToast?.(toastTitle, detail, { announce: false });
-      announcer.announcePolite(detail, {
-        dedupeKey: MEETING_TIMER_ANNOUNCE_KEY,
-        forceRepeat: true,
-      });
-    } else {
-      showToast?.(toastTitle, detail);
-    }
+    dispatchMeetingToast(translate('meeting.timerLabel'), detail, MEETING_TIMER_ANNOUNCE_KEY, {
+      showToast,
+      announcer,
+    });
   }
   return true;
 }
@@ -1358,33 +1365,17 @@ export function createPrivateMeetingRuntime({
   }
 
   function hydratePresenters(rawPresenters) {
-    meetingPresenters.clear();
-    if (!rawPresenters || typeof rawPresenters !== 'object') return;
-    for (const [spotId, entry] of Object.entries(rawPresenters)) {
-      const normalized = normalizeMeetingPresenter(entry);
-      if (normalized) {
-        meetingPresenters.set(spotId, normalized);
-      }
-    }
+    hydrateMeetingMap(meetingPresenters, rawPresenters, normalizeMeetingPresenter);
   }
 
   function hydratePolls(rawPolls) {
-    meetingPolls.clear();
-    if (!rawPolls || typeof rawPolls !== 'object') return;
-    for (const [spotId, entry] of Object.entries(rawPolls)) {
-      const normalized = normalizeMeetingPoll(entry);
-      if (normalized) {
-        meetingPolls.set(spotId, normalized);
-      }
-    }
+    hydrateMeetingMap(meetingPolls, rawPolls, normalizeMeetingPoll);
   }
 
   function hydrateTimers(rawTimers, serverNow = null, localNow = nowFn()) {
-    meetingTimers.clear();
-    if (!rawTimers || typeof rawTimers !== 'object') return;
-    for (const [spotId, entry] of Object.entries(rawTimers)) {
-      meetingTimers.set(spotId, normalizeMeetingTimer(entry, { serverNow, localNow }));
-    }
+    hydrateMeetingMap(meetingTimers, rawTimers, (entry) =>
+      normalizeMeetingTimer(entry, { serverNow, localNow }),
+    );
   }
 
   const slideReaderEl = mountSlideReader ? mountSlideReader(hudStack) : null;
