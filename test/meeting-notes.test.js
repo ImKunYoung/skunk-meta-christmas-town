@@ -525,7 +525,7 @@ test('createPrivateMeetingRuntime handles notes accordion, presenter lock, debou
   // Toggle Notes panel open -> closes Timer/Poll if open.
   byId.get('meeting-notes-toggle').click();
   assert.equal(byId.get('meeting-notes-body').hidden, false);
-  assert.equal(byId.get('meeting-notes-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(byId.get('meeting-notes-toggle').getAttribute('aria-selected'), 'true');
   byId.get('meeting-timer-toggle').click();
   assert.equal(byId.get('meeting-notes-body').hidden, true);
   assert.equal(byId.get('meeting-timer-body').hidden, false);

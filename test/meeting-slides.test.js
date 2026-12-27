@@ -570,14 +570,14 @@ test('createPrivateZoneHudController syncs #meeting-slide-reader across enter, t
 
   // Starts hidden and collapsed.
   assert.equal(dom.readerEl.hidden, true);
-  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.toggleEl.getAttribute('aria-selected'), 'false');
   assert.equal(dom.bodyEl.hidden, true);
 
   // Entering meeting-consejo reveals and populates transcript while staying collapsed by default.
   controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
   assert.equal(dom.readerEl.hidden, false);
   assert.equal(dom.readerEl.dataset.spotId, 'meeting-consejo');
-  assert.equal(dom.counterEl.textContent, 'SLIDE 1 / 4');
+  assert.equal(dom.counterEl.textContent, '1 / 4');
   assert.equal(dom.summaryTitleEl.textContent, 'CITY OVERVIEW');
   assert.equal(dom.titleEl.textContent, 'CITY OVERVIEW');
   assert.equal(dom.subtitleEl.textContent, 'Land of the Dead Masterplan');
@@ -588,9 +588,9 @@ test('createPrivateZoneHudController syncs #meeting-slide-reader across enter, t
   assert.equal(dom.footerEl.textContent, 'SLIDE 1 / 4');
   assert.equal(dom.bodyEl.hidden, true);
 
-  // Expanding disclosure exposes body and updates aria-expanded.
+  // Expanding tab exposes body and updates aria-selected.
   assert.equal(controller.toggleSlideExpanded(), true);
-  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'true');
+  assert.equal(dom.toggleEl.getAttribute('aria-selected'), 'true');
   assert.equal(dom.bodyEl.hidden, false);
 
   // Updating another room's slide does not overwrite the active room's transcript.
@@ -608,7 +608,7 @@ test('createPrivateZoneHudController syncs #meeting-slide-reader across enter, t
     footer: 'SLIDE 2 / 4',
   });
   assert.equal(dom.titleEl.textContent, 'TRANVÍA OPERATIONS');
-  assert.equal(dom.counterEl.textContent, 'SLIDE 2 / 4');
+  assert.equal(dom.counterEl.textContent, '2 / 4');
   assert.deepEqual(
     dom.bulletsEl.children.map((li) => li.textContent),
     ['Trolley Loop', 'Cable Car 1'],
@@ -636,7 +636,7 @@ test('createPrivateZoneHudController syncs #meeting-slide-reader across enter, t
   controller.sync({ x: 0, north: 74, floor: 0.9 });
   assert.equal(dom.readerEl.hidden, true);
   assert.equal(dom.bodyEl.hidden, true);
-  assert.equal(dom.toggleEl.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.toggleEl.getAttribute('aria-selected'), 'false');
   assert.equal(dom.titleEl.textContent, '');
   assert.equal(dom.bulletsEl.children.length, 0);
 
@@ -837,11 +837,13 @@ test('hud-shell.js exposes #meeting-slide-reader region with disclosure and slid
   assert.match(readerTag[0], /\brole="region"/);
   assert.match(readerTag[0], /\bclass="[^"]*\bplaque\b[^"]*"/);
   assert.match(readerTag[0], /\bhidden\b/);
-  assert.match(hudShell, /id="meeting-slide-toggle"[^>]*aria-expanded="false"/);
-  assert.match(hudShell, /id="meeting-slide-body"[^>]*hidden/);
+  assert.match(hudShell, /id="meeting-drawer-tabs"[^>]*role="tablist"/);
+  assert.match(hudShell, /id="meeting-slide-toggle"[^>]*role="tab"[^>]*aria-selected="false"/);
+  assert.match(hudShell, /id="meeting-slide-body"[^>]*role="tabpanel"[^>]*hidden/);
   assert.match(hudShell, /id="meeting-slide-prev"/);
   assert.match(hudShell, /id="meeting-slide-next"/);
   assert.match(hudShell, /<ul id="meeting-slide-bullets"/);
+  assert.doesNotMatch(hudShell, /class="meeting-slide-presenter-bar/);
 });
 
 test('createPrivateZoneHudController avoids slide DOM writes and preserves <li> node identity on steady-state sync', async () => {
@@ -1061,9 +1063,8 @@ test('hud-shell.js and hud-shell.css make #meeting-slide-body and #hud-stack key
   const slideBodyTag = hudShell.match(/<div\b[^>]*id="meeting-slide-body"[^>]*>/);
   assert.ok(slideBodyTag, 'Expected #meeting-slide-body in src/hud-shell.js');
   assert.match(slideBodyTag[0], /\btabindex="0"/);
-  assert.match(slideBodyTag[0], /\brole="region"/);
-  assert.match(slideBodyTag[0], /\baria-label="Slide transcript"/);
-  assert.match(slideBodyTag[0], /\bdata-i18n-aria-label="meeting\.readerLabel"/);
+  assert.match(slideBodyTag[0], /\brole="tabpanel"/);
+  assert.match(slideBodyTag[0], /\baria-labelledby="meeting-slide-toggle"/);
 
   const hudStackTag = hudShell.match(/<div\b[^>]*id="hud-stack"[^>]*>/);
   assert.ok(hudStackTag, 'Expected #hud-stack in src/hud-shell.js');
@@ -1519,7 +1520,8 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   assert.equal(presenterBadgeEl.hidden, true);
   assert.equal(lockToggleEl.hidden, false);
   assert.equal(lockToggleEl.disabled, false);
-  assert.equal(lockToggleEl.textContent, 'Lock presenter controls');
+  assert.equal(lockToggleEl.textContent, 'Lock');
+  assert.equal(lockToggleEl.getAttribute('aria-label'), 'Lock presenter controls');
   assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'false');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
@@ -1528,14 +1530,15 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   // Syncing presenter for another room is a no-op.
   assert.equal(controller.syncPresenter('meeting-mirador'), false);
 
-  // Locking by self shows self badge, switches toggle to Unlock presenter controls, keeps prev/next enabled, preserves bullet nodes.
+  // Locking by self shows self badge, switches toggle to Unlock, keeps prev/next enabled, preserves bullet nodes.
   presenterMap.set('meeting-consejo', { presenterId: 'self-1', presenterName: 'Luna' });
   assert.equal(controller.syncPresenter('meeting-consejo'), true);
   assert.equal(presenterBadgeEl.hidden, false);
-  assert.equal(presenterBadgeEl.textContent, 'You are presenting');
+  assert.equal(presenterBadgeEl.textContent, 'Presenting');
   assert.equal(presenterBadgeEl.dataset.state, 'self');
   assert.equal(lockToggleEl.hidden, false);
-  assert.equal(lockToggleEl.textContent, 'Unlock presenter controls');
+  assert.equal(lockToggleEl.textContent, 'Unlock');
+  assert.equal(lockToggleEl.getAttribute('aria-label'), 'Unlock presenter controls');
   assert.equal(lockToggleEl.getAttribute('aria-pressed'), 'true');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
@@ -1562,7 +1565,8 @@ test('createPrivateZoneHudController renders presenter badge, lock toggle, disab
   controller.syncPresenter('meeting-consejo');
   assert.equal(presenterBadgeEl.hidden, true);
   assert.equal(lockToggleEl.hidden, false);
-  assert.equal(lockToggleEl.textContent, '발표자 제어 잠금');
+  assert.equal(lockToggleEl.textContent, '잠금');
+  assert.equal(lockToggleEl.getAttribute('aria-label'), '발표자 제어 잠금');
   assert.equal(prevEl.disabled, false);
   assert.equal(nextEl.disabled, false);
 
@@ -1785,4 +1789,212 @@ test('createPrivateZoneHudController moves focus to #meeting-slide-toggle on rem
   assert.equal(readerEl.hidden, true);
   assert.equal(focusWorldCalls, 1);
   assert.equal(doc.activeElement, canvas);
+});
+
+test('meeting tabbed drawer enforces single active panel, collapse-on-reclick, poll auto-expand, and ARIA arrow-key navigation', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { createPrivateMeetingRuntime } = await import('../src/hud-meeting-runtime.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const byId = new Map();
+  const doc = { activeElement: null };
+  function makeNode(id, tag = 'div') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      id,
+      tagName: tag.toUpperCase(),
+      hidden: false,
+      disabled: false,
+      tabIndex: -1,
+      textContent: '',
+      value: '',
+      dataset: {},
+      style: {},
+      children: [],
+      ownerDocument: doc,
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatchEvent(event) {
+        for (const fn of listeners.get(event.type) ?? []) fn(event);
+      },
+      click() {
+        for (const fn of listeners.get('click') ?? []) fn();
+      },
+      focus() {
+        doc.activeElement = node;
+      },
+      contains(target) {
+        return target === node;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      replaceChildren() {},
+    };
+    byId.set(id, node);
+    return node;
+  }
+
+  for (const id of [
+    'meeting-slide-reader',
+    'meeting-slide-toggle',
+    'meeting-slide-body',
+    'meeting-slide-counter',
+    'meeting-slide-title',
+    'meeting-slide-subtitle',
+    'meeting-slide-bullets',
+    'meeting-slide-footer',
+    'meeting-slide-prev',
+    'meeting-slide-next',
+    'meeting-presenter-inline',
+    'meeting-slide-presenter-badge',
+    'meeting-slide-lock-toggle',
+    'meeting-timer-toggle',
+    'meeting-timer-body',
+    'meeting-timer-display',
+    'meeting-timer-status',
+    'meeting-poll-toggle',
+    'meeting-poll-body',
+    'meeting-poll-summary',
+    'meeting-notes-toggle',
+    'meeting-notes-body',
+    'meeting-notes-summary',
+  ]) {
+    makeNode(id, id.endsWith('-toggle') ? 'button' : 'div');
+  }
+
+  setLocale('en');
+  let activeZone = consejo;
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => byId.get('meeting-slide-reader'),
+    getElementById: (id) => byId.get(id) ?? null,
+    getActiveZone: () => activeZone,
+    getSelf: () => ({
+      id: 'self-1',
+      name: 'Luna',
+      x: consejo.x,
+      north: consejo.north,
+      floor: consejo.floor,
+    }),
+    getWorld: () => ({
+      getMeetingSlide: () => ({
+        spotId: 'meeting-consejo',
+        index: 0,
+        total: 4,
+        title: 'CITY OVERVIEW',
+        bullets: ['Item one'],
+        footer: 'SLIDE 1 / 4',
+      }),
+    }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+
+  const slideTab = byId.get('meeting-slide-toggle');
+  const timerTab = byId.get('meeting-timer-toggle');
+  const pollTab = byId.get('meeting-poll-toggle');
+  const notesTab = byId.get('meeting-notes-toggle');
+  const slideBody = byId.get('meeting-slide-body');
+  const timerBody = byId.get('meeting-timer-body');
+  const pollBody = byId.get('meeting-poll-body');
+  const notesBody = byId.get('meeting-notes-body');
+
+  // Initially all panels collapsed; first tab holds roving tabindex="0".
+  assert.equal(slideBody.hidden, true);
+  assert.equal(timerBody.hidden, true);
+  assert.equal(pollBody.hidden, true);
+  assert.equal(notesBody.hidden, true);
+  assert.equal(slideTab.getAttribute('tabindex'), '0');
+  assert.equal(timerTab.getAttribute('tabindex'), '-1');
+
+  // Opening Slides, then Timer collapses Slides.
+  slideTab.click();
+  assert.equal(slideBody.hidden, false);
+  assert.equal(slideTab.getAttribute('aria-selected'), 'true');
+  timerTab.click();
+  assert.equal(slideBody.hidden, true);
+  assert.equal(slideTab.getAttribute('aria-selected'), 'false');
+  assert.equal(timerBody.hidden, false);
+  assert.equal(timerTab.getAttribute('aria-selected'), 'true');
+  assert.equal(timerTab.getAttribute('tabindex'), '0');
+
+  // Clicking active Timer tab again collapses back to minimal bar.
+  timerTab.click();
+  assert.equal(timerBody.hidden, true);
+  assert.equal(timerTab.getAttribute('aria-selected'), 'false');
+  assert.equal(slideTab.getAttribute('tabindex'), '0');
+
+  // ArrowRight from Slides -> Timer, End -> Notes, Home -> Slides, ArrowLeft -> Notes.
+  slideTab.click();
+  let prevented = false;
+  slideTab.dispatchEvent({
+    type: 'keydown',
+    key: 'ArrowRight',
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(timerBody.hidden, false);
+  assert.equal(slideBody.hidden, true);
+  assert.equal(doc.activeElement, timerTab);
+
+  timerTab.dispatchEvent({ type: 'keydown', key: 'End', preventDefault() {} });
+  assert.equal(notesBody.hidden, false);
+  assert.equal(timerBody.hidden, true);
+  assert.equal(doc.activeElement, notesTab);
+
+  notesTab.dispatchEvent({ type: 'keydown', key: 'Home', preventDefault() {} });
+  assert.equal(slideBody.hidden, false);
+  assert.equal(notesBody.hidden, true);
+  assert.equal(doc.activeElement, slideTab);
+
+  slideTab.dispatchEvent({ type: 'keydown', key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(notesBody.hidden, false);
+  assert.equal(slideBody.hidden, true);
+  assert.equal(doc.activeElement, notesTab);
+
+  // Auto-expanding an incoming open poll switches active tab to Poll and collapses Slides/Notes.
+  slideTab.click();
+  assert.equal(slideBody.hidden, false);
+  runtime.applyPacket({
+    type: 'meeting_poll',
+    action: 'create',
+    spotId: 'meeting-consejo',
+    poll: {
+      id: 'poll-99',
+      question: 'Next stop?',
+      options: [
+        { id: 'o0', label: 'Cafe', votes: 1 },
+        { id: 'o1', label: 'Plaza', votes: 0 },
+      ],
+      totalVotes: 1,
+      status: 'open',
+    },
+  });
+  assert.equal(slideBody.hidden, true);
+  assert.equal(pollBody.hidden, false);
+  assert.equal(pollTab.getAttribute('aria-selected'), 'true');
+  assert.equal(byId.get('meeting-poll-summary').hidden, false);
+  assert.equal(byId.get('meeting-poll-summary').textContent, '1');
+
+  activeZone = null;
+  runtime.reset();
 });

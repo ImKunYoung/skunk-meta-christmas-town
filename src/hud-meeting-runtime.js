@@ -25,6 +25,7 @@ import { setFieldErrorState } from './field-error.js';
 import {
   findAdjacentEntry,
   reconcileChildren,
+  resolveTablistNavigationIndex,
   restoreFocusBeforeDisable,
   restoreFocusBeforeHide,
 } from './focus.js';
@@ -192,6 +193,7 @@ export function createPrivateZoneHudController({
   slideSubtitleEl = null,
   slideBulletsEl = null,
   slideFooterEl = null,
+  slidePresenterInlineEl = null,
   slidePresenterBadgeEl = null,
   slideLockToggleEl = null,
   slidePrevEl = null,
@@ -323,8 +325,30 @@ export function createPrivateZoneHudController({
     timerPendingCompleteKey = null;
   }
 
+  function getMeetingTabElements() {
+    return [
+      { id: 'slide', toggleEl: slideToggleEl, bodyEl: slideBodyEl, expanded: slideExpanded },
+      { id: 'timer', toggleEl: timerToggleEl, bodyEl: timerBodyEl, expanded: timerExpanded },
+      { id: 'poll', toggleEl: pollToggleEl, bodyEl: pollBodyEl, expanded: pollExpanded },
+      { id: 'notes', toggleEl: notesToggleEl, bodyEl: notesBodyEl, expanded: notesExpanded },
+    ];
+  }
+
+  function syncTabRovingState() {
+    const tabs = getMeetingTabElements().filter((entry) => entry.toggleEl);
+    if (tabs.length === 0) return;
+    const activeTab = tabs.find((entry) => entry.expanded) ?? tabs[0];
+    for (const entry of tabs) {
+      const isFocusable = entry === activeTab;
+      entry.toggleEl.setAttribute?.('tabindex', isFocusable ? '0' : '-1');
+      if ('tabIndex' in entry.toggleEl) {
+        entry.toggleEl.tabIndex = isFocusable ? 0 : -1;
+      }
+    }
+  }
+
   function syncDisclosurePanel(toggleEl, bodyEl, expanded) {
-    toggleEl?.setAttribute('aria-expanded', String(expanded));
+    toggleEl?.setAttribute?.('aria-selected', String(expanded));
     if (bodyEl) {
       if (!expanded && !bodyEl.hidden) {
         restoreFocusBeforeHide(bodyEl, {
@@ -337,28 +361,43 @@ export function createPrivateZoneHudController({
     }
   }
 
-  function setSlideExpanded(expanded) {
-    slideExpanded = Boolean(expanded);
-    syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
-  }
-
   function toggleMeetingAccordionPanel(panel, expanded) {
     const nextExpanded = Boolean(expanded);
-    if (panel === 'timer') timerExpanded = nextExpanded;
+    if (panel === 'slide') slideExpanded = nextExpanded;
+    else if (panel === 'timer') timerExpanded = nextExpanded;
     else if (panel === 'poll') pollExpanded = nextExpanded;
     else if (panel === 'notes') notesExpanded = nextExpanded;
 
     if (nextExpanded) {
+      if (panel !== 'slide' && slideExpanded) toggleMeetingAccordionPanel('slide', false);
       if (panel !== 'timer' && timerExpanded) toggleMeetingAccordionPanel('timer', false);
       if (panel !== 'poll' && pollExpanded) toggleMeetingAccordionPanel('poll', false);
       if (panel !== 'notes' && notesExpanded) toggleMeetingAccordionPanel('notes', false);
     }
 
     const toggleEl =
-      panel === 'timer' ? timerToggleEl : panel === 'poll' ? pollToggleEl : notesToggleEl;
-    const bodyEl = panel === 'timer' ? timerBodyEl : panel === 'poll' ? pollBodyEl : notesBodyEl;
+      panel === 'slide'
+        ? slideToggleEl
+        : panel === 'timer'
+          ? timerToggleEl
+          : panel === 'poll'
+            ? pollToggleEl
+            : notesToggleEl;
+    const bodyEl =
+      panel === 'slide'
+        ? slideBodyEl
+        : panel === 'timer'
+          ? timerBodyEl
+          : panel === 'poll'
+            ? pollBodyEl
+            : notesBodyEl;
     syncDisclosurePanel(toggleEl, bodyEl, nextExpanded);
+    syncTabRovingState();
     return nextExpanded;
+  }
+
+  function setSlideExpanded(expanded) {
+    toggleMeetingAccordionPanel('slide', expanded);
   }
 
   function setTimerExpanded(expanded) {
@@ -552,6 +591,7 @@ export function createPrivateZoneHudController({
           lastTimerStatusLabel = statusLabel;
         }
         if (timerStatusEl.dataset) timerStatusEl.dataset.state = state;
+        if (timerToggleEl?.dataset) timerToggleEl.dataset.timerState = state;
         lastTimerState = state;
       }
     }
@@ -650,7 +690,11 @@ export function createPrivateZoneHudController({
     if (!zone) {
       setPollExpanded(false);
       pollComposerOpen = false;
-      if (pollSummaryEl) pollSummaryEl.textContent = translate('meeting.pollSummaryNone');
+      if (pollSummaryEl) {
+        pollSummaryEl.hidden = true;
+        pollSummaryEl.textContent = '';
+        if (pollSummaryEl.dataset) delete pollSummaryEl.dataset.state;
+      }
       if (pollActiveEl) {
         if (!pollActiveEl.hidden) {
           restoreFocusBeforeHide(pollActiveEl, {
@@ -687,13 +731,13 @@ export function createPrivateZoneHudController({
 
     if (pollSummaryEl) {
       if (!poll) {
-        pollSummaryEl.textContent = translate('meeting.pollSummaryNone');
+        pollSummaryEl.hidden = true;
+        pollSummaryEl.textContent = '';
+        if (pollSummaryEl.dataset) delete pollSummaryEl.dataset.state;
       } else {
-        const countLabel = formatPollVotes(poll.totalVotes);
-        pollSummaryEl.textContent = translate(
-          poll.status === 'closed' ? 'meeting.pollSummaryClosed' : 'meeting.pollSummaryOpen',
-          { count: countLabel },
-        );
+        pollSummaryEl.hidden = false;
+        pollSummaryEl.textContent = String(poll.totalVotes);
+        if (pollSummaryEl.dataset) pollSummaryEl.dataset.state = poll.status;
       }
     }
 
@@ -1063,6 +1107,7 @@ export function createPrivateZoneHudController({
         notesSummaryEl.textContent = translate('meeting.notesSummaryEmpty');
         if (notesSummaryEl.dataset) notesSummaryEl.dataset.state = 'empty';
       }
+      if (notesToggleEl?.dataset) notesToggleEl.dataset.notesState = 'empty';
       if (notesMetaEl) notesMetaEl.textContent = translate('meeting.notesMetaEmpty');
       if (notesSaveStateEl) {
         notesSaveStateEl.hidden = true;
@@ -1105,6 +1150,9 @@ export function createPrivateZoneHudController({
       if (notesSummaryEl.dataset) {
         notesSummaryEl.dataset.state = hasNotes ? 'present' : 'empty';
       }
+    }
+    if (notesToggleEl?.dataset) {
+      notesToggleEl.dataset.notesState = hasNotes ? 'present' : 'empty';
     }
 
     if (notesMetaEl) {
@@ -1184,6 +1232,9 @@ export function createPrivateZoneHudController({
   function renderSlidePresenter(zone) {
     const slideDoc = resolveDoc(slideLockToggleEl, slidePrevEl, slideNextEl, slideToggleEl);
     if (!zone) {
+      if (slidePresenterInlineEl?.dataset) {
+        slidePresenterInlineEl.dataset.presenterState = 'none';
+      }
       if (slidePresenterBadgeEl) {
         slidePresenterBadgeEl.hidden = true;
         slidePresenterBadgeEl.textContent = '';
@@ -1206,6 +1257,13 @@ export function createPrivateZoneHudController({
       return;
     }
     const { lock, isSelfPresenter, isLockedByOther, canHostUnlock } = getPresenterLockState(zone);
+    if (slidePresenterInlineEl?.dataset) {
+      slidePresenterInlineEl.dataset.presenterState = isSelfPresenter
+        ? 'self'
+        : isLockedByOther
+          ? 'other'
+          : 'none';
+    }
     if (slidePresenterBadgeEl) {
       if (isSelfPresenter) {
         slidePresenterBadgeEl.hidden = false;
@@ -1247,11 +1305,14 @@ export function createPrivateZoneHudController({
         const label = canRelease
           ? translate('meeting.releasePresenter')
           : translate('meeting.claimPresenter');
+        const ariaLabel = canRelease
+          ? translate('meeting.releasePresenterAria')
+          : translate('meeting.claimPresenterAria');
         slideLockToggleEl.hidden = false;
         slideLockToggleEl.disabled = false;
         slideLockToggleEl.textContent = label;
         slideLockToggleEl.setAttribute('aria-pressed', String(canRelease));
-        slideLockToggleEl.setAttribute('aria-label', label);
+        slideLockToggleEl.setAttribute('aria-label', ariaLabel);
       }
     }
     if (slidePrevEl) {
@@ -1319,12 +1380,12 @@ export function createPrivateZoneHudController({
     if (slideReaderEl.dataset) {
       slideReaderEl.dataset.spotId = slide.spotId || zone.id;
     }
-    const fallbackCounter =
+    const compactCounter =
       Number.isInteger(slide.index) && Number.isInteger(slide.total)
         ? `${slide.index + 1} / ${slide.total}`
         : '';
-    const counterText = slide.footer || fallbackCounter;
-    if (slideCounterEl) slideCounterEl.textContent = counterText;
+    const footerText = slide.footer || compactCounter;
+    if (slideCounterEl) slideCounterEl.textContent = compactCounter || footerText;
     if (slideSummaryTitleEl) slideSummaryTitleEl.textContent = slide.title || '';
     if (slideTitleEl) slideTitleEl.textContent = slide.title || '';
     if (slideSubtitleEl) {
@@ -1332,7 +1393,7 @@ export function createPrivateZoneHudController({
       slideSubtitleEl.hidden = !slide.subtitle;
     }
     renderSlideBullets(slide.bullets);
-    if (slideFooterEl) slideFooterEl.textContent = counterText;
+    if (slideFooterEl) slideFooterEl.textContent = footerText;
     renderSlidePresenter(zone);
     return slide;
   }
@@ -1580,6 +1641,9 @@ export function createPrivateZoneHudController({
     if (elements.slideSubtitleEl !== undefined) slideSubtitleEl = elements.slideSubtitleEl;
     if (elements.slideBulletsEl !== undefined) slideBulletsEl = elements.slideBulletsEl;
     if (elements.slideFooterEl !== undefined) slideFooterEl = elements.slideFooterEl;
+    if (elements.slidePresenterInlineEl !== undefined) {
+      slidePresenterInlineEl = elements.slidePresenterInlineEl;
+    }
     if (elements.slidePresenterBadgeEl !== undefined) {
       slidePresenterBadgeEl = elements.slidePresenterBadgeEl;
     }
@@ -1630,10 +1694,11 @@ export function createPrivateZoneHudController({
     if (elements.notesCopyEl !== undefined) notesCopyEl = elements.notesCopyEl;
     if (elements.notesClearEl !== undefined) notesClearEl = elements.notesClearEl;
     resetTimerRenderCache();
-    setSlideExpanded(slideExpanded);
-    setTimerExpanded(timerExpanded);
-    setPollExpanded(pollExpanded);
-    setNotesExpanded(notesExpanded);
+    syncDisclosurePanel(slideToggleEl, slideBodyEl, slideExpanded);
+    syncDisclosurePanel(timerToggleEl, timerBodyEl, timerExpanded);
+    syncDisclosurePanel(pollToggleEl, pollBodyEl, pollExpanded);
+    syncDisclosurePanel(notesToggleEl, notesBodyEl, notesExpanded);
+    syncTabRovingState();
     render(activeZone, activeSpotlightZone);
   }
 
@@ -1647,6 +1712,10 @@ export function createPrivateZoneHudController({
     getActiveSpotlightZone: () => activeSpotlightZone,
     setActiveZone,
     bindMeetingElements,
+    setSlideExpanded,
+    setTimerExpanded,
+    setPollExpanded,
+    setNotesExpanded,
     toggleSlideExpanded,
     toggleTimerExpanded,
     togglePollExpanded,
@@ -2107,6 +2176,7 @@ export function createPrivateMeetingRuntime({
   const slideFooterEl = getElementById('meeting-slide-footer');
   const slidePrevEl = getElementById('meeting-slide-prev');
   const slideNextEl = getElementById('meeting-slide-next');
+  const slidePresenterInlineEl = getElementById('meeting-presenter-inline');
   const slidePresenterBadgeEl = getElementById('meeting-slide-presenter-badge');
   const slideLockToggleEl = getElementById('meeting-slide-lock-toggle');
   const timerToggleEl = getElementById('meeting-timer-toggle');
@@ -2163,6 +2233,7 @@ export function createPrivateMeetingRuntime({
     slideSubtitleEl,
     slideBulletsEl,
     slideFooterEl,
+    slidePresenterInlineEl,
     slidePresenterBadgeEl,
     slideLockToggleEl,
     slidePrevEl,
@@ -2375,6 +2446,24 @@ export function createPrivateMeetingRuntime({
     notesToggleEl?.addEventListener('click', () => {
       controller.toggleNotesExpanded();
     });
+
+    const drawerTabs = [
+      { el: slideToggleEl, open: () => controller.setSlideExpanded(true) },
+      { el: timerToggleEl, open: () => controller.setTimerExpanded(true) },
+      { el: pollToggleEl, open: () => controller.setPollExpanded(true) },
+      { el: notesToggleEl, open: () => controller.setNotesExpanded(true) },
+    ].filter((entry) => entry.el);
+
+    for (let index = 0; index < drawerTabs.length; index += 1) {
+      drawerTabs[index].el.addEventListener?.('keydown', (event) => {
+        const nextIndex = resolveTablistNavigationIndex(event, index, drawerTabs.length);
+        if (nextIndex === -1) return;
+        event.preventDefault?.();
+        const target = drawerTabs[nextIndex];
+        target.open();
+        target.el.focus?.({ preventScroll: true });
+      });
+    }
 
     function commitNotesDraft() {
       cancelNotesAutoSave();
