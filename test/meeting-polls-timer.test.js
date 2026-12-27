@@ -2230,3 +2230,491 @@ test('src/hud-meeting-reader.css upgrades all timer and poll controls to 44px to
     );
   }
 });
+
+function createFocusAwareMeetingDom() {
+  const doc = {
+    body: null,
+    activeElement: null,
+    contains(node) {
+      return Boolean(doc.body?.contains(node));
+    },
+    createElement(tag) {
+      return makeEl(tag);
+    },
+  };
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      type: '',
+      value: '',
+      className: '',
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      dataset: {},
+      style: {},
+      parentNode: null,
+      parentElement: null,
+      childNodes: [],
+      ownerDocument: doc,
+      focusCalls: [],
+      textContent: '',
+      get children() {
+        return el.childNodes;
+      },
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      hasAttribute(name) {
+        return attrs.has(name);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
+      focus(opts) {
+        el.focusCalls.push(opts ?? null);
+        doc.activeElement = el;
+      },
+      contains(node) {
+        if (!node) return false;
+        if (node === el) return true;
+        return el.childNodes.some((child) => child.contains(node));
+      },
+      removeChild(child) {
+        const idx = el.childNodes.indexOf(child);
+        if (idx !== -1) {
+          el.childNodes.splice(idx, 1);
+          child.parentNode = null;
+          child.parentElement = null;
+          if (doc.activeElement && child.contains(doc.activeElement)) {
+            doc.activeElement = doc.body;
+          }
+        }
+        return child;
+      },
+      remove() {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      },
+      insertBefore(node, ref) {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        node.parentNode = el;
+        node.parentElement = el;
+        const refIdx = ref ? el.childNodes.indexOf(ref) : -1;
+        if (refIdx === -1) el.childNodes.push(node);
+        else el.childNodes.splice(refIdx, 0, node);
+        return node;
+      },
+      appendChild(node) {
+        return el.insertBefore(node, null);
+      },
+      replaceChildren(...nodes) {
+        for (const child of Array.from(el.childNodes)) el.removeChild(child);
+        for (const node of nodes) el.insertBefore(node, null);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      click() {
+        if (el.disabled || el.hidden) return;
+        for (const fn of listeners.get('click') ?? []) fn({ target: el });
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ preventDefault() {}, target: el, ...event });
+        }
+      },
+      querySelector(selector) {
+        const match = (node) => {
+          if (selector.startsWith('#')) return node.id === selector.slice(1);
+          if (selector === 'button[data-remove-option]') {
+            return node.tagName === 'BUTTON' && node.dataset.removeOption !== undefined;
+          }
+          if (selector === 'input') return node.tagName === 'INPUT';
+          if (selector === 'label') return node.tagName === 'LABEL';
+          return false;
+        };
+        const visit = (node) => {
+          for (const child of node.childNodes) {
+            if (match(child)) return child;
+            const nested = visit(child);
+            if (nested) return nested;
+          }
+          return null;
+        };
+        return visit(el);
+      },
+      querySelectorAll(selector) {
+        const results = [];
+        const visit = (node) => {
+          for (const child of node.childNodes) {
+            if (
+              selector === '.meeting-poll-option-row' &&
+              child.className.includes('meeting-poll-option-row')
+            ) {
+              results.push(child);
+            } else if (
+              selector === '[data-timer-preset-ms]' &&
+              child.dataset.timerPresetMs !== undefined
+            ) {
+              results.push(child);
+            }
+            visit(child);
+          }
+        };
+        visit(el);
+        return results;
+      },
+    };
+    return el;
+  }
+
+  doc.body = makeEl('body', 'body');
+  doc.activeElement = doc.body;
+  return { doc, makeEl };
+}
+
+test('createPrivateZoneHudController reconciles poll option buttons in place and transfers focus across timer and poll transitions', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { doc, makeEl } = createFocusAwareMeetingDom();
+  const canvas = makeEl('canvas', 'world');
+  const focusWorld = () => canvas.focus({ preventScroll: true });
+
+  const slideReaderEl = makeEl('div', 'meeting-slide-reader');
+  const timerToggleEl = makeEl('button', 'meeting-timer-toggle');
+  const timerBodyEl = makeEl('div', 'meeting-timer-body');
+  const timerDisplayEl = makeEl('span', 'meeting-timer-display');
+  const timerStatusEl = makeEl('span', 'meeting-timer-status');
+  const timerStartEl = makeEl('button', 'meeting-timer-start');
+  const timerPauseEl = makeEl('button', 'meeting-timer-pause');
+  const timerResetEl = makeEl('button', 'meeting-timer-reset');
+  timerBodyEl.appendChild(timerStartEl);
+  timerBodyEl.appendChild(timerPauseEl);
+  timerBodyEl.appendChild(timerResetEl);
+
+  const pollToggleEl = makeEl('button', 'meeting-poll-toggle');
+  const pollBodyEl = makeEl('div', 'meeting-poll-body');
+  const pollSummaryEl = makeEl('span', 'meeting-poll-summary');
+  const pollActiveEl = makeEl('div', 'meeting-poll-active');
+  const pollQuestionEl = makeEl('h3', 'meeting-poll-question');
+  const pollStatusBadgeEl = makeEl('span', 'meeting-poll-status-badge');
+  const pollMetaEl = makeEl('p', 'meeting-poll-meta');
+  const pollOptionsEl = makeEl('div', 'meeting-poll-options');
+  const pollCloseEl = makeEl('button', 'meeting-poll-close');
+  const pollClearEl = makeEl('button', 'meeting-poll-clear');
+  const pollNewEl = makeEl('button', 'meeting-poll-new');
+  pollActiveEl.appendChild(pollQuestionEl);
+  pollActiveEl.appendChild(pollStatusBadgeEl);
+  pollActiveEl.appendChild(pollMetaEl);
+  pollActiveEl.appendChild(pollOptionsEl);
+  pollActiveEl.appendChild(pollCloseEl);
+  pollActiveEl.appendChild(pollNewEl);
+  pollActiveEl.appendChild(pollClearEl);
+
+  const pollFormEl = makeEl('form', 'meeting-poll-form');
+  const pollQuestionInputEl = makeEl('input', 'meeting-poll-question-input');
+  const pollCancelEl = makeEl('button', 'meeting-poll-cancel');
+  const pollSubmitEl = makeEl('button', 'meeting-poll-submit');
+  pollFormEl.appendChild(pollQuestionInputEl);
+  pollFormEl.appendChild(pollCancelEl);
+  pollFormEl.appendChild(pollSubmitEl);
+
+  pollBodyEl.appendChild(pollActiveEl);
+  pollBodyEl.appendChild(pollFormEl);
+
+  slideReaderEl.appendChild(timerToggleEl);
+  slideReaderEl.appendChild(timerBodyEl);
+  slideReaderEl.appendChild(pollToggleEl);
+  slideReaderEl.appendChild(pollBodyEl);
+  doc.body.appendChild(canvas);
+  doc.body.appendChild(slideReaderEl);
+
+  let activePoll = null;
+  let activeTimer = createIdleMeetingTimer();
+  let activePresenter = null;
+  const now = 10_000;
+
+  const controller = createPrivateZoneHudController({
+    slideReaderEl,
+    timerToggleEl,
+    timerBodyEl,
+    timerDisplayEl,
+    timerStatusEl,
+    timerStartEl,
+    timerPauseEl,
+    timerResetEl,
+    pollToggleEl,
+    pollBodyEl,
+    pollSummaryEl,
+    pollActiveEl,
+    pollQuestionEl,
+    pollStatusBadgeEl,
+    pollMetaEl,
+    pollOptionsEl,
+    pollCloseEl,
+    pollClearEl,
+    pollNewEl,
+    pollFormEl,
+    pollQuestionInputEl,
+    pollCancelEl,
+    getSlide: (spotId) => ({
+      spotId,
+      index: 0,
+      total: 4,
+      title: 'Slide 1',
+      bullets: [],
+      footer: '1/4',
+    }),
+    getPresenter: () => activePresenter,
+    getPoll: () => activePoll,
+    getTimer: () => activeTimer,
+    getSelfId: () => 'self-1',
+    nowFn: () => now,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    focusWorld,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+
+  // 1. Timer Start -> Pause -> Start -> Reset -> Start -> Presenter Lock -> Toggle
+  controller.toggleTimerExpanded();
+  assert.equal(timerStartEl.disabled, false);
+  assert.equal(timerPauseEl.disabled, true);
+  assert.equal(timerResetEl.disabled, true);
+
+  timerStartEl.focus();
+  activeTimer = {
+    status: 'running',
+    durationMs: 60_000,
+    remainingMs: 60_000,
+    endsAt: now + 60_000,
+  };
+  controller.syncTimer('meeting-consejo');
+  assert.equal(timerStartEl.disabled, true);
+  assert.equal(timerPauseEl.disabled, false);
+  assert.equal(doc.activeElement, timerPauseEl);
+
+  activeTimer = {
+    status: 'paused',
+    durationMs: 60_000,
+    remainingMs: 45_000,
+    endsAt: null,
+  };
+  controller.syncTimer('meeting-consejo');
+  assert.equal(timerPauseEl.disabled, true);
+  assert.equal(timerStartEl.disabled, false);
+  assert.equal(doc.activeElement, timerStartEl);
+
+  timerResetEl.focus();
+  activeTimer = createIdleMeetingTimer();
+  controller.syncTimer('meeting-consejo');
+  assert.equal(timerResetEl.disabled, true);
+  assert.equal(doc.activeElement, timerStartEl);
+
+  // Remote presenter lock disables all timer buttons -> moves focus to #meeting-timer-toggle
+  activePresenter = { presenterId: 'peer-2', presenterName: 'Mateo' };
+  controller.syncPresenter('meeting-consejo');
+  assert.equal(timerStartEl.disabled, true);
+  assert.equal(doc.activeElement, timerToggleEl);
+  activePresenter = null;
+  controller.syncPresenter('meeting-consejo');
+
+  // 2. Submitting poll form moves focus from #meeting-poll-submit to first enabled option button
+  controller.togglePollExpanded();
+  pollSubmitEl.focus();
+  activePoll = {
+    id: 'poll-1',
+    question: 'Best cafe?',
+    options: [
+      { id: 'opt-0', label: 'Marigold', votes: 0 },
+      { id: 'opt-1', label: 'Plaza', votes: 0 },
+    ],
+    totalVotes: 0,
+    votesByPlayer: {},
+    status: 'open',
+    createdById: 'self-1',
+    createdByName: 'Alma',
+  };
+  controller.syncPoll('meeting-consejo');
+  const firstBtn = pollOptionsEl.childNodes[0];
+  const secondBtn = pollOptionsEl.childNodes[1];
+  assert.ok(firstBtn && secondBtn);
+  assert.equal(doc.activeElement, firstBtn);
+
+  // 3. Local & remote votes preserve exact DOM node identity and focus on the voted option button
+  secondBtn.focus();
+  activePoll = {
+    ...activePoll,
+    options: [
+      { id: 'opt-0', label: 'Marigold', votes: 0 },
+      { id: 'opt-1', label: 'Plaza', votes: 1 },
+    ],
+    totalVotes: 1,
+    votesByPlayer: { 'self-1': 1 },
+  };
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollOptionsEl.childNodes[1], secondBtn);
+  assert.equal(doc.activeElement, secondBtn);
+  assert.equal(secondBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(secondBtn.childNodes[2].textContent, '1 (100%)');
+
+  // Remote vote arrives while secondBtn is focused
+  activePoll = {
+    ...activePoll,
+    options: [
+      { id: 'opt-0', label: 'Marigold', votes: 1 },
+      { id: 'opt-1', label: 'Plaza', votes: 1 },
+    ],
+    totalVotes: 2,
+    votesByPlayer: { 'self-1': 1, 'peer-2': 0 },
+  };
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollOptionsEl.childNodes[0], firstBtn);
+  assert.equal(pollOptionsEl.childNodes[1], secondBtn);
+  assert.equal(doc.activeElement, secondBtn);
+  assert.equal(secondBtn.childNodes[2].textContent, '1 (50%)');
+
+  // 4. Closing poll while focused on #meeting-poll-close moves focus to #meeting-poll-new
+  pollCloseEl.focus();
+  activePoll = { ...activePoll, status: 'closed' };
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollCloseEl.hidden, true);
+  assert.equal(pollNewEl.hidden, false);
+  assert.equal(doc.activeElement, pollNewEl);
+
+  // 5. Opening new poll composer then canceling moves focus from #meeting-poll-cancel to #meeting-poll-new
+  controller.setPollComposerOpen(true);
+  assert.equal(pollFormEl.hidden, false);
+  assert.equal(pollCancelEl.hidden, false);
+  pollCancelEl.focus();
+  controller.setPollComposerOpen(false);
+  assert.equal(pollFormEl.hidden, true);
+  assert.equal(doc.activeElement, pollNewEl);
+
+  // 6. Clearing poll while focused on #meeting-poll-clear moves focus to #meeting-poll-question-input
+  pollClearEl.focus();
+  activePoll = null;
+  controller.syncPoll('meeting-consejo');
+  assert.equal(pollActiveEl.hidden, true);
+  assert.equal(pollFormEl.hidden, false);
+  assert.equal(doc.activeElement, pollQuestionInputEl);
+
+  // 7. Collapsing #meeting-poll-body while focused inside moves focus to #meeting-poll-toggle
+  controller.togglePollExpanded();
+  assert.equal(pollBodyEl.hidden, true);
+  assert.equal(doc.activeElement, pollToggleEl);
+});
+
+test('createPrivateMeetingRuntime transfers focus when removing poll option rows', () => {
+  setLocale('en');
+  const consejo = spots.find((s) => s.id === 'meeting-consejo');
+  assert.ok(consejo);
+
+  const { doc, makeEl } = createFocusAwareMeetingDom();
+  const elements = new Map();
+  const reg = (el) => {
+    if (el.id) elements.set(el.id, el);
+    return el;
+  };
+
+  const slideReaderEl = reg(makeEl('div', 'meeting-slide-reader'));
+  const pollToggleEl = reg(makeEl('button', 'meeting-poll-toggle'));
+  const pollBodyEl = reg(makeEl('div', 'meeting-poll-body'));
+  const pollFormEl = reg(makeEl('form', 'meeting-poll-form'));
+  const pollQuestionInputEl = reg(makeEl('input', 'meeting-poll-question-input'));
+  const pollAddOptionEl = reg(makeEl('button', 'meeting-poll-add-option'));
+  const pollCancelEl = reg(makeEl('button', 'meeting-poll-cancel'));
+  const pollSubmitEl = reg(makeEl('button', 'meeting-poll-submit'));
+  const pollErrorEl = reg(makeEl('p', 'meeting-poll-error'));
+
+  const rows = [0, 1, 2, 3].map((slot) => {
+    const row = makeEl('div');
+    row.className = 'meeting-poll-option-row';
+    row.hidden = slot >= 2;
+    const label = makeEl('label');
+    const input = makeEl('input', `meeting-poll-option-${slot}`);
+    row.appendChild(label);
+    row.appendChild(input);
+    if (slot >= 2) {
+      const removeBtn = makeEl('button');
+      removeBtn.dataset.removeOption = String(slot);
+      row.appendChild(removeBtn);
+    }
+    pollFormEl.appendChild(row);
+    return row;
+  });
+
+  pollFormEl.appendChild(pollQuestionInputEl);
+  pollFormEl.appendChild(pollAddOptionEl);
+  pollFormEl.appendChild(pollCancelEl);
+  pollFormEl.appendChild(pollSubmitEl);
+  pollFormEl.appendChild(pollErrorEl);
+  pollBodyEl.appendChild(pollFormEl);
+  slideReaderEl.appendChild(pollToggleEl);
+  slideReaderEl.appendChild(pollBodyEl);
+  doc.body.appendChild(slideReaderEl);
+
+  const runtime = createPrivateMeetingRuntime({
+    mountSlideReader: () => slideReaderEl,
+    getElementById: (id) => elements.get(id) ?? null,
+    getActiveZone: () => consejo,
+    getWorld: () => ({
+      getMeetingSlide: (spotId) => ({
+        spotId,
+        index: 0,
+        total: 4,
+        title: 'Slide 1',
+        bullets: [],
+        footer: '1/4',
+      }),
+    }),
+    t,
+    localizeSpot,
+  });
+
+  runtime.setActiveZone(consejo);
+  runtime.controller.togglePollExpanded();
+
+  // Add option 3 (slot 2) and option 4 (slot 3); pollAddOptionEl hides at max options
+  pollAddOptionEl.focus();
+  pollAddOptionEl.click();
+  assert.equal(rows[2].hidden, false);
+  pollAddOptionEl.focus();
+  pollAddOptionEl.click();
+  assert.equal(rows[3].hidden, false);
+  assert.equal(pollAddOptionEl.hidden, true);
+  assert.notEqual(doc.activeElement, doc.body);
+
+  // Removing option 4 while focused on its remove button moves focus to option 3's input
+  const removeBtn3 = rows[3].querySelector('button[data-remove-option]');
+  const input2 = rows[2].querySelector('input');
+  removeBtn3.focus();
+  removeBtn3.click();
+  assert.equal(rows[3].hidden, true);
+  assert.equal(pollAddOptionEl.hidden, false);
+  assert.equal(doc.activeElement, input2);
+
+  // Removing option 3 while focused on its remove button moves focus to option 2's input
+  const removeBtn2 = rows[2].querySelector('button[data-remove-option]');
+  const input1 = rows[1].querySelector('input');
+  removeBtn2.focus();
+  removeBtn2.click();
+  assert.equal(rows[2].hidden, true);
+  assert.equal(doc.activeElement, input1);
+});

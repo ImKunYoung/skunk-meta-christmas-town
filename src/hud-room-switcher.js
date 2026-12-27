@@ -1,5 +1,6 @@
 import { isAutoOverflowRoom, normalizeRoomId } from '../shared/rooms.js';
 import { setFieldErrorState } from './field-error.js';
+import { restoreFocusBeforeDisable, restoreFocusBeforeHide } from './focus.js';
 import { HOST_MODERATION_CONTROLS_HTML, HOST_TOPIC_CONTROLS_HTML } from './hud-shell.js';
 import { t } from './i18n-core.js';
 import {
@@ -81,8 +82,13 @@ export function createHudRoomSwitcherController({
   let hostPasscodeErrorState = null;
   let pendingSwitch = null;
   let promptTargetRoomId = null;
+  let passcodePromptOpener = null;
   let pendingHostPasscodeAction = null;
   let switchTokenSeq = 0;
+
+  function getDoc() {
+    return switcherEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  }
 
   const chipReconciler = createRoomChipReconciler({
     roomList: listEl,
@@ -169,12 +175,29 @@ export function createHudRoomSwitcherController({
   }
 
   function hidePasscodePrompt({ clearInputValue = true } = {}) {
+    const opener = passcodePromptOpener;
+    passcodePromptOpener = null;
     promptTargetRoomId = null;
+    if (passcodePromptEl && !passcodePromptEl.hidden) {
+      restoreFocusBeforeHide(passcodePromptEl, {
+        doc: getDoc(),
+        candidates: [opener, inputEl, summaryEl],
+      });
+    }
     if (passcodePromptEl) passcodePromptEl.hidden = true;
     if (clearInputValue && passcodePromptInputEl) passcodePromptInputEl.value = '';
   }
 
   function showPasscodePrompt(roomId, errorKey) {
+    const active = getDoc()?.activeElement ?? null;
+    const isInsidePrompt =
+      Boolean(active) &&
+      Boolean(passcodePromptEl) &&
+      (active === passcodePromptEl ||
+        (typeof passcodePromptEl.contains === 'function' && passcodePromptEl.contains(active)));
+    if (active && !isInsidePrompt) {
+      passcodePromptOpener = active;
+    }
     promptTargetRoomId = roomId;
     if (passcodePromptLabelEl) {
       passcodePromptLabelEl.textContent = t('room.passcodePromptTitle', {
@@ -353,6 +376,12 @@ export function createHudRoomSwitcherController({
   function renderHostControls(activeRoomId, roomSettings, { announceHostPasscode = false } = {}) {
     if (!hostControlsEl) return;
     const isHostInCustom = !isAutoOverflowRoom(activeRoomId) && Boolean(roomSettings?.isHost);
+    if (!isHostInCustom && !hostControlsEl.hidden) {
+      restoreFocusBeforeHide(hostControlsEl, {
+        doc: getDoc(),
+        candidates: [inputEl, summaryEl],
+      });
+    }
     hostControlsEl.hidden = !isHostInCustom;
     if (!isHostInCustom) {
       pendingHostPasscodeAction = null;
@@ -372,11 +401,13 @@ export function createHudRoomSwitcherController({
       lockToggleEl.classList.toggle('is-active', isLocked);
     }
     if (hostPasscodeClearEl) {
-      const wasFocused = globalThis.document?.activeElement === hostPasscodeClearEl;
-      hostPasscodeClearEl.hidden = !hasPasscode;
-      if (!hasPasscode && wasFocused) {
-        hostPasscodeInputEl?.focus?.();
+      if (!hasPasscode && !hostPasscodeClearEl.hidden) {
+        restoreFocusBeforeHide(hostPasscodeClearEl, {
+          doc: getDoc(),
+          candidates: [hostPasscodeInputEl, lockToggleEl, summaryEl],
+        });
       }
+      hostPasscodeClearEl.hidden = !hasPasscode;
     }
     if (hostPasscodeStatusEl) {
       hostPasscodeStatusEl.hidden = !hasPasscode;
@@ -414,6 +445,12 @@ export function createHudRoomSwitcherController({
     }
     if (hostTopicClearEl) {
       hostTopicClearEl.textContent = t('room.hostTopicClear');
+      if (!currentTopic && !hostTopicClearEl.hidden) {
+        restoreFocusBeforeHide(hostTopicClearEl, {
+          doc: getDoc(),
+          candidates: [hostTopicInputEl, hostTopicSaveEl, summaryEl],
+        });
+      }
       hostTopicClearEl.hidden = !currentTopic;
     }
     if (hostModerationLabelEl) {
@@ -433,8 +470,24 @@ export function createHudRoomSwitcherController({
     const pendingTargetRoomId = pendingSwitch?.targetRoomId ?? state.pendingTargetRoomId ?? null;
     const { roomSummary, roomFetchFailed } = state;
     const switching = Boolean(pendingTargetRoomId);
-    if (applyEl) applyEl.disabled = switching;
-    if (passcodePromptSubmitEl) passcodePromptSubmitEl.disabled = switching;
+    if (applyEl) {
+      if (switching && !applyEl.disabled) {
+        restoreFocusBeforeDisable(applyEl, {
+          doc: getDoc(),
+          candidates: [inputEl, summaryEl],
+        });
+      }
+      applyEl.disabled = switching;
+    }
+    if (passcodePromptSubmitEl) {
+      if (switching && !passcodePromptSubmitEl.disabled) {
+        restoreFocusBeforeDisable(passcodePromptSubmitEl, {
+          doc: getDoc(),
+          candidates: [passcodePromptCancelEl, passcodePromptInputEl, summaryEl],
+        });
+      }
+      passcodePromptSubmitEl.disabled = switching;
+    }
     let statusText = '';
     if (switching) {
       statusText = t('room.switchingTo', {

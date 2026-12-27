@@ -1637,3 +1637,152 @@ test('applyMeetingPresenterPacket updates presenter map, invokes callback, and a
   assert.equal(announcements.length, 2);
   assert.match(announcements[1].message, /open to everyone/);
 });
+
+test('createPrivateZoneHudController moves focus to #meeting-slide-toggle on remote presenter lock and restores focus via focusWorld on zone exit', async () => {
+  const { spots } = await import('../shared/navigation.js');
+  const { localizeSpot, setLocale, t } = await import('../src/i18n.js');
+  const consejo = spots.find((spot) => spot.id === 'meeting-consejo');
+  assert.ok(consejo);
+  setLocale('en');
+
+  const doc = {
+    body: null,
+    activeElement: null,
+    contains(node) {
+      return Boolean(doc.body?.contains(node));
+    },
+    createElement(tag) {
+      return makeEl(tag);
+    },
+  };
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      hidden: false,
+      disabled: false,
+      inert: false,
+      isConnected: true,
+      dataset: {},
+      textContent: '',
+      parentNode: null,
+      parentElement: null,
+      childNodes: [],
+      ownerDocument: doc,
+      focusCalls: [],
+      setAttribute(name, value) {
+        attrs.set(name, String(value));
+      },
+      getAttribute(name) {
+        return attrs.get(name) ?? null;
+      },
+      focus(opts) {
+        el.focusCalls.push(opts ?? null);
+        doc.activeElement = el;
+      },
+      contains(node) {
+        if (!node) return false;
+        if (node === el) return true;
+        return el.childNodes.some((child) => child.contains(node));
+      },
+      appendChild(node) {
+        node.parentNode = el;
+        node.parentElement = el;
+        el.childNodes.push(node);
+        return node;
+      },
+      replaceChildren(...nodes) {
+        el.childNodes.length = 0;
+        for (const node of nodes) el.appendChild(node);
+      },
+    };
+    return el;
+  }
+
+  doc.body = makeEl('body', 'body');
+  doc.activeElement = doc.body;
+  const canvas = makeEl('canvas', 'world');
+  let focusWorldCalls = 0;
+  const focusWorld = () => {
+    focusWorldCalls += 1;
+    canvas.focus({ preventScroll: true });
+  };
+
+  const readerEl = makeEl('div', 'meeting-slide-reader');
+  const toggleEl = makeEl('button', 'meeting-slide-toggle');
+  const bodyEl = makeEl('div', 'meeting-slide-body');
+  const lockToggleEl = makeEl('button', 'meeting-slide-lock-toggle');
+  const prevEl = makeEl('button', 'meeting-slide-prev');
+  const nextEl = makeEl('button', 'meeting-slide-next');
+  const bulletsEl = makeEl('ul', 'meeting-slide-bullets');
+  bodyEl.appendChild(bulletsEl);
+  readerEl.appendChild(toggleEl);
+  readerEl.appendChild(prevEl);
+  readerEl.appendChild(nextEl);
+  readerEl.appendChild(lockToggleEl);
+  readerEl.appendChild(bodyEl);
+  doc.body.appendChild(canvas);
+  doc.body.appendChild(readerEl);
+
+  let presenter = null;
+  const controller = createPrivateZoneHudController({
+    slideReaderEl: readerEl,
+    slideToggleEl: toggleEl,
+    slideBodyEl: bodyEl,
+    slideBulletsEl: bulletsEl,
+    slideLockToggleEl: lockToggleEl,
+    slidePrevEl: prevEl,
+    slideNextEl: nextEl,
+    getSlide: (spotId) => ({
+      spotId,
+      index: 0,
+      total: 4,
+      title: 'Slide 1',
+      bullets: ['Point A'],
+      footer: '1/4',
+    }),
+    getPresenter: () => presenter,
+    getSelfId: () => 'self-1',
+    getIsRoomHost: () => false,
+    focusWorld,
+    t,
+    localizeSpot,
+    getZones: () => spots,
+  });
+
+  controller.sync({ x: consejo.x, north: consejo.north, floor: consejo.floor });
+
+  // 1. Remote presenter lock claim while focused on lock toggle, prev, or next moves focus to #meeting-slide-toggle
+  for (const focusedControl of [lockToggleEl, prevEl, nextEl]) {
+    presenter = null;
+    controller.syncPresenter('meeting-consejo');
+    focusedControl.focus();
+    assert.equal(doc.activeElement, focusedControl);
+
+    presenter = { presenterId: 'peer-2', presenterName: 'Mateo' };
+    controller.syncPresenter('meeting-consejo');
+    assert.equal(lockToggleEl.hidden, true);
+    assert.equal(lockToggleEl.disabled, true);
+    assert.equal(prevEl.disabled, true);
+    assert.equal(nextEl.disabled, true);
+    assert.equal(doc.activeElement, toggleEl);
+  }
+
+  // 2. Collapsing #meeting-slide-body while focused inside moves focus to #meeting-slide-toggle
+  controller.toggleSlideExpanded();
+  assert.equal(bodyEl.hidden, false);
+  bodyEl.focus();
+  controller.toggleSlideExpanded();
+  assert.equal(bodyEl.hidden, true);
+  assert.equal(doc.activeElement, toggleEl);
+
+  // 3. Leaving meeting zone while focused inside #meeting-slide-reader restores focus via focusWorld
+  toggleEl.focus();
+  assert.equal(doc.activeElement, toggleEl);
+  controller.sync({ x: 0, north: 74, floor: 0.9 });
+  assert.equal(readerEl.hidden, true);
+  assert.equal(focusWorldCalls, 1);
+  assert.equal(doc.activeElement, canvas);
+});
