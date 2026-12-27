@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createHudRoomSwitcherController } from '../src/hud-room-switcher.js';
 import { MESSAGES, setLocale, t } from '../src/i18n.js';
 import { createReconnectController } from '../src/reconnect.js';
+import { createRoomTopicNoticeController } from '../src/room-topic-notice.js';
 
 const indexHtml =
   fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8') +
@@ -731,4 +732,188 @@ test('src/hud-session.js wires onSwitchFailed reconnect recovery, preserves stat
     false,
     'arrive() must not re-send stale block_peer packets on room switch',
   );
+});
+
+test('hud-shell markup and EN/KO i18n include room topic controls and pinned chat notice bar', () => {
+  assert.match(indexHtml, /id="hud-room-host-topic-form"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-input"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-save"/);
+  assert.match(indexHtml, /id="hud-room-host-topic-clear"/);
+  assert.match(indexHtml, /id="hud-room-custom-topic"/);
+  assert.match(indexHtml, /id="chat-room-topic"/);
+  assert.match(indexHtml, /id="chat-room-topic-text"/);
+  assert.match(indexHtml, /id="chat-room-topic-dismiss"/);
+
+  const topicKeys = [
+    'room.topicPlaceholder',
+    'room.hostTopicLabel',
+    'room.hostTopicPlaceholder',
+    'room.hostTopicSave',
+    'room.hostTopicClear',
+    'chat.roomTopicAria',
+    'chat.roomTopicLabel',
+    'chat.roomTopicDismissAria',
+  ];
+  for (const key of topicKeys) {
+    assert.ok(MESSAGES.en[key], `Missing en key: ${key}`);
+    assert.ok(MESSAGES.ko[key], `Missing ko key: ${key}`);
+  }
+});
+
+test('createHudRoomSwitcherController binds host topic form and custom room topic option', () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    activeElement: null,
+    createElement: (tag) => createMockElement(tag),
+  };
+  setLocale('en');
+
+  try {
+    const switcherEl = createMockElement('details', 'hud-room-switcher');
+    switcherEl.open = true;
+    const summaryEl = createMockElement('summary', 'hud-room-trigger');
+    const labelEl = createMockElement('span', 'hud-room-label');
+    const titleEl = createMockElement('strong', 'hud-room-popover-title');
+    const formEl = createMockElement('form', 'hud-room-custom-form');
+    const inputEl = createMockElement('input', 'hud-room-slug-input');
+    const customTopicEl = createMockElement('input', 'hud-room-custom-topic');
+    const hostControlsEl = createMockElement('div', 'hud-room-host-controls');
+    const hostTopicFormEl = createMockElement('form', 'hud-room-host-topic-form');
+    const hostTopicInputEl = createMockElement('input', 'hud-room-host-topic-input');
+    const hostTopicClearEl = createMockElement('button', 'hud-room-host-topic-clear');
+    switcherEl.append(
+      summaryEl,
+      labelEl,
+      titleEl,
+      formEl,
+      inputEl,
+      customTopicEl,
+      hostControlsEl,
+      hostTopicFormEl,
+      hostTopicInputEl,
+      hostTopicClearEl,
+    );
+
+    const switched = [];
+    const settingsUpdates = [];
+    const state = {
+      hasSelf: true,
+      sessionName: 'Lucia',
+      activeRoomId: 'fiesta-hall',
+      roomSummary: null,
+      roomFetchFailed: false,
+      roomSettings: {
+        unlisted: false,
+        locked: false,
+        hasPasscode: false,
+        isHost: true,
+        topic: 'Doors open at 7pm',
+      },
+    };
+
+    const ctrl = createHudRoomSwitcherController({
+      switcherEl,
+      summaryEl,
+      labelEl,
+      titleEl,
+      formatRoomName: (id) => id,
+      findNextOpenOverflowRoom: () => null,
+      onSwitchRoom: (roomId, opts) => switched.push({ roomId, opts }),
+      onUpdateRoomSettings: (patch) => settingsUpdates.push(patch),
+      getState: () => state,
+    });
+
+    assert.equal(hostControlsEl.hidden, false);
+    assert.equal(hostTopicInputEl.value, 'Doors open at 7pm');
+    assert.equal(hostTopicClearEl.hidden, false);
+
+    // Submitting host topic form sends trimmed topic
+    hostTopicInputEl.value = '  Music starts now!  ';
+    hostTopicFormEl.dispatch('submit');
+    assert.deepEqual(settingsUpdates.at(-1), { topic: 'Music starts now!' });
+
+    // Clicking clear sends empty topic and clears input
+    hostTopicClearEl.click();
+    assert.deepEqual(settingsUpdates.at(-1), { topic: '' });
+    assert.equal(hostTopicInputEl.value, '');
+
+    // Empty topic hides clear button on render
+    state.roomSettings.topic = '';
+    ctrl.render({ announce: false });
+    assert.equal(hostTopicClearEl.hidden, true);
+
+    // Custom room form passes optional topic in switch options
+    inputEl.value = 'music-lounge';
+    customTopicEl.value = '  Acoustic set  ';
+    formEl.dispatch('submit');
+    assert.deepEqual(switched.at(-1), {
+      roomId: 'music-lounge',
+      opts: { topic: 'Acoustic set' },
+    });
+  } finally {
+    setLocale('en');
+    globalThis.document = prevDocument;
+  }
+});
+
+test('createRoomTopicNoticeController renders plain text, hides on overflow/empty rooms, and manages dismiss/reset lifecycle', () => {
+  const bannerEl = createMockElement('div', 'chat-room-topic');
+  bannerEl.hidden = true;
+  const textEl = createMockElement('p', 'chat-room-topic-text');
+  const dismissEl = createMockElement('button', 'chat-room-topic-dismiss');
+
+  const notice = createRoomTopicNoticeController({ bannerEl, textEl, dismissEl });
+
+  // Default/overflow rooms stay hidden even if a topic string is passed
+  notice.sync({ roomId: 'main', topic: 'Ignored in main' });
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(textEl.textContent, '');
+
+  notice.sync({ roomId: 'main-2', topic: 'Ignored in overflow' });
+  assert.equal(bannerEl.hidden, true);
+
+  // Custom room renders plain text (no HTML interpretation)
+  notice.sync({
+    roomId: 'fiesta-hall',
+    topic: '<img src=x onerror=alert(1)> Welcome!',
+    resetDismissed: true,
+  });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, '<img src=x onerror=alert(1)> Welcome!');
+
+  // Dismiss hides banner locally
+  dismissEl.click();
+  assert.equal(bannerEl.hidden, true);
+
+  // Unrelated room_settings update with same topic keeps banner dismissed
+  notice.sync({ roomId: 'fiesta-hall', topic: '<img src=x onerror=alert(1)> Welcome!' });
+  assert.equal(bannerEl.hidden, true);
+
+  // Host updates topic to a new non-empty value -> resets dismissed state and shows banner
+  notice.sync({ roomId: 'fiesta-hall', topic: 'Fireworks at midnight!' });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, 'Fireworks at midnight!');
+
+  // Dismissing then switching rooms resets dismissed state even if topic matches
+  dismissEl.click();
+  assert.equal(bannerEl.hidden, true);
+  notice.sync({
+    roomId: 'other-room',
+    topic: 'Fireworks at midnight!',
+    resetDismissed: true,
+  });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(textEl.textContent, 'Fireworks at midnight!');
+
+  // Clearing topic hides banner and resets dismissed state
+  dismissEl.click();
+  notice.sync({ roomId: 'other-room', topic: '' });
+  assert.equal(bannerEl.hidden, true);
+  notice.sync({ roomId: 'other-room', topic: 'Fireworks at midnight!' });
+  assert.equal(bannerEl.hidden, false);
+
+  // Disconnect reset hides banner
+  notice.reset();
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(textEl.textContent, '');
 });

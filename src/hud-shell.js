@@ -369,6 +369,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
                 <button id="hud-room-slug-apply" type="submit" class="room-custom-apply" data-i18n="room.switchButton">Switch</button>
               </div>
               <div class="room-custom-privacy">
+                <input id="hud-room-custom-topic" type="text" maxlength="160" autocomplete="off" placeholder="Optional room topic or notice" data-i18n-placeholder="room.topicPlaceholder" aria-label="Optional room topic or notice" data-i18n-aria-label="room.topicPlaceholder" />
                 <input id="hud-room-custom-passcode" type="password" maxlength="64" autocomplete="off" placeholder="Optional passcode" data-i18n-placeholder="room.passcodePlaceholder" />
                 <label class="room-custom-checkbox">
                   <input id="hud-room-custom-unlisted" type="checkbox" />
@@ -494,6 +495,11 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
       </div>
     </header>
     <div id="chat-body">
+      <div id="chat-room-topic" class="chat-room-topic" role="region" aria-label="Pinned room notice" data-i18n-aria-label="chat.roomTopicAria" hidden>
+        <span class="chat-room-topic-label" data-i18n="chat.roomTopicLabel">Notice</span>
+        <p id="chat-room-topic-text" class="chat-room-topic-text"></p>
+        <button type="button" id="chat-room-topic-dismiss" class="chat-room-topic-dismiss target-min" aria-label="Dismiss pinned room notice" data-i18n-aria-label="chat.roomTopicDismissAria" title="Dismiss pinned room notice" data-i18n-title="chat.roomTopicDismissAria">×</button>
+      </div>
       <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chat channels" data-i18n-aria-label="chat.tabsAria">
         <button type="button" id="chat-tab-all" class="chat-tab is-active" role="tab" aria-selected="true" aria-controls="chat-tabpanel" tabindex="0" data-chat-tab="all">
           <span class="chat-tab-label" data-i18n="chat.tabAll">All</span>
@@ -639,6 +645,17 @@ function insertBeforeNotice(container, node, doc) {
     container.append(node);
   }
 }
+
+export const HOST_TOPIC_CONTROLS_HTML = `
+<form id="hud-room-host-topic-form" class="room-custom-group" novalidate>
+  <label id="hud-room-host-topic-label" for="hud-room-host-topic-input" class="eyebrow" data-i18n="room.hostTopicLabel">Room topic or pinned notice</label>
+  <div class="room-custom-row">
+    <input id="hud-room-host-topic-input" type="text" maxlength="160" autocomplete="off" placeholder="Set room topic or pinned notice" data-i18n-placeholder="room.hostTopicPlaceholder" />
+    <button id="hud-room-host-topic-save" type="submit" class="room-custom-apply" data-i18n="room.hostTopicSave">Save</button>
+    <button id="hud-room-host-topic-clear" type="button" class="hud-room-secondary-btn" data-i18n="room.hostTopicClear" hidden>Clear</button>
+  </div>
+</form>
+`;
 
 export function mountHudShell(container = null, doc = document) {
   const target = container ?? doc.getElementById('app') ?? doc.body;
