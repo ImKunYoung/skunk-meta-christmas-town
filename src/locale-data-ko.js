@@ -181,3 +181,126 @@ export const BENCH_LABEL_KO = {
   'Sit Under the Starlight Dome': '별빛 돔 아래 앉기',
   'Sit & Watch Cable Cars': '앉아서 케이블카 구경하기',
 };
+
+export const KO_SEAT_SUFFIXES = [
+  ['Patio Bistro West', '서쪽 테라스'],
+  ['Patio Bistro East', '동쪽 테라스'],
+  ['Window Bistro', '창가 비스트로'],
+  ['Indoor Seat', '실내 좌석'],
+  ['Bench', '벤치'],
+  ['Seat', '좌석'],
+];
+
+export const BENCH_BISTRO_KO = {
+  'Café Plaza': '추억 광장 카페 비스트로',
+  'Chocolatería Galería': '서쪽 회랑 초콜릿 카페 비스트로',
+  'Café de las Luces': '동쪽 회랑 별빛 카페 비스트로',
+  'Concourse Café': '중앙역 대합실 카페 비스트로',
+  'East Skyline': '동쪽 스카이라인 비스트로',
+  'Cantina de la Música': '피에스타 음악당 카페 비스트로',
+};
+
+const BISTRO_SEAT_RE = /^(.+) Bistro (\d+)$/;
+
+function cleanKoBenchName(name) {
+  if (!/[가-힣]/.test(name)) return name;
+  const parts = name.split(' · ');
+  let koPart = parts.length > 1 ? parts[parts.length - 1].trim() : name;
+  for (const [enSuffix, koSuffix] of KO_SEAT_SUFFIXES) {
+    if (koPart.endsWith(` ${enSuffix}`)) {
+      koPart = `${koPart.slice(0, -enSuffix.length - 1)} ${koSuffix}`;
+      break;
+    }
+  }
+  return koPart;
+}
+
+export function localizeKoBenchName(name, regionLabels) {
+  if (!name) return '';
+  const bistro = BISTRO_SEAT_RE.exec(name);
+  if (bistro) {
+    const koBistro = BENCH_BISTRO_KO[bistro[1]];
+    if (koBistro) return `${koBistro} ${bistro[2]}`;
+  }
+  for (const [enSuffix, koSuffix] of KO_SEAT_SUFFIXES) {
+    if (name.endsWith(` ${enSuffix}`)) {
+      const koRegion = regionLabels?.[name.slice(0, -enSuffix.length - 1)]?.ko?.[0];
+      if (koRegion) return `${koRegion} ${koSuffix}`;
+      break;
+    }
+  }
+  return cleanKoBenchName(name);
+}
+
+export const BENCH_NAME_KO = {
+  'arrival-west': '입국 관문 서쪽 벤치',
+  'arrival-east': '입국 관문 동쪽 벤치',
+  'balcony-n-w': '등불 발코니 전망 벤치',
+  'balcony-n-e': '등불 발코니 전망 벤치',
+  'balcony-bridge-w': '등불 하늘다리 서쪽 벤치',
+  'balcony-bridge-e': '등불 하늘다리 동쪽 벤치',
+  'plaza-n-gazebo': '오프렌다 꽃 정자 벤치',
+  'plaza-nw-bench': '추억 광장 북서쪽 벤치',
+  'plaza-ne-bench': '추억 광장 북동쪽 벤치',
+  'belfry-w': '종탑 서쪽 벤치',
+  'belfry-c-w': '종탑 중앙 서쪽 벤치',
+  'belfry-c-e': '종탑 중앙 동쪽 벤치',
+  'belfry-e': '종탑 동쪽 벤치',
+  'lookout-w-b': '서쪽 전망대 풍경 벤치',
+  'lookout-e-b': '동쪽 전망대 풍경 벤치',
+  'palacio-in-w': '추억의 궁전 회랑 서쪽 벤치',
+  'palacio-in-e': '추억의 궁전 회랑 동쪽 벤치',
+  'lq-west': '랜턴 지구 서쪽 정자',
+  'lq-east': '랜턴 지구 동쪽 정자',
+  'lq-s-w': '랜턴 지구 남쪽 서편 벤치',
+  'lq-s-e': '랜턴 지구 남쪽 동편 벤치',
+  'wg-north-b': '서쪽 회랑 분수 벤치',
+  'eg-north-b': '동쪽 회랑 분수 벤치',
+  'crown-w': '왕관 전망대 서쪽 정자',
+  'crown-w2': '왕관 전망대 서쪽 라운지',
+  'crown-e': '왕관 전망대 동쪽 벤치',
+  'crown-e2': '왕관 전망대 동쪽 라운지',
+  'abuelita-b1': '할머니 광장 동쪽 정자',
+  'abuelita-b2': '할머니 광장 서쪽 정자',
+  'abuelita-b3': '할머니 광장 분수 벤치',
+  'west-st-b1': '서쪽 트램역 남쪽 벤치',
+  'west-st-b2': '서쪽 트램역 북쪽 벤치',
+  'west-cliff-b1': '노을 절벽 정자 1',
+  'west-cliff-b2': '노을 절벽 정자 2',
+  'west-cliff-b3': '노을 절벽 남쪽 벤치',
+  'acantilado-b1': '절벽 초콜릿 정자',
+  'consejo-b1': '대회의실 정원 서쪽 정자',
+  'consejo-b2': '대회의실 정원 동쪽 정자',
+  'super-plaza-b1': '슈퍼마켓 안뜰 벤치',
+  'super-plaza-b2': '슈퍼마켓 동쪽 벤치',
+  'station-w1': '중앙역 서쪽 승강장 벤치 1',
+  'station-w2': '중앙역 서쪽 승강장 벤치 2',
+  'station-e1': '중앙역 동쪽 승강장 벤치 1',
+  'station-e2': '중앙역 동쪽 승강장 벤치 2',
+  'gym-bench': '피트니스 파크 서쪽 휴식 벤치',
+  'gym-bench-e': '피트니스 파크 동쪽 휴식 벤치',
+  'estacion-cafe-gz': '중앙역 카페 정자',
+  'east-lounge-gz': '동쪽 스카이라인 꽃 정자',
+  'east-sky-b1': '동쪽 스카이 승강장 벤치',
+  'east-sky-b2': '스카이 회의실 테라스 벤치',
+  'panteon-w': '촛불 성소 서쪽 정자',
+  'panteon-e': '촛불 성소 동쪽 정자',
+  'panteon-garden-1': '촛불 성소 사색 벤치 1',
+  'panteon-garden-2': '촛불 성소 사색 벤치 2',
+  'panteon-garden-3': '촛불 성소 사색 벤치 3',
+  'artist-b1': '예술가 광장 서쪽 정자',
+  'artist-b2': '예술가 광장 동쪽 정자',
+  'artist-b3': '예술가 광장 분수 벤치',
+  'north-st-b1': '북쪽 성소역 벤치',
+  'fiesta-b-9': '피에스타 음악당 공연 벤치',
+  'fiesta-b-16': '피에스타 음악당 공연 벤치',
+  'fiesta-b-23': '피에스타 음악당 공연 벤치',
+  'fiesta-b-31': '피에스타 음악당 공연 벤치',
+  'fiesta-gazebo-e': '피에스타 음악당 동쪽 정자',
+  'summit-b-8': '별빛 정상 벤치',
+  'summit-b-20': '별빛 정상 벤치',
+  'summit-b-40': '별빛 정상 벤치',
+  'summit-b-52': '별빛 정상 벤치',
+  'summit-gazebo-e': '별빛 분수 정자',
+  'cable-hub-b': '케이블카 대기 벤치',
+};
