@@ -50,7 +50,7 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keys"/><path class="shortcuts-slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2"/></svg>
         <span id="shortcuts-label" data-i18n="hud.shortcuts">Keys</span>
       </button>
-      <button id="nav-pad-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-controls="nav-pad" aria-expanded="false">
+      <button id="nav-pad-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-compass"/></svg>
         <span id="nav-pad-label" data-i18n="hud.navPad">Nav pad</span>
       </button>
@@ -60,7 +60,7 @@ export const SETTINGS_POPOVER_HTML = `<div class="audio-popover settings-popover
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-respawn"/></svg>
         <span id="settings-respawn-label" data-i18n="hud.respawn">Respawn</span>
       </button>
-      <button id="controls-help-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-haspopup="dialog" aria-controls="controls-help-modal" aria-expanded="false">
+      <button id="controls-help-toggle" type="button" class="button-quiet settings-item reflow-btn" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-help"/></svg>
         <span id="controls-help-label" data-i18n="hud.controlsHelp">Controls &amp; help</span>
       </button>

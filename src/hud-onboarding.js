@@ -13,7 +13,7 @@ export const ONBOARDING_CHECKLIST_HTML = `<section id="onboarding-checklist" cla
       </button>
     </h2>
     <div class="onboarding-head-actions">
-      <button id="onboarding-help-btn" type="button" class="onboarding-help-btn target-min reflow-btn" aria-haspopup="dialog" aria-controls="controls-help-modal" data-i18n="onboarding.controlsHelp">Controls &amp; help</button>
+      <button id="onboarding-help-btn" type="button" class="onboarding-help-btn target-min reflow-btn" aria-haspopup="dialog" aria-expanded="false" data-i18n="onboarding.controlsHelp">Controls &amp; help</button>
       <button id="onboarding-dismiss-btn" type="button" class="onboarding-dismiss-btn target-min reflow-btn" data-i18n="onboarding.dismiss">Dismiss</button>
     </div>
   </div>

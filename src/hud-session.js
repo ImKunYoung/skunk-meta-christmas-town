@@ -103,6 +103,7 @@ import {
   createSoloBannerController,
   isEditableTarget,
   releaseHudFocusOnClick,
+  syncLazyOverlayTriggers,
   syncNavZoomButtons,
 } from './hud-controls.js';
 import { createHudToastController } from './hud-toasts.js';
@@ -5536,6 +5537,16 @@ export function createHudSession(bridge) {
     return true;
   }
 
+  function syncDistrictMapTriggers(
+    expanded = Boolean(districtMap?.isOpen()) || pendingMapOpen !== null,
+  ) {
+    syncLazyOverlayTriggers([mapToggle], {
+      controlsId: 'district-map-modal',
+      mounted: Boolean(districtMapModal),
+      expanded,
+    });
+  }
+
   const loadDistrictMap = createDeferredLoader(
     () =>
       Promise.all([
@@ -5545,6 +5556,7 @@ export function createHudSession(bridge) {
       ]).then(([, , { createDistrictMap, mountDistrictMapModal }]) => {
         districtMapModal = mountDistrictMapModal(hud);
         districtMapOverlay.element = districtMapModal;
+        syncDistrictMapTriggers();
         if (getLocale() !== 'en') {
           applyStaticLocale(districtMapModal);
         }
@@ -5557,8 +5569,10 @@ export function createHudSession(bridge) {
           triggeredEvents,
           onOpen: () => {
             clearInput();
+            syncDistrictMapTriggers(true);
           },
           onClose: ({ reason }) => {
+            syncDistrictMapTriggers(false);
             if (reason === 'pointer') focusWorld();
           },
           onWaypointReached: (target) => {
@@ -5608,6 +5622,7 @@ export function createHudSession(bridge) {
           pendingMapOpen = null;
           if (districtMapModal) districtMapModal.hidden = true;
         }
+        syncDistrictMapTriggers(false);
         if (self) {
           showDeferredLoadError({
             showToast,
@@ -5920,6 +5935,7 @@ export function createHudSession(bridge) {
               releaseHudFocus(event);
             });
             overlayManager.attachTrigger('controls-help', onboardingHelpBtn);
+            syncControlsHelpTriggers();
           }
           return onboardingChecklist;
         },
@@ -6025,11 +6041,13 @@ export function createHudSession(bridge) {
             settingsPanelDisplay?.querySelector('.settings-graphics')?.append(motionButton);
           }
           overlayManager.attachTrigger('controls-help', controlsHelpToggle, { expanded: true });
+          syncControlsHelpTriggers();
           if (navPadToggle) {
             overlayManager.attachTrigger('nav-pad', navPadToggle, {
               primary: true,
               expanded: true,
             });
+            syncNavPadTriggers();
             navPadToggle.addEventListener('click', (event) => {
               const reason = event.detail > 0 ? 'pointer' : 'keyboard';
               if (!navPad || navPad.hidden) {
@@ -6111,10 +6129,21 @@ export function createHudSession(bridge) {
     },
   });
 
+  function syncNavPadTriggers(
+    expanded = Boolean((navPad && !navPad.hidden) || pendingNavPadOpen !== null),
+  ) {
+    syncLazyOverlayTriggers([navPadToggle], {
+      controlsId: 'nav-pad',
+      mounted: Boolean(navPad),
+      expanded,
+    });
+  }
+
   function showMountedNavPad(options = {}) {
     if (!navPad) return;
     navPad.hidden = false;
     overlayManager.syncExpandedState('nav-pad', true);
+    syncNavPadTriggers(true);
     if (options?.reason === 'keyboard') {
       navPad.scrollTop = 0;
       navPadClose?.focus({ preventScroll: true });
@@ -6135,6 +6164,7 @@ export function createHudSession(bridge) {
           navZoomOut = get('nav-zoom-out');
           navPadButtons = Array.from(navPad.querySelectorAll('[data-nav-action]'));
           navPadOverlay.element = navPad;
+          syncNavPadTriggers();
           wireNavPadListeners();
           setPadRun(navInput.padRun);
           updateCameraUI();
@@ -6149,6 +6179,7 @@ export function createHudSession(bridge) {
         const failedOptions = pendingNavPadOpen;
         pendingNavPadOpen = null;
         overlayManager.syncExpandedState('nav-pad', false);
+        syncNavPadTriggers(false);
         if (coarsePointer.matches && navInput.touchMode === 'pad') {
           syncTouchModeUI('joystick');
         }
@@ -6219,6 +6250,7 @@ export function createHudSession(bridge) {
         return;
       }
       pendingNavPadOpen = options ?? {};
+      syncNavPadTriggers(true);
       void ensureNavPad().then((pad) => {
         if (!pad || pendingNavPadOpen === null) return;
         const openOptions = pendingNavPadOpen;
@@ -6232,6 +6264,7 @@ export function createHudSession(bridge) {
       pendingNavPadOpen = null;
       if (navPad) navPad.hidden = true;
       overlayManager.syncExpandedState('nav-pad', false);
+      syncNavPadTriggers(false);
       releasePadHolds();
       if (coarsePointer.matches && navInput.touchMode === 'pad') {
         syncTouchModeUI('joystick');
@@ -6261,8 +6294,10 @@ export function createHudSession(bridge) {
       completeOnboardingStep('map');
       if (districtMap) {
         districtMap.open(options);
+        syncDistrictMapTriggers(true);
       } else if (self) {
         pendingMapOpen = options ?? {};
+        syncDistrictMapTriggers(true);
         clearInput();
         void ensureDistrictMap();
       }
@@ -6274,6 +6309,7 @@ export function createHudSession(bridge) {
       } else if (districtMapModal) {
         districtMapModal.hidden = true;
       }
+      syncDistrictMapTriggers(false);
     },
   });
 
@@ -6281,6 +6317,14 @@ export function createHudSession(bridge) {
     return Boolean(
       (controlsHelp?.modal && !controlsHelp.modal.hidden) || pendingControlsHelpOpen !== null,
     );
+  }
+
+  function syncControlsHelpTriggers(expanded = isControlsHelpOpen()) {
+    syncLazyOverlayTriggers([controlsHelpToggle, onboardingHelpBtn], {
+      controlsId: 'controls-help-modal',
+      mounted: Boolean(controlsHelp?.modal),
+      expanded,
+    });
   }
 
   const ensureControlsHelp = createDeferredLoader(
@@ -6329,6 +6373,7 @@ export function createHudSession(bridge) {
           },
         });
         controlsHelpOverlay.element = controlsHelp.modal;
+        syncControlsHelpTriggers();
         if (getLocale() !== 'en') {
           applyStaticLocale(controlsHelp.modal);
         }
@@ -6337,6 +6382,7 @@ export function createHudSession(bridge) {
           pendingControlsHelpOpen = null;
           controlsHelp.open(tab);
           overlayManager.syncExpandedState('controls-help', true);
+          syncControlsHelpTriggers(true);
         }
         return controlsHelp;
       }),
@@ -6348,6 +6394,7 @@ export function createHudSession(bridge) {
         const failedOptions = pendingControlsHelpOpen;
         pendingControlsHelpOpen = null;
         overlayManager.syncExpandedState('controls-help', false);
+        syncControlsHelpTriggers(false);
         if (self) {
           showDeferredLoadError({
             showToast,
@@ -6382,9 +6429,11 @@ export function createHudSession(bridge) {
       if (controlsHelp) {
         controlsHelp.open(resolvedTab);
         overlayManager.syncExpandedState('controls-help', true);
+        syncControlsHelpTriggers(true);
       } else {
         pendingControlsHelpOpen = { tab: resolvedTab };
         overlayManager.syncExpandedState('controls-help', true);
+        syncControlsHelpTriggers(true);
         void ensureControlsHelp();
       }
     },
@@ -6392,6 +6441,7 @@ export function createHudSession(bridge) {
       pendingControlsHelpOpen = null;
       if (controlsHelp) controlsHelp.close();
       overlayManager.syncExpandedState('controls-help', false);
+      syncControlsHelpTriggers(false);
     },
   });
 

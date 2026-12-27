@@ -251,3 +251,58 @@ test('production build splits all 6 deferred HUD subtree chunks and shrinks hud-
     `Expected ${hudShellJsName} brotli size (${brotliBytes} B) to stay under 10,000 B`,
   );
 });
+
+test('lazy overlay triggers omit dangling static aria-controls and declare aria-expanded="false"', () => {
+  const triggerChecks = [
+    ['map-toggle', HUD_SHELL_HTML],
+    ['onboarding-help-btn', ONBOARDING_CHECKLIST_HTML],
+    ['nav-pad-toggle', SETTINGS_POPOVER_HTML],
+    ['controls-help-toggle', SETTINGS_POPOVER_HTML],
+  ];
+
+  for (const [id, markup] of triggerChecks) {
+    const match = markup.match(new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`));
+    assert.ok(match, `Expected #${id} button in static markup`);
+    assert.match(
+      match[0],
+      /\baria-expanded="false"/,
+      `Expected #${id} to set aria-expanded="false"`,
+    );
+    assert.doesNotMatch(
+      match[0],
+      /\baria-controls=/,
+      `Expected #${id} to omit static aria-controls before its lazy overlay mounts`,
+    );
+  }
+});
+
+test('src/hud-session.js wires syncLazyOverlayTriggers across mount, late-mount, and error lifecycles', () => {
+  const hudSessionSrc = readFileSync(new URL('src/hud-session.js', root), 'utf8');
+
+  assert.match(hudSessionSrc, /\bsyncLazyOverlayTriggers\b/);
+  assert.match(
+    hudSessionSrc,
+    /syncLazyOverlayTriggers\(\[mapToggle\],\s*\{\s*controlsId:\s*'district-map-modal'/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /syncLazyOverlayTriggers\(\[navPadToggle\],\s*\{\s*controlsId:\s*'nav-pad'/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /syncLazyOverlayTriggers\(\[controlsHelpToggle,\s*onboardingHelpBtn\],\s*\{\s*controlsId:\s*'controls-help-modal'/,
+  );
+  // Late-mounted onboarding and settings triggers inherit mounted overlay state
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*onboardingHelpBtn\);\s*syncControlsHelpTriggers\(\);/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('controls-help',\s*controlsHelpToggle,\s*\{\s*expanded:\s*true\s*\}\);\s*syncControlsHelpTriggers\(\);/,
+  );
+  assert.match(
+    hudSessionSrc,
+    /overlayManager\.attachTrigger\('nav-pad',\s*navPadToggle,\s*\{\s*primary:\s*true,\s*expanded:\s*true,\s*\}\);\s*syncNavPadTriggers\(\);/,
+  );
+});

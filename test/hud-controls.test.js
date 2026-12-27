@@ -12,6 +12,7 @@ import {
   createSoloBannerController,
   isEditableTarget,
   releaseHudFocusOnClick,
+  syncLazyOverlayTriggers,
   syncNavZoomButtons,
 } from '../src/hud-controls.js';
 import { t } from '../src/i18n.js';
@@ -33,6 +34,9 @@ function createMockElement(tagName = 'div', { id = '', interactive = false } = {
     },
     getAttribute(name) {
       return attributes.has(name) ? attributes.get(name) : null;
+    },
+    removeAttribute(name) {
+      attributes.delete(name);
     },
     addChild(child) {
       child.parent = el;
@@ -4932,4 +4936,81 @@ test('overlay manager closeAll isolates throwing overlay handlers and logs error
   }
 
   manager.destroy();
+});
+
+test('syncLazyOverlayTriggers manages pre-mount omission, post-mount attachment, late-mounted triggers, and load-failure rollback', () => {
+  const mapToggle = createMockElement('button', { id: 'map-toggle', interactive: true });
+  const onboardingHelpBtn = createMockElement('button', {
+    id: 'onboarding-help-btn',
+    interactive: true,
+  });
+  const detachedBtn = createMockElement('button', { id: 'detached-btn', interactive: true });
+  detachedBtn.isConnected = false;
+  detachedBtn.setAttribute('aria-controls', 'stale-id');
+  detachedBtn.setAttribute('aria-expanded', 'true');
+
+  // Pre-mount: omits/removes aria-controls and sets aria-expanded while ignoring null/disconnected
+  mapToggle.setAttribute('aria-controls', 'district-map-modal');
+  syncLazyOverlayTriggers([mapToggle, null, undefined, detachedBtn], {
+    controlsId: 'district-map-modal',
+    mounted: false,
+    expanded: false,
+  });
+  assert.equal(mapToggle.getAttribute('aria-controls'), null);
+  assert.equal(mapToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(detachedBtn.getAttribute('aria-controls'), 'stale-id');
+  assert.equal(detachedBtn.getAttribute('aria-expanded'), 'true');
+
+  // Opening before mount sets aria-expanded="true" without dangling aria-controls
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+    expanded: true,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), null);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'true');
+
+  // Load-failure rollback resets aria-expanded="false" and keeps aria-controls omitted
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+    expanded: false,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), null);
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'false');
+
+  // Post-mount attachment attaches aria-controls and updates aria-expanded
+  syncLazyOverlayTriggers([null, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: true,
+    expanded: true,
+  });
+  assert.equal(onboardingHelpBtn.getAttribute('aria-controls'), 'controls-help-modal');
+  assert.equal(onboardingHelpBtn.getAttribute('aria-expanded'), 'true');
+
+  // Late-mounted trigger inherits mounted aria-controls and current expanded state
+  const controlsHelpToggle = createMockElement('button', {
+    id: 'controls-help-toggle',
+    interactive: true,
+  });
+  syncLazyOverlayTriggers([controlsHelpToggle, onboardingHelpBtn], {
+    controlsId: 'controls-help-modal',
+    mounted: true,
+    expanded: true,
+  });
+  assert.equal(controlsHelpToggle.getAttribute('aria-controls'), 'controls-help-modal');
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+
+  // Omitting expanded updates aria-controls without clobbering aria-expanded
+  syncLazyOverlayTriggers([controlsHelpToggle], {
+    controlsId: 'controls-help-modal',
+    mounted: false,
+  });
+  assert.equal(controlsHelpToggle.getAttribute('aria-controls'), null);
+  assert.equal(controlsHelpToggle.getAttribute('aria-expanded'), 'true');
+
+  // Non-iterable triggers argument is a safe no-op
+  assert.doesNotThrow(() => {
+    syncLazyOverlayTriggers(null, { controlsId: 'nav-pad', mounted: true, expanded: false });
+  });
 });
