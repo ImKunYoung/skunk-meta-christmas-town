@@ -109,6 +109,10 @@ function decTimer(v, dt) {
   return v > dt ? v - dt : 0;
 }
 
+function isBusy(agent) {
+  return agent.talkTimer > 0 || agent.greetTimer > 0 || agent.greetCooldown > 0;
+}
+
 function shortestAngleDiff(target, current) {
   const d = target - current;
   return atan2(sin(d), cos(d));
@@ -356,7 +360,7 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         const dx = curr.x - cand.x;
         const dn = curr.north - cand.north;
         if (
-          Math.abs(curr.floor - cand.floor) <= ENSEMBLE_FLOOR_TOL &&
+          abs(curr.floor - cand.floor) <= ENSEMBLE_FLOOR_TOL &&
           dx * dx + dn * dn <= ENSEMBLE_DIST_SQ
         ) {
           visitedMusical[j] = 1;
@@ -611,10 +615,9 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
         let moving = 0;
 
         if (dt > 0) {
-          a.talkTimer = decTimer(a.talkTimer, dt);
-          a.waveTimer = decTimer(a.waveTimer, dt);
-          a.greetTimer = decTimer(a.greetTimer, dt);
-          a.greetCooldown = decTimer(a.greetCooldown, dt);
+          for (const key of ['talkTimer', 'waveTimer', 'greetTimer', 'greetCooldown']) {
+            a[key] = decTimer(a[key], dt);
+          }
         }
 
         // Always advance unpaused moving NPCs so nearbyNpcs() and cocoAudio.update() read accurate positions
@@ -719,34 +722,31 @@ export function createNpcSystem(scene, namesContainer, options = {}) {
       if (dt > 0) {
         for (let i = 0; i < agents.length; i++) {
           const a = agents[i];
-          if (a.talkTimer > 0 || a.greetTimer > 0 || a.greetCooldown > 0) continue;
+          if (isBusy(a)) continue;
           for (let j = i + 1; j < agents.length; j++) {
             const b = agents[j];
-            if (b.talkTimer > 0 || b.greetTimer > 0 || b.greetCooldown > 0) continue;
-            if (abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
+            if (isBusy(b) || abs(a.floor - b.floor) > GREET_FLOOR_TOL) continue;
             const dx = b.x - a.x;
             const dn = b.north - a.north;
             if (dx * dx + dn * dn > GREET_DIST_SQ) continue;
 
-            a.greetTimer = GREET_DURATION;
-            b.greetTimer = GREET_DURATION;
-            a.greetCooldown = GREET_DURATION + GREET_COOLDOWN;
-            b.greetCooldown = GREET_DURATION + GREET_COOLDOWN;
+            a.greetTimer = b.greetTimer = GREET_DURATION;
+            a.greetCooldown = b.greetCooldown = GREET_DURATION + GREET_COOLDOWN;
             a.greetYaw = -atan2(dx, dn);
             b.greetYaw = -atan2(-dx, -dn);
             a.waveTimer = max(a.waveTimer, 1.4);
             b.waveTimer = max(b.waveTimer, 1.4);
-            a.dwellTimer = 0;
-            b.dwellTimer = 0;
+            a.dwellTimer = b.dwellTimer = 0;
             break;
           }
         }
       }
 
       // Phase 2: Facing, head pose, culling, rig slot matrices, and nameplates
-      const headLerp = dt > 0 ? min(1, dt * 10) : 0;
-      const talkYawLerp = dt > 0 ? min(1, dt * 8) : 0;
-      const idleYawLerp = dt > 0 ? min(1, dt * 6) : 0;
+      const timeLerp = (rate) => (dt > 0 ? min(1, dt * rate) : 0);
+      const headLerp = timeLerp(10);
+      const talkYawLerp = timeLerp(8);
+      const idleYawLerp = timeLerp(6);
 
       for (let i = 0; i < agents.length; i++) {
         const a = agents[i];
