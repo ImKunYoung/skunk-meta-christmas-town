@@ -590,7 +590,7 @@ export const HUD_SHELL_HTML = `<section id="hud" aria-labelledby="hud-title" hid
   <aside id="route-card" class="route plaque" aria-label="District map" data-i18n-aria-label="map.ariaLabel">
     <div class="route-header">
       <div class="eyebrow route-caption"><svg aria-hidden="true"><use href="#icon-compass"/></svg> <span data-i18n="map.caption">DISTRICT MAP</span></div>
-      <button id="map-toggle" type="button" class="map-toggle target-min" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-controls="district-map-modal">
+      <button id="map-toggle" type="button" class="map-toggle target-min" aria-label="Open District Map (M)" data-i18n-aria-label="map.openAria" title="Open District Map (M)" data-i18n-title="map.openAria" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-expand"/></svg>
       </button>
     </div>

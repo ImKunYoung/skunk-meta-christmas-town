@@ -79,6 +79,33 @@ function isInteractiveOutsideTarget(target, canvas) {
 }
 
 /**
+ * Synchronizes `aria-controls` and `aria-expanded` on lazy overlay trigger buttons so
+ * `aria-controls` only references an overlay ID after its subtree mounts in the DOM.
+ */
+export function syncLazyOverlayTriggers(
+  triggers,
+  { controlsId = '', mounted = false, expanded } = {},
+) {
+  if (!triggers || typeof triggers[Symbol.iterator] !== 'function') return;
+  const hasControlsId = Boolean(mounted && controlsId);
+  const hasExpanded = typeof expanded === 'boolean';
+  const expandedValue = hasExpanded ? String(expanded) : null;
+  for (const trigger of triggers) {
+    if (!trigger || trigger.isConnected === false || typeof trigger.setAttribute !== 'function') {
+      continue;
+    }
+    if (hasControlsId) {
+      trigger.setAttribute('aria-controls', controlsId);
+    } else if (typeof trigger.removeAttribute === 'function') {
+      trigger.removeAttribute('aria-controls');
+    }
+    if (hasExpanded) {
+      trigger.setAttribute('aria-expanded', expandedValue);
+    }
+  }
+}
+
+/**
  * Centralized coordinator for HUD popovers and modal overlays.
  * Enforces mutual exclusion, outside-pointer dismissal, Escape dismissal,
  * pointer-lock/pad cleanup, and predictable focus restoration.

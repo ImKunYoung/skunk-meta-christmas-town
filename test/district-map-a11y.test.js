@@ -69,7 +69,12 @@ test('district map markup avoids nested-interactive violations and provides dial
   const mapToggleMatch = indexHtml.match(/<button\b[^>]*id="map-toggle"[^>]*>/);
   assert.ok(mapToggleMatch, 'expected #map-toggle in index.html');
   assert.match(mapToggleMatch[0], /\baria-haspopup="dialog"/);
-  assert.match(mapToggleMatch[0], /\baria-controls="district-map-modal"/);
+  assert.match(mapToggleMatch[0], /\baria-expanded="false"/);
+  assert.doesNotMatch(
+    mapToggleMatch[0],
+    /\baria-controls=/,
+    '#map-toggle must omit static aria-controls until #district-map-modal mounts',
+  );
 
   const modalMatch = indexHtml.match(/<div\b[^>]*id="district-map-modal"[^>]*>/);
   assert.ok(modalMatch, 'expected #district-map-modal in index.html');
