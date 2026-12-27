@@ -67,6 +67,7 @@ export function createHudRoomSwitcherController({
   let errorState = null;
   let pendingSwitch = null;
   let promptTargetRoomId = null;
+  let pendingHostPasscodeAction = null;
   let switchTokenSeq = 0;
 
   const chipReconciler = createRoomChipReconciler({
@@ -135,6 +136,7 @@ export function createHudRoomSwitcherController({
   }
 
   function clearInput() {
+    pendingHostPasscodeAction = null;
     if (inputEl) inputEl.value = '';
     if (customTopicEl) customTopicEl.value = '';
     if (customPasscodeEl) customPasscodeEl.value = '';
@@ -290,11 +292,14 @@ export function createHudRoomSwitcherController({
     onAnnounce?.(t('toast.roomSwitchedTitle', { room: roomTitle }), 'room-switch');
   }
 
-  function renderHostControls(activeRoomId, roomSettings) {
+  function renderHostControls(activeRoomId, roomSettings, { announceHostPasscode = false } = {}) {
     if (!hostControlsEl) return;
     const isHostInCustom = !isAutoOverflowRoom(activeRoomId) && Boolean(roomSettings?.isHost);
     hostControlsEl.hidden = !isHostInCustom;
-    if (!isHostInCustom) return;
+    if (!isHostInCustom) {
+      pendingHostPasscodeAction = null;
+      return;
+    }
     const isUnlisted = Boolean(roomSettings?.unlisted);
     const isLocked = Boolean(roomSettings?.locked);
     const hasPasscode = Boolean(roomSettings?.hasPasscode);
@@ -308,10 +313,29 @@ export function createHudRoomSwitcherController({
       lockToggleEl.classList.toggle('is-active', isLocked);
     }
     if (hostPasscodeClearEl) {
+      const wasFocused = globalThis.document?.activeElement === hostPasscodeClearEl;
       hostPasscodeClearEl.hidden = !hasPasscode;
+      if (!hasPasscode && wasFocused) {
+        hostPasscodeInputEl?.focus?.();
+      }
     }
     if (hostPasscodeStatusEl) {
       hostPasscodeStatusEl.hidden = !hasPasscode;
+    }
+    if (announceHostPasscode && pendingHostPasscodeAction) {
+      if (pendingHostPasscodeAction === 'save' && hasPasscode) {
+        pendingHostPasscodeAction = null;
+        announcer?.announcePolite(t('room.hostPasscodeSaved'), {
+          dedupeKey: 'hud-room-host-passcode',
+          forceRepeat: true,
+        });
+      } else if (pendingHostPasscodeAction === 'clear' && !hasPasscode) {
+        pendingHostPasscodeAction = null;
+        announcer?.announcePolite(t('room.hostPasscodeCleared'), {
+          dedupeKey: 'hud-room-host-passcode',
+          forceRepeat: true,
+        });
+      }
     }
     if (hostTopicLabelEl) {
       hostTopicLabelEl.textContent = t('room.hostTopicLabel');
@@ -360,12 +384,12 @@ export function createHudRoomSwitcherController({
     }
   }
 
-  function render({ announce = true } = {}) {
+  function render({ announce = true, announceHostPasscode = false } = {}) {
     const { activeRoomId, roomSummary, roomFetchFailed, roomSettings } = getState();
     const label = formatRoomName(activeRoomId);
     if (labelEl) labelEl.textContent = label;
     if (titleEl) titleEl.textContent = label;
-    renderHostControls(activeRoomId, roomSettings);
+    renderHostControls(activeRoomId, roomSettings, { announceHostPasscode });
     if (promptTargetRoomId && passcodePromptLabelEl) {
       passcodePromptLabelEl.textContent = t('room.passcodePromptTitle', {
         room: formatRoomName(promptTargetRoomId),
@@ -478,11 +502,13 @@ export function createHudRoomSwitcherController({
     event.preventDefault();
     const passcode = hostPasscodeInputEl?.value?.trim() ?? '';
     if (!passcode) return;
+    pendingHostPasscodeAction = 'save';
     onUpdateRoomSettings?.({ passcode });
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
   });
 
   hostPasscodeClearEl?.addEventListener('click', () => {
+    pendingHostPasscodeAction = 'clear';
     onUpdateRoomSettings?.({ passcode: null });
     if (hostPasscodeInputEl) hostPasscodeInputEl.value = '';
   });
@@ -504,6 +530,10 @@ export function createHudRoomSwitcherController({
     }
   });
 
+  function handleRoomSettingsUpdated() {
+    render({ announce: false, announceHostPasscode: true });
+  }
+
   render({ announce: false });
 
   return {
@@ -515,5 +545,6 @@ export function createHudRoomSwitcherController({
     cancelPendingSwitch,
     isSwitching,
     handleRoomSwitched,
+    handleRoomSettingsUpdated,
   };
 }

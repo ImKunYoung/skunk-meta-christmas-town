@@ -9852,7 +9852,7 @@ export function createHudSession(bridge) {
           const prevIsHost = Boolean(roomSettings.isHost);
           roomSettings = normalizeRoomSettings(packet.roomSettings);
           roomTopicNotice.sync({ roomId: getActiveRoomId(), topic: roomSettings.topic });
-          hudRoomController?.render({ announce: false });
+          hudRoomController?.handleRoomSettingsUpdated();
           privateZoneHud.syncPresenter();
           if (prevIsHost !== Boolean(roomSettings.isHost)) {
             refreshVisibleChatControls();
