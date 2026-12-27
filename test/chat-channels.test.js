@@ -7,6 +7,7 @@ import {
   createChatChannelStore,
   createChatTabsController,
   formatUnreadBadgeCount,
+  resolveDmPartner,
   resolveMessageChannel,
 } from '../src/chat-channels.js';
 import { populateChatLine } from '../src/chat-format.js';
@@ -545,9 +546,239 @@ test('Plaza chat markup, CSS constraints, and EN/KO i18n keys satisfy channel ta
     'chat.emptyDm',
     'chat.dmPrompt',
     'chat.dmSelectPlaceholder',
+    'chat.searchPlaceholder',
+    'chat.searchAria',
+    'chat.searchClearAria',
+    'chat.searchNoMatches',
+    'chat.searchResultsSingular',
+    'chat.searchResultsPlural',
+    'chat.searchClearedSingular',
+    'chat.searchClearedPlural',
+    'chat.dmThreadsAria',
+    'chat.dmThreadAll',
+    'chat.dmThreadUnreadAria',
+    'chat.dmThreadSelectedAnnounce',
+    'chat.dmThreadAllAnnounce',
   ]) {
     assert.ok(MESSAGES.en[key], `Missing EN message for ${key}`);
     assert.ok(MESSAGES.ko[key], `Missing KO message for ${key}`);
     assert.ok(/[가-힣]/.test(MESSAGES.ko[key]), `Expected Hangul in KO message for ${key}`);
   }
+
+  // Search input and DM threads chip strip sit between #chat-tabs and #chat-tabpanel
+  assert.match(chatBodyMatch[1], /class="search-field chat-search"/);
+  assert.match(
+    chatBodyMatch[1],
+    /id="chat-search"[^>]*data-i18n-placeholder="chat\.searchPlaceholder"/,
+  );
+  assert.match(
+    chatBodyMatch[1],
+    /id="chat-search-clear"[^>]*data-i18n-aria-label="chat\.searchClearAria"/,
+  );
+  assert.match(
+    chatBodyMatch[1],
+    /id="chat-dm-threads"[^>]*role="group"[^>]*data-i18n-aria-label="chat\.dmThreadsAria"[^>]*hidden/,
+  );
+
+  // CSS rules for chat search and DM chips including touch targets
+  assert.match(hudShellCss, /\.chat-search\s*\{/);
+  assert.match(hudShellCss, /\.chat-dm-threads\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(hudShellCss, /\.chat-dm-chip\[aria-pressed="true"\]\s*\{/);
+  assert.match(coarseBlock[1], /\.chat-dm-chip\s*\{[^}]*min-height:\s*var\(--touch-min\)/);
+  assert.match(
+    narrowCoarseBlock[1],
+    /#hud\[data-chat-open="true"\]\s+\.chat-dm-chip\s*\{[^}]*min-height:\s*var\(--touch-min\)/,
+  );
+});
+
+test('resolveDmPartner extracts remote participant for incoming and outgoing DMs', () => {
+  assert.equal(
+    resolveDmPartner({ id: 'p1', name: 'Elena', text: 'Hi', dm: false }, 'self-1'),
+    null,
+  );
+
+  assert.deepEqual(
+    resolveDmPartner(
+      { id: 'p1', name: 'Elena', color: '#ff8800', text: 'Hi', dm: true, to: 'self-1' },
+      'self-1',
+    ),
+    { id: 'p1', name: 'Elena', hasName: true, color: '#ff8800' },
+  );
+
+  assert.deepEqual(
+    resolveDmPartner(
+      {
+        id: 'self-1',
+        name: 'Alex',
+        color: '#00aaff',
+        text: 'Hey Elena',
+        dm: true,
+        to: 'p1',
+        toName: 'Elena',
+      },
+      'self-1',
+    ),
+    { id: 'p1', name: 'Elena', hasName: true, color: '' },
+  );
+
+  assert.deepEqual(
+    resolveDmPartner(
+      { id: 'self-1', name: 'Alex', text: 'No toName', dm: true, to: 'p2' },
+      'self-1',
+    ),
+    { id: 'p2', name: 'p2', hasName: false, color: '' },
+  );
+});
+
+test('createChatChannelStore filters messages by keyword across tabs and fields (text, name, toName)', () => {
+  const store = createChatChannelStore();
+  store.addMessage(
+    { id: 'p1', name: 'Elena', text: 'Meet by the fountain', timestamp: 100, scope: 'room' },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  store.addMessage(
+    { id: 'p2', name: 'Mateo', text: 'Hot cocoa here!', timestamp: 200, scope: 'nearby' },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  store.addMessage(
+    {
+      id: 'self-1',
+      name: 'Alex',
+      to: 'p3',
+      toName: 'Sofia',
+      text: 'See you at the plaza',
+      timestamp: 300,
+      dm: true,
+    },
+    { isRemoteLive: false, chatOpen: true, selfId: 'self-1' },
+  );
+
+  assert.equal(store.getMessages('all', { query: '  FOUNTAIN  ' }).length, 1);
+  assert.equal(store.getMessages('all', { query: 'fountain' })[0].id, 'p1');
+
+  // Matches sender name
+  assert.equal(store.getMessages('nearby', { query: 'mateo' }).length, 1);
+  assert.equal(store.getMessages('room', { query: 'mateo' }).length, 0);
+
+  // Matches DM recipient toName
+  const dmByToName = store.getMessages('dm', { query: 'sofia', selfId: 'self-1' });
+  assert.equal(dmByToName.length, 1);
+  assert.equal(dmByToName[0].to, 'p3');
+
+  // Blank query returns full tab messages
+  assert.equal(store.getMessages('all', { query: '   ' }).length, 3);
+});
+
+test('createChatChannelStore groups DM partners by recency, tracks per-partner unreads, and clears selectively', () => {
+  const store = createChatChannelStore();
+  store.setActiveTab('room', { chatOpen: true });
+
+  // Incoming DM from Elena (p1) at t=100
+  const d1 = store.addMessage(
+    { id: 'p1', name: 'Elena', color: '#f90', text: 'First ping', timestamp: 100, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  assert.equal(d1.partnerId, 'p1');
+  assert.equal(d1.unreadIncremented, true);
+
+  // Incoming DM from Mateo (p2) at t=200
+  store.addMessage(
+    { id: 'p2', name: 'Mateo', color: '#0cf', text: 'Second ping', timestamp: 200, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+
+  // Second DM from Elena (p1) at t=300 moves Elena ahead of Mateo
+  store.addMessage(
+    { id: 'p1', name: 'Elena', color: '#f90', text: 'Latest from Elena', timestamp: 300, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+
+  // Outgoing DM to Mateo (p2) at t=400 moves Mateo to the top without adding unread
+  store.addMessage(
+    {
+      id: 'self-1',
+      name: 'Alex',
+      to: 'p2',
+      toName: 'Mateo',
+      text: 'Reply to Mateo',
+      timestamp: 400,
+      dm: true,
+    },
+    { isRemoteLive: false, chatOpen: true, selfId: 'self-1' },
+  );
+
+  assert.deepEqual(store.getUnreadCounts(), { room: 0, nearby: 0, dm: 3 });
+
+  const partners = store.getDmPartners('self-1');
+  assert.deepEqual(
+    partners.map((p) => ({
+      id: p.id,
+      name: p.name,
+      unreadCount: p.unreadCount,
+      messageCount: p.messageCount,
+    })),
+    [
+      { id: 'p2', name: 'Mateo', unreadCount: 1, messageCount: 2 },
+      { id: 'p1', name: 'Elena', unreadCount: 2, messageCount: 2 },
+    ],
+  );
+
+  // Selecting Elena on DM tab clears only Elena's unread count and filters DM log to Elena
+  store.setActiveDmPartner('p1', { chatOpen: false });
+  store.setActiveTab('dm', { chatOpen: true });
+  assert.equal(store.getActiveDmPartnerId(), 'p1');
+  assert.deepEqual(store.getUnreadCounts(), { room: 0, nearby: 0, dm: 1 });
+  assert.deepEqual(
+    store.getMessages('dm', { selfId: 'self-1' }).map((m) => m.text),
+    ['First ping', 'Latest from Elena'],
+  );
+
+  // Combined partner + keyword filter
+  assert.deepEqual(
+    store.getMessages('dm', { query: 'latest', selfId: 'self-1' }).map((m) => m.text),
+    ['Latest from Elena'],
+  );
+
+  // Live DM from Mateo while viewing Elena's chip is not visible and increments Mateo's unread only
+  const d4 = store.addMessage(
+    { id: 'p2', name: 'Mateo', text: 'Are you there?', timestamp: 500, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  assert.equal(d4.isVisibleInActiveTab, false);
+  assert.equal(d4.unreadIncremented, true);
+  assert.equal(store.getUnreadCounts().dm, 2);
+  assert.equal(store.getDmPartners('self-1').find((p) => p.id === 'p2').unreadCount, 2);
+  assert.equal(store.getDmPartners('self-1').find((p) => p.id === 'p1').unreadCount, 0);
+
+  // Live DM from Elena while viewing Elena's chip is visible and does not increment unread
+  const d5 = store.addMessage(
+    { id: 'p1', name: 'Elena', text: 'Here now', timestamp: 600, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  assert.equal(d5.isVisibleInActiveTab, true);
+  assert.equal(d5.unreadIncremented, false);
+  assert.equal(store.getUnreadCounts().dm, 2);
+
+  // Switching to All DMs (null) clears remaining DM unread counts
+  store.setActiveDmPartner(null, { chatOpen: true });
+  assert.equal(store.getActiveDmPartnerId(), null);
+  assert.equal(store.getUnreadCounts().dm, 0);
+  assert.equal(store.getMessages('dm', { selfId: 'self-1' }).length, 6);
+
+  // clearAllUnread and reset clear partner state and per-partner unreads
+  store.setActiveTab('room', { chatOpen: true });
+  store.addMessage(
+    { id: 'p1', name: 'Elena', text: 'Ping again', timestamp: 700, dm: true },
+    { isRemoteLive: true, chatOpen: true, selfId: 'self-1' },
+  );
+  store.setActiveDmPartner('p1', { chatOpen: false });
+  assert.equal(store.getUnreadCounts().dm, 1);
+  store.clearAllUnread();
+  assert.equal(store.getUnreadCounts().dm, 0);
+  assert.equal(store.getDmPartners('self-1').find((p) => p.id === 'p1').unreadCount, 0);
+
+  store.reset();
+  assert.equal(store.getActiveDmPartnerId(), null);
+  assert.deepEqual(store.getDmPartners('self-1'), []);
+  assert.deepEqual(store.getUnreadCounts(), { room: 0, nearby: 0, dm: 0 });
 });
