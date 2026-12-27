@@ -25,6 +25,8 @@ export const MESSAGES_KO_HUD = {
   'presence.presetFocusing': '집중 중',
   'presence.presetCoffee': '커피 타임',
   'presence.presetListening': '듣는 중',
+  'presence.busyNotice':
+    '바쁨 상태에서는 호출, 귓속말, 이동 요청 및 알림이 일시 중지됩니다. 음성 제어는 계속 사용할 수 있습니다.',
   'hud.navPad': '이동 패드',
   'hud.respawn': '처음 위치로',
   'hud.respawnTitle': '길을 잃거나 끼었을 때 입장 다리로 돌아갑니다',

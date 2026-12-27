@@ -300,8 +300,12 @@ function isValidPeerId(value) {
   return typeof value === 'string' && value.length === 36 && PEER_ID_RE.test(value);
 }
 
-function isPeerAvailableTo(targetPeer, senderId) {
+function isPeerVoiceAvailableTo(targetPeer, senderId) {
   return !targetPeer.player.quietMode && !targetPeer.blockedIds.has(senderId);
+}
+
+function isPeerAvailableTo(targetPeer, senderId) {
+  return isPeerVoiceAvailableTo(targetPeer, senderId) && targetPeer.player.status !== 'busy';
 }
 
 function meetingSpotDistance(player, spot) {
@@ -1269,7 +1273,7 @@ export function attachRoom(http, publicOrigin, options = {}) {
           target === socket ||
           target.readyState !== WebSocket.OPEN ||
           target.bufferedAmount >= maxBacklog ||
-          !isPeerAvailableTo(listener, peer.player.id)
+          !isPeerVoiceAvailableTo(listener, peer.player.id)
         ) {
           continue;
         }
@@ -2488,7 +2492,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           for (const [targetSocket, listener] of players) {
             if (targetSocket.readyState !== WebSocket.OPEN) continue;
             if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
+              continue;
             send(targetSocket, payload);
           }
           return;
@@ -2559,7 +2564,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           for (const [targetSocket, listener] of players) {
             if (targetSocket.readyState !== WebSocket.OPEN) continue;
             if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
+              continue;
             send(targetSocket, payload);
           }
           return;
@@ -2622,7 +2628,8 @@ export function attachRoom(http, publicOrigin, options = {}) {
           for (const [targetSocket, listener] of players) {
             if (targetSocket.readyState !== WebSocket.OPEN) continue;
             if (!record.audienceIds.has(listener.player.id)) continue;
-            if (targetSocket !== socket && !isPeerAvailableTo(listener, peer.player.id)) continue;
+            if (targetSocket !== socket && !isPeerVoiceAvailableTo(listener, peer.player.id))
+              continue;
             send(targetSocket, payload);
           }
           return;

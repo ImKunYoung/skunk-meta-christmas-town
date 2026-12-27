@@ -2916,6 +2916,28 @@ export function createHudSession(bridge) {
     });
   }
 
+  function updatePresenceDndNotice() {
+    if (!quietRosterHint) return;
+    const quietOn = Boolean(quietMode);
+    const busyOn = !quietOn && normalizePresenceStatus(self?.status) === 'busy';
+    if (quietOn) {
+      quietRosterHint.hidden = false;
+      quietRosterHint.dataset.mode = 'quiet';
+      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
+      quietRosterHint.textContent = t('hud.quietRosterHint');
+    } else if (busyOn) {
+      quietRosterHint.hidden = false;
+      quietRosterHint.dataset.mode = 'busy';
+      quietRosterHint.dataset.i18n = 'presence.busyNotice';
+      quietRosterHint.textContent = t('presence.busyNotice');
+    } else {
+      quietRosterHint.hidden = true;
+      delete quietRosterHint.dataset.mode;
+      quietRosterHint.dataset.i18n = 'hud.quietRosterHint';
+      quietRosterHint.textContent = t('hud.quietRosterHint');
+    }
+  }
+
   function updateQuietModeUI() {
     const on = Boolean(quietMode);
     const state = on ? 'on' : 'off';
@@ -2927,10 +2949,7 @@ export function createHudSession(bridge) {
       labelEl: settingsQuietLabel,
       ariaLabel: null,
     });
-    if (quietRosterHint) {
-      quietRosterHint.hidden = !on;
-      quietRosterHint.textContent = t('hud.quietRosterHint');
-    }
+    updatePresenceDndNotice();
   }
 
   function updateDesktopAlertsUI() {
@@ -4756,7 +4775,8 @@ export function createHudSession(bridge) {
   }
 
   function handlePresenceAlertFlush({ joined, left, shouldChime }) {
-    if (!self || quietMode || photoMode) return;
+    const doNotDisturb = Boolean(quietMode) || self?.status === 'busy';
+    if (!self || doNotDisturb || photoMode) return;
     const visibleJoined = joined.filter((v) => v.id !== self.id && !blockedPeers.has(v.id));
     const visibleLeft = left.filter((v) => v.id !== self.id && !blockedPeers.has(v.id));
     if (visibleJoined.length === 0 && visibleLeft.length === 0) return;
@@ -4784,7 +4804,7 @@ export function createHudSession(bridge) {
       }
     }
 
-    if (shouldChime && chatAlertsEnabled && !quietMode) {
+    if (shouldChime && chatAlertsEnabled && !doNotDisturb) {
       cocoAudio.playPresenceAlert(visibleJoined.length > 0 ? 'join' : 'leave');
     }
   }
@@ -5562,6 +5582,7 @@ export function createHudSession(bridge) {
       btn.setAttribute('aria-pressed', String(active));
       btn.classList.toggle('is-active', active);
     }
+    updatePresenceDndNotice();
   }
 
   function updateRosterRowPresence(row, player) {
@@ -6659,6 +6680,8 @@ export function createHudSession(bridge) {
   }
 
   function applyPresenceState(id, status, afk, statusText, statusEmoji) {
+    const peer = others.get(id);
+    const wasBusy = peer?.status === 'busy';
     applySinglePeerPresenceUpdate({
       id,
       status,
@@ -6673,6 +6696,14 @@ export function createHudSession(bridge) {
       updateRosterRowPresence,
       districtMap,
     });
+    if (peer) {
+      const isBusy = peer.status === 'busy';
+      if (wasBusy !== isBusy) {
+        const row = rosterRows.get(id);
+        if (row) updateRosterRowVoice(row, peer);
+        if (isBusy) wayfinding?.handlePeerQuiet?.(id, true);
+      }
+    }
     syncOpenVisitorCard(id);
   }
 
@@ -7404,7 +7435,7 @@ export function createHudSession(bridge) {
       if (typeof dismissToastByKey === 'function') {
         dismissToastByKey(`hand-raise:${id}`);
       }
-    } else if (!wasRaised && !quietMode && !blockedPeers.has(id)) {
+    } else if (!wasRaised && !quietMode && self?.status !== 'busy' && !blockedPeers.has(id)) {
       const rawArea = districtOf(peer.x, peer.north, peer.floor);
       const area = rawArea ? localizeRegion(rawArea).location : '';
       const title = t('handRaise.toastTitle', { name: peer.name });
@@ -7480,11 +7511,12 @@ export function createHudSession(bridge) {
   }
 
   function handleIncomingRing(packet) {
-    if (!self || quietMode) return;
+    const doNotDisturb = Boolean(quietMode) || self?.status === 'busy';
+    if (!self || doNotDisturb) return;
     const fromId = typeof packet.fromId === 'string' ? packet.fromId : '';
     if (fromId && blockedPeers.has(fromId)) return;
     const inPhotoMode = typeof photoMode !== 'undefined' && photoMode;
-    if (chatAlertsEnabled && !quietMode && !inPhotoMode) {
+    if (chatAlertsEnabled && !doNotDisturb && !inPhotoMode) {
       cocoAudio.playRingAlert();
     }
     const sender = fromId ? others.get(fromId) : null;
@@ -7504,7 +7536,8 @@ export function createHudSession(bridge) {
         x: packet.x,
         north: packet.north,
         floor: packet.floor,
-        quietMode,
+        quietMode: doNotDisturb,
+        status: self.status,
         isBlocked: Boolean(fromId && blockedPeers.has(fromId)),
       });
       return;
@@ -7817,7 +7850,7 @@ export function createHudSession(bridge) {
           t(dm ? 'chat.dmReceivedAnnounce' : 'chat.mentionAnnounce', { name: name ?? '' }),
         );
       }
-      if (chatAlertsEnabled && !quietMode) {
+      if (chatAlertsEnabled && !quietMode && self?.status !== 'busy') {
         const kind = dm ? 'dm' : hasSelfMention ? 'mention' : chatBody.hidden ? 'public' : null;
         if (kind) cocoAudio.playChatAlert(kind);
       }
@@ -7918,7 +7951,8 @@ export function createHudSession(bridge) {
         text: text ?? '',
         dm: Boolean(dm),
         hasSelfMention: messageHasSelfMention,
-        quietMode,
+        quietMode: Boolean(quietMode) || self?.status === 'busy',
+        status: self?.status,
         chatAlertsEnabled,
         isBlocked: Boolean(id && blockedPeers.has(id)),
       });
@@ -9068,6 +9102,7 @@ export function createHudSession(bridge) {
           if (
             self &&
             !quietMode &&
+            self.status !== 'busy' &&
             !photoMode &&
             joinedPlayer.id !== self.id &&
             !blockedPeers.has(joinedPlayer.id)
@@ -9193,6 +9228,7 @@ export function createHudSession(bridge) {
             departed &&
             self &&
             !quietMode &&
+            self.status !== 'busy' &&
             !photoMode &&
             packet.id !== self.id &&
             !blockedPeers.has(packet.id)
@@ -10297,7 +10333,8 @@ export function createHudSession(bridge) {
     backgroundAlerts.handleVisibilityChange({
       hidden: document.hidden,
       chatOpen: !chatBody.hidden,
-      quietMode,
+      quietMode: Boolean(quietMode) || self?.status === 'busy',
+      status: self?.status,
       isBlocked: (id) => blockedPeers.has(id),
     });
   }

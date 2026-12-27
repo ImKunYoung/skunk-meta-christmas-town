@@ -79,14 +79,16 @@ export function projectVisitorAvailability(
         (peerId !== undefined && peerId !== null && blockedPeers?.has?.(peerId)),
     );
   const quiet = Boolean(player?.quietMode);
+  const busy = player?.status === 'busy';
   const actionable = Boolean(player) && !own && !isPeerBlocked;
+  const available = actionable && !quiet && !busy;
   return {
     blocked: isPeerBlocked,
     quiet,
     canLocate: actionable,
-    canFollow: actionable && !quiet,
-    canJump: actionable && !quiet,
-    canMessage: actionable && !quiet,
-    canRing: actionable && !quiet,
+    canFollow: available,
+    canJump: available,
+    canMessage: available,
+    canRing: available,
   };
 }

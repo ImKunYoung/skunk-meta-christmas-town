@@ -623,7 +623,7 @@ export function createWayfindingController({
     const targetPeer = paused ? (getOthers().get(followId) ?? null) : null;
     const hasTargetPeer = Boolean(targetPeer);
     const targetPeerId = targetPeer?.id ?? null;
-    const targetPeerQuiet = Boolean(targetPeer?.quietMode);
+    const targetPeerQuiet = Boolean(targetPeer?.quietMode || targetPeer?.status === 'busy');
     const targetPeerBlocked = Boolean(targetPeerId !== null && blockedPeers?.has?.(targetPeerId));
     const locale = getLocale();
 
